@@ -16,6 +16,14 @@ UNRESOLVED = ("partial", "review")
 STALE = "Quantities changed. Reopen the list and try again."
 
 
+class InvalidQuantity(ValueError):
+    """Identify the affected editor, even if its disclosure is closed."""
+
+    def __init__(self, row, error):
+        self.quantity_id = row["quantity_id"]
+        super().__init__(f'{row["name"]} — {error}')
+
+
 def project(rows, list_id, document, *, editing=False):
     """Overlay only approvals for the exact source snapshot that was shown."""
     decisions = document.get("quantity_decisions", {}).get(list_id, {})
@@ -117,7 +125,7 @@ def _apply(viewer, list_id, changes):
             except workspace.Changed:
                 raise
             except ValueError as error:
-                raise ValueError(f'{row["name"]} — {error}') from error
+                raise InvalidQuantity(row, error) from error
             if primary:
                 decisions[item] = dict(basis=row["_basis"], primary=primary)
             else:
@@ -142,6 +150,13 @@ def handle(viewer, body):
         raise ValueError("Choose a shopping list.")
     if body.get("action") == "apply":
         return _apply(viewer, list_id, body.get("changes"))
+    if body.get("action") == "review":
+        # Restoring a dock never requests suggestions or modifies the active list.
+        return {"rows": [_public(row) for row in _rows(list_id, plans.load_shopping_plans()).values()]}
+    if body.get("action") in ("locate", "correct"):
+        from .shopping_recipe_correction import handle_source
+        rows = _rows(list_id, plans.load_shopping_plans())
+        return handle_source(rows, body)
     if body.get("action") != "suggest":
         raise ValueError("Unknown quantity action.")
 

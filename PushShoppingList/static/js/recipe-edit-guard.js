@@ -125,7 +125,7 @@ globalThis.recipeEditGuard = (() => {
     document.addEventListener('click', event => {
         if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         const link = event.target.closest('a[href]');
-        if (!link || link.hasAttribute('download') || (link.target && link.target !== '_self')) return;
+        if (!link || link.matches('#shoppingReview [data-source]') || link.hasAttribute('download') || (link.target && link.target !== '_self')) return;
         const url = new URL(link.href, location.href);
         if (!['http:', 'https:'].includes(url.protocol) ||
             (url.pathname === location.pathname && url.origin === location.origin && url.search === location.search)) return;
@@ -137,7 +137,7 @@ globalThis.recipeEditGuard = (() => {
         confirmLeave(() => discardAndNavigate(() => location.assign(url)));
     }, true);
 
-    return {render, loaded, accepted, confirmLeave, get leaving() { return leaving; },
+    return {render, loaded, accepted, confirmLeave, discardAndNavigate, get leaving() { return leaving; },
         rejected(editor, data) {
             if (data.error !== 'stale_recipe') return false;
             hideRecipeSaveProgressOverlay();

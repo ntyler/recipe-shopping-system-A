@@ -51,7 +51,7 @@ const {cookie,totals,estimates}=JSON.parse(fs.readFileSync(0,'utf8'));
         await page.evaluate(()=>window.aiPantryTheme.setPreference('dark'));
         await loc('.reading-bulk').waitFor();
         if (estimates) {
-            await require('./shopping_estimates.cjs')({page,loc,click,snap,paint,errors,output});
+            await require('./shopping_estimates.cjs')({page,loc,click,snap,paint,errors,output,estimates});
             console.log(JSON.stringify({errors}));
             return;
         }

@@ -92,6 +92,10 @@ def test_consent_ownership_replay_and_no_source_mutation(shop, staged):
     def apply(*changes):
         return client.post(ENDPOINT, headers=headers, json=dict(action="apply",list="current",changes=changes))
     accept = dict(kind="accept", id=item, version=garlic["quantity_version"], proposal=proposal["token"])
+    soda = next(r for r in rows if r["name"]=="Lemon-lime soda")
+    invalid = apply(accept,dict(id=soda["quantity_id"], version=soda["quantity_version"],
+                                kind="manual", entry="2 mystery"))
+    assert invalid.status_code == 400 and invalid.json["quantity_id"] == soda["quantity_id"]
     assert apply(dict(accept, proposal="invalid")).status_code == 409
     assert apply(accept,accept).status_code == 409
     assert snapshot()["rows"] == rows
@@ -199,4 +203,180 @@ def test_shopping_estimates_browser(shop, staged):
                          dict(cookie=dict(name=cookie.key,value=cookie.value), estimates=True))
     assert result == {"errors":[]}
     assert len(staged)==1
+
+
+@pytest.fixture
+def correction_recipes(shop, monkeypatch):
+    from PushShoppingList.services import recipe_edit_service as editor, recipe_url_service
+    from test_shopping_workspace import URL, ingredients
+    monkeypatch.setattr(ai, "suggest", lambda pending: ({}, ""))
+    garlic = "https://example.com/garlic"
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        original = editor.load_recipe_output(URL)
+        editor.save_recipe_output(URL, dict(original, ingredients=[
+            dict(ingredient="Tomato", quantity="2", unit="", preparation="diced", recipe_ingredient_id="tomato"),
+            dict(ingredient="Tomato", quantity="1", unit="cup", recipe_ingredient_id="tomato-cup")
+        ]))
+        editor.save_recipe_output(garlic, dict(original, source_url=garlic, recipe_title="Pescado a la Macho",
+            recipe_id="fish-garlic", ingredients=[
+                dict(ingredient="Sea bass", quantity="2", unit="pieces"),
+                dict(ingredient="Garlic", quantity="1/4", unit="cup tablespoon", preparation="chopped",
+                     recipe_ingredient_id="garlic-chopped"),
+                dict(ingredient="Garlic", quantity="3", unit="cloves", recipe_ingredient_id="garlic-whole"),
+            ]))
+        records = {
+            URL: dict(name="Tomato salad", url=URL, ingredients=["Tomato"]),
+            garlic: dict(name="Pescado a la Macho", url=garlic, ingredients=["Sea bass", "Garlic"], quantity=2),
+        }
+        for i in range(11):
+            url = f"https://example.com/other-{i}"
+            name = "Calamari Frito" if not i else f"Example {i}"
+            parts = [dict(ingredient="Garlic", quantity="1", unit="clove", recipe_ingredient_id="garlic-1")]
+            if i == 0:
+                parts.append(dict(ingredient="Garlic", quantity="2", unit="cloves", recipe_ingredient_id="garlic-2"))
+            if i < 6:
+                parts.append(dict(ingredient="Tomato", quantity="2", unit="" if i < 4 else "cup",
+                                  recipe_ingredient_id="tomato-1"))
+            editor.save_recipe_output(url, dict(original, source_url=url, recipe_title=name,
+                                                recipe_id=f"other-{i}", ingredients=parts))
+            records[url] = dict(name=name, url=url, ingredients=list(dict.fromkeys(p["ingredient"] for p in parts)))
+        recipe_url_service.save_recipe_urls(list(records))
+        ingredients.save_recipe_ingredients(records)
+        shopping.save_items(["Garlic","Tomato"])
+    return garlic
+
+
+def test_correct_only_the_selected_base_ingredient(shop, correction_recipes):
+    from PushShoppingList.services import recipe_edit_service as editor
+    snapshot = shop.client.get(API+"&view=cart").json
+    def post(status=200, **values):
+        result = shop.client.post(ENDPOINT, json=dict(list="current", **values), headers={"X-CSRF-Token":snapshot["csrf"]})
+        assert result.status_code == status, result.json
+        return result.json
+    row = next(r for r in post(action="review")["rows"] if r["name"].lower()=="garlic")
+    assert len(row["sources"]) == 14
+    index = next(i for i, src in enumerate(row["sources"]) if src.get("note") == "Conflicting units")
+    target = dict(id=row["quantity_id"], version=row["quantity_version"], source=index, url=correction_recipes)
+    lookup = post(action="locate", **target)
+    item, = lookup["options"]
+    assert item["amount"] == "1/4" and item["index"] == 1 and not lookup["confirm"]
+    edit = dict(**target, action="correct", ref=item["ref"], revision=lookup["revision"],
+                fields=dict(amount="1/4", unit="cup", preparation="chopped"))
+    post(409, **dict(edit, source=index + 1))
+    post(409, **dict(edit, origin=dict(item["ref"], component=99)))
+    post(400, **dict(edit, fields=dict(amount="1/4", unit="cup tablespoon")))
+    post(409, **dict(edit, revision="old"))
+    post(400, **dict(edit, fields=dict(amount="1",unit="")))
+    assert post(**edit)["saved"]
+    post(409, **edit)
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        saved = editor.load_recipe_output(correction_recipes)["ingredients"]
+        assert saved[1]["unit"] == "cup" and saved[1]["quantity"]=="1/4"
+        assert saved[2]["unit"] == "cloves" and saved[2]["quantity"]=="3"
+
+
+def test_meal_snapshot_asks_which_ingredient_and_stays_frozen(shop, correction_recipes):
+    from test_shopping_workspace import URL
+    headers = {"X-CSRF-Token": shop.client.get(API + "&view=cart").json["csrf"]}
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        document = plans.load_shopping_plans()
+        contribution = dict(id="meal:tomato", recipe_name="Tomato salad", recipe_url=URL, servings=4,
+                            items=[dict(id="tomato", name="Tomato", quantity="2 + 1 cup")])
+        document["lists"][0]["contributions"] = [contribution]
+        plans._save(document)
+
+    def post(action, **payload):
+        response = shop.client.post(ENDPOINT, json=dict(action=action, list="second", **payload), headers=headers)
+        assert response.status_code == 200, response.json
+        return response.json
+
+    row, = post("review")["rows"]
+    target = dict(id=row["quantity_id"], version=row.get("quantity_version"), source=0, url=URL)
+    located = post("locate", **target)
+    assert located["confirm"] and len(located["options"]) == 2
+    result = post("correct", **target, revision=located["revision"], ref=located["options"][0]["ref"],
+                  fields=dict(amount="3", unit="each", preparation="diced"))
+    assert result["meal_plan"] and result["snapshot"]
+    assert post("review")["rows"] == [row]
+    assert post("locate", **target)["options"][0]["amount"] == "3"
+
+
+def test_update_repeated_bundle_component_only():
+    from PushShoppingList.services import shopping_recipe_correction as correction
+    from PushShoppingList.services.ingredient_option_service import ingredient_requirements
+    parent = dict(ingredient="Garlic blend", recipe_ingredient_id="choice", default_option_id="blend",
+                  substitutions=[
+                      dict(ingredient="Garlic", alternative_id="blend", option_type="original", quantity="1", unit="tsp"),
+                      dict(ingredient="Garlic", alternative_id="blend", option_type="original", quantity="2", unit="tsp"),
+                      dict(ingredient="Garlic", alternative_id="other", quantity="3", unit="cloves"),
+                  ])
+    source = dict(ingredient="Garlic", editor=dict(requirement="choice", option="blend", component=1))
+    item, = correction._locations(dict(ingredients=[parent]), source)
+    change = correction._change(parent, item, dict(amount="1/4", unit="cup", preparation="minced"))
+    updated, = ingredient_requirements([dict(parent, **change)])
+    assert updated["default_option_id"] == "blend"
+    assert [i["quantity"] for o in updated["options"] for i in o["items"]] == ["1", "1/4", "3"]
+    assert updated["options"][0]["items"][1]["preparation"] == "minced"
+
+
+def test_shopping_correction_browser(shop, correction_recipes):
+    cookie = shop.client.get_cookie(shop.app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).parent / "browser" / "shopping_workspace.cjs"
+    result = run_browser(shop.app, f"require({json.dumps(str(script.resolve()))})",
+                         dict(cookie=dict(name=cookie.key,value=cookie.value), estimates="dock"))
+    assert result == {"errors":[]}
+
+
+def test_shopping_recipe_sources_browser(shop, monkeypatch):
+    from PushShoppingList.services.item_state_service import save_item_manual_qty
+    from PushShoppingList.services import product_selection_service as products
+
+    # Use real cart projections with synthetic sources. No model or live storage.
+    monkeypatch.setattr(ai, "suggest", lambda pending: ({}, ""))
+    # Keep the harness recipe available for navigation without adding its own garlic.
+    monkeypatch.setattr(products, "recipe_url_rows", lambda: [])
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        sources = []
+
+        def add(recipe, item, amount, url=None):
+            if url is None:
+                url = f"https://example.com/dish{len(sources)}"
+            sources.append(dict(id=f"meal:{len(sources)}", recipe_name=recipe, recipe_url=url, servings=4,
+                                items=[dict(id=item.lower(), name=item, quantity=amount)]))
+
+        add("Passion Fruit (Pitcher)", "Lemon-lime soda", "1 bottle")
+        add("Inca Kola", "Lemon-lime soda", "2")
+        add("Pescado a la Macho", "Garlic", "¼ cup tablespoon")
+        for index in range(2):
+            add("Calamari Frito", "Garlic", "2 tablespoons", "https://example.com/calamari")
+        for name, quantity in [("Anticucho. Heart and Rachi", "2 tbsp"), ("Caldo de Gallina", "3 cloves"),
+                               ("Arroz con Mariscos", "3 cloves"), ("Seafood Chaufa", "10 g"),
+                               ("Chaufa Mixta", "1 tsp"), ("Seco de Res", "3 cloves"),
+                               ("Pollo Saltado", "1 tsp"), ("Tallarin Saltado", "3 cloves"),
+                               ("Beans", "3 cloves"), ("Huancaina", "2 cloves")]:
+            add(name, "Garlic", quantity)
+        for i in range(25):
+            add("Onion soup " + str(i+1), "Onion", "2" if i<6 else "1 cup")
+        for i, name in enumerate(["Chupe de Camarones", "Chilcano", "Ceviche Carretillero", "Pollo Saltado"]):
+            add(name, "Cilantro", "2 sprigs" if not i else "1/4 cup")
+        add("Same title", "Pepper", "1 tsp", "https://example.com/p?x=2&y=3")
+        add("Same title", "Pepper", "", "https://example.com/p?x=2&y=3")
+        add("Same title", "Pepper", "2 tsp")
+        add("Unit <b>test</b> " + "longname"*10, "Salt", "", "")
+        # Reproduce the long estimate queue, including items without recipe data.
+        names = ["Lemon-lime soda", "Garlic", "Onion", "Cilantro", "Pepper", "Salt", "Milk"]
+        shopping.save_items(names + [f"Unmeasured item {i}" for i in range(100)])
+        save_item_manual_qty("milk", "1 bottle + 2")
+        document = plans.load_shopping_plans()
+        document["lists"].append(dict(id="current", name="Current shopping list", checked={}, contributions=sources))
+        plans._save(document)
+    cookie = shop.client.get_cookie(shop.app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).parent / "browser" / "shopping_workspace.cjs"
+    result = run_browser(shop.app, f"require({json.dumps(str(script.resolve()))})",
+                         dict(cookie=dict(name=cookie.key,value=cookie.value), estimates="sources"))
+    assert result == {"errors":[]}
 

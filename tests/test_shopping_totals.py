@@ -40,6 +40,32 @@ def test_missing_unit_and_missing_amount_are_visible():
     assert summary("Garlic", "10 g", "3 cloves", "")["primary"]["status"] == "review"
 
 
+def test_recipe_source_reasons_preserve_requirements_and_valid_counts():
+    result = totals.summarize("Garlic", [
+        dict(label="Pescado a la Macho", quantity="¼ cup tablespoon"),
+        dict(label="Calamari Frito", quantity="1 tbsp", value="2", unit="tbsp", meal_plan_source_id="private"),
+        dict(quantity="2 tablespoons", manual=True),
+        dict(quantity=""),
+        dict(quantity="to taste"),
+    ])
+    conflict, plan, manual, missing, vague = result["sources"]
+    assert conflict["note"] == "Conflicting units" and conflict["quantity"] == "¼ cup tablespoon"
+    assert plan["kind"] == "meal_plan" and plan["requirement"] == "2 tbsp"
+    assert "meal_plan_source_id" not in plan and plan["quantity"] == "1 tbsp"
+    assert manual["kind"] == "manual" and result["totals"] == ["4 tbsp"]
+    assert missing["note"] == "Amount unspecified" and vague["note"] == "Check amount or unit"
+    assert "note" not in summary("Lemon", "2")["sources"][0]
+
+
+def test_known_mixed_units_and_forms_do_not_mark_recipes_missing():
+    cilantro = summary("Cilantro", "2 sprigs", "¼ cup", "¼ cup", "¼ cup")
+    assert cilantro["combination"] == "Mixed units · sprigs and cups"
+    assert cilantro["totals"] == ["2 sprigs", "3/4 cup"]
+    assert len(cilantro["sources"]) == 4 and not any(s.get("note") for s in cilantro["sources"])
+    milk = totals.summarize("Milk", [dict(quantity="1 bottle", package_size=s) for s in ("1 L","2 L")])
+    assert milk["combination"] == "Different product forms or sizes"
+
+
 def test_documented_raw_yield_preserves_exact_subtotals_and_originals():
     result = totals.summarize("Garlic", [
         dict(quantity="3 cloves", variant="minced"), dict(quantity="2 tsp", preparation="finely minced"),

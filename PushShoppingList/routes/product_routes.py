@@ -86,6 +86,8 @@ def shopping_estimates():
         return jsonify(ok=False, error="Invalid shopping action."), 400
     try:
         data = estimates.handle(uid, body)
+    except estimates.InvalidQuantity as error:
+        return jsonify(ok=False, error=str(error), quantity_id=error.quantity_id), 400
     except Changed as error:
         return jsonify(ok=False, error=str(error)), 409
     except ShoppingPlanError as error:

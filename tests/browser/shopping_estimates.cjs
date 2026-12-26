@@ -2,19 +2,30 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-module.exports = async ({page,loc,click,snap,paint,errors,output})=>{
+module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
     const audit = {title:await page.title(),url:page.url(),errors};
     page.on('console',m=>{if (['error','warning'].includes(m.type())) errors.push(m.text());});
     page.on('response',r=>{if (r.status()>=400) errors.push(r.status()+' '+r.url());});
     const drawer = '#shopCart', full='#sectionView', saved='#mealPlanShoppingListsDialog';
-    const editor = page.locator('.st-editor[open]');
+    const editor = page.locator('#shoppingReview[open]');
+    if (estimates==='dock') return require('./shopping_correction.cjs')({page,loc,click,snap,paint,errors,output,editor});
     const button = (root,n) => page.locator(root+' .st-estimate').filter({hasText:'('+n+')'});
     const item = (root,name) => page.locator(root+' .st-group').filter({has:page.locator('.st-toggle[aria-label^="'+name+',"]')}).first();
     const amount = (root,name) => item(root,name).locator('.st-lines b');
     const card = name=>editor.locator('section[aria-label="'+name+'"]');
+    const expand = async name=>{
+        const toggle = card(name).locator('.st-disclosure');
+        if (await toggle.getAttribute('aria-expanded')!=='true') await toggle.click();
+        await card(name).locator('.st-body').waitFor();
+        assert.equal(await editor.locator('.st-disclosure[aria-expanded=true]').count(),1);
+    };
     const action = async (root,label)=>root.getByRole('button',{name:label,exact:true}).click();
     const save = async label=>{
         await action(editor,label);
+        if (label==='Apply selected') {
+            await editor.getByText('Shopping totals saved.',{exact:false}).waitFor();
+            await editor.locator('[data-edit=back]').click();
+        }
         await editor.waitFor({state:'hidden'});
     };
     const size = async (width,height)=>{
@@ -23,6 +34,149 @@ module.exports = async ({page,loc,click,snap,paint,errors,output})=>{
     };
     await size(1920,1080);
     await click('.shop-cart');
+    if (estimates==='sources') {
+        const soda = card('Lemon-lime soda'), garlic = card('Garlic'), onion = card('Onion');
+        const toggle = row=>row.locator('.st-disclosure');
+        assert.ok(audit.title && new URL(audit.url).pathname==='/recipe/edit');
+        assert.equal(await page.locator('vite-error-overlay,nextjs-portal').count(),0);
+        const capture = async (state,width)=>{
+            await paint();
+            assert.ok(await editor.evaluate(d=>[d,...d.querySelectorAll('.st-cards,.st-disclosure,.st-origin,footer')]
+                .every(el=>el.scrollWidth<=el.clientWidth+1) && d.getBoundingClientRect().bottom<=innerHeight));
+            if(output) await editor.screenshot({path:path.join(output,`sources-${state}-${width}.png`)});
+        };
+        const requests=[];
+        page.on('request',r=>{if (r.url().includes('/api/shopping/estimates')) requests.push(r.postDataJSON().action)});
+        await page.locator('#shopCart .st-estimate').click();
+        await editor.getByText(/No reliable suggestions/).waitFor();
+        assert.equal(await editor.locator('section[data-edit-id]').count(),107);
+        assert.match(await toggle(soda).innerText(),/2 recipes/);
+        assert.match(await toggle(soda).innerText(),/1 known/);
+        assert.match(await soda.locator('.st-origin').first().innerText(),/Inca Kola[\s\S]*2[\s\S]*Missing unit/);
+        assert.match(await soda.locator('.st-origin').last().textContent(),/Passion Fruit \(Pitcher\)[\s\S]*1 bottle/);
+        assert.equal(await editor.locator('[data-choice]').count(),0);
+        for (const width of [1920,1340,1339,390,320]) {
+            await size(width,width>=1339?900:width===390?844:640);
+            await capture('expanded',width);
+            await toggle(soda).press('Enter');
+            assert.equal(await editor.locator('.st-body:visible').count(),0);
+            assert.match(await toggle(soda).innerText(),/Inca Kola/);
+            await capture('collapsed',width);
+            await expand('Lemon-lime soda');
+        }
+        await action(soda,'Set shopping total');
+        const input = soda.locator('input');
+        await input.fill('2 bottles');
+        await capture('edit',320);
+        await size(390,844);
+        await capture('edit',390);
+        await expand('Garlic');
+        assert.match(await toggle(soda).innerText(),/Selected · 2 bottles/);
+        assert.match(await toggle(garlic).innerText(),/12 recipes/);
+        assert.match(await garlic.locator('.st-flagged').innerText(),/Pescado a la Macho[\s\S]*¼ cup tablespoon[\s\S]*Conflicting units/);
+        const calamari=garlic.locator('.st-origin').filter({hasText:'Calamari Frito'});
+        assert.equal(await calamari.count(),1);
+        assert.equal(await calamari.locator('.st-contribution').count(),2);
+        await expand('Onion');
+        assert.match(await toggle(onion).innerText(),/6 missing units/);
+        assert.match(await toggle(onion).innerText(),/19 known/);
+        assert.equal(await onion.locator('.st-flagged:visible').count(),6);
+        assert.equal(await onion.locator('.st-origin:visible').count(),6);
+        await action(onion,'Show 19 known recipes');
+        assert.equal(await onion.locator('.st-origin:visible').count(),25);
+        await action(onion,'Hide known amounts');
+        assert.equal(await onion.locator('.st-origin:visible').count(),6);
+        await expand('Cilantro');
+        assert.match(await toggle(card('Cilantro')).innerText(),/Mixed units · sprigs and cups/);
+        assert.match(await toggle(card('Cilantro')).innerText(),/4 known/);
+        assert.equal(await card('Cilantro').locator('.st-flagged').count(),0);
+        await expand('Pepper');
+        const pepper=card('Pepper');
+        assert.match(await toggle(pepper).innerText(),/2 recipes/);
+        assert.equal(await pepper.locator('.st-flagged .st-contribution').count(),2);
+        assert.match(await pepper.textContent(),/Missing amount/);
+        assert.equal(await pepper.locator('.st-flagged a').count(),2);
+        const href = await pepper.locator('.st-flagged a[data-problem]').getAttribute('href');
+        assert.equal(new URL(href,audit.url).searchParams.get('url'),'https://example.com/p?x=2&y=3');
+        await expand('Salt');
+        assert.equal(await card('Salt').locator('a,b').count(),0);
+        assert.match(await card('Salt').innerText(),/<b>test<\/b>/);
+        await capture('long-name',390);
+        await expand('Milk');
+        assert.match(await toggle(card('Milk')).innerText(),/1 source/);
+        assert.match(await card('Milk').innerText(),/Manual quantity/);
+        await expand('Unmeasured item 99');
+        const last=card('Unmeasured item 99');
+        assert.equal(await last.locator('a').count(),0);
+        assert.match(await last.innerText(),/Missing amount/);
+        assert.ok(await last.evaluate(el=>{
+            const rect=el.getBoundingClientRect(), viewport=el.parentElement.getBoundingClientRect();
+            return rect.top>=viewport.top && rect.bottom<=viewport.bottom;
+        }));
+        assert.equal(await input.inputValue(),'2 bottles');
+        await expand('Lemon-lime soda');
+        await size(1920,1080);
+        await capture('edit',1920);
+        await action(soda,'Show 1 known recipe');
+        const link=soda.getByRole('link',{name:'Passion Fruit (Pitcher)'});
+        assert.equal(await link.getAttribute('target'),null);
+        const scroll = ()=>editor.locator('.st-cards').evaluate(el=>el.scrollTop);
+        const before=await scroll();
+        const href2=new URL(await link.getAttribute('href'),audit.url);
+        assert.equal(href2.searchParams.get('viewer_user_id'),'user-a');
+        assert.equal(href2.origin,new URL(audit.url).origin);
+        await page.keyboard.press('Escape');
+        assert.ok(await editor.isVisible());
+        await page.locator('.shop-cart').click();
+        assert.ok(await editor.isVisible());
+        assert.equal(await input.inputValue(),'2 bottles');
+        assert.equal(await scroll(),before);
+        assert.deepEqual(requests,['suggest']);
+        await input.fill('');
+        await expand('Garlic');
+        await action(editor,'Apply selected');
+        assert.ok(await input.evaluate(el=>document.activeElement===el));
+        assert.deepEqual(requests,['suggest']);
+        // An invalid *unit* is diagnosed by the server, including its row ID.
+        // Replay the validation payload without polluting the browser console.
+        await input.fill('2 mystery');
+        await expand('Onion');
+        await page.route('**/api/shopping/estimates?*',route=>{
+            const body=route.request().postDataJSON();
+            assert.equal(body.changes.length,1);
+            return route.fulfill({json:{ok:false,quantity_id:body.changes[0].id,error:'Include a unit'}});
+        },{times:1});
+        await action(editor,'Apply selected');
+        await soda.locator('input[aria-invalid=true]').waitFor();
+        assert.ok(await input.evaluate(el=>document.activeElement===el));
+        assert.equal(await input.inputValue(),'2 mystery');
+        await action(soda,'Skip');
+        assert.equal(await editor.locator('[type=submit]').isDisabled(),true);
+        await action(editor,'Cancel');
+        await page.evaluate(()=>window.aiPantryTheme.setPreference('light'));
+        await page.locator('#shopCart .st-estimate').click();
+        await editor.getByText(/No reliable suggestions/).waitFor();
+        assert.equal(await editor.locator('[data-choice]').count(),0);
+        await expand('Cilantro');
+        await editor.locator('.st-cards').evaluate(el=>{el.scrollTop=0});
+        await capture('light',1920);
+        await size(390,844);
+        await expand('Garlic');
+        await capture('light',390);
+        await editor.locator('[data-edit=back]').click();
+        assert.equal(await amount(drawer,'Lemon-lime soda').innerText(),'1 bottle');
+        const fallback = await page.evaluate(()=>{
+            const shared=window.ShoppingTotals;
+            const row={name:'Beans',quantity_id:'q',quantity_version:'v',primary:{status:'partial',display:'1 can'},totals:['1 can']};
+            const {amount,details}=shared.breakdown(row,'current');
+            return {amount,details,unsafe:shared.sourceLink({url:'javascript:alert(0)',label:'<b>unsafe</b>'},true)};
+        });
+        assert.match(fallback.amount,/1 can/);
+        assert.doesNotMatch(fallback.details,/href/);
+        assert.equal(fallback.unsafe,'&lt;b&gt;unsafe&lt;/b&gt;');
+        if(output) fs.writeFileSync(path.join(output,'sources-audit.json'),JSON.stringify(audit,null,2));
+        return;
+    }
     await button(drawer,3).waitFor();
     audit.drawer=await loc(drawer).innerText();
     assert.doesNotMatch(audit.drawer,/Review/);
@@ -39,7 +193,7 @@ module.exports = async ({page,loc,click,snap,paint,errors,output})=>{
     }
     await item(drawer,'Garlic').locator('.st-set').click();
     await editor.locator('input').fill('3 bulbs');
-    await page.keyboard.press('Escape');
+    await action(editor,'Cancel');
     assert.equal(await amount(drawer,'Garlic').innerText(),'Set quantity');
 
     let attempts = 0;
@@ -58,12 +212,19 @@ module.exports = async ({page,loc,click,snap,paint,errors,output})=>{
     const started = page.waitForRequest(endpoint);
     await button(drawer,3).evaluate(b=>{ b.click(); b.click(); });
     await started;
-    await action(editor,'Cancel');
+    await editor.locator('[data-edit=back]').click();
     release();
     await button(drawer,3).click();
     await editor.getByText('Temporarily unavailable',{exact:false}).first().waitFor();
     assert.equal(attempts,2);
+    await expand('Lemon-lime soda');
+    await action(card('Lemon-lime soda'),'Set shopping total');
+    await card('Lemon-lime soda').locator('input').fill('4 bottles');
     await action(editor,'Retry');
+    await editor.getByText(/1 suggested/).waitFor();
+    assert.equal(await card('Lemon-lime soda').locator('input').inputValue(),'4 bottles');
+    assert.equal(await card('Lemon-lime soda').locator('.st-disclosure').getAttribute('aria-expanded'),'true');
+    await expand('Garlic');
     await action(card('Garlic'),'Accept');
     assert.equal(attempts,3);
     assert.equal(await card('Garlic').locator('b').innerText(),'≈ 2 bulbs');
@@ -76,8 +237,10 @@ module.exports = async ({page,loc,click,snap,paint,errors,output})=>{
     await action(card('Garlic'),'Adjust');
     await card('Garlic').locator('input').fill('9 bulbs');
     await action(card('Garlic'),'Accept');
+    await expand('Yellow onion');
     await action(card('Yellow onion'),'Skip');
-    await action(card('Lemon-lime soda'),'Set quantity');
+    await expand('Lemon-lime soda');
+    await action(card('Lemon-lime soda'),'Set shopping total');
     await card('Lemon-lime soda').locator('input').fill('2 bottles');
     await snap('proposals');
     await save('Apply selected');
@@ -99,6 +262,7 @@ module.exports = async ({page,loc,click,snap,paint,errors,output})=>{
     await loc('#viewSwitcherSticky').evaluate(el=>el.scrollIntoView());
     await snap('full');
     await item(full,'Yellow onion').locator('.st-set').click();
+    await card('Yellow onion').locator('.st-disclosure').waitFor();
     await editor.locator('input').fill('3 each');
     await save('Save total');
     assert.equal(await amount(full,'Yellow onion').innerText(),'3');
@@ -114,6 +278,7 @@ module.exports = async ({page,loc,click,snap,paint,errors,output})=>{
     await click('#shopCart [data-shop=full]');
     await button(saved,3).waitFor();
     await item(saved,'Garlic').locator('.st-set').click();
+    assert.equal(await card('Garlic').locator('.st-origin a').count(),3);
     await editor.locator('input').fill('4 bulbs');
     await save('Save total');
     await button(saved,2).waitFor();
@@ -122,6 +287,7 @@ module.exports = async ({page,loc,click,snap,paint,errors,output})=>{
     await snap('saved');
     await item(saved,'Garlic').locator('.st-toggle').click();
     await action(item(saved,'Garlic'),'Clear');
+    assert.equal(await editor.locator('.st-disclosure').count(),0);
     await save('Clear total');
     await button(saved,3).waitFor();
     assert.equal(await amount(saved,'Garlic').innerText(),'Set quantity');

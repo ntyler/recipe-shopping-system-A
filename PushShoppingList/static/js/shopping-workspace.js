@@ -72,6 +72,7 @@
     }
     function close(restore=true) {
         if (!drawer) return;
+        if (drawer === review && review.hasAttribute('open')) return;
         drawer.hidden = true;
         drawer = null;
         opener.setAttribute('aria-expanded','false');
@@ -79,6 +80,12 @@
         if (restore) opener.focus({preventScroll:true});
     }
     function toggle(panel,trigger) {
+        if (drawer === review && review.hasAttribute('open')) {
+            if (panel===cart || panel===review) return window.shoppingReview.resume();
+            // Notifications can borrow this column. The cart returns to the
+            // still-mounted review without starting another suggestion run.
+            review.removeAttribute('open');
+        }
         if (drawer===panel) return close();
         if (drawer) {
             drawer.hidden = true;
@@ -98,7 +105,7 @@
     document.addEventListener('keydown',e=>{
         const nav = find('[data-app-mobile-nav-drawer]:not([hidden])');
         if ((!drawer && !nav) || find('dialog[open], [data-profile-menu-panel]:not([hidden]), .reading-more[aria-expanded=true], .reading-shortcuts[open]')) return;
-        if (e.key==='Escape' && drawer) {
+        if (e.key==='Escape' && drawer && drawer!==review) {
             // Let the search combobox dismiss its own popup before closing the drawer.
             if (e.target.closest('[data-global-search-form]')?.querySelector('[data-app-global-search][aria-expanded=true]')) return;
             e.preventDefault();
@@ -118,6 +125,7 @@
     shell.append(notice);
     notice.classList.add('shop-drawer');
     const cart = element('aside','shop-ui shop-drawer',shell);
+    const review = find('#shoppingReview');
     cart.id = 'shopCart';
     cart.hidden = true;
     cart.setAttribute('aria-label','Shopping list');
@@ -157,6 +165,7 @@
                 body:JSON.stringify({revision:state.revision,list:state.active,...body})}:{}),
         });
         if ([401,403].includes(res.status)) {
+            window.shoppingReview?.reset();
             close(false);
             modal.close();
             hideProduct();
@@ -205,6 +214,7 @@
         storeButton.title=[data.home,methodName(),place()?.label || 'No preference',place()?.address].filter(Boolean).join(' · ');
         storeButton.setAttribute('aria-label','Shopping location, '+storeButton.title);
         if (changed || rowsChanged || force || !cart.childElementCount) drawCart();
+        if (data.cartLoaded) window.shoppingReview?.reconcile(data.active,data.rows);
         if (changed && !product.hidden) drawProduct();
     }
     async function refresh() {
@@ -213,7 +223,7 @@
         const pending = cart.querySelector('[data-quantity-status]');
         if (drawer===cart && pending) pending.textContent='Loading quantities…';
         try {
-            const data=await api(drawer===cart?'cart':'');
+            const data=await api(drawer===cart || drawer===review?'cart':'');
             if (generation===id) display(data);
         } catch (error) {
             if (generation!==id) return;
@@ -511,7 +521,31 @@
             dialog('Result unavailable','This scan expired or the selection changed. Recheck the package for the current profile.'+btn('scan','Check product'));
         } catch (error) { message(error.message); }
     }
-    window.shoppingWorkspace={close,toggle,follow,refresh};
+    window.shoppingWorkspace={close,toggle,follow,refresh,
+        openList(id) {
+            if (find('#mealPlanShoppingListsDialog')) window.MealPlanShopping.openList(id,cartButton);
+            else {
+                sessionStorage.setItem('shop-list:'+viewer,id);
+                location.assign(home+'#shoppingListsPage');
+            }
+        },
+        review(show, returnToCart=false, scroll=0) {
+            if (show) {
+                if (drawer!==review) toggle(review,cartButton);
+                review.setAttribute('open','');
+                return;
+            }
+            review.removeAttribute('open');
+            if (drawer===review) close(!returnToCart);
+            if (returnToCart) {
+                toggle(cart,cartButton);
+                refresh().then(()=>{
+                    const list=cart.querySelector('.shop-scroll');
+                    if (list) list.scrollTop=scroll;
+                });
+            }
+        }
+    };
     function reflect() {
         if (history.state?.shop && state) openProduct(history.state.shop,false).catch(err=>message(err.message));
         else hideProduct();
@@ -538,6 +572,7 @@
         if (shop==='account') return find('[data-profile-menu-trigger]').click();
         if (shop==='rules') return;
         if (shop==='cart') {
+            if (window.shoppingReview?.resume()) return;
             toggle(cart,cartButton);
             if (drawer===cart) await refresh();
             return;
@@ -629,7 +664,7 @@
         const el=e.target.closest('[data-shop]');
         if (modal.contains(e.target) && e.target.closest('a')) modal.close();
         if (e.target.closest('[data-scan-recipe]')) sessionStorage.setItem('shop-scan:'+viewer,e.target.closest('a').href);
-        if (drawer && !drawer.contains(e.target) && !modal.contains(e.target) && !e.target.closest('#notificationBell,.shop-cart,.shop-location')
+        if (drawer && drawer!==review && !drawer.contains(e.target) && !modal.contains(e.target) && !e.target.closest('#notificationBell,.shop-cart,.shop-location')
             && !shell.hasAttribute('data-dock')) close(false);
         if (!product.hidden && e.target.closest('[data-app-nav-link],.app-sidebar a,.app-mobile-bottom-nav a,.app-global-search-dropdown a')) {
             alternatives=null;
@@ -667,6 +702,7 @@
         }).observe(watch,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden']});
     }
     refresh().then(()=>{
+        if (state) window.shoppingReview?.restore();
         reflect();
         for (const [key,target] of [['list','#shoppingListsPage'],['date','#mealPlannerPage']]) {
             const name='shop-'+key+':'+viewer;

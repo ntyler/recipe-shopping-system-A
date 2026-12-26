@@ -198,6 +198,32 @@ def _originals(sources):
                    "ref": (ref, index) if ref else None}
 
 
+def _invalid_measure(part, unit_label):
+    """Only flag a conflict when two distinct units are actually present."""
+    if not part:
+        return "Amount unspecified"
+    match = _NUMBER.fullmatch(normalize_fraction_text(part).strip())
+    if match:
+        words = (match[2] + " " + unit_label).split()
+        if len(words) == 2:
+            left, right = map(canonical_unit, words)
+            if left and right and left["name"] != right["name"]:
+                return "Conflicting units"
+    return "Check amount or unit"
+
+
+def _combination_reason(totals):
+    families = {family for _, family, _ in totals}
+    if len(families) > 1:
+        units = list(dict.fromkeys(units[0] for _, units in totals.values()))
+        if len(units) == 2:
+            return "Mixed units · " + " and ".join(display_unit(u, 2) for u in units)
+        return "Mixed units"
+    if len({attrs for attrs, _, _ in totals}) > 1:
+        return "Different product forms or sizes"
+    return "Different preparations"
+
+
 def summarize(name, sources):
     """Combine only compatible measurements and retain every contributing line."""
     details, parsed, seen = [], [], set()
@@ -216,6 +242,14 @@ def summarize(name, sources):
             raw = f"{source.get('value') or ''} {source.get('unit') or ''}".strip()
         detail = dict(label=source.get("label") or "Unknown source", quantity=raw,
                       ingredient=source.get("ingredient") or name, url=source.get("url") or "")
+        if source.get("manual"):
+            detail["kind"] = "manual"
+        elif source.get("meal_plan_source_id"):
+            detail["kind"] = "meal_plan"
+        elif source.get("editor"):
+            detail["editor"] = source["editor"]
+        elif source.get("snapshot"):
+            detail["snapshot"] = True
         details.append(detail)
         attributes, prep = _attributes(source, detail, product)
         if source.get("amount_unspecified"):
@@ -231,7 +265,7 @@ def summarize(name, sources):
         for part, unit_label in parts:
             pair = _parse(part, name, unit_label)
             if not pair:
-                detail["note"] = "Check amount or unit" if part else "Amount unspecified"
+                detail["note"] = _invalid_measure(part, unit_label)
                 continue
             amount, unit = pair
             if unit in ("", "each"):
@@ -269,6 +303,8 @@ def summarize(name, sources):
         lines.append(f"{value} · {variant}" if variant else value)
     primary = _primary(product, totals, partial)
     result = dict(totals=lines, sources=details, primary=primary)
+    if len(totals) > 1 and primary["status"] == "review":
+        result["combination"] = _combination_reason(totals)
     if primary["status"] in ("partial", "review"):
         if any(s.get("amount_unspecified") for s in sources):
             result["missing_demand"] = True
@@ -276,7 +312,9 @@ def summarize(name, sources):
         # identities. A name and a rounded display string aren't sufficient.
         from .shopping_workspace import key as fingerprint
         from .shopping_yields import YIELDS
-        result["quantity_basis"] = fingerprint(name, sources, lines, YIELDS.get(product))
+        # Navigation metadata is not a change to a shopper's previous approval.
+        basis = [{k: v for k, v in s.items() if k not in ("editor", "snapshot")} for s in sources]
+        result["quantity_basis"] = fingerprint(name, basis, lines, YIELDS.get(product))
     if len(lines) == 1:
         result["amount"] = lines[0]
     if partial or not lines:
@@ -305,6 +343,8 @@ def saved_groups(items, contributions, *, include_amounts=True):
                                     parts=parts.get((source["id"], member["id"])),
                                     amount_unspecified=source.get("amount_unspecified")))
         group.update(summarize(group["name"], sources))
+        for detail in group["sources"]:
+            detail["kind"] = "meal_plan"
         rows.append(group)
     return rows
 

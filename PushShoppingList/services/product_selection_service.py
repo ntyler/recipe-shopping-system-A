@@ -399,23 +399,40 @@ def load_item_quantity_context(items=None, *, for_shopping=False):
         recipe_data = preview_snapshot if has_preview_snapshot else load_saved_recipe_output(recipe.get("url", ""))
         if not recipe_data:
             continue
+        targets = []
         if has_preview_snapshot:
             resolved_ingredients = recipe_data.get("ingredients", [])
         else:
             recipe_data = recipe_data_with_sql_requirements(recipe.get("url", ""), recipe_data)
             selections = load_recipe_option_selections(recipe.get("url", ""))
-            resolved_ingredients = resolve_ingredient_requirements(recipe_data, selections)["items"]
+            resolution = resolve_ingredient_requirements(recipe_data, selections)
+            resolved_ingredients = resolution["items"]
         recipe_quantity = effective_recipe_quantity(recipe.get("quantity") or 1, recipe_data, meta)
 
         # Saved quantity maps cannot distinguish identical names in different
         # options, or a standard row from a component with the same name.
+        requirements = ingredient_requirements(recipe_data)
+        if for_shopping and not has_preview_snapshot:
+            # Match the resolver's flattened order before purchase grouping or scaling.
+            for requirement in requirements:
+                selected = resolution["selected_options"].get(requirement["id"])
+                option = next((o for o in requirement["options"] if o["id"] == selected), None)
+                if option:
+                    targets.extend(dict(requirement=requirement["id"], option=selected, component=i)
+                                   for i in range(len(option["items"])))
         has_choices = any(
             len(requirement["options"]) > 1
             or any(len(option["items"]) > 1 for option in requirement["options"])
-            for requirement in ingredient_requirements(recipe_data)
+            for requirement in requirements
         )
         use_scaled_meta = not has_preview_snapshot and not has_choices and scaled_recipe_metadata_matches(meta, recipe_quantity)
         scaled_ingredients = meta.get("scaled_ingredients", {}) if use_scaled_meta else {}
+        if for_shopping and scaled_ingredients:
+            # Name-indexed caches lose the distinction between repeated ingredients.
+            from collections import Counter
+            duplicates = Counter(normalize_item_key(i.get("ingredient")) for i in resolved_ingredients
+                                 if isinstance(i, dict) and i.get("ingredient"))
+            scaled_ingredients = {k: v for k, v in scaled_ingredients.items() if duplicates[normalize_item_key(k)] < 2}
         recipe_label = recipe.get("name") or recipe_data.get("recipe_title") or "Recipe"
         if for_shopping:
             recipe_label = recipe_data.get("recipe_title") or meta.get("name") or recipe_label
@@ -476,6 +493,10 @@ def load_item_quantity_context(items=None, *, for_shopping=False):
                 source = quantity_sources[purchase_group_key][-1]
                 if source["url"]:
                     source["ref"] = (normalize_recipe_url_key(source["url"]), index)
+                    if index < len(targets):
+                        source["editor"] = targets[index]
+                    elif has_preview_snapshot:
+                        source["snapshot"] = True
                 if structured:
                     source.update(value=value, unit=unit)
                 for field in ("size", "package_size", "preparation"):

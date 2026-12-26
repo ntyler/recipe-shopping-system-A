@@ -230,41 +230,186 @@
     }
     [data-st-list] .st-estimate svg { width:17px; height:17px; flex:none; }
     [data-st-list] .st-estimate:hover, #shopCart .st-estimate:hover { background:var(--app-primary-soft); }
-    [data-st-list] .st-estimate[hidden], #shopCart .st-estimate[hidden], dialog.st-editor [hidden] { display:none; }
+    [data-st-list] .st-estimate[hidden], #shopCart .st-estimate[hidden], aside.st-editor [hidden] { display:none; }
     .st-decision { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:5px 0; }
     .st-decision strong { margin-right:auto; }
     [data-st-list] .st-decision button { padding:3px 8px; min-height:30px; }
-    dialog.st-editor {
-        box-sizing:border-box; width:min(480px,calc(100vw - 24px)); max-width:none; color:var(--app-text);
+    aside.st-editor {
+        --st-pad:20px; --st-info:#16668c;
+        box-sizing:border-box; width:min(560px,calc(100vw - 24px)); max-width:none; color:var(--app-text);
         background:var(--shop-panel); padding:0; border:var(--shop-line); border-radius:16px;
         box-shadow:0 16px 48px #0005; margin:auto; font-size:1rem; overflow:hidden;
     }
-    dialog.st-editor::backdrop { background:rgb(0 10 18 / 58%); }
-    dialog.st-editor form { display:grid; grid-template-rows:auto minmax(0,1fr) auto; margin:0; max-height:min(84dvh,750px); }
-    dialog.st-editor :is(header,footer) { padding:16px 20px; }
-    dialog.st-editor h2 { margin:0; font-size:1.22rem; color:var(--app-text); }
-    dialog.st-editor p, dialog.st-editor .st-known { color:var(--app-muted); font-size:.93rem; margin:6px 0 0; line-height:1.45; }
-    dialog.st-editor [role=status]:not(:empty),dialog.st-editor [role=alert] { margin-top:10px; font-size:.95rem; }
-    dialog.st-editor [role=alert] { color:var(--shop-warning); }
-    dialog.st-editor .st-cards { overflow-y:auto; overscroll-behavior:contain; padding:0 20px; border-block:var(--shop-line); }
-    dialog.st-editor section { padding:16px 0; overflow-wrap:anywhere; }
-    dialog.st-editor section + section { border-top:var(--shop-line); }
-    dialog.st-editor .st-product { display:flex; justify-content:space-between; gap:8px; }
-    dialog.st-editor .st-product b { color:var(--shop-accent); }
-    dialog.st-editor .st-options,dialog.st-editor footer { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-    dialog.st-editor footer { justify-content:flex-end; }
-    dialog.st-editor :is(.st-options,label) { margin-top:12px; }
-    dialog.st-editor label { display:block; font-weight:600; font-size:.94rem; }
-    dialog.st-editor :is(button,input) {
+
+    html[data-public-auth-theme="dark"] aside.st-editor { --st-info:#8bc9ee; }
+    aside.st-editor form { display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto; margin:0; max-height:min(88dvh,780px); }
+    aside.st-editor :is(header,footer) { padding:16px var(--st-pad); overflow-wrap:anywhere; }
+    aside.st-editor header { text-align:left; max-height:32dvh; overflow-y:auto; }
+    aside.st-editor h2 { display:flex; gap:10px; text-align:left; margin:0; font-size:1.22rem; color:var(--app-text); align-items:center; }
+    aside.st-editor h2 svg { width:23px; height:23px; flex:none; color:var(--shop-accent); }
+    aside.st-editor p, aside.st-editor .st-known { color:var(--app-muted); font-size:.93rem; margin:6px 0 0; line-height:1.45; }
+    aside.st-editor [role=status]:not(:empty),aside.st-editor [role=alert] { margin-top:10px; font-size:.95rem; }
+    aside.st-editor [role=alert] { color:var(--shop-warning); }
+    aside.st-editor .st-cards { overflow-y:auto; overscroll-behavior:contain; scroll-padding-block:7px; border-block:var(--shop-line); }
+    aside.st-editor section { padding:0; overflow-wrap:anywhere; }
+    aside.st-editor [data-choice=clear] { padding:16px var(--st-pad); }
+    aside.st-editor section + section { border-top:var(--shop-line); }
+    aside.st-editor .st-product { display:flex; justify-content:space-between; gap:8px; margin-top:10px; }
+    aside.st-editor .st-product b { color:var(--shop-accent); }
+    aside.st-editor .st-options,aside.st-editor footer { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+    aside.st-editor footer { justify-content:flex-end; }
+    aside.st-editor :is(.st-options,label) { margin-top:12px; }
+    aside.st-editor label { display:block; font-weight:600; font-size:.94rem; }
+    aside.st-editor :is(button,input) {
         min-height:38px; width:auto; padding:7px 12px; font:inherit; font-weight:600;
         color:var(--app-text); background:transparent; border:var(--shop-line); border-radius:8px;
     }
-    dialog.st-editor input { display:block; margin-top:6px; width:100%; box-sizing:border-box; font-size:1rem; }
-    dialog.st-editor button { cursor:pointer; }
-    dialog.st-editor button:is(:hover,[aria-pressed=true]):enabled { background:var(--app-primary-soft); color:var(--shop-accent); border-color:currentColor; }
-    dialog.st-editor button[type=submit] { color:#03231b; background:var(--shop-fill); }
-    dialog.st-editor button:disabled { opacity:.5; cursor:default; }
-    dialog.st-editor :focus-visible, [data-st-list] [data-estimate]:focus-visible { outline:2px solid var(--shop-accent); outline-offset:2px; }
+    aside.st-editor input { display:block; margin-top:6px; width:100%; box-sizing:border-box; font-size:1rem; }
+    aside.st-editor button { cursor:pointer; }
+    aside.st-editor button:is(:hover,[aria-pressed=true]):enabled { background:var(--app-primary-soft); color:var(--shop-accent); border-color:currentColor; }
+    aside.st-editor button[type=submit] { color:#03231b; background:var(--shop-fill); }
+    aside.st-editor button:disabled { opacity:.5; cursor:default; }
+    aside.st-editor :focus-visible, [data-st-list] [data-estimate]:focus-visible { outline:2px solid var(--shop-accent); outline-offset:2px; }
+    aside.st-editor .st-icon {
+        flex:none; width:16px; height:16px; stroke:currentColor; stroke-width:1.85;
+        fill:none; stroke-linecap:round; stroke-linejoin:round; vertical-align:middle;
+    }
+    aside.st-editor .st-good, aside.st-editor .st-count,
+    aside.st-editor .st-selection { color:var(--shop-accent); }
+    aside.st-editor .st-attention, aside.st-editor .st-alert { color:var(--shop-warning); }
+    aside.st-editor .st-info-text { color:var(--st-info); }
+    aside.st-editor button.st-disclosure {
+        display:grid; width:100%; border:0; border-radius:0; padding:16px var(--st-pad);
+        grid-template-columns:46px minmax(0,1fr) auto; align-items:center; gap:5px 14px;
+        text-align:left; font-weight:500; line-height:1.4; font-size:.86rem; white-space:normal;
+    }
+    aside.st-editor button.st-disclosure:is(:hover,[aria-expanded=true]) {
+        color:var(--app-text); background:color-mix(in srgb,var(--st-info) 5%,var(--shop-panel));
+    }
+    aside.st-editor .st-disclosure:focus-visible, aside.st-editor [data-more]:focus-visible { outline-offset:-3px; }
+    aside.st-editor .st-disclosure strong { font-size:1.02rem; }
+    aside.st-editor .st-art {
+        grid-column:1; grid-row:1/3; width:100%; aspect-ratio:1;
+        background:url('../images/shopping-ingredients.svg') 100% center / 500% 100% no-repeat;
+    }
+    aside.st-editor .st-art-soda { background-position-x:0%; }
+    aside.st-editor .st-art-garlic { background-position-x:25%; }
+    aside.st-editor .st-art-onion { background-position-x:50%; }
+    aside.st-editor .st-art-herb { background-position-x:75%; }
+    aside.st-editor :is(.st-issue,.st-count,.st-confirmed) { display:flex; align-items:center; gap:5px; min-width:0; }
+    aside.st-editor :is(.st-count,.st-confirmed) { justify-self:end; font-variant-numeric:tabular-nums; }
+    aside.st-editor .st-count { font-weight:600; }
+    aside.st-editor .st-confirmed { color:var(--app-muted); margin-right:21px; }
+    aside.st-editor .st-issue .st-brief { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+    aside.st-editor .st-selection { grid-column:2/-1; font-weight:600; }
+    aside.st-editor [data-choice=skip] .st-selection { color:var(--app-muted); }
+    aside.st-editor [aria-expanded=true] .st-down { transform:rotate(180deg); }
+    aside.st-editor .st-disclosure[aria-expanded=true] .st-issue .st-brief,
+    aside.st-editor [aria-expanded=true] :is(.st-brief,.st-selection),
+    aside.st-editor [aria-expanded=false] .st-expanded { display:none; }
+    aside.st-editor .st-body { padding:0 var(--st-pad) 16px; background:color-mix(in srgb,var(--st-info) 5%,var(--shop-panel)); }
+    aside.st-editor .st-origins { background:var(--shop-panel); border-radius:9px; border:var(--shop-line); overflow:hidden; }
+    aside.st-editor .st-origins ul { list-style:none; padding:0; margin:0; }
+    aside.st-editor .st-origin {
+        display:grid; grid-template-columns:16px minmax(0,1fr) minmax(64px,auto); gap:10px; align-items:center;
+        padding:10px 13px; font-size:.88rem; font-weight:600; line-height:1.45;
+    }
+    aside.st-editor .st-flagged { background:color-mix(in srgb,var(--shop-warning) 9%,var(--shop-panel)); }
+    aside.st-editor :is(.st-origin+.st-origin,ul+ul,button[data-more]) { border-top:var(--shop-line); }
+    aside.st-editor .st-origin a { color:var(--app-text); text-decoration:underline; text-decoration-color:var(--app-muted); text-underline-offset:3px; }
+    aside.st-editor .st-origin a:hover { color:var(--shop-accent); }
+    aside.st-editor .st-origin > span:last-child { text-align:right; font-variant-numeric:tabular-nums; max-width:190px; }
+    aside.st-editor .st-origin :is(small,.st-contribution) { display:block; }
+    aside.st-editor .st-origin small { font-weight:400; font-size:.8rem; }
+    aside.st-editor .st-origin .st-context { color:var(--app-muted); }
+    aside.st-editor .st-contribution+.st-contribution { margin-top:6px; border-top:var(--shop-line); padding-top:6px; }
+    aside.st-editor .st-contribution .st-icon { width:14px; height:14px; }
+    aside.st-editor button[data-more] {
+        width:100%; color:var(--shop-accent); border-width:1px 0 0; border-radius:0; font-size:.85rem;
+    }
+    aside.st-editor .st-known { font-size:.83rem; }
+    aside.st-editor .st-known summary { cursor:pointer; }
+    aside.st-editor [data-edit=adjust]:first-child { border-color:var(--shop-accent); color:var(--shop-accent); }
+    aside.st-editor input[aria-invalid=true] { border-color:var(--shop-warning); }
+    @media (max-width:520px) {
+        aside.st-editor { --st-pad:12px; width:calc(100vw - 14px); }
+        aside.st-editor button.st-disclosure { grid-template-columns:32px minmax(0,1fr) auto; gap:5px 8px; font-size:.8rem; }
+        aside.st-editor .st-disclosure strong { font-size:.95rem; }
+        aside.st-editor .st-confirmed { margin-right:0; }
+        aside.st-editor .st-origin { gap:7px; padding:10px 8px; font-size:.85rem; }
+        aside.st-editor .st-origin > span:last-child { max-width:32vw; }
+        aside.st-editor :is(button,input) { min-height:44px; padding-inline:10px; }
+        aside.st-editor h2 { font-size:1.1rem; }
+        aside.st-editor :is(header,footer) { padding-block:12px; }
+    }
+    /* Quantity review shares the cart column, independent of recipe scrolling. */
+    #shoppingReview { --st-pad:14px; margin:0; }
+    #shoppingReview form { height:100%; max-height:none; min-height:0; }
+    #shoppingReview header { padding-top:0; padding-bottom:13px; }
+    #shoppingReview h2 { font-size:1.1rem; gap:7px; }
+    #shoppingReview h2 svg { width:20px; height:20px; }
+    #shoppingReview .st-navigation, #shoppingReview .st-next {
+        display:flex; align-items:center; justify-content:space-between; gap:6px;
+    }
+    #shoppingReview .st-navigation { padding:5px 0; margin-bottom:13px; border-bottom:var(--shop-line); }
+    #shoppingReview header [data-edit=retry] { color:var(--shop-accent); padding:2px 0; min-height:28px; border:0; font-size:.88rem; }
+    #shoppingReview .st-navigation button { color:var(--shop-accent); border:0; padding:4px; font-size:.91rem; }
+    #shoppingReview [data-edit=close] { color:var(--app-muted); font-size:1.5rem; min-width:38px; }
+    #shoppingReview button.st-disclosure { padding:13px var(--st-pad); grid-template-columns:38px minmax(0,1fr) auto; gap:4px 8px; }
+    #shoppingReview .st-disclosure strong { font-size:1rem; }
+    #shoppingReview .st-confirmed { margin:0; }
+    #shoppingReview .st-origin { display:block; padding:10px; }
+    #shoppingReview .st-origin:has([data-editing="Editing"]) { box-shadow:inset 3px 0 var(--shop-warning); }
+    #shoppingReview .st-origin:has([data-editing="Saved"]) { box-shadow:inset 3px 0 var(--shop-accent); }
+    #shoppingReview .st-contribution>div { display:flex; align-items:center; gap:6px; }
+    #shoppingReview .st-contribution a { display:flex; align-items:center; gap:6px; flex:1; min-width:0; }
+    #shoppingReview .st-contribution a::after { content:'✎'; margin-left:auto; text-decoration:none; color:var(--shop-accent); font-size:1rem; }
+    #shoppingReview .st-contribution small { margin:3px 0 0 20px; font-size:.86rem; }
+    #shoppingReview .st-contribution[data-editing]::after {
+        content:attr(data-editing); color:var(--shop-accent); display:block; margin-left:20px; font-size:.85rem;
+    }
+    #shoppingReview .st-next { flex-basis:100%; color:var(--app-muted); font-size:.9rem; }
+    #shoppingReview .st-next button { color:var(--shop-accent); }
+    #shoppingReview footer { padding-block:10px; }
+    #shoppingReview form:not(:has([data-choice])) footer:has(.st-next) [data-edit=cancel],
+    #shoppingReview footer:has(.st-next) [type=submit]:disabled { display:none; }
+    #shoppingReview footer:not(:has(.st-next)) [data-edit=cancel] { display:block; }
+    #shoppingReview .st-options button { padding-inline:9px; }
+    #shoppingReview .st-options { gap:6px; }
+    #shoppingReview .st-selection { overflow-wrap:anywhere; }
+    #shoppingReview .st-cards { min-height:0; }
+    #recipePreviewPage .st-target { border-radius:7px 7px 0 0; background:color-mix(in srgb,var(--shop-warning) 10%,var(--shop-panel)); }
+    #recipePreviewPage .st-correction {
+        list-style:none; display:block; box-sizing:border-box; width:100%; padding:14px;
+        border:1px solid var(--shop-warning); border-left-width:3px; border-radius:8px;
+        color:var(--app-text); background:color-mix(in srgb,var(--shop-warning) 8%,var(--shop-panel));
+        font-size:1rem; line-height:1.45; overflow-wrap:anywhere; scroll-margin-block:110px;
+    }
+    #recipePreviewPage .st-correction p, #recipePreviewPage .st-correction [role=alert] {
+        color:var(--shop-warning); font-size:.9rem; margin:5px 0;
+    }
+    #recipePreviewPage .st-fields, #recipePreviewPage .st-save { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+    #recipePreviewPage .st-fields label { flex:1 1 90px; min-width:0; color:var(--app-muted); font-size:.9rem; }
+    #recipePreviewPage .st-fields label:last-child { flex-grow:1.4; }
+    #recipePreviewPage .st-fields label:first-child { flex-basis:66px; }
+    #recipePreviewPage .st-fields label:nth-child(2) { flex-basis:124px; }
+    #recipePreviewPage .st-correction :is(button,input) {
+        color:var(--app-text); border:var(--shop-line); border-radius:6px; padding:7px 10px;
+        background:var(--shop-panel); font:inherit; min-height:38px; box-sizing:border-box; max-width:100%;
+    }
+    #recipePreviewPage .st-correction button { cursor:pointer; font-weight:600; white-space:normal; }
+    #recipePreviewPage .st-correction input { width:100%; display:block; margin-top:4px; }
+    #recipePreviewPage .st-correction :focus-visible { outline:2px solid var(--shop-accent); outline-offset:2px; }
+    #recipePreviewPage .st-correction input:invalid { border-color:var(--shop-warning); }
+    #recipePreviewPage .st-correction [data-correct] { background:var(--shop-fill); color:#03231b; }
+    @media (min-width:1340px) {
+        #recipePreviewPage .st-correction [data-return] { display:none; }
+    }
+    @media (max-width:520px) {
+        #shoppingReview { --st-pad:10px; }
+        #shoppingReview button.st-disclosure { grid-template-columns:32px minmax(0,1fr) auto; }
+        #shoppingReview .st-navigation button, #recipePreviewPage .st-correction :is(button,input) { min-height:44px; }
+    }
     [data-st-list] .st-toggle, #shopCart .shop-line-name .st-toggle {
         display:flex; align-items:center; justify-content:flex-end; width:auto; min-width:0; min-height:34px;
         background:none; color:var(--app-text); border:0; border-radius:6px; padding:3px 5px;

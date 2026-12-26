@@ -5,7 +5,16 @@
     const esc = value => String(value ?? '').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
     const key = list => 'shopping-totals:' + JSON.stringify([viewer,list]);
     const mode = list => sessionStorage.getItem(key(list)) === 'detailed' ? 'detailed' : 'combined';
+    const exceptionKey = 'shopping-disclosures:'+viewer;
     const exceptions = new Map();
+    try {
+        for (const [list,values] of JSON.parse(sessionStorage.getItem(exceptionKey)||'[]'))
+            exceptions.set(list,new Map(values));
+    } catch { exceptions.clear(); }
+    function remember() {
+        try {sessionStorage.setItem(exceptionKey, JSON.stringify([...exceptions].map(([list, values])=>[list,[...values]])));}
+        catch { /* Keep disclosures in memory if tab storage is full. */ }
+    }
 
     function switcher(list, rows) {
         const count = rows.filter(row=>['partial','review'].includes(row.primary?.status)).length;
@@ -13,13 +22,35 @@
         return `<div class="st-actions"><div class="st-switch" role="group" aria-label="Shopping quantities">
             ${['Combined','Detailed'].map(text => `<button type="button" data-st-mode="${text.toLowerCase()}"
             aria-pressed="${mode(list)===text.toLowerCase()}">${text}</button>`).join('')}</div>
-            <button type="button" class="st-estimate" data-estimate="bulk" aria-haspopup="dialog" ${count?'':'hidden'}>
+            <button type="button" class="st-estimate" data-estimate="bulk" aria-controls="shoppingReview" ${count?'':'hidden'}>
             ${sparkle}<span>Estimate missing quantities (${count})</span></button></div>`;
     }
     function references(primary) {
         const links = (primary?.references||[]).filter(ref=>ref.url.startsWith('https://')).map(ref=>
             `<a target="_blank" rel="noopener noreferrer" href="${esc(ref.url)}">${esc(ref.label)}</a>`);
         return links.length ? `<div class="st-references">Sources · ${links.join(' · ')}</div>` : '';
+    }
+    // Only link to the app's viewer-scoped preview. URLs are ingredient data.
+    function recipeUrl(source) {
+        if (!source.url || source.kind==='manual') return '';
+        try {
+            const url = new URL(source.url);
+            if (url.host && !url.username && !url.password &&
+                ['http:', 'https:', 'manual:', 'uploaded:'].includes(url.protocol)) return source.url;
+        } catch { /* Unlinked sources still have a readable label. */ }
+        return '';
+    }
+    function sourceLink(source, newTab=false) {
+        const url = recipeUrl(source);
+        const label = esc(source.label || 'Unknown source');
+        if (!url) return label;
+        const target = new URLSearchParams({viewer_user_id:viewer,url});
+        const attrs = newTab ? ' target="_blank" rel="noopener noreferrer"' : '';
+        return `<a href="/recipe/edit?${esc(target)}#recipe-preview"${attrs}>${label}</a>`;
+    }
+    function sourceNotes(source) {
+        return [source.size,source.package_size,source.preparation,source.variant,
+            source.purchase && 'Buy as '+source.purchase].filter(Boolean).join(' · ');
     }
     function breakdown(row, list) {
         // Native retail package labels already contain the purchased count.
@@ -45,25 +76,22 @@
         const approved = status==='accepted' || status==='manual';
         const edit = status==='review' && row.quantity_version;
         const info = row.quantity_version ? esc(JSON.stringify({name:row.name,id:row.quantity_id,
-            version:row.quantity_version,primary:row.primary,totals,
-            unresolved:row.sources.filter(s=>s.note).map(s=>[s.quantity,s.note].filter(Boolean).join(' · '))})) : '';
+            version:row.quantity_version,primary:row.primary,totals,combination:row.combination,
+            missingDemand:row.missing_demand,sources:row.sources || []})) : '';
         const amount = `<span class="st-quantity" data-quantity-id="${esc(row.quantity_id)}" data-quantity-info="${info}">
-            ${edit?`<button type="button" class="st-set" data-estimate="edit" aria-haspopup="dialog" aria-label="Set quantity for ${esc(row.name)}">${amounts}</button>`:''}
+            ${edit?`<button type="button" class="st-set" data-estimate="edit" aria-controls="shoppingReview" aria-label="Set quantity for ${esc(row.name)}">${amounts}</button>`:''}
             <button type="button" class="st-toggle" aria-expanded="${open}" data-st-id="${esc(id)}"
             aria-label="${esc(label)}">${edit?'':amounts}</button></span>`;
         const subtotals = totals.length > 1 || (approved && totals.length) ? `<div class="st-basis">${totals.map(esc).join(' + ')}</div>` : '';
         const tools = info ? `<div class="st-decision">
             ${approved?`<strong>${status==='manual'?'Manual total':'Accepted estimate'}</strong>`:''}
-            <button type="button" data-estimate="edit" aria-haspopup="dialog">${approved?'Edit':'Set quantity'}</button>
+            <button type="button" data-estimate="edit" aria-controls="shoppingReview">${approved?'Edit':'Set quantity'}</button>
             ${approved?'<button type="button" data-estimate="clear">Clear</button>':''}</div>` : '';
         const reason = explanation ? `<div class="st-basis">${esc(explanation)}${references(row.primary)}</div>` : '';
         const details = `<div class="st-sources" ${open?'':'hidden'}>${tools}${subtotals}${reason}<ul>${(row.sources||[]).map(source=>{
-            const label = esc(source.label);
-            const target = new URLSearchParams({viewer_user_id:viewer,url:source.url});
-            const link = source.url ? `<a href="/recipe/edit?${esc(target)}#recipe-preview">${label}</a>` : label;
+            const link = sourceLink(source);
             const original = source.ingredient && source.ingredient.toLowerCase()!==row.name.toLowerCase();
-            const notes = [source.size,source.package_size,source.preparation,source.variant,
-                source.purchase && 'Buy as '+source.purchase].filter(Boolean).join(' · ');
+            const notes = sourceNotes(source);
             return `<li><span>${link}${original?`<small>${esc(source.ingredient)}</small>`:''}</span>
                 <span>${esc(source.quantity)}${notes?`<small>${esc(notes)}</small>`:''}${source.note?`<em>${esc(source.note)}</em>`:''}</span></li>`;
         }).join('')}</ul></div>`;
@@ -84,12 +112,14 @@
             const open = button.getAttribute('aria-expanded')!=='true';
             if (!exceptions.has(list)) exceptions.set(list,new Map());
             exceptions.get(list).set(button.dataset.stId,open);
+            remember();
             expand(button,open);
             return;
         }
         const value = button.dataset.stMode;
         sessionStorage.setItem(key(list),value);
         exceptions.delete(list);
+        remember();
         document.querySelectorAll('[data-st-list]').forEach(root=>{
             if (root.dataset.stList!==list) return;
             root.querySelectorAll('[data-st-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.stMode===value)));
@@ -139,7 +169,8 @@
         return `<div data-st-list="${esc(list.id)}">${switcher(list.id,list.groups)}<div class="meal-shopping-list-editor">
             ${packages+groups || '<p class="meal-shopping-empty">This list has no items.</p>'}</div></div>`;
     }
-    window.ShoppingTotals = {mountCurrent, switcher, breakdown, saved, status, esc, references};
+    window.ShoppingTotals = {mountCurrent, switcher, breakdown, saved, status, esc, references,
+        recipeUrl, sourceLink, sourceNotes};
     mountCurrent();
 })();
 

@@ -8299,6 +8299,7 @@ def save_editable_recipe_ingredient(
     *,
     ingredient_ref=None,
     recipe_id="",
+    expected_revision=None,
 ):
     original_url = str(original_url or "").strip()
     ingredient = ingredient if isinstance(ingredient, dict) else None
@@ -8328,6 +8329,8 @@ def save_editable_recipe_ingredient(
                 status_code=404,
             )
 
+        if expected_revision is not None and recipe_edit_revision(existing_data) != expected_revision:
+            return recipe_save_error("stale_recipe", "Recipe changed. Reload before saving.", status_code=409)
         saved_recipe_id = nullable_string(existing_data.get("recipe_id")) or ""
         requested_recipe_id = nullable_string(recipe_id) or ""
         if saved_recipe_id and requested_recipe_id and saved_recipe_id != requested_recipe_id:
@@ -8450,6 +8453,8 @@ def save_editable_recipe_ingredient(
         else:
             recipe_data["ingredients"][target_index] = saved_ingredient
         recipe_data["updated_at"] = now_iso()
+        if expected_revision is not None:
+            recipe_data["_editor_version"] = uuid.uuid4().hex
         source_url = str(recipe_data.get("source_url") or original_url).strip() or original_url
         previous_recipe_data = load_recipe_ingredients()
         previous_ingredients = resolved_recipe_shopping_item_names(existing_data)
