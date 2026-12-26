@@ -322,8 +322,20 @@ def test_update_repeated_bundle_component_only():
     assert updated["options"][0]["items"][1]["preparation"] == "minced"
 
 
-@pytest.mark.parametrize("scenario", ["dock", "units"])
+@pytest.mark.parametrize("scenario", ["dock", "units", "display"])
 def test_shopping_correction_browser(shop, correction_recipes, scenario):
+    if scenario == "display":
+        from PushShoppingList.services import recipe_edit_service as editor
+        from test_shopping_workspace import URL
+        with shop.app.test_request_context("/"):
+            session["user_id"] = "user-a"
+            original = editor.load_recipe_output(URL)
+            editor.save_recipe_output(URL, dict(original, ingredients=[
+                dict(ingredient="lemon", quantity="2", unit="each", preparation="juiced and zested"),
+                dict(ingredient="onion", quantity="2", size="large", unit="piece", preparation="sliced"),
+                dict(ingredient="garlic", quantity="2", unit="clove", preparation="minced"),
+                dict(ingredient="flour", quantity="1", unit="cup"),
+            ]))
     cookie = shop.client.get_cookie(shop.app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).parent / "browser" / "shopping_workspace.cjs"
     result = run_browser(shop.app, f"require({json.dumps(str(script.resolve()))})",

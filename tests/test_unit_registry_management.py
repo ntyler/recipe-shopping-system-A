@@ -612,13 +612,14 @@ def test_units_page_renders_clickable_recipe_counts_and_usage_dialog(
     soup = BeautifulSoup(response.get_data(as_text=True), "html.parser")
     headers = [
         header.get_text(" ", strip=True)
-        for header in soup.select(".unit-master-table-head [role='columnheader']")[:7]
+        for header in soup.select(".unit-master-table-head [role='columnheader']")[:8]
     ]
     assert headers == [
         "Order",
         "Canonical name",
         "Accepted aliases",
         "Category",
+        "Recipe Display",
         "Used in",
         "Source",
         "Action",

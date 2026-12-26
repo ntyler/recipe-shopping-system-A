@@ -61,7 +61,7 @@ const artifacts = process.env.AI_PANTRY_BROWSER_ARTIFACTS;
         const volumeOrder = () => page.locator('[data-category="volume"] [data-unit-master-row]').evaluateAll(rows => rows.map(r => r.dataset.unitId));
         const assertCollapsed = async r => {
             assert(!await expanded(r)); assert(await display(r).isVisible());
-            for (const selector of ['.unit-master-aliases', '.unit-master-category-cell', '.unit-master-source-badge', '.unit-master-action-cell']) {
+            for (const selector of ['.unit-master-aliases', '.unit-master-category-cell', '.unit-master-display-cell', '.unit-master-source-badge', '.unit-master-action-cell']) {
                 assert(await r.locator(selector).isHidden(), `${selector} is hidden while collapsed`);
             }
             assert.equal(await name(r).count(), 0);
@@ -75,7 +75,7 @@ const artifacts = process.env.AI_PANTRY_BROWSER_ARTIFACTS;
             await shot(`units-mobile-page-${width}.png`);
             assert.equal(await page.title(), 'Units'); assert(page.url().endsWith('/admin/master-data/units'));
             assert.equal(await page.locator('vite-error-overlay, nextjs-portal').count(), 0);
-            assert.equal(await page.locator('[data-unit-master-row]').count(), 38);
+            assert.equal(await page.locator('[data-unit-master-row]').count(), 39);
             assert.equal(await page.locator('[data-unit-row-save]:visible').count(), 0);
             assert.equal(await page.locator('[data-unit-row-toggle][aria-expanded="true"]').count(), 0);
             assert.match(await page.locator('[data-category="volume"] > header').innerText(), /Volume[\s\S]*\d+ units/);
@@ -84,7 +84,7 @@ const artifacts = process.env.AI_PANTRY_BROWSER_ARTIFACTS;
             await assertCollapsed(compactRow);
             const compact = await geometry(compactRow);
             assert(compact.row.height <= 72, `Compact resting row at ${width}px: ${compact.row.height}`);
-            assert.equal(compact.row.height, reference.height);
+            assert.equal(compact.row.height, 69, '44px touch target with two 12px insets and a divider');
             assert.equal(compact.padding, reference.padding);
             assert.equal(compact.divider, reference.divider);
             assert.equal(compact.background, 'rgba(0, 0, 0, 0)');
@@ -115,6 +115,7 @@ const artifacts = process.env.AI_PANTRY_BROWSER_ARTIFACTS;
                 assert(boxes.plus.width >= 44 && boxes.plus.height >= 44 && boxes.plus.right <= boxes.row.right);
                 for (const chip of boxes.chips) assert(chip.right <= boxes.plus.x || chip.bottom <= boxes.plus.y || chip.y >= boxes.plus.bottom);
                 assert(await r.locator('.unit-master-source-badge').isVisible());
+                assert(await r.locator('[data-unit-row-display]').isVisible());
                 assert(await r.locator('[data-unit-row-activate="category"]').isVisible());
                 if (fixture.category === categoryId) assert.equal(await r.locator('[data-unit-row-activate="category"]').innerText(), categoryName);
                 await transparent(r); assert(await viewportFits());
@@ -207,8 +208,8 @@ const artifacts = process.env.AI_PANTRY_BROWSER_ARTIFACTS;
             await page.waitForTimeout(450);
             // Auto-scroll can select a later row than the original pointer coordinates imply.
             await page.waitForFunction(previous => JSON.stringify([...document.querySelectorAll('[data-category="volume"] [data-unit-master-row]')].map(r => r.dataset.unitId)) !== JSON.stringify(previous), dragOrderBefore);
-            await toggle(dragRow).tap();
-            await page.waitForFunction(id => document.querySelector(`[data-unit-id="${id}"] [data-unit-row-toggle]`).getAttribute('aria-expanded') === 'true', dragId);
+            await reveal(dragRow);
+            await expand(dragRow);
             assert(await expanded(dragRow)); assert(await save(dragRow).isEnabled());
             assert.deepEqual((await registry()).units.filter(u => u.category === 'volume').map(u => u.id), orderAfter);
             await reveal(dragRow);

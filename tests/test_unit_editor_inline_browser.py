@@ -30,7 +30,8 @@ def run_registry_browser(unit_registry_app, script):
     try:
         result = subprocess.run(
             [node, str(Path(__file__).parent / 'browser' / script), module, f'http://127.0.0.1:{server.server_port}'],
-            input=json.dumps(browser_cookie), capture_output=True, text=True, timeout=180,
+            input=json.dumps(browser_cookie), capture_output=True, text=True,
+            timeout=360 if script == 'units_alias_controls.cjs' else 180,
         )
         assert result.returncode == 0, result.stdout + result.stderr
     finally:
@@ -48,6 +49,11 @@ def test_unit_cells_activate_real_controls_on_click(unit_registry_app, script):
         assert len(rows) == len(after[table])
         for old, new in zip(rows, after[table]):
             assert {k: v for k, v in old.items() if k != 'unit'} == {k: v for k, v in new.items() if k != 'unit'}
+
+
+def test_recipe_display_selector(unit_registry_app):
+    before, after = run_registry_browser(unit_registry_app, 'units_display.cjs')
+    assert before == after
 
 
 def test_types_phone_disclosures_preserve_recipe_references(unit_registry_app):

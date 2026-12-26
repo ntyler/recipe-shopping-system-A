@@ -85,7 +85,7 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
                 </label>
             </div>
             <p id="unitMasterOrderHelp" class="sr-only">Drag units within their category, or focus a drag handle and use Arrow Up, Arrow Down, Home, or End. Order is saved with the row. Choose Save to keep changes or press Escape to cancel. Clear the search to reorder.</p>
-            <div class="unit-master-draft-table master-data-registry-table" data-unit-draft-home role="table" aria-colcount="7" aria-label="New unit" hidden></div>
+            <div class="unit-master-draft-table master-data-registry-table" data-unit-draft-home role="table" aria-colcount="8" aria-label="New unit" hidden></div>
             <div class="unit-master-category-list" data-unit-master-category-list>
                 {% for category in master_data.categories %}
                     <section class="unit-master-category master-data-registry-category"
@@ -96,12 +96,13 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
                             <h3 id="unitCategory-{{ category.key }}">{{ category.label }}</h3>
                             <span data-unit-master-category-count-label>{{ category.units | length }} units</span>
                         </header>
-                        <div class="unit-master-table master-data-registry-table" role="table" aria-colcount="7" aria-label="{{ category.label }} units">
+                        <div class="unit-master-table master-data-registry-table" role="table" aria-colcount="8" aria-label="{{ category.label }} units">
                             <div class="unit-master-table-head" role="row">
                                 <span role="columnheader">Order</span>
                                 <span role="columnheader">Canonical name</span>
                                 <span role="columnheader">Accepted aliases</span>
                                 <span role="columnheader">Category</span>
+                                <span role="columnheader">Recipe Display</span>
                                 <span role="columnheader">Used in</span>
                                 <span role="columnheader">Source</span>
                                 <span role="columnheader">Action</span>
@@ -158,6 +159,10 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
                                             <button type="button" class="unit-master-inline-value" data-unit-row-activate="category"
                                                 aria-haspopup="menu" aria-label="Edit category for {{ unit.name }}">{{ category.label }}</button>
                                             <small id="unitRowCategoryError-{{ unit.id }}" class="unit-master-field-error" data-unit-row-category-error aria-live="polite" hidden></small>
+                                        </div>
+                                        <div class="unit-master-display-cell" role="cell" data-mobile-label="Recipe Display">
+                                            <button type="button" data-unit-row-display aria-haspopup="dialog" aria-expanded="false"
+                                                aria-controls="unitDisplayOptions" aria-label="Recipe display for {{ unit.name }}">{{ {'hidden':'Hide unit', 'automatic':'Automatic'}.get(unit.recipe_display_mode, 'Always show') }}</button>
                                         </div>
                                         <div class="unit-master-usage" role="cell" data-mobile-label="Used in">
                                             {% if unit.recipe_count %}
@@ -225,7 +230,7 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
                     <button type="button" class="secondary" data-unit-master-cancel>Close aliases</button>
                 </footer>
             </form>
-            <div class="unit-master-add-footer unit-master-draft-table master-data-registry-table" role="table" aria-colcount="7" aria-label="New unit">
+            <div class="unit-master-add-footer unit-master-draft-table master-data-registry-table" role="table" aria-colcount="8" aria-label="New unit">
                 <button type="button"
                         class="unit-master-add-shortcut"
                         aria-controls="unitMasterDraft"
@@ -236,6 +241,22 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
                 </button>
             </div>
         </section>
+
+        <template data-unit-display-icons>
+            <span data-icon="always" aria-hidden="true">{{ shell.svg_icon("eye") }}</span>
+            <span data-icon="hidden" aria-hidden="true">{{ shell.svg_icon("eye") }}</span>
+            <span data-icon="automatic" aria-hidden="true">{{ shell.svg_icon("sparkles") }}</span>
+            <span data-icon="expand" aria-hidden="true">{{ shell.svg_icon("chevron-down") }}</span>
+        </template>
+        <div id="unitDisplayOptions" class="unit-display-options" popover="auto" role="dialog" aria-labelledby="unitDisplayHeading" aria-describedby="unitDisplayHint">
+            <strong id="unitDisplayHeading">Recipe display</strong>
+            <div data-display-modes></div>
+            <p id="unitDisplayHint">Automatic hides “each” and omits “piece” when a size is given. Other units stay visible.</p>
+            <div data-display-warning hidden>
+                <p role="alert">Hiding this unit may make recipe quantities unclear.</p>
+                <button type="button" data-confirm-hide>Hide unit anyway</button>
+            </div>
+        </div>
 
         <dialog class="unit-category-dialog" data-category-editor aria-labelledby="unitCategoryEditorTitle">
             <form data-category-form novalidate>

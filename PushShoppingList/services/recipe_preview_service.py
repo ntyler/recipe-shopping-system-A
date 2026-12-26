@@ -23,6 +23,7 @@ from PushShoppingList.services import recipe_edit_service
 from PushShoppingList.services import recipe_extract_service
 from PushShoppingList.services.ingredient_unit_service import display_unit, normalize_fraction_text, normalize_recipe_unit_fields
 from PushShoppingList.services.recipe_ingredient_totals import combined_ingredients
+from PushShoppingList.services.recipe_unit_display import display_settings
 from PushShoppingList.services.ingredient_option_service import (
     IngredientOptionSelectionRequired,
     ingredient_requirements,
@@ -548,6 +549,7 @@ def project_recipe_preview(payload, url, saved, recipe):
         "rating": recipe_edit_service.normalize_recipe_rating(recipe.get("rating")),
     }
     view["combined_ingredients"] = combined_ingredients(view["ingredients"])
+    view["unit_display"] = display_settings(view)
     resolved["cover_image"] = deepcopy(cover)
     resolved["instructions"] = instructions
     resolved["recipe_title"] = view["title"]

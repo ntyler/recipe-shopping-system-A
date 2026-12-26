@@ -8,6 +8,35 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
     page.on('response',r=>{if (r.status()>=400) errors.push(r.status()+' '+r.url());});
     const drawer = '#shopCart', full='#sectionView', saved='#mealPlanShoppingListsDialog';
     const editor = page.locator('#shoppingReview[open]');
+    if (estimates==='display') {
+        await page.setViewportSize({width:1440,height:900});
+        const first=page.locator('.recipe-preview-ingredients .recipe-task-text').first();
+        assert.ok(await page.title() && page.url().includes('/recipe/edit?'));
+        assert.equal(await page.locator('vite-error-overlay,nextjs-portal').count(),0);
+        assert.match(await first.innerText(),/2 lemons/i);
+        await snap('display-recipe');
+        await click('[data-preview-action=edit]');
+        await first.filter({hasText:/2 each lemons/i}).waitFor();
+        await snap('display-edit');
+        await page.evaluate(()=>window.dispatchEvent(new Event('beforeprint')));
+        assert.match(await first.innerText(),/2 lemons/i);
+        await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));
+        assert.match(await first.innerText(),/2 each lemons/i);
+        await page.locator('.recipe-preview-action-label').filter({hasText:/^Cancel$/}).click();
+        await first.filter({hasText:/2 lemons/i}).waitFor();
+        const [settings] = await Promise.all([
+            page.waitForEvent('popup'),
+            page.evaluate(() => { window.open('/admin/master-data/units', '_blank'); })
+        ]);
+        const row = settings.locator('[data-unit-master-row][data-unit-id="count_each"]');
+        await row.locator('[data-unit-row-display]').click();
+        await settings.locator('#unitDisplayOptions [data-mode="always"]').click();
+        await row.locator('[data-unit-row-save]').click();
+        await row.getByText('Saved',{exact:true}).waitFor();
+        await settings.close();
+        await first.filter({hasText:/2 each lemons/i}).waitFor();
+        return;
+    }
     if (estimates==='units') return require('./shopping_units.cjs')({page,click,editor,snap});
     if (estimates==='dock') return require('./shopping_correction.cjs')({page,loc,click,snap,paint,errors,output,editor});
     const button = (root,n) => page.locator(root+' .st-estimate').filter({hasText:'('+n+')'});

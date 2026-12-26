@@ -41,7 +41,7 @@ def test_category_order_persists_and_preserves_fields_and_other_groups(unit_regi
         for category in html.select('[data-unit-master-category]'):
             rows = category.select('[data-unit-master-row]')
             assert [int(r.select_one('[data-unit-master-order-number]').text) for r in rows] == list(range(1, len(rows)+1))
-            assert category.select_one('[role="table"]')['aria-colcount'] == '7'
+            assert category.select_one('[role="table"]')['aria-colcount'] == '8'
             assert rows[0].select_one('[data-unit-master-order-action="up"]').has_attr('disabled')
             assert rows[-1].select_one('[data-unit-master-order-action="down"]').has_attr('disabled')
             assert rows[0].select_one('[data-unit-master-drag-handle]')['aria-keyshortcuts'] == 'ArrowUp ArrowDown Home End'

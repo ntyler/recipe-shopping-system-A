@@ -20,6 +20,7 @@ window.masterEditor.mount(function () {
         return JSON.stringify({
             canonical_name: cleanText(values.canonical_name),
             category: values.category,
+            recipe_display_mode: values.recipe_display_mode || 'always',
             aliases: values.aliases.map(cleanText).sort(),
         });
     }
@@ -203,7 +204,8 @@ window.masterEditor.mount(function () {
             : registry.units.find(unit => String(unit.id) === String(unitId)) || null;
 
         const rowFor = id => root.querySelector(`[data-unit-master-row][data-unit-id="${CSS.escape(String(id))}"]`);
-        const savedValues = unit => ({canonical_name: unit.name, category: unit.category, aliases: [...(unit.aliases || [])]});
+        const savedValues = unit => ({canonical_name: unit.name, category: unit.category,
+            recipe_display_mode: unit.recipe_display_mode || 'always', aliases: [...(unit.aliases || [])]});
         const rowDraft = id => {
             id = String(id);
             if (!rowDrafts.has(id)) {
@@ -233,8 +235,9 @@ window.masterEditor.mount(function () {
                 toggle.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"></path></svg>';
                 row.append(toggle);
             }
-            const details = ['aliases', 'category-cell', 'usage', 'source-badge', 'action-cell'].map(field => {
+            const details = ['aliases', 'category-cell', 'display-cell', 'usage', 'source-badge', 'action-cell'].map(field => {
                 const cell = row.querySelector(`.unit-master-${field}`);
+                if (!cell) return '';
                 cell.id = `unitDetails-${id}-${field}`;
                 return cell.id;
             });
@@ -293,6 +296,12 @@ window.masterEditor.mount(function () {
                     control.textContent = field === 'name' ? draft.values.canonical_name : registry.categories.find(item => item.key === draft.values.category)?.label || draft.values.category;
                     control.title = control.textContent;
                 }
+                // On a zoomed phone a wrapped name can be taller than its
+                // single-line editor. Keep the controls below it in place.
+                if (field === 'name') {
+                    cell.style.minHeight = editing && previous && phoneLayout.matches
+                        ? Math.ceil(previous.getBoundingClientRect().height) + 'px' : '';
+                }
                 if (previous) previous.replaceWith(control);
                 else cell.prepend(control);
             }
@@ -348,11 +357,112 @@ window.masterEditor.mount(function () {
             });
             row.querySelector('[data-unit-row-cancel]').hidden = !editing;
         };
+        const displayModes = {always:'Always show', hidden:'Hide unit', automatic:'Automatic'};
+        const displayMenu = root.querySelector('#unitDisplayOptions');
+        const displayIcon = key => root.querySelector('[data-unit-display-icons]').content
+            .querySelector(`[data-icon="${key}"]`).cloneNode(true);
+        let displayTarget;
+        function syncDisplay(row, draft) {
+            const button = row.querySelector('[data-unit-row-display]');
+            if (!button || !displayMenu) return;
+            const mode = draft.values.recipe_display_mode;
+            const label = displayModes[mode];
+            button.disabled = draft.saving;
+            button.setAttribute('aria-label', `Recipe display for ${draft.values.canonical_name || 'new unit'}: ${label}`);
+            if (button.dataset.mode === mode) return;
+            button.dataset.mode = mode;
+            button.replaceChildren(displayIcon(mode), label, displayIcon('expand'));
+        }
+        function displayExample(unit, mode) {
+            const samples = {each:'lemon', piece:'onion', cup:'flour', clove:'garlic', slice:'bread',
+                sprig:'thyme', stalk:'celery', head:'lettuce', bunch:'parsley', tablespoon:'olive oil',
+                teaspoon:'salt', can:'tomatoes', jar:'salsa', bottle:'lemonade', package:'pasta'};
+            const name = cleanText(unit.canonical_name).toLowerCase();
+            const ingredient = samples[name] || (unit.category === 'volume' ? 'milk' : unit.category === 'weight' ? 'flour' : 'rice');
+            const quantity = ['gram','milliliter'].includes(name) ? '200' : ['each','piece','cup','clove','slice','tablespoon'].includes(name) ? '2' : '1';
+            const measure = recipePreviewMeasure({ingredient, quantity, unit:name || 'unit',
+                size:name === 'piece' ? 'large' : '', displayRule:{mode}});
+            return [measure.amount, measure.name].filter(Boolean).join(' ');
+        }
+        function positionDisplayMenu() {
+            if (!displayMenu?.matches(':popover-open')) return;
+            if (!displayTarget?.isConnected) return displayMenu.hidePopover();
+            const rect = displayTarget.getBoundingClientRect();
+            const {offsetHeight:h, offsetWidth:w} = displayMenu;
+            const clamp = (value, max) => Math.max(8, Math.min(value, max - 8));
+            displayMenu.style.left = clamp(rect.left, document.documentElement.clientWidth - w) + 'px';
+            const top = rect.bottom + h + 14 <= innerHeight ? rect.bottom + 6 : rect.top - h - 6;
+            displayMenu.style.top = clamp(top, innerHeight - h) + 'px';
+        }
+        function openDisplay(row, button) {
+            const id = row.dataset.unitId;
+            if (!displayMenu || !activateInlineRow(id, 'name', false)) return;
+            const draft = rowDraft(id);
+            const options = displayMenu.querySelector('[data-display-modes]');
+            const warning = displayMenu.querySelector('[data-display-warning]');
+            const confirm = displayMenu.querySelector('[data-confirm-hide]');
+            const pick = mode => {
+                draft.values.recipe_display_mode = mode;
+                draft.feedback = draft.feedbackType = '';
+                delete draft.errors.recipe_display_mode;
+                syncRowState(row);
+                displayMenu.hidePopover();
+                button.focus({preventScroll:true});
+            };
+            displayTarget = button;
+            displayMenu.querySelector('strong').textContent = 'Recipe display · ' + (draft.values.canonical_name || 'New unit');
+            warning.hidden = true;
+            confirm.onclick = () => pick('hidden');
+            options.replaceChildren();
+            for (const [mode, label] of Object.entries(displayModes)) {
+                const choice = document.createElement('button');
+                choice.type = 'button';
+                choice.dataset.mode = mode;
+                choice.setAttribute('aria-pressed', String(draft.values.recipe_display_mode === mode));
+                const example = document.createElement('small');
+                example.textContent = displayExample(draft.values, mode);
+                choice.append(displayIcon(mode), label, example);
+                choice.onclick = () => {
+                    if (mode === 'hidden' && draft.values.recipe_display_mode !== mode && !['count_each','count_piece'].includes(id)) {
+                        warning.hidden = false;
+                        positionDisplayMenu();
+                        confirm.focus({preventScroll:true});
+                        return;
+                    }
+                    pick(mode);
+                };
+                options.append(choice);
+            }
+            button.setAttribute('aria-expanded', 'true');
+            displayMenu.showPopover({source:button});
+            positionDisplayMenu();
+            options.querySelector('[aria-pressed=true]').focus({preventScroll:true});
+        }
+        displayMenu?.addEventListener('beforetoggle', event => {
+            if (event.newState === 'closed') displayTarget?.setAttribute('aria-expanded', 'false');
+        });
+        displayMenu?.addEventListener('keydown', event => {
+            const choices = [...displayMenu.querySelectorAll('button[data-mode]')];
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                displayMenu.hidePopover();
+                displayTarget?.focus({preventScroll:true});
+            } else if (['ArrowDown','ArrowUp','Home','End'].includes(event.key)) {
+                event.preventDefault();
+                const step = event.key === 'ArrowDown' ? 1 : -1;
+                const i = (choices.indexOf(event.target) + step + choices.length) % choices.length;
+                choices[event.key === 'Home' ? 0 : event.key === 'End' ? choices.length - 1 : i].focus();
+            }
+        });
+        window.masterEditor.listen(window, 'resize', positionDisplayMenu);
+        window.masterEditor.listen(document, 'scroll', positionDisplayMenu, true);
+
         const syncRowState = row => {
             if (!row) return;
             renderRowFields(row);
             const id = row.dataset.unitId, draft = rowDraft(id), errors = rowValidation(id);
             const dirty = rowIsDirty(id);
+            syncDisplay(row, draft);
             const name = row.querySelector('[data-unit-row-name]'), category = row.querySelector('[data-unit-row-category]');
             // Seeded status never gates editing. Only the row being submitted is busy.
             if (name && category) {
@@ -369,14 +479,14 @@ window.masterEditor.mount(function () {
             row.setAttribute('aria-busy', String(draft.saving));
             const save = row.querySelector('[data-unit-row-save]');
             save.disabled = mutationPending || orderPending || (editorUnitId === id && aiSuggestionPending) || !dirty
-                || Boolean(errors.canonical_name || errors.category || errors.position || Object.keys(errors.aliases).length);
+                || Boolean(errors.canonical_name || errors.category || errors.recipe_display_mode || errors.position || Object.keys(errors.aliases).length);
             save.textContent = draft.saving ? 'Saving...' : id === NEW_UNIT_ID ? 'Add' : 'Save';
             save.setAttribute('aria-label', id === NEW_UNIT_ID ? 'Add unit' : `Save ${unitById(id).name}`);
             row.querySelector('[data-unit-row-cancel]').disabled = draft.saving;
             const feedback = row.querySelector('[data-unit-row-status]');
             const aliasErrors = [...new Set(Object.values(errors.aliases))].join(' ');
-            const validationMessage = errors.canonical_name || errors.category || errors.position || aliasErrors;
-            feedback.textContent = dirty && validationMessage ? errors.canonical_name ? 'Check name' : errors.category ? 'Check category' : errors.position ? 'Check order' : 'Check aliases'
+            const validationMessage = errors.canonical_name || errors.category || errors.recipe_display_mode || errors.position || aliasErrors;
+            feedback.textContent = dirty && validationMessage ? errors.canonical_name ? 'Check name' : errors.category ? 'Check category' : errors.recipe_display_mode ? 'Check display' : errors.position ? 'Check order' : 'Check aliases'
                 : draft.feedbackType === 'error' ? 'Could not save' : draft.feedback || (dirty ? 'Unsaved changes' : '');
             feedback.title = validationMessage || draft.feedback;
             feedback.classList.toggle('is-alias-error', Boolean(aliasErrors));
@@ -447,6 +557,7 @@ window.masterEditor.mount(function () {
         const editorValues = (includePending = false) => ({
             canonical_name: editorUnitId ? rowDraft(editorUnitId).values.canonical_name : '',
             category: editorUnitId ? rowDraft(editorUnitId).values.category : '',
+            recipe_display_mode: editorUnitId ? rowDraft(editorUnitId).values.recipe_display_mode : 'always',
             aliases: [...editorAliases, ...(includePending && cleanText(aliasInput.value) ? [cleanText(aliasInput.value)] : [])],
         });
         const editorIsDirty = () => Boolean(originalDraft && (
@@ -814,7 +925,12 @@ window.masterEditor.mount(function () {
             categoryError.setAttribute('aria-live', 'polite'); categoryError.hidden = true;
             categoryControl.setAttribute('aria-describedby', categoryError.id);
             category.append(categoryControl, categoryError);
-            row.append(createOrderCell(unit, index + 1), name, aliases, category, usage, sourceBadge, action);
+            const display = document.createElement('div');
+            display.className = 'unit-master-display-cell';
+            display.setAttribute('role', 'cell');
+            display.dataset.mobileLabel = 'Recipe Display';
+            display.innerHTML = '<button type="button" data-unit-row-display aria-haspopup="dialog" aria-expanded="false" aria-controls="unitDisplayOptions"></button>';
+            row.append(createOrderCell(unit, index + 1), name, aliases, category, display, usage, sourceBadge, action);
             if (unit.id === NEW_UNIT_ID) {
                 row.id = 'unitMasterDraft';
                 row.dataset.unitNewDraft = '';
@@ -1346,7 +1462,7 @@ window.masterEditor.mount(function () {
             if (!form.hidden && editorUnitId === id) syncEditorState();
             const row = rowFor(id), draft = rowDraft(id), errors = rowValidation(id);
             syncRowState(row);
-            if (!rowIsDirty(id) || errors.canonical_name || errors.category || errors.position || Object.keys(errors.aliases).length) return;
+            if (!rowIsDirty(id) || errors.canonical_name || errors.category || errors.recipe_display_mode || errors.position || Object.keys(errors.aliases).length) return;
             const payload = rowValues(id);
             if (draft.position !== null) payload.position = draft.position;
             payload.canonical_name = cleanText(payload.canonical_name);
@@ -1393,6 +1509,8 @@ window.masterEditor.mount(function () {
                 inlineUnitId = '';
                 mutationPending = false;
                 updateRegistry(result.registry);
+                try { localStorage.setItem('ai-pantry:recipe-display', String(Date.now())); }
+                catch { /* The next preview request also resolves the saved registry. */ }
                 const savedDraft = rowDraft(savedId);
                 setStatus(result.message || 'Unit saved.', 'success', true);
                 savedDraft.feedback = 'Saved';
@@ -1484,6 +1602,8 @@ window.masterEditor.mount(function () {
         root.addEventListener("click", event => {
             const selectedRow = event.target.closest('[data-unit-master-row]');
             if (selectedRow) selectRow(selectedRow.dataset.unitId);
+            const display = event.target.closest('[data-unit-row-display]');
+            if (display) { openDisplay(selectedRow, display); return; }
             const aliasControl = event.target.closest('[data-unit-row-alias]');
             if (aliasControl) {
                 openEditor(unitById(aliasControl.closest('[data-unit-master-row]').dataset.unitId), aliasControl);
@@ -1797,7 +1917,7 @@ window.masterEditor.mount(function () {
         // A long-running local server can retain a cached Jinja template while serving
         // the latest JS. Upgrade old static or always-input rows before binding state.
         // Delegation is on the stable category list, so rebuilt rows remain interactive.
-        if (root.dataset.unitRowInteraction !== 'click-to-edit') {
+        if (root.dataset.unitRowInteraction !== 'click-to-edit' || !root.querySelector('[data-unit-row-display]')) {
             renderRegistry();
             root.dataset.unitRowInteraction = 'click-to-edit';
         }

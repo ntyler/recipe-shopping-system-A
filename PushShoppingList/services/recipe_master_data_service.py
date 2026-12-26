@@ -21,6 +21,7 @@ from PushShoppingList.services.ingredient_unit_service import canonical_unit
 from PushShoppingList.services.ingredient_unit_service import misplaced_unit_ingredient_details
 from PushShoppingList.services.ingredient_unit_service import normalize_ingredient_unit_fields
 from PushShoppingList.services.ingredient_unit_service import UNIT_REGISTRY_CATEGORIES
+from PushShoppingList.services.ingredient_unit_service import RECIPE_DISPLAY_DEFAULTS, RECIPE_DISPLAY_MODES
 from PushShoppingList.services.recipe_url_service import normalize_recipe_url_key
 from PushShoppingList.services.recipe_url_service import recipe_url_name
 
@@ -1367,6 +1368,15 @@ def ensure_recipe_master_schema(connection=None):
         """
     )
     migrate_workspace_unit_order(connection)
+    # The order migration has acquired the schema write lock. Backfill only
+    # when adding the column so subsequent opens keep user preferences.
+    if "recipe_display_mode" not in recipe_master_column_names(connection, "workspace_units"):
+        connection.execute(
+            "ALTER TABLE workspace_units ADD COLUMN recipe_display_mode TEXT NOT NULL DEFAULT 'always' "
+            "CHECK (recipe_display_mode IN ('always','hidden','automatic'))"
+        )
+        connection.executemany("UPDATE workspace_units SET recipe_display_mode=? WHERE id=?",
+                               [(mode, key) for key, mode in RECIPE_DISPLAY_DEFAULTS.items()])
     unit_category_service.ensure_schema(connection)
     connection.execute(
         """
@@ -2035,7 +2045,7 @@ def _workspace_unit_usage_counts(connection, user_id, units, aliases_by_id):
 def _workspace_unit_registry_payload_from_connection(connection, user_id):
     unit_rows = connection.execute(
         """
-        SELECT id, name, category, is_seeded, sort_order, created_at, updated_at
+        SELECT *
           FROM workspace_units
          WHERE user_id = ?
          ORDER BY sort_order ASC, normalized_name ASC, id ASC
@@ -2074,6 +2084,8 @@ def _workspace_unit_registry_payload_from_connection(connection, user_id):
             "seeded": bool(row["is_seeded"]),
             "custom": not bool(row["is_seeded"]),
             "aliases": unit_aliases,
+            "recipe_display_mode": (row["recipe_display_mode"] if "recipe_display_mode" in row.keys()
+                                    else RECIPE_DISPLAY_DEFAULTS.get(unit_id, "always")),
             "updated_at": str(row["updated_at"] or ""),
         }
         units.append(unit)
@@ -2408,8 +2420,8 @@ def _seed_workspace_unit_registry(connection, user_id):
             """
             INSERT OR IGNORE INTO workspace_units (
                 user_id, id, name, normalized_name, category, is_seeded,
-                sort_order, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)
+                sort_order, created_at, updated_at, recipe_display_mode
+            ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
             """,
             (
                 user_id,
@@ -2420,6 +2432,7 @@ def _seed_workspace_unit_registry(connection, user_id):
                 int(unit["sort_order"]),
                 timestamp,
                 timestamp,
+                unit["recipe_display_mode"],
             ),
         )
 
@@ -2522,6 +2535,9 @@ def _unit_registry_validation(connection, user_id, values, unit_id=""):
 
     errors = {}
     alias_errors = {}
+    mode = values.get("recipe_display_mode", RECIPE_DISPLAY_DEFAULTS.get(unit_id, "always"))
+    if mode not in RECIPE_DISPLAY_MODES:
+        errors["recipe_display_mode"] = "Choose Always show, Hide unit, or Automatic."
     if not canonical_name:
         errors["canonical_name"] = "Enter a canonical name."
     elif len(canonical_name) > 60:
@@ -2632,6 +2648,7 @@ def _unit_registry_validation(connection, user_id, values, unit_id=""):
     return {
         "canonical_name": canonical_name,
         "canonical_key": canonical_key,
+        "recipe_display_mode": mode,
         "category": category,
         "aliases": aliases,
         "alias_keys": alias_keys,
@@ -2687,6 +2704,7 @@ def validate_workspace_unit_candidate(values, unit_id="", user_id=None):
         "status": 200 if not validated["errors"] else 422,
         "candidate": {
             "canonical_name": validated["canonical_name"],
+            "recipe_display_mode": validated["recipe_display_mode"],
             "category": validated["category"],
             "aliases": list(validated["aliases"]),
         },
@@ -2800,7 +2818,7 @@ def save_workspace_unit(values, unit_id="", user_id=None):
             existing = connection.execute(
                 """
                 SELECT id, name, normalized_name, category, is_seeded, sort_order,
-                       created_at, updated_at
+                       created_at, updated_at, recipe_display_mode
                   FROM workspace_units WHERE user_id = ? AND id = ?
                 """,
                 (user_id, unit_id),
@@ -2808,8 +2826,15 @@ def save_workspace_unit(values, unit_id="", user_id=None):
             if not existing:
                 return {"ok": False, "status": 404, "error": "Unit not found."}
 
+        previous_aliases = []
         if existing:
-            values = {"category": existing["category"], **values}
+            previous_aliases = [row["alias"] for row in connection.execute(
+                "SELECT alias FROM workspace_unit_aliases WHERE user_id=? AND canonical_unit_id=?",
+                (user_id, unit_id))]
+            values = {"category": existing["category"], "recipe_display_mode": existing["recipe_display_mode"], **values}
+            if "canonical_name" not in values and "name" not in values:
+                values["canonical_name"] = existing["name"]
+            values.setdefault("aliases", previous_aliases)
 
         validated = _unit_registry_validation(
             connection,
@@ -2818,10 +2843,10 @@ def save_workspace_unit(values, unit_id="", user_id=None):
             unit_id=unit_id,
         )
         if validated["errors"]:
-            if not unit_id and "canonical_name" in validated["errors"]:
+            if not unit_id and "canonical_name" in validated["errors"] and "recipe_display_mode" not in validated["errors"]:
                 repeated = connection.execute(
                     """
-                    SELECT id, category, is_seeded
+                    SELECT id, category, is_seeded, recipe_display_mode
                       FROM workspace_units
                      WHERE user_id = ? AND normalized_name = ?
                     """,
@@ -2835,6 +2860,7 @@ def save_workspace_unit(values, unit_id="", user_id=None):
                     )
                     if (
                         str(repeated["category"]) == validated["category"]
+                        and repeated["recipe_display_mode"] == values.get("recipe_display_mode", repeated["recipe_display_mode"])
                         and repeated_aliases == validated["alias_keys"]
                     ):
                         payload = _workspace_unit_registry_payload_from_connection(
@@ -2858,7 +2884,9 @@ def save_workspace_unit(values, unit_id="", user_id=None):
         timestamp = utc_now_iso()
         previous_name = str(existing["name"]) if existing else ""
         if existing:
-            _preserve_workspace_unit_references(connection, user_id, unit_id, validated["canonical_name"])
+            if (previous_name != validated["canonical_name"]
+                    or {unit_registry_key(a) for a in previous_aliases} != validated["alias_keys"]):
+                _preserve_workspace_unit_references(connection, user_id, unit_id, validated["canonical_name"])
             sort_order = existing["sort_order"]
             if existing["category"] != validated["category"]:
                 sort_order = int(connection.execute(
@@ -2869,7 +2897,7 @@ def save_workspace_unit(values, unit_id="", user_id=None):
             connection.execute(
                 """
                 UPDATE workspace_units
-                   SET name = ?, normalized_name = ?, category = ?, updated_at = ?, sort_order = ?
+                   SET name = ?, normalized_name = ?, category = ?, updated_at = ?, sort_order = ?, recipe_display_mode = ?
                  WHERE user_id = ? AND id = ?
                 """,
                 (
@@ -2878,6 +2906,7 @@ def save_workspace_unit(values, unit_id="", user_id=None):
                     validated["category"],
                     timestamp,
                     sort_order,
+                    validated["recipe_display_mode"],
                     user_id,
                     unit_id,
                 ),
@@ -2912,8 +2941,8 @@ def save_workspace_unit(values, unit_id="", user_id=None):
                 """
                 INSERT INTO workspace_units (
                     user_id, id, name, normalized_name, category, is_seeded,
-                    sort_order, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)
+                    sort_order, created_at, updated_at, recipe_display_mode
+                ) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
                 """,
                 (
                     user_id,
@@ -2924,6 +2953,7 @@ def save_workspace_unit(values, unit_id="", user_id=None):
                     sort_order,
                     timestamp,
                     timestamp,
+                    validated["recipe_display_mode"],
                 ),
             )
 
@@ -2934,27 +2964,28 @@ def save_workspace_unit(values, unit_id="", user_id=None):
         if previous_name and unit_registry_key(previous_name) != validated["canonical_key"]:
             if unit_registry_key(previous_name) not in {unit_registry_key(item) for item in aliases}:
                 aliases.append(previous_name)
-        connection.execute(
-            "DELETE FROM workspace_unit_aliases WHERE user_id = ? AND canonical_unit_id = ?",
-            (user_id, unit_id),
-        )
-        for alias in aliases:
+        if set(aliases) != set(previous_aliases):
             connection.execute(
-                """
-                INSERT INTO workspace_unit_aliases (
-                    user_id, canonical_unit_id, alias, normalized_alias,
-                    created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    user_id,
-                    unit_id,
-                    alias,
-                    unit_registry_key(alias),
-                    timestamp,
-                    timestamp,
-                ),
+                "DELETE FROM workspace_unit_aliases WHERE user_id = ? AND canonical_unit_id = ?",
+                (user_id, unit_id),
             )
+            for alias in aliases:
+                connection.execute(
+                    """
+                    INSERT INTO workspace_unit_aliases (
+                        user_id, canonical_unit_id, alias, normalized_alias,
+                        created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        user_id,
+                        unit_id,
+                        alias,
+                        unit_registry_key(alias),
+                        timestamp,
+                        timestamp,
+                    ),
+                )
 
         payload = _workspace_unit_registry_payload_from_connection(connection, user_id)
 

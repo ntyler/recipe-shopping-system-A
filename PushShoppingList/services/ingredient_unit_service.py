@@ -311,8 +311,13 @@ PREPARATION_VALUES = (
 INGREDIENT_VALUES = ("pepper", "onion", "garlic")
 
 
+RECIPE_DISPLAY_MODES = ("always", "hidden", "automatic")
+RECIPE_DISPLAY_DEFAULTS = {"count_each": "hidden", "count_piece": "automatic"}
+
+
 def canonical_unit_options():
-    return [dict(CANONICAL_BY_ID[unit_id]) for unit_id, _, _ in CANONICAL_UNITS]
+    return [dict(CANONICAL_BY_ID[unit_id], recipe_display_mode=RECIPE_DISPLAY_DEFAULTS.get(unit_id, "always"))
+            for unit_id, _, _ in CANONICAL_UNITS]
 
 
 def canonical_unit_aliases():

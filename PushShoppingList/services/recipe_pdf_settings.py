@@ -5,6 +5,7 @@ import json
 
 from PushShoppingList.services import recipe_edit_service as edit
 from PushShoppingList.services.ingredient_option_service import ingredient_requirements
+from PushShoppingList.services.recipe_unit_display import display_settings
 from PushShoppingList.services.recipe_preview_service import RecipePreviewError, preview_options
 from PushShoppingList.services.recipe_nutrition_basis import PORTION_WEIGHTS, RECIPE_WEIGHTS
 
@@ -101,6 +102,9 @@ def print_fields(recipe):
         "Instructions": fields("instructions"),
         "Print settings": fields(FIELD),
     }
+    display = display_settings(recipe, overrides_only=True)
+    if display:
+        groups["Recipe display"] = _digest(display)
     if options["show_image"]:
         cover = recipe.get("cover_image")
         if isinstance(cover, dict):

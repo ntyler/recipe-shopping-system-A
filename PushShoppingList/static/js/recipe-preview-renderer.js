@@ -70,13 +70,14 @@ function recipePreviewIngredientTaskKey(url, requirementId, optionId, index) {
 function recipeChoiceAmount(item) {
     const quantity = String(item.quantity ?? '').trim();
     const unit = String(item.unit || '').trim();
-    if (/^each$/i.test(unit)) return quantity;
     if (!quantity) return unit;
     const forms = {
         cup:'cups', tablespoon:'tablespoons', teaspoon:'teaspoons', pint:'pints', quart:'quarts',
         gallon:'gallons', ounce:'ounces', pound:'pounds', gram:'grams', kilogram:'kilograms',
         liter:'liters', milliliter:'milliliters', clove:'cloves', piece:'pieces', can:'cans',
         package:'packages', leaf:'leaves', slice:'slices', pinch:'pinches', dash:'dashes',
+        link:'links', sprig:'sprigs', stalk:'stalks', bunch:'bunches', head:'heads',
+        packet:'packets', jar:'jars', bottle:'bottles', box:'boxes', bag:'bags', container:'containers',
     };
     const key = unit.toLowerCase();
     const singular = Object.keys(forms).find(name => key === name || key === forms[name]);
@@ -92,8 +93,9 @@ function recipeAutomaticChoiceLabel(options) {
         ? values.slice(0, -1).join(', ') + ', or ' + values.at(-1)
         : values.join(' or ');
     const groups = options.map(option => option.items.map(item => {
-        const amount = recipeChoiceAmount(item);
-        let name = clean(item.ingredient);
+        const measure = recipePreviewMeasure(item);
+        const amount = measure.amount;
+        let name = clean(measure.name);
         // Normalize common sentence capitals without lowercasing brands, acronyms
         // or names such as Dijon mustard and Parmesan.
         if (amount) {
@@ -141,31 +143,49 @@ function recipePreviewOptionHeading(option, {forSwap = false} = {}) {
 
 // Quantities have already been scaled by the preview service. Only change
 // their presentation here, leaving the authored and shopping rows intact.
+function recipePreviewUnitRule(item) {
+    const unit = String(item.unit || '').trim();
+    const id = item.displayRule?.id;
+    const each = id === 'count_each' || /^each$/i.test(unit);
+    const piece = id === 'count_piece' || /^(?:pieces?|pcs?|count)$/i.test(unit);
+    const mode = item.displayRule?.mode || (each || piece ? 'automatic' : 'always');
+    const hidden = mode === 'hidden' || (mode === 'automatic' && (each || (piece && item.size)));
+    return {hidden, each, piece};
+}
+
 function recipePreviewMeasure(item) {
     const quantity = String(item.quantity ?? '').trim();
     let name = String(item.ingredient || '').trim();
     const size = String(item.size || '').trim();
-    const toTaste = /^to taste$/i.test(quantity);
-    const count = /^each$/i.test(item.unit || '') || (/^(?:pieces?|count)$/i.test(item.unit || '') && size);
-    let amount = count ? quantity : recipeChoiceAmount(item);
-    if (toTaste) {
+    const {hidden, each, piece} = recipePreviewUnitRule(item);
+    const qualifier = /^(to taste|as needed)$/i;
+    const suffix = qualifier.test(quantity) ? quantity : !hidden && qualifier.test(item.unit) ? item.unit : '';
+    let amount = hidden ? quantity : recipeChoiceAmount(item);
+    if (suffix) {
         amount = '';
         name = name.charAt(0).toUpperCase() + name.slice(1);
-        if (!/\bto taste$/i.test(name)) name += ', to taste';
+        if (!name.toLowerCase().endsWith(suffix.toLowerCase())) name += ', ' + suffix.toLowerCase();
     } else if (size && !name.toLowerCase().startsWith(size.toLowerCase() + ' ')) {
-        if (count) amount = [quantity, size].filter(Boolean).join(' ');
+        if (each || (piece && hidden)) amount = [amount, size].filter(Boolean).join(' ');
         else name = size + ' ' + name;
+    }
+    if (piece && !hidden && !/^of\b/i.test(name) && (size || /^(chocolate|bread|toast|cheese|cake|butter|fruit)$/i.test(name))) {
+        amount += ' of';
     }
     // Inflect only explicit counts. Leave mass measurements, product
     // names containing numbers, and nouns already in the plural alone.
-    if (count && Number(quantity) > 1 && /^[a-z ]+$/i.test(name) && !/s$/i.test(name)) {
+    const fraction = quantity.match(/^(\d+)\s*\/\s*(\d+)$/);
+    const plural = fraction ? Number(fraction[1]) > Number(fraction[2])
+        : Number(quantity) > 1 || /^[1-9]\d* \d+\/\d+$/.test(quantity);
+    const mass = /\b(?:flour|milk|oil|sugar|butter|salt|water|rice|cheese|chocolate|bread|fruit|fish|chicken|beef|juice|garlic|honey|cream|pepper powder)$/i;
+    if ((each || (piece && hidden)) && plural && /^[a-z ]+$/i.test(name) && !/s$/i.test(name) && !mass.test(name)) {
         if (/[^aeiou]y$/i.test(name)) name = name.slice(0,-1) + 'ies';
         else name += /(?:x|z|ch|sh|tomato|potato)$/i.test(name) ? 'es' : 's';
     }
     const seen = new Set([quantity, name].map(text => text.toLowerCase()));
     const notes = [item.preparation, item.notes].map(v => String(v || '').trim()).filter(value => {
         const key = value.toLowerCase().replace(/\.$/,'');
-        if (!key || seen.has(key) || (key === 'to taste' && /\bto taste$/i.test(name))) return false;
+        if (!key || seen.has(key) || (qualifier.test(key) && name.toLowerCase().endsWith(key))) return false;
         seen.add(key);
         return true;
     });
@@ -206,9 +226,15 @@ function recipePreviewTotalsHtml(recipe, ingredientRow, choices) {
     // A substitute for one contribution must never appear to replace the
     // entire combined quantity. Print its own amount once under the total.
     const printed = new Set();
-    return recipe.combined_ingredients.map(total => {
-        const first = total.sources[0].index;
+    return recipe.combined_ingredients.map(summary => {
+        const first = summary.sources[0].index;
         const original = recipe.ingredients[first];
+        // The legacy total omits 'each'. Resolve the final unit after any
+        // promotion (e.g. teaspoons to tablespoons), before applying visibility.
+        const total = recipeDisplayRow({...summary, size:original.size, unit:summary.unit || original.unit}, recipe);
+        // Combined rows already inflect count labels on the server. For
+        // "each", start from authored names so the same mass-noun rules apply.
+        if (recipePreviewUnitRule(total).each) total.ingredient = original.ingredient;
         const substitutes = total.sources.map(({index}) => {
             const group = choices.get(recipe.ingredients[index].requirement_id);
             if (!group || printed.has(group.requirement_id)) return '';
@@ -219,14 +245,21 @@ function recipePreviewTotalsHtml(recipe, ingredientRow, choices) {
         if (total.sources.length === 1) {
             return ingredientRow({...original, ...total}, first, true, origins.get(original.requirement_id), substitutes);
         }
-        const amount = [recipeChoiceAmount(total), total.ingredient].filter(Boolean).join(' ');
+        const measure = recipePreviewMeasure(total);
+        const amount = [measure.amount, measure.name].filter(Boolean).join(' ');
+        const part = text => {
+            const number = text.match(/^(?:\d+ )?\d+(?:\/\d+|\.\d+)?/);
+            return number ? recipePreviewMeasure({...total, quantity:number[0], size:''}).amount : text;
+        };
         const split = total.optional_amount
-            ? `<small class="recipe-total-split">${esc(total.required_amount)} required + ${esc(total.optional_amount)} optional</small>` : '';
+            ? `<small class="recipe-total-split">${esc(part(total.required_amount))} required + ${esc(part(total.optional_amount))} optional</small>` : '';
         const optional = total.optional ? '<span class="recipe-preview-ingredient-type">Optional</span>' : '';
         const sourceLabels = new Set();
         const labelKey = label => label.trim().toLowerCase().replace(/\s+/g, ' ');
         const sources = total.sources.map(source => {
-            const item = {...recipe.ingredients[source.index], ...source};
+            const sourceRow = recipe.ingredients[source.index];
+            const item = {...sourceRow, ...source};
+            if (recipePreviewUnitRule(item).each) item.ingredient = sourceRow.ingredient;
             if (item.buy_as_label) sourceLabels.add(labelKey(item.buy_as_label));
             const section = !['main', 'optional'].includes(item.ingredient_type_key) && item.ingredient_type_label;
             return ingredientRow(item, source.index, true, origins.get(item.requirement_id) || section || 'Standard ingredient');
@@ -265,7 +298,21 @@ function recipePreviewSwaps(group, alternatives, ingredientRow) {
     }).join('');
 }
 
-function recipePreviewIngredientsHtml(recipe, url, expandedChoices = new Set(), combined = false, editing = false) {
+function recipeDisplayRow(item, recipe) {
+    const key = String(item.unit || '').trim().toLowerCase();
+    const rule = recipe.unit_display?.[key];
+    return {...item, displayRule:recipe.showStoredUnits ? {...rule, mode:'always'} : rule};
+}
+
+function recipePreviewIngredientsHtml(model, url, expandedChoices = new Set(), combined = false, editing = false) {
+    // Use transient copies. Quick Edit, print and cooking can share a model.
+    const recipe = {...model, showStoredUnits:editing};
+    const prepare = item => recipeDisplayRow(item, recipe);
+    recipe.ingredients = (model.ingredients || []).map(prepare);
+    recipe.ingredient_groups = (model.ingredient_groups || []).map(group => ({
+        ...group, items:group.items.map(prepare),
+        options:(group.options || []).map(option => ({...option, items:option.items.map(prepare)}))
+    }));
     const choices = new Map((recipe.ingredient_groups || []).filter(g => g.is_choice).map(g => [g.requirement_id,g]));
     const ingredientRow = (item, index, active = true, origin = '', substitutes = '') => {
         const {amount, name, notes} = recipePreviewMeasure(item);

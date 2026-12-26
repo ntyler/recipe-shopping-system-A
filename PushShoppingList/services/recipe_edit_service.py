@@ -5751,8 +5751,13 @@ def recipe_pdf_revision(data, pdf_kind=PDF_KIND_GENERATED_RECIPE):
     # Both PDFs for a recipe share one record. Uploading one must not
     # invalidate the other document's checks or an approved batch.
     fields = {k: v for k, v in data.items() if "pdf" not in k and "cloudflare" not in k}
-    if pdf_kind == PDF_KIND_GENERATED_RECIPE and "generated_pdf_settings" in data:
-        fields["generated_pdf_settings"] = data["generated_pdf_settings"]
+    if pdf_kind == PDF_KIND_GENERATED_RECIPE:
+        from .recipe_unit_display import display_settings
+        if "generated_pdf_settings" in data:
+            fields["generated_pdf_settings"] = data["generated_pdf_settings"]
+        display = display_settings(data, overrides_only=True)
+        if display:
+            fields["recipe_unit_display"] = display
     return hashlib.sha256(json.dumps(fields, sort_keys=True, default=str).encode()).hexdigest()
 
 
@@ -5778,7 +5783,7 @@ def list_recipe_pdf_storage_metadata(*, include_local=False):
         saved = names.get(normalize_recipe_url_key(source_url))
         title = saved.get("name") if isinstance(saved, dict) else ""
         for pdf_kind in (PDF_KIND_WEBPAGE_BACKUP, PDF_KIND_GENERATED_RECIPE):
-            if include_local and pdf_kind == PDF_KIND_GENERATED_RECIPE and "generated_pdf_settings" in recipe_data:
+            if include_local and pdf_kind == PDF_KIND_GENERATED_RECIPE:
                 revision = recipe_pdf_revision(recipe_data)
             metadata = normalize_recipe_pdf_storage_metadata(recipe_data, pdf_kind)
             public_url = metadata.get("public_url", "")

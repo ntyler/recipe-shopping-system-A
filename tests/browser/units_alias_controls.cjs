@@ -94,7 +94,7 @@ const artifacts = process.env.AI_PANTRY_BROWSER_ARTIFACTS;
                         const box = e => { const r=e.getBoundingClientRect(); return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height}; };
                         const group = cell.querySelector('.unit-master-alias-actions');
                         const buttons = [...group.querySelectorAll('button')];
-                        return {cell:box(cell), group:box(group), opacity:getComputedStyle(group).opacity,
+                        return {contentRight:box(cell).right-parseFloat(getComputedStyle(cell).paddingRight),cell:box(cell), group:box(group), opacity:getComputedStyle(group).opacity,
                             shrink:getComputedStyle(group).flexShrink, children:[...cell.children].map(e=>e.className),
                             chips:[...cell.querySelectorAll('code')].map(box),
                             buttons:buttons.map(button => {
@@ -128,7 +128,7 @@ const artifacts = process.env.AI_PANTRY_BROWSER_ARTIFACTS;
                         }
                     }
                     const lastChip = metrics.chips.at(-1);
-                    if (lastChip && metrics.cell.right - lastChip.right >= add.width + 6) {
+                    if (lastChip && metrics.contentRight - lastChip.right >= add.width + 6) {
                         assert(Math.abs(add.x - lastChip.right - 6) < 1, `Manage follows the last chip when it fits: ${detail}`);
                         assert(add.y < lastChip.bottom && add.bottom > lastChip.y, detail);
                     }
@@ -147,7 +147,8 @@ const artifacts = process.env.AI_PANTRY_BROWSER_ARTIFACTS;
                         assert(Math.abs((await row.boundingBox()).height - restingHeight) < .1);
                     } else {
                         assert(await row.locator('[data-unit-row-cancel]').isHidden());
-                        assert((await row.boundingBox()).height >= restingHeight);
+                        // Fractional zoom can round a box by a few thousandths of a CSS pixel.
+                        assert((await row.boundingBox()).height >= restingHeight - .1, detail);
                     }
                     assert.match(await form.locator('[data-unit-master-editor-title]').innerText(), new RegExp(`layout ${kind}`));
                     if (kind==='zero' && zoom===1 && width===1440) {

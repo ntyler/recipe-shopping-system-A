@@ -1,6 +1,14 @@
 /* Preview shares the mounted editor's draft. Changes persist through Save Recipe. */
 let integratedRecipePreview = null;
 
+// Another tab saved a workspace unit. Reproject the current draft, keeping
+// in-progress Quick Edit inputs mounted until the editor is closed.
+window.addEventListener('storage', event => {
+    if (event.key !== 'ai-pantry:recipe-display' || !integratedRecipePreview) return;
+    if (integratedRecipePreview.quick) integratedRecipePreview.pendingUnitDisplay = true;
+    else refreshIntegratedRecipePreview();
+});
+
 const RECIPE_PDF_DEFAULTS = {
     show_image: true, show_nutrition: true, print_bundle_info: true, print_substitutes: false, print_notes: false,
     show_favorites_rating: true, combine_ingredients: false,
@@ -1083,6 +1091,10 @@ function recipePreviewCombined(state) {
 }
 
 function renderIntegratedRecipePreview(state) {
+    if (state.pendingUnitDisplay && !state.quick) {
+        delete state.pendingUnitDisplay;
+        refreshIntegratedRecipePreview();
+    }
     const r = state.model;
     const notesOpen = state.page.querySelector('[data-preview-notes]')?.open;
     // Browser Save as PDF uses the document title as its suggested filename.
@@ -2140,6 +2152,15 @@ window.addEventListener('popstate', () => {
 window.addEventListener('beforeprint', () => {
     const state = integratedRecipePreview;
     if (!state || state.printChoices) return;
+    if (state.quick && state.model) {
+        const list = state.page.querySelector('.recipe-preview-ingredients > ul');
+        if (list) {
+            const printList = list.cloneNode(false);
+            printList.innerHTML = recipePreviewIngredientsHtml(state.model, state.url, new Set(), state.options.combine_ingredients);
+            state.restoreEditList = () => printList.replaceWith(list);
+            list.replaceWith(printList);
+        }
+    }
     state.printChoices = [...state.page.querySelectorAll('details[data-preview-choice]')]
         .filter(node => !node.querySelector('[data-preview-swap]'))
         .map(node => ({node, open: node.open}));
@@ -2160,6 +2181,8 @@ window.addEventListener('afterprint', () => {
     });
     if (state) {
         delete state.printChoices;
+        state.restoreEditList?.();
+        delete state.restoreEditList;
         if (!window.matchMedia?.('(any-pointer: coarse), (max-width: 768px), (display-mode: standalone)').matches) {
             state.page.querySelector('.recipe-print-help').hidden = true;
         }
