@@ -966,6 +966,8 @@ function closeIntegratedRecipePreview({history = true, replacing = false} = {}) 
     if (state.contentLabel === null) document.getElementById('appContent').removeAttribute('aria-label');
     else document.getElementById('appContent').setAttribute('aria-label', state.contentLabel);
     if (replacing) return;
+    // The column widths could not be measured while loading a direct preview.
+    refreshRecipeEditIngredientColumnLayout();
     updateRecipeEditStickyOffsets();
     document.getElementById('appContent').scrollTop = state.scroll;
     document.querySelector('[data-app-main-shell]')?.scrollTo(0, state.shellScroll);

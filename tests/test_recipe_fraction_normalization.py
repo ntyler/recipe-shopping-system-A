@@ -16,6 +16,9 @@ from PushShoppingList.services.recipe_extract_service import (
 
 
 def test_fraction_text_normalizer_uses_plain_and_mixed_slash_fractions():
+    assert normalize_fraction_text("1 1/2 cups") == "1 1/2 cups"
+    assert normalize_fraction_text("½ cup crème fraîche, 1⁄4 tsp salt") == "1/2 cup crème fraîche, 1/4 tsp salt"
+    assert normalize_fraction_text("2Â½ cups") == "2 1/2 cups"
     assert normalize_fraction_text("½ cup") == "1/2 cup"
     assert normalize_fraction_text("1½ cups") == "1 1/2 cups"
     assert normalize_fraction_text("2 ¾ cups") == "2 3/4 cups"

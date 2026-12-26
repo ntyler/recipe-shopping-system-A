@@ -24721,9 +24721,11 @@ function invalidateRecipeEditorCache(url = "") {
 
 async function fetchRecipeEditorDataFromServer(url) {
     const localReview = new URLSearchParams(location.search).get("food_review") === "1";
-    const response = await fetch(`/api/recipe?url=${encodeURIComponent(url)}` + (localReview ? "&food_review=1" : ""), {
-        cache: "no-store",
-    });
+    const endpoint = `/api/recipe?url=${encodeURIComponent(url)}` + (localReview ? "&food_review=1" : "");
+    const initial = window.initialRecipeRequest;
+    delete window.initialRecipeRequest;
+    const earlyResponse = initial?.endpoint === endpoint ? await initial.response : null;
+    const response = earlyResponse || await fetch(endpoint, {cache: "no-store"});
     const data = await response.json();
 
     if (!response.ok || !data.ok) {
@@ -25356,7 +25358,7 @@ async function openRecipeEditor(button, options = {}) {
             recipe = rememberRecipeEditorData(url, optionObject.shoppingEditor);
             applyRecipeEditorDataContext(recipeEditorDataCache.get(normalizedRecipeEditorCacheKey(url)));
         } else {
-            await waitForNextPaint();
+            if (!previewLoading) await waitForNextPaint();
             recipe = await fetchRecipeEditorData(url);
         }
         populateRecipeEditor(recipe, url);
@@ -25400,7 +25402,9 @@ async function openRecipeEditor(button, options = {}) {
     } finally {
         if (previewLoading) {
             previewLoading.remove();
-            modal.classList.remove("is-loading-preview");
+            // The caller mounts the preview in its promise continuation. Keep
+            // the full form out of layout while it captures the scroll position.
+            requestAnimationFrame(() => modal.classList.remove("is-loading-preview"));
         }
     }
 }
@@ -32895,7 +32899,8 @@ function recipeIngredientOptionalFieldMatchesName(field, control) {
 
 function syncRecipeIngredientEmptyFieldVisibility() {
     const list = document.getElementById("recipeEditIngredients");
-    if (!list) return;
+    // applyRecipeIngredientColumnView runs once at the end of the batch.
+    if (!list || list.buildingIngredientRows) return;
     const hideEmptyFields = Boolean(recipeEditIngredientColumnView.hideEmptyFields);
     const hideMatchingBuyAs = Boolean(recipeEditIngredientColumnView.hideMatchingBuyAs);
     list.classList.toggle("recipe-edit-ingredients-hide-empty-fields", hideEmptyFields);
@@ -41232,7 +41237,8 @@ function organizeRecipeEditIngredientRow(row) {
     if (metadata && !metadata.children.length) metadata.remove();
     initializeRecipeIngredientMobileHeaderLayout();
     syncRecipeIngredientMobileHeader(row);
-    updateRecipeIngredientSubstitutionState(row);
+    // A batch runs this once for every row after all its fields are bound.
+    if (!row.parentElement?.buildingIngredientRows) updateRecipeIngredientSubstitutionState(row);
 }
 
 function createRecipeIngredientRowActionPlaceholder() {
@@ -45577,14 +45583,13 @@ function recipeEditCompletenessStatus(label, complete) {
         .map(recipeEditHealthSectionKey);
     const inferredFields = recipeEditMetadataFields(source, ["ai_generated_fields", "ai_inferred_fields", "inferred_fields", "cookbook_item_inferred_fields"])
         .map(recipeEditHealthSectionKey);
-    const ingredients = collectRecipeIngredientRows();
-    const nutrition = collectRecipeNutritionRows();
+    const ingredients = section === "ingredients" ? collectRecipeIngredientRows() : [];
     const ingredientNeedsReview = section === "ingredients" && ingredients.some(item => (
         item.warning || item.food_review?.needs_review || item.food_review?.status === "needs_review"
     ));
     const ingredientInferred = section === "ingredients" && ingredients.some(item => recipeIngredientInferredValue(item) === "true");
     const nutritionInferred = section === "nutrition" && /estimated|ai[_\s-]?inferred/i.test(JSON.stringify({
-        nutrition,
+        nutrition: collectRecipeNutritionRows(),
         serving_basis: source.nutrition_serving_basis || source.serving_basis || "",
         nutrition_source: source.nutrition_source || "",
     }));
@@ -46829,7 +46834,8 @@ function openRecipeEditorPdf(link, event) {
 
 function recipeEditorIsBehindPreview() {
     const modal = document.getElementById("recipeEditModal");
-    return modal && (modal.hidden || document.body.classList.contains("recipe-preview-active"));
+    return modal && (modal.hidden || modal.classList.contains("is-loading-preview")
+        || document.body.classList.contains("recipe-preview-active"));
 }
 
 function updateRecipeEditStickyOffsets() {
@@ -57387,7 +57393,9 @@ function updateRecipeIngredientSubstitutionState(row, control = null, {deferLayo
         );
     }
     syncRecipeIngredientSelectedOptionToggles(row);
-    syncRecipeIngredientModalOptions(row);
+    // The ingredient dialog refreshes its option preview when it opens.
+    // No need to build that second preview for every hidden dialog on load.
+    if (!row.parentElement?.buildingIngredientRows) syncRecipeIngredientModalOptions(row);
     if (deferLayout || row.parentElement?.buildingIngredientRows) return;
     const tableScroll = row?.closest("[data-recipe-edit-ingredient-table-scroll]");
     if (

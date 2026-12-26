@@ -6,6 +6,25 @@
 {% set app_body_class = "recipe-edit-standalone-page" %}
 {% set app_content_class = "recipe-edit-standalone-shell" %}
 
+{% block app_head %}
+<link rel="preload" as="script" href="{{ url_for('static', filename='js/app.js', v=app_js_version) }}">
+{# Match the relative ES import, which has no bundle version query. #}
+<link rel="modulepreload" href="{{ url_for('static', filename='js/recipe-preview-review.js').split('?')[0] }}">
+<script data-recipe-url="{{ recipe_url }}">
+// Start the requested recipe alongside the editor assets. This response is
+// consumed once, on this page only. Later opens still check the server.
+{
+    const recipe = document.currentScript.dataset.recipeUrl;
+    const review = new URLSearchParams(location.search).get("food_review") === "1";
+    const endpoint = "/api/recipe?url=" + encodeURIComponent(recipe) + (review ? "&food_review=1" : "");
+    window.initialRecipeRequest = {
+        endpoint,
+        response: fetch(endpoint, {cache: "no-store", priority: "high"}).catch(() => null),
+    };
+}
+</script>
+{% endblock %}
+
 {% block app_body_attributes %}
 data-recipe-edit-page="true"
 data-recipe-edit-url="{{ recipe_url }}"

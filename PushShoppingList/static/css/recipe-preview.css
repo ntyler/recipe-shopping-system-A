@@ -1,5 +1,6 @@
 /* Integrated recipe reading surface; UI sizes stay fixed when reading text changes. */
-#recipeEditModal.is-loading-preview { visibility: hidden; }
+/* Populate the draft without laying out the editor behind the preview. */
+#recipeEditModal.is-loading-preview { display: none !important; }
 body.recipe-preview-active #appContent > [hidden], body.recipe-preview-active #recipeEditModal { display: none !important; }
 body.recipe-preview-active { overflow: auto; }
 .recipe-preview-page[inert] { overflow-anchor: none; }

@@ -63,6 +63,8 @@ def warm_startup_resources(app):
             "public_auth.html", "index.html", "layouts/app_layout.html",
             "includes/app_shell_macros.html", "includes/app_header.html",
             "includes/app_sidebar.html", "includes/settings_navigation.html",
+            "includes/app_navigation_sections.html", "includes/app_plan_promo.html",
+            "includes/nutrition_macros.html",
             "includes/public_page_macros.html", "includes/public_theme_head.html",
             "includes/app_mobile_navigation.html", "includes/settings_initial_view.html",
             "sections/public_auth_card.html", "sections/rules_editor.html",
@@ -71,6 +73,7 @@ def warm_startup_resources(app):
             "sections/app_workspaces.html", "sections/settings_workspace.html",
             "sections/user_account.html", "sections/home_meals.html",
             "sections/current_recipe_url_log.html", "sections/mobile_cookbooks.html",
+            "recipe_edit_page.html", "includes/recipe_title.html", "sections/recipe_discovery.html",
         ):
             app.jinja_env.get_template(name)
         for name in ("css/app.css", "js/app.js"):

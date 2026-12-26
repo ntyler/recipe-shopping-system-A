@@ -114,9 +114,15 @@ def normalize_fraction_text(value):
     ``1½`` and ``1 ½`` both become ``1 1/2`` instead of ``11/2``.
     """
     text = "" if value is None else str(value)
+    # All supported fraction glyphs and encoding artifacts are non-ASCII.
+    # Most saved fields already use ordinary slash fractions.
+    if text.isascii():
+        return text
     for bad_value, fraction_character in MOJIBAKE_FRACTION_REPLACEMENTS.items():
         text = text.replace(bad_value, fraction_character)
     for fraction_character, replacement in UNICODE_FRACTION_REPLACEMENTS.items():
+        if fraction_character not in text:
+            continue
         text = re.sub(
             rf"(?<=\d)\s*{re.escape(fraction_character)}",
             f" {replacement}",

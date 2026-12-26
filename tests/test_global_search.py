@@ -794,11 +794,21 @@ const {cookie, url} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
         await page.getByText('Loading recipe preview…', {exact:true}).waitFor();
         const editor = page.locator('#recipeEditModal');
         assert(await editor.isHidden());
+        assert.equal(await editor.evaluate(el => el.getClientRects().length), 0,
+            'Do not lay out the full editor behind the loading message');
         release();
         const preview = page.locator('#recipePreviewPage');
         const ready = () => preview.locator('.recipe-preview-card[aria-busy=false] h1').filter({hasText:'Tomato Soup'}).waitFor();
         await ready();
         assert(await editor.isHidden());
+        const loads = await page.evaluate(() => {
+            const nav = performance.getEntriesByType('navigation')[0];
+            return performance.getEntriesByType('resource')
+                .filter(entry => new URL(entry.name).pathname === '/api/recipe')
+                .map(entry => ({url:new URL(entry.name).searchParams.get('url'),
+                    early:entry.startTime < nav.domContentLoadedEventStart}));
+        });
+        assert.deepEqual(loads, [{url, early:true}], 'Load the requested recipe once, alongside its scripts');
         assert.deepEqual(await searchStyle(), baseline, 'Recipe Preview search');
         assert(await preview.getByRole('button', {name:'Quick Edit'}).isVisible());
         assert.equal(await page.locator('#appContent').evaluate(el => el.scrollTop), 0);
