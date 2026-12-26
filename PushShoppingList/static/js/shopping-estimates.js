@@ -50,6 +50,7 @@
     }
     function stop() {
         session?.controller?.abort();
+        session?.navigation?.abort();
         session=null;
         dialog.replaceChildren();
     }
@@ -288,7 +289,7 @@
     }
     async function jump(link) {
         const s=session;
-        if (!s || s.saving) return;
+        if (!s || s.saving || s.switching) return;
         const id=link.closest('section').dataset.editId;
         const row=s.rows.find(r=>r.id===id);
         const source=Number(link.dataset.source);
@@ -296,14 +297,34 @@
         if (!url) return;
         const target={id,source,url,version:row.version,origin:row.sources[source].editor||null};
         // Supersede any earlier in-flight lookup before navigating or changing focus.
+        s.navigation?.abort();
+        s.navigation=new AbortController();
         s.selection=target;
         const here=document.body.dataset.recipeEditUrl===url;
+        const editor=document.querySelector('#recipeEditForm');
+        const dirty=()=>editor && (recipeEditorHasUnsavedChanges(editor) || integratedRecipePreview?.quick?.dirty());
+        const active=editor && integratedRecipePreview;
+        const inPlace=!here && active?.projectionReady && recipeEditorStandalonePageIsActive()
+            && editor.dataset.recipeEditDirty!=='true' && !editor.dataset.staleRecipe;
+        let located, context;
         if (!here) {
-            // Verify a snapshot still points to an accessible, editable recipe
-            // before leaving the current editor. Recheck after navigation.
+            // Fetch only the requested recipe. Never replace the current editor
+            // before verifying both the account and the exact source revision.
             status('Checking recipe…');
             try {
-                await api({...target,action:'locate',list:s.list},AbortSignal.timeout(30000));
+                const signal=AbortSignal.any ? AbortSignal.any([s.navigation.signal,AbortSignal.timeout(30000)]) :
+                    AbortSignal.timeout(30000);
+                const query=new URLSearchParams({shopping_editor:'1',viewer_user_id:viewer,url});
+                [located,context]=await Promise.all([
+                    api({...target,action:'locate',list:s.list},signal),
+                    inPlace && fetch('/api/recipe?'+query,{cache:'no-store',signal}).then(async response=>{
+                        if (!response.ok) throw Error('Recipe unavailable. Select it to try again.');
+                        return response.json();
+                    })
+                ]);
+                if (inPlace && (!context.ok || context.viewer!==viewer || !context.impact ||
+                    !located.revision || context.recipe?.edit_revision!==located.revision))
+                    throw Object.assign(Error('Recipe changed. Refresh the review.'),{code:409});
             } catch (error) {
                 if (s===session && s.selection===target) {
                     status('');
@@ -314,23 +335,46 @@
             if (s!==session || s.selection!==target) return;
             status('');
         }
-        const go=()=>{
+        const go=async(replace=false)=>{
             if (s!==session || s.selection!==target || s.saving) return;
+            if (!here && editor && (editor.dataset.saving==='true' || integratedRecipePreview?.page.inert))
+                return message('Finish saving the current recipe first.');
             s.draft.target=s.draft.cursor=target;
-            reveal(sectionFor(id));
-            link.scrollIntoView({block:'nearest'});
+            if (link.closest('.st-body').hidden) {
+                const current=dialog.querySelector('.st-disclosure[aria-expanded=true]');
+                if (current) disclosure(current,false);
+                disclosure(sectionFor(id).querySelector('.st-disclosure'),true);
+            }
+            if (document.activeElement!==link) link.scrollIntoView({block:'nearest',behavior:'instant'});
             remember();
             if (!persist()) return;
             if (here) return openSource(s,target);
-            location.assign(link.href);
+            if (!replace || active!==integratedRecipePreview) return location.assign(link.href);
+            s.switching=true;
+            try {
+                closeIntegratedRecipePreview({history:false,replacing:true});
+                if (integratedRecipePreview) return message('Finish the current recipe action first.');
+                status('Opening ingredient…');
+                history.pushState({recipePreview:true,recipeEntry:true},'',link.href);
+                document.body.dataset.recipeEditUrl=url;
+                recipeAiImpact.reset(context.impact);
+                const loaded=await openRecipeEditor({dataset:{recipeUrl:url}},{openPreview:true,shoppingEditor:context});
+                if (!loaded) return location.replace(link.href);
+                await openIntegratedRecipePreview({history:false,quick:true});
+                if (!integratedRecipePreview) return location.replace(link.href);
+            } catch {
+                return location.replace(link.href);
+            } finally {
+                s.switching=false;
+            }
+            if (session===s && s.selection===target) return openSource(s,target,located);
         };
-        if (!here && document.querySelector('#recipeEditForm') &&
-            (recipeEditorHasUnsavedChanges() || integratedRecipePreview?.quick?.dirty())) {
+        if (!here && dirty()) {
             return window.recipeEditGuard.confirmLeave(()=>window.recipeEditGuard.discardAndNavigate(go),go);
         }
-        go();
+        return go(inPlace);
     }
-    async function openSource(s,target) {
+    async function openSource(s,target,located) {
         if (session!==s || document.body.dataset.recipeEditUrl!==target.url) return;
         s.selection=target;
         const latest=()=>session===s && s.draft.target===target && s.selection===target;
@@ -345,7 +389,7 @@
         try {
             const {openCorrection}=await import('./shopping-ingredient.js');
             const send=(action,values={})=>api({...target,action,list:s.list,...values},AbortSignal.timeout(30000));
-            const data=await send('locate');
+            const data=located || await send('locate');
             if (!latest()) return;
             await openCorrection({data,source,problem:issue(source),target,latest,send,
                 drafts:s.draft.edits,persist,
@@ -367,7 +411,7 @@
                         sectionFor(target.id)?.querySelector(`[data-source="${target.source}"]`)?.focus();
                     }
                 },
-                async saved(result){
+                async saved(result,review){
                     if (s.draft.target===target) delete s.draft.target;
                     persist();
                     const current=session;
@@ -376,7 +420,7 @@
                         return;
                     }
                     if (current===s) resume();
-                    await reload(current,result);
+                    await reload(current,result,current===s?review:null);
                 }
             });
         } catch(error) {
@@ -389,10 +433,8 @@
     function sectionFor(id) {
         return [...dialog.querySelectorAll('section[data-edit-id]')].find(el=>el.dataset.editId===id);
     }
-    function mount(s, rows) {
-        const {draft,mode}=s;
+    function renderPanel(rows,mode) {
         const clear=mode==='clear', bulk=mode==='bulk';
-        s.rows=rows;
         const sparkle=document.querySelector('#shopIcons')?.content.querySelector('[data-icon=sparkles]')?.innerHTML || '';
         const cards=clear && rows.length ? `<section data-edit-id="${esc(rows[0].id)}" data-choice="clear">
             ${esc(rows[0].name)} · ${esc(rows[0].primary.display)}</section>` :
@@ -410,12 +452,36 @@
             ${bulk?`<div class="st-next"><span></span>${trigger('next','Next issue →')}</div>`:''}
             ${trigger('cancel','Cancel')}<button type="submit" ${clear?'':'disabled'}>${bulk?'Apply selected':clear?'Clear total':'Save total'}</button>
           </footer></form>`;
+    }
+    function mount(s, rows) {
+        const {draft,mode}=s;
+        const clear=mode==='clear', bulk=mode==='bulk';
+        const previous=s.rows;
+        s.rows=rows;
+        // A correction usually changes one group. Keep the other recipe links,
+        // disclosures, input controls and the panel scroll container mounted.
+        const reuse=bulk && previous!==rows && rows.length && previous.length===rows.length &&
+            rows.every((row,i)=>row.id===previous[i].id) &&
+            dialog.querySelectorAll('section[data-edit-id]').length===rows.length;
+        if (reuse) {
+            dialog.querySelector('[data-edit=retry]')?.remove();
+            message('');
+            status('');
+        } else renderPanel(rows,mode);
         if (clear) return;
         const sections=dialog.querySelectorAll('[data-edit-id]');
         const restoreOpen=bulk && (draft.open==='' || rows.some(row=>row.id===draft.open));
         let changed=false;
         rows.forEach((row,i)=>{
-            const el=sections[i];
+            let el=sections[i];
+            if (reuse) {
+                if (JSON.stringify(previous[i])===JSON.stringify(row)) return;
+                const container=document.createElement('template');
+                container.innerHTML=card(row,i,mode);
+                const replacement=container.content.firstElementChild;
+                el.replaceWith(replacement);
+                el=replacement;
+            }
             const old=draft.choices?.[row.id];
             const proposal=draft.proposals[row.id];
             if (proposal && row.version!==proposal.version) delete draft.proposals[row.id];
@@ -437,6 +503,7 @@
             if (more && draft.expanded?.includes(row.id)) disclosure(more,true);
             if (bulk && !unresolved(row)) el.querySelector('.st-offer')?.remove();
         });
+        if (reuse) dialog.querySelector('button[type=submit]').disabled=!dialog.querySelector(selected);
         if (!bulk && rows.length && !rows[0].version) {
             dialog.querySelector('button[type=submit]').hidden=true;
             dialog.querySelector('#st-title').textContent='Shopping quantity';
@@ -472,10 +539,12 @@
         const ids=s.mode==='bulk'?[...new Set([...(s.draft.order||[]),...rows.filter(r=>unresolved(r)).map(r=>r.quantity_id)])]:[s.item];
         return ids.map(id=>incoming.get(id)).filter(Boolean);
     }
-    async function reload(s,saved=false) {
+    async function reload(s,saved=false,review=null) {
         const serial=++s.serial;
         try {
-            const {rows}=await api({action:'review',list:s.list},AbortSignal.timeout(30000));
+            const data=await (review || api({action:'review',list:s.list},AbortSignal.timeout(30000)));
+            if (data.failure) throw data.failure;
+            const {rows}=data;
             if (s!==session || serial!==s.serial || s.units) return;
             if (s.rows.length) remember();
             const next=freshRows(s,rows);
@@ -666,7 +735,8 @@
         if (restoring) {
             status('Restoring quantities…');
             reload(s).then(ok=>{
-                if (ok && session===s && draft.target) openSource(s,draft.target);
+                if (ok && session===s && draft.target && draft.target.url===document.body.dataset.recipeEditUrl)
+                    openSource(s,draft.target);
             });
         } else {
             remember();

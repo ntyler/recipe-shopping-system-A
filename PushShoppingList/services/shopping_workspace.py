@@ -247,8 +247,12 @@ def current_rows(items, packages):
         yield row
 
 
-def include_current_amounts(rows, *, document=None, editing=False):
+def include_current_amounts(rows, *, document=None, editing=False, only=None):
     """Assign each raw contribution once, even when distinct forms share a buy-as label."""
+    from .shopping_estimates import project, quantity_key
+    from .shopping_projection_cache import summaries
+    from .ingredient_unit_service import unit_registry_payload
+    from .shopping_yields import YIELDS
     names = [name for row in rows if not row.get("id") for name in row.get("members", [row["name"]])]
     if not names:
         return
@@ -259,6 +263,11 @@ def include_current_amounts(rows, *, document=None, editing=False):
         for name in row.get("members", [row["name"]]):
             exact[products.normalize_item_key(name)] = index
             aliases.setdefault(shopping_totals.identity(name), set()).add(index)
+    # Resolve ambiguity against the complete list even for one correction.
+    targets = {i for i, row in enumerate(rows) if not row.get("id") and
+               (only is None or quantity_key(row, "current") == only)}
+    if not targets:
+        return
     quantities = {}
     for group in products.load_item_quantity_context(names, for_shopping=True).values():
         for source in group["sources"]:
@@ -269,9 +278,11 @@ def include_current_amounts(rows, *, document=None, editing=False):
                 if len(matches) != 1:
                     continue
                 index = next(iter(matches))
-            quantities.setdefault(index, []).append(source)
+            if index in targets:
+                quantities.setdefault(index, []).append(source)
+    scope = summaries.scope(unit_registry_payload(), repr(YIELDS))
     for index, row in enumerate(rows):
-        if row.get("id"):
+        if index not in targets:
             continue
         sources = quantities.get(index, [])
         covered = {products.normalize_item_key(s["item_key"]) for s in sources}
@@ -281,8 +292,8 @@ def include_current_amounts(rows, *, document=None, editing=False):
                     sources.append(dict(ingredient=name, quantity=""))
         elif any(s.get("manual") for s in sources):
             sources = [s for s in sources if s.get("manual") or s.get("meal_plan_source_id")]
-        row.update(shopping_totals.summarize(row["name"], sources))
-    from .shopping_estimates import project
+        row.update(summaries.compute(scope, [row["name"], sources],
+                                     lambda: shopping_totals.summarize(row["name"], sources)))
     project(rows, "current", document if document is not None else plans.load_shopping_plans(), editing=editing)
 
 

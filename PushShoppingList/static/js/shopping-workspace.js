@@ -105,10 +105,12 @@
         if (drawer===panel) return close();
         if (drawer) {
             drawer.hidden = true;
+            if (drawer===cart && panel===review) cart.replaceChildren();
             opener.setAttribute('aria-expanded','false');
         }
         opener = trigger;
         drawer = panel;
+        if (panel===cart && state && !cart.childElementCount) drawCart();
         panel.hidden = false;
         trigger.setAttribute('aria-expanded','true');
         layout();
@@ -228,7 +230,9 @@
         storeButton.querySelector('span').textContent=data.home;
         storeButton.title=[data.home,methodName(),place()?.label || 'No preference',place()?.address].filter(Boolean).join(' · ');
         storeButton.setAttribute('aria-label','Shopping location, '+storeButton.title);
-        if (changed || rowsChanged || force || !cart.childElementCount) drawCart();
+        // Keep the initial loading/retry controls available. The review is the
+        // only view that replaces the cart and supplies its own quantities.
+        if (drawer!==review && (changed || rowsChanged || force || !cart.childElementCount)) drawCart();
         if (data.cartLoaded) window.shoppingReview?.reconcile(data.active,data.rows);
         if (changed && !product.hidden) drawProduct();
     }
@@ -283,7 +287,7 @@
     function cartQuantity(row) {
         if (row.id || !state.cartLoaded) return null;
         if (window.ShoppingTotals && (row.primary || row.totals?.length || row.qualification || row.sources?.length)) {
-            return window.ShoppingTotals.breakdown(row,state.active);
+            return window.ShoppingTotals.breakdown(row,state.active,true);
         }
         // A browser may get the new static files while the server still sends
         // a single formatted amount. Preserve it without guessing source rows.
@@ -704,11 +708,23 @@
     if (channel) channel.onmessage=()=>refresh();
     window.shoppingQuantityToken = async () => state?.csrf || (await api()).csrf;
     window.addEventListener('shopping-quantities-applied',event=>{
-        if (state?.active===event.detail && state.cartLoaded) refresh();
+        if (state?.active===event.detail && state.cartLoaded) {
+            // The dock already received a fresh review. Fetch the full cart
+            // only when it is visible, and never redraw old quantities on Back.
+            if (drawer===review) {
+                state.cartLoaded=false;
+                cart.replaceChildren();
+            } else refresh();
+        }
         channel?.postMessage('changed');
     });
-    window.addEventListener('focus',()=>{if (!busy) refresh();});
-    document.addEventListener('visibilitychange',()=>{ if (!document.hidden) refresh(); });
+    let activation;
+    function onActivation() {
+        clearTimeout(activation);
+        if (!document.hidden) activation=setTimeout(refresh,60);
+    }
+    window.addEventListener('focus',onActivation);
+    document.addEventListener('visibilitychange',onActivation);
     const watch=find('#shoppingListsPage');
     if (watch) {
         let later;

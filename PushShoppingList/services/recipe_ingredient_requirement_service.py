@@ -1340,13 +1340,6 @@ def recipe_requirement_sync_status(recipe_url, user_id=None, *, connection=None)
 @contextmanager
 def _existing_requirement_connection():
     """Reuse one request-local read connection without leaking or widening locks."""
-    db_path = master_data.recipe_master_db_path()
-    if not db_path.is_file():
-        if has_request_context():
-            setattr(g, _REQUEST_REQUIREMENT_CONNECTION, None)
-        yield None
-        return
-
     if has_request_context():
         connection = getattr(
             g,
@@ -1354,6 +1347,11 @@ def _existing_requirement_connection():
             _REQUEST_CONNECTION_UNSET,
         )
         if connection is _REQUEST_CONNECTION_UNSET:
+            db_path = master_data.recipe_master_db_path()
+            if not db_path.is_file():
+                setattr(g, _REQUEST_REQUIREMENT_CONNECTION, None)
+                yield None
+                return
             with master_data.RECIPE_MASTER_DB_LOCK:
                 connection = sqlite3.connect(
                     f"{db_path.resolve().as_uri()}?mode=ro",
@@ -1378,6 +1376,10 @@ def _existing_requirement_connection():
             yield connection
         return
 
+    db_path = master_data.recipe_master_db_path()
+    if not db_path.is_file():
+        yield None
+        return
     with master_data.RECIPE_MASTER_DB_LOCK:
         connection = sqlite3.connect(
             f"{db_path.resolve().as_uri()}?mode=ro",

@@ -33,9 +33,15 @@ module.exports=async({page,loc,click,snap,paint,editor})=>{
     assert.equal(page.url(),before);
     await garlic.locator('[data-edit=adjust]').click();
     await garlic.locator('input').fill('2 bulbs');
+    const documentId=await editor.evaluate(el=>el.dataset.qaDocument='persistent');
+    const lookups=calls.filter(action=>action==='locate').length;
     await garlic.locator('a[data-source]').first().click();
     await page.waitForURL(/%2Fgarlic/);
     await go();
+    assert.equal(await editor.getAttribute('data-qa-document'),documentId);
+    assert.equal(calls.filter(action=>action==='locate').length,lookups+1);
+    assert.equal(await page.locator('#recipeEditOriginalUrl').inputValue(),'https://example.com/garlic');
+    assert.match(await page.title(),/Pescado a la Macho/);
     assert.equal(await box.locator('[name=amount]').inputValue(),'1/4');
     assert.equal(await box.locator('[name=unit]').inputValue(),'');
     await snap('review-ingredient');
@@ -43,6 +49,8 @@ module.exports=async({page,loc,click,snap,paint,editor})=>{
     await editor.locator('[data-edit=next]').click();
     await page.waitForURL(/%2Fdish0/);
     await go();
+    assert.equal(await editor.getAttribute('data-qa-document'),documentId);
+    assert.equal(calls.filter(action=>action==='locate').length,lookups+2);
     await open(garlic);
     await garlic.locator('a[data-source]').first().click();
     await page.waitForURL(/%2Fgarlic/);
@@ -108,6 +116,16 @@ module.exports=async({page,loc,click,snap,paint,editor})=>{
         await box.locator('[data-correct]').click();
         await editor.getByText(/Shopping quantities refreshed/).waitFor({timeout:15000});
     }
+    // Browser history crosses recipes, unlike the dock's Shopping list button.
+    await page.goBack();
+    await page.locator('.reading-bulk').waitFor();
+    await page.waitForFunction(()=>document.body.dataset.recipeEditUrl==='https://example.com/garlic' &&
+        document.getElementById('recipeEditOriginalUrl')?.value===document.body.dataset.recipeEditUrl);
+    await page.waitForFunction(()=>document.title.includes('Pescado a la Macho'));
+    await page.goForward();
+    await page.waitForFunction(()=>document.body.dataset.recipeEditUrl==='https://example.com/other-0' &&
+        document.getElementById('recipeEditOriginalUrl')?.value===document.body.dataset.recipeEditUrl);
+    await page.waitForFunction(()=>document.title.includes('Calamari Frito'));
     await page.reload();
     await parts.nth(1).waitFor({timeout:15000});
     const group=garlic.locator('.st-origin').filter({hasText:'Calamari Frito'});

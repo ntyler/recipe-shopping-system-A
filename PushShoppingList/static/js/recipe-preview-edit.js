@@ -532,7 +532,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
     // Switch the toolbar, banner and row styles in the same paint as the card.
     // Removing the editing styles from the old card first can reflow every row.
     function beginQuickRender() {
-        const restore = captureReadingPosition(page);
+        const restore = state.model ? captureReadingPosition(page) : () => {};
         if (state.quick && !cancel.isConnected) {
             trigger.hidden = true;
             trigger.after(cancel,save);
@@ -615,15 +615,15 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         return Boolean(images.size || form.dataset.pendingCookbookId || baseline.snapshot !== recipeEditorCurrentSaveSnapshot(form)
             || page.querySelector('.quick-inline, .quick-nutrient-editor, .step-inline-editor') || activeDialog());
     }
-    function exit(saved) {
+    function exit(saved, replacing = false) {
         controller.abort();
         document.querySelectorAll('dialog.preview-edit-dialog[open]').forEach(box => box.close());
         byId('recipeSummaryEditor')?.querySelector('[data-summary-cancel]')?.click();
         delete state.quick;
         finishBundleChecks(bundleChecks, saved);
-        if (!saved) baseline.restore();
+        if (!saved && !replacing) baseline.restore();
         state.options.scale = previousScale;
-        sync();
+        if (!replacing) sync();
         globalThis.recipeEditHistory?.end(saved);
         if (!saved) state.selections = previousSelection;
     }
@@ -635,7 +635,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         });
         if (integratedRecipePreview === state && !state.quick) trigger.focus({preventScroll:true});
     }
-    function leave() {
+    function leave({replacing = false} = {}) {
         if (saving) return false;
         if (dirty()) {
             globalThis.recipeEditGuard.confirmLeave(() => {
@@ -644,7 +644,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
             }, () => closeIntegratedRecipePreview());
             return false;
         }
-        exit(false);
+        exit(false, replacing);
         return true;
     }
     window.addEventListener('beforeunload', event => {
@@ -1017,7 +1017,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
                 if (row !== undefined) images.set(row,change);
             }
         },
-    });
+    }, baseline.snapshot);
     if (initialChange) {
         try {
             if (initialChange() === false) return exit(false);
@@ -1027,5 +1027,9 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         }
     }
     state.beginQuickRender = beginQuickRender;
-    await refresh(historyLabel);
+    if (!state.model && !initialChange) {
+        // The just-opened editor already supplied this draft and baseline.
+        // No fields have changed since opening the page.
+        await refreshIntegratedRecipePreview();
+    } else await refresh(historyLabel);
 }

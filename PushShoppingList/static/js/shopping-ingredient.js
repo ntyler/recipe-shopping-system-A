@@ -127,9 +127,12 @@ export async function openCorrection({data,source,problem,target,latest,send,dra
             save.dataset.state='saving';
             save.setAttribute('aria-busy','true');
             save.textContent='Saving…';
-            let result;
+            let result, review;
             try {
                 result=await send('correct',{revision:data.revision,ref:item.ref,fields:values()});
+                // Review is read-only. Overlap it with loading the committed
+                // recipe, preserving the independent retry path on failure.
+                review=send('review').catch(failure=>({failure}));
                 delete drafts[key];
                 persist();
                 save.dataset.state='saved';
@@ -138,9 +141,9 @@ export async function openCorrection({data,source,problem,target,latest,send,dra
                 invalidateRecipeEditorCache(target.url);
                 const recipe=await fetchRecipeEditorData(target.url,{useCache:false});
                 if (integratedRecipePreview!==state) return;
-                state.quick.leave();
+                state.quick.leave({replacing:true});
                 globalThis.recipeEditGuard.accepted(editor,recipe);
-                populateRecipeEditor(recipe,target.url);
+                populateRecipeEditor(recipe,target.url,{correctedIndex:item.index});
                 state.draft=recipePreviewDraft();
                 state.selections=undefined;
                 await refreshIntegratedRecipePreview({statusMessage:'Ingredient saved.'});
@@ -157,7 +160,7 @@ export async function openCorrection({data,source,problem,target,latest,send,dra
                 save.removeAttribute('aria-busy');
                 save.dataset.state=result?'saved':'failed';
                 save.textContent=result?'✓ Saved':'Retry save';
-                if (result) await saved(result);
+                if (result) await saved(result,review);
             }
         };
         focus(problem==='Missing amount'||!fields.amount.value ? fields.amount:fields.unit);

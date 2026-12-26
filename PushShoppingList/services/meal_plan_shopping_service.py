@@ -490,9 +490,9 @@ def current_shopping_quantity_sources(items, *, components_by_group=None, for_sh
     return result
 
 
-def merge_plan_quantity_sources(quantity_sources, planner_sources, *, match_original=False):
+def merge_plan_quantity_sources(quantity_sources, planner_sources, *, match_original=False, owned=False):
     """Replace only the same recipe's baseline, retaining unrelated/manual demand."""
-    result = deepcopy(quantity_sources)
+    result = quantity_sources if owned else deepcopy(quantity_sources)
     for key, additions in planner_sources.items():
         urls = {normalize_recipe_url_key(source["url"]) for source in additions}
         for existing_key, sources in result.items():

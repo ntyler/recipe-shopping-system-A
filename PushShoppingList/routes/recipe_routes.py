@@ -3813,14 +3813,7 @@ def edit_recipe_page_route():
 
     # Only pass eligibility metadata that the editable projection omits. The
     # current field values come from the live draft, never this saved snapshot.
-    saved = load_recipe_output(recipe_url) or {}
-    impact = {
-        "inferred": sorted(recipe_inference.inferred_fields_for_recipe(saved)),
-        "placeholders": sorted(recipe_inference.PLACEHOLDER_TEXT_VALUES),
-        "menuStub": recipe_inference.recipe_needs_menu_recipe_generation(saved),
-        "missingYield": [field for field in ("recipe_amount", "yield")
-                         if not recipe_inference.field_has_real_value(saved, field)],
-    }
+    impact = _editor_impact(recipe_url)
     return render_template(
         "recipe_edit_page.html",
         recipe_ai_impact=impact,
@@ -3836,6 +3829,17 @@ def edit_recipe_page_route():
         app_css_version=static_asset_version("css/app.css"),
         app_js_version=static_asset_version("js/app.js"),
     )
+
+
+def _editor_impact(recipe_url):
+    saved = load_recipe_output(recipe_url) or {}
+    return {
+        "inferred": sorted(recipe_inference.inferred_fields_for_recipe(saved)),
+        "placeholders": sorted(recipe_inference.PLACEHOLDER_TEXT_VALUES),
+        "menuStub": recipe_inference.recipe_needs_menu_recipe_generation(saved),
+        "missingYield": [field for field in ("recipe_amount", "yield")
+                         if not recipe_inference.field_has_real_value(saved, field)],
+    }
 
 
 @recipe_bp.route("/api/recipe/restaurant-source", methods=["POST"])
@@ -4405,6 +4409,13 @@ def api_recipe_route():
 
         # Never return a new edit revision with the previous SQL choices.
         with workspace_write_lock("recipe-editor"):
+            if request.args.get("shopping_editor") == "1":
+                reject_duplicate_parameters(request.args, "url", "viewer_user_id")
+                viewer = validate_authenticated_viewer(request.args)
+                if viewer.is_guest or not viewer.viewer_user_id or request.args.get("viewer_user_id") != viewer.viewer_user_id:
+                    abort(403)
+                result = load_editable_recipe(url)
+                return jsonify(**result, impact=_editor_impact(url), viewer=viewer.viewer_user_id), 200, {"Cache-Control": "private, no-store"}
             if request.args.get("food_review") == "1":
                 return jsonify(load_editable_recipe(url, local_review=True))
             return jsonify(load_editable_recipe(url))

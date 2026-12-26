@@ -290,6 +290,74 @@ def test_cart_reads_each_recipe_once_and_refreshes_on_next_request(shop, correct
     assert garlic() != before
 
 
+def test_repeated_cart_reuses_work_but_locate_checks_current_source(shop, correction_recipes, monkeypatch):
+    from PushShoppingList.services import product_selection_service as products
+    from PushShoppingList.services import shopping_projection_cache as cache
+    from PushShoppingList.services import shopping_totals, recipe_edit_service as editor
+
+    monkeypatch.setattr(cache, "recipe_projections", cache.ProjectionCache())
+    monkeypatch.setattr(cache, "summaries", cache.ProjectionCache())
+    built, parsed = [], []
+    prepare, summarize = products.ingredient_requirements, shopping_totals.summarize
+
+    def track_recipe(data):
+        built.append(data.get("source_url"))
+        return prepare(data)
+
+    def track_summary(name, sources):
+        parsed.append(name)
+        return summarize(name, sources)
+
+    monkeypatch.setattr(products, "ingredient_requirements", track_recipe)
+    monkeypatch.setattr(shopping_totals, "summarize", track_summary)
+    cart = shop.client.get(API + "&view=cart").json
+    assert built and parsed
+    built.clear()
+    parsed.clear()
+    assert shop.client.get(API + "&view=cart").json["rows"] == cart["rows"]
+    assert not built and not parsed
+    garlic = next(row for row in cart["rows"] if row["name"].lower() == "garlic")
+    source = next(i for i, entry in enumerate(garlic["sources"]) if entry["url"] == correction_recipes)
+    body = dict(list="current", action="locate", id=garlic["quantity_id"],
+                version=garlic["quantity_version"], source=source, url=correction_recipes)
+    headers = {"X-CSRF-Token": cart["csrf"]}
+    lookup = shop.client.post(ENDPOINT, json=body, headers=headers)
+    assert lookup.status_code == 200
+    query = dict(shopping_editor=1, url=correction_recipes, viewer_user_id="user-a")
+    data = shop.client.get("/api/recipe", query_string=query)
+    assert data.status_code == 200 and "no-store" in data.headers["Cache-Control"]
+    assert data.json["viewer"] == "user-a" and "inferred" in data.json["impact"]
+    assert data.json["recipe"]["edit_revision"] == lookup.json["revision"]
+    assert shop.client.get("/api/recipe", query_string=dict(query, viewer_user_id="user-b")).status_code in (400, 403)
+
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        recipe = editor.load_recipe_output(correction_recipes)
+        recipe["ingredients"][2]["quantity"] = "7"
+        editor.save_recipe_output(correction_recipes, recipe)
+    built.clear()
+    parsed.clear()
+    assert shop.client.post(ENDPOINT, json=body, headers=headers).status_code == 409
+    assert built == [correction_recipes]
+    assert [name.lower() for name in parsed] == ["garlic"]
+
+
+def test_projection_cache_is_bounded_detached_and_scoped(monkeypatch):
+    from PushShoppingList.services import shopping_projection_cache as cache
+    store = cache.ProjectionCache(limit=15)
+    monkeypatch.setattr(cache, "active_user_id", lambda: "a")
+    scope = store.scope("units")
+    assert scope != store.scope("new unit aliases")
+    store.compute(scope, ["same"], lambda: {"a": [1]})["a"].append(2)
+    assert store.compute(scope, ["same"], lambda: None) == {"a": [1]}
+    monkeypatch.setattr(cache, "active_user_id", lambda: "b")
+    assert store.compute(store.scope("units"), ["same"], lambda: {"b": [2]}) == {"b": [2]}
+    assert len(store.entries) == 1 and store.size <= store.limit
+    monkeypatch.setattr(cache, "active_user_id", lambda: "")
+    assert store.compute(store.scope("units"), ["same"], lambda: {"guest": True}) == {"guest": True}
+    assert len(store.entries) == 1
+
+
 def test_correct_only_the_selected_base_ingredient(shop, correction_recipes):
     from PushShoppingList.services import recipe_edit_service as editor
     snapshot = shop.client.get(API+"&view=cart").json

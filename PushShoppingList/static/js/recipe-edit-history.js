@@ -259,11 +259,10 @@ globalThis.recipeEditHistory = (() => {
         return 'Edit ' + ({step:'Step',equipment:'Equipment'}[kind] || 'Recipe') + ' Image';
     }
 
-    function reset(fresh = false) {
+    function reset(fresh = false, snapshot = recipeEditorCurrentSaveSnapshot(form)) {
         clearTimeout(timer);
         timer = typing = null;
         dismiss();
-        const snapshot = recipeEditorCurrentSaveSnapshot(form);
         lastSnapshot = snapshot;
         const previous = history;
         history = snapshot ? createEditHistory(recipeHistoryDraft.capture(snapshot,quick)) : null;
@@ -324,11 +323,11 @@ globalThis.recipeEditHistory = (() => {
         if (timer) record();
         typing = null;
     }
-    function begin(context) {
+    function begin(context, snapshot) {
         flush();
         parent = history;
         quick = context;
-        reset(true);
+        reset(true, snapshot);
     }
     function openPreview(state) {
         flush();

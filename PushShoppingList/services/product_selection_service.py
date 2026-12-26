@@ -391,9 +391,11 @@ def load_item_quantity_context(items=None, *, for_shopping=False):
     recipe_meta = load_recipe_ingredients()
     recipes = recipe_url_rows()
     if for_shopping:
-        from .ingredient_unit_service import normalize_fraction_text
+        from .ingredient_unit_service import normalize_fraction_text, unit_registry_payload
+        from .shopping_projection_cache import recipe_projections
         from .shopping_totals import identity
         requested = {identity(item) for item in items or []}
+        scope = recipe_projections.scope(item_state, sorted(item_keys), sorted(requested), unit_registry_payload())
         # The cart and the correction queue need the whole list. Read the
         # recipe directory and shopping choices once per calculation.
         live_keys = {normalize_recipe_url_key(row.get("url", "")) for row in recipes}
@@ -405,26 +407,13 @@ def load_item_quantity_context(items=None, *, for_shopping=False):
             for url, selected in load_recipe_selections()["recipes"].items():
                 choices.setdefault(normalize_recipe_url_key(url), selected if isinstance(selected, dict) else {})
 
-    for recipe in recipes:
-        key = normalize_recipe_url_key(recipe.get("url", ""))
-        meta = recipe_meta.get(key, {})
-        preview_snapshot = meta.get("shopping_preview_recipe")
-        has_preview_snapshot = isinstance(preview_snapshot, dict)
-        if has_preview_snapshot:
-            recipe_data = preview_snapshot
-        elif for_shopping:
-            recipe_data = outputs.get(key)
-        else:
-            recipe_data = load_saved_recipe_output(recipe.get("url", ""))
-        if not recipe_data:
-            continue
+    def recipe_sources(recipe, meta, recipe_data, has_preview_snapshot, selections):
+        quantity_sources = {}
         targets = []
         if has_preview_snapshot:
             resolved_ingredients = recipe_data.get("ingredients", [])
             requirements = []
         else:
-            recipe_data = recipe_data_with_sql_requirements(recipe.get("url", ""), recipe_data)
-            selections = choices.get(key, {}) if for_shopping else load_recipe_option_selections(recipe.get("url", ""))
             requirements = ingredient_requirements(recipe_data)
             resolution = resolve_prepared_requirements(requirements, selections)
             resolved_ingredients = resolution["items"]
@@ -523,6 +512,38 @@ def load_item_quantity_context(items=None, *, for_shopping=False):
                     source[field] = clean_text(ingredient.get(field))
                 source["choice"] = tuple(ingredient.get(k) for k in (
                     "recipe_ingredient_id", "requirement_id", "option_id", "alternative_id"))
+        return quantity_sources
+
+    for recipe in recipes:
+        url = recipe.get("url", "")
+        key = normalize_recipe_url_key(url)
+        meta = recipe_meta.get(key, {})
+        recipe_data = meta.get("shopping_preview_recipe")
+        snapshot = isinstance(recipe_data, dict)
+        if not snapshot:
+            recipe_data = outputs.get(key) if for_shopping else load_saved_recipe_output(url)
+        if not recipe_data:
+            continue
+        selections = {}
+        if not snapshot:
+            # Always read the current persisted requirements and choices before
+            # consulting the cache. Neither timestamps nor a URL imply freshness.
+            recipe_data = recipe_data_with_sql_requirements(url, recipe_data)
+            selections = choices.get(key, {}) if for_shopping else load_recipe_option_selections(url)
+        args = (recipe, meta, recipe_data, snapshot, selections)
+        if for_shopping:
+            groups = recipe_projections.compute(scope, args, lambda: recipe_sources(*args))
+        else:
+            groups = recipe_sources(*args)
+        for group, sources in groups.items():
+            if for_shopping:
+                # JSON cache entries restore array fields as lists. Rebuild the
+                # immutable identifiers used for duplicate detection.
+                for source in sources:
+                    if "ref" in source:
+                        source["ref"] = tuple(source["ref"])
+                    source["choice"] = tuple(source["choice"])
+            quantity_sources.setdefault(group, []).extend(sources)
 
     for item_key, state in item_state.items():
         normalized_key = normalize_item_key(item_key)
@@ -557,7 +578,7 @@ def load_item_quantity_context(items=None, *, for_shopping=False):
 
     from PushShoppingList.services.meal_plan_shopping_service import current_shopping_quantity_sources, merge_plan_quantity_sources
     planner = current_shopping_quantity_sources(items if items is not None else load_items(), for_shopping=for_shopping)
-    quantity_sources = merge_plan_quantity_sources(quantity_sources, planner, match_original=for_shopping)
+    quantity_sources = merge_plan_quantity_sources(quantity_sources, planner, match_original=for_shopping, owned=True)
 
     if for_shopping:
         return {key: {"sources": sources} for key, sources in quantity_sources.items()}

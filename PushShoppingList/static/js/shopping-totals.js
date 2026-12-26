@@ -53,7 +53,7 @@
         return [source.size,source.package_size,source.preparation,source.variant,
             source.purchase && 'Buy as '+source.purchase].filter(Boolean).join(' · ');
     }
-    function breakdown(row, list) {
+    function breakdown(row, list, deferDetails=false) {
         // Native retail package labels already contain the purchased count.
         if (!row.primary && !row.totals?.length && !row.qualification && !row.sources?.length && !row.amount) {
             return {amount:'', details:''};
@@ -83,6 +83,10 @@
             ${edit?`<button type="button" class="st-set" data-estimate="edit" aria-controls="shoppingReview" aria-label="Set quantity for ${esc(row.name)}">${amounts}</button>`:''}
             <button type="button" class="st-toggle" aria-expanded="${open}" data-st-id="${esc(id)}"
             aria-label="${esc(label)}">${edit?'':amounts}</button></span>`;
+        // The combined cart already carries the complete source data for the
+        // review. Build hidden links and controls only when first expanded.
+        if (deferDetails && !open && info && row.primary)
+            return {amount, details:'<div class="st-sources" data-pending-details hidden></div>'};
         const subtotals = totals.length > 1 || (approved && totals.length) ? `<div class="st-basis">${totals.map(esc).join(' + ')}</div>` : '';
         const tools = info ? `<div class="st-decision">
             ${approved?`<strong>${status==='manual'?'Manual total':'Accepted estimate'}</strong>`:''}
@@ -101,7 +105,14 @@
     function expand(button, open) {
         button.setAttribute('aria-expanded',String(open));
         const group = button.closest('.st-group');
-        group.querySelector('.st-sources').hidden = !open;
+        let details = group.querySelector('.st-sources');
+        if (open && details.hasAttribute('data-pending-details')) {
+            const row = JSON.parse(button.closest('[data-quantity-info]').dataset.quantityInfo);
+            const list = button.closest('[data-st-list]').dataset.stList;
+            details.outerHTML = breakdown({...row,quantity_id:row.id,quantity_version:row.version},list).details;
+            details = group.querySelector('.st-sources');
+        }
+        details.hidden = !open;
         const members = group.querySelector('.st-members');
         if (members) members.hidden = !open;
     }

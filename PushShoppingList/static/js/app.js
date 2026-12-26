@@ -25351,8 +25351,14 @@ async function openRecipeEditor(button, options = {}) {
     document.body.classList.add("modal-open");
     document.body.classList.add("recipe-editor-open");
     try {
-        await waitForNextPaint();
-        const recipe = await fetchRecipeEditorData(url);
+        let recipe;
+        if (optionObject.shoppingEditor) {
+            recipe = rememberRecipeEditorData(url, optionObject.shoppingEditor);
+            applyRecipeEditorDataContext(recipeEditorDataCache.get(normalizedRecipeEditorCacheKey(url)));
+        } else {
+            await waitForNextPaint();
+            recipe = await fetchRecipeEditorData(url);
+        }
         populateRecipeEditor(recipe, url);
         requestAnimationFrame(updateRecipeEditStickyOffsets);
         setRecipeEditStatus("");
@@ -26094,10 +26100,45 @@ function populateRecipeEditor(recipe, originalUrl, options = {}) {
     const reflectionWrap = document.getElementById("recipeEditReflectionNotes");
 
     if (ingredientWrap) {
-        ingredientWrap.innerHTML = "";
-        ingredientWrap.ingredientMasters = new Map();
         const hasIngredients = Boolean(recipe.ingredients && recipe.ingredients.length);
-        if (hasIngredients) {
+        // A confirmed correction can reuse the other hidden form rows only if
+        // the same recipe, display inputs and every other persisted row match.
+        // A first save can also link previously unlinked ingredient masters.
+        // Those two fields live in the lookup map and a hidden input.
+        const rowData = (recipe.ingredients || []).map(item => {
+            const {ingredient_master, ingredient_id, ...content} = item || {};
+            return JSON.stringify(content);
+        });
+        const rowContext = JSON.stringify([recipe.scaling, recipe.quantity, recipe.servings,
+            recipeEditStoreSections, [...recipeEditStoreSectionDetails], recipeEditFoodRules]);
+        const index = options.correctedIndex;
+        const previous = ingredientWrap.savedRows;
+        const rows = Number.isInteger(index) ? recipeEditIngredientRows() : [];
+        const single = rows[index] && sameRecipeForIngredientState && !preserveSavedState
+            && previous?.context === rowContext && rows.length === rowData.length
+            && previous.data.length === rowData.length
+            && rows.every((row, i) => row === previous.rows[i] && recipeIngredientModalPersistedIndex(row) === i
+                && (i === index || (previous.data[i] === rowData[i] && recipeIngredientDirectField(row, "ingredient_id"))));
+        ingredientWrap.ingredientMasters = new Map();
+        if (single) {
+            batchRecipeIngredientRows(ingredientWrap, () => {
+                rows.forEach((row, i) => {
+                    if (i === index) return;
+                    const item = recipe.ingredients[i];
+                    const master = item.ingredient_master;
+                    if (master?.id) ingredientWrap.ingredientMasters.set(String(master.id), master);
+                    recipeIngredientDirectField(row, "ingredient_id").value = item.ingredient_id || item.master_ingredient_id || "";
+                });
+                const replacement = addRecipeIngredientRow(recipe.ingredients[index], {
+                    persistedIndex: index, deferChoiceInitialization: true,
+                });
+                replacement.recipeIngredientColumnViewCanonicalOrder = rows[index].recipeIngredientColumnViewCanonicalOrder;
+                rows[index].replaceWith(replacement);
+            });
+        } else {
+            ingredientWrap.innerHTML = "";
+        }
+        if (!single && hasIngredients) {
             batchRecipeIngredientRows(ingredientWrap, () => {
                 recipe.ingredients.forEach((item, index) => {
                     addRecipeIngredientRow(item, {
@@ -26107,11 +26148,12 @@ function populateRecipeEditor(recipe, originalUrl, options = {}) {
                 });
             });
             setRecipeIngredientsCollapsed(recipeIngredientsShouldStartCollapsed());
-            restoreRecipeIngredientChoiceExpansionState(ingredientChoiceExpansionState);
-        } else {
+        } else if (!single) {
             setRecipeIngredientsCollapsed(false);
             addEmptyRecipeIngredientRow();
         }
+        if (hasIngredients) restoreRecipeIngredientChoiceExpansionState(ingredientChoiceExpansionState);
+        ingredientWrap.savedRows = preserveSavedState ? null : {context: rowContext, data: rowData, rows:recipeEditIngredientRows()};
     }
 
     replaceRecipeEditorEquipment(recipe.equipment);
@@ -30737,6 +30779,7 @@ function autoFitRecipeEditIngredientColumns(columnKey = "") {
 }
 
 function recipeEditIngredientColumnLayoutIsAvailable(tableScroll = null) {
+    if (recipeEditorIsBehindPreview()) return false;
     const table = tableScroll || document.querySelector("[data-recipe-edit-ingredient-table-scroll]");
     return Boolean(
         table
@@ -46784,7 +46827,13 @@ function openRecipeEditorPdf(link, event) {
     return false;
 }
 
+function recipeEditorIsBehindPreview() {
+    const modal = document.getElementById("recipeEditModal");
+    return modal && (modal.hidden || document.body.classList.contains("recipe-preview-active"));
+}
+
 function updateRecipeEditStickyOffsets() {
+    if (recipeEditorIsBehindPreview()) return;
     const ingredientsSection = document.querySelector(
         "body.recipe-edit-standalone-page #recipeEditPanelIngredients"
     );
@@ -46916,7 +46965,7 @@ function rememberRecipeEditorSavedState(form = document.getElementById("recipeEd
     }
     form.dataset.recipeEditDirty = "false";
     globalThis.recipeEditGuard?.render(form);
-    globalThis.recipeEditHistory?.reset();
+    globalThis.recipeEditHistory?.reset(false, snapshot);
     form.querySelectorAll("[data-recipe-edit-save]").forEach(button => {
         button.dataset.dirty = "false";
         if (form.dataset.saving !== "true") {

@@ -734,7 +734,7 @@ async function reviewRecipeFoodRules() {
     state.foodReview?.show();
 }
 
-async function openIntegratedRecipePreview({history = true} = {}) {
+async function openIntegratedRecipePreview({history = true, quick = false} = {}) {
     if (integratedRecipePreview) return;
     const form = document.getElementById('recipeEditForm');
     if (recipeAiGenerationPending) return setRecipeEditStatus('Please wait for AI Tools to finish.', true);
@@ -757,8 +757,8 @@ async function openIntegratedRecipePreview({history = true} = {}) {
         draft: recipePreviewDraft(collected),
         options: {scale: currentRecipeEditScaleMultiplier(), ...loadRecipePreviewPreferences(), text_size: 'normal', nutrition_mode: 'per_serving'},
         hidden, page, trigger: document.activeElement, title: document.title,
-        contentLabel: content.getAttribute('aria-label'), scroll: content.scrollTop,
-        shellScroll: document.querySelector('[data-app-main-shell]')?.scrollTop || 0,
+        contentLabel: content.getAttribute('aria-label'), scroll: quick ? 0 : content.scrollTop,
+        shellScroll: quick ? 0 : document.querySelector('[data-app-main-shell]')?.scrollTop || 0,
         requestId: 0, model: null,
     };
     hidden.forEach(({node}) => { node.hidden = true; node.inert = true; });
@@ -885,11 +885,13 @@ async function openIntegratedRecipePreview({history = true} = {}) {
             page.querySelector(`[data-preview-rating="${next}"]`).focus();
         }
     });
-    content.scrollTop = 0;
+    if (!quick) content.scrollTop = 0;
     state.disposeOptions = bindRecipePreviewOptions(content, state);
     syncPdfSettingsButton(state);
-    document.querySelector('[data-app-main-shell]')?.scrollTo(0, 0);
-    page.querySelector('[data-preview-action="back"]').focus({preventScroll: true});
+    if (!quick) {
+        document.querySelector('[data-app-main-shell]')?.scrollTo(0, 0);
+        page.querySelector('[data-preview-action="back"]').focus({preventScroll: true});
+    }
     globalThis.recipeEditGuard?.render();
     state.pdfPreferences = bindRecipePdfPreferences(state);
     if (state.pdfPreferences) {
@@ -908,7 +910,15 @@ async function openIntegratedRecipePreview({history = true} = {}) {
         state.reviewController = new AbortController();
         state.foodReview = createFoodReview(state, state.reviewController.signal);
     }
-    await Promise.all([refreshIntegratedRecipePreview(), refreshRecipePreviewMeals(state)]);
+    if (quick && state.foodReview) {
+        // A shopping correction starts at base scale. Render that draft once.
+        const {startQuickEdit} = await import('./recipe-preview-edit.js');
+        if (integratedRecipePreview !== state) return;
+        await startQuickEdit(state);
+        if (integratedRecipePreview === state) void refreshRecipePreviewMeals(state);
+    } else {
+        await Promise.all([refreshIntegratedRecipePreview(), refreshRecipePreviewMeals(state)]);
+    }
     if (previewUrl.searchParams.get("food_review") === "1" && integratedRecipePreview === state && state.projectionReady) {
         previewUrl.searchParams.delete("food_review");
         window.history.replaceState(window.history.state, "", previewUrl);
@@ -921,13 +931,13 @@ async function openIntegratedRecipePreview({history = true} = {}) {
     }
 }
 
-function closeIntegratedRecipePreview({history = true} = {}) {
+function closeIntegratedRecipePreview({history = true, replacing = false} = {}) {
     const state = integratedRecipePreview;
     if (!state) return;
     const report = document.getElementById('recipeEditAiAnalysisBackdrop');
     if (globalThis.recipePreviewSources?.dismiss() || state.aiBusy || state.historyBusy || globalThis.recipeEditHistory?.busy
-        || (report && !report.hidden && !recipeAiReportEditor.dismiss()) || (state.quick && !state.quick.leave())) {
-        if (!history) window.history.pushState({recipePreview: true}, '', '#recipe-preview');
+        || (report && !report.hidden && !recipeAiReportEditor.dismiss()) || (state.quick && !state.quick.leave({replacing}))) {
+        if (!history && !replacing) window.history.pushState({recipePreview: true}, '', '#recipe-preview');
         return;
     }
     if (report && !report.hidden) closeRecipeEditAiAnalysis({restoreFocus: false});
@@ -946,12 +956,18 @@ function closeIntegratedRecipePreview({history = true} = {}) {
     state.disposeOptions();
     state.hidden.forEach(({node, hidden, inert}) => { node.hidden = hidden; node.inert = inert; });
     state.page.remove();
-    document.body.classList.remove('recipe-preview-active');
-    scheduleEditorFoodReview();
+    // A direct replacement keeps the hidden editor out of layout until the
+    // next preview is mounted. Otherwise pushState can lay out both editors.
+    if (!replacing) {
+        document.body.classList.remove('recipe-preview-active');
+        scheduleEditorFoodReview();
+    }
     document.title = state.title;
-    document.getElementById('appContent').scrollTop = state.scroll;
     if (state.contentLabel === null) document.getElementById('appContent').removeAttribute('aria-label');
     else document.getElementById('appContent').setAttribute('aria-label', state.contentLabel);
+    if (replacing) return;
+    updateRecipeEditStickyOffsets();
+    document.getElementById('appContent').scrollTop = state.scroll;
     document.querySelector('[data-app-main-shell]')?.scrollTo(0, state.shellScroll);
     state.trigger?.focus({preventScroll: true});
     if (history && window.history.state?.recipeEntry) {
@@ -2144,6 +2160,24 @@ async function addRecipePreviewToShoppingList(state, button, payload) {
 }
 
 window.addEventListener('popstate', () => {
+    // A shopping jump can change recipes without replacing the document.
+    // A browser history traversal must never pair another URL with this draft.
+    const current = document.body.dataset.recipeEditUrl;
+    const destination = new URL(location.href);
+    if (current && destination.searchParams.has('url') && destination.searchParams.get('url') !== current) {
+        const form = document.getElementById('recipeEditForm');
+        if (form?.dataset.saving === 'true' || integratedRecipePreview?.page.inert ||
+            recipeEditorHasUnsavedChanges() || integratedRecipePreview?.quick?.dirty()) {
+            const preview = !!integratedRecipePreview;
+            history.pushState({recipePreview:preview, recipeEntry:true}, '',
+                recipeEditPageUrl(current) + (preview ? '#recipe-preview' : '#recipe-editor'));
+            if (form?.dataset.saving !== 'true' && !integratedRecipePreview?.page.inert) {
+                const go = () => location.assign(destination.href);
+                globalThis.recipeEditGuard.confirmLeave(() => globalThis.recipeEditGuard.discardAndNavigate(go), go);
+            }
+        } else location.reload();
+        return;
+    }
     if (integratedRecipePreview && !window.history.state?.recipePreview) closeIntegratedRecipePreview({history: false});
     else if (!integratedRecipePreview && window.history.state?.recipePreview && document.getElementById('recipeEditForm')) openIntegratedRecipePreview({history: false});
 });

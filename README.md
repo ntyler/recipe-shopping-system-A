@@ -4,6 +4,8 @@ Self-hosted recipe-to-shopping-list automation platform with recipe extraction, 
 
 See [Food Rules and AI analysis](docs/food-rule-analysis.md) for local checks, consent, usage limits, and the ingredient-by-rule report.
 
+See [Shopping performance checks](docs/shopping-performance.md) for reproducible editor and list benchmarks.
+
 ## Requirements
 
 Use the same Windows Python/OpenAI environment as the backend OpenAI Vision debug path:

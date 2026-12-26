@@ -51,6 +51,11 @@ const {cookie,totals,estimates,mealHtml}=JSON.parse(fs.readFileSync(0,'utf8'));
         await page.goto(base+'/recipe/edit?viewer_user_id=user-a&url='+encodeURIComponent('https://example.com/dish0')+'#recipe-preview');
         await page.evaluate(()=>window.aiPantryTheme.setPreference('dark'));
         await loc('.reading-bulk').waitFor();
+        if (estimates==='performance') {
+            const timings=await require('./shopping_performance.cjs')({page,loc,click,paint});
+            console.log(JSON.stringify({errors,timings}));
+            return;
+        }
         if (estimates) {
             await require('./shopping_estimates.cjs')({page,loc,click,snap,paint,errors,output,estimates});
             console.log(JSON.stringify({errors}));

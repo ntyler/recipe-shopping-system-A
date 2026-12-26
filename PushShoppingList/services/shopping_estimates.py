@@ -24,13 +24,17 @@ class InvalidQuantity(ValueError):
         super().__init__(f'{row["name"]} — {error}')
 
 
+def quantity_key(row, list_id):
+    return workspace.key(list_id, row["name"], sorted(row.get("ids") or row.get("members") or [row["name"]]))
+
+
 def project(rows, list_id, document, *, editing=False):
     """Overlay only approvals for the exact source snapshot that was shown."""
     decisions = document.get("quantity_decisions", {}).get(list_id, {})
     for row in rows:
         if not row.get("primary"):
             continue
-        item = workspace.key(list_id, row["name"], sorted(row.get("ids") or row.get("members") or [row["name"]]))
+        item = quantity_key(row, list_id)
         row["quantity_id"] = item
         basis = row.pop("quantity_basis", None)
         if not basis:
@@ -46,12 +50,12 @@ def project(rows, list_id, document, *, editing=False):
             row["primary"] = saved["primary"]
 
 
-def _rows(list_id, document):
+def _rows(list_id, document, *, only=None):
     record = next((r for r in document["lists"] if r["id"] == list_id), None)
     if list_id == "current":
         packages = (record or {}).get("packages", {}).values()
         rows = list(workspace.current_rows(shopping.load_items(), list(packages)))
-        workspace.include_current_amounts(rows, document=document, editing=True)
+        workspace.include_current_amounts(rows, document=document, editing=True, only=only)
     else:
         if not record:
             raise plans.ShoppingPlanError("This shopping list is unavailable.", 404)
@@ -162,7 +166,7 @@ def handle(viewer, body):
         return {"rows": [_public(row) for row in _rows(list_id, plans.load_shopping_plans()).values()]}
     if body.get("action") in ("locate", "correct"):
         from .shopping_recipe_correction import handle_source
-        rows = _rows(list_id, plans.load_shopping_plans())
+        rows = _rows(list_id, plans.load_shopping_plans(), only=str(body.get("id")))
         return handle_source(rows, body)
     if body.get("action") != "suggest":
         raise ValueError("Unknown quantity action.")

@@ -1,7 +1,12 @@
 /* A local preview of possible writes. Never call an action or synchronize a form here. */
 const recipeAiImpact = (() => {
-    const saved = JSON.parse(document.getElementById("recipeAiImpactContext").textContent);
+    let saved = JSON.parse(document.getElementById("recipeAiImpactContext").textContent);
     const inferred = new Set(saved.inferred);
+    function reset(context) {
+        saved = context;
+        inferred.clear();
+        for (const key of saved.inferred) inferred.add(key);
+    }
     function recordSaved(fields) {
         for (const key of fields || []) inferred.add(key);
         saved.missingYield = saved.missingYield.filter(key => !fields?.includes(key));
@@ -300,5 +305,5 @@ const recipeAiImpact = (() => {
         }
         if (scope.notice) list.append(document.createTextNode(scope.notice));
     }
-    return {resolve, highlight, describe, recordSaved};
+    return {resolve, highlight, describe, recordSaved, reset};
 })();
