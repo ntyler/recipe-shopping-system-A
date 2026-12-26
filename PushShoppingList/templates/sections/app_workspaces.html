@@ -288,7 +288,7 @@
     </div>
 
     <div class="app-page-tabs" aria-label="Shopping list collection">
-        <span class="app-page-tab-label is-active">Current List <span>{{ items | length }}</span></span>
+        <span class="app-page-tab-label is-active">Current List <span data-shopping-count>{{ shopping_count }}</span></span>
     </div>
 
     <section class="meal-shopping-saved-section" aria-labelledby="mealShoppingSavedTitle">
@@ -326,7 +326,7 @@
             <article class="app-page-rail-card app-page-metric-card">
                 <span class="app-page-rail-icon">{{ shell.app_icon("shopping") }}</span>
                 <h3>Shopping Summary</h3>
-                <strong>{{ items | length }}</strong>
+                <strong data-shopping-count>{{ shopping_count }}</strong>
                 <span>Items Added</span>
             </article>
             <article class="app-page-rail-card">

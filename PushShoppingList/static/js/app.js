@@ -8008,6 +8008,7 @@ function afterDynamicMarkupLoaded(options = {}) {
     restoreOpenStorePanels();
     restoreViewBehaviorSettings();
     itemStateRoots.forEach(root => restoreItemCheckState(root));
+    window.ShoppingTotals?.mountCurrent();
     bindHeaderProfileMenus();
     bindAccountMenuDropdowns();
     bindFirebaseAuthInfo();

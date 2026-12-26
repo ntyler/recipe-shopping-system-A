@@ -377,7 +377,8 @@ def product_worker_count(total_downloads=None):
     return configured
 
 
-def load_item_quantity_context(items=None):
+def load_item_quantity_context(items=None, *, for_shopping=False):
+    """Shopping needs original rows, including unknown amounts, before product formatting."""
     item_state = load_item_state()
     item_keys = {
         purchase_mapping_for_item(item, item_state=item_state)["purchase_group_key"]
@@ -386,6 +387,10 @@ def load_item_quantity_context(items=None):
     }
     quantity_sources = {}
     recipe_meta = load_recipe_ingredients()
+    if for_shopping:
+        from .ingredient_unit_service import normalize_fraction_text
+        from .shopping_totals import identity
+        requested = {identity(item) for item in items or []}
 
     for recipe in recipe_url_rows():
         meta = recipe_meta.get(normalize_recipe_url_key(recipe.get("url", "")), {})
@@ -412,8 +417,10 @@ def load_item_quantity_context(items=None):
         use_scaled_meta = not has_preview_snapshot and not has_choices and scaled_recipe_metadata_matches(meta, recipe_quantity)
         scaled_ingredients = meta.get("scaled_ingredients", {}) if use_scaled_meta else {}
         recipe_label = recipe.get("name") or recipe_data.get("recipe_title") or "Recipe"
+        if for_shopping:
+            recipe_label = recipe_data.get("recipe_title") or meta.get("name") or recipe_label
 
-        for ingredient in resolved_ingredients:
+        for index, ingredient in enumerate(resolved_ingredients):
             if not isinstance(ingredient, dict):
                 continue
 
@@ -425,7 +432,7 @@ def load_item_quantity_context(items=None):
             purchase_mapping = purchase_mapping_for_recipe_ingredient(ingredient, item_state=item_state)
             purchase_group_key = purchase_mapping["purchase_group_key"]
             if item_keys and item_key not in item_keys:
-                if purchase_group_key not in item_keys:
+                if purchase_group_key not in item_keys and not (for_shopping and identity(item_key) in requested):
                     continue
 
             scaled_value = (
@@ -440,14 +447,17 @@ def load_item_quantity_context(items=None):
             base_unit = recipe_base_ingredient_unit(ingredient, recipe_data)
             unit = scaled_unit if scaled_unit is not None else base_unit
 
-            if not display:
-                display = format_quantity_display(
-                    scaled_quantity or scale_quantity(base_quantity, recipe_quantity),
-                    unit,
-                )
+            structured = not display or scaled_quantity not in (None, "")
+            if for_shopping and structured:
+                value = (scaled_quantity if scaled_quantity not in (None, "") else
+                         scale_quantity(normalize_fraction_text(base_quantity), recipe_quantity))
+                if not display:
+                    display = f"{value if value is not None else ''} {unit or ''}".strip()
+            elif not display:
+                display = format_quantity_display(scaled_quantity or scale_quantity(base_quantity, recipe_quantity), unit)
 
             display = clean_text(display)
-            if not display:
+            if not display and not for_shopping:
                 continue
 
             quantity_sources.setdefault(purchase_group_key, []).append({
@@ -462,6 +472,16 @@ def load_item_quantity_context(items=None):
                 "recipe_quantity": recipe_quantity,
                 "url": recipe.get("url", ""),
             })
+            if for_shopping:
+                source = quantity_sources[purchase_group_key][-1]
+                if source["url"]:
+                    source["ref"] = (normalize_recipe_url_key(source["url"]), index)
+                if structured:
+                    source.update(value=value, unit=unit)
+                source["variant"] = ", ".join(filter(None, (
+                    clean_text(ingredient.get("package_size") or ingredient.get("size")),
+                    clean_text(ingredient.get("preparation")),
+                )))
 
     for item_key, state in item_state.items():
         normalized_key = normalize_item_key(item_key)
@@ -495,9 +515,11 @@ def load_item_quantity_context(items=None):
         })
 
     from PushShoppingList.services.meal_plan_shopping_service import current_shopping_quantity_sources, merge_plan_quantity_sources
-    quantity_sources = merge_plan_quantity_sources(
-        quantity_sources, current_shopping_quantity_sources(items if items is not None else load_items()),
-    )
+    planner = current_shopping_quantity_sources(items if items is not None else load_items(), for_shopping=for_shopping)
+    quantity_sources = merge_plan_quantity_sources(quantity_sources, planner, match_original=for_shopping)
+
+    if for_shopping:
+        return {key: {"sources": sources} for key, sources in quantity_sources.items()}
 
     return {
         item_key: {

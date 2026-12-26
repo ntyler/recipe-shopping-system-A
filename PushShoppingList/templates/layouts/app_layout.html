@@ -46,6 +46,7 @@
     {% endif %}
     {% if not app_public_auth|default(false) %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/shopping-workspace.css', v=workspace_css_version) }}">
+    <script defer src="{{ url_for('static', filename='js/shopping-totals.js', v=totals_js_version) }}"></script>
     <script defer src="{{ url_for('static', filename='js/shopping-workspace.js', v=workspace_js_version) }}"></script>
     {% endif %}
 </head>

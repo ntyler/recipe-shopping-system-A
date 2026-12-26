@@ -199,7 +199,19 @@ def _source_requirements(kind, record, meals, state):
             # explicit base amount, but must never inherit a newer live scale.
             quantity = ingredient.get("base_quantity") if ingredient.get("base_quantity") not in (None, "") else ingredient.get("quantity")
             unit = ingredient.get("base_unit") if ingredient.get("base_unit") not in (None, "") else ingredient.get("unit")
-            display = format_quantity_display(scale_quantity(quantity, multiplier), unit)
+            scaled = scale_quantity(quantity, multiplier)
+            display = format_quantity_display(scaled, unit)
+            # Keep the original scaled parts in the private ledger. The legacy
+            # quantity is still used by review, inventory and product matching.
+            row.setdefault("quantity_parts", []).append({
+                "ingredient": mapping["recipe_ingredient"],
+                "value": str(scaled if scaled is not None else ""),
+                "unit": str(unit or ""),
+                "quantity": f"{scaled if scaled is not None else ''} {unit or ''}".strip(),
+                "variant": ", ".join(str(part) for part in (
+                    ingredient.get("package_size") or ingredient.get("size"), ingredient.get("preparation")
+                ) if part),
+            })
             if display:
                 row["quantities"].append(display)
             else:
@@ -212,6 +224,7 @@ def _source_requirements(kind, record, meals, state):
         "date_from": min(meal["date"] for meal in meals), "date_to": max(meal["date"] for meal in meals),
         "items": [{"id": row["id"], "name": row["name"], "quantity": _quantity_sum(row["quantities"]),
                    "amount_unspecified": row["amount_unspecified"], "components": row["components"],
+                   "quantity_parts": row["quantity_parts"],
                    "component_people": row["component_people"]} for row in rows.values()],
     }
 
@@ -324,24 +337,31 @@ def _list_detail(record):
             item["rule_warning"] = marker
         item["checked"] = checked.get(item["id"]) is True
         item["pantry_matches"] = []
-    return {"id": record["id"], "name": record["name"], "items": items, "item_count": len(items)}
+    from .shopping_totals import groups
+    return {"id": record["id"], "name": record["name"], "items": items, "item_count": len(groups(items))}
 
 
 def list_shopping_plans():
+    from .shopping_totals import current_groups
     records = load_shopping_plans()["lists"]
-    count = sum(not shopping.is_section_header(item) for item in shopping.load_items())
+    count = len(current_groups(shopping.load_items(), load_item_state()))
     return [{"id": "current", "name": "Current shopping list", "item_count": count}] + [
         {key: value for key, value in _list_detail(record).items() if key != "items"}
         for record in records if record["id"] != "current"
     ]
 
 
-def shopping_plan_detail(list_id):
+def shopping_plan_detail(list_id, *, include_groups=False):
     # The current list uses its existing full editor, including non-planner items.
     record = next((row for row in load_shopping_plans()["lists"] if row["id"] == list_id), None)
     if record is None:
         raise ShoppingPlanError("That saved shopping list was not found.", 404)
-    return _list_detail(record)
+    detail = _list_detail(record)
+    if include_groups:
+        from .shopping_totals import saved_groups
+        detail["groups"] = saved_groups([item for item in detail["items"] if item["sources"]],
+                                        record.get("contributions", []))
+    return detail
 
 
 def add_meal_plan_shopping(payload):
@@ -433,10 +453,12 @@ def set_shopping_plan_item_checked(list_id, item_id, checked):
         return _list_detail(record)
 
 
-def current_shopping_quantity_sources(items, *, components_by_group=None):
+def current_shopping_quantity_sources(items, *, components_by_group=None, for_shopping=False):
     from PushShoppingList.services.purchase_mapping_service import purchase_mapping_for_item
     state = load_item_state()
     keys = {purchase_mapping_for_item(item, state)["purchase_group_key"] for item in items}
+    if for_shopping:
+        keys.update(normalize_item_key(item) for item in items)
     record = next((row for row in load_shopping_plans()["lists"] if row["id"] == "current"), {})
     result = {}
     for contribution in record.get("contributions", []):
@@ -448,7 +470,7 @@ def current_shopping_quantity_sources(items, *, components_by_group=None):
             if components_by_group is not None:
                 components_by_group.setdefault(key, []).extend(row.get("components", []))
             quantity = row["quantity"]
-            if row.get("amount_unspecified"):
+            if row.get("amount_unspecified") and not for_shopping:
                 quantity = (quantity + " + unspecified amount") if quantity else "Amount not specified"
             result.setdefault(key, []).append({
                 "label": f"Meal plan: {contribution['recipe_name']}", "ingredient": row["name"],
@@ -457,17 +479,20 @@ def current_shopping_quantity_sources(items, *, components_by_group=None):
                 "amount_unspecified": row.get("amount_unspecified", False),
                 "url": contribution["recipe_url"], "meal_plan_source_id": contribution["id"],
             })
+            if for_shopping:
+                result[key][-1]["parts"] = row.get("quantity_parts")
     return result
 
 
-def merge_plan_quantity_sources(quantity_sources, planner_sources):
+def merge_plan_quantity_sources(quantity_sources, planner_sources, *, match_original=False):
     """Replace only the same recipe's baseline, retaining unrelated/manual demand."""
     result = deepcopy(quantity_sources)
     for key, additions in planner_sources.items():
         urls = {normalize_recipe_url_key(source["url"]) for source in additions}
         for existing_key, sources in result.items():
             result[existing_key] = [source for source in sources if source.get("manual") or not (
-                normalize_item_key(source.get("purchase_group_key") or existing_key) == key
+                (normalize_item_key(source.get("purchase_group_key") or existing_key) == key
+                 or (match_original and normalize_item_key(source.get("item_key")) == key))
                 and normalize_recipe_url_key(source.get("url")) in urls
             )]
         result.setdefault(key, []).extend(additions)

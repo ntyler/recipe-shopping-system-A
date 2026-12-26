@@ -262,6 +262,7 @@ def test_source_merge_excludes_same_recipe_baseline_but_preserves_other_recipe_a
 
 def test_current_product_quantities_use_ledger_without_duplicate_recipe_scale(isolated_shopping, monkeypatch):
     from PushShoppingList.services import product_selection_service as products
+    from PushShoppingList.services.shopping_workspace import full_list_rows
     batch, _ = seed_batch()
     add_review(service.review_meal_plan_shopping({"batch_ids": [batch["id"]]}), list_id="current")
     monkeypatch.setattr(products, "load_item_state", lambda: {})
@@ -272,9 +273,31 @@ def test_current_product_quantities_use_ledger_without_duplicate_recipe_scale(is
     context = products.load_item_quantity_context(["flour", "milk"])
     assert context["flour"]["display"] == "5 cup"
     assert context["milk"]["display"] == "6 cup"
+    projected = full_list_rows(["flour", "milk"], {})
+    assert projected[0]["totals"] == ["5 cups"]
+    assert len(projected[0]["sources"]) == 2
+    assert projected[1]["totals"] == ["6 cups"]
     assert sum(source.get("meal_plan_source_id") is not None for source in context["flour"]["sources"]) == 1
     monkeypatch.setattr(products, "load_item_state", lambda: {"flour": {"manual_qty": "1/2 cup"}})
     assert products.load_item_quantity_context(["flour"])["flour"]["display"] == "3 1/2 cup"
+    assert full_list_rows(["flour"], {})[0]["totals"] == ["3 1/2 cups"]
+
+
+def test_shopping_details_preserve_individual_scaled_plan_parts(isolated_shopping):
+    batch, _ = seed_batch(ingredient_data={"ingredients": [
+        {"ingredient": "flour", "quantity": "1", "unit": "tbsp"},
+        {"ingredient": "flour", "quantity": "3", "unit": "tsp"},
+        {"ingredient": "flour", "quantity": "", "unit": ""},
+    ]})
+    selection = {"batch_ids": [batch["id"]]}
+    saved = add_review(service.review_meal_plan_shopping(selection), new_list_name="Baking")["list"]
+    detail = service.shopping_plan_detail(saved["id"], include_groups=True)
+    row = detail["groups"][0]
+    assert row["totals"] == ["6 tbsp"]
+    assert row["qualification"] == "Plus an unspecified amount"
+    assert len(row["sources"]) == 3
+    assert all(source["label"] == "Soup" for source in row["sources"])
+    assert "component_people" not in json.dumps(detail)
 
 
 def test_shopping_view_context_matches_product_totals_and_preserves_manual_state(isolated_shopping, monkeypatch):

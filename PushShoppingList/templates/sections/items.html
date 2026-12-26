@@ -1,8 +1,9 @@
 {% from "includes/recipe_title.html" import recipe_title with context %}
 {% if not recipe_view_batch_only|default(false) %}
-<div id="sectionView">
+<div id="sectionView" data-st-list="current">
     <div class="items-title-row">
         <h2 class="items-title">Items</h2>
+        <div data-st-switch></div>
         {% if not is_guest_demo|default(false) %}
             <button type="button"
                     class="move-bought-pantry-btn"
@@ -12,17 +13,27 @@
         {% endif %}
     </div>
 
-    {% if items %}
-        {% for item in items %}
-            {% if is_section_header(item) %}
-                {% set section_name = item.replace("===", "").strip() %}
+    {% if shopping_groups %}
+        {% for group in shopping_groups %}
+            {% set section_name = group.get("section", "") %}
+            {% if loop.changed(section_name) and section_name %}
                 <div class="section-header-row">
                     <span class="header-title">
                         {{ section_name }}
-                        <span class="header-count">({{ section_counts.get(section_name, 0) }})</span>
+                        <span class="header-count">({{ shopping_section_counts.get(section_name, 0) }})</span>
                     </span>
                 </div>
-            {% else %}
+            {% endif %}
+            {% set multiple = group.members|length > 1 %}
+            <div class="st-group" data-st-group="{{ group|tojson|forceescape }}">
+                {% if multiple %}
+                <div class="st-summary"><strong>{{ group.name }}</strong>
+                    <small data-st-status></small><div data-st-amount></div>
+                </div>
+                <div data-st-details></div>
+                <div class="st-members">
+                {% endif %}
+                {% for item in group.members %}
                 {% set item_key = normalize(item) %}
                 {% set purchase_mapping = purchase_mappings.get(item_key, {}) if purchase_mappings else {} %}
                 {% set purchasable_item = purchase_mapping.get('purchasable_item', item) %}
@@ -46,12 +57,10 @@
                             {% if food_status.needs_review %}
                                 <span class="food-rule-marker" title="{{ food_status.marker }}">Food Review</span>
                             {% endif %}
+                            {% if not multiple %}<div data-st-amount></div>{% endif %}
                         </div>
                         {% if purchasable_item and normalize(purchasable_item) != item_key %}
                             <div class="source-line item-buy-as-line">Buy as: {{ purchasable_item }}</div>
-                        {% endif %}
-                        {% if item_quantities.get(item_key) %}
-                            <div class="source-line item-qty-line">{{ item_quantities.get(item_key) }}</div>
                         {% endif %}
                         {% set product_choice_key = purchase_key %}
                         {% include "sections/product_choice_line.html" %}
@@ -71,7 +80,9 @@
                         {% include "sections/item_row_action_menu.html" %}
                     </div>
                 </div>
-            {% endif %}
+                {% endfor %}
+                {% if multiple %}</div>{% else %}<div data-st-details></div>{% endif %}
+            </div>
         {% endfor %}
     {% else %}
         <div class="recipe-view-card">

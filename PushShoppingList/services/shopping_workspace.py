@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from PushShoppingList.services import meal_plan_shopping_service as plans
 from PushShoppingList.services import product_selection_service as products
 from PushShoppingList.services import shopping_list_service as shopping
+from PushShoppingList.services import shopping_totals
 from PushShoppingList.services import home_address_service as addresses
 from PushShoppingList.services.home_store_location_service import load_nearest_store_results
 from PushShoppingList.services.store_settings_service import load_store_settings
@@ -240,39 +241,60 @@ def current_rows(items, packages):
     """Keep packages first. Their appended lines don't belong to the final legacy section."""
     owned = {package_line(row) for row in packages}
     yield from packages
-    section = ""
-    for name in items:
-        if shopping.is_section_header(name):
-            section = name.strip("= ").strip()
-            continue
-        if name in owned:
-            continue
-        row = dict(name=name)
-        if section:
-            row["section"] = section
+    for row in shopping_totals.current_groups([name for name in items if name not in owned], products.load_item_state()):
+        if len(row["members"]) == 1:
+            del row["members"]
         yield row
 
 
 def include_current_amounts(rows):
-    """Use the full list's quantity sources only for unambiguous ingredient rows."""
-    names = [row["name"] for row in rows if not row.get("id")]
+    """Assign each raw contribution once, even when distinct forms share a buy-as label."""
+    names = [name for row in rows if not row.get("id") for name in row.get("members", [row["name"]])]
     if not names:
         return
-    # A full-list purchase group can represent several distinct drawer rows.
-    # Match each individual source, never the group's combined display amount.
-    quantities = {}
-    for group in products.load_item_quantity_context(names).values():
-        for source in group["sources"]:
-            quantities.setdefault(source["item_key"], []).append(source["quantity"])
-    for row in rows:
+    exact, aliases = {}, {}
+    for index, row in enumerate(rows):
         if row.get("id"):
             continue
-        values = quantities.get(products.normalize_item_key(row["name"]))
-        if values:
-            row["amount"] = products.summarize_quantity_values(values)
+        for name in row.get("members", [row["name"]]):
+            exact[products.normalize_item_key(name)] = index
+            aliases.setdefault(shopping_totals.identity(name), set()).add(index)
+    quantities = {}
+    for group in products.load_item_quantity_context(names, for_shopping=True).values():
+        for source in group["sources"]:
+            key = source["item_key"]
+            index = exact.get(key)
+            if index is None:
+                matches = aliases.get(shopping_totals.identity(key), set())
+                if len(matches) != 1:
+                    continue
+                index = next(iter(matches))
+            quantities.setdefault(index, []).append(source)
+    for index, row in enumerate(rows):
+        if row.get("id"):
+            continue
+        sources = quantities.get(index, [])
+        covered = {products.normalize_item_key(s["item_key"]) for s in sources}
+        if len(row.get("members", [])) > 1 or not sources:
+            for name in row.get("members", [row["name"]]):
+                if products.normalize_item_key(name) not in covered:
+                    sources.append(dict(ingredient=name, quantity=""))
+        elif any(s.get("manual") for s in sources):
+            sources = [s for s in sources if s.get("manual") or s.get("meal_plan_source_id")]
+        row.update(shopping_totals.summarize(row["name"], sources))
 
 
-def workspace(body=None):
+def full_list_rows(items, item_state):
+    """The same projection in the full editor, with native lines retained for actions."""
+    record = next((r for r in plans.load_shopping_plans()["lists"] if r["id"] == "current"), {})
+    packages = {package_line(p) for p in record.get("packages", {}).values()}
+    rows = shopping_totals.current_groups([item for item in items if item not in packages], item_state)
+    include_current_amounts(rows)
+    # The native package label already carries its purchased quantity.
+    return [dict(name=name, members=[name]) for name in items if name in packages] + rows
+
+
+def workspace(body=None, *, include_amounts=False):
     # Keep lock ordering identical to meal-plan additions and legacy edits.
     with shopping.SHOPPING_LIST_LOCK, plans.SHOPPING_PLAN_LOCK:
         doc = plans.load_shopping_plans()
@@ -331,8 +353,11 @@ def workspace(body=None):
         if active == "current":
             rows = list(current_rows(items, rows))
         else:
-            rows.extend(dict(name=row["name"], amount=row["quantity"], checked=record["checked"].get(row["id"], False))
-                        for row in plans._aggregate(record["contributions"]))
+            items_for_plan = plans._aggregate(record["contributions"])
+            for item in items_for_plan:
+                item["checked"] = record.get("checked", {}).get(item["id"], False)
+            rows.extend(shopping_totals.saved_groups(items_for_plan, record["contributions"],
+                                                     include_amounts=include_amounts))
         return dict(revision=revision(), lists=[dict(id=r["id"], name=r["name"]) for r in lists.values()],
                     active=active, home=home.get("label") or "Home", places=list(places.values()), location=place.get("id", ""), method=method,
                     offers=list(offers.values()), rows=rows)

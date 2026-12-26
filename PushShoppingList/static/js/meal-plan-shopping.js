@@ -219,12 +219,15 @@
             s.list = data.list || null;
             status(s.dialog, '[data-meal-shopping-lists-status]');
             if (s.list) {
-                root.innerHTML = `<button type="button" data-shopping-list-back>← All saved lists</button><h4>${escape(s.list.name)}</h4>
-                    <div class="meal-shopping-list-editor">${s.list.items.map((item,index) => `<label class="meal-shopping-source">
+                const renderItem = (item,index,hasSummary=false) => `<label class="meal-shopping-source">
                         <input type="checkbox" data-shopping-checked="${index}" ${item.checked ? 'checked' : ''}>
-                        <span><strong>${escape(item.name)}</strong><small>${escape(item.quantity || 'As needed')}</small>
+                        <span><strong>${escape(item.name)}</strong>${hasSummary?'':`<small>${escape(item.quantity || 'As needed')}</small>`}
                         ${item.rule_warning?`<small class="pp-warning">${escape(item.rule_warning)}</small>`:""}</span>
-                        </label>`).join('') || '<p class="meal-shopping-empty">This list has no items.</p>'}</div>`;
+                        </label>`;
+                const content = s.list.groups && window.ShoppingTotals ? window.ShoppingTotals.saved(s.list,renderItem) :
+                    `<div class="meal-shopping-list-editor">${s.list.items.map((item,i)=>renderItem(item,i)).join('') || '<p class="meal-shopping-empty">This list has no items.</p>'}</div>`;
+                root.innerHTML = `<button type="button" data-shopping-list-back>← All saved lists</button><h4>${escape(s.list.name)}</h4>${content}`;
+                if (window.ShoppingTotals) root.querySelectorAll('.st-group').forEach(window.ShoppingTotals.status);
             } else {
                 root.innerHTML = (data.lists || []).filter(list => list.id !== 'current').map(list => `<button type="button" class="meal-shopping-saved-row" data-shopping-list-id="${escape(list.id)}"><strong>${escape(list.name)}</strong><span>${escape(list.item_count ?? '')} items →</span></button>`).join('') || '<p class="meal-shopping-empty">No saved meal shopping lists yet. Choose “New shopping list” when shopping a meal plan.</p>';
             }
@@ -253,8 +256,13 @@
             try {
                 await request(`/lists/${encodeURIComponent(s.list.id)}/items/${encodeURIComponent(item.id)}`, {checked}, undefined, 'PATCH');
                 item.checked = checked; status(dialog, '[data-meal-shopping-lists-status]', 'Saved.');
+                window.dispatchEvent?.(new Event('shopping-check-changed'));
             } catch (error) {input.checked = !checked; status(dialog, '[data-meal-shopping-lists-status]', error.message, true);}
-            finally {s.saving = false; dialog.querySelectorAll('button, input').forEach(control => {control.disabled = false;});}
+            finally {
+                s.saving = false;
+                dialog.querySelectorAll('button, input').forEach(control => {control.disabled = false;});
+                window.ShoppingTotals?.status(input.closest('.st-group'));
+            }
         };
         dialog.oncancel = event => {event.preventDefault(); closeLists();};
         if (!dialog.open) dialog.showModal();

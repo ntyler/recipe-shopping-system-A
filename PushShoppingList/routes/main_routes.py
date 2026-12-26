@@ -3,6 +3,7 @@ import json
 import os
 import re
 import uuid
+from collections import Counter
 from copy import deepcopy
 from datetime import date
 from datetime import datetime
@@ -751,9 +752,13 @@ def shopping_views_context(recipe_page=None, recipe_batch_only=False):
     def list_status(name):
         return _list_food_status(name, item_state, planner_components, list_rules)
 
+    from PushShoppingList.services.shopping_workspace import full_list_rows
+    shopping_groups = full_list_rows(items, item_state) if items else []
     return {
         **recipe_context,
         "items": items,
+        "shopping_groups": shopping_groups,
+        "shopping_section_counts": Counter(row.get("section") for row in shopping_groups),
         "shopping_items": shopping_items_only(items),
         "purchase_mappings": purchase_mappings,
         "item_state": item_state,
@@ -994,6 +999,7 @@ def meal_workspace_route():
 
 
 def shell_context(active_public_user=None):
+    from PushShoppingList.services.shopping_totals import current_groups
     items = load_items()
     recipe_urls = recipe_url_rows()
     recipe_ingredient_data = load_recipe_ingredients()
@@ -1078,6 +1084,7 @@ def shell_context(active_public_user=None):
         **shared_page_context(active_public_user),
         "raw_items": "\n".join(items),
         "items": items,
+        "shopping_count": len(current_groups(items, load_item_state())),
         "recipe_preview_rows": recipe_preview_rows,
         "recipe_pdfs_css_version": static_asset_version("css/recipe-pdfs.css"),
         "recipe_pdfs_js_version": static_asset_version("js/recipe-pdfs.js"),
@@ -6391,7 +6398,7 @@ def meal_plan_shopping_list_route(list_id):
         return jsonify({"ok": False, "error": "Sign in or start a guest workspace to view shopping lists."}), 403
     validate_master_data_viewer_scope()
     try:
-        return jsonify({"ok": True, "list": service.shopping_plan_detail(list_id)})
+        return jsonify({"ok": True, "list": service.shopping_plan_detail(list_id, include_groups=True)})
     except service.ShoppingPlanError as exc:
         return jsonify({"ok": False, "error": str(exc)}), exc.status
 

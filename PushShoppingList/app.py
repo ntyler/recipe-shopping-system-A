@@ -505,6 +505,7 @@ def create_app(config=None):
             "explicit_login_completed": session.pop("_explicit_login_completed", False),
             "device_sign_out_js_version": static_asset_version("js/device-sign-out.js"),
             "workspace_js_version": static_asset_version("js/shopping-workspace.js"),
+            "totals_js_version": static_asset_version("js/shopping-totals.js"),
             "workspace_css_version": static_asset_version("css/shopping-workspace.css"),
             "notification_js_version": static_asset_version("js/notifications.js"),
             "notification_css_version": static_asset_version("css/notifications.css"),

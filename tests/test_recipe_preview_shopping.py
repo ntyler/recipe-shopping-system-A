@@ -73,6 +73,16 @@ def test_add_preview_persists_draft_bundle_and_scale_only_on_shopping_instance(p
     assert "cumin" not in context
     assert "paprika" not in context
 
+    from PushShoppingList.services.shopping_workspace import include_current_amounts
+    rows = [{"name": item} for item in shopping_list_service.load_items() if not shopping_list_service.is_section_header(item)]
+    include_current_amounts(rows)
+    projected = {row["name"]: row for row in rows}
+    assert projected["unsalted butter"]["totals"] == ["1 cup"]
+    assert projected["egg"]["totals"] == ["6"]
+    assert projected["cumin"]["qualification"] == "Amount unspecified"
+    assert projected["paprika"]["sources"][0]["label"] == "Unsaved recipe title"
+    assert record == load_records()[saved["source_url"]]
+
 
 def test_shopping_scale_changes_use_snapshot_base_once(preview_shopping):
     saved, load_records = preview_shopping

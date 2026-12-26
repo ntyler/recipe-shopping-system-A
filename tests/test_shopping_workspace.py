@@ -79,6 +79,12 @@ def test_packages_and_inbox(shop):
     assert save(dict(add,offer=ws["offers"][2]["id"])).status_code==400
     new=save(add).json
     assert new["rows"][0]["quantity"]==2
+    with shop.app.test_request_context("/"):
+        from PushShoppingList.services.shopping_workspace import full_list_rows
+        session["user_id"] = "user-a"
+        full = full_list_rows(shopping.load_items(), {})
+        assert len(full) == 2 and "2 pkg" in full[0]["name"]
+        assert "qualification" not in full[0]
     assert save(add).status_code==409
     updated=save(dict(add,revision=new["revision"],quantity=3)).json
     assert len(updated["rows"])==2
@@ -116,7 +122,7 @@ def test_current_amounts_match_source_names_even_in_a_shared_purchase_group(monk
     from PushShoppingList.services import shopping_workspace
     rows = [{"name": name} for name in ("Lemon", "Lemon juice", "Lemon slice")]
     sources = [{"item_key": "lemon", "quantity": "2"}, {"item_key": "lemon juice", "quantity": "1 tbsp"}]
-    monkeypatch.setattr(products, "load_item_quantity_context", lambda names: {"lemon": {"sources": sources}})
+    monkeypatch.setattr(products, "load_item_quantity_context", lambda names, **kwargs: {"lemon": {"sources": sources}})
     shopping_workspace.include_current_amounts(rows)
     assert [row.get("amount") for row in rows] == ["2", "1 tbsp", None]
 
@@ -130,6 +136,8 @@ def test_current_drawer_projects_only_items_and_preserves_original_lines(shop):
         item_state_service.save_item_manual_qty("crema", "2 cups")
         assert plans.list_shopping_plans()[0]["item_count"] == 4
     data = shop.client.get(API + "&view=cart").json
+    assert shop.client.get(API.replace("user-a", "user-b") + "&view=cart").status_code == 403
+    assert all("sources" not in row for row in shop.client.get(API).json["rows"])
     assert [row["name"] for row in data["rows"]] == ["Olive oil", "Lemon", "Lemon juice", "Crema"]
     assert [row.get("section") for row in data["rows"]] == [None, "PRODUCE", "PRODUCE", "DAIRY"]
     assert data["rows"][-1]["amount"] == "2 cups"
@@ -186,3 +194,45 @@ def test_shopping_browser(shop, monkeypatch):
     result=run_browser(shop.app,f"require({json.dumps(str(script.resolve()))})",
                        dict(cookie=dict(name=cookie.key,value=cookie.value)))
     assert result=={"errors":[]}
+
+
+def test_shopping_totals_browser(shop):
+    from PushShoppingList.services.item_state_service import save_item_manual_qty
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        shopping.save_items([
+            "=== PRODUCE ===", "Large onion", "Large onions", "Garlic", "Lemon juice",
+            "Red onion", "Lemon", "Medium onion", "Green onions", "=== DAIRY ===",
+            "Crema", "Butter", "=== PANTRY ===", "Olive oil", "Chicken broth",
+        ])
+        for key, qty in [
+            ("large onion", "2"), ("large onions", "5"), ("red onion", "1 medium"), ("medium onion", "1"),
+            ("lemon", "3 + 2 lemons"), ("green onions", "2 bunches"), ("olive oil", "2 tablespoons"), ("butter", "100 g"),
+        ]:
+            save_item_manual_qty(key, qty)
+        doc = plans.load_shopping_plans()
+        data = [
+            ("Roasted potatoes", ["3 cloves", "1 3/4 cups", "2 cups"]),
+            ("Lemon chicken", ["2 cloves", "1 tablespoon", "1/2 cup"]),
+            ("Garden salad", ["10 g", ""]),
+        ]
+        contributions = []
+        for i, (label, amounts) in enumerate(data):
+            items = [dict(name=n, id=n.lower(), quantity=q, amount_unspecified=not q)
+                     for n, q in zip(["Garlic", "Lemon juice", "Crema"], amounts)]
+            contributions.append(dict(id=f"meal:{i}", recipe_name=label, recipe_url=f"https://example.com/dish{i}",
+                                      servings=4, items=items))
+        doc["lists"].append(dict(id="current", name="Current shopping list", checked={}, contributions=contributions))
+        doc["lists"][0].update(checked={"a": True}, contributions=[
+            dict(id="meal:weekly", recipe_name="Weekly soup", recipe_url=URL, servings=4, items=[
+                dict(id="a", name="Large onion", quantity="2"),
+                dict(id="b", name="Large onions", quantity="5"),
+                dict(id="c", name="Salt", quantity="to taste"),
+            ])])
+        plans._save(doc)
+
+    cookie = shop.client.get_cookie(shop.app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).parent / "browser" / "shopping_workspace.cjs"
+    result = run_browser(shop.app, f"require({json.dumps(str(script.resolve()))})",
+                         dict(cookie=dict(name=cookie.key, value=cookie.value), totals=True))
+    assert result == {"errors": []}

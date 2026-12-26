@@ -181,21 +181,28 @@
         if (scroll) container.querySelector('.shop-scroll').scrollTop=scroll;
         if (focus) {
             const same = [...container.querySelectorAll('button,select,input')].find(n=>n.dataset.shop===focus.dataset.shop &&
-                n.dataset.id===focus.dataset.id && n.getAttribute('aria-label')===focus.getAttribute('aria-label'));
+                n.dataset.stMode===focus.dataset.stMode && n.dataset.stId===focus.dataset.stId &&
+                n.dataset.id===focus.dataset.id && (n.dataset.stId || n.getAttribute('aria-label')===focus.getAttribute('aria-label')));
             (same || container.querySelector('button'))?.focus({preventScroll:true});
         }
     }
-    function display(data) {
+    function checkedState(row) {
+        if (row.id || state.active!=='current') return row;
+        const names = row.members || [row.name];
+        const count = names.filter(name=>localStorage.getItem('item-checked:'+name.trim().toLowerCase().replace(/\s+/g,' '))==='1').length;
+        return {checked:count===names.length, mixed:count>0 && count<names.length};
+    }
+    function display(data, force=false) {
         const changed = data.revision!==state?.revision;
         const rowsChanged = !changed && JSON.stringify(data.rows)!==JSON.stringify(state?.rows);
         state=data;
-        const n = state.rows.filter(r=>!r.checked).length;
+        const n = state.rows.filter(r=>!checkedState(r).checked).length;
         cartButton.querySelector('span').textContent=n>99?'99+':String(n);
         cartButton.setAttribute('aria-label','Shopping list, '+n+' active lines');
         storeButton.querySelector('span').textContent=data.home;
         storeButton.title=[data.home,methodName(),place()?.label || 'No preference',place()?.address].filter(Boolean).join(' · ');
         storeButton.setAttribute('aria-label','Shopping location, '+storeButton.title);
-        if (changed || rowsChanged || !cart.childElementCount) drawCart();
+        if (changed || rowsChanged || force || !cart.childElementCount) drawCart();
         if (changed && !product.hidden) drawProduct();
     }
     async function refresh() {
@@ -215,7 +222,7 @@
         busy=true;
         generation++;
         try {
-            const data=await api('',body);
+            const data=await api(drawer===cart?'cart':'',body);
             display(data);
             channel?.postMessage('changed');
             if (body.action==='quantity' && data.active==='current')
@@ -223,11 +230,10 @@
             return true;
         } catch (error) {
             message(error.message+' Check the current list before retrying.');
-            try { display(await api()); } catch { /* Leave existing quantities unchanged. */ }
+            try { display(await api(drawer===cart?'cart':'')); } catch { /* Leave existing quantities unchanged. */ }
             return false;
         } finally {
             busy=false;
-            if (drawer===cart && state?.active==='current') refresh();
         }
     }
     const methodName = (m=state.method) => m==='pickup'?'Pickup':'Delivery';
@@ -256,14 +262,16 @@
             const product = v || (!row.id && state.offers.find(p=>p.ingredients.includes(row.name.toLowerCase())));
             const image = v && Object.values(v.photos)[0];
             const known = v && !v.disabled && v.cents!=null;
-            if (!row.checked) {
+            const status = checkedState(row);
+            if (!status.checked) {
                 if (known) totals.set(v.currency,(totals.get(v.currency)||0)+v.cents*row.quantity);
                 else excluded++;
             }
-            const metadata=[row.variant,row.size,row.label,row.checked?'Checked':null].filter(Boolean);
-            return header+`<div class="shop-line${row.id?' shop-package':''}">${image?img(image):''}<div>
+            const metadata=[row.variant,row.size,row.label,status.checked?'Checked':status.mixed?'Partly checked':null].filter(Boolean);
+            const summary = row.id ? null : window.ShoppingTotals.breakdown(row,state.active);
+            return header+`<div class="shop-line st-group${row.id?' shop-package':''}">${image?img(image):''}<div>
                 <div class="shop-line-name">${product?btn('product',row.name,'class="shop-link" data-id="'+product.id+'"'):'<strong>'+escape(row.name)+'</strong>'}
-                ${row.amount!=null?'<span>'+escape(row.amount)+'</span>':''}</div>
+                ${summary?.amount||''}</div>${summary?.details||''}
                 ${metadata.length?'<small>'+escape(metadata.join(' · '))+'</small>':''}
                 ${row.id?`<div class="shop-flex">${step(row.quantity,row.id,row.name)}
                 <b>${known?currency(v.cents*row.quantity,v.currency):!v||v.disabled?'Unavailable':'Price unknown'}</b></div>
@@ -273,8 +281,9 @@
         const estimate = totals.size ? (excluded?'Partial estimate':'Estimated total') :
             excluded?'No prices available yet':rows?'All items checked':'Your list is empty';
         const store=place();
-        preserve(cart,heading('Shopping list','shopping-cart')+`<div class="shop-scroll"><div class="shop-controls">
+        preserve(cart,heading('Shopping list','shopping-cart')+`<div class="shop-scroll" data-st-list="${escape(state.active)}"><div class="shop-controls">
             <select data-shop="list" aria-label="Active shopping list">${state.lists.map(l=>`<option value="${escape(l.id)}" ${l.id===state.active?'selected':''}>${escape(l.name)}</option>`).join('')}</select>
+            ${window.ShoppingTotals.switcher(state.active)}
             <button type="button" data-shop="location" class="shop-link shop-place" aria-haspopup="dialog">
                 ${icon('map-pin')}<span>${escape(state.home)} · ${methodName()}${store?'<small>'+escape([store.label,store.address].filter(Boolean).join(' · '))+'</small>':''}</span>
                 <b>${store?'Change':'Choose store'}${icon('chevron-right')}</b></button></div>
@@ -561,7 +570,11 @@
                 if (find('#shoppingListsPage')) {
                     hideProduct();
                     await window.openAppPage('shoppingListsPage',{targetId:'shoppingViewsSection'});
-                } else location.assign(home+'#shoppingListsPage');
+                    window.showView?.('section');
+                } else {
+                    sessionStorage.setItem('shop-list:'+viewer,'current');
+                    location.assign(home+'#shoppingListsPage');
+                }
             } else if (find('#mealPlanShoppingListsDialog')) window.MealPlanShopping.openList(state.active,cartButton);
             else {
                 sessionStorage.setItem('shop-list:'+viewer,state.active);
@@ -582,7 +595,7 @@
                 product.scrollTop=0;
                 if (drawer!==cart) {
                     toggle(cart,cartButton);
-                    if (state.active==='current') refresh();
+                    refresh();
                 }
                 message('Added to '+state.lists.find(row=>row.id===state.active).name);
             }
@@ -609,6 +622,10 @@
         }
     }
     addEntryPoints();
+    window.addEventListener('shopping-check-changed',()=>{ channel?.postMessage('changed'); refresh(); });
+    document.addEventListener('change',event=>{
+        if (state?.active==='current' && event.target.matches('.item-check')) display(state,true);
+    });
     if (channel) channel.onmessage=()=>refresh();
     window.addEventListener('focus',()=>{if (!busy) refresh();});
     document.addEventListener('visibilitychange',()=>{ if (!document.hidden) refresh(); });
@@ -627,7 +644,8 @@
             const value=sessionStorage.getItem(name);
             if (value && location.hash===target && find(target)) {
                 sessionStorage.removeItem(name);
-                if (key==='list') window.MealPlanShopping.openList(value,cartButton);
+                if (key==='list' && value==='current') window.showView?.('section');
+                else if (key==='list') window.MealPlanShopping.openList(value,cartButton);
                 else window.refreshMealPlannerWorkspace({date:value});
             }
         }
