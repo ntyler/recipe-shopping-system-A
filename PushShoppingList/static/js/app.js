@@ -586,9 +586,11 @@ function appShellUpdateHash(targetId, replace = false) {
         const cookbooksPath = document.body.dataset.appCookbooksPath;
         const menusPath = document.body.dataset.appMenusPath;
         const shoppingPath = document.body.dataset.appShoppingPath;
-        if (libraryPath && document.body.dataset.appShellMode === "spa" && ["/", libraryPath, cookbooksPath, menusPath, shoppingPath].includes(url.pathname)) {
+        const pantryPath = document.body.dataset.appPantryPath;
+        if (libraryPath && document.body.dataset.appShellMode === "spa" && ["/", libraryPath, cookbooksPath, menusPath, shoppingPath, pantryPath].includes(url.pathname)) {
             const isCookbook = cookbooksPath && /^cookbooks(Card|Page)(\/|$)/.test(targetId);
-            url.pathname = !url.search && shoppingPath && ["shoppingListsPage","shoppingViewsSection","sectionView","storeView"].includes(targetId) ? shoppingPath :
+            url.pathname = !url.search && pantryPath && /^(aiPantry|pantryPage|pantryItem-)/.test(targetId) ? pantryPath :
+                !url.search && shoppingPath && ["shoppingListsPage","shoppingViewsSection","sectionView","storeView"].includes(targetId) ? shoppingPath :
                 !url.search && menusPath && targetId === "menusPage" ? menusPath :
                 !url.search && isCookbook ? cookbooksPath :
                 targetId === "recipesPage" && !url.search ? libraryPath : "/";
@@ -8208,8 +8210,10 @@ async function loadLazySection(sectionName, options = {}) {
         }
 
         try {
-            const initial = sectionName === "current-recipes" ? window.initialLibrary : null;
-            if (initial) delete window.initialLibrary;
+            const initialKey = sectionName === "current-recipes" ? "initialLibrary" :
+                sectionName === "pantry" ? "initialPantry" : null;
+            const initial = initialKey && window[initialKey];
+            if (initial) delete window[initialKey];
             const requestSection = () => fetch(requestUrl.toString(), {
                 cache: "no-store",
                 headers: {
@@ -8270,7 +8274,7 @@ async function loadLazySection(sectionName, options = {}) {
                 bindRecipeRemovalForms();
                 bindRecipeEditorPrefetch();
                 scheduleRecipeImageProgressPoll(250);
-            } else {
+            } else if (sectionName !== "pantry" || !nextElement.matches(".pw")) {
                 afterDynamicMarkupLoaded({ root: nextElement });
             }
             if (options.persistExpanded !== false && !userRequestedLoad) {

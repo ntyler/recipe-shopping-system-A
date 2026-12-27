@@ -1,0 +1,27 @@
+{% extends "layouts/app_layout.html" %}
+{% set app_page_title = "Pantry · AI Pantry" %}
+{% set app_active_nav_item = "pantry" %}
+{% set app_shell_mode = "route" %}
+{% set app_search_id = "pantryGlobalSearch" %}
+{% set pantry_only = true %}
+{% block app_head %}
+<link rel="preload" as="script" href="{{ url_for('static', filename='js/app.js', v=app_js_version) }}">
+<link rel="preload" as="script" href="{{ url_for('static', filename='js/pantry-workspace.js') }}">
+{% endblock %}
+{% block app_styles %}
+{% for name in ['workspace','cleanup','receipts'] %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/pantry-' ~ name ~ '.css') }}">
+{% endfor %}
+{% endblock %}
+{% block app_body_attributes %}
+data-user-id="{{ current_user.user_id }}" data-viewer-user-id="{{ current_user.user_id }}"
+data-app-initial-page="pantryPage" data-pantry-document
+{% endblock %}
+{% block app_body_start %}{% include "sections/pantry_start.html" %}{% endblock %}
+{% block app_content %}{% include "sections/pantry_slot.html" %}{% endblock %}
+{% block workspace_start %}
+<script src="{{ url_for('static', filename='js/cookbook-collection.js') }}"></script>
+<script src="{{ url_for('static', filename='js/pantry-receipts.js') }}"></script>
+<script src="{{ url_for('static', filename='js/pantry-cleanup.js') }}"></script>
+<script src="{{ url_for('static', filename='js/pantry-workspace.js') }}"></script>
+{% endblock %}

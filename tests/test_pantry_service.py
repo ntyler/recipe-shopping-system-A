@@ -1180,6 +1180,13 @@ def test_pantry_section_shows_next_action_for_freezer_receipt_candidate(monkeypa
                 ],
             }
 
+        # Review this June receipt before the frozen best-by date.
+        class ReviewDate(pantry_service.datetime):
+            @classmethod
+            def utcnow(cls):
+                return cls(2026, 7, 1)
+
+        monkeypatch.setattr(pantry_service, "datetime", ReviewDate)
         response = client.get("/sections/pantry")
         html = response.get_data(as_text=True)
 

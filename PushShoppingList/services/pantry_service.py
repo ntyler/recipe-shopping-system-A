@@ -16,6 +16,8 @@ from PushShoppingList.services import pantry_receipts, storage_service
 from PushShoppingList.services.file_lock_service import workspace_write_lock
 from PushShoppingList.services import durable_document_runtime_service as durable_runtime
 from PushShoppingList.services.image_variant_service import ensure_webp_variants
+from PushShoppingList.services.image_variant_service import image_variant_payload
+from PushShoppingList.services.image_variant_service import webp_variant_path
 from PushShoppingList.services.image_variant_service import local_static_image_variants
 from PushShoppingList.services.openai_model_health import provider_error
 from PushShoppingList.services.openai_throttle_service import throttled_image_generation
@@ -131,6 +133,8 @@ VARIANT_NORMALIZATION = {
     "white rice": "rice",
     "eggs": "egg",
 }
+
+_ORDERED_VARIANTS = sorted(VARIANT_NORMALIZATION.items(), key=lambda item: len(item[0]), reverse=True)
 
 NAME_CORRECTION_RULES = (
     {
@@ -503,8 +507,8 @@ def normalize_pantry_storage_locations(values, include_defaults=True):
     return locations
 
 
-def pantry_storage_locations(user_id=None, guest_session_id=None, include_item_locations=True):
-    payload = load_pantry_inventory(user_id=user_id, guest_session_id=guest_session_id)
+def pantry_storage_locations(user_id=None, guest_session_id=None, include_item_locations=True, *, inventory=None):
+    payload = inventory if inventory is not None else load_pantry_inventory(user_id=user_id, guest_session_id=guest_session_id)
     locations = normalize_pantry_storage_locations(
         payload.get("storage_locations"),
         include_defaults=True,
@@ -519,7 +523,7 @@ def pantry_storage_locations(user_id=None, guest_session_id=None, include_item_l
     return locations
 
 
-def pantry_storage_location_options_for_view(user_id=None, guest_session_id=None):
+def pantry_storage_location_options_for_view(user_id=None, guest_session_id=None, *, inventory=None):
     default_locations = set(DEFAULT_PANTRY_STORAGE_LOCATIONS)
     return [
         {
@@ -528,7 +532,7 @@ def pantry_storage_location_options_for_view(user_id=None, guest_session_id=None
             "removable": location not in default_locations,
         }
         for location in pantry_storage_locations(
-            user_id=user_id,
+            inventory=inventory, user_id=user_id,
             guest_session_id=guest_session_id,
         )
     ]
@@ -744,6 +748,14 @@ def normalize_reminder_offsets(value):
 
 
 def normalize_date_value(value):
+    # Stored inventory dates are normally empty or already ISO dates.
+    if not value:
+        return ""
+    if isinstance(value, str) and len(value) == 10:
+        try:
+            return date.fromisoformat(value).isoformat()
+        except ValueError:
+            pass
     if isinstance(value, datetime):
         return value.date().isoformat()
     if isinstance(value, date):
@@ -768,6 +780,13 @@ def normalize_date_value(value):
 
 
 def parse_date_value(value):
+    if type(value) is date:
+        return value
+    if isinstance(value, str) and len(value) == 10:
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            pass
     normalized = normalize_date_value(value)
     if not normalized:
         return None
@@ -812,7 +831,7 @@ def normalize_ingredient_name(name):
     text = re.sub(r"[^a-z\s]", " ", text)
     text = " ".join(text.split())
 
-    for phrase, replacement in sorted(VARIANT_NORMALIZATION.items(), key=lambda item: len(item[0]), reverse=True):
+    for phrase, replacement in _ORDERED_VARIANTS:
         if phrase in text:
             return replacement
 
@@ -1037,8 +1056,10 @@ def separate_pantry_batch(item):
     return bool(item.get("batch_id") or item.get("source_receipt_id") or item.get("purchase_price") is not None)
 
 
-def update_pantry_item(item_id, updates, user_id=None, guest_session_id=None, suggest_dates=False):
+def update_pantry_item(item_id, updates, user_id=None, guest_session_id=None, suggest_dates=False, *, expected_revision=None):
     payload = load_pantry_inventory(user_id=user_id, guest_session_id=guest_session_id)
+    if expected_revision and payload.revision != expected_revision:
+        raise InventoryConflict("Your pantry changed. Refresh before editing this item.")
 
     for item in payload["items"]:
         if item.get("id") != item_id:
@@ -1099,6 +1120,11 @@ def update_pantry_item(item_id, updates, user_id=None, guest_session_id=None, su
             user_id=user_id,
             guest_session_id=guest_session_id,
         )
+        if expected_revision:
+            ordered = sorted(payload["items"], key=pantry_store_section_sort_key)
+            return {"ok": True, "item": item, "revision": payload.revision,
+                    "position": ordered.index(item),
+                    "locations": pantry_storage_location_options_for_view(inventory=payload)}
         return {"ok": True, "item": item}
 
     return {"ok": False, "error": "Pantry item was not found."}
@@ -1555,15 +1581,11 @@ def freezer_days_for_item(item):
 
 
 def frozen_best_by_date(item):
-    freezer_days = freezer_days_for_item(item or {})
-    if not freezer_days:
-        return ""
-
     frozen_date = normalize_date_value((item or {}).get("frozen_date"))
     if not frozen_date:
         return ""
-
-    return date_plus_days(frozen_date, freezer_days)
+    freezer_days = freezer_days_for_item(item)
+    return date_plus_days(frozen_date, freezer_days) if freezer_days else ""
 
 
 def frozen_best_by_label(item):
@@ -1588,6 +1610,8 @@ def pantry_target_dates(item):
             "label": "Use by",
             "action": "use",
         })
+    if len(targets) < 2:
+        return targets
     return sorted(
         targets,
         key=lambda target: parse_date_value(target.get("date")) or date.max,
@@ -1903,12 +1927,62 @@ def receipt_candidate_review_status(candidate, reference_date=None):
     }
 
 
-def pantry_items_for_view(reference_date=None, *, include_receipts=True, inventory=None):
+def pantry_card_images(items):
+    """Index ready thumbnails once per request. Uploads create variants at save time."""
+    prefix = PANTRY_IMAGE_URL_PREFIX + "/"
+    pending = {pantry_image_file_key(item) for item in items if not item.get("image_url")}
+    urls = {item["image_url"] for item in items if (item.get("image_url") or "").startswith(prefix)}
+    if not pending and not urls:
+        return {}, {}
+    stamps, recovered = {}, {}
+    try:
+        with os.scandir(PANTRY_IMAGE_FOLDER) as files:
+            for file in files:
+                if not file.is_file(follow_symlinks=False):
+                    continue
+                try:
+                    info = file.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if info.st_size:
+                    stamps[file.name] = info.st_mtime_ns
+    except OSError:
+        return {}, {}
+
+    if pending:
+        for filename, stamp in stamps.items():
+            stem, extension = os.path.splitext(filename)
+            if "__" in stem or extension.lower() not in PANTRY_IMAGE_EXTENSIONS:
+                continue
+            # Match the legacy key_* convention, including keys with underscores.
+            for offset, ch in enumerate(stem):
+                if ch != "_" or stem[:offset] not in pending:
+                    continue
+                key = stem[:offset]
+                if key not in recovered or stamps[recovered[key]] < stamp:
+                    recovered[key] = filename
+    recovered = {key: prefix + filename for key, filename in recovered.items()}
+    variants = {}
+    for url in urls.union(recovered.values()):
+        filename = url[len(prefix):]
+        if filename not in stamps:
+            continue
+        ready = {}
+        for size in ("thumb", "card"):
+            path = webp_variant_path(filename, size)
+            if path and stamps.get(path.name, -1) >= stamps[filename]:
+                ready[size] = prefix + path.name
+        variants[url] = image_variant_payload(url, ready)
+    return recovered, variants
+
+
+def pantry_items_for_view(reference_date=None, *, include_receipts=True, inventory=None, summary=False):
     items = sorted(
         (inventory if inventory is not None else load_pantry_inventory())["items"],
         key=pantry_store_section_sort_key,
     )
 
+    recovered, variants = pantry_card_images(items) if summary else (None, {})
     for item in items:
         item["confidence_label"] = confidence_label(item.get("confidence"))
         item["storage_location_label"] = storage_location_label(item.get("storage_location"))
@@ -1916,17 +1990,22 @@ def pantry_items_for_view(reference_date=None, *, include_receipts=True, invento
             item.get("store_section"),
             STORE_SECTION_ORDER["MISC"],
         )
-        item["purchased_date_label"] = date_label(item.get("purchased_date"))
-        item["opened_date_label"] = date_label(item.get("opened_date"))
-        item["expiration_date_label"] = date_label(item.get("expiration_date"))
-        item["freeze_by_date_label"] = date_label(item.get("freeze_by_date"))
-        item["frozen_date_label"] = date_label(item.get("frozen_date"))
+        if not summary:
+            item["purchased_date_label"] = date_label(item.get("purchased_date"))
+            item["opened_date_label"] = date_label(item.get("opened_date"))
+            item["expiration_date_label"] = date_label(item.get("expiration_date"))
+            item["freeze_by_date_label"] = date_label(item.get("freeze_by_date"))
+            item["frozen_date_label"] = date_label(item.get("frozen_date"))
         item["frozen_best_by_date"] = frozen_best_by_date(item)
         item["frozen_best_by_date_label"] = date_label(item["frozen_best_by_date"])
         item["lifecycle_status"] = pantry_item_lifecycle_status(item, reference_date)
         if not item.get("image_url"):
-            item["image_url"] = recovered_pantry_item_image_url(item)
-        image_variants = local_static_image_variants(item.get("image_url")) if item.get("image_url") else {}
+            item["image_url"] = (recovered.get(pantry_image_file_key(item), "") if recovered is not None
+                                 else recovered_pantry_item_image_url(item))
+        url = item.get("image_url")
+        if not summary and url and url not in variants:
+            variants[url] = local_static_image_variants(url)
+        image_variants = variants.get(url, {})
         item["image_display_url"] = image_variants.get("display_url") or item.get("image_url", "")
         item["image_srcset"] = image_variants.get("srcset", "")
         item["image_full_url"] = image_variants.get("full_url") or item.get("image_url", "")

@@ -30,9 +30,9 @@ const base = process.argv[2];
     const tap = selector => root.locator(selector).first().tap();
     const command = key => tap("[data-pw=" + key + "]");
     try {
-        await page.goto(base + "/#aiPantrySection");
+        await page.goto(base + (scenario === "stream" ? "/pantry" : "/#aiPantrySection"));
         await cards.first().waitFor();
-        if (scenario === "selection" || scenario === "cleanup") {
+        if (["selection", "cleanup", "stream"].includes(scenario)) {
             await require("./pantry_" + scenario + ".cjs")({page, root, panel});
             console.log(JSON.stringify({errors}));
             return;
@@ -68,7 +68,8 @@ const base = process.argv[2];
         assert.ok(y > 0);
         await nav.getByText("Recipes", {exact:true}).tap();
         await root.waitFor({state:"hidden"});
-        await nav.getByText("Pantry", {exact:true}).tap();
+        await nav.locator("[data-app-mobile-nav-toggle]").tap();
+        await page.locator("#appMobileNavigationDrawer [data-app-page-target=pantryPage]").tap();
         await root.waitFor();
         await page.waitForFunction(y => document.querySelector("[data-app-content]").scrollTop === y, y);
         await command("receipts");

@@ -518,7 +518,9 @@ def test_app_workspaces_define_mockup_style_individual_pages():
     assert 'id="menusPage"' in template
     assert 'id="cookbooksPage"' in template
     assert 'id="shoppingListsPage"' in template
-    assert 'id="pantryPage"' in template
+    assert 'include "sections/pantry_slot.html"' in template
+    pantry_slot = read_text("PushShoppingList/templates/sections/pantry_slot.html")
+    assert 'id="pantryPage"' in pantry_slot
     assert 'id="storesPage"' in template
     assert 'id="priceComparisonPage"' in template
     assert 'id="importPage"' in template
@@ -534,7 +536,7 @@ def test_app_workspaces_define_mockup_style_individual_pages():
     assert 'id="currentRecipeUrlLogCard"' in template
     assert 'id="cookbooksCard"' in template
     assert 'id="shoppingViewsSection"' in template
-    assert 'id="aiPantrySection"' in template
+    assert 'id="aiPantrySection"' in pantry_slot
     assert 'id="importWorkspaceSection"' in template
     assert 'class="app-page-layout"' in template
     assert 'class="app-page-rail"' in template

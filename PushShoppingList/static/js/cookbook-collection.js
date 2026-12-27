@@ -62,7 +62,7 @@ function cookbookCollection(container, key, build, changePage, pageKey) {
         return {rows,summary};
     }
 
-    function render(all, reset = false, partial = false, afterMount, groupPage) {
+    function render(all, reset = false, partial = false, afterMount, groupPage, skipRow) {
         if (partial && page && !reset) return;
         stop();
         const {rows,summary} = range(all,reset);
@@ -166,6 +166,11 @@ function cookbookCollection(container, key, build, changePage, pageKey) {
         const existing = append ? container.children.length : 0;
         const fragment = document.createDocumentFragment();
         for (let i = 0; i < rows.length; i++) {
+            // Keep collapsed groups in page counts without building hidden cards.
+            if (groupPage && skipRow?.(rows[i])) {
+                nodes.push(null);
+                continue;
+            }
             let node;
             if (i < 16 || rows[i].node) {
                 node = create(i);
@@ -183,7 +188,7 @@ function cookbookCollection(container, key, build, changePage, pageKey) {
         if (groupPage) container.replaceChildren(groupPage(rows, nodes));
         else if (append) container.append(fragment);
         else container.replaceChildren(fragment);
-        for (const node of nodes) observer.observe(node);
+        for (const node of nodes) if (node) observer.observe(node);
         for (let i = 0; i < Math.min(4, rows.length); i++) near.add(i);
         if (rows.length <= 16) progress();
         else schedule();

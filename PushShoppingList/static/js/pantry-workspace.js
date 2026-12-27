@@ -78,7 +78,9 @@
         const prefix = scope();
         const setting = key => safeStorageGet(localStorage, prefix + key);
         const remember = (key, value) => safeStorageSet(localStorage, prefix + key, value);
-        let data = JSON.parse(find("[data-inventory]").textContent);
+        const initial = find("[data-inventory]");
+        let data = JSON.parse(initial.textContent);
+        initial.textContent = "";
         let tab = "all", tool, loc = "", filters = {}, visible = [], selecting = false;
         let returnPosition = null;
         let order = setting("sort") || "original";
@@ -92,12 +94,57 @@
         let modalVersion = 0, loadVersion = 0, dirty = false, saving = false;
         const cards = new Map();
         let disposeReceipts;
+        const entries = new Map();
+        const stateKey = prefix + "inventory:state";
+        let restored;
+        try { restored = JSON.parse(safeStorageGet(sessionStorage,stateKey)); } catch { /* corrupt saved view */ }
+        if (restored && typeof restored === "object") {
+            search.value = restored.search || "";
+            if (data.locations.some(place=>place.value===restored.loc)) loc = restored.loc;
+            filters = restored.filters || {};
+            if (Array.isArray(restored.collapsed)) restored.collapsed.forEach(label=>collapsed.add(label));
+        }
+        function rememberView() {
+            if (!root.isConnected || root.closest("[hidden]")) return;
+            safeStorageSet(sessionStorage,stateKey,JSON.stringify({
+                search:search.value,loc,filters,tab,collapsed:[...collapsed],top:scroller.scrollTop
+            }));
+        }
+        function indexItems() {
+            const next = new Map();
+            for (const item of data.items) {
+                const previous = entries.get(item.id);
+                if (previous && (previous.item === item || JSON.stringify(previous.item) === JSON.stringify(item))) {
+                    next.set(item.id,previous);
+                    continue;
+                }
+                const entry = {item,query:text([name(item),item.product_name,section(item),
+                    item.store_section,item.storage_location_label].join(" "))};
+                next.set(item.id,entry);
+                cards.delete(item.id);
+            }
+            for (const id of entries.keys()) if (!next.has(id)) cards.delete(id);
+            entries.clear();
+            for (const [id,entry] of next) entries.set(id,entry);
+            // Keep closures bound to the live item for reused cards.
+            data.items = data.items.map(item=>entries.get(item.id).item);
+        }
+        const collection = cookbookCollection(items, prefix+"inventory", entry=>card(entry.item), ()=>{
+            renderItems({keepPage:true});
+            find(".pw-tools").scrollIntoView({block:"nearest"});
+        });
+        collection.display(find(".pw-display"),()=>{});
+        const limit = find(".pw-display select");
+        limit.setAttribute("aria-label","Display pantry items");
+        limit.options[0].textContent = "All items";
+        indexItems();
 
-        async function get(view, id) {
+        async function get(view, id, signal) {
             const url = new URL(root.dataset.url, location.origin);
             url.searchParams.set("view", view);
             if (id) url.searchParams.set("id", id);
-            const response = await fetch(url, {headers: {"X-Requested-With":"fetch"}});
+            if (view === "items") url.searchParams.set("progressive","1");
+            const response = await fetch(url, {signal,cache:"no-store",headers: {"X-Requested-With":"fetch"}});
             if (!response.ok || response.redirected) throw new Error("Couldn’t load this view. Please try again.");
             return ["item","items","food-rules"].includes(view) ? response.json() : response.text();
         }
@@ -115,20 +162,29 @@
         function toast(message) {
             showRecipeQuantityUpdatedMessage("", "", "", message);
         }
+        let inventoryController;
         async function refresh() {
             const version = ++loadVersion;
             try {
-                const next = await get("items");
+                inventoryController?.abort();
+                inventoryController = new AbortController();
+                const next = await get("items", null, inventoryController.signal);
                 if (version !== loadVersion) return false;
                 data = next;
-                find(".pw-error").hidden = true;
-                cards.clear();
                 selected.clear();
+                anchorId = null;
+                find(".pw-error").hidden = true;
+                indexItems();
+                if (next.review_pending) recheckRules();
+                else {
+                    reviewController?.abort();
+                    delete root.dataset.reviewing;
+                }
                 if (loc && !data.locations.some(l => l.value === loc)) loc = "";
-                render();
+                render(true);
                 return true;
             } catch (err) {
-                error(err.message);
+                if (version === loadVersion) error(err.message);
                 return false;
             }
         }
@@ -160,6 +216,25 @@
         window.addEventListener("beforeunload", event => {
             if (dirty && dialog.open) { event.preventDefault(); event.returnValue = ""; }
         });
+        function applyEdit(result) {
+            const entry = entries.get(result.card.id);
+            if (!entry || data.today!==result.today) return false;
+            const old = entry.item, index = data.items.indexOf(old);
+            if (index<0) return false;
+            data.items.splice(index,1);
+            data.items.splice(result.position,0,result.card);
+            data.locations = result.locations;
+            data.revision = result.revision;
+            indexItems();
+            const updated = entries.get(result.card.id);
+            if (!grouping && updated !== entry && entry.node?.parentNode === items) {
+                updated.node = card(updated.item);
+                entry.node.replaceWith(updated.node);
+            }
+            render(true);
+            return true;
+        }
+
         async function submit(url, payload = new FormData(), then) {
             if (saving) return;
             saving = true;
@@ -169,6 +244,9 @@
             area.setAttribute("aria-busy", "true");
             try {
                 const headers = {"X-Requested-With":"fetch", "X-Pantry-Workspace":"1"};
+                const previous = data;
+                if (url.endsWith("/update") && url.startsWith("/pantry/items/") && data.revision)
+                    headers["X-Pantry-Revision"] = data.revision;
                 if (!(payload instanceof FormData)) {
                     headers["Content-Type"] = "application/json";
                     payload = JSON.stringify(payload);
@@ -186,6 +264,11 @@
                 close();
                 if (url === "/pantry/add_missing") {
                     await refreshLazySection("recipe-view", {cacheBust:true});
+                } else if (result.card && previous===data && !root.hasAttribute("data-reviewing") && applyEdit(result)) {
+                    // The server confirmed this row and its new inventory revision.
+                    // Discard any older snapshot still on the wire.
+                    ++loadVersion;
+                    inventoryController?.abort();
                 } else if (url !== "/pantry/receipt/upload") {
                     await refresh();
                 }
@@ -205,7 +288,7 @@
             if (tab === "soon" && !isSoon(item) || tab === "expired" && !isExpired(item)) return false;
             if (loc && item.storage_location !== loc) return false;
             const query = text(search.value);
-            if (query && !text([name(item), item.product_name, section(item), item.store_section, item.storage_location_label].join(" ")).includes(query)) return false;
+            if (query && !entries.get(item.id).query.includes(query)) return false;
             const f = filters;
             if (f.category && f.category !== section(item) || f.source && f.source !== item.source) return false;
             if (f.receipt && item.source_receipt_id !== f.receipt) return false;
@@ -237,32 +320,73 @@
         function displayRestriction(el, item) {
             const warning = el.querySelector(".pw-warning");
             warning.textContent = item.restriction || (item.name_suggestion?.suggested_name ? "Review name" : "");
+            warning.classList.toggle("pw-checking", item.restriction === "Checking food rules…");
             warning.hidden = !warning.textContent;
         }
-        let ruleVersion = 0;
+        let reviewController;
         async function recheckRules() {
-            const version = ++ruleVersion;
+            reviewController?.abort();
+            reviewController = new AbortController();
+            const {signal} = reviewController;
             const inventory = data;
-            let markers;
-            try {
-                ({markers} = await get("food-rules"));
-            } catch {
-                markers = {};
+            const pending = new Set(data.items.map(item=>item.id));
+            function mark(id, message) {
+                const entry = entries.get(id);
+                if (!entry || signal.aborted || data!==inventory) return;
+                entry.item.restriction = message;
+                const el = cards.get(id);
+                if (el) displayRestriction(el,entry.item);
             }
-            if (version !== ruleVersion || !root.isConnected) return;
-            if (data !== inventory) return recheckRules();
-            // Keep the open form, search, selection and keyboard focus intact.
-            for (const item of data.items) {
-                item.restriction = markers?.[item.id] ?? "Food Review unavailable. Refresh to recheck.";
-                const el = cards.get(item.id);
-                if (el) displayRestriction(el,item);
+            function accept(batch) {
+                for (const [id,marker] of Object.entries(batch)) {
+                    if (typeof marker !== "string") continue;
+                    mark(id,marker);
+                    pending.delete(id);
+                }
+            }
+            root.dataset.reviewing = "";
+            for (const id of pending) mark(id,"Checking food rules…");
+            try {
+                if (!inventory.review_pending || !window.TextDecoderStream) {
+                    accept((await get("food-rules",null,signal)).markers);
+                } else {
+                    const url = new URL(root.dataset.url, location.href);
+                    url.searchParams.set("view","review-lines");
+                    url.searchParams.set("revision",inventory.revision);
+                    const response = await fetch(url,{cache:"no-store",signal});
+                    if (!response.ok || response.redirected) throw Error();
+                    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+                    let buffer = "", complete = false;
+                    try {
+                        while (!complete) {
+                            const {value,done} = await reader.read();
+                            if (done) throw Error();
+                            const lines = (buffer+value).split("\n");
+                            buffer = lines.pop();
+                            for (const line of lines) {
+                                const batch = JSON.parse(line);
+                                if (batch===null) {complete=true;break;}
+                                accept(batch);
+                            }
+                        }
+                    } finally {reader.cancel().catch(()=>{});}
+                }
+                if (pending.size) throw Error();
+            } catch {
+                if (signal.aborted || inventory!==data) return;
+                for (const id of pending) mark(id,"Food Review unavailable. Refresh to recheck.");
+                error("Some food checks could not be confirmed. Refresh to recheck.");
+            } finally {
+                if (!signal.aborted && inventory===data) delete root.dataset.reviewing;
             }
         }
         function card(item) {
             if (cards.has(item.id)) return cards.get(item.id);
             const el = clone("pwCard");
             const get = s => el.querySelector(s);
+            el.dataset.pantryId = item.id;
             const main = get(".pw-open");
+            if (selecting) main.setAttribute("aria-pressed",String(selected.has(item.id)));
             main.onclick = event => {
                 // A touch release can synthesize a click after a long press.
                 if (heldButton === main && event.detail) {
@@ -289,12 +413,11 @@
                 const img = new Image();
                 img.draggable = false;
                 img.alt = "";
-                img.loading = "lazy";
+                img.dataset.cbSrc = item.image_display_url;
                 img.decoding = "async";
-                img.onerror = () => img.remove();
+
                 img.sizes = list ? "84px" : "(max-width: 600px) 46vw, 260px";
-                if (item.image_srcset) img.srcset = item.image_srcset;
-                img.src = item.image_display_url;
+                if (item.image_srcset) img.dataset.cbSet = item.image_srcset;
                 get(".pw-photo").append(img);
             }
             cleanup.draggable(main, item);
@@ -331,10 +454,13 @@
             bulk.hidden = !selecting;
             selectButton.setAttribute("aria-pressed", String(selecting));
             selectButton.title = selecting ? "Exit selection mode (Esc)" : "Select pantry items to move or remove";
+            const wasSelecting = items.classList.contains("pw-selecting");
             items.classList.toggle("pw-selecting", selecting);
-            for (const item of visible) {
-                const main = card(item).querySelector(".pw-open");
-                if (selecting) main.setAttribute("aria-pressed", String(selected.has(item.id)));
+            if (wasSelecting || selecting) for (const [id,element] of cards) {
+                const main = element.querySelector(".pw-open");
+                const pressed = selecting ? String(selected.has(id)) : null;
+                if (main.getAttribute("aria-pressed")===pressed) continue;
+                if (selecting) main.setAttribute("aria-pressed",pressed);
                 else main.removeAttribute("aria-pressed");
             }
             checkAll.disabled = !visible.length;
@@ -375,7 +501,7 @@
             press.timer = setTimeout(() => {
                 press = null;
                 if (saving || dialog.open || !button.isConnected || root.closest("[hidden]")) return;
-                const item = visible.find(row => cards.get(row.id).contains(button));
+                const item = entries.get(button.closest(".pw-card").dataset.pantryId)?.item;
                 if (!item) return;
                 heldButton = button;
                 const top = button.getBoundingClientRect().top;
@@ -394,7 +520,7 @@
             if ((press || heldButton) && event.target.closest(".pw-open")) event.preventDefault();
         };
 
-        function renderItems({keepAnchor = false} = {}) {
+        function renderItems({keepAnchor = false, keepPage = false} = {}) {
             cancelPress();
             if (!keepAnchor) anchorId = null;
             items.classList.toggle("pw-list", list);
@@ -403,31 +529,46 @@
             view.title = list ? "Grid view" : "List view";
             view.setAttribute("aria-label", view.title);
             find("[data-pw=sort]").title = "Sort by " + sorts[order];
-            const groupMap = new Map();
-            const results = data.items.filter(matches).sort(compare);
+            const results = data.items.filter(matches);
+            if (order!=="original") results.sort(compare);
+            const counts = new Map();
+            const rows = [];
+            visible = [];
             for (const item of results) {
                 const label = grouping === "location" ? item.storage_location_label || "Unset" :
                     grouping === "section" ? nice(item.store_section) : "";
-                if (!groupMap.has(label)) groupMap.set(label, []);
-                groupMap.get(label).push(item);
+                const entry = entries.get(item.id);
+                entry.group = label;
+                if (!counts.has(label)) counts.set(label,[]);
+                counts.get(label).push(entry);
             }
-            visible = [];
-            const children = [];
-            for (const [label, rows] of groupMap) {
-                if (label) {
-                    const header = btn(label + " (" + rows.length + ")", () => {
-                        if (collapsed.has(label)) collapsed.delete(label);
-                        else collapsed.add(label);
-                        renderItems();
-                    }, "pw-group");
-                    header.setAttribute("aria-expanded", String(!collapsed.has(label)));
-                    children.push(header);
-                    if (collapsed.has(label)) continue;
-                }
-                visible.push(...rows);
-                children.push(...rows.map(card));
+            for (const [label,group] of counts) {
+                rows.push(...group);
+                if (!label || !collapsed.has(label)) for (const entry of group) visible.push(entry.item);
             }
-            items.replaceChildren(...children);
+            const groupPage = grouping ? (subset,nodes)=>{
+                const fragment = document.createDocumentFragment();
+                let current, container;
+                subset.forEach((entry,i)=>{
+                    const label = entry.group;
+                    if (label !== current) {
+                        current = label;
+                        const header = btn(label + " (" + counts.get(label).length + ")", () => {
+                            if (collapsed.has(label)) collapsed.delete(label);
+                            else collapsed.add(label);
+                            renderItems({keepPage:true});
+                        }, "pw-group");
+                        header.setAttribute("aria-expanded", String(!collapsed.has(label)));
+                        container = node("div",null,"pw-group-body");
+                        container.hidden = collapsed.has(label);
+                        fragment.append(header,container);
+                    }
+                    if (nodes[i]) container.append(nodes[i]);
+                });
+                return fragment;
+            } : null;
+            collection.render(rows,!keepPage && !keepAnchor,false,null,groupPage,entry=>collapsed.has(entry.group));
+            rememberView();
             const ids = new Set(visible.map(item => item.id));
             for (const id of selected) if (!ids.has(id)) selected.delete(id);
             updateBulk();
@@ -452,7 +593,7 @@
             if (filtered) chips.append(btn("Clear all", reset));
         }
 
-        function render() {
+        function render(keepPage=false) {
             const all = data.items;
             const counts = {all: all.length, soon: all.filter(isSoon).length, expired: all.filter(isExpired).length,
                 trash: data.trash.length};
@@ -506,7 +647,10 @@
             }
             if (!priority.length) attention.append(node("p", "Nothing needs attention soon."));
             else attention.append(btn("View all", () => { clear(); filters.extra = "attention"; navigate("all"); }));
-            renderItems();
+            if (tab==="ai" || tab==="trash") {
+                collection.cancel();
+                rememberView();
+            } else renderItems({keepPage});
         }
         function clear() { search.value = loc = ""; filters = {}; collapsed.clear(); }
         function reset() { clear(); render(); }
@@ -553,7 +697,11 @@
                 confidence = check.checked;
                 remember("group", grouping);
                 remember("confidence", String(confidence));
-                cards.clear();
+                for (const [id,el] of cards) {
+                    const item = entries.get(id).item;
+                    el.querySelector(".pw-category").textContent = section(item) +
+                        (confidence ? " · " + item.confidence_label + " confidence" : "");
+                }
                 collapsed.clear();
                 close();
                 renderItems();
@@ -743,10 +891,27 @@
                 if (version !== modalVersion) return;
                 body.replaceChildren();
             }
-            const purchases = checkedShoppingItemsForPantry();
+            let purchases = checkedShoppingItemsForPantry();
+            if (!placeholder && document.body.hasAttribute("data-pantry-document")) {
+                body.append(node("p","Checking your shopping list…"));
+                try {
+                    const response = await fetch("/sections/recipe-view?view=index",{cache:"no-store"});
+                    if (!response.ok || response.redirected) throw Error();
+                    const {members, groups} = await response.json();
+                    if (version!==modalVersion) return;
+                    purchases = [...new Map(groups.flatMap(g=>g.members).map(name=>[members[name].key,name]))]
+                        .filter(([key])=>safeStorageGet(localStorage,"item-checked:"+key)==="1")
+                        .map(([,name])=>({name,quantity:1}));
+                    body.replaceChildren();
+                } catch {
+                    if (version===modalVersion) body.replaceChildren(btn("Retry",bought));
+                    return;
+                }
+            }
             if (!purchases.length) {
                 body.append(node("p","Check off bought items in Shopping Lists first."),btn("Open shopping list", () => {
                     close();
+                    if (!placeholder) return location.assign("/shopping-lists");
                     openAppPage("shoppingListsPage",{targetId:"sectionView",lazySection:"recipe-view"});
                 }));
                 return;
@@ -810,7 +975,7 @@
             }
         }
 
-        function navigate(key, push = true) {
+        function navigate(key, push = true, restore = false) {
             const launch = ["cook", "feeling", "missing", "suggestions"].includes(key);
             if (key === "ai") key = tool || "cook";
             if (push) appShellUpdateHash(paths[key]);
@@ -823,7 +988,7 @@
                 }
             }
             tab = next;
-            render();
+            render(restore);
             if (tab === "ai") {
                 tool = key;
                 if (launch) openRecipeDiscovery({preset: key});
@@ -838,7 +1003,7 @@
         const commands = {
             add: () => edit(), receipts: () => receipts(), history: () => receipts("history"), locations, bought,
             more, filter:options, sort, close,
-            view: () => { list = !list; remember("view",list ? "list" : "grid"); cards.clear(); renderItems({keepAnchor:true}); },
+            view: () => { list = !list; remember("view",list ? "list" : "grid"); renderItems({keepAnchor:true}); },
             select: () => {
                 const restoreFocus = bulk.contains(document.activeElement);
                 setSelecting(!selecting);
@@ -866,7 +1031,9 @@
         });
         const insights = find(".pw-insights");
         insights.onclick = () => insights.setAttribute("aria-expanded",String(insights.getAttribute("aria-expanded") !== "true"));
+        let opened = false;
         function open(target) {
+            opened = true;
             const position = returnPosition;
             returnPosition = null;
             if (position !== null && target === "aiPantrySection") {
@@ -874,10 +1041,16 @@
                 scroller.scrollTop = position;
                 return;
             }
-            const key = Object.keys(paths).find(k => paths[k] === target) || "all";
+            const initial = restored;
+            restored = null;
+            const explicit = Object.keys(paths).find(k => paths[k] === target);
+            const previous = ["all","soon","expired","trash"].includes(initial?.tab) ? initial.tab : "all";
+            const key = explicit || (target==="aiPantrySection" || target==="pantryPage" ? previous : "all");
             if (dialog.open && dirty) return;
             close();
-            navigate(key,false);
+            const restore = initial && previous===key;
+            navigate(key,false,!!restore);
+            if (restore && initial.top) scroller.scrollTop = initial.top;
             if (target === "aiPantryAddItems") edit();
             if (target === "aiPantryLocations") locations();
             if (target === "aiPantryUploadReceipt") receipts();
@@ -889,10 +1062,15 @@
         }
         const cleanup = window.createPantryCleanup({root, find, node, btn, select, panel, body, close, submit, error,
             text, name, amount, isExpired, selected, getData: () => data});
-        workspace = {root, open, refresh, recheckRules, selectionKey, leave: () => { cancelPress(); cleanup.cancelDrag(); returnPosition = scroller.scrollTop; },
+        workspace = {root, open, refresh, recheckRules, selectionKey, leave: () => { rememberView(); cancelPress(); cleanup.cancelDrag(); returnPosition = scroller.scrollTop; },
             promptItems: () => data.items.filter(eligible).slice(0,40)
             .map(i => name(i) + " (" + [amount(i),i.product_name,section(i)].filter(Boolean).join(", ") + ")")};
-        render();
+        // A retry from the loading placeholder may have no pending navigation.
+        setTimeout(() => {
+            if (!opened && root.isConnected && !root.closest("[hidden]")) open(location.hash.slice(1) || "aiPantrySection");
+        }, 0);
+        window.addEventListener("pagehide",rememberView);
+        if (data.review_pending) recheckRules();
         for (const message of data.messages) toast(message.text);
     }
     document.addEventListener("keydown", event => workspace?.selectionKey(event));
@@ -903,4 +1081,12 @@
         open: target => workspace.open(target), refresh: () => workspace.refresh(),
         promptItems: () => workspace.promptItems(),
     };
+    if (document.body.hasAttribute("data-pantry-document")) {
+        const open = async () => {
+            const root = await loadLazySection("pantry",{userInitiated:true});
+            if (root?.matches(".pw")) workspace.open(location.hash.slice(1) || "aiPantrySection");
+        };
+        open();
+        window.addEventListener("hashchange",open);
+    }
 })();

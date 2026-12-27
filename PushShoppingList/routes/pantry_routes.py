@@ -144,10 +144,16 @@ def update_pantry_item_route(item_id):
         if field in request.form:
             updates[field] = request.form.get(field)
 
-    result = update_pantry_item(
-        item_id,
-        updates,
-    )
+    revision = request.headers.get("X-Pantry-Revision") if request.headers.get("X-Pantry-Workspace") == "1" else None
+    result = update_pantry_item(item_id, updates, expected_revision=revision)
+    if revision and result.get("ok"):
+        from PushShoppingList.routes.main_routes import pantry_cards
+        today = pantry_local_day()
+        card, = pantry_cards({"items": [result["item"]]}, today)
+        response = jsonify(ok=True, message="Pantry item updated.", card=card, today=today.isoformat(),
+                           revision=result["revision"], position=result["position"], locations=result["locations"])
+        response.cache_control.no_store = True
+        return response
     pantry_message("success" if result.get("ok") else "error", "Pantry item updated." if result.get("ok") else result.get("error", "Unable to update pantry item."))
     anchor = f"pantryItem-{item_id}" if result.get("ok") else "aiPantryInventory"
     return redirect(url_for("main_bp.index", _anchor=anchor))

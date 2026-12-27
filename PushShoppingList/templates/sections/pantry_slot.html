@@ -1,0 +1,13 @@
+<section id="pantryPage"
+         class="app-page-workspace app-page-workspace-pantry"
+         data-app-page-workspace
+         {% if not pantry_only %}hidden{% endif %}>
+    <section id="aiPantrySection" data-ai-pantry-panel {% if not pantry_only %}hidden{% endif %}
+             data-lazy-section="pantry" data-lazy-url="{{ url_for('main_bp.pantry_section', view='workspace') }}"
+             aria-busy="false" class="pw-loading">
+        <h2>Pantry</h2>
+        <div class="pw-skeleton" aria-hidden="true">{% for i in range(6) %}<span></span>{% endfor %}</div>
+        <button type="button" data-lazy-section-status aria-live="polite"
+                onclick="loadLazySection('pantry', {userInitiated: true})"></button>
+    </section>
+</section>

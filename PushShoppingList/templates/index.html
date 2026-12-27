@@ -45,18 +45,8 @@
         if ((!location.hash && !document.body.dataset.familyEntry && !new URLSearchParams(location.search).has("account_panel")) || location.hash === "#appPageHeader") {
             document.body.dataset.initialHome = "";
         }
-        window.syncAppLocalCalendarDate = function () {
-            var cookieName = "ai_pantry_local_date";
-            var now = new Date();
-            var pad = function (value) { return String(value).padStart(2, "0"); };
-            var localDate = now.getFullYear() + "-" + pad(now.getMonth() + 1) + "-" + pad(now.getDate());
-            if (!document.cookie.split("; ").includes(cookieName + "=" + localDate)) {
-                document.cookie = cookieName + "=" + localDate + "; Path=/; Max-Age=31536000; SameSite=Lax";
-            }
-            return localDate;
-        };
-        window.syncAppLocalCalendarDate();
     </script>
+    {% include "sections/pantry_start.html" %}
 {% endblock %}
 
 {% block app_styles %}
@@ -86,6 +76,7 @@ data-performance-diagnostics="{{ '1' if performance_diagnostics_enabled else '0'
 data-user-id="{{ current_user.user_id if current_user else '' }}"
 data-viewer-user-id="{{ current_user.user_id if current_user else '' }}"
 data-app-initial-page="{{ initial_app_page|default('') }}"
+data-app-pantry-path="{{ url_for('main_bp.pantry_page') if not is_guest_demo else '' }}"
 data-app-shopping-path="{{ url_for('main_bp.shopping_lists_page') }}"
 data-app-menus-path="{{ url_for('menu_bp.menus_page') }}"
 {% if recipe_library_path %}data-app-recipes-path="{{ recipe_library_path }}"{% endif %}

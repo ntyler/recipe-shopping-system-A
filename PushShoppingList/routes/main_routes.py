@@ -7430,11 +7430,36 @@ def rules_section():
     )
 
 
-def pantry_workspace_data():
+@main_bp.get("/pantry")
+def pantry_page():
+    user = current_public_user()
+    if not user or is_guest_session():
+        return redirect(url_for("main_bp.index", _anchor="aiPantrySection"))
+    response = make_response(render_template(
+        "sections/pantry_page.html", current_user=user, is_guest_demo=False,
+        app_css_version=static_asset_version("css/app.css"), app_js_version=static_asset_version("js/app.js"),
+    ))
+    response.cache_control.no_store = True
+    return response
+
+
+def pantry_workspace_data(*, progressive=False):
     today = request_local_calendar_date()
-    rules = load_food_rules()
     inventory = pantry_cleanup.maintain()
-    items = pantry_items_for_view(today, include_receipts=False, inventory=inventory)
+    # Return usable cards before evaluating the profile against every product.
+    deferred = progressive and bool(inventory["items"])
+    cards = pantry_cards(inventory, today, progressive=progressive, deferred=deferred)
+    return {
+        **pantry_cleanup.workspace(inventory), "review_pending": deferred,
+        "items": cards, "locations": pantry_storage_location_options_for_view(inventory=inventory),
+        "sections": pantry_store_sections_for_view(), "today": today.isoformat(),
+        "messages": session.pop("pantry_messages", []),
+    }
+
+
+def pantry_cards(inventory, today, *, progressive=True, deferred=False):
+    rules = None if deferred else load_food_rules()
+    items = pantry_items_for_view(today, include_receipts=False, inventory=inventory, summary=True)
     fields = (
         "id", "ingredient_name", "product_name", "quantity", "unit", "store_section", "category",
         "storage_location", "storage_location_label", "source", "source_receipt_id", "purchased_date", "store",
@@ -7445,17 +7470,35 @@ def pantry_workspace_data():
     for item in items:
         card = {key: item.get(key) for key in fields}
         card["separate_batch"] = separate_pantry_batch(item)
-        card["restriction"] = shopping_item_food_rule_status(item, rules)["marker"]
+        card["restriction"] = "Checking food rules…" if deferred else shopping_item_food_rule_status(item, rules)["marker"]
+        if progressive:
+            # Details, receipt lines and long labels are requested only when editing.
+            card["lifecycle_status"] = {k: card["lifecycle_status"].get(k) for k in (
+                "key", "urgency", "sort_key", "target_label", "target_date", "days_until", "detail")}
         cards.append(card)
-    return {
-        **pantry_cleanup.workspace(inventory),
-        "items": cards, "locations": pantry_storage_location_options_for_view(),
-        "sections": pantry_store_sections_for_view(), "today": today.isoformat(),
-        "messages": session.pop("pantry_messages", []),
-    }
+    return cards
 
 
 def pantry_workspace_tool(view):
+    if view == "review-lines":
+        if not current_public_user():
+            abort(403)
+        from flask import stream_with_context
+        inventory = load_pantry_inventory()
+        if request.args.get("revision") != inventory.revision:
+            return jsonify(error="Inventory changed. Refresh to recheck."), 409
+        rules = load_food_rules()
+        from PushShoppingList.services.pantry_service import pantry_store_section_sort_key
+        items = sorted(inventory["items"], key=pantry_store_section_sort_key)
+
+        def checks():
+            for start in range(0, len(items), 48):
+                batch = items[start:start + 48]
+                yield json.dumps({item["id"]: shopping_item_food_rule_status(item, rules)["marker"]
+                                  for item in batch}) + "\n"
+            yield "null\n"  # A dropped connection is not a successful review.
+
+        return current_app.response_class(stream_with_context(checks()), mimetype="application/x-ndjson")
     if view == "food-rules":
         # A cross-tab recheck must neither run inventory maintenance nor
         # consume the messages belonging to an open pantry editor.
@@ -7463,7 +7506,7 @@ def pantry_workspace_tool(view):
         return jsonify(markers={item["id"]: shopping_item_food_rule_status(item, rules)["marker"]
                                 for item in load_pantry_inventory()["items"]})
     if view in ("workspace", "items"):
-        data = pantry_workspace_data()
+        data = pantry_workspace_data(progressive=view == "workspace" or request.args.get("progressive") == "1")
         if view == "items":
             return jsonify(data)
         return render_template("sections/pantry_workspace.html", inventory=data)
