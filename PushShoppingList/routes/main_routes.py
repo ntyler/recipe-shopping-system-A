@@ -30,6 +30,7 @@ from flask import stream_with_context
 from flask import url_for
 
 from PushShoppingList.scripts.sort_ingredients import main as sort_ingredients
+from PushShoppingList.services import image_variant_service
 from PushShoppingList.services import recipe_master_data_service as recipe_master_data
 from PushShoppingList.services import equipment_registry_service as equipment_registry
 from PushShoppingList.services import recipe_master_image_service as recipe_master_images
@@ -1435,6 +1436,34 @@ def master_data_form_scope(*, record_type=None):
     return scope_info
 
 
+MASTER_PAGE_SIZES = (50, 100, 250, 500)
+
+
+def master_batch_ids():
+    raw = request.headers.get("X-Master-Row-Ids")
+    if raw is None:
+        return []
+    parts = raw.split(",")
+    if len(parts) > 50 or any(
+        not part.isascii() or not part.isdecimal() or len(part) > 19
+        or not 0 < int(part) < 2**63 for part in parts
+    ):
+        abort(400)
+    ids = [int(part) for part in parts]
+    if len(set(ids)) != len(ids):
+        abort(400)
+    return ids
+
+
+def master_thumbnail(url):
+    if url and url.startswith("/static/"):
+        source = image_variant_service.local_static_image_path(url)
+        thumb = source and image_variant_service.ready_webp_variant(source, "thumb")
+        if thumb:
+            return image_variant_service.static_url_for_path(thumb) or url
+    return url
+
+
 def master_data_context(record_type, scope_info=None):
     config = MASTER_DATA_PAGE_CONFIG[record_type]
     active_public_user = current_public_user()
@@ -1446,8 +1475,16 @@ def master_data_context(record_type, scope_info=None):
         sort = "updated_at_desc"
     if record_type not in {"ingredients", "equipment"} and sort == "manual_order":
         sort = "updated_at_desc"
-    limit = int_query_arg("limit", 100, minimum=1, maximum=500)
-    page = int_query_arg("page", 1, minimum=1)
+    display_key = f"master_{record_type}_{active_user_id()}"
+    saved = request.cookies.get(display_key, "all")
+    if saved not in {str(n) for n in MASTER_PAGE_SIZES}:
+        saved = "all"
+    size = request.args.get("limit", "100" if "page" in request.args else saved)
+    continuous = size == "all"
+    limit = int_query_arg("limit", int(saved) if saved != "all" else 100, minimum=1, maximum=500)
+    page = 1 if continuous else int_query_arg("page", 1, minimum=1)
+    batch_ids = master_batch_ids()
+    manifest = []
     offset = (page - 1) * limit
     if record_type == "equipment":
         # Equipment is always an active-workspace surface, including for admins.
@@ -1482,6 +1519,8 @@ def master_data_context(record_type, scope_info=None):
     }
     available_user_ids = []
     edit_key = {"ingredients": "edit_ingredient_id", "equipment": "edit_equipment_id"}.get(record_type)
+    if batch_ids and (not continuous or edit_key in request.args):
+        abort(400)
     if edit_key and edit_key in request.args:
         # An exact link from a recipe must work even beyond the first page.
         rows = recipe_master_data.list_master_records(
@@ -1493,24 +1532,41 @@ def master_data_context(record_type, scope_info=None):
         total_count = page = 1
         offset = 0
     elif status["exists"]:
-        rows = config["list_func"](
-            user_id=scope_info["user_id"],
-            search=search,
-            limit=limit,
-            offset=offset,
-            sort=sort,
+        filters = dict(
+            user_id=scope_info["user_id"], search=search,
             include_all_users=scope_info["include_all_users"],
             store_section=store_section if record_type == "ingredients" else None,
             equipment_section=equipment_section if record_type == "equipment" else None,
         )
-        total_count = config["count_func"](
-            user_id=scope_info["user_id"],
-            search=search,
-            include_all_users=scope_info["include_all_users"],
-            store_section=store_section if record_type == "ingredients" else None,
-            equipment_section=equipment_section if record_type == "equipment" else None,
-        )
-        if record_type == "equipment":
+        if continuous:
+            # Use stable IDs, not moving offsets. Every fetch reapplies the
+            # authenticated workspace and all search and section restrictions.
+            if not batch_ids:
+                manifest = recipe_master_data.list_master_records(
+                    record_type, **filters, sort=sort, index_only=True,
+                )
+                if record_type == "ingredients":
+                    sections = [section["section_key"] for section in store_section_details]
+                    for entry in manifest:
+                        if entry["store_section"] not in sections:
+                            entry["store_section"] = recipe_master_data.clean_ingredient_store_section(entry["store_section"])
+                    field = "store_section"
+                else:
+                    sections = recipe_master_data.equipment_section_options()
+                    field = "equipment_section"
+                    for entry in manifest:
+                        entry[field] = recipe_master_data.clean_equipment_section(entry[field])
+                rank = {key: i for i, key in enumerate(sections)}
+                manifest.sort(key=lambda entry: rank.get(entry[field], len(rank)))
+            ids = batch_ids or [entry["id"] for entry in manifest[:14]]
+            rows = recipe_master_data.list_master_records(
+                record_type, **filters, record_ids=ids, limit=50, sort=sort,
+            ) if ids else []
+            total_count = len(manifest) if not batch_ids else len(rows)
+        else:
+            rows = config["list_func"](**filters, limit=limit, offset=offset, sort=sort)
+            total_count = config["count_func"](**filters)
+        if record_type == "equipment" and not batch_ids:
             equipment_type_counts = recipe_master_data.equipment_type_counts(
                 user_id=scope_info["user_id"],
                 search=search,
@@ -1521,7 +1577,7 @@ def master_data_context(record_type, scope_info=None):
                 user_id=scope_info["user_id"],
                 include_all_users=scope_info["include_all_users"],
             )
-        if is_admin and record_type != "equipment":
+        if is_admin and record_type != "equipment" and not batch_ids:
             registered_user_ids = master_data_registered_user_ids()
             available_user_ids = [
                 user_id
@@ -1532,7 +1588,7 @@ def master_data_context(record_type, scope_info=None):
     latest_ingredient_merge = None
     latest_store_section_reclassification = None
     if (
-        status["exists"]
+        status["exists"] and not batch_ids
         and record_type == "ingredients"
         and scope_info["scope"] != "all"
         and scope_info["user_id"]
@@ -1546,7 +1602,7 @@ def master_data_context(record_type, scope_info=None):
             )
         )
 
-    total_pages = max(1, (total_count + limit - 1) // limit)
+    total_pages = 1 if continuous else max(1, (total_count + limit - 1) // limit)
     if page > total_pages:
         page = total_pages
         offset = (page - 1) * limit
@@ -1569,6 +1625,8 @@ def master_data_context(record_type, scope_info=None):
         user_ids_for_labels.add(scope_info["user_id"])
     user_identities = master_data_user_identity_lookup(user_ids_for_labels)
     rows = enrich_master_data_rows_with_users(rows, user_identities)
+    for row in rows:
+        row["thumbnail_url"] = master_thumbnail(row.get("image_url"))
     if record_type == "equipment":
         action_details = equipment_registry.equipment_action_details(rows)
         visible_counts = {}
@@ -1578,7 +1636,8 @@ def master_data_context(record_type, scope_info=None):
         for row in rows:
             row.update(action_details.get(int(row["id"]), {}))
             row["order_enabled"] = bool(sort == "manual_order" and not search and
-                visible_counts[(row["user_id"], row["equipment_section"])] == row["section_count"])
+                ((continuous and edit_key not in request.args) or
+                 visible_counts[(row["user_id"], row["equipment_section"])] == row["section_count"]))
     if record_type == "ingredients":
         deletion_details = ingredient_deletion.ingredient_deletion_details(rows)
         # Merge targets belong to the source workspace, regardless of the
@@ -1616,7 +1675,7 @@ def master_data_context(record_type, scope_info=None):
     canonical_overrides = {
         "search": search or None,
         "sort": sort,
-        "limit": limit,
+        "limit": "all" if continuous else limit,
         "store_section": store_section if record_type == "ingredients" else None,
         "equipment_section": equipment_section if record_type == "equipment" else None,
     }
@@ -1650,13 +1709,13 @@ def master_data_context(record_type, scope_info=None):
         "ingredients",
         parameters=request.args,
         scope_info=scope_info,
-        overrides={"equipment_section": None},
+        overrides={"equipment_section": None, "limit": None, "page": None},
     )
     equipment_url = build_canonical_master_data_url(
         "equipment",
         parameters=request.args,
         scope_info=scope_info,
-        overrides={"store_section": None},
+        overrides={"store_section": None, "limit": None, "page": None},
     )
 
     row_groups = []
@@ -1665,7 +1724,9 @@ def master_data_context(record_type, scope_info=None):
         if actor and rows and is_admin_user(current_public_user()):
             from PushShoppingList.services import condition_ingredients
             conditions, _, food = condition_library.admin_catalog(with_food=True)
-            associations = condition_ingredients.reverse(conditions, food, actor)
+            associations = condition_ingredients.reverse(
+                conditions, food, actor, {row["id"] for row in rows if row.get("user_id") == actor},
+            )
             for row in rows:
                 if row.get("user_id") == actor:
                     row["condition_links"] = associations.get(row["id"], [])
@@ -1676,18 +1737,31 @@ def master_data_context(record_type, scope_info=None):
         for row in rows:
             row["order_enabled"] = bool(
                 sort == "manual_order" and not search and scope_info["scope"] != "all"
-                and visible_groups[(row["user_id"], row["store_section"])] == row["section_count"]
+                and ((continuous and edit_key not in request.args) or
+                     visible_groups[(row["user_id"], row["store_section"])] == row["section_count"])
             )
+    initial_count = len(rows)
+    if manifest:
+        loaded = {row["id"]: row for row in rows}
+        rows = []
+        # Large lists reserve height in blocks rather than creating thousands
+        # of empty table rows before the first paint. Never span a heading.
+        pack_size = 20 if total_count > 500 and sort != "manual_order" else 1
+        for entry in manifest:
+            if entry["id"] in loaded:
+                rows.append(loaded[entry["id"]])
+            elif (rows and rows[-1].get("pending") and rows[-1][field] == entry[field]
+                  and len(rows[-1]["ids"]) < pack_size):
+                rows[-1]["ids"].append(entry["id"])
+            else:
+                rows.append(dict(entry, pending=True, ids=[entry["id"]]))
     if record_type == "ingredients" and rows and not store_section:
         for section_detail in store_section_details:
             section = section_detail["section_key"]
             section_rows = [
                 row
                 for row in rows
-                if recipe_master_data.clean_ingredient_store_section(
-                    row.get("store_section"),
-                    user_id=row.get("user_id"),
-                ) == section
+                if row["store_section"] == section
             ]
             if section_rows:
                 default_display_name = (
@@ -1724,6 +1798,7 @@ def master_data_context(record_type, scope_info=None):
     )
     equipment_review_enabled = bool(
         record_type == "equipment"
+        and not batch_ids
         and equipment_review_tenant
         and recipe_equipment_requirements.structured_equipment_ui_enabled(
             equipment_review_tenant
@@ -1747,7 +1822,10 @@ def master_data_context(record_type, scope_info=None):
         "total_count": total_count,
         "page": page,
         "total_pages": total_pages,
-        "limit": limit,
+        "limit": "all" if continuous else limit,
+        "batch": bool(batch_ids),
+        "initial_count": initial_count,
+        "display_key": display_key,
         "offset": offset,
         "search": search,
         "sort": sort,
@@ -1779,7 +1857,7 @@ def master_data_context(record_type, scope_info=None):
             {"value": "usage_count_desc", "label": "Usage Count"},
             {"value": "name_asc", "label": "Name"},
         ] + [{"value": "manual_order", "label": "Manual Order"}],
-        "limit_options": [50, 100, 250, 500],
+        "limit_options": MASTER_PAGE_SIZES,
         "db_status": status,
         "is_admin": is_admin,
         "scope": scope_info["scope"],
@@ -1790,7 +1868,7 @@ def master_data_context(record_type, scope_info=None):
         "available_users": available_users,
         "current_scope_user": current_scope_user,
         "scope_user": scope_user,
-        "messages": (
+        "messages": [] if batch_ids else (
             session.pop("equipment_master_data_messages", [])
             if record_type == "equipment"
             else session.pop("recipe_master_data_messages", [])
@@ -1842,7 +1920,7 @@ def master_data_context(record_type, scope_info=None):
 
 
 def render_master_data_page(record_type, scope_info):
-    return render_template(
+    response = make_response(render_template(
         "master_data.html",
         master_data=master_data_context(record_type, scope_info),
         current_user=current_public_user(),
@@ -1852,7 +1930,11 @@ def render_master_data_page(record_type, scope_info):
         master_data_js_version=static_asset_version("js/master-data.js"),
         equipment_css_version=static_asset_version("css/equipment-rows.css"),
         equipment_js_version=static_asset_version("js/equipment-rows.js"),
-    )
+    ))
+    response.cache_control.private = True
+    response.cache_control.no_store = True
+    response.vary.add("X-Master-Row-Ids")
+    return response
 
 
 @main_bp.route("/api/master-data/health-conditions", methods=["GET", "POST"])

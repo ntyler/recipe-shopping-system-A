@@ -35,7 +35,7 @@
             <div data-class-summary role="group" aria-label="Food restrictions on active conditions"></div>
         </div>
         <div class="hc-summary">
-            <strong data-count aria-live="polite">Loading conditions…</strong>
+            <strong data-count data-library-status aria-live="polite">Loading conditions…</strong>
             <span role="status"></span>
         </div>
         <form class="hc-filters" autocomplete="off" role="search">
@@ -93,9 +93,9 @@
                 <option value="updated_at">Recently Updated</option><option value="created_at">Recently Created</option>
                 <option value="reviewed_at">Last Reviewed</option>
             </select></label>
-            <label>Limit<select name="limit">
-                {% for size in [25,50,100,250] %}<option>{{ size }}</option>{% endfor %}
-                <option value="all" selected>All</option>
+            <label>Display<select name="limit" data-library-display>
+                {% for size in [25,50,100,250,500] %}<option>{{ size }}</option>{% endfor %}
+                <option value="all" selected>All — Continuous scroll</option>
             </select></label>
             <div class="hc-actions">
                 <button type="submit">Apply</button>

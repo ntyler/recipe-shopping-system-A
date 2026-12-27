@@ -1,6 +1,7 @@
 """Account-scoped ingredient relationships. No ingredient data goes to the AI or public picker."""
 import re
 from collections import defaultdict
+from functools import lru_cache
 from PushShoppingList.services import condition_library as library, recipe_master_data_service as master
 from PushShoppingList.services import allergen_mapping as allergens, condition_food_terms as terms
 
@@ -34,18 +35,19 @@ def _tokens(text):
                  w[:-1] if len(w)>3 and w.endswith("s") and not w.endswith(("ss","us")) else w for w in words)
 
 
-def suggest(d, items, derivatives=True):
-    keys = {library.key(n) for n in [d["name"], *d["terms"]]}
-    tokens = {t for n in [d["name"], *d["terms"]] if (t := _tokens(n))}
+def suggest(d, items, derivatives=True, *, key=library.key, tokenize=_tokens):
+    name_key = key(d["name"])
+    keys = {name_key, *(key(n) for n in d["terms"])}
+    tokens = {t for n in [d["name"], *d["terms"]] if (t := tokenize(n))}
     found, direct = [], []
     topic = allergens.topic(d["name"]) if derivatives else None
     for i in items.values():
         names = [i["name"], *i["aliases"]]
-        if library.key(i["name"]) == library.key(d["name"]):
+        if key(i["name"]) == name_key:
             kind = EXACT
-        elif any(library.key(n) in keys for n in names):
+        elif any(key(n) in keys for n in names):
             kind = ALIAS
-        elif any(_tokens(n) in tokens or terms.equivalent(n, d["name"]) for n in names):
+        elif any(tokenize(n) in tokens or terms.equivalent(n, d["name"]) for n in names):
             kind = SUGGESTED
         elif topic:
             # Do not fall back to a substring or store section after an
@@ -53,8 +55,8 @@ def suggest(d, items, derivatives=True):
             if not any(allergens.match(n, topic) for n in names):
                 continue
             kind = SUGGESTED
-        elif derivatives and (library.key(i["canonical"]) in keys or _tokens(i["section"]) in tokens
-                              or any(" "+" ".join(t)+" " in " "+" ".join(_tokens(n))+" "
+        elif derivatives and (key(i["canonical"]) in keys or tokenize(i["section"]) in tokens
+                              or any(" "+" ".join(t)+" " in " "+" ".join(tokenize(n))+" "
                                      for t in tokens for n in names)):
             kind = SUGGESTED
         else:
@@ -112,6 +114,10 @@ def _proof(row, link, item):
 def project(food, view, actor, items, rows):
     """Hydrate IDs only for the account that owns them. Never copy names to shared storage."""
     matches = food.get("matches", {}).get(actor, {})
+    # Every linked restriction scans the same names. Reuse normalized terms
+    # only during this projection, never between accounts or requests.
+    key = lru_cache(maxsize=4096)(library.key)
+    tokenize = lru_cache(maxsize=4096)(_tokens)
     output = []
     for cid, links in view["links"].items():
         for link in links:
@@ -119,7 +125,7 @@ def project(food, view, actor, items, rows):
             linked = matches.get(_key(cid, d["id"]), {})
             if not linked:
                 continue
-            current = {m["id"]:m["kind"] for m in suggest(d, items)}
+            current = {m["id"]:m["kind"] for m in suggest(d, items, key=key, tokenize=tokenize)}
             for entry in linked.values():
                 item = items.get(entry["id"])
                 if entry["state"] == "dismissed":
@@ -218,12 +224,19 @@ def decide(food, rows, actor, payload, view):
             raise ValueError("This action is unavailable for the current ingredient match.")
 
 
-def reverse(rows, food, actor):
+def reverse(rows, food, actor, ingredient_ids=None):
     from PushShoppingList.services import condition_restrictions as foods
     result = defaultdict(list)
-    if food.get("matches", {}).get(actor):
-        view = foods.catalog(rows, food, actor)
-        for m in view["matches"]:
+    # Only approved matches for these rows can yield a link. Still verify
+    # against the full workspace index, including possible ambiguous names.
+    matches = {
+        key: {ident: match for ident, match in entries.items()
+              if match["state"] == "approved" and (ingredient_ids is None or match["id"] in ingredient_ids)}
+        for key, entries in food.get("matches", {}).get(actor, {}).items()
+    }
+    if any(matches.values()):
+        view = foods.catalog(rows, food, actor, links_only=True)
+        for m in project({"matches": {actor: matches}}, view, actor, index(actor), rows):
             cid, rid = m["condition"], m["restriction"]
             if m["status"] == VERIFIED and rows[cid]["active"]:
                 result[m["ingredient"]].append(dict(id=cid, name=rows[cid]["name"],

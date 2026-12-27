@@ -286,6 +286,8 @@
     });
     layout.observe(shell);
 
+    // Keep positions for this document only. Never persist record contents or filters.
+    const scrollPositions = new Map();
     let index = history.state?.masterIndex ?? 0;
     history.replaceState({...history.state, masterIndex: index}, "");
     let loading = false;
@@ -312,6 +314,7 @@
         try {
             const {title, mainClass, dataset, content, scripts, styles} = await loadView(url);
 
+            scrollPositions.set(index, panel.closest("main").scrollTop);
             if (restoring) index = historyIndex;
             else history.pushState({masterIndex: ++index}, "", url);
             scope.abort();
@@ -329,14 +332,18 @@
                 link.onload = resolve;
                 link.onerror = reject;
             }));
-            document.querySelector('link[href*="/light-mode.css"]').before(...styles);
+            // Route pages load the theme via the display bundle. Standalone
+            // shells can still include the individual theme stylesheet.
+            const theme = document.querySelector('link[href*="/recipe-display.bundle.css"], link[href*="/light-mode.css"]');
+            if (theme) theme.before(...styles);
+            else document.head.append(...styles);
             panel.replaceChildren(...content.childNodes);
             tabs = panel.querySelector(".master-data-tabs");
             bindTabs();
             await Promise.all([...ready, mountEditors(scripts)]);
             panel.inert = false;
             panel.removeAttribute("aria-busy");
-            main.scrollTop = 0;
+            main.scrollTop = restoring ? scrollPositions.get(index) || 0 : 0;
             const heading = panel.querySelector("h1");
             if (heading) {
                 heading.tabIndex = -1;

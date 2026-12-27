@@ -1791,9 +1791,9 @@ window.masterEditor.mount(function () {
         wrapper.insertBefore(trigger, select);
     }
 
-    function initIngredientRegistry() {
+    function initIngredientRegistry(newRows = ingredientRows()) {
         const root = document.querySelector('.ingredient-master-page'); if (!root) return;
-        ingredientRows().forEach(row => {
+        newRows.forEach(row => {
             initIngredientStoreSectionPicker(row);
             if (row.ingredientOriginal) return;
             row.ingredientOriginal = ingredientRowValues(row);
@@ -1803,6 +1803,10 @@ window.masterEditor.mount(function () {
         syncIngredientRowControls();
         if (root.dataset.ingredientRegistryBound) return;
         root.dataset.ingredientRegistryBound = 'true';
+        root.addEventListener('master-rows-added', event => {
+            event.detail.forEach(decorateMasterDataLightboxImages);
+            initIngredientRegistry(event.detail);
+        });
         const form = document.getElementById('ingredientAliasManager');
         form.addEventListener('input', () => {
             delete ingredientEditorErrors.aliases;
@@ -2480,14 +2484,17 @@ window.masterEditor.mount(function () {
             }
             return [current, incoming];
         });
-        if (editingId) closeIngredientAliases({restoreFocus: false});
+        if (editingId) {
+            window.masterTables?.revealSlot(nextDocument, editingId);
+            closeIngredientAliases({restoreFocus: false});
+        }
         replacements.forEach(([current, incoming]) => {
             if (current.hasAttribute("data-master-record-results") && updateIngredientRows(current, incoming)) return;
             if (!current.isEqualNode(incoming)) current.replaceWith(incoming);
         });
 
         if (editingId) {
-            ingredientEditingRow = document.querySelector(`[data-ingredient-master-row][data-master-record-id="${editingId}"]`);
+            ingredientEditingRow = document.querySelector(`[data-ingredient-master-row][data-master-record-id="${editingId}"], [data-master-slot="${editingId}"]`);
             if (ingredientEditingRow) {
                 ingredientEditingRow.replaceWith(activeRow);
                 ingredientEditingRow = activeRow;
@@ -2507,6 +2514,7 @@ window.masterEditor.mount(function () {
         applyMasterDataThumbnailSize(masterDataThumbnailSize);
         initIngredientRegistry();
         window.EquipmentRegistry?.sync();
+        window.masterTables?.refresh();
     }
 
     // Equipment uses the same refreshed fragments and image decoration as Ingredient.

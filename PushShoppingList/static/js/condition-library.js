@@ -7,6 +7,17 @@
     const {key} = ConditionLibrary;
     const esc = escapeHtml, attr = escapeAttribute;
     const field = name => filters.elements.namedItem(name);
+    const displayKey = "aiPantry.masterData.display." +
+        document.getElementById("masterDataShortcuts").dataset.owner + ".health_conditions";
+    const size = field("limit");
+    try {
+        const stored = localStorage.getItem(displayKey);
+        const option = [...size.options].find(option => option.value === stored);
+        if (option) option.defaultSelected = option.selected = true;
+    } catch {}
+    size.addEventListener("change", () => {
+        try { localStorage.setItem(displayKey, size.value); } catch {}
+    });
     const notify = text => { find("[role=status]").textContent = text; };
     const kinds = () => data.kinds.map(item=>item.name);
     const today = new Date().toISOString().slice(0,10);
@@ -235,7 +246,7 @@
     function syncFilters() {
         for (const [select, button] of filterButtons) {
             button.value = select.value;
-            button.textContent = select.selectedOptions[0]?.textContent || "";
+            button.textContent = select === size && select.value === "all" ? "All" : select.selectedOptions[0]?.textContent || "";
             button.title = button.textContent;
             button.setAttribute("aria-label", button.dataset.label + ", " + button.textContent);
         }
@@ -373,7 +384,9 @@
         return `<tr tabindex="-1" data-id="${attr(row.id)}" ${row.id?"":"data-pinned"}>
             ${cells.map((cell,i)=>`<td data-label="${labels[i]}">${cell}</td>`).join("")}</tr>`;
     }
+    let renderVersion = 0;
     function render(reveal) {
+        const version = ++renderVersion;
         dropdown.close(false);
         syncFilters();
         food.dashboard(field("food").value);
@@ -388,8 +401,12 @@
         const start = (current-1)*limit, visible = rows.slice(start,start+limit);
         const pinned = draft && !visible.some(r=>r.id===draft.id);
         if (pinned) visible.unshift(draft);
-        otherPages=offPageKeys(rows,visible);
-        body.innerHTML = visible.map(row=>display(row.id===draft?.id?draft:row)).join("");
+        // Keep the entire model searchable. Only build the remaining controls
+        // after the first paint. Never replace a draft or a newer filter result.
+        const incremental = !draft && !reveal && size.value === "all" && visible.length > 40;
+        const first = incremental ? visible.slice(0, 28) : visible;
+        otherPages=offPageKeys(rows,first);
+        body.innerHTML = first.map(row=>display(row.id===draft?.id?draft:row)).join("");
         updateExpansion();
         bindChoices(body);
         food.bind(body);
@@ -401,6 +418,37 @@
             "No conditions match your filters. Clear filters to see all records.";
         find("[data-count]").textContent = rows.length===1 ? "Showing 1 health condition" :
             `Showing ${rows.length?start+1:0}–${Math.min(rows.length,start+limit)} of ${rows.length} health conditions`;
+        const count = find("[data-count]");
+        count.dataset.state = incremental ? "loading" : "done";
+        if (incremental) {
+            const summary = count.textContent;
+            let offset = first.length;
+            function more() {
+                if (!page.isConnected || version !== renderVersion) return;
+                const chunk = visible.slice(offset, offset + 28);
+                const template = document.createElement("template");
+                template.innerHTML = chunk.map(display).join("");
+                body.append(template.content);
+                for (const row of Array.from(body.rows).slice(offset)) {
+                    bindChoices(row);
+                    food.bind(row);
+                }
+                offset += chunk.length;
+                otherPages = offPageKeys(rows, visible.slice(0, offset));
+                updateExpansion();
+                if (offset < visible.length) schedule();
+                else {
+                    count.textContent = summary;
+                    count.dataset.state = "done";
+                    page.dispatchEvent(new Event("library-loaded", {bubbles:true}));
+                }
+            }
+            function schedule() {
+                count.textContent = "Loading " + offset + " of " + rows.length + " health conditions";
+                requestAnimationFrame(() => setTimeout(more, 0));
+            }
+            schedule();
+        }
         find(".master-data-pagination").hidden=pages===1;
         find("[data-page]").textContent = `Page ${current} of ${pages}`;
         find("[data-prev]").disabled = busy || current===1;

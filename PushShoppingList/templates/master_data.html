@@ -1,4 +1,4 @@
-{% extends "layouts/master_workspace.html" %}
+{% extends "partials/master_batch.html" if master_data.batch else "layouts/master_workspace.html" %}
 {% from "partials/master_data_recipe_usage.html" import recipe_usage_dialog %}
 {% from "includes/master_data_controls.html" import registry_order, registry_section_icon, equipment_type_label %}
 {% set app_page_title = master_data.title %}
@@ -140,8 +140,10 @@
             </select>
         </label>
         <label class="master-data-limit-filter-field">
-            <span>Limit</span>
-            <select name="limit">
+            <span>Display</span>
+            <select name="limit" data-library-display data-display-key="{{ master_data.display_key }}">
+                <option value="all" {% if master_data.limit == "all" %}selected{% endif %}>All — Continuous scroll</option>
+                {% if master_data.limit != "all" and master_data.limit not in master_data.limit_options %}<option selected>{{ master_data.limit }}</option>{% endif %}
                 {% for option in master_data.limit_options %}
                     <option value="{{ option }}" {% if master_data.limit == option %}selected{% endif %}>
                         {{ option }}
@@ -203,7 +205,7 @@
                         data-equipment-id="{{ row.id }}" data-image-url="{{ row.image_url }}"
                         aria-label="{{ 'Manage' if row.image_url else 'Add' }} image for {{ row.name }}"
                         aria-haspopup="dialog" aria-controls="recipeImageLightbox">
-                    {% if row.image_url %}<img class="master-data-thumbnail" loading="lazy" decoding="async" src="{{ row.image_url }}" data-full-src="{{ row.image_url }}" alt="{{ row.name }} image">
+                    {% if row.image_url %}<img class="master-data-thumbnail" loading="lazy" decoding="async" src="{{ row.thumbnail_url }}" data-full-src="{{ row.image_url }}" alt="{{ row.name }} image">
                     {% else %}<span class="master-data-no-image">No image</span>{% endif %}
                 </button>
                 <button type="button" class="ingredient-mobile-row-toggle equipment-mobile-row-toggle" data-equipment-mobile-toggle
@@ -270,7 +272,9 @@
     </tr>
 {%- endmacro %}
 {% macro render_master_data_row(row, master_data) -%}
-{% if master_data.record_type == "equipment" %}{{ render_equipment_master_data_row(row, master_data) }}{% else %}
+{% if row.pending %}
+    <tr class="master-row-slot" data-master-slot="{{ row.id }}" {% if row.ids|length > 1 %}data-master-pack="{{ row.ids|join(',') }}" style="--slot-count:{{ row.ids|length }}"{% endif %} aria-hidden="true"><td colspan="{{ master_data.table_column_count }}"></td></tr>
+{% elif master_data.record_type == "equipment" %}{{ render_equipment_master_data_row(row, master_data) }}{% else %}
     {% set form_id = 'masterDataIngredientForm-' ~ row.id %}
     <tr id="masterDataRecord-ingredients-{{ row.id }}" class="master-data-record-row" tabindex="-1"
         data-ingredient-master-row data-master-record-id="{{ row.id }}" data-user-id="{{ row.user_id }}"
@@ -285,7 +289,7 @@
         <td id="ingredientOrder-{{ row.id }}" class="ingredient-order-cell" data-label="Order">{{ registry_order(row.name, row.sort_order + 1, row.order_enabled, row.section_count) }}</td>
         <td class="ingredient-item-cell" data-label="Item">
             <div class="ingredient-item">
-                {% if row.image_url %}<img class="master-data-thumbnail" loading="lazy" decoding="async" src="{{ row.image_url }}" data-full-src="{{ row.image_url }}" alt="{{ row.name }} image">
+                {% if row.image_url %}<img class="master-data-thumbnail" loading="lazy" decoding="async" src="{{ row.thumbnail_url }}" data-full-src="{{ row.image_url }}" alt="{{ row.name }} image">
                 {% else %}<button type="button" class="master-data-no-image" data-master-image-empty
                                  aria-label="Manage image for {{ row.name }}" aria-haspopup="dialog" aria-controls="recipeImageLightbox">No image</button>{% endif %}
                 <button type="button" class="ingredient-mobile-row-toggle" data-ingredient-mobile-toggle
@@ -1184,9 +1188,9 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
         <section class="unit-master-panel ingredient-master-registry" aria-label="Equipment registry" data-equipment-master-registry>
         <div class="master-data-results-header" data-master-results-header>
             <div class="master-data-results-copy">
-                <div class="master-data-results-summary" aria-live="polite">
+                <div class="master-data-results-summary" aria-live="polite" data-library-status data-total="{{ master_data.total_count }}" data-label="{{ master_data.empty_label }}">
                     {% if master_data.total_count %}
-                        Showing {{ master_data.offset + 1 }}-{{ master_data.offset + (master_data.rows|length) }} of {{ master_data.total_count }} {{ master_data.empty_label }}.
+                        Showing {{ master_data.offset + 1 }}-{{ master_data.offset + master_data.initial_count }} of {{ master_data.total_count }} {{ master_data.empty_label }}.
                     {% else %}
                         No {{ master_data.empty_label }} found.
                     {% endif %}
@@ -1247,7 +1251,7 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
             {% endif %}
         </div>
 
-        <div class="master-data-pagination" data-master-pagination>
+        <div class="master-data-pagination" data-master-pagination{% if master_data.total_pages == 1 %} hidden{% endif %}>
             {% if master_data.prev_url %}
                 <a href="{{ master_data.prev_url }}">Previous</a>
             {% else %}
@@ -1266,9 +1270,9 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
         <section class="unit-master-panel ingredient-master-registry" aria-label="Ingredient registry">
         <div class="master-data-results-header" data-master-results-header>
             <div class="master-data-results-copy">
-                <div class="master-data-results-summary" aria-live="polite">
+                <div class="master-data-results-summary" aria-live="polite" data-library-status data-total="{{ master_data.total_count }}" data-label="{{ master_data.empty_label }}">
                     {% if master_data.total_count %}
-                        Showing {{ master_data.offset + 1 }}-{{ master_data.offset + (master_data.rows|length) }} of {{ master_data.total_count }} {{ master_data.empty_label }}.
+                        Showing {{ master_data.offset + 1 }}-{{ master_data.offset + master_data.initial_count }} of {{ master_data.total_count }} {{ master_data.empty_label }}.
                     {% else %}
                         No {{ master_data.empty_label }} found.
                     {% endif %}
@@ -1321,7 +1325,7 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
 
 
 
-        <div class="master-data-pagination" data-master-pagination>
+        <div class="master-data-pagination" data-master-pagination{% if master_data.total_pages == 1 %} hidden{% endif %}>
             {% if master_data.prev_url %}
                 <a href="{{ master_data.prev_url }}">Previous</a>
             {% else %}

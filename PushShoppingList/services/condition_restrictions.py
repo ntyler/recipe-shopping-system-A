@@ -271,7 +271,7 @@ def _legacy_overlap(p):
             and conflict["url"] == p["url"] and conflict["pid"] == p["pid"])
 
 
-def catalog(rows, food, actor=None):
+def catalog(rows, food, actor=None, *, links_only=False):
     from PushShoppingList.services import condition_general_ai
     from PushShoppingList.services.condition_dietary_evidence import clean_name, review_option, EVIDENCE_VERSION
     sources = _sources(rows, food)
@@ -292,6 +292,8 @@ def catalog(rows, food, actor=None):
             items[cid].append(dict(link, type=link.get("type") or "", status=status, association_verified=associated,
                                    ai_approved=(cid, link["id"]) in ai_approved,
                                    last_reviewed=link["last_reviewed"] or checked))
+    if links_only:
+        return dict(definitions=definitions(food), links=items)
     seen = set()
     for p in sorted(food.get("proposals", {}).values(), key=lambda x: (not x.get("draft_by"), x["verdict"] != WAITING)):
         if p.get("closed"):

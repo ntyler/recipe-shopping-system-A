@@ -500,6 +500,8 @@ def create_app(config=None):
             "master_navigation": workspace,
             "master_shortcuts": master_data_navigation.search_shortcuts(workspace),
             "master_navigation_js_version": static_asset_version("js/master-data-navigation.js"),
+            "master_tables_js_version": static_asset_version("js/master-tables.js") if workspace.get("current") else "",
+            "master_tables_css_version": static_asset_version("css/master-tables.css") if workspace.get("current") else "",
             "master_navigation_css_version": static_asset_version("css/master-data-navigation.css"),
             "signed_out_on_device": signed_out_on_device(),
             "explicit_login_completed": session.pop("_explicit_login_completed", False),

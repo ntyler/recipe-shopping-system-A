@@ -1,6 +1,7 @@
 {% extends "layouts/app_layout.html" %}
 
 {% block app_content %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/master-tables.css', v=master_tables_css_version) }}">
 <div class="master-workspace" data-master-workspace>
     <section class="settings-workspace-section app-card">
         <div class="settings-workspace-layout">
@@ -18,5 +19,6 @@
 {% block app_scripts %}
 <div hidden data-master-scripts>
     {% block library_scripts %}{% endblock %}
+    <script data-master-init src="{{ url_for('static', filename='js/master-tables.js', v=master_tables_js_version) }}" defer></script>
 </div>
 {% endblock %}

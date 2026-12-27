@@ -115,6 +115,9 @@ def warm_startup_resources(app):
     with app.app_context():
         for name in (
             "public_auth.html", "index.html", "layouts/app_layout.html",
+            "master_data.html", "layouts/master_workspace.html", "partials/master_batch.html",
+            "includes/master_data_controls.html", "includes/master_data_tabs.html",
+            "condition_library.html", "cuisine_categories.html",
             "includes/app_shell_macros.html", "includes/app_header.html",
             "includes/app_sidebar.html", "includes/settings_navigation.html",
             "includes/app_navigation_sections.html", "includes/app_plan_promo.html",
@@ -140,6 +143,7 @@ def warm_startup_resources(app):
             "js/recipe-preview-review.js", "js/food-rule-workspace.js", "js/package-scanner.js",
             "css/notifications.css", "css/personal-profiles.css", "js/personal-profiles.js",
             "js/interface-preferences.js", "js/device-sign-out.js", "js/cuisine-icon-visuals.js",
+            "js/master-tables.js", "css/master-tables.css", "js/master-data.js",
             "js/master-data-navigation.js", "js/pdf-publication.js", "js/recipe-preview-position.js",
             "js/recipe-preview-picker.js", "js/recipe-preview-unit.js", "js/recipe-preview-edit-controls.js",
         ):

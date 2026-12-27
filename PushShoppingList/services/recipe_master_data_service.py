@@ -4442,6 +4442,8 @@ def list_master_records(
     store_section=None,
     equipment_section=None,
     record_id=None,
+    record_ids=None,
+    index_only=False,
 ):
     config = master_record_table_config(table_name)
     limit = bounded_master_limit(limit)
@@ -4467,6 +4469,11 @@ def list_master_records(
             return []
         where.append("m.id = ?")
         params.append(record_id)
+    if record_ids is not None:
+        if not record_ids or len(record_ids) > 50:
+            return []
+        where.append("m.id IN (" + ",".join("?" for _ in record_ids) + ")")
+        params.extend(record_ids)
     where_clause = f"WHERE {' AND '.join(where)}" if where else ""
     usage_table = config["usage_table"]
     usage_fk = config["usage_fk"]
@@ -4493,45 +4500,9 @@ def list_master_records(
                        ) alias_rows
                 ), '') AS aliases_serialized"""
         usage_select = """,
-                COUNT(DISTINCT u.recipe_id) AS ingredient_name_usage_count,
-                (
-                    SELECT COUNT(DISTINCT buy_usage.recipe_id)
-                      FROM recipe_ingredients buy_usage
-                     WHERE buy_usage.user_id = m.user_id
-                       AND (
-                            LOWER(TRIM(buy_usage.buy_as)) = LOWER(TRIM(m.normalized_name))
-                            OR EXISTS (
-                                SELECT 1
-                                  FROM ingredient_aliases buy_alias
-                                 WHERE buy_alias.user_id = m.user_id
-                                   AND buy_alias.ingredient_id = m.id
-                                   AND buy_alias.normalized_alias = LOWER(TRIM(buy_usage.buy_as))
-                            )
-                       )
-                ) AS buy_as_usage_count,
-                (
-                    SELECT COUNT(*)
-                      FROM (
-                            SELECT name_usage.recipe_id
-                              FROM recipe_ingredients name_usage
-                             WHERE name_usage.user_id = m.user_id
-                               AND name_usage.ingredient_id = m.id
-                            UNION
-                            SELECT total_buy_usage.recipe_id
-                              FROM recipe_ingredients total_buy_usage
-                             WHERE total_buy_usage.user_id = m.user_id
-                               AND (
-                                    LOWER(TRIM(total_buy_usage.buy_as)) = LOWER(TRIM(m.normalized_name))
-                                    OR EXISTS (
-                                        SELECT 1
-                                          FROM ingredient_aliases total_buy_alias
-                                         WHERE total_buy_alias.user_id = m.user_id
-                                           AND total_buy_alias.ingredient_id = m.id
-                                           AND total_buy_alias.normalized_alias = LOWER(TRIM(total_buy_usage.buy_as))
-                                    )
-                               )
-                      ) unique_usage_recipes
-                ) AS usage_count"""
+                COUNT(DISTINCT CASE WHEN u.direct THEN u.recipe_id END) AS ingredient_name_usage_count,
+                COUNT(DISTINCT CASE WHEN NOT u.direct THEN u.recipe_id END) AS buy_as_usage_count,
+                COUNT(DISTINCT u.recipe_id) AS usage_count"""
     elif table_name == "equipment":
         section_select = ",\n                m.display_name_override,\n                m.equipment_section"
         alias_select = ""
@@ -4582,8 +4553,46 @@ def list_master_records(
                     "m.store_section, m.sort_order, m.id"
                     if has_order else MASTER_RECORD_SORTS["updated_at_desc"]
                 )
+        # Continuous registries need the complete filtered order, but only the
+        # first screen needs the expensive aliases, usage and action metadata.
+        if index_only:
+            section = "store_section" if table_name == "ingredients" else "equipment_section"
+            if sort != "usage_count_desc" and (sort != "manual_order" or has_order):
+                return [dict(row) for row in connection.execute(
+                    f"SELECT m.id, m.{section} FROM {table_name} m {where_clause} ORDER BY {order_clause}",
+                    params,
+                )]
+            # Reuse the exact usage calculation and legacy manual order below.
+            limit, offset = -1, 0
+        # Resolve all buy-as names and aliases for the batch in a single join.
+        # The previous per-record subqueries scanned the same recipes twice
+        # for every ingredient, even when sorted by most recently updated.
+        prefix = ""
+        if table_name == "ingredients":
+            prefix = f"""
+                WITH selected AS (
+                    SELECT m.id, m.user_id, LOWER(TRIM(m.normalized_name)) AS name
+                      FROM ingredients m {where_clause}
+                ), names AS (
+                    SELECT * FROM selected
+                    UNION
+                    SELECT s.id, s.user_id, a.normalized_alias FROM selected s
+                    JOIN ingredient_aliases a ON a.ingredient_id = s.id AND a.user_id = s.user_id
+                ), refs AS (
+                    SELECT s.id AS ingredient_id, s.user_id, r.recipe_id, 1 AS direct
+                      FROM selected s JOIN recipe_ingredients r
+                        ON r.user_id = s.user_id AND r.ingredient_id = s.id
+                    UNION ALL
+                    SELECT n.id, n.user_id, r.recipe_id, 0
+                      FROM recipe_ingredients r JOIN names n
+                        ON r.user_id = n.user_id AND LOWER(TRIM(r.buy_as)) = n.name
+                )
+            """
+            usage_table = "refs"
+            where_clause = "WHERE m.id IN (SELECT id FROM selected)"
         rows = connection.execute(
             f"""
+            {prefix}
             SELECT
                 m.id,
                 m.user_id,
@@ -4606,6 +4615,8 @@ def list_master_records(
             (*params, limit, offset),
         ).fetchall()
 
+    if index_only:
+        return [{"id": row["id"], section: row[section]} for row in rows]
     results = []
     for row in rows:
         row_data = dict(row)
