@@ -498,6 +498,7 @@ function reorder(kind, row, delta) {
 export async function startQuickEdit(state, initialChange = null, historyLabel) {
     const {page} = state;
     const form = byId('recipeEditForm');
+    ensureRecipeEditorRows(form);
     if (form.dataset.saving === 'true' || globalThis.recipeSourceEditor?.beforeSave() === false) {
         recipePreviewStatus('Finish your current edit or save before starting Quick Edit.', true);
         return;

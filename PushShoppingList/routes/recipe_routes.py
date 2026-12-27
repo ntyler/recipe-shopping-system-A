@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import zlib
 from collections import Counter
 from datetime import datetime
 from datetime import timezone
@@ -22,6 +23,7 @@ from flask import redirect
 from flask import render_template
 from flask import request
 from flask import send_file
+from flask import stream_with_context
 from flask import url_for
 from werkzeug.utils import secure_filename
 
@@ -4416,8 +4418,23 @@ def api_recipe_route():
                 result = load_editable_recipe(url)
                 return jsonify(**result, impact=_editor_impact(url), viewer=viewer.viewer_user_id), 200, {"Cache-Control": "private, no-store"}
             if request.args.get("food_review") == "1":
-                return jsonify(load_editable_recipe(url, local_review=True))
-            return jsonify(load_editable_recipe(url))
+                result = load_editable_recipe(url, local_review=True)
+            else:
+                result = load_editable_recipe(url)
+            if request.args.get("preview") != "1" or not current_public_user() or is_guest_session():
+                return jsonify(result)
+            # Capture the remaining saved fields under the same lock. The
+            # editor response already contains the canonical SQL rows.
+            from PushShoppingList.services.recipe_edit_service import load_recipe_output_metadata
+            saved = load_recipe_output_metadata(url)
+        if saved:
+            stream = request.accept_mimetypes.best == "application/x-ndjson"
+            preview = _initial_recipe_preview(url, result["recipe"], saved, stream=stream)
+            if preview is not None:
+                result["preview"] = preview
+                if stream:
+                    return _stream_recipe_preview(url, result, saved)
+        return jsonify(result), 200, {"Cache-Control": "private, no-store"}
 
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -5006,53 +5023,116 @@ def recipe_preview_related():
     return jsonify(related=matches), 200, {"Cache-Control": "private, no-store"}
 
 
+def _initial_recipe_preview(url, recipe, saved, *, stream=False):
+    from PushShoppingList.services.cookbook_service import COOKBOOK_CATEGORY_ALL_FIELDS
+    from PushShoppingList.services.recipe_preview_service import RecipePreviewError
+
+    # Use the canonical base rows and assignments returned by the editor
+    # service. Stored legacy recipes may already have a multiplier applied.
+    categories = {key: recipe.get(key, "") for key in COOKBOOK_CATEGORY_ALL_FIELDS}
+    draft = dict(recipe, recipe_categories=categories, course=categories["meal_type"],
+                 source_url=recipe.get("document_source_url", url))
+    for key, primary in (("cuisine_tags", "cuisine"), ("dietary_preferences", "dietary_preference")):
+        values = list(recipe.get(key) or [])
+        label = categories[primary]
+        if label and label not in values:
+            values.append(label)
+        draft[key] = values
+    product_session = uuid4().hex
+    try:
+        result = _recipe_preview_result({
+            "url": url, "recipe": draft, "use_saved_pdf_settings": True,
+            "include_food_review": not stream, "product_session": product_session,
+        }, saved=saved)
+    except RecipePreviewError:
+        # Leave validation and its error UI to the normal preview request.
+        return None
+    return dict(result, product_session=product_session)
+
+
+def _stream_recipe_preview(url, result, saved):
+    """Let the browser paint while we check the same ingredient projection."""
+    from PushShoppingList.services.static_asset_service import accepts_gzip
+
+    compressed = accepts_gzip()
+
+    @stream_with_context
+    def records():
+        def encode(value):
+            return (current_app.json.dumps(value, separators=(",", ":")) + "\n").encode()
+
+        # A single gzip stream with a flush between records. Normal response
+        # compression would buffer the whole body and defeat progressive loading.
+        first = encode(result)
+        if compressed:
+            compressor = zlib.compressobj(level=3, wbits=31)
+            yield compressor.compress(first) + compressor.flush(zlib.Z_SYNC_FLUSH)
+        else:
+            yield first
+        preview = result["preview"]
+        review = _preview_food_review(url, saved, preview["recipe"], preview["product_session"])
+        last = encode(review)
+        yield compressor.compress(last) + compressor.flush() if compressed else last
+
+    response = Response(records(), mimetype="application/x-ndjson")
+    response.headers["Cache-Control"] = "private, no-store"
+    response.vary.update(("Accept", "Accept-Encoding"))
+    if compressed:
+        response.headers["Content-Encoding"] = "gzip"
+    return response
+
+
+def _preview_food_review(url, saved, recipe, product_session):
+    from PushShoppingList.services import recipe_food_review
+    from PushShoppingList.services.food_questions import recipient
+    try:
+        with recipe_food_review.food_answers.for_recipe(saved, url=url, culinary=recipe) as context:
+            review = recipe_food_review.preview(
+                recipe["ingredient_groups"], context, url=url, product_session=product_session)
+        review["recipient"] = recipient(saved, url)
+        return review
+    except (ValueError, KeyError, TypeError, OSError):
+        return {"error": "Couldn’t check food rules. Check your profile and try again."}
+
+
 @recipe_bp.route("/api/recipe_preview", methods=["POST"])
 def api_recipe_preview_route():
-    from PushShoppingList.services.recipe_preview_service import (
-        RecipePreviewError, build_recipe_preview,
-    )
+    from PushShoppingList.services.recipe_preview_service import RecipePreviewError
     try:
-        payload = request.get_json(silent=True) or {}
-        result = build_recipe_preview(payload)
-        if payload.get("include_food_review") is True:
-            from PushShoppingList.services import recipe_food_review
-            try:
-                from PushShoppingList.services.food_questions import recipient
-                from PushShoppingList.services.recipe_edit_service import load_recipe_output_metadata
-                url = payload.get("original_url") or payload.get("url")
-                saved = load_recipe_output_metadata(url) or {}
-                answers = recipe_food_review.food_answers
-                with answers.for_recipe(saved, url=url, culinary=result["recipe"]) as context:
-                    result["food_review"] = recipe_food_review.preview(
-                        result["recipe"]["ingredient_groups"], context, url=url,
-                        product_session=payload.get("product_session"))
-                result["food_review"]["recipient"] = recipient(saved, url)
-            except (ValueError, KeyError, TypeError, OSError):
-                result["food_review"] = {"error": "Couldn’t check food rules. Check your profile and try again."}
-        user = current_public_user()
-        if user:
-            if payload.get("include_related") is True:
-                from PushShoppingList.services.recipe_preview_service import related_previews
-                try:
-                    result["related"] = related_previews(
-                        payload.get("original_url") or payload.get("url"), result["recipe"], user["user_id"])
-                except (OSError, ValueError, TypeError, KeyError):
-                    # An unreadable catalog must not prevent opening the recipe.
-                    result["related"] = None
-            from PushShoppingList.services.user_management_service import csrf_token
-            from PushShoppingList.services.pdf_publication_service import preview_status
-            from PushShoppingList.services import recipe_pdf_settings
-            from PushShoppingList.services.recipe_edit_service import load_recipe_output_metadata
-            result["pdf_publication"] = {"csrf": csrf_token(), "viewer_user_id": user["user_id"]}
-            url = str(payload.get("original_url") or payload.get("url") or "").strip()
-            saved = load_recipe_output_metadata(url) or {}
-            if saved.get("source_url") == url and not (saved.get("generated_pdf_private") or saved.get("generated_pdf_detached")):
-                result["pdf_publication"].update(settings=recipe_pdf_settings.saved_settings(saved),
-                                                 settings_revision=recipe_pdf_settings.revision(saved))
-            result["pdf_publication"].update(preview_status(user, url, saved))
-        return jsonify(result)
+        return jsonify(_recipe_preview_result(request.get_json(silent=True) or {}))
     except RecipePreviewError as exc:
         return jsonify({"ok": False, "error": str(exc), **exc.details}), exc.status
+
+
+def _recipe_preview_result(payload, *, saved=None):
+    from PushShoppingList.services.recipe_preview_service import build_recipe_preview
+    from PushShoppingList.services.recipe_edit_service import load_recipe_output_metadata
+
+    result = build_recipe_preview(payload, saved=saved)
+    url = str(payload.get("original_url") or payload.get("url") or "").strip()
+    user = current_public_user()
+    if saved is None and (user or payload.get("include_food_review") is True):
+        saved = load_recipe_output_metadata(url) or {}
+    if payload.get("include_food_review") is True:
+        result["food_review"] = _preview_food_review(url, saved, result["recipe"], payload.get("product_session"))
+    if user:
+        if payload.get("include_related") is True:
+            from PushShoppingList.services.recipe_preview_service import related_previews
+            try:
+                result["related"] = related_previews(
+                    payload.get("original_url") or payload.get("url"), result["recipe"], user["user_id"])
+            except (OSError, ValueError, TypeError, KeyError):
+                # An unreadable catalog must not prevent opening the recipe.
+                result["related"] = None
+        from PushShoppingList.services.user_management_service import csrf_token
+        from PushShoppingList.services.pdf_publication_service import preview_status
+        from PushShoppingList.services import recipe_pdf_settings
+        result["pdf_publication"] = {"csrf": csrf_token(), "viewer_user_id": user["user_id"]}
+        if saved.get("source_url") == url and not (saved.get("generated_pdf_private") or saved.get("generated_pdf_detached")):
+            result["pdf_publication"].update(settings=recipe_pdf_settings.saved_settings(saved),
+                                             settings_revision=recipe_pdf_settings.revision(saved))
+        result["pdf_publication"].update(preview_status(user, url, saved))
+    return result
 
 
 @recipe_bp.get("/api/recipe_preview/equipment-image")

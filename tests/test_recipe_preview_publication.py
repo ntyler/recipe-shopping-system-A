@@ -19,6 +19,12 @@ def test_saved_pdf_never_falls_back_to_a_temporary_preview(monkeypatch, tmp_path
             return route.fulfill({contentType:'application/pdf', body:'%PDF-test'});
         });
         // Simulate an older projection without token or viewer metadata.
+        // An older recipe endpoint also lacks the inline first projection.
+        await page.route(base + '/api/recipe?*', route => {
+            const url = new URL(route.request().url());
+            url.searchParams.delete('preview');
+            return route.continue({url: url.href});
+        });
         await page.route(base + '/api/recipe_preview', async route => {
             const response = await route.fetch();
             const json = await response.json();

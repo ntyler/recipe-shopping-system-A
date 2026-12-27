@@ -430,7 +430,7 @@ def preview_instruction_rows(draft, saved):
     return sorted(result, key=lambda row: row["step_number"])
 
 
-def prepare_recipe_preview(payload):
+def prepare_recipe_preview(payload, *, saved=None):
     """Build the public projection plus raw resolved data for export/shopping.
 
     Draft cover paths are deliberately ignored: image replacement/removal already
@@ -442,7 +442,8 @@ def prepare_recipe_preview(payload):
     url = text(payload.get("original_url") or payload.get("url"))
     if not url:
         raise RecipePreviewError("Recipe URL is required.")
-    saved = recipe_edit_service.load_recipe_output(url)
+    if saved is None:
+        saved = recipe_edit_service.load_recipe_output(url)
     if not saved:
         raise RecipePreviewError("Recipe was not found.", 404)
     recipe = deepcopy(saved)
@@ -571,8 +572,8 @@ def project_recipe_preview(payload, url, saved, recipe):
     return response, resolved
 
 
-def build_recipe_preview(payload):
-    return prepare_recipe_preview(payload)[0]
+def build_recipe_preview(payload, *, saved=None):
+    return prepare_recipe_preview(payload, saved=saved)[0]
 
 
 def equipment_image_source(url, position):

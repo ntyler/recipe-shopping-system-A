@@ -432,5 +432,6 @@
         const channel=new BroadcastChannel("pantry-food-rules");
         channel.onmessage=rulesChanged;
     }
-    refreshHeading(true);
+    if (window.recipeHeaderReady) window.recipeHeaderReady.then(() => refreshHeading(true));
+    else refreshHeading(true);
 })();

@@ -63,6 +63,7 @@ const recipeAiImpact = (() => {
             add("description", "review");
             return result;
         }
+        if (preview) ensureRecipeEditorRows();
         if (action === "steps") {
             if (collectRecipeInstructionRows().length) add("steps", "review");
             else result.notice = "Add an instruction to analyze step details.";

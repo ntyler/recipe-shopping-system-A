@@ -24732,6 +24732,8 @@ async function fetchRecipeEditorDataFromServer(url) {
         throw new Error((data && data.error) || "Unable to load recipe.");
     }
 
+    // Only hand the initial projection to the page that consumed this request.
+    if (early && data.preview) initial.data = data;
     return data;
 }
 
@@ -25361,7 +25363,10 @@ async function openRecipeEditor(button, options = {}) {
             if (!previewLoading) await waitForNextPaint();
             recipe = await fetchRecipeEditorData(url);
         }
-        populateRecipeEditor(recipe, url, {deferIngredientControls: Boolean(previewLoading)});
+        populateRecipeEditor(recipe, url, {
+            deferIngredientControls: Boolean(previewLoading),
+            deferEditorRows: Boolean(previewLoading && optionObject.deferEditorRows && !optionObject.shoppingEditor),
+        });
         requestAnimationFrame(updateRecipeEditStickyOffsets);
         setRecipeEditStatus("");
         if (shouldScrollToFoodReview) {
@@ -25994,6 +25999,7 @@ function populateRecipeEditor(recipe, originalUrl, options = {}) {
     // Field setters normally update the save button and history. During a
     // synchronous load they'd compare partial rows against the previous recipe.
     const form = document.getElementById("recipeEditForm");
+    if (form) delete form.pendingRecipeRows;
     if (!form || options.preserveSavedState) return fillRecipeEditor(recipe, originalUrl, options);
     form.loadingSavedRecipe = true;
     try {
@@ -26114,6 +26120,62 @@ function fillRecipeEditor(recipe, originalUrl, options) {
     renderRecipeEditMultiselect("dietary");
     renderRecipeEditMultiselect("custom");
 
+    initializeRecipeEditTotalTimeCalculation();
+    // The preview uses the API's normalized rows directly. Keep only the
+    // shared header fields (sources, categories, scaling, PDF and favorites)
+    // live until an action actually needs a mutable editor and undo baseline.
+    if (options.deferEditorRows && form && !preserveSavedState) {
+        form.pendingRecipeRows = recipe;
+        form.dataset.recipeEditDirty = "false";
+        recipeEditSavedFormSnapshots.delete(form);
+        globalThis.recipeEditGuard?.loaded(form, recipe);
+        return;
+    }
+    fillRecipeEditorRows(recipe, options, sameRecipeForIngredientState, ingredientChoiceExpansionState);
+    if (preserveSavedState) {
+        recipeEditOriginalSnapshot = previousOriginalSnapshot;
+        setValue("recipeEditId", previousRecipeId);
+        setValue("recipeEditOriginalUrl", previousOriginalUrl);
+        if (form) {
+            if (previousCategoryValues === undefined) {
+                delete form.dataset.originalCategoryValues;
+            } else {
+                form.dataset.originalCategoryValues = previousCategoryValues;
+            }
+            if (previousCategorySources === undefined) {
+                delete form.dataset.originalCategorySources;
+            } else {
+                form.dataset.originalCategorySources = previousCategorySources;
+            }
+            if (previousCategoryUserSet === undefined) {
+                delete form.dataset.categoryUserSet;
+            } else {
+                form.dataset.categoryUserSet = previousCategoryUserSet;
+            }
+        }
+        updateRecipeEditorDirtyState(form);
+    } else {
+        globalThis.recipeEditGuard?.loaded(form, recipe);
+        rememberRecipeEditorSavedState(form);
+    }
+}
+
+function ensureRecipeEditorRows(form = document.getElementById("recipeEditForm")) {
+    const recipe = form?.pendingRecipeRows;
+    if (!recipe || form.loadingSavedRecipe) return;
+    // Use the same revision we opened, even if another tab has since saved.
+    form.loadingSavedRecipe = true;
+    try {
+        fillRecipeEditorRows(recipe, {deferIngredientControls: true}, false);
+        delete form.pendingRecipeRows;
+        rememberRecipeEditorSavedState(form);
+    } finally {
+        delete form.loadingSavedRecipe;
+    }
+}
+
+function fillRecipeEditorRows(recipe, options, sameRecipeForIngredientState, ingredientChoiceExpansionState = new Map()) {
+    const preserveSavedState = options.preserveSavedState === true;
     const ingredientWrap = document.getElementById("recipeEditIngredients");
     const recipeNotesWrap = document.getElementById("recipeEditRecipeNotes");
     const nutritionWrap = document.getElementById("recipeEditNutrition");
@@ -26203,35 +26265,8 @@ function fillRecipeEditor(recipe, originalUrl, options) {
     updateRecipeEditAiConfidenceCard(recipe);
     updateRecipeEditContextPanels();
     globalThis.recipeSourceEditor?.render();
-    initializeRecipeEditTotalTimeCalculation();
     updateRecipeEditStickyOffsets();
     if (typeof syncRecipeEditCompactSummary === "function") syncRecipeEditCompactSummary();
-    if (preserveSavedState) {
-        recipeEditOriginalSnapshot = previousOriginalSnapshot;
-        setValue("recipeEditId", previousRecipeId);
-        setValue("recipeEditOriginalUrl", previousOriginalUrl);
-        if (form) {
-            if (previousCategoryValues === undefined) {
-                delete form.dataset.originalCategoryValues;
-            } else {
-                form.dataset.originalCategoryValues = previousCategoryValues;
-            }
-            if (previousCategorySources === undefined) {
-                delete form.dataset.originalCategorySources;
-            } else {
-                form.dataset.originalCategorySources = previousCategorySources;
-            }
-            if (previousCategoryUserSet === undefined) {
-                delete form.dataset.categoryUserSet;
-            } else {
-                form.dataset.categoryUserSet = previousCategoryUserSet;
-            }
-        }
-        updateRecipeEditorDirtyState(form);
-    } else {
-        globalThis.recipeEditGuard?.loaded(form, recipe);
-        rememberRecipeEditorSavedState(form);
-    }
     window.setTimeout(() => {
         applyKnownRecipeImageProgressItems();
         scheduleRecipeImageProgressPoll(750);
@@ -26273,6 +26308,7 @@ function batchRecipeIngredientRows(list, appendRows) {
 // Preview and shopping corrections use the actual draft inputs, but don't
 // need the full editor's dialogs, drag handles, or alternate table views.
 function finishRecipeIngredientControls() {
+    ensureRecipeEditorRows();
     const cuisine = recipeEditMultiselectParts("cuisine");
     if (cuisine?.chips.hasAttribute("data-icons-pending")) renderRecipeEditMultiselect("cuisine");
     if (document.getElementById("recipeEditHealthList")?.hasAttribute("data-health-pending")) {
@@ -61882,6 +61918,7 @@ async function saveRecipeEditor(event, previewImages = [], previewSave = null) {
         return false;
     }
 
+    ensureRecipeEditorRows(form);
     recipeEditorSaveDebug("submit", {
         recipe_id: document.getElementById("recipeEditId")?.value || "",
         route: "/api/recipe",
@@ -63915,6 +63952,18 @@ function updateRecipeSaveProgressFailed() {
 }
 
 function collectRecipeEditorPayload() {
+    ensureRecipeEditorRows();
+    return collectRecipePayloadFromFields({
+        ingredients: collectRecipeIngredientRows(),
+        equipment: collectRecipeEquipmentRows(),
+        instructions: collectRecipeInstructionRows(),
+        recipe_notes: collectRecipeNoteSections(),
+        nutrition: collectRecipeNutritionRows(),
+        reflection_notes: collectRecipeReflectionNotes(),
+    });
+}
+
+function collectRecipePayloadFromFields({ingredients, equipment, instructions, recipe_notes, nutrition, reflection_notes}) {
     const originalUrl = document.getElementById("recipeEditOriginalUrl").value || "";
     const recipeId = document.getElementById("recipeEditId")
         ? document.getElementById("recipeEditId").value.trim()
@@ -63961,12 +64010,7 @@ function collectRecipeEditorPayload() {
             inactive_time: document.getElementById("recipeEditInactiveTime").value.trim(),
             cook_time: document.getElementById("recipeEditCookTime").value.trim(),
             scaling: collectRecipeScalingPayload(),
-            ingredients: collectRecipeIngredientRows(),
-            equipment: collectRecipeEquipmentRows(),
-            instructions: collectRecipeInstructionRows(),
-            recipe_notes: collectRecipeNoteSections(),
-            nutrition: collectRecipeNutritionRows(),
-            reflection_notes: collectRecipeReflectionNotes(),
+            ingredients, equipment, instructions, recipe_notes, nutrition, reflection_notes,
             ...collectRecipeMenuMetadataPayload(),
         },
     };

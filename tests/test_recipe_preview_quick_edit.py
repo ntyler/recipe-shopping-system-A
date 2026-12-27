@@ -14,7 +14,7 @@ from test_recipe_save_backend import RECIPE_SAVE_TEST_USER_ID, configure_recipe_
 
 def run_quick_edit(monkeypatch, tmp_path, scenario, nutrition=None, url="https://example.test/quick-edit",
                    instructions=None, equipment=None, ingredients=None, initial_cookbook=None, master_ingredients=None,
-                   cover_image=None, master_equipment=None, cookbook_sections=None):
+                   cover_image=None, master_equipment=None, cookbook_sections=None, direct_preview=False):
     configure_recipe_save_storage(monkeypatch, tmp_path)
     if master_equipment:
         recipe_master_data_service.sync_recipe_master_records(
@@ -54,7 +54,8 @@ def run_quick_edit(monkeypatch, tmp_path, scenario, nutrition=None, url="https:/
         session["user_id"] = RECIPE_SAVE_TEST_USER_ID
         return redirect("/recipe/edit?" + urlencode({"viewer_user_id": RECIPE_SAVE_TEST_USER_ID, "url": url}))
 
-    assert run_browser(app, START + scenario + END, {}) == []
+    start = BROWSER_SETUP if direct_preview else START
+    assert run_browser(app, start + scenario + END, {}) == []
     return recipe_edit_service.load_recipe_output(url)
 
 
@@ -503,6 +504,70 @@ def test_quick_image_save_follows_reordered_equipment(monkeypatch, tmp_path):
     """, master_equipment=[{"equipment": "oven", "equipment_image_url": "/static/test-master.png"}])
     assert [row["equipment"] for row in saved["equipment"]] == ["whisk", "oven"]
     assert saved["equipment"][1]["equipment_image_url"] == "/static/test-override.png"
+
+
+def test_direct_preview_loads_rows_only_when_editing(monkeypatch, tmp_path):
+    saved = run_quick_edit(monkeypatch, tmp_path, r"""
+        await page.goto(base + '/test-quick-edit#recipe-preview');
+        await ready();
+        const count = () => page.evaluate(() => recipeEditIngredientRows().length);
+        const recipe = () => page.evaluate(() => {
+            const model = integratedRecipePreview.model;
+            return [model.title, model.servings, model.ingredients.map(i => [i.ingredient, i.quantity, i.unit]),
+                model.ingredient_groups.map(g => [g.requirement_id, g.selected_option_id]), model.equipment,
+                model.instructions.map(step => [step.instruction, step.step_number, step.time, step.equipment_used,
+                    step.ingredients_used, step.step_image_url, step.instruction_id || step.id || '']),
+                model.nutrition, model.recipe_notes];
+        });
+        const initial = await recipe();
+        assert.equal(await count(), 0);
+        await render('2x');
+        assert.equal(await count(), 0);
+        const undo = preview.locator('[data-recipe-history=undo]');
+        await Promise.all([page.waitForResponse(r => r.url() === base + '/api/recipe_preview'), undo.click()]);
+        await ready();
+        assert.deepEqual(await recipe(), initial);
+        assert.equal(await count(), 0);
+        await render('Quick Edit');
+        assert.equal(await count(), 10);
+        assert.deepEqual(await recipe(), initial);
+        assert.equal(await page.evaluate(() => recipeEditorHasUnsavedChanges()), false);
+        await click('Edit ingredient', row('ingredient'));
+        await dialog.locator('[name=quantity]').fill('1/2');
+        await render('Done', dialog);
+        await click('Save Changes');
+        await click('Save Without PDF', page);
+        await preview.locator('[data-preview-action="edit"]:visible').waitFor();
+        await ready();
+        assert.equal(saves, 1);
+        await page.reload();
+        await ready();
+        assert.equal(await count(), 0);
+        assert.match(await preview.locator('.recipe-preview-ingredients li').first().innerText(), /^1\/2/);
+    """, direct_preview=True)
+    assert saved["ingredients"][0]["quantity"] == "1/2"
+    assert len(saved["ingredients"]) == 10
+    assert saved["instructions"][0]["instruction"] == "Preheat oven."
+    assert len(saved["equipment"]) == 2
+
+
+def test_direct_preview_recovers_from_interrupted_food_checks(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        await page.route(base + '/api/recipe?*', async route => {
+            const response = await route.fetch();
+            const [first] = (await response.text()).split('\n');
+            assert(JSON.parse(first).preview.ok);
+            await route.fulfill({contentType:'application/x-ndjson', body:first + '\n'});
+        }, {times:1});
+        await page.goto(base + '/test-quick-edit#recipe-preview');
+        await ready();
+        const checks = preview.locator('.reading-checks');
+        await checks.filter({hasText:'Food rule check failed. Retry'}).waitFor();
+        assert.equal(await page.evaluate(() => recipeEditIngredientRows().length), 0);
+        await page.evaluate(() => integratedRecipePreview.foodReview.recheck());
+        await checks.filter({hasText:'Ingredient checks'}).waitFor();
+        assert.equal(await page.evaluate(() => recipeEditIngredientRows().length), 0);
+    """, direct_preview=True)
 
 
 def test_preview_quick_edit_cancel_and_save(monkeypatch, tmp_path):
@@ -3718,7 +3783,7 @@ def test_quick_nutrition_manual_recipe(monkeypatch, tmp_path):
     assert "fat" not in saved
 
 
-START = r"""
+BROWSER_SETUP = r"""
 const {chromium} = require(process.argv[1]);
 const assert = require('node:assert/strict');
 (async () => {
@@ -3777,6 +3842,9 @@ const assert = require('node:assert/strict');
             assert(await button.isEnabled());
             await tab.close();
         };
+"""
+
+START = BROWSER_SETUP + r"""
         await page.goto(base + '/test-quick-edit#recipe-editor');
         await page.locator('#recipeEditIngredientCount').filter({hasText: /\(10\)/}).waitFor();
         await page.locator('[data-recipe-edit-tab="recipeinformation"]').click();

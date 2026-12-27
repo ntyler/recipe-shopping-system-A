@@ -87,6 +87,56 @@ def test_recipe_bundle_tracks_every_source_and_keeps_script_order(rules_app, tmp
         assert client.get(new).data == b"\n;\n".join(source.read_bytes() for source in sources)
 
 
+def test_initial_preview_is_optional_private_and_specific_to_each_open(recipe_client):
+    url = "https://example.com/dish0"
+    original = recipe_client.get("/api/recipe", query_string={"url": url}).get_json()
+    assert "preview" not in original
+    sessions = set()
+    for _ in range(2):
+        response = recipe_client.get("/api/recipe", query_string={"url": url, "preview": "1"})
+        assert response.status_code == 200
+        assert response.cache_control.private and response.cache_control.no_store
+        data = response.get_json()
+        preview = data["preview"]
+        assert data["recipe"] == original["recipe"]
+        assert preview["ok"] and preview["recipe"]["title"] == "Papas a la Huancaína"
+        assert preview["pdf_publication"]["viewer_user_id"] == "user-a"
+        assert "food_review" in preview
+        sessions.add(preview["product_session"])
+    assert len(sessions) == 2
+
+
+def test_preview_stream_flushes_recipe_before_private_checks(recipe_client, monkeypatch):
+    import zlib
+    from PushShoppingList.routes import recipe_routes
+
+    checked = []
+    def review(url, saved, recipe, product_session):
+        checked.append(product_session)
+        return {"scope": "My profile"}
+
+    monkeypatch.setattr(recipe_routes, "_preview_food_review", review)
+    for compressed in (False, True):
+        checked.clear()
+        response = recipe_client.get(
+            "/api/recipe", query_string={"url": "https://example.com/dish0", "preview": "1"},
+            headers={"Accept": "application/x-ndjson", "Accept-Encoding": "gzip" if compressed else "identity"},
+            buffered=False,
+        )
+        assert response.mimetype == "application/x-ndjson"
+        assert response.cache_control.private and response.cache_control.no_store
+        assert (response.headers.get("Content-Encoding") == "gzip") == compressed
+        decoder = zlib.decompressobj(31) if compressed else None
+        chunks = iter(response.response)
+        first = next(chunks)
+        preview = json.loads(decoder.decompress(first) if decoder else first)["preview"]
+        assert preview["ok"] and "food_review" not in preview and not checked
+        last = b"".join(chunks)
+        assert json.loads(decoder.decompress(last) if decoder else last) == {"scope": "My profile"}
+        assert checked == [preview["product_session"]]
+        response.close()
+
+
 def test_related_lookup_requires_matching_viewer_and_excludes_current_recipe(recipe_client):
     endpoint = "/api/recipe_preview/related?viewer_user_id="
     payload = {"url": "https://example.com/dish0", "tags": ["Appetizer"]}

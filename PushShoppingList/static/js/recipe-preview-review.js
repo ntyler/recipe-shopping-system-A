@@ -47,9 +47,9 @@ function reviewEntries(groups, data) {
 }
 
 
-export function createFoodReview(state, signal) {
+export function createFoodReview(state, signal, initialSession) {
     const {page} = state;
-    const productSession = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+    const productSession = initialSession || Array.from(crypto.getRandomValues(new Uint8Array(16)),
         b=>b.toString(16).padStart(2,'0')).join('');
     let contexts = new WeakMap();
     let section, list, scope, recipient, actions, workspace, pending, debounce;
@@ -189,7 +189,9 @@ export function createFoodReview(state, signal) {
         // A refresh can take several frames. Reserve the previous summary's
         // space until the winning projection restores the reading position.
         if (!matrix && summary.isConnected && (projecting || pending || dirty)) {
-            summary.style.minHeight = summary.getBoundingClientRect().height + 'px';
+            if (summary.dataset.status !== 'checking') {
+                summary.style.minHeight = summary.getBoundingClientRect().height + 'px';
+            }
         } else summary.style.removeProperty('min-height');
         groups.replaceChildren();
         notify();
@@ -300,22 +302,33 @@ export function createFoodReview(state, signal) {
 
     // A manual check and a profile change only update review decorations.
     // Never replace editor fields, draft selections, checkboxes or history.
-    async function recheck(open=false) {
+    async function recheck(open=false, initialReview=null) {
         if (signal.aborted) return;
         if (!state.projectionReady) { dirty = true; return; }
-        beforeProjection();
+        if (initialReview) {
+            // A change of profile during first load invalidates this record.
+            // decorate() schedules a fresh check for the new profile.
+            projecting = false;
+            if (dirty) return;
+        } else beforeProjection();
         const request = pending = new AbortController();
         const previousEntries = entries;
         syncShield();
         try {
-            const response = await fetch('/api/recipe_preview', {
-                method:'POST', headers:{'Content-Type':'application/json'}, signal:request.signal,
-                body:JSON.stringify({...recipePreviewRequest(state), include_food_review:true, product_session:productSession}),
-            });
-            const data = await response.json();
+            let review;
+            if (initialReview) {
+                review = await initialReview;
+            } else {
+                const response = await fetch('/api/recipe_preview', {
+                    method:'POST', headers:{'Content-Type':'application/json'}, signal:request.signal,
+                    body:JSON.stringify({...recipePreviewRequest(state), include_food_review:true, product_session:productSession}),
+                });
+                const data = await response.json();
+                if (!response.ok || !data.ok) throw Error();
+                review = data.food_review;
+            }
             if (request.signal.aborted) return;
-            if (!response.ok || !data.ok) throw Error();
-            receive(data.food_review);
+            receive(review);
         } catch {
             if (request.signal.aborted) return;
             failedProjection();

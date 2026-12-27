@@ -274,6 +274,7 @@ globalThis.recipePreviewSources = (() => {
         try {
             const {startQuickEdit} = await import('./recipe-preview-edit.js');
             if (session !== current || current.closing) return;
+            current.snapshot = recipeEditorCurrentSaveSnapshot();
             await startQuickEdit(state);
             if (session !== current || current.closing) return;
             sync();
@@ -292,7 +293,7 @@ globalThis.recipePreviewSources = (() => {
             node.before(marker);
             return () => marker.replaceWith(node);
         });
-        session = {state, homes, expanded: restaurant.open, snapshot: recipeEditorCurrentSaveSnapshot()};
+        session = {state, homes, expanded: restaurant.open, snapshot: state.quick ? recipeEditorCurrentSaveSnapshot() : null};
         for (const {title, button} of fields) title.after(button);
         body.prepend(message, restaurant);
         additions.before(list, advanced);

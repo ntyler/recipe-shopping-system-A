@@ -1,4 +1,4 @@
-/* Preview shares the mounted editor's draft. Changes persist through Save Recipe. */
+/* Direct previews start with saved rows. Edits share the full editor's draft. */
 let integratedRecipePreview = null;
 
 // Another tab saved a workspace unit. Reproject the current draft, keeping
@@ -680,6 +680,7 @@ function bindRecipePreviewAiTools(state) {
         },
         ready() {
             if (state.notesBusy || !state.projectionReady || page.inert) return false;
+            ensureRecipeEditorRows();
             if (page.querySelector('.quick-nutrient-editor, .step-inline-editor, #recipeSummaryEditor')) {
                 recipePreviewStatus('Finish the current edit before using AI Tools.', true);
                 return false;
@@ -756,7 +757,7 @@ async function reviewRecipeFoodRules() {
     state.foodReview?.show();
 }
 
-async function openIntegratedRecipePreview({history = true, quick = false, preferences = null, editModule = null} = {}) {
+async function openIntegratedRecipePreview({history = true, quick = false, preferences = null, editModule = null, first = null} = {}) {
     if (integratedRecipePreview) return;
     const form = document.getElementById('recipeEditForm');
     if (recipeAiGenerationPending) return setRecipeEditStatus('Please wait for AI Tools to finish.', true);
@@ -764,7 +765,12 @@ async function openIntegratedRecipePreview({history = true, quick = false, prefe
         setRecipeEditStatus('Please wait for the recipe save to finish.', true);
         return;
     }
-    const collected = collectRecipeEditorPayload();
+    const collected = form.pendingRecipeRows
+        ? collectRecipePayloadFromFields(form.pendingRecipeRows)
+        : collectRecipeEditorPayload();
+    // Only the original, unedited response owns this projection. A cache
+    // hit, restored draft or subsequent navigation must project its own rows.
+    const prepared = first?.recipe && first.recipe === form.pendingRecipeRows ? first.preview : null;
     if (!collected.original_url) return setRecipeEditStatus('Unable to preview recipe: missing recipe URL.', true);
     const page = document.createElement('section');
     page.id = 'recipePreviewPage';
@@ -937,7 +943,7 @@ async function openIntegratedRecipePreview({history = true, quick = false, prefe
             || (await import('./recipe-preview-review.js')).createFoodReview;
         if (integratedRecipePreview !== state) return;
         state.reviewController = new AbortController();
-        state.foodReview = createFoodReview(state, state.reviewController.signal);
+        state.foodReview = createFoodReview(state, state.reviewController.signal, prepared?.product_session);
     }
     if (quick && state.foodReview) {
         // A shopping correction starts at base scale. Render that draft once.
@@ -946,13 +952,8 @@ async function openIntegratedRecipePreview({history = true, quick = false, prefe
         await startQuickEdit(state);
         if (integratedRecipePreview === state) void refreshRecipePreviewMeals(state);
     } else {
-        const projection = refreshIntegratedRecipePreview();
-        // The draft is now hidden and the preview controls are mounted.
-        // Lay out navigation while the server calculates the ingredient totals.
-        if (initialOpen) {
-            window.releaseRecipeEntry?.();
-            if (!quick) requestAnimationFrame(focusPreview);
-        }
+        const projection = refreshIntegratedRecipePreview({prepared});
+        if (initialOpen && !quick) requestAnimationFrame(focusPreview);
         await Promise.all([projection, refreshRecipePreviewMeals(state)]);
     }
     if (previewUrl.searchParams.get("food_review") === "1" && integratedRecipePreview === state && state.projectionReady) {
@@ -1018,7 +1019,7 @@ function closeIntegratedRecipePreview({history = true, replacing = false} = {}) 
     }
 }
 
-async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''} = {}) {
+async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = '', prepared} = {}) {
     const state = integratedRecipePreview;
     if (!state) return;
     // Don't skip a pending full render if a toggle supersedes a scale or draft change.
@@ -1045,9 +1046,16 @@ async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''
             payload.product_session = state.foodReview.productSession;
         }
         if (nutritionMode) payload.options.nutrition_mode = nutritionMode;
-        const response = await fetch('/api/recipe_preview', {method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload), signal: state.abort.signal});
-        const data = await response.json();
-        if (!response.ok || !data.ok) throw new Error(data.error || 'Unable to load recipe preview.');
+        let data = prepared;
+        if (!data?.ok || data.product_session !== payload.product_session
+            || (!data.pdf_publication?.settings && data.options?.scale !== state.options.scale)) {
+            const response = await fetch('/api/recipe_preview', {method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload), signal: state.abort.signal});
+            data = await response.json();
+            if (!response.ok || !data.ok) throw new Error(data.error || 'Unable to load recipe preview.');
+        } else {
+            // Durations use the same localized, normalized fields as Quick Edit.
+            for (const key of ['prep_time', 'cook_time', 'inactive_time', 'total_time']) data.recipe[key] = state.draft[key];
+        }
         if (integratedRecipePreview !== state || requestId !== state.requestId) return;
         // A new inline edit started while the toggle was in flight. Keep its input and basis.
         if (updateNutrition && card.querySelector('.quick-nutrient-editor')) return;
@@ -1063,7 +1071,7 @@ async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''
         restoreReading = state.beginQuickRender?.() || (state.model && state.captureReading?.());
         if (!state.model) state.reading.loadRelated(data.recipe.tags);
         state.model = data.recipe;
-        state.foodReview?.receive(data.food_review);
+        if (!data.pendingReview) state.foodReview?.receive(data.food_review);
         state.publication = data.pdf_publication;
         if (state.publication?.settings) {
             if (!state.pdfInitialized) Object.assign(state.options, data.options);
@@ -1075,6 +1083,7 @@ async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''
         setPreviewPdfLink(state, state.publication?.public_url);
         state.selections = data.ingredient_option_selections;
         state.projectionReady = true;
+        if (data.pendingReview) void state.foodReview.recheck(false, data.pendingReview);
         const nutritionFocus = document.activeElement?.dataset.previewNutritionMode;
         const choiceFocus = document.activeElement?.matches('[data-preview-choice-option]') ? {requirement: document.activeElement.dataset.previewRequirement, option: document.activeElement.value} : null;
         revealChoice = renderIntegratedRecipePreview(state);
@@ -1275,6 +1284,7 @@ function syncRecipePreviewIngredientView(state) {
 function syncRecipePreviewNotesDraft() {
     const state = integratedRecipePreview;
     if (!state) return;
+    ensureRecipeEditorRows();
     const sections = [...state.page.querySelectorAll('[data-preview-note-row]')].map(row => ({
         heading: row.querySelector('[data-preview-note-field="heading"]').value.trim(),
         items: normalizeRecipeNoteItemsForEditor(row.querySelector('[data-preview-note-field="items"]').value),
@@ -1609,6 +1619,7 @@ function recordRecipePreviewChecks(control, keys) {
 }
 
 async function selectRecipePreviewOption(state, control) {
+    ensureRecipeEditorRows();
     const details = control.closest('details[data-preview-choice]');
     const requirementId = details.dataset.previewChoice;
     const optionId = control.value;
@@ -1732,6 +1743,7 @@ async function handleRecipePreviewClick(event) {
         return refreshIntegratedRecipePreview({nutritionMode: button.dataset.previewNutritionMode});
     }
     if (button.hasAttribute('data-preview-rating')) {
+        ensureRecipeEditorRows();
         const before = currentRecipeRating(), after = Number(button.dataset.previewRating);
         // A rating edited in an unsaved draft follows the draft's Save/Cancel boundary.
         if (state.historyController && !state.quick && globalThis.recipeEditHistory.savedRating() === before) {

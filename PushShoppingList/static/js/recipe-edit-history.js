@@ -331,6 +331,9 @@ globalThis.recipeEditHistory = (() => {
     }
     function openPreview(state) {
         flush();
+        // Independent reading actions (scale, checklists, shopping) can be
+        // undone before editing. reset() transfers them to the first draft.
+        if (form.pendingRecipeRows) history = createEditHistory({});
         state.historyController = new AbortController();
         const {signal} = state.historyController;
         const actions = state.page.querySelector('.recipe-preview-actions');

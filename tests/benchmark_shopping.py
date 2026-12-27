@@ -1,5 +1,7 @@
 """Opt-in local performance probes. Run from the repo root with pytest -s."""
 import json
+import subprocess
+import threading
 from pathlib import Path
 from time import perf_counter
 
@@ -11,6 +13,7 @@ from PushShoppingList.services import shopping_estimate_ai, recipe_quantity_serv
 from test_shopping_estimates import (ENDPOINT, shop, packages, kitchen, studio, wheat_recipe,
                                      rules_app, reviewed, recipe_client, shopping, run_browser)
 from test_shopping_workspace import API, URL, ingredients
+from test_ingredient_image_lightbox import playwright_runtime
 
 
 def stage(shop, monkeypatch, count, size, *, browser=False):
@@ -44,6 +47,40 @@ def stage(shop, monkeypatch, count, size, *, browser=False):
         recipe_url_service.save_recipe_urls(list(records))
         ingredients.save_recipe_ingredients(records)
         shopping.save_items(list(dict.fromkeys(names)))
+
+
+@pytest.mark.parametrize("count", [9, 36, 72])
+def test_fresh_recipe_preview(shop, monkeypatch, count):
+    """Three new Chrome processes per size. Report timings, don't gate CI on host speed."""
+    from waitress.server import create_server
+    from PushShoppingList.services.static_asset_service import warm_startup_resources
+
+    stage(shop, monkeypatch, 82, 220, browser=True)
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        url = "https://example.com/dish3"
+        recipe = editor.load_recipe_output(url)
+        rows = [dict(ingredient=f"Medium test ingredient {i}", quantity="3", unit="cup",
+                     recipe_ingredient_id=f"part-{i}") for i in range(count)]
+        editor.save_recipe_output(url, dict(recipe, ingredients=rows, cuisine_tags=["Peruvian"], meal_type="Dinner"))
+    cookie = shop.client.get_cookie(shop.app.config["SESSION_COOKIE_NAME"])
+    node, module = playwright_runtime()
+    scenario = Path(__file__).with_name("browser").joinpath("fresh_recipe.cjs")
+    warm_startup_resources(shop.app)
+    server = create_server(shop.app, host="127.0.0.1", port=0, threads=8, map={})
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        result = subprocess.run(
+            [node, str(scenario), module, f"http://127.0.0.1:{server.effective_port}"],
+            input=json.dumps(dict(cookie=dict(name=cookie.key, value=cookie.value), url=url, count=count)),
+            capture_output=True, text=True, encoding="utf-8", timeout=120,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        print("Fresh Chrome ms", count, "ingredients", json.loads(result.stdout))
+    finally:
+        server.close()
+        thread.join(timeout=5)
 
 
 @pytest.mark.parametrize("repeat", range(6))

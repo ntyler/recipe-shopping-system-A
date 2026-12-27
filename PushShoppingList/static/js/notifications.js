@@ -504,5 +504,6 @@
     window.setInterval(() => {
         if (!document.hidden && !loading && !writing) refresh();
     }, pollInterval);
-    refresh();
+    if (window.recipeHeaderReady) window.recipeHeaderReady.then(refresh);
+    else refresh();
 })();

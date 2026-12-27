@@ -813,13 +813,12 @@ const {cookie, url} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
         assert(await cuisine.evaluate(el => el.hasAttribute('data-icons-pending')));
         assert.equal(await page.evaluate(() => performance.getEntriesByType('resource')
             .some(entry => entry.name.includes('flags-4x3.svg'))), false);
-        const initialDraft = await page.evaluate(() => {
-            const rows = recipeEditIngredientRows();
-            if (!rows.length || !rows.every(row => row.pendingIngredientControls))
-                throw Error('Direct preview should defer full ingredient controls');
-            return recipeEditorCurrentSaveSnapshot();
-        });
-        assert(initialDraft);
+        assert.match(await preview.locator('.recipe-preview-ingredients').innerText(), /Tomato/i);
+        const unmounted = () => page.evaluate(() => !recipeEditIngredientRows().length
+            && !document.querySelector('#recipeEditInstructions .recipe-edit-instruction-row, #recipeEditEquipment .recipe-edit-equipment-row')
+            && !recipeEditorHasUnsavedChanges());
+        assert(await unmounted(), 'Reading a saved recipe should leave the editor rows unbuilt');
+        await preview.locator('.reading-checks[data-status]:not([data-status=checking])').waitFor();
         const loads = await page.evaluate(() => {
             const nav = performance.getEntriesByType('navigation')[0];
             return performance.getEntriesByType('resource')
@@ -828,6 +827,9 @@ const {cookie, url} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
                     early:entry.startTime < nav.domContentLoadedEventStart}));
         });
         assert.deepEqual(loads, [{url, early:true}], 'Load the requested recipe once, alongside its scripts');
+        assert.equal(await page.evaluate(() => performance.getEntriesByType('resource')
+            .some(entry => new URL(entry.name).pathname === '/api/recipe_preview')), false,
+            'Opening a saved recipe should not send the draft back to the server');
         assert.deepEqual(await searchStyle(), baseline, 'Recipe Preview search');
         assert(await preview.getByRole('button', {name:'Quick Edit'}).isVisible());
         assert.equal(await page.locator('#appContent').evaluate(el => el.scrollTop), 0);
@@ -837,14 +839,16 @@ const {cookie, url} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
         releaseMatches();
         await recommendations.getByText('No matching recipes in your library.').waitFor({timeout:5000});
         assert.equal(matchRequests, 1);
+        assert(await unmounted());
         await preview.getByRole('button', {name:'Back to Editor'}).click();
         await page.waitForURL(u => u.hash === '#recipe-editor');
         assert(await editor.isVisible());
         assert.equal(await cuisine.evaluate(el => el.hasAttribute('data-icons-pending')), false);
         assert(await cuisine.locator('svg.cuisine-category-flag-svg use').count() > 0);
+        assert.equal(await page.evaluate(() => recipeEditIngredientRows().length), 1);
         assert(await page.evaluate(() => recipeEditIngredientRows().every(row =>
             !row.pendingIngredientControls && row.querySelector('[data-recipe-ingredient-edit-panel]'))));
-        assert.equal(await page.evaluate(() => recipeEditorCurrentSaveSnapshot()), initialDraft);
+        assert.equal(await page.evaluate(() => JSON.parse(recipeEditorCurrentSaveSnapshot()).payload.recipe.ingredients[0].ingredient.toLowerCase()), 'tomato');
         assert.equal(await page.evaluate(() => recipeEditorHasUnsavedChanges()), false);
         assert.deepEqual(await searchStyle(), baseline, 'Editor search');
         await page.setViewportSize({width:390, height:844});

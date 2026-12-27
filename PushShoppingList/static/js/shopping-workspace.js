@@ -733,7 +733,8 @@
             later=setTimeout(()=>{ if (!watch.hidden) refresh(); },300);
         }).observe(watch,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden']});
     }
-    refresh().then(()=>{
+    const initialRefresh = window.recipeHeaderReady ? window.recipeHeaderReady.then(refresh) : refresh();
+    initialRefresh.then(()=>{
         if (state) window.shoppingReview?.restore();
         reflect();
         for (const [key,target] of [['list','#shoppingListsPage'],['date','#mealPlannerPage']]) {
