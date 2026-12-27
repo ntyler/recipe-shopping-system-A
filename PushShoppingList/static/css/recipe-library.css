@@ -1,4 +1,9 @@
 /* Recipes shares Pantry's surfaces, type and interaction colors in both themes. */
+/* The library scrolls inside the main pane. Nothing scrolls under its header,
+   so a separate blurred compositing layer just slows the first paint. */
+.app-shell-body:has(#recipesPage:not([hidden])) .app-topbar {
+    backdrop-filter: none;
+}
 #recipesPage .rl-loading:not([data-lazy-state=error]) .rl-retry { display:none; }
 #recipesPage #currentRecipeUrlLogCard.rl {
     --line: 1px solid var(--app-border);
@@ -95,7 +100,7 @@
     & .rl-photo svg { width:40px; height:40px; color:var(--green); }
     & .rl-photo img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
     & .rl-actions, & .rl-select { position:absolute; top:9px; right:9px; display:flex; gap:5px; }
-    & .rl-actions button, & .rl-select { border-radius:50%; background:var(--panel); border:var(--line); width:34px; height:34px; min-height:34px; padding:0; box-shadow:0 1px 5px #0002; }
+    & .rl-actions button, & .rl-select { border-radius:50%; background:var(--panel); border:var(--line); width:34px; height:34px; min-height:34px; padding:0; box-shadow:none; }
     & .rl-select { right:auto; left:9px; display:grid; place-items:center; margin:0; padding:0; cursor:pointer; }
     & input[type=checkbox] { margin:0; width:19px; height:19px; accent-color:var(--app-primary); cursor:pointer; }
     &:not(.is-selecting) .rl-select, &:not(.is-reordering) .rl-move, &:not(.rl-list) .rl-card:not(.expanded) .rl-scale { display:none; }

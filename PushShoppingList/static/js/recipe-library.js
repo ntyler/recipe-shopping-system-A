@@ -27,6 +27,58 @@ window.recipeLibrary = (() => {
     const pendingRating = new Set();
     const scaleChanges = new Map();
     let refreshQuantities;
+    // Keep just one upcoming row decoded, even for private no-store covers.
+    // Reuse the actual Image objects so a page change doesn't request them twice.
+    const upcoming = new Map();
+    const deferredCovers = new WeakMap();
+    let coverTimer;
+    const nearby = typeof IntersectionObserver === "function" && new IntersectionObserver(entries => {
+        for (const {target, isIntersecting} of entries) {
+            if (!isIntersecting || !target.isConnected) continue;
+            nearby.unobserve(target);
+            const row = deferredCovers.get(target);
+            if (row) loadCover(target, row);
+            deferredCovers.delete(target);
+        }
+    }, {root:scroller, rootMargin:"180px 0px"});
+
+    function loadCover(img, row) {
+        if (row.srcset) img.srcset = row.srcset;
+        img.src = row.image;
+    }
+
+    function cover(row, priority) {
+        const img = new Image();
+        img.decoding = priority === "high" ? "auto" : "async";
+        img.fetchPriority = priority;
+        img.sizes = "(max-width: 540px) 50vw, 340px";
+        if (nearby && priority === "auto") {
+            deferredCovers.set(img, row);
+            nearby.observe(img);
+        } else {
+            if (priority === "auto") img.loading = "lazy";
+            loadCover(img, row);
+        }
+        return img;
+    }
+
+    function prepareNextRow(start) {
+        clearTimeout(coverTimer);
+        upcoming.clear();
+        if (start >= matching.length || navigator.connection?.saveData ||
+            /2g/.test(navigator.connection?.effectiveType || "")) return;
+        coverTimer = setTimeout(() => {
+            if (tab.hidden || document.hidden || !root.isConnected) return;
+            for (const row of matching.slice(start, start + (innerWidth < 700 ? 2 : 5))) {
+                if (!row.image || new URL(row.image, location.href).origin !== location.origin) continue;
+                const img = cover(row, "low");
+                upcoming.set(row, img);
+                img.decode().catch(() => {
+                    if (upcoming.get(row) === img) upcoming.delete(row);
+                });
+            }
+        }, 800);
+    }
 
     function remember() {
         safeStorageSet(sessionStorage, sessionKey, JSON.stringify({
@@ -98,7 +150,7 @@ window.recipeLibrary = (() => {
         get("[name=query]").oninput = event => {
             const query = event.target.value;
             clearTimeout(timer);
-            timer = setTimeout(() => filter("query", query), 170);
+            timer = setTimeout(() => filter("query", query), 65);
         };
         root.ondragstart = event => {
             const card = event.target.closest(".rl-card");
@@ -269,7 +321,9 @@ window.recipeLibrary = (() => {
         safeStorageSet(sessionStorage,key + ":library", JSON.stringify({filters,order}));
         controls();
         const grid = get(".rl-grid");
+        if (nearby) nearby.disconnect();
         grid.replaceChildren(...visible.map(cardFor));
+        prepareNextRow(start + pageSize);
         bindRecipeQuantityInputs();
         syncSelection();
         get(".rl-empty").hidden = !!visible.length;
@@ -284,7 +338,7 @@ window.recipeLibrary = (() => {
         get('[data-action="next"]').disabled = page + 1 >= pages;
     }
 
-    function cardFor(row) {
+    function cardFor(row, index) {
         const card = get("[data-library-card]").content.firstElementChild.cloneNode(true);
         const find = selector => card.querySelector(selector);
         const each = (selector,fn) => card.querySelectorAll(selector).forEach(fn);
@@ -304,18 +358,15 @@ window.recipeLibrary = (() => {
         const photo = find(".rl-photo");
         photo.setAttribute("aria-label","View " + row.name);
         if (row.image) {
-            const img = new Image();
-            img.loading = "lazy";
-            img.decoding = "async";
+            const firstScreen = index < (view === "list" ? 8 : innerWidth < 700 ? 4 : 10);
+            const img = upcoming.get(row) || cover(row, firstScreen ? "high" : "auto");
+            if (firstScreen) img.fetchPriority = "high";
             img.alt = row.name;
             img.dataset.fullSrc = row.full_image || row.image;
-            img.sizes = "(max-width: 540px) 50vw, 340px";
             img.onerror = () => {
                 img.remove();
                 find('[data-action="photo"]').hidden = true;
             };
-            if (row.srcset) img.srcset = row.srcset;
-            img.src = row.image;
             photo.append(img);
         }
         find('[data-action="photo"]').hidden = !row.image;

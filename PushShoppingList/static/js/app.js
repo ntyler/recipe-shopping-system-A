@@ -580,6 +580,12 @@ function appShellUpdateHash(targetId, replace = false) {
             url.searchParams.delete("status");
             url.searchParams.delete("viewer_user_id");
         }
+        // Keep SPA navigation, but let refresh and bookmarks use the dedicated
+        // library document. Fragments alone aren't visible to the server.
+        const libraryPath = document.body.dataset.appRecipesPath;
+        if (libraryPath && document.body.dataset.appShellMode === "spa" && ["/", libraryPath].includes(url.pathname)) {
+            url.pathname = targetId === "recipesPage" && !url.search ? libraryPath : "/";
+        }
         url.hash = targetId;
     }
     if (url.href !== window.location.href) {
@@ -8158,12 +8164,17 @@ async function loadLazySection(sectionName, options = {}) {
         }
 
         try {
-            const sectionRequest = fetch(requestUrl.toString(), {
+            const initial = sectionName === "current-recipes" ? window.initialLibrary : null;
+            if (initial) delete window.initialLibrary;
+            const requestSection = () => fetch(requestUrl.toString(), {
                 cache: "no-store",
                 headers: {
                     "X-Requested-With": "fetch",
                 },
             });
+            const sectionRequest = initial?.url === requestUrl.href && !options.cacheBust
+                ? initial.response.then(response => response || requestSection())
+                : requestSection();
             const [response] = await Promise.all([
                 sectionRequest,
                 sectionName === "rules" ? loadWorkspaceAssets("rulesWorkspaceAssets") : null,
@@ -8208,7 +8219,16 @@ async function loadLazySection(sectionName, options = {}) {
             if (userRequestedLoad && options.persistExpanded !== false) {
                 setLazySectionSavedState(sectionName, true);
             }
-            afterDynamicMarkupLoaded({ root: nextElement });
+            if (sectionName === "current-recipes") {
+                // The library mounts its own controls. Don't rescan every hidden
+                // shopping, account, pantry and editor form for a page of cards.
+                restoreCurrentRecipesAiInferredBadgeSetting();
+                bindRecipeRemovalForms();
+                bindRecipeEditorPrefetch();
+                scheduleRecipeImageProgressPoll(250);
+            } else {
+                afterDynamicMarkupLoaded({ root: nextElement });
+            }
             if (options.persistExpanded !== false && !userRequestedLoad) {
                 setLazySectionSavedState(sectionName, true);
             }

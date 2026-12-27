@@ -1,0 +1,57 @@
+{% extends "layouts/app_layout.html" %}
+{% import "includes/app_shell_macros.html" as shell %}
+{% set app_page_title = "Recipes · AI Pantry" %}
+{% set app_active_nav_item = "recipes" %}
+{% set app_search_id = "recipesGlobalSearch" %}
+{% set app_shell_mode = "route" %}
+
+{% block app_head %}
+<script>
+    // Keep panel refreshes out of the initial image request queue.
+    window.recipeHeaderReady = new Promise(resolve => {
+        addEventListener("load", () => requestAnimationFrame(() => requestAnimationFrame(resolve)), {once:true});
+        setTimeout(resolve, 1200);
+    });
+</script>
+<link rel="preload" as="style" href="{{ url_for('static', filename='css/app.css') }}">
+<link rel="preload" as="script" href="{{ url_for('static', filename='js/app.js') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-library.css') }}">
+{% for row in current_urls[:10] if row.image and row.image.startswith('/recipe_cover_image?') %}
+<link rel="preload" as="image" href="{{ row.image }}" fetchpriority="high"
+      {% if row.srcset %}imagesrcset="{{ row.srcset }}" imagesizes="(max-width: 540px) 50vw, 340px"{% endif %}
+      {% if loop.index > 4 %}media="(min-width: 700px)"{% endif %}>
+{% endfor %}
+{% if current_user and current_user.is_admin %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-pdfs.css') }}">
+{% endif %}
+{% endblock %}
+
+{% block app_body_attributes %}
+data-user-id="{{ current_user.user_id if current_user else '' }}"
+data-app-initial-page="recipesPage"
+{% endblock %}
+
+{% block app_content %}
+<section id="recipesPage" class="app-page-workspace app-page-workspace-recipes" data-app-page-workspace>
+    {% include "sections/current_recipe_url_log.html" %}
+    {% if current_user and current_user.is_admin %}
+        {% include "sections/shared_recipe_pdfs.html" %}
+    {% endif %}
+</section>
+{% endblock %}
+
+{% block app_scripts %}
+<script src="{{ url_for('static', filename='js/recipe-library.js') }}"></script>
+<script>
+    {
+        const section = document.getElementById("currentRecipeUrlLogCard");
+        section.dataset.lazySection = "current-recipes";
+        section.dataset.lazyUrl = {{ url_for('main_bp.current_recipes_section')|tojson }};
+        section.dataset.lazyLoaded = "1";
+        window.recipeLibrary.mount(section);
+    }
+</script>
+{% if current_user and current_user.is_admin %}
+<script src="{{ url_for('static', filename='js/recipe-pdfs.js') }}"></script>
+{% endif %}
+{% endblock %}

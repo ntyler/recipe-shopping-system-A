@@ -9,7 +9,7 @@
         {{ shell.app_icon("home") }}<span>Home</span>
     </a>
     <a class="app-mobile-nav-link{% if active_item == 'recipes' %} is-active{% endif %}"
-       href="{{ '#recipesPage' if in_shell else home_href ~ '#recipesPage' }}"
+       href="{{ '#recipesPage' if in_shell else recipe_library_path|default(home_href) ~ '#recipesPage' }}"
        {% if in_shell %}data-app-nav-link data-app-nav-action="app-page" data-app-page-target="recipesPage" data-app-nav-target="recipesPage" data-app-nav-lazy-section="current-recipes"{% endif %}>
         {{ shell.app_icon("recipes") }}<span>Recipes</span>
     </a>

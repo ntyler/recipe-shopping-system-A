@@ -12,7 +12,7 @@
     <span class="app-nav-text">Home</span>
 </a>
 <a class="app-nav-link{% if active_item == 'recipes' %} is-active{% endif %}"
-   href="{{ '#recipesPage' if in_shell else home_href ~ '#recipesPage' }}"
+   href="{{ '#recipesPage' if in_shell else recipe_library_path|default(home_href) ~ '#recipesPage' }}"
    aria-label="Recipes"
    title="Recipes"
    data-tooltip="Recipes"

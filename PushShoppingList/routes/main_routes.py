@@ -547,34 +547,30 @@ def recipe_workspace_context(image_variants=None, include_detail_images=True):
 
 
 def current_recipes_context():
+    from PushShoppingList.services import recipe_library_index
+
     recipe_urls = recipe_url_rows()
     food_rules = load_food_rules()
+    return recipe_library_index.materialize(
+        recipe_urls, food_rules,
+        lambda projection: _build_recipe_library(recipe_urls, food_rules, projection),
+    )
+
+
+def _build_recipe_library(recipe_urls, food_rules, projection):
     current_rows = recipe_url_log_rows(
         recipe_urls,
         food_rules=food_rules,
         image_variants=("thumb", "card"),
         library=True,
+        projection=projection,
     )
     cards = [row.pop("library_card") for row in current_rows]
     ensure_unclassified_cookbook_for_recipes(current_rows)
     cookbook_assignments = recipe_cookbook_assignments()
     apply_cookbook_assignments_to_recipe_rows(cards, cookbook_assignments)
-    cookbook_view_data = lightweight_cookbook_view()
-
-    return {
-        "recipe_urls": recipe_urls,
-        "food_rules": food_rules,
-        "current_urls": cards,
-        "current_recipe_count": len(cards),
-        "cookbook_view": cookbook_view_data,
-        "cookbook_count": len(cookbook_view_data.get("cookbooks", [])),
-        "cookbook_recipe_count": sum(
-            len(cookbook.get("recipes", []))
-            for cookbook in cookbook_view_data.get("cookbooks", [])
-        ),
-        "ingredient_unit_config": unit_registry_payload(),
-        "ingredient_type_config": ingredient_types.ingredient_type_registry_payload(),
-    }
+    # Only the editor branch of the template needs the unit/type registries.
+    return {"current_urls": cards, "cookbook_view": lightweight_cookbook_view()}
 
 
 def cookbooks_context():
@@ -960,6 +956,7 @@ def meal_workspace_context(local_calendar_date, requested_meal_week, *, include_
             cookbook_assignments,
             image_variants=("card", "thumb"),
             recipe_ingredient_data=recipe_ingredient_data,
+            include_review=False,
         )
         if planned_recipe_rows
         else []
@@ -1015,6 +1012,7 @@ def shell_context(active_public_user=None):
         cookbook_assignments,
         image_variants=("card", "thumb"),
         recipe_ingredient_data=recipe_ingredient_data,
+        include_review=False,
     )
     cookbook_records_by_key = recipe_cookbook_index.get("records_by_key", {})
     for recipe in recipe_preview_rows:
@@ -4483,6 +4481,8 @@ def recipe_url_log_rows(
     recipe_ingredient_data=None,
     *,
     library=False,
+    projection=None,
+    include_review=True,
 ):
     rows = []
     recipe_ingredient_data = (
@@ -4496,6 +4496,16 @@ def recipe_url_log_rows(
         recipe_key = normalize_recipe_url_key(recipe["url"])
         recipe_data = load_saved_recipe_output(recipe["url"])
         recipe_meta = recipe_ingredient_data.get(recipe_key, {})
+        if projection is not None:
+            cached = projection.lookup(recipe, recipe_data, recipe_meta)
+            if cached is not None:
+                rows.append(cached)
+                continue
+        status = {}
+        if include_review:
+            def review():
+                return recipe_food_rule_status(recipe_data, food_rules=food_rules)
+            status = projection.review(recipe["url"], recipe_data, review) if projection else review()
         nutrition_summary = recipe_view_nutrition_summary(recipe_data.get("nutrition", {}))
         recipe_quantity = effective_recipe_quantity(recipe.get("quantity") or 1, recipe_data, recipe_meta)
         use_scaled_meta = scaled_recipe_metadata_matches(recipe_meta, recipe_quantity)
@@ -4534,7 +4544,7 @@ def recipe_url_log_rows(
             "inactive_time": recipe_data.get("inactive_time", ""),
             "cook_time": recipe_data.get("cook_time", ""),
             "total_time": recipe_data.get("total_time", ""),
-            "food_rule_status": recipe_food_rule_status(recipe_data, food_rules=food_rules),
+            "food_rule_status": status,
             "import_failure_status": recipe_import_failure_status(recipe_data),
             "rating": recipe_rating_for_view(recipe_data),
             "rating_stars": recipe_rating_stars_for_view(recipe_data),
@@ -4551,6 +4561,8 @@ def recipe_url_log_rows(
 
         if library:
             rows[-1]["library_card"] = recipe_library_card(rows[-1], recipe_data, recipe_meta)
+            if projection is not None:
+                projection.store(recipe["url"], rows[-1])
 
     return rows
 
@@ -6930,8 +6942,28 @@ def mobile_recipe_cards(cookbook=None, menu_store=None, *, discovery=False, only
     return cards
 
 
+@main_bp.route("/recipes")
+def recipes_page():
+    """Direct library opens don't need the dashboard, meal planner or stores."""
+    response = make_response(render_template(
+        "recipes.html",
+        current_user=current_public_user(),
+        is_guest_demo=is_guest_session(),
+        app_css_version=static_asset_version("css/app.css"),
+        app_js_version=static_asset_version("js/app.js"),
+        **current_recipes_context(),
+    ))
+    response.cache_control.private = True
+    response.cache_control.no_store = True
+    return response
+
+
 @main_bp.route("/sections/current-recipes")
 def current_recipes_section():
+    if request.args.get("view") == "prepare":
+        if current_public_user():
+            current_recipes_context()
+        return "", 204, {"Cache-Control": "private, no-store"}
     if request.args.get("view") == "cards":
         response = jsonify(cards=mobile_recipe_cards())
         response.cache_control.no_store = True
@@ -6941,7 +6973,7 @@ def current_recipes_section():
         current_user=current_public_user(),
         **current_recipes_context(),
         normalize=normalize,
-    )
+    ), {"Cache-Control": "private, no-store"}
 
 
 @main_bp.route("/sections/user-devices")

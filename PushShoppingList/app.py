@@ -511,6 +511,7 @@ def create_app(config=None):
             "notification_js_version": static_asset_version("js/notifications.js"),
             "notification_css_version": static_asset_version("css/notifications.css"),
             "recipe_edit_page_url": recipe_edit_page_url,
+            "recipe_library_path": url_for("main_bp.recipes_page"),
             "password_reset_email_configured": password_reset_email_configured(),
             "password_reset_sms_configured": password_reset_sms_configured(),
             "pending_two_factor_sign_in": bool(session.get("pending_2fa_user_id")),

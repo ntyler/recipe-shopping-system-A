@@ -6,6 +6,35 @@
 {% set app_search_id = "appGlobalSearch" %}
 {% set app_body_class = "account-action-token" if password_reset_token|default("") or two_factor_recovery_token|default("") or account_delete_token|default("") else "" %}
 
+{% block app_head %}
+<script>
+    // Hash routes never reach Flask. Start the authenticated library request as
+    // soon as the browser knows the destination, in parallel with app assets.
+    if (["#recipesPage", "#currentRecipeUrlLogCard"].includes(location.hash)) {
+        const url = new URL({{ url_for('main_bp.current_recipes_section')|tojson }}, location.href);
+        const response = fetch(url, {cache:"no-store", priority:"high",
+            headers:{"X-Requested-With":"fetch"}}).catch(() => null);
+        window.initialLibrary = {url:url.href, response};
+        addEventListener("hashchange", () => { delete window.initialLibrary; }, {once:true});
+    }
+    {% if recipe_library_path and current_user and current_recipe_count|default(0) %}
+    else if (!location.hash || location.hash === "#appPageHeader") {
+        // Warm only this account. No private card response is retained in JS.
+        addEventListener("load", () => {
+            const prepare = () => {
+                if (document.hidden || (location.hash && location.hash !== "#appPageHeader")) return;
+                fetch({{ url_for("main_bp.current_recipes_section", view="prepare")|tojson }},
+                      {cache:"no-store", priority:"low", headers:{"X-Requested-With":"fetch"}})
+                    .catch(() => {}); // The normal library request can always build on demand.
+            };
+            if (window.requestIdleCallback) requestIdleCallback(prepare, {timeout:1500});
+            else setTimeout(prepare, 300);
+        }, {once:true});
+    }
+    {% endif %}
+</script>
+{% endblock %}
+
 {# Update the calendar cookie before any requests for date-dependent content. #}
 {% block app_body_start %}
     <script>
@@ -53,6 +82,7 @@ data-performance-diagnostics="{{ '1' if performance_diagnostics_enabled else '0'
 data-user-id="{{ current_user.user_id if current_user else '' }}"
 data-viewer-user-id="{{ current_user.user_id if current_user else '' }}"
 data-app-initial-page="{{ initial_app_page|default('') }}"
+{% if recipe_library_path %}data-app-recipes-path="{{ recipe_library_path }}"{% endif %}
 {% if family_members is defined %}data-family-entry="settingsFamilyMembersPanel"{% endif %}
 {% endblock %}
 

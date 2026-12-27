@@ -8,6 +8,8 @@ from urllib.parse import parse_qs
 from urllib.parse import urlparse
 from urllib.parse import urlunparse
 
+from flask import g, has_request_context
+
 from PushShoppingList.services.request_security_service import build_canonical_url
 from PushShoppingList.services.user_account_service import current_user
 from PushShoppingList.services.storage_service import guest_data_root
@@ -28,6 +30,10 @@ def _private_viewer_user_id(viewer_user_id=None):
     """Return a viewer assertion without using it as workspace authority."""
 
     if viewer_user_id is None:
+        # The request hook already validated this account. Avoid rereading it
+        # for every thumbnail, editor link and PDF in the same collection.
+        if has_request_context() and getattr(g, "session_identity_validated", False):
+            return str(getattr(g, "authenticated_user_id", "") or "").strip()
         return str((current_user() or {}).get("user_id") or "")
     return str(viewer_user_id or "").strip()
 

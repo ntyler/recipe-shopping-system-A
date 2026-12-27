@@ -659,7 +659,7 @@ def test_meal_plan_routes_create_and_delete_real_entries(monkeypatch, isolated_m
 def test_desktop_workspace_wires_meal_planner_and_sidebar_controls():
     workspaces = read_text("PushShoppingList/templates/sections/app_workspaces.html")
     index = read_text("PushShoppingList/templates/index.html") + read_text("PushShoppingList/templates/sections/home_meals.html")
-    sidebar = read_text("PushShoppingList/templates/includes/app_sidebar.html")
+    header = read_text("PushShoppingList/templates/includes/app_header.html")
     script = read_text("PushShoppingList/static/js/app.js")
 
     assert 'id="mealPlannerPage"' in workspaces
@@ -703,7 +703,7 @@ def test_desktop_workspace_wires_meal_planner_and_sidebar_controls():
     assert "handleHomeMealThumbnailKeydown" in index
     assert 'onclick="return openHomeMealPlanSlot(this, event)"' in index
     assert '{% extends "layouts/app_layout.html" %}' in index
-    assert "data-app-sidebar-collapse" in sidebar
+    assert "data-app-sidebar-collapse" in header
     assert 'mealPlannerPage: "mealPlannerPage"' in script
     assert "function setAppSidebarCollapsed" in script
     assert "new MealPlanPanel(" in script
