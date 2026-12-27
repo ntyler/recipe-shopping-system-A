@@ -215,6 +215,7 @@
             }
             if (draft) closeEditor();
             update(data);
+            window.storesWorkspace?.invalidate();
             window.shoppingWorkspace?.refresh();
             notify(message);
             if (root.getClientRects().length) {

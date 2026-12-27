@@ -434,7 +434,7 @@
                 btn('address',(a.label||'Saved address')+' · '+a.full_address,'data-id="'+escape(a.id)+'"')).join('')}
             <h3>Shopping method</h3>${methodControls()}
             <div class="shop-stores"><h3 id="shopPreferredStore">Preferred store</h3>
-                <a class="shop-link" href="${home}#storesPage">Manage stores</a></div>
+                <a class="shop-link" href="${document.getElementById('storesPage') ? '#storesPage' : '/stores'}">Manage stores</a></div>
             <div role="radiogroup" aria-labelledby="shopPreferredStore">
                 ${places.map(p=>`<label><input type="radio" name="preferred-store" data-shop="place" data-id="${escape(p.id)}" ${p.id===state.location?'checked':''}>
                     <span>${escape(p.label)}${p.address?'<small>'+escape(p.address)+'</small>':''}</span></label>`).join('')}
@@ -561,7 +561,7 @@
             }
             priorNav=[...document.querySelectorAll('.app-sidebar a.app-nav-link')].map(a=>[a,a.classList.contains('is-active')]);
             for (const [a] of priorNav) {
-                const store=a.hash==='#storesPage';
+                const store=a.hash==='#storesPage' || a.pathname==='/stores';
                 a.classList.toggle('is-active',store);
                 if (store) a.setAttribute('aria-current','page');
                 else a.removeAttribute('aria-current');
@@ -686,6 +686,7 @@
             if (window.homeAddressWorkspace?.editing()) return;
             const result=await api('',{action:'address',id});
             window.homeAddressWorkspace?.update(result);
+            window.storesWorkspace?.invalidate();
             modal.close();
             await refresh();
             channel?.postMessage('changed');

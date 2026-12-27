@@ -220,7 +220,8 @@
             </article>
             <article class="app-page-rail-card">
                 <h3>My Stores</h3>
-                <ul class="app-page-media-list">
+                <template data-shopping-store-icon><span class="app-page-thumb-icon">{{ shell.app_icon("stores") }}</span></template>
+                <ul class="app-page-media-list" data-shopping-stores>
                     {% for store_key in enabled_stores[:5] %}
                         {% set store = available_stores.get(store_key, {}) %}
                         <li><span class="app-page-thumb-icon">{{ shell.app_icon("stores") }}</span><span>{{ store.label or store_key }}</span></li>
@@ -228,7 +229,7 @@
                         <li>No enabled stores yet.</li>
                     {% endfor %}
                 </ul>
-                <a class="app-page-rail-link" href="{{ url_for('main_bp.index') if shopping_only else '' }}#storesPage" data-app-nav-link data-app-nav-action="app-page" data-app-page-target="storesPage" data-app-nav-target="storesPage">Manage stores</a>
+                <a class="app-page-rail-link" href="{{ url_for('main_bp.stores_page') if shopping_only else '#storesPage' }}" data-app-nav-link data-app-nav-action="app-page" data-app-page-target="storesPage" data-app-nav-target="storesPage">Manage stores</a>
             </article>
             <article class="app-page-rail-card app-page-soft-card">
                 <h3>Need Ideas?</h3>
@@ -703,89 +704,7 @@
 
 {% endif %}
 {% if not planner_only %}
-<section id="storesPage"
-         class="app-page-workspace app-page-workspace-stores"
-         data-app-page-workspace
-         hidden>
-    <div class="app-page-heading-row">
-        <div>
-            <h2>Stores</h2>
-            <p>Manage enabled stores and the store links used by shopping workflows.</p>
-        </div>
-        <div class="app-page-actions">
-            <a class="app-page-primary-action"
-               href="#storeOptionsSection"
-               data-app-nav-link
-               data-app-nav-action="settings-section"
-               data-settings-section-target="stores-shopping"
-               data-app-nav-target="storeOptionsSection">
-                {{ shell.svg_icon("plus") }}
-                <span>Add Store</span>
-            </a>
-        </div>
-    </div>
-
-    <div class="app-page-layout">
-        <div class="app-page-main-column">
-            <section class="app-page-table-card">
-                <div class="app-page-stat-strip">
-                    <article><strong>{{ available_stores | length }}</strong><span>Saved Stores</span></article>
-                    <article><strong>{{ enabled_stores | length }}</strong><span>Enabled</span></article>
-                    <article><strong data-saved-location-count>{{ home_address_history | length }}</strong><span>Saved Locations</span></article>
-                    <article><strong>Links</strong><span>Store Actions</span></article>
-                </div>
-                <div class="app-page-table-wrap">
-                    <table class="app-page-table">
-                        <thead>
-                            <tr>
-                                <th>Store</th>
-                                <th>Type</th>
-                                <th>Connection</th>
-                                <th>Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for store_key, store in available_stores.items() %}
-                                {% set store_logo_text = {"aldi": "ALDI", "kroger": "Kroger", "walmart": "Walmart", "meijer": "meijer", "target": "Target", "costco": "Costco"}.get(store_key, (store.label or store_key)[:2]|upper) %}
-                                <tr>
-                                    <td>
-                                        <div class="app-page-store-cell">
-                                            <span class="app-page-store-logo store-logo store-logo-{{ store_key|replace('_', '-') }}">{{ store_logo_text }}</span>
-                                            <div><strong>{{ store.label or store_key }}</strong><span>{{ store.url or "Store link not configured" }}</span></div>
-                                        </div>
-                                    </td>
-                                    <td>{% if store_key in enabled_stores %}<span class="app-page-pill">Enabled</span>{% else %}<span class="app-page-pill app-page-pill-muted">Saved</span>{% endif %}</td>
-                                    <td>{% if store_key in enabled_stores %}<strong class="app-page-positive">Enabled</strong>{% else %}<span class="app-page-muted">Not enabled</span>{% endif %}</td>
-                                    <td>
-                                        {% if store.url %}<a class="app-page-table-action" href="{{ store.url }}" target="_blank" rel="noopener noreferrer">Open Store</a>{% endif %}
-                                        <a class="app-page-table-action" href="#storeOptionsSection" data-app-nav-link data-app-nav-action="settings-section" data-settings-section-target="stores-shopping" data-app-nav-target="storeOptionsSection">Manage</a>
-                                    </td>
-                                </tr>
-                            {% else %}
-                                <tr><td colspan="4">No stores configured yet.</td></tr>
-                            {% endfor %}
-                        </tbody>
-                    </table>
-                </div>
-            </section>
-        </div>
-        <aside class="app-page-rail" aria-label="Store summary">
-            <article class="app-page-rail-card app-page-metric-card">
-                <span class="app-page-rail-icon">{{ shell.app_icon("stores") }}</span>
-                <h3>Store Summary</h3>
-                <strong>{{ enabled_stores | length }}</strong>
-                <span>Stores Enabled</span>
-            </article>
-            <article class="app-page-rail-card">
-                <h3>Tips &amp; Tools</h3>
-                <ul class="app-page-link-list">
-                    <li><a href="#priceComparisonPage" data-app-nav-link data-app-nav-action="app-page" data-app-page-target="priceComparisonPage" data-app-nav-target="priceComparisonPage">Compare prices</a></li>
-                    <li><a href="#storeOptionsSection" data-app-nav-link data-app-nav-action="settings-section" data-settings-section-target="stores-shopping" data-app-nav-target="storeOptionsSection">Store link settings</a></li>
-                </ul>
-            </article>
-        </aside>
-    </div>
-</section>
+{% include "sections/stores_slot.html" %}
 
 <section id="priceComparisonPage"
          class="app-page-workspace app-page-workspace-prices"
@@ -852,7 +771,7 @@
             </article>
             <article class="app-page-rail-card">
                 <h3>Best Prices By Store</h3>
-                <ul class="app-page-link-list">
+                <ul class="app-page-link-list" data-price-stores>
                     {% for store_key in enabled_stores[:5] %}
                         {% set store = available_stores.get(store_key, {}) %}
                         <li><a href="#storeOptionsSection" data-app-nav-link data-app-nav-action="settings-section" data-settings-section-target="stores-shopping" data-app-nav-target="storeOptionsSection">{{ store.label or store_key }}</a></li>

@@ -49,7 +49,7 @@ DEFAULT_ENABLED_STORES = ["meijer", "aldi"]
 STORE_SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
 
 
-def load_store_settings():
+def load_store_settings(*, include_credentials=True):
     data = {
         "stores": deepcopy_stores(DEFAULT_STORES),
         "enabled_stores": list(DEFAULT_ENABLED_STORES),
@@ -90,6 +90,10 @@ def load_store_settings():
         if not isinstance(store, dict):
             continue
 
+        if not include_credentials:
+            strip_store_credentials(store)
+            continue
+
         credential = store_credentials_from_store(store)
         if credential:
             legacy_credentials[store_key] = credential
@@ -103,8 +107,24 @@ def load_store_settings():
     if needs_legacy_cleanup:
         save_store_settings(data)
 
-    apply_store_credentials(data)
+    if include_credentials:
+        apply_store_credentials(data)
     return data
+
+
+def set_store_enabled(store_key, enabled):
+    """Change just one membership without replacing other stores from a stale form."""
+    with STORE_SETTINGS_LOCK:
+        settings = load_store_settings()
+        if store_key not in settings["stores"]:
+            return None
+        keys = settings["enabled_stores"]
+        if enabled != (store_key in keys):
+            settings["enabled_stores"] = (
+                keys + [store_key] if enabled else [key for key in keys if key != store_key]
+            )
+            save_store_settings(settings)
+        return settings["enabled_stores"]
 
 
 def save_enabled_stores(enabled_stores):

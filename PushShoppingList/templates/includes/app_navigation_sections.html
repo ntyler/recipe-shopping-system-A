@@ -77,7 +77,7 @@
 
 <div class="app-nav-section-title">SHOP</div>
 <a class="app-nav-link{% if active_item == 'stores' %} is-active{% endif %}"
-   href="{{ '#storesPage' if in_shell else home_href ~ '#storesPage' }}"
+   href="{{ '#storesPage' if in_shell else url_for('main_bp.stores_page') }}"
    aria-label="Stores"
    title="Stores"
    data-tooltip="Stores"

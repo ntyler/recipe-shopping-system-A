@@ -50,6 +50,7 @@
 {% endblock %}
 
 {% block app_styles %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/stores-workspace.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/planner-stream.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/subscription-plans.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/feedback-tickets.css', v=tickets_css_version) }}">
@@ -77,6 +78,7 @@ data-performance-diagnostics="{{ '1' if performance_diagnostics_enabled else '0'
 data-user-id="{{ current_user.user_id if current_user else '' }}"
 data-viewer-user-id="{{ current_user.user_id if current_user else '' }}"
 data-app-initial-page="{{ initial_app_page|default('') }}"
+data-app-stores-path="{{ url_for('main_bp.stores_page') if not is_guest_demo else '' }}"
 data-app-planner-path="{{ url_for('main_bp.meal_planner_page') if not is_guest_demo else '' }}"
 data-app-pantry-path="{{ url_for('main_bp.pantry_page') if not is_guest_demo else '' }}"
 data-app-shopping-path="{{ url_for('main_bp.shopping_lists_page') }}"
@@ -428,6 +430,7 @@ data-app-menus-path="{{ url_for('menu_bp.menus_page') }}"
 <script src="{{ url_for('static', filename='js/mobile-cookbooks.js', v=mobile_cookbooks_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/pantry-receipts.js', v=receipts_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/pantry-cleanup.js', v=cleanup_js_version) }}"></script>
+<script src="{{ url_for('static', filename='js/stores-workspace.js') }}"></script>
 <script src="{{ url_for('static', filename='js/pantry-workspace.js', v=pantry_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/master-data-alias-editor.js', v=alias_js) }}" defer></script>
 <script src="{{ url_for('static', filename='js/family-members.js', v=family_members_js_version) }}" defer></script>

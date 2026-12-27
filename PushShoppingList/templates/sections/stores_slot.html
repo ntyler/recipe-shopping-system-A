@@ -1,0 +1,88 @@
+{% import "includes/app_shell_macros.html" as shell %}
+{% set stores_route = store_catalog is defined %}
+{% macro store_settings_link() %}
+href="{{ '/' if stores_route else '' }}#storeOptionsSection"
+{% if not stores_route %}data-app-nav-link data-app-nav-action="settings-section" data-settings-section-target="stores-shopping" data-app-nav-target="storeOptionsSection"{% endif %}
+{% endmacro %}
+<section id="storesPage" class="app-page-workspace app-page-workspace-stores" data-app-page-workspace hidden>
+    <div class="app-page-heading-row">
+        <div>
+            <h2>Stores</h2>
+            <p>Choose which stores to use for shopping and price comparisons.</p>
+        </div>
+        <div class="app-page-actions">
+            <button class="app-page-primary-action" type="button" data-store-action="add" hidden>
+                {{ shell.svg_icon("plus") }} Add Store
+            </button>
+        </div>
+    </div>
+    <div class="app-page-layout">
+        <div class="app-page-main-column">
+            <section class="app-page-table-card" aria-label="Saved stores">
+                <div class="app-page-stat-strip">
+                    <article><strong data-store-count>—</strong><span>Saved stores</span></article>
+                    <article><strong data-store-enabled>—</strong><span>Enabled</span></article>
+                    <article><strong data-saved-location-count>—</strong><span>Saved addresses</span></article>
+                </div>
+                <div class="stores-toolbar">
+                    <input type="search" placeholder="Search stores" aria-label="Search stores" maxlength="200" autocomplete="off">
+                    <select aria-label="Filter stores" data-store-filter>
+                        <option value="all">All stores</option>
+                        <option value="enabled">Enabled</option>
+                        <option value="disabled">Disabled</option>
+                        <option value="with">With location</option>
+                        <option value="without">No location</option>
+                    </select>
+                    <select aria-label="Sort stores" data-store-sort>
+                        <option value="saved">Saved order</option>
+                        <option value="az">Name A–Z</option>
+                        <option value="za">Name Z–A</option>
+                        <option value="enabled">Enabled first</option>
+                        <option value="nearest">Nearest first</option>
+                    </select>
+                </div>
+                <div class="stores-progress">
+                    <span role="status" data-store-status>Loading stores…</span>
+                    <button type="button" data-store-action="clear" hidden>Reset</button>
+                    <button type="button" data-store-action="retry" hidden>Retry</button>
+                </div>
+                <div data-store-error role="alert"></div>
+                <div class="stores-list" role="list" aria-label="Stores"></div>
+            </section>
+        </div>
+        <aside class="app-page-rail" aria-label="Store summary">
+            <article class="app-page-rail-card app-page-metric-card">
+                <span class="app-page-rail-icon">{{ shell.app_icon("stores") }}</span>
+                <h3>Store Summary</h3>
+                <strong data-store-enabled>—</strong>
+                <span>Stores Enabled</span>
+            </article>
+            <article class="app-page-rail-card">
+                <h3>Tips &amp; Tools</h3>
+                <ul class="app-page-link-list">
+                    <li><button type="button" data-shop="browse">Browse saved products</button></li>
+                    <li><a href="{{ '/' if stores_route else '' }}#priceComparisonPage" {% if not stores_route %}data-app-nav-link data-app-nav-action="app-page" data-app-page-target="priceComparisonPage" data-app-nav-target="priceComparisonPage"{% endif %}>Compare prices</a></li>
+                    <li><a {{ store_settings_link() }}>Store link settings</a></li>
+                </ul>
+            </article>
+        </aside>
+    </div>
+    <dialog class="app-dialog stores-dialog" aria-labelledby="storesDialogTitle">
+        <form class="app-dialog-card">
+            <div class="app-dialog-header">
+                <h3 id="storesDialogTitle">Manage store</h3>
+                <button type="button" class="app-dialog-close" data-store-action="cancel" aria-label="Close">&times;</button>
+            </div>
+            <label>Store name<input name="store_label" required maxlength="160" autocomplete="off"></label>
+            <label>Search URL<input name="store_url" type="url" placeholder="https://" autocomplete="off"></label>
+            <label>Store selector URL<input name="urlStoreSelector" type="url" placeholder="https://" autocomplete="off"></label>
+            <a {{ store_settings_link() }}>Store login and location settings</a>
+            <div role="alert"></div>
+            <div class="stores-actions">
+                <button type="button" data-store-action="delete">Remove</button>
+                <button type="button" data-store-action="cancel">Cancel</button>
+                <button type="submit" class="app-page-primary-action">Save</button>
+            </div>
+        </form>
+    </dialog>
+</section>

@@ -588,13 +588,15 @@ function appShellUpdateHash(targetId, replace = false) {
         const shoppingPath = document.body.dataset.appShoppingPath;
         const pantryPath = document.body.dataset.appPantryPath;
         const plannerPath = document.body.dataset.appPlannerPath;
+        const storesPath = document.body.dataset.appStoresPath;
         if (targetId !== "mealPlannerPage") {
             url.searchParams.delete("meal_week");
             url.searchParams.delete("planner_view");
         }
-        if (libraryPath && document.body.dataset.appShellMode === "spa" && ["/", libraryPath, cookbooksPath, menusPath, shoppingPath, pantryPath, plannerPath].includes(url.pathname)) {
+        if (libraryPath && document.body.dataset.appShellMode === "spa" && ["/", libraryPath, cookbooksPath, menusPath, shoppingPath, pantryPath, plannerPath, storesPath].includes(url.pathname)) {
             const isCookbook = cookbooksPath && /^cookbooks(Card|Page)(\/|$)/.test(targetId);
-            url.pathname = plannerPath && targetId === "mealPlannerPage" ? plannerPath :
+            url.pathname = !url.search && storesPath && targetId === "storesPage" ? storesPath :
+                plannerPath && targetId === "mealPlannerPage" ? plannerPath :
                 !url.search && pantryPath && /^(aiPantry|pantryPage|pantryItem-)/.test(targetId) ? pantryPath :
                 !url.search && shoppingPath && ["shoppingListsPage","shoppingViewsSection","sectionView","storeView"].includes(targetId) ? shoppingPath :
                 !url.search && menusPath && targetId === "menusPage" ? menusPath :
@@ -756,6 +758,7 @@ function hideAppPageWorkspaces(exceptPage = null) {
     document.querySelectorAll("[data-app-page-workspace]").forEach(page => {
         if (page !== exceptPage) {
             // A late inventory response restores the remembered panel after inserting its markup.
+            if (page.id === "storesPage" && !page.hidden) window.storesWorkspace?.leave();
             if (page.id === "mealPlannerPage" && !page.hidden) window.PlannerStream?.leave(page);
             if (page.dataset.importMode && !page.hidden) window.importWorkspace?.leave(page);
             if (page.id === "pantryPage" && !page.hidden) {
@@ -864,6 +867,11 @@ async function openAppPage(pageId, options = {}) {
     }
 
     const targetId = options.targetId || "";
+    if (pageId === "storesPage" && window.storesWorkspace) {
+        if (options.updateHash !== false) appShellUpdateHash(pageId);
+        window.storesWorkspace.open();
+        return false;
+    }
     if (pageId === "menusPage" && window.menuLibrary) {
         if (options.updateHash !== false) appShellUpdateHash("menusPage");
         await window.menuLibrary.open();
@@ -1475,6 +1483,11 @@ function initAppShellNavigation() {
     let restoredLocation = "";
     window.addEventListener("popstate", () => {
         restoredLocation = "";
+        if (window.storesWorkspace && targetIdFromHash() === "storesPage") {
+            restoredLocation = location.href;
+            openAppPage("storesPage", {updateHash: false, scroll: false});
+            return;
+        }
         if (window.mobileCookbooks && (targetIdFromHash() === "cookbooksCard" ||
                 (location.pathname === document.body.dataset.appCookbooksPath && !location.hash))) {
             // Crossing between the SPA and the cookbook URL can fire popstate alone.
@@ -1483,7 +1496,8 @@ function initAppShellNavigation() {
             return;
         }
         if (document.body.dataset.appShellMode !== "spa") return;
-        if (settingsSectionFromTargetId(targetIdFromHash()) ||
+        if (document.querySelector("#storesPage:not([hidden])") ||
+                settingsSectionFromTargetId(targetIdFromHash()) ||
                 document.querySelector("[data-settings-workspace]:not([hidden])") ||
                 targetIdFromHash() === "settingsFamilyMembersPanel" ||
             document.querySelector("#settingsFamilyMembersPanel:not([hidden])") ||
@@ -68162,6 +68176,7 @@ async function runFindNearestStores(form, button) {
             : "Nearest stores updated.";
 
         try {
+            window.storesWorkspace?.invalidate();
             await refreshStoreMarkup({ cacheBust: true });
         } catch (refreshErr) {
             console.warn("Nearest stores were resolved, but the store markup refresh failed.", refreshErr);
@@ -68266,6 +68281,7 @@ async function saveStoreToggle(toggle) {
 async function saveStoreOptionsForm(form) {
     try {
         await submitStoreForm(form);
+        window.storesWorkspace?.invalidate();
         await refreshStoreMarkup();
         return true;
     } catch (err) {
@@ -68606,6 +68622,7 @@ async function addStore(event) {
     try {
         await submitStoreForm(form);
         closeAddStoreModal({ reset: true, returnFocus: false });
+        window.storesWorkspace?.invalidate();
         await refreshStoreMarkup();
     } catch (err) {
         console.warn("Unable to add store in the background.", err);
@@ -68638,6 +68655,7 @@ async function saveStoreDetailsForm(form) {
         updateStoreDetailsFromForm(form);
         syncStoreEditFormDefaults(form);
         closeStoreEditModal({ returnFocus: false });
+        window.storesWorkspace?.invalidate();
         await refreshStoreMarkup({ cacheBust: true });
     } catch (err) {
         console.warn("Unable to save store details in the background.", err);
@@ -68829,6 +68847,7 @@ async function deleteStore(event, message) {
 
     try {
         await submitStoreForm(form);
+        window.storesWorkspace?.invalidate();
         await refreshStoreMarkup();
     } catch (err) {
         console.warn("Unable to delete store in the background.", err);
@@ -68882,6 +68901,7 @@ async function selectNearbyStoreLocation(button) {
             throw new Error((data && data.error) || "Unable to select store location.");
         }
 
+        window.storesWorkspace?.invalidate();
         await refreshStoreMarkup({ cacheBust: true });
         showRecipeQuantityUpdatedMessage("", "", "", "Store location selected.");
     } catch (err) {

@@ -185,6 +185,7 @@ from PushShoppingList.services.shopping_list_service import load_items
 from PushShoppingList.services.shopping_list_service import add_items
 from PushShoppingList.services.shopping_list_service import save_items
 from PushShoppingList.services.shopping_list_service import save_recipe_option_selections
+from PushShoppingList.services.store_directory_service import store_catalog
 from PushShoppingList.services.store_settings_service import clean_store_settings
 from PushShoppingList.services.store_settings_service import load_store_settings
 from PushShoppingList.services.firebase_auth_service import firebase_web_config
@@ -986,6 +987,22 @@ def planner_week_context():
                 planner_thumbnails=thumbnails[:4], meal_plan_recipe_options=[], initial_app_page="mealPlannerPage")
 
 
+@main_bp.get("/stores")
+def stores_page():
+    user = current_public_user()
+    if not user:
+        return redirect(url_for("main_bp.index", _anchor="storesPage"))
+    validate_master_data_viewer_scope()
+
+    response = make_response(render_template(
+        "sections/stores_page.html", store_catalog=store_catalog(),
+        current_user=user, is_guest_demo=False, app_css_version=static_asset_version("css/app.css"),
+        app_js_version=static_asset_version("js/app.js"),
+    ))
+    response.cache_control.no_store = True
+    return response
+
+
 @main_bp.get("/meal-planner")
 def meal_planner_page():
     user = current_public_user()
@@ -1126,7 +1143,7 @@ def shell_context(active_public_user=None):
          "recipe_count": len(book["recipes"]), "recipes": []}
         for book in recipe_cookbook_index["cookbooks"]
     ]}
-    store_settings = load_store_settings()
+    store_settings = load_store_settings(include_credentials=False)
     pantry_items = pantry_items_for_view(request_local_calendar_date(), include_receipts=False)
     requested_meal_week = str(request.args.get("meal_week") or "").strip()
     meal_context = meal_workspace_context(

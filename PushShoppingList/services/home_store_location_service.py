@@ -86,7 +86,7 @@ def normalize_saved_store_locations(store_locations):
         cleaned = dict(location)
         nearby = cleaned.get("nearby_locations")
         if not isinstance(nearby, list):
-            nearby = [cleaned] if cleaned.get("address") else []
+            nearby = [dict(cleaned)] if cleaned.get("address") else []
 
         cleaned["nearby_locations"] = [
             item

@@ -1,0 +1,23 @@
+{% extends "layouts/app_layout.html" %}
+{% set app_page_title = "Stores · AI Pantry" %}
+{% set app_active_nav_item = "stores" %}
+{% set app_shell_mode = "route" %}
+{% set app_search_id = "storesGlobalSearch" %}
+{% block app_head %}
+<link rel="preload" as="script" href="{{ url_for('static', filename='js/app.js', v=app_js_version) }}">
+<link rel="preload" as="script" href="{{ url_for('static', filename='js/stores-workspace.js') }}">
+{% endblock %}
+{% block app_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/stores-workspace.css') }}">
+{% endblock %}
+{% block app_body_attributes %}
+data-user-id="{{ current_user.user_id }}" data-viewer-user-id="{{ current_user.user_id }}"
+data-app-initial-page="storesPage"
+{% endblock %}
+{% block app_content %}
+{% include "sections/stores_slot.html" %}
+<script type="application/json" id="storesInitial">{{ store_catalog|tojson }}</script>
+{% endblock %}
+{% block workspace_start %}
+<script src="{{ url_for('static', filename='js/stores-workspace.js') }}"></script>
+{% endblock %}

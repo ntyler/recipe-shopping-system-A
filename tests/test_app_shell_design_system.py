@@ -521,7 +521,10 @@ def test_app_workspaces_define_mockup_style_individual_pages():
     assert 'include "sections/pantry_slot.html"' in template
     pantry_slot = read_text("PushShoppingList/templates/sections/pantry_slot.html")
     assert 'id="pantryPage"' in pantry_slot
-    assert 'id="storesPage"' in template
+    assert 'include "sections/stores_slot.html"' in template
+    stores = read_text("PushShoppingList/templates/sections/stores_slot.html")
+    assert 'id="storesPage"' in stores
+    assert 'data-store-filter' in stores
     assert 'id="priceComparisonPage"' in template
     assert 'id="importPage"' in template
     assert 'id="recipeUrlsPage"' in template
@@ -531,8 +534,9 @@ def test_app_workspaces_define_mockup_style_individual_pages():
     assert 'id="menuDocumentPage"' in template
     assert 'id="notificationsPage"' in template
     assert 'data-app-page-workspace' in template
-    assert 'store-logo-{{ store_key|replace(\'_\', \'-\') }}' in template
-    assert '"kroger": "Kroger"' in template
+    stores_js = read_text("PushShoppingList/static/js/stores-workspace.js")
+    assert 'store-logo-' in stores_js
+    assert 'kroger: "Kroger"' in stores_js
     assert 'id="currentRecipeUrlLogCard"' in template
     assert 'id="cookbooksCard"' in template
     assert 'id="shoppingViewsSection"' in template
