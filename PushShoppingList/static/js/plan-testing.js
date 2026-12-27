@@ -171,7 +171,8 @@
         quick.querySelector('a').onclick = () => quick.hidePopover();
         quick.ontoggle = () => {
             if (!quick.matches(':popover-open')) return;
-            const box = badge.getBoundingClientRect();
+            const anchor = badge.closest('[data-profile-menu]')?.querySelector('[data-profile-menu-trigger]') || badge;
+            const box = anchor.getBoundingClientRect();
             quick.style.top = box.bottom + 6 + 'px';
             quick.style.left = Math.max(8, box.right - quick.offsetWidth) + 'px';
         };

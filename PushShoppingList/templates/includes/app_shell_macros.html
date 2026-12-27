@@ -623,6 +623,9 @@
             </div>
         </div>
 
+        {% if not is_guest_demo %}
+        <div class="app-profile-menu-section app-mobile-actions" role="group" aria-label="Quick actions"></div>
+        {% endif %}
         <div class="app-profile-menu-section" role="group" aria-labelledby="appProfileMenuAccountLabel">
             <div id="appProfileMenuAccountLabel" class="app-profile-menu-section-label">ACCOUNT</div>
             <a class="app-profile-menu-item"

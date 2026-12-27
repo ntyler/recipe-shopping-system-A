@@ -176,7 +176,13 @@ def test_scan_only_matches_exact_package_in_live_session(shop):
 
 
 def test_shopping_browser(shop, monkeypatch):
+    from uuid import UUID
+    from test_package_checks import SESSION
+    from PushShoppingList.routes import recipe_routes
     from PushShoppingList.services import user_account_service
+    # The initial streamed preview creates its session on the server, before
+    # the browser can supply the ID of the fixture's pre-staged scan.
+    monkeypatch.setattr(recipe_routes, "uuid4", lambda: UUID(hex=SESSION))
     monkeypatch.setattr(user_account_service, "ADMIN_EMAIL", "user-a@example.com")
     with shop.app.test_request_context("/"):
         session["user_id"] = "user-a"

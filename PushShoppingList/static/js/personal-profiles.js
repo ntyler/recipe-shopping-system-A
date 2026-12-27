@@ -26,6 +26,11 @@
         trigger.querySelector("b").textContent=label;
         trigger.title="Shopping for "+label;
         trigger.setAttribute("aria-label",trigger.title);
+        const avatar=document.querySelector("[data-profile-menu-trigger]");
+        const alternate=d.selected.length!==1 || d.selected[0]!=="me";
+        avatar?.toggleAttribute("data-shopping-for-others",alternate);
+        if (alternate) avatar?.setAttribute("aria-description",trigger.title);
+        else avatar?.removeAttribute("aria-description");
         const pin=d.lists.current;
         const list=document.querySelector("[data-list-people]");
         if (list) list.textContent=pin?"List pinned to "+(pin.includes("*")?"Entire Household":pin.map(id=>d.people.find(p=>p.id===id)?.name||"Unavailable").join(", ")):"List follows Shopping for";

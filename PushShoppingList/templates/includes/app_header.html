@@ -17,12 +17,12 @@
     <button type="button" class="shop-menu" data-app-sidebar-collapse aria-label="Collapse sidebar">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 5h20M2 12h20M2 19h20"/></svg>
     </button>
-    <a class="app-topbar-brand" href="{{ home_href }}">
+    <a class="app-topbar-brand" href="{{ home_href }}" aria-label="AI Pantry home">
         {{ shell.brand_mark() }}
         <span>AI Pantry</span>
     </a>
     <div class="app-header-search">
-        <form class="app-global-search"
+        <form class="app-global-search" id="{{ search_id }}Form"
               action="{{ url_for('main_bp.global_search_results_route') }}"
               method="get"
               role="search"
@@ -108,6 +108,11 @@
             <template data-global-search-icon-template="pages">{{ shell.svg_icon("search") }}</template>
         </div>
         </form>
+        <button class="app-mobile-favorites" type="button" form="{{ search_id }}Form"
+                aria-label="Search favorite recipes" aria-pressed="{{ 'true' if search_favorites_enabled else 'false' }}"
+                onclick="return toggleGlobalAppSearchFavorites(this.form)">
+            {{ shell.svg_icon("star") }}
+        </button>
     </div>
     <div class="app-toolbar-actions" aria-label="Quick actions">
         {% if plan_tester %}

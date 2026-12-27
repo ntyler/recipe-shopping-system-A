@@ -40,7 +40,8 @@ module.exports = async function testReading({page, preview, render, click, base,
         assert(await checklist.isChecked());
         if (width < 768) {
             assert(await page.locator('.reading-mobile-tools .app-global-search').isVisible());
-            assert(await page.locator('.reading-mobile-tools .pp-trigger').isVisible());
+            assert(await page.locator('.reading-mobile-tools .app-mobile-favorites').isVisible());
+            assert.equal(await page.locator('.app-mobile-actions .pp-trigger').count(),1);
             assert(await find('.reading-nav > button').isVisible());
         }
     }

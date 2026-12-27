@@ -378,7 +378,6 @@
 @media screen and (max-width:767px) {
     .recipe-preview-active .app-shell { --app-toolbar-height:58px; }
     .recipe-preview-active .app-topbar .app-brand-mark { flex-basis:32px; width:32px; height:32px; }
-    #recipePreviewPage .reading-mobile-tools .pp-trigger span { position:static; width:auto; height:auto; clip-path:none; }
     #recipePreviewPage .recipe-preview-actions .recipe-preview-options { grid-template-columns:minmax(0,1fr); }
     #recipePreviewPage .recipe-preview-actions .recipe-preview-visibility { grid-template-columns:repeat(2,minmax(0,1fr)); }
     #recipePreviewPage .recipe-preview-heading .recipe-preview-actions > button { padding-inline:5px; }
@@ -432,9 +431,6 @@
     .reading-menu svg { width:24px; height:24px; }
     .reading-mobile-tools { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; margin:0 0 10px; }
     #recipePreviewPage .reading-mobile-tools .app-header-search { grid-row:auto; width:100%; }
-    #recipePreviewPage .reading-mobile-tools .pp-trigger { display:flex; gap:8px; width:100%; justify-content:flex-start; max-width:none; min-height:44px; background:var(--panel); border:var(--line); }
-    #recipePreviewPage .reading-mobile-tools .pp-trigger span { display:inline; font-size:15px; }
-    #recipePreviewPage .reading-mobile-tools .pp-trigger b { display:inline; }
     #recipePreviewPage .recipe-preview-actions { gap:6px; justify-content:space-between; }
     #recipePreviewPage .recipe-save-heading nav { display:none; }
     #recipePreviewPage .recipe-preview-heading { gap:6px; margin:0 0 10px; }

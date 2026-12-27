@@ -171,7 +171,7 @@ const {cookie,totals,estimates,mealHtml}=JSON.parse(fs.readFileSync(0,'utf8'));
         await page.setViewportSize({width:390,height:844});
         await page.keyboard.press('Escape');
         assert.ok(await loc('.app-topbar .app-global-search').isVisible());
-        assert.ok(await loc('.app-topbar .pp-trigger').isVisible());
+        assert.equal(await loc('.app-mobile-actions .pp-trigger').count(),1);
         assert.ok(await loc('#appContent').evaluate(n=>n.inert && getComputedStyle(n).opacity==='0'));
         const mobileProduct=await snap('phone-product');
         assert.ok(mobileProduct['#shopProduct'][4]<=1 && mobileProduct['.app-topbar'][4]<=1);
@@ -205,6 +205,11 @@ const {cookie,totals,estimates,mealHtml}=JSON.parse(fs.readFileSync(0,'utf8'));
         assert.ok(await page.evaluate(()=>document.activeElement.closest('#appMobileNavigationDrawer')!==null));
         await page.keyboard.press('Escape');
         await loc('.shop-menu:focus').waitFor();
+        await click('#appProfileMenuTrigger');
+        await click('.app-mobile-actions .shop-location');
+        await loc('.shop-location-dialog[open]').waitFor();
+        await page.keyboard.press('Escape');
+        await loc('#appProfileMenuTrigger:focus').waitFor();
         await click('.shop-cart');
         await snap('phone-list');
         await page.keyboard.press('Escape');
@@ -223,11 +228,44 @@ const {cookie,totals,estimates,mealHtml}=JSON.parse(fs.readFileSync(0,'utf8'));
         await snap('history');
         await page.keyboard.press('Escape');
         await page.goto(base+'/#shoppingListsPage');
+        for(const width of [320,360,375,430]) {
+            await page.setViewportSize({width,height:844});
+            await paint();
+            const fits=await page.evaluate(()=>{
+                const cart=document.querySelector('.shop-cart');
+                const count=cart.querySelector('span');
+                const badge=document.querySelector('.notice-badge');
+                const original=[count.textContent,badge.textContent,badge.hidden];
+                try {
+                    badge.hidden=false;
+                    count.textContent=badge.textContent='99+';
+                    const box=cart.getBoundingClientRect();
+                    return badge.getBoundingClientRect().right < box.left
+                        && count.getBoundingClientRect().right <= box.right
+                        && box.right <= document.querySelector('#appProfileMenuTrigger').getBoundingClientRect().left
+                        && cart.scrollWidth<=cart.clientWidth;
+                } finally {
+                    [count.textContent,badge.textContent,badge.hidden]=original;
+                }
+            });
+            assert.ok(fits,'Header count overlap at '+width);
+        }
         await page.setViewportSize({width:390,height:844});
-        await loc('[data-pt-badge]').waitFor();
+        await loc('.app-mobile-favorites').waitFor();
         const field=await loc('[data-app-global-search]').boundingBox();
-        assert.ok(field.x + field.width <= (await loc('[data-pt-badge]').boundingBox()).x);
+        const star=await loc('.app-mobile-favorites').boundingBox();
+        assert.ok(field.x + field.width <= star.x && field.y === star.y && star.height>=44);
+        await click('.app-mobile-favorites');
+        await loc('[data-global-search-favorites][aria-pressed=true]').waitFor();
+        await click('[data-global-search-favorites]');
+        assert.equal(await loc('.app-mobile-favorites').getAttribute('aria-pressed'),'false');
+        await page.keyboard.press('Escape');
+        await click('#appProfileMenuTrigger');
+        await loc('.app-mobile-actions [data-pt-badge]').waitFor();
+        assert.ok(await loc('.app-mobile-actions .pp-trigger').isVisible());
+        await page.keyboard.press('Escape');
         await page.setViewportSize({width:1912,height:914});
+        await loc('.app-toolbar-actions [data-pt-badge]').waitFor();
         await click('.shop-cart');
         await loc('#shopCart [data-shop=list]').selectOption('second');
         await page.waitForFunction(()=>document.querySelector('#shopCart .shop-total')?.textContent.includes('empty'));

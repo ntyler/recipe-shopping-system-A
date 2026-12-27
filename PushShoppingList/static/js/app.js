@@ -4215,6 +4215,8 @@ const GLOBAL_APP_SEARCH_RECENT_LIMIT = 4;
 const GLOBAL_APP_SEARCH_QUICK_ACTION_LIMIT = 3;
 const GLOBAL_APP_SEARCH_PAGE_LIMIT = 3;
 const GLOBAL_APP_SEARCH_TYPED_PAGE_LIMIT = 2;
+const phoneHeader = matchMedia("(max-width: 767px)");
+const compactHeader = matchMedia("(max-width: 359px)");
 
 function globalAppSearchInput(form) {
     return form ? form.querySelector("[data-app-global-search]") : null;
@@ -4242,16 +4244,26 @@ function globalAppSearchFavorites(form) {
     return Boolean(value && !value.disabled);
 }
 
+function syncGlobalSearchScope(form) {
+    const favorites = globalAppSearchFavorites(form);
+    form.querySelector("[data-global-search-favorites]")?.setAttribute("aria-pressed", String(favorites));
+    form.closest(".app-header-search")?.querySelector(".app-mobile-favorites")?.setAttribute("aria-pressed", String(favorites));
+    const scope = form.querySelector("[data-global-search-scope]");
+    if (scope) scope.textContent = favorites ? "Favorite recipes only" : "All records";
+    const input = globalAppSearchInput(form);
+    if (input) {
+        if (compactHeader.matches) input.placeholder = favorites ? "Search favorites…" : "Search AI Pantry…";
+        else if (favorites) input.placeholder = "Search favorite recipes...";
+        else input.placeholder = phoneHeader.matches ? "Search recipes, ingredients…" : "Search recipes, ingredients, or menus...";
+    }
+}
+
 function toggleGlobalAppSearchFavorites(form) {
     const value = form?.querySelector("[data-global-search-favorites-value]");
     if (!value) return false;
     value.disabled = !value.disabled;
-    const favorites = globalAppSearchFavorites(form);
-    form.querySelector("[data-global-search-favorites]")?.setAttribute("aria-pressed", String(favorites));
-    const scope = form.querySelector("[data-global-search-scope]");
-    if (scope) scope.textContent = favorites ? "Favorite recipes only" : "All records";
+    syncGlobalSearchScope(form);
     const input = globalAppSearchInput(form);
-    if (input) input.placeholder = favorites ? "Search favorite recipes..." : "Search recipes, ingredients, or menus...";
     input?.focus();
     globalAppSearchSchedule(form);
     return false;
@@ -4832,6 +4844,12 @@ function initGlobalAppSearch() {
         const input = globalAppSearchInput(form);
         if (!input) {
             return;
+        }
+        if (form.closest(".app-header-search")) {
+            syncGlobalSearchScope(form);
+            for (const media of [phoneHeader, compactHeader]) {
+                media.addEventListener("change", () => syncGlobalSearchScope(form));
+            }
         }
         input.addEventListener("focus", () => globalAppSearchSchedule(form));
         input.addEventListener("input", () => globalAppSearchSchedule(form));
@@ -9707,6 +9725,35 @@ function handleHeaderProfileMenuKeydown(menu, event) {
     }
 }
 
+// Move the existing controls so their state, permissions and handlers survive rotation.
+function bindMobileHeaderActions(menu) {
+    const group = menu.querySelector(".app-mobile-actions");
+    const actions = menu.closest("[data-app-header]")?.querySelector(".app-toolbar-actions");
+    if (!group || !actions) return;
+    const controls = [".pp-trigger", ".shop-location", ".pt-badge"].flatMap(selector => {
+        const button = actions.querySelector(selector);
+        if (!button) return [];
+        const slot = document.createComment("Toolbar action");
+        button.before(slot);
+        return [{button, slot, media: selector === ".shop-location" ? compactHeader : phoneHeader}];
+    });
+    function arrange() {
+        if (headerProfileMenuIsOpen(menu)) closeHeaderProfileMenu(menu, {focusTrigger:true});
+        for (const {button, slot, media} of controls) {
+            if (media.matches) {
+                button.setAttribute("role", "menuitem");
+                group.append(button);
+            } else if (button.parentNode === group) {
+                button.removeAttribute("role");
+                slot.after(button);
+            }
+        }
+    }
+    phoneHeader.addEventListener("change", arrange);
+    compactHeader.addEventListener("change", arrange);
+    arrange();
+}
+
 function bindHeaderProfileMenus() {
     const menus = document.querySelectorAll("[data-profile-menu]");
 
@@ -9723,6 +9770,7 @@ function bindHeaderProfileMenus() {
 
         menu.dataset.profileMenuBound = "1";
         closeHeaderProfileMenu(menu);
+        bindMobileHeaderActions(menu);
 
         menu.addEventListener("pointerenter", event => {
             if (event.pointerType && event.pointerType !== "mouse") {
@@ -9784,7 +9832,7 @@ function bindHeaderProfileMenus() {
                     if (!links.hidden) links.scrollIntoView({ block: "nearest" });
                     return;
                 }
-                closeHeaderProfileMenu(menu);
+                closeHeaderProfileMenu(menu, {focusTrigger:!!item.closest(".app-mobile-actions")});
             }
         });
     });

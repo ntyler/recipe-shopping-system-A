@@ -184,7 +184,7 @@ function createRecipeReading(state, content) {
     }
     const mobileTools = make('div','reading-mobile-tools');
     page.prepend(mobileTools);
-    const moved = [...document.querySelectorAll('.app-topbar .app-header-search, .app-topbar .pp-trigger')].map(control => {
+    const moved = [...document.querySelectorAll('.app-topbar .app-header-search')].map(control => {
         const slot = document.createComment('Reading toolbar');
         control.before(slot);
         return {slot,control};

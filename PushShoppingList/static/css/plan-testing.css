@@ -58,13 +58,4 @@
     .app-topbar button.pt-badge.pt-testing span { display:inline; font-size:11px; }
     .app-topbar button.pt-badge.pt-testing svg { display:none; }
 }
-@media (max-width:767px) {
-    .app-topbar:has(.pt-badge) .app-header-search { margin-right:96px; width:auto; }
-    .app-topbar button.pt-badge {
-        position:absolute; right:12px; bottom:5px; width:88px; height:44px; font-size:11px;
-        white-space:normal; line-height:1.2;
-    }
-    .app-topbar button.pt-badge span { display:inline; }
-    .app-topbar button.pt-badge svg { display:none; }
-}
 [data-plan-locked] { opacity:.6; cursor:not-allowed !important; }

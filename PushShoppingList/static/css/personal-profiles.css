@@ -99,5 +99,5 @@
 #rulesCard .pp-combined :is([data-fr="new"],[data-fr="profiles"],[data-fr="conditions"],[data-filter="profile"],[data-fr-tool],.fr-shortcuts) { display:none!important; }
 @media(max-width:1000px) {
     .app-toolbar-actions .pp-trigger { width:36px; height:36px; padding:5px; }
-    .pp-trigger span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+    .app-toolbar-actions .pp-trigger span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
 }
