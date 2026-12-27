@@ -1,0 +1,112 @@
+/* Keep the list usable above the phone navigation and in the desktop workspace. */
+#shoppingListsPage .sl-tools { margin: 0 0 .5rem; }
+.sl-tools summary { color:var(--accent,#22c992); font-weight:600; cursor:pointer; padding: .45rem 0; }
+#shoppingListsPage .sl-tools button[data-shop] { margin:.5rem; }
+#shoppingListsPage .app-page-layout, #shoppingListsPage .app-page-main-column, #shoppingViewsSection { min-width:0; }
+#shoppingListsPage [hidden] { display:none!important }
+#shoppingViewsSection .sl-filter, .sl-meta, #shoppingViewsSection .cb-pager, .sl-display label {display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+#shoppingViewsSection .sl-filter input {flex:1 1 12rem;min-width:0;}
+#shoppingViewsSection .sl-filter select, #shoppingViewsSection .sl-filter input {width:auto;max-width:100%; padding:.54rem;min-height:40px; margin:0; font-size:.9rem;}
+.sl-display label {margin:0}
+.sl-display {margin-inline-start:auto}
+#shoppingViewsSection .sl-meta,.sl-notices {justify-content:space-between;font-size:.88rem;margin:.5rem 0}
+#shoppingViewsSection .cb-pager {justify-content:center; margin:.6rem 0}
+#shoppingViewsSection .sl-meta button, #shoppingViewsSection .cb-pager button,.sl-notices button {width:auto;margin:0;padding:.45rem .6rem;}
+.sl-results .cb-slot {height:76px}
+.sl-results .sl-block {content-visibility:auto; contain-intrinsic-size:auto 82px;overflow:visible}
+.sl-results .sl-block:focus-within, .sl-results .sl-block:has([aria-expanded=true]) {content-visibility:visible}
+.sl-results .section-header-row,.sl-results .store-section-header {display:flex;align-items:center;cursor:pointer;width:100%;margin:0;min-height:42px;text-align:left}
+.sl-results [data-dept]::before {content:"▾";margin-right:.5rem}
+.sl-results [data-dept][aria-expanded=false]::before {content:"▸"}
+#shoppingViewsSection .row {min-width:0;}
+#shoppingViewsSection .item {min-width:0;overflow-wrap:anywhere}
+#shoppingViewsSection .sl-prices:empty {display:none}
+#shoppingViewsSection .sl-products:empty {display:none}
+#shoppingViewsSection [data-st-amount] {min-height:1.25rem}
+#shoppingViewsSection .sl-count {margin-inline-start:.35rem}
+#shoppingViewsSection button.item-row-menu-btn {min-height:36px}
+#shoppingListsPage .app-page-rail .meal-shopping-saved-section {margin:0}
+@media (max-width:760px) {
+ #shoppingListsPage .app-page-heading-row {display:flex;align-items:center;justify-content:space-between;gap:.45rem;margin-bottom:.55rem}
+ #shoppingListsPage .app-page-heading-row p, #shoppingListsPage .app-page-tabs {display:none}
+ #shoppingListsPage .app-page-heading-row h2 {font-size:1.38rem;margin:0;text-align:left}
+ #shoppingListsPage .app-page-actions {width:auto}
+ #shoppingListsPage .app-page-layout {display:flex;flex-direction:column}
+ #shoppingListsPage .app-page-main-column {order:0;width:100%}
+ #shoppingListsPage .app-page-rail {order:1;width:100%}
+ #shoppingViewsSection {padding:.55rem}
+ #shoppingViewsSection .sl-filter input {flex-basis:100%;font-size:16px}
+ #shoppingViewsSection .sl-filter select {font-size:.85rem;max-width:100%;min-width:0;width:100%}
+ #shoppingViewsSection .sl-filter>select {width:37%}
+ .sl-display {width:59%}
+ .sl-display label {font-size:0;gap:0}
+ #shoppingViewsSection .sl-results .row {display:flex;align-items:flex-start;gap:.4rem;flex-wrap:wrap;}
+ #shoppingViewsSection .sl-results .item {flex:1 1 8rem;}
+ #shoppingViewsSection .sl-results .item-row-tools {flex-wrap:wrap;max-width:100%;margin-inline-start:auto}
+ #shoppingViewsSection .sl-results .item-text {padding:.4rem 0}
+ #shoppingViewsSection .sl-results .item-check {width:20px;height:20px;margin-top:.35rem}
+ #shoppingViewsSection .sl-results .sl-prices {max-width:100%;overflow-x:auto}
+ #shoppingViewsSection .items-title-row {flex-wrap:wrap}
+ #shoppingListsPage {padding-bottom:calc(85px + env(safe-area-inset-bottom))}
+}
+
+#shoppingListsPage .sl-actions {display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:4px;margin:0 0 .5rem}
+#shoppingListsPage .sl-actions .sl-tools {margin:0}
+#shoppingListsPage .sl-actions .sl-tools[open] {width:100%}
+#shoppingListsPage .sl-actions .meal-shopping-saved-section {margin:0;padding:0;background:none;border:0}
+#shoppingListsPage .sl-actions button,#shoppingViewsSection .sl-meta button {background:none;color:var(--app-accent,#23bb8b);border:0;font-size:.875rem;padding:.45rem 0}
+#shoppingListsPage .sl-actions .meal-shopping-saved-section button {min-height:38px;margin:0}
+#shoppingListsPage #viewSwitcherSticky {margin:0 0 .55rem}
+#shoppingViewsSection .sl-results .sl-section {min-width:0}
+#shoppingViewsSection .sl-results .sl-block {margin:0}
+#shoppingViewsSection .sl-results .sl-block .item-row-tools {min-width:0}
+#shoppingViewsSection .sl-filter input {border:1px solid var(--app-border);border-radius:8px;color:var(--app-text)}
+#shoppingViewsSection .sl-filter input::placeholder {color:inherit;opacity:.72}
+#shoppingViewsSection .sl-meta {margin:.2rem 0}
+#shoppingViewsSection .items-title-row {gap:6px;margin:.2rem 0 .5rem}
+#shoppingViewsSection .items-title-row [data-st-switch] {min-width:0}
+#shoppingViewsSection .sl-meta button {min-height:36px}
+#shoppingViewsSection .sl-results .sl-block .row {margin:0}
+#shoppingViewsSection .cb-pager button {background:transparent;border:1px solid var(--app-border);color:var(--app-text)}
+#shoppingViewsSection .cb-pager button:disabled {opacity:.5}
+@media(max-width:760px) {
+ #shoppingViewsSection .items-title-row [data-st-switch],#shoppingViewsSection .st-actions {width:100%}
+ #shoppingViewsSection .items-title-row .st-actions {display:flex; flex-flow:row wrap; justify-content:space-between; align-items:center; gap:.25rem}
+ #shoppingViewsSection .st-switch {width:100%}
+ #shoppingViewsSection .st-actions .st-estimate,#shoppingViewsSection .st-actions .st-fix-units {padding:.3rem .15rem;width:auto;font-size:.82rem;max-width:100%;flex:0 1 auto;min-height:38px}
+ #shoppingViewsSection .items-title-row button.move-bought-pantry-btn {width:100%;font-size:.85rem;min-height:36px;padding:.3rem}
+ #shoppingListsPage .sl-actions .meal-shopping-saved-section button, #shoppingListsPage .sl-actions summary {font-size:.84rem}
+ #shoppingViewsSection .sl-display {min-width:0}
+ #shoppingViewsSection .section-header-row {position:static}
+}
+
+#shoppingListsPage .app-page-main-column {gap:.25rem}
+#shoppingListsPage .sl-actions {margin-bottom:0}
+#shoppingViewsSection .sl-offers summary {font-size:.84rem;cursor:pointer;color:var(--app-accent,#22bb8b);margin-top:4px}
+#shoppingViewsSection .sl-prices>button, #shoppingViewsSection .sl-offers button {font-size:.83rem;min-height:32px; padding:4px 7px;background:transparent;border:1px solid var(--app-border);color:var(--app-text);width:auto}
+#shoppingViewsSection .sl-prices {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#shoppingViewsSection .sl-prices .item-store-price-panel {margin:0;max-width:100%}
+#shoppingViewsSection .sl-prices .item-store-price-grid {max-width:100%;margin:0}
+#shoppingViewsSection .sl-results .item-main-line {align-items:center}
+#shoppingViewsSection .sl-results .item-main-line .food-rule-marker {font-size:.72rem}
+#shoppingViewsSection [data-st-switch] .st-actions {display:flex;align-items:center;flex-flow:row wrap;gap:.5rem}
+#shoppingViewsSection [data-st-switch] .st-actions > * {width:auto}
+#shoppingViewsSection .sl-notices {font-size:.8rem}
+#shoppingViewsSection .sl-meta button {font-weight:600}
+#shoppingViewsSection .sl-results .sl-block {contain-intrinsic-size:auto 132px}
+#shoppingViewsSection .section-header-row,#shoppingViewsSection .store-section-header {min-height:36px;padding:.42rem .65rem;}
+#shoppingViewsSection .sl-results .row {padding:10px}
+@media(max-width:760px) {
+ #shoppingListsPage .sl-actions {gap:0}
+ #shoppingListsPage #viewSwitcherSticky {margin:0 0 .35rem;padding:.35rem}
+ #shoppingViewsSection [data-st-switch] .st-actions {gap:.2rem;justify-content:space-between}
+ #shoppingViewsSection [data-st-switch] .st-actions .st-switch {width:100%}
+ #shoppingViewsSection .items-title-row {margin-top:0}
+ #shoppingViewsSection .sl-results .item-row-tools {justify-content:flex-start;width:100%;align-items:center}
+ #shoppingViewsSection .sl-prices {flex:1;min-width:0;gap:4px}
+ #shoppingViewsSection .sl-prices>button {font-size:.76rem}
+ #shoppingViewsSection .sl-prices .item-store-price-grid {width:auto}
+ #shoppingViewsSection .sl-prices .item-store-price-header, #shoppingViewsSection .sl-prices .item-store-price-cell {min-width:0;width:auto;min-height:30px;padding:3px 8px}
+ #shoppingViewsSection .sl-results .item-check {margin:0}
+ #shoppingListsPage .sl-meta button {padding:0}
+}

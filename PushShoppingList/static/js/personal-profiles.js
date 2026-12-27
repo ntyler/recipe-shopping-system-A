@@ -33,7 +33,7 @@
         else avatar?.removeAttribute("aria-description");
         const pin=d.lists.current;
         const list=document.querySelector("[data-list-people]");
-        if (list) list.textContent=pin?"List pinned to "+(pin.includes("*")?"Entire Household":pin.map(id=>d.people.find(p=>p.id===id)?.name||"Unavailable").join(", ")):"List follows Shopping for";
+        if (list) list.textContent=pin?"List pinned to "+(pin.includes("*")?"Entire Household":pin.map(id=>d.people.find(p=>p.id===id)?.name||"Unavailable").join(", ")):"Shopping for "+label;
     }
     async function request(body,query="") {
         const url=new URL(api+query,location.origin);
@@ -429,7 +429,8 @@
     function rulesChanged() {
         // Re-read the current account. The event carries no profile data.
         refreshHeading();
-        refreshListWarnings();
+        if (window.shoppingList?.ready()) window.shoppingList.refresh();
+        else refreshListWarnings();
         window.pantryWorkspace?.recheckRules?.();
     }
     window.addEventListener("pantry-food-rules",rulesChanged);

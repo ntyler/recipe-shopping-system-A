@@ -1391,6 +1391,28 @@ def agent_stage(name, status="done", message="", metadata=None):
     }
 
 
+def shopping_price_choices(keys):
+    """Only expose the selected and best products needed by the price strip.
+
+    Hydrate each best match first and check it against the current profile.
+    Alternatives are checked by the normal product detail path when opened.
+    """
+    from copy import deepcopy
+    stored = load_product_choices().get("items", {})
+    choices = hydrate_saved_product_choices({k: deepcopy(stored[k]) for k in keys if k in stored})
+    if not choices:
+        return {}
+    rules = load_food_rules()
+    for choice in choices.values():
+        choice.pop("candidates", None)
+        for result in store_results_by_key(choice).values():
+            for field in ("alternatives", "alternative_products", "valid_alternatives"):
+                result.pop(field, None)
+        if isinstance(rules, PersonalRules):
+            recheck_personal_choices(choice, rules)
+    return choices
+
+
 def product_choices_by_item():
     choices = hydrate_saved_product_choices(load_product_choices().get("items", {}))
     if choices:

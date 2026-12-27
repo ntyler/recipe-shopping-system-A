@@ -585,9 +585,11 @@ function appShellUpdateHash(targetId, replace = false) {
         const libraryPath = document.body.dataset.appRecipesPath;
         const cookbooksPath = document.body.dataset.appCookbooksPath;
         const menusPath = document.body.dataset.appMenusPath;
-        if (libraryPath && document.body.dataset.appShellMode === "spa" && ["/", libraryPath, cookbooksPath, menusPath].includes(url.pathname)) {
+        const shoppingPath = document.body.dataset.appShoppingPath;
+        if (libraryPath && document.body.dataset.appShellMode === "spa" && ["/", libraryPath, cookbooksPath, menusPath, shoppingPath].includes(url.pathname)) {
             const isCookbook = cookbooksPath && /^cookbooks(Card|Page)(\/|$)/.test(targetId);
-            url.pathname = !url.search && menusPath && targetId === "menusPage" ? menusPath :
+            url.pathname = !url.search && shoppingPath && ["shoppingListsPage","shoppingViewsSection","sectionView","storeView"].includes(targetId) ? shoppingPath :
+                !url.search && menusPath && targetId === "menusPage" ? menusPath :
                 !url.search && isCookbook ? cookbooksPath :
                 targetId === "recipesPage" && !url.search ? libraryPath : "/";
         }
@@ -8142,6 +8144,9 @@ function loadWorkspaceAssets(templateId) {
 }
 
 async function loadLazySection(sectionName, options = {}) {
+    if (sectionName === "recipe-view" && window.shoppingList) {
+        return window.shoppingList.open();
+    }
     const placeholder = lazySectionElement(sectionName);
     const userRequestedLoad = options.userInitiated === true || options.focus === true;
 
@@ -8308,6 +8313,10 @@ async function loadLazySection(sectionName, options = {}) {
 }
 
 async function refreshLazySection(sectionName, options = {}) {
+    if (sectionName === "recipe-view" && window.shoppingList) {
+        if (!window.shoppingList.ready() && !options.force) return false;
+        return Boolean(await window.shoppingList.refresh());
+    }
     if (sectionName === "pantry" && window.pantryWorkspace?.active()) {
         return window.pantryWorkspace.refresh();
     }
@@ -18992,6 +19001,7 @@ function togglePasswordVisibility(inputId, button) {
 }
 
 function showView(viewName) {
+    if (window.shoppingList) return window.shoppingList.show(viewName);
     const expectedViewId = {
         section: "sectionView",
         store: "storeView",
@@ -19200,7 +19210,9 @@ function jumpToRecipeViewRecipe(button, event = null) {
     }
 
     if (!document.getElementById("recipeView") && lazySectionElement("recipe-view")) {
-        loadLazySection("recipe-view").then(() => jumpToRecipeViewRecipe(button));
+        (window.shoppingList?.recipes() || loadLazySection("recipe-view")).then(() => {
+            if (document.getElementById("recipeView")) jumpToRecipeViewRecipe(button);
+        });
         return false;
     }
 
@@ -19217,6 +19229,7 @@ function jumpToRecipeViewRecipe(button, event = null) {
         return false;
     }
 
+    window.shoppingList?.reveal(target);
     const toggle = target.querySelector("[data-recipe-card-toggle]");
 
     if (typeof setRecipeCardCollapsed === "function") {
@@ -19434,7 +19447,7 @@ function restoreViewBehaviorSettings() {
         || document.getElementById("storeView")
         || document.getElementById("recipeView")
     ) {
-        showView(localStorage.getItem("shopping-view") || "section");
+        if (!window.shoppingList) showView(localStorage.getItem("shopping-view") || "section");
     }
 }
 
@@ -20189,7 +20202,7 @@ function restoreToggleSetting(inputId, storageKey, defaultChecked, bodyClass, in
 
 function restoreItemCheckState(root = document) {
     const scope = root && typeof root.querySelectorAll === "function" ? root : document;
-    const rows = [...scope.querySelectorAll(".row[data-key]")];
+    const rows = [...scope.querySelectorAll(".row[data-key]")].filter(row => !row.closest(".sl-block"));
 
     if (scope.matches && scope.matches(".row[data-key]")) {
         rows.unshift(scope);
@@ -22745,6 +22758,7 @@ function deleteAllCloudflareOrphanPdfs(button) {
 }
 
 function checkedShoppingItemsForPantry() {
+    if (window.shoppingList?.ready()) return window.shoppingList.checkedItems();
     return Array.from(document.querySelectorAll("#sectionView .row"))
         .filter(row => {
             const checkbox = row.querySelector(".item-check");
@@ -23543,7 +23557,7 @@ async function generateCurrentRecipeImagesFromMenu(button, options = {}) {
     const url = button.dataset.recipeUrl;
     closeRecipeEditRowMenus();
     if (!card && url) {
-        await loadLazySection("recipe-view");
+        await (window.shoppingList?.recipes() || loadLazySection("recipe-view"));
         card = await loadRecipeViewUntilRecipeAvailable(url);
         if (!card) alert("Unable to load the recipe for image generation.");
     }
@@ -64907,7 +64921,12 @@ async function saveItemQtyOverride(event) {
         }
 
         closeItemQtyEditor();
-        await refreshStoreMarkup();
+        if (window.shoppingList?.ready()) {
+            await window.shoppingList.updated(data.item_key, {buy:data.purchasable_item,manual:data.manual_qty});
+            window.dispatchEvent(new Event("shopping-check-changed"));
+        } else {
+            await refreshStoreMarkup();
+        }
         showRecipeQuantityUpdatedMessage("", "", "", "Item quantity updated.");
     } catch (err) {
         console.warn("Unable to save item quantity.", err);
@@ -65138,8 +65157,8 @@ function cssEscape(value) {
     return String(value).replace(/"/g, '\\"');
 }
 
-function bindStoreButtons() {
-    document.querySelectorAll(".store-btn").forEach(button => {
+function bindStoreButtons(scope = document) {
+    scope.querySelectorAll(".store-btn").forEach(button => {
         if (button.dataset.storeButtonBound === "1") {
             return;
         }
@@ -65185,8 +65204,8 @@ function storeSearchUrl(searchBaseUrl, ingredient) {
     return ingredient ? `${searchBaseUrl}${encodeURIComponent(ingredient)}` : searchBaseUrl;
 }
 
-function bindStoreLinks() {
-    document.querySelectorAll(".item-menu-store-link").forEach(link => {
+function bindStoreLinks(scope = document) {
+    scope.querySelectorAll(".item-menu-store-link").forEach(link => {
         if (link.dataset.storeLinkBound === "1") {
             return;
         }
@@ -65213,7 +65232,17 @@ function bindStoreLinks() {
     });
 }
 
-async function saveItemStoreSelection(itemKey, storeKey) {
+const storeWrites = new Map();
+function saveItemStoreSelection(itemKey, storeKey) {
+    const previous = storeWrites.get(itemKey) || Promise.resolve();
+    const pending = previous.then(() => persistItemStore(itemKey, storeKey)).finally(() => {
+        if (storeWrites.get(itemKey) === pending) storeWrites.delete(itemKey);
+    });
+    storeWrites.set(itemKey, pending);
+    return pending;
+}
+
+async function persistItemStore(itemKey, storeKey) {
     const formData = new FormData();
     formData.set("item_key", itemKey);
     formData.set("store_key", storeKey);
@@ -65228,13 +65257,17 @@ async function saveItemStoreSelection(itemKey, storeKey) {
             body: formData,
         });
 
-        if (!response.ok) {
+        if (!response.ok || response.redirected || !(await response.json()).ok) {
             throw new Error("Unable to save item store.");
         }
 
-        await refreshStoreMarkup();
+        if (window.shoppingList?.ready()) {
+            await window.shoppingList.updated(itemKey, {store:storeKey});
+        } else await refreshStoreMarkup();
     } catch (err) {
         console.warn("Unable to save the selected store.", err);
+        if (window.shoppingList?.ready()) await window.shoppingList.refresh();
+        showRecipeQuantityUpdatedMessage("", "", "", "Unable to save the selected store. Try again.");
     }
 }
 
@@ -65433,6 +65466,7 @@ function resetItemCheckboxRow(row) {
 }
 
 function resetItemCheckboxRows(scope = document, selector = ".row[data-key]") {
+    if (scope === document) window.shoppingList?.clearChecked();
     const root = scope || document;
 
     root.querySelectorAll(selector).forEach(row => {

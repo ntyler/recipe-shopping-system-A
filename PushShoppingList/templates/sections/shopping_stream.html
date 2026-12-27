@@ -1,0 +1,28 @@
+<template id="shoppingListTemplate">
+    <div class="sl-filter">
+        <input type="search" placeholder="Search shopping list" aria-label="Search shopping list">
+        <select aria-label="Sort shopping list"><option value="">List order</option>
+            <option value="asc">Name A–Z</option><option value="desc">Name Z–A</option></select>
+        <span class="sl-display"></span>
+    </div>
+    <div class="sl-meta"><span role="status"></span>
+        <button type="button" data-fold>Collapse all</button></div>
+    <div class="sl-notices" role="status"></div>
+    <div id="sectionView" data-st-list="current" data-st-ready="1">
+        <div class="items-title-row">
+            <div data-st-switch></div>
+            {% if not is_guest_demo|default(false) %}
+            <button type="button" class="move-bought-pantry-btn" onclick="return moveBoughtItemsToPantry(this)">Move Bought Items to Pantry</button>
+            {% endif %}
+        </div>
+        <div class="sl-results"></div>
+    </div>
+    <div id="storeView" hidden><div class="sl-results"></div></div>
+    <div data-sl-recipes hidden></div>
+</template>
+<template id="shoppingActionTemplate">
+    {% with item_menu_display_name="", item_menu_store_search_name="", item_key="", purchase_group="",
+            purchase_key="", purchase_state={}, purchasable_item="" %}
+        {% include "sections/item_row_action_menu.html" %}
+    {% endwith %}
+</template>

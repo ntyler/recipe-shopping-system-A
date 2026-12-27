@@ -1,0 +1,29 @@
+{% extends "layouts/app_layout.html" %}
+{% set app_page_title = "Shopping Lists · AI Pantry" %}
+{% set app_active_nav_item = "shopping-lists" %}
+{% set app_shell_mode = "route" %}
+{% set app_search_id = "shoppingGlobalSearch" %}
+{% set shopping_only = true %}
+{% block app_head %}
+<link rel="preload" as="script" href="{{ url_for('static', filename='js/cookbook-collection.js') }}">
+<link rel="preload" as="script" href="{{ url_for('static', filename='js/shopping-list.js') }}">
+<link rel="preload" as="script" href="{{ url_for('static', filename='js/app.js', v=app_js_version) }}">
+{% include "sections/shopping_preload.html" %}
+{% endblock %}
+{% block app_body_attributes %}
+data-user-id="{{ current_user.user_id if current_user else '' }}"
+data-viewer-user-id="{{ current_user.user_id if current_user else '' }}"
+data-app-initial-page="shoppingListsPage" data-shopping-document
+{% endblock %}
+{% block app_overlays %}
+
+{% include "sections/products_overlay.html" %}
+{% include "sections/item_qty_modal.html" %}
+{% endblock %}
+{% block app_content %}
+{% include "sections/app_workspaces.html" %}
+{% endblock %}
+{% block workspace_start %}
+<script src="{{ url_for('static', filename='js/cookbook-collection.js') }}"></script>
+<script src="{{ url_for('static', filename='js/shopping-list.js') }}"></script>
+{% endblock %}

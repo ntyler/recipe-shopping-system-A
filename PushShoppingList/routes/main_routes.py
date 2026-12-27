@@ -674,12 +674,50 @@ def _list_food_status(name, item_state, planner_components, rules):
     return shopping_item_food_rule_status(name, rules=rules)
 
 
+def shopping_row_quantities(items, item_state, all_recipe_urls, recipe_page, recipe_rows, recipe_batch_only):
+    if recipe_batch_only:
+        quantity_rows = []
+    elif recipe_page is None:
+        quantity_rows = recipe_rows
+    else:
+        quantity_rows = recipe_quantity_rows(all_recipe_urls)
+    purchase_mappings = purchase_mapping_lookup_for_items(shopping_items_only(items), item_state)
+    recipe_item_quantities = (
+        {} if recipe_batch_only else recipe_quantity_lookup(quantity_rows)
+    )
+    recipe_item_quantity_sources = (
+        {} if recipe_batch_only else recipe_quantity_sources_lookup(quantity_rows)
+    )
+    planner_components = {}
+    if not recipe_batch_only:
+        from PushShoppingList.services.meal_plan_shopping_service import current_shopping_quantity_sources, merge_plan_quantity_sources
+        planner_sources = current_shopping_quantity_sources(shopping_items_only(items), components_by_group=planner_components)
+        if planner_sources:
+            recipe_item_quantity_sources = merge_plan_quantity_sources(recipe_item_quantity_sources, planner_sources)
+            recipe_item_quantities = {
+                key: summarize_quantity_displays([source.get("quantity", "") for source in sources])
+                for key, sources in recipe_item_quantity_sources.items() if sources
+            }
+    else:
+        planner_sources = {}
+    item_quantities = apply_manual_item_quantities(
+        recipe_item_quantities,
+        item_state,
+    )
+    for key, sources in planner_sources.items():
+        manual_qty = str((item_state.get(key) or {}).get("manual_qty") or "").strip()
+        if manual_qty:
+            item_quantities[key] = summarize_quantity_displays([manual_qty] + [source["quantity"] for source in sources])
+
+    return purchase_mappings, recipe_item_quantities, recipe_item_quantity_sources, item_quantities, planner_components
+
+
 def shopping_views_context(recipe_page=None, recipe_batch_only=False):
     list_rules = shopping_rules()
     items = [] if recipe_batch_only else load_items()
     item_state = load_item_state()
     store_settings = load_store_settings()
-    product_choices = product_choices_by_item()
+    product_choices = {} if recipe_batch_only else product_choices_by_item()
     all_recipe_urls = recipe_url_rows()
     pagination = None
 
@@ -715,39 +753,9 @@ def shopping_views_context(recipe_page=None, recipe_batch_only=False):
             else ""
         )
 
-    if recipe_batch_only:
-        quantity_rows = []
-    elif recipe_page is None:
-        quantity_rows = recipe_rows
-    else:
-        quantity_rows = recipe_quantity_rows(all_recipe_urls)
-    purchase_mappings = purchase_mapping_lookup_for_items(shopping_items_only(items), item_state)
-    recipe_item_quantities = (
-        {} if recipe_batch_only else recipe_quantity_lookup(quantity_rows)
-    )
-    recipe_item_quantity_sources = (
-        {} if recipe_batch_only else recipe_quantity_sources_lookup(quantity_rows)
-    )
-    planner_components = {}
-    if not recipe_batch_only:
-        from PushShoppingList.services.meal_plan_shopping_service import current_shopping_quantity_sources, merge_plan_quantity_sources
-        planner_sources = current_shopping_quantity_sources(shopping_items_only(items), components_by_group=planner_components)
-        if planner_sources:
-            recipe_item_quantity_sources = merge_plan_quantity_sources(recipe_item_quantity_sources, planner_sources)
-            recipe_item_quantities = {
-                key: summarize_quantity_displays([source.get("quantity", "") for source in sources])
-                for key, sources in recipe_item_quantity_sources.items() if sources
-            }
-    else:
-        planner_sources = {}
-    item_quantities = apply_manual_item_quantities(
-        recipe_item_quantities,
-        item_state,
-    )
-    for key, sources in planner_sources.items():
-        manual_qty = str((item_state.get(key) or {}).get("manual_qty") or "").strip()
-        if manual_qty:
-            item_quantities[key] = summarize_quantity_displays([manual_qty] + [source["quantity"] for source in sources])
+    (purchase_mappings, recipe_item_quantities, recipe_item_quantity_sources,
+     item_quantities, planner_components) = shopping_row_quantities(
+        items, item_state, all_recipe_urls, recipe_page, recipe_rows, recipe_batch_only)
 
     def list_status(name):
         return _list_food_status(name, item_state, planner_components, list_rules)
@@ -7268,15 +7276,119 @@ def cookbooks_section():
     )
 
 
+@main_bp.get("/shopping-lists")
+def shopping_lists_page():
+    user = current_public_user()
+    if not user and not is_guest_session():
+        return redirect(url_for("main_bp.index"))
+    items = load_items()
+    stores = load_store_settings()
+    names = shopping_items_only(items)
+    # A single normal-sized list fits in one document. For larger collections
+    # load the index in parallel with the shell to keep time to first byte low.
+    initial = shopping_index(items, names, load_item_state(), stores) if len(names) <= 500 else None
+    response = make_response(render_template(
+        "sections/shopping_page.html", current_user=user, is_guest_demo=is_guest_session(),
+        initial_shopping_index=initial, raw_items="\n".join(items),
+        shopping_count=len(initial["groups"]) if initial else len(names),
+        available_stores=stores["stores"], enabled_stores=stores["enabled_stores"],
+        app_css_version=static_asset_version("css/app.css"), app_js_version=static_asset_version("js/app.js"),
+    ))
+    response.cache_control.no_store = True
+    return response
+
+
+def shopping_projection(view):
+    """Derive independent presentation layers from the viewer's current list.
+    Never use a filtered page to resolve aliases, overrides or estimates.
+    """
+    from PushShoppingList.services import shopping_workspace as workspace
+    items = load_items()
+    names = shopping_items_only(items)
+    state = load_item_state()
+    if view == "amounts":
+        return jsonify(groups=workspace.full_list_rows(items, state))
+    if view == "edit":
+        _, quantities, sources, _, _ = shopping_row_quantities(
+            items, state, recipe_url_rows(), 1, [], False)
+        return jsonify(items={normalize(n): dict(quantity=quantities.get(normalize(n), ""),
+                                                 sources=sources.get(normalize(n), [])) for n in names})
+
+    settings = load_store_settings()
+    if view == "index":
+        return jsonify(raw="\n".join(items), **shopping_index(items, names, state, settings))
+    if view == "prices":
+        stores, enabled = settings["stores"], settings["enabled_stores"]
+        mappings = purchase_mapping_lookup_for_items(names, state)
+        # Use the existing personalized eligibility and pricing logic. Never
+        # send the underlying retailer or rejected candidate records.
+        from PushShoppingList.services.product_selection_service import shopping_price_choices
+        choices = shopping_price_choices({m["purchase_group_key"] for m in mappings.values()})
+        prices = {}
+        for name in names:
+            key = normalize(name)
+            purchase = mappings.get(key, {}).get("purchase_group_key", key)
+            if purchase not in choices or purchase in prices:
+                continue
+            context = dict(product_choices=choices, product_choice_key=purchase, item_key=key,
+                           available_stores=stores, enabled_stores=enabled,
+                           item_store_price_cells=store_price_cells_for_item,
+                           store_price_item_label=name, selected_store_key=state.get(purchase, {}).get("store", ""))
+            prices[purchase] = dict(grid=render_template("sections/item_store_price_grid.html", **context),
+                                    product=render_template("sections/product_choice_line.html", **context))
+        return jsonify(prices=prices)
+    raise ValueError("Unknown shopping projection")
+
+
+def shopping_index(items, names, state, settings):
+    from PushShoppingList.services import shopping_workspace as workspace
+    stores, enabled = settings["stores"], settings["enabled_stores"]
+    mappings = purchase_mapping_lookup_for_items(names, state)
+    rows = workspace.full_list_groups(items, state)
+    members = {}
+    for name in names:
+        key = normalize(name)
+        mapped = mappings.get(key, {})
+        purchase = mapped.get("purchase_group_key", key)
+        members[name] = dict(key=key, purchase=purchase, buy=mapped.get("purchasable_item", name),
+                             group=mapped.get("purchase_group", name),
+                             store=state.get(purchase, {}).get("store", "") or state.get(key, {}).get("store", ""),
+                             manual=state.get(key, {}).get("manual_qty", ""))
+    return dict(groups=rows, members=members,
+                   stores=[dict(key=k, label=stores[k].get("label", k)) for k in enabled if k in stores])
+
+
 @main_bp.route("/sections/recipe-view")
 def recipe_view_section():
-    if request.args.get("view") == "food-rules":
+    view = request.args.get("view")
+    if view in {"index", "amounts", "prices", "edit"}:
+        if not (current_public_user() or is_guest_session()):
+            abort(403)
+        response = shopping_projection(view)
+        response.cache_control.no_store = True
+        return response
+    if view in {"food-rules", "review-lines"}:
+        if not (current_public_user() or is_guest_session()):
+            abort(403)
         from PushShoppingList.services.meal_plan_shopping_service import current_shopping_quantity_sources
         names = shopping_items_only(load_items())
         rules, state, components = shopping_rules(), load_item_state(), {}
         current_shopping_quantity_sources(names, components_by_group=components)
-        response = jsonify(markers={normalize(name): _list_food_status(name, state, components, rules)["marker"]
-                                    for name in names})
+        def markers(lines):
+            return {normalize(name): _list_food_status(name, state, components, rules)["marker"]
+                    for name in lines}
+
+        if view == "review-lines":
+            # Return the first warnings without waiting for the last aisle.
+            # Keep the same account, food rules and planner snapshot throughout.
+            from flask import stream_with_context
+            def lines():
+                for start in range(0, len(names), 64):
+                    yield json.dumps(markers(names[start:start + 64])) + "\n"
+                yield "null\n"  # distinguish completion from a truncated stream
+            response = current_app.response_class(stream_with_context(lines()), mimetype="application/x-ndjson")
+        else:
+            response = jsonify(markers=markers(names))
         response.cache_control.no_store = True
         return response
     requested_page = request.args.get("page", "1")

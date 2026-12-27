@@ -1,0 +1,12 @@
+<link rel="stylesheet" href="{{ url_for('static', filename='css/shopping-list.css') }}">
+{% if initial_shopping_index|default(none) is not none %}
+<script id="initialShoppingIndex" type="application/json">{{ initial_shopping_index|tojson }}</script>
+{% else %}
+<script>
+if ({{ shopping_only|default(false)|tojson }} || /^#(shoppingListsPage|shoppingViewsSection|sectionView|storeView)$/.test(location.hash)) {
+    const url = new URL({{ url_for("main_bp.recipe_view_section")|tojson }}, location.href);
+    url.searchParams.set("view", "index");
+    window.initialShopping = fetch(url, {cache:"no-store", priority:"high"}).catch(() => null);
+}
+</script>
+{% endif %}

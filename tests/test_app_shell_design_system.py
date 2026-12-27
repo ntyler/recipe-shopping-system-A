@@ -362,7 +362,9 @@ def test_master_libraries_share_the_settings_workspace():
     for name in ("master_data", "units", "types", "cuisine_categories", "store_sections",
                  "condition_library", "dietary_profile_library"):
         page = read_text(f"PushShoppingList/templates/{name}.html")
-        assert '{% extends "layouts/master_workspace.html" %}' in page
+        layout_tag = ('{% extends "partials/master_batch.html" if master_data.batch else "layouts/master_workspace.html" %}'
+                      if name == "master_data" else '{% extends "layouts/master_workspace.html" %}')
+        assert layout_tag in page
         assert '{% include "includes/master_data_tabs.html" %}' in page
 
 
@@ -549,7 +551,8 @@ def test_app_workspaces_define_mockup_style_individual_pages():
     assert 'data-recipe-media-upload-status-mirror' in template
     assert 'url_field("menuUrlsTextarea", true)' in template
     assert 'data-import-mode="menu-url"' in template
-    assert "Import Menu From Document" in template
+    assert '{% include "menus/library_body.html" %}' in template
+    assert "Import Menu From Document" in read_text("PushShoppingList/templates/menus/library_body.html")
     assert '{% include "sections/edit_items.html" %}' in template
 
 

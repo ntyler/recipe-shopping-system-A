@@ -297,15 +297,20 @@ def include_current_amounts(rows, *, document=None, editing=False, only=None):
     project(rows, "current", document if document is not None else plans.load_shopping_plans(), editing=editing)
 
 
-def full_list_rows(items, item_state):
+def full_list_groups(items, item_state, *, amounts=False):
     """The same projection in the full editor, with native lines retained for actions."""
     document = plans.load_shopping_plans()
     record = next((r for r in document["lists"] if r["id"] == "current"), {})
     packages = {package_line(p) for p in record.get("packages", {}).values()}
     rows = shopping_totals.current_groups([item for item in items if item not in packages], item_state)
-    include_current_amounts(rows, document=document)
+    if amounts:
+        include_current_amounts(rows, document=document)
     # The native package label already carries its purchased quantity.
     return [dict(name=name, members=[name]) for name in items if name in packages] + rows
+
+
+def full_list_rows(items, item_state):
+    return full_list_groups(items, item_state, amounts=True)
 
 
 def workspace(body=None, *, include_amounts=False):

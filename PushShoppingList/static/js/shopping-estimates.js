@@ -13,7 +13,11 @@
     const read = el => JSON.parse(el.dataset.quantityInfo);
     const unresolved = r => ['partial','review'].includes(r.primary.status);
     const selected = '[data-choice=accept],[data-choice=adjust],[data-choice=clear]';
-    const rowsOf = root => [...root.querySelectorAll('[data-quantity-info]:not([data-quantity-info=""])')].map(read);
+    // Review every contribution, including unopened pages and pending rows.
+    const rowsOf = root => root.shoppingRows ? root.shoppingRows.filter(r=>r.quantity_version).map(r=>({
+        name:r.name,id:r.quantity_id,version:r.quantity_version,primary:r.primary,totals:r.totals,
+        combination:r.combination,missingDemand:r.missing_demand,sources:r.sources || []
+    })) : [...root.querySelectorAll('[data-quantity-info]:not([data-quantity-info=""])')].map(read);
     const trigger = (action, text, attrs='') => `<button type="button" data-edit="${action}" ${attrs}>${esc(text)}</button>`;
     const key='shopping-review-v1';
     const readCache=()=>{
@@ -271,6 +275,10 @@
         const changes = new Map(rows.map(row=>[row.quantity_id,row]));
         document.querySelectorAll('[data-st-list]').forEach(root=>{
             if (root.dataset.stList!==list) return;
+            for (const row of root.shoppingRows || []) {
+                const updated = changes.get(row.quantity_id);
+                if (updated) Object.assign(row,updated);
+            }
             const scroll = root.scrollTop;
             root.querySelectorAll('[data-quantity-id]').forEach(el=>{
                 const row = changes.get(el.dataset.quantityId);

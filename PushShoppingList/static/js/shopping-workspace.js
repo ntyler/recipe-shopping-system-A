@@ -110,7 +110,7 @@
         }
         opener = trigger;
         drawer = panel;
-        if (panel===cart && state && !cart.childElementCount) drawCart();
+        if (panel===cart && state && !cart.querySelector(".shop-scroll")) drawCart();
         panel.hidden = false;
         trigger.setAttribute('aria-expanded','true');
         layout();
@@ -166,7 +166,8 @@
     const recipeURL = r=>'/recipe/edit?viewer_user_id='+encodeURIComponent(viewer)+'&url='+encodeURIComponent(r.url)+'#recipe-preview';
     const currency = (cents,unit)=>new Intl.NumberFormat('en-US',{style:'currency',currency:unit}).format(cents/100);
     const price = offer=>offer?.cents==null?'Price unknown':currency(offer.cents,offer.currency);
-    const offerById = id=>state?.offers.find(v=>v.id===id);
+    let offers = new Map(), ingredients = new Map(), counts = new Map();
+    const offerById = id=>offers.get(id);
     const place = ()=>state?.places.find(v=>v.id===state.location);
     const channel = window.BroadcastChannel && new BroadcastChannel('shopping:'+viewer);
     function dialog(title,html,symbol) {
@@ -206,13 +207,30 @@
         const focus = container.contains(document.activeElement) ? document.activeElement : null;
         const scroll = container.querySelector('.shop-scroll')?.scrollTop;
         container.innerHTML=html;
-        if (scroll) container.querySelector('.shop-scroll').scrollTop=scroll;
-        if (focus) {
-            const same = [...container.querySelectorAll('button,select,input')].find(n=>n.dataset.shop===focus.dataset.shop &&
-                n.dataset.stMode===focus.dataset.stMode && n.dataset.stId===focus.dataset.stId &&
-                n.dataset.id===focus.dataset.id && (n.dataset.stId || n.getAttribute('aria-label')===focus.getAttribute('aria-label')));
-            (same || container.querySelector('button'))?.focus({preventScroll:true});
+        const pane = container.querySelector('.shop-scroll');
+        let restoring = !!scroll && !!pane, focusing = !!focus;
+        const cancel = () => {restoring = focusing = false;};
+        if (pane && (restoring || focusing)) {
+            for (const type of ['pointerdown','wheel','keydown','touchstart'])
+                pane.addEventListener(type,cancel,{once:true,passive:true});
         }
+        const restore = () => {
+            if (restoring) {
+                pane.scrollTop = scroll;
+                if (Math.abs(pane.scrollTop-scroll)<1) restoring = false;
+            }
+            if (focusing) {
+                const same = [...container.querySelectorAll('button,select,input')].find(n=>n.dataset.shop===focus.dataset.shop &&
+                    n.dataset.stMode===focus.dataset.stMode && n.dataset.stId===focus.dataset.stId &&
+                    n.dataset.id===focus.dataset.id && (n.dataset.stId || n.getAttribute('aria-label')===focus.getAttribute('aria-label')));
+                if (same) {
+                    same.focus({preventScroll:true});
+                    focusing = false;
+                } else if (!container.contains(document.activeElement)) container.querySelector('button')?.focus({preventScroll:true});
+            }
+        };
+        restore();
+        return restore;
     }
     function checkedState(row) {
         if (row.id || state.active!=='current') return row;
@@ -222,7 +240,14 @@
     }
     function display(data, force=false) {
         const changed = data.revision!==state?.revision;
-        const rowsChanged = !changed && (data.cartLoaded!==state?.cartLoaded || JSON.stringify(data.rows)!==JSON.stringify(state?.rows));
+        const rowsChanged = data.cartLoaded!==state?.cartLoaded || (drawer===cart && data!==state &&
+            JSON.stringify(data.rows)!==JSON.stringify(state?.rows));
+        if (data!==state) {
+            offers = new Map(data.offers.map(v=>[v.id,v]));
+            ingredients = new Map();
+            for (const v of data.offers) for (const key of v.ingredients) if (!ingredients.has(key)) ingredients.set(key,v);
+            counts = new Map(data.rows.filter(r=>r.id).map(r=>[r.id,r.quantity]));
+        }
         state=data;
         const n = state.rows.filter(r=>!checkedState(r).checked).length;
         cartButton.querySelector('span').textContent=n>99?'99+':String(n);
@@ -232,7 +257,12 @@
         storeButton.setAttribute('aria-label','Shopping location, '+storeButton.title);
         // Keep the initial loading/retry controls available. The review is the
         // only view that replaces the cart and supplies its own quantities.
-        if (drawer!==review && (changed || rowsChanged || force || !cart.childElementCount)) drawCart();
+        if (drawer===cart && (changed || rowsChanged || force || !cart.childElementCount)) drawCart();
+        else if (drawer!==cart && (changed || rowsChanged || force || !cart.childElementCount)) {
+            // A header response has names only. Keep a status for assistive
+            // tools, but never render thousands of hidden rows.
+            cart.innerHTML = state.cartLoaded ? "" : '<small data-quantity-status>Loading quantities…</small>';
+        }
         if (data.cartLoaded) window.shoppingReview?.reconcile(data.active,data.rows);
         if (changed && !product.hidden) drawProduct();
     }
@@ -247,7 +277,15 @@
         } catch (error) {
             if (generation!==id) return;
             if (!state) cart.innerHTML=heading('Shopping list')+'<div class="shop-controls">Unable to load your list.'+btn('retry','Retry')+'</div>';
-            else if (pending) pending.innerHTML='Could not load quantities. '+btn('retry','Retry');
+            else if (drawer===cart) {
+                let status = cart.querySelector('[data-quantity-status]');
+                if (!status) {
+                    status = document.createElement('small');
+                    status.dataset.quantityStatus = '';
+                    (cart.querySelector('.shop-controls') || cart).prepend(status);
+                }
+                status.innerHTML='Could not load quantities. '+btn('retry','Retry');
+            }
             if (drawer===cart) message(error.message);
         }
     }
@@ -299,7 +337,19 @@
     function drawCart() {
         const totals = new Map();
         let excluded=0, section, needsHint=false;
-        const rows = state.rows.map(row=>{
+        // Price the entire snapshot before yielding the first visible lines.
+        const lines = state.rows.map(row=>{
+            const v = offerById(row.id);
+            const known = v && !v.disabled && v.cents!=null;
+            const status = checkedState(row);
+            if (!status.checked) {
+                if (known) totals.set(v.currency,(totals.get(v.currency)||0)+v.cents*row.quantity);
+                else excluded++;
+            }
+            if (!row.id) needsHint=true;
+            return {row,v,known,status};
+        });
+        const line = ({row,v,known,status})=>{
             let header='';
             if (row.section && row.section!==section) {
                 const symbol=/^produce/i.test(row.section)?'leaf':/^dairy/i.test(row.section)?'milk':'pantry';
@@ -307,49 +357,68 @@
                 header=`<h3 class="shop-category">${icon(symbol)}${escape(label)}</h3>`;
             }
             section=row.section;
-            if (!row.id) needsHint=true;
-            const v = offerById(row.id);
-            const product = v || (!row.id && state.offers.find(p=>p.ingredients.includes(row.name.toLowerCase())));
+            const product = v || (!row.id && ingredients.get(row.name.toLowerCase()));
             const image = v && Object.values(v.photos)[0];
-            const known = v && !v.disabled && v.cents!=null;
-            const status = checkedState(row);
-            if (!status.checked) {
-                if (known) totals.set(v.currency,(totals.get(v.currency)||0)+v.cents*row.quantity);
-                else excluded++;
-            }
             const metadata=[row.variant,row.size,row.label,status.checked?'Checked':status.mixed?'Partly checked':null].filter(Boolean);
             const summary = cartQuantity(row);
-            return header+`<div class="shop-line st-group${row.id?' shop-package':''}">${image?img(image):''}<div>
+            return header+`<div class="shop-line st-group${row.id?' shop-package':''}">${image?'<img decoding="async" data-cart-photo="'+escape(image)+'" alt="" referrerpolicy="no-referrer">':''}<div>
                 <div class="shop-line-name">${product?btn('product',row.name,'class="shop-link" data-id="'+product.id+'"'):'<strong>'+escape(row.name)+'</strong>'}
                 ${summary?.amount||''}</div>${summary?.details||''}
                 ${metadata.length?'<small>'+escape(metadata.join(' · '))+'</small>':''}
                 ${row.id?`<div class="shop-flex">${step(row.quantity,row.id,row.name)}
                 <b>${known?currency(v.cents*row.quantity,v.currency):!v||v.disabled?'Unavailable':'Price unknown'}</b></div>
                 ${btn('remove','Remove','data-id="'+row.id+'" class="shop-link"')}`:''}</div></div>`;
-        }).join('');
+        };
         const total = [...totals].map(([code,n])=>currency(n,code)).join(' + ');
         const estimate = totals.size ? (excluded?'Partial estimate':'Estimated total') :
-            excluded?'No prices available yet':rows?'All items checked':'Your list is empty';
+            excluded?'No prices available yet':lines.length?'All items checked':'Your list is empty';
         const store=place();
         const controls = needsHint && !state.cartLoaded
             ? '<small role="status" data-quantity-status>Loading quantities…</small>'
             : state.rows.some(row=>row.sources?.length) ? window.ShoppingTotals?.switcher(state.active,state.rows)
             : '<button type="button" class="st-fix-units" data-estimate="units" aria-controls="shoppingReview">Fix missing units</button>';
-        preserve(cart,heading('Shopping list','shopping-cart')+`<div class="shop-scroll" data-st-list="${escape(state.active)}"><div class="shop-controls">
+        const restore = preserve(cart,heading('Shopping list','shopping-cart')+`<div class="shop-scroll" data-st-list="${escape(state.active)}"><div class="shop-controls">
             <select data-shop="list" aria-label="Active shopping list">${state.lists.map(l=>`<option value="${escape(l.id)}" ${l.id===state.active?'selected':''}>${escape(l.name)}</option>`).join('')}</select>
             ${controls||''}
             <button type="button" data-shop="location" class="shop-link shop-place" aria-haspopup="dialog">
                 ${icon('map-pin')}<span>${escape(state.home)} · ${methodName()}${store?'<small>'+escape([store.label,store.address].filter(Boolean).join(' · '))+'</small>':''}</span>
                 <b>${store?'Change':'Choose store'}${icon('chevron-right')}</b></button></div>
-            ${rows}
+            <div data-shop-lines></div>
             ${needsHint?'<small class="shop-hint">Edit ingredient quantities in the full list.</small>':''}
             ${state.offers.length?'<div class="shop-controls">'+btn('browse','Browse saved products')+'</div>':''}</div>
             <div class="shop-foot"><div class="shop-total">${icon('price')}<span>${estimate}</span><strong>${escape(total)}</strong></div>
             ${excluded?'<small>'+excluded+' unpriced or unavailable '+(excluded===1?'item':'items')+' excluded</small>':''}
             <button type="button" data-shop="full" class="shop-primary">Open full shopping list ${icon('chevron-right')}</button></div>`);
+        const host = cart.querySelector('[data-shop-lines]');
+        host.closest('[data-st-list]').shoppingRows = state.rows;
+        // Drain photos in list order even when the user never scrolls.
+        // Release slots on failed images too.
+        const queue = [];
+        let last, loading = 0, sent = 0;
+        function drain() {
+            while (host.isConnected && queue.length && loading<4) {
+                const image = queue.shift();
+                loading++;
+                image.onload = image.onerror = () => {
+                    loading--;
+                    drain();
+                };
+                image.fetchPriority = sent++ < 4 ? 'high' : 'low';
+                image.src = image.dataset.cartPhoto;
+            }
+        }
+        window.ShoppingTotals.stream(host,lines,line,()=>{
+            for (let el=last?.nextElementSibling || host.firstElementChild; el; el=el.nextElementSibling) {
+                const photo = el.querySelector('[data-cart-photo]');
+                if (photo) queue.push(photo);
+                last = el;
+            }
+            drain();
+            restore();
+        });
     }
     function img(src,alt='') {
-        return `<img src="${escape(src)}" alt="${escape(alt)}" referrerpolicy="no-referrer">`;
+        return `<img decoding="async" src="${escape(src)}" alt="${escape(alt)}" referrerpolicy="no-referrer">`;
     }
     async function locationDialog(trigger) {
         if (window.homeAddressWorkspace?.editing()) return message('Finish editing your address in Settings first.');
@@ -667,7 +736,7 @@
                 return drawProduct();
             }
             const offer=id||picked;
-            const quantity=shop==='remove'?0:(state.rows.find(row=>row.id===offer)?.quantity||0)+change;
+            const quantity=shop==='remove'?0:(counts.get(offer)||0)+change;
             if (await write({action:'quantity',offer,quantity}) && shop==='add') {
                 amount=1;
                 drawProduct();
@@ -697,7 +766,7 @@
     function addEntryPoints() {
         for (const page of ['storesPage','priceComparisonPage','shoppingListsPage']) {
             const root=find('#'+page);
-            if (root && !root.querySelector('[data-shop=browse]')) root.insertAdjacentHTML('afterbegin',btn('browse','Browse saved products'));
+            if (root && !root.querySelector('[data-shop=browse]')) (root.querySelector('.sl-tools .view-control-row') || root).insertAdjacentHTML('afterbegin',btn('browse','Browse saved products'));
         }
     }
     addEntryPoints();
@@ -721,7 +790,10 @@
     let activation;
     function onActivation() {
         clearTimeout(activation);
-        if (!document.hidden) activation=setTimeout(refresh,60);
+        const scheduled = generation;
+        if (!document.hidden) activation=setTimeout(()=>{
+            if (scheduled===generation && !cart.querySelector('[data-shop=retry]')) refresh();
+        },60);
     }
     window.addEventListener('focus',onActivation);
     document.addEventListener('visibilitychange',onActivation);
@@ -730,8 +802,11 @@
         let later;
         new MutationObserver(()=>{
             clearTimeout(later);
-            later=setTimeout(()=>{ if (!watch.hidden) refresh(); },300);
-        }).observe(watch,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden']});
+            const scheduled = generation;
+            later=setTimeout(()=>{
+                if (!watch.hidden && scheduled===generation && !cart.querySelector('[data-shop=retry]')) refresh();
+            },300);
+        }).observe(watch,{attributes:true,attributeFilter:['hidden']});
     }
     const initialRefresh = window.recipeHeaderReady ? window.recipeHeaderReady.then(refresh) : refresh();
     initialRefresh.then(()=>{

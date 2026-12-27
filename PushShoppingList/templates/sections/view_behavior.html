@@ -1,34 +1,3 @@
-<div class="app-card view-settings-card">
-    <h2>View &amp; Behavior</h2>
-    <p class="helper-text">Choose how the list is displayed, how buttons behave, and manage resets.</p>
-
-    <div hidden aria-hidden="true">
-        <input type="checkbox" id="openStoreUrlsToggle" checked onchange="saveOpenStoreUrlsSetting()">
-        <input type="checkbox" id="showItemButtonsToggle" checked onchange="saveShowItemButtonsSetting()">
-        <input type="checkbox" id="showBestProductToggle" checked onchange="saveShowBestProductSetting()">
-        <input type="checkbox" id="showQtyToggle" checked onchange="saveShowQtySetting()">
-        <input type="checkbox" id="hideCheckedItemsToggle" onchange="saveHideCheckedItemsSetting()">
-        <input type="checkbox" id="compactModeToggle" onchange="saveCompactModeSetting()">
-        <input type="checkbox" id="showImagesByDefaultToggle" checked onchange="saveShowImagesByDefaultSetting()">
-    </div>
-
-    <div class="view-control-section">
-        <div class="view-control-title">Product Tools</div>
-        <div class="view-control-row">
-            <form class="view-action-form" method="POST" action="/preview_grab_best_products" onsubmit="return grabBestProducts(event);">
-                <button type="submit" class="grab-products-btn view-action-btn">Grab Best Products</button>
-            </form>
-
-            <button type="button" class="grab-products-btn view-action-btn" onclick="openTestGrabAldiModal(this)">Test Grab ALDI</button>
-
-            <form class="view-action-form" method="POST" action="/clear_product_picks" onsubmit="return clearProductPicks(event);">
-                <button type="submit" class="clear-products-btn view-action-btn">Clear Product Picks</button>
-            </form>
-        </div>
-    </div>
-
-</div>
-
 <div id="viewSwitcherSticky" class="view-switcher-sticky" aria-label="Display View">
     <div class="view-toggle-box view-control-row">
         <span class="view-toggle-label">View:</span>

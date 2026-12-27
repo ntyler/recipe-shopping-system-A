@@ -43,7 +43,7 @@
     <span class="app-nav-text">Cookbooks</span>
 </a>
 <a class="app-nav-link{% if active_item == 'shopping-lists' %} is-active{% endif %}"
-   href="{{ '#shoppingViewsSection' if in_shell else home_href ~ '#shoppingViewsSection' }}"
+   href="{{ '#shoppingViewsSection' if in_shell else url_for('main_bp.shopping_lists_page') }}"
    aria-label="Shopping Lists"
    title="Shopping Lists"
    data-tooltip="Shopping Lists"

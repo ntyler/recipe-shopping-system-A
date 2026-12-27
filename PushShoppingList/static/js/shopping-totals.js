@@ -166,22 +166,50 @@
             status(group);
         });
     }
-    function saved(list, renderItem) {
+    // Saved lists and the dock share a bounded paint queue. Never wait for
+    // scrolling, and stop as soon as another list replaces this container.
+    function stream(host, rows, html, mounted) {
+        let index = 0;
+        host.setAttribute('aria-busy','true');
+        function append() {
+            if (!host.isConnected) return;
+            const end = performance.now()+4;
+            const parts = [];
+            while (index<rows.length && parts.length<24 && (!parts.length || performance.now()<end)) {
+                parts.push(html(rows[index], index++));
+            }
+            host.insertAdjacentHTML('beforeend',parts.join(''));
+            mounted?.(index);
+            if (index<rows.length) requestAnimationFrame(append);
+            else host.setAttribute('aria-busy','false');
+        }
+        append();
+    }
+    function saved(list, renderItem, root) {
+        const groups = list.groups || [];
         const byId = new Map(list.items.map((item,i)=>[item.id,i]));
-        const packages = list.items.map((item,i)=>item.sources?.length?'':renderItem(item,i)).join('');
-        const groups = list.groups.map(row=>{
-            const {amount,details} = breakdown(row,list.id);
+        const rows = list.items.flatMap((item,i)=>!list.groups || !item.sources?.length ? [i] : []).concat(groups);
+        function html(row) {
+            if (typeof row === 'number') return renderItem(list.items[row],row);
+            const {amount,details} = breakdown(row,list.id,true);
             const members = row.ids.map(id=>byId.get(id));
             const controls = members.map(i=>renderItem(list.items[i],i,true)).join('');
             if (members.length===1) return `<div class="st-group"><div class="st-summary">${controls}${amount}</div>${details}</div>`;
+            const checked = members.filter(i=>list.items[i].checked).length;
             return `<div class="st-group"><div class="st-summary"><strong>${esc(row.name)}</strong>
-                <small data-st-status>${row.mixed?'Partly checked':row.checked?'Checked':members.length+' entries'}</small>${amount}</div>
+                <small data-st-status>${checked===members.length?'Checked':checked?'Partly checked':members.length+' entries'}</small>${amount}</div>
                 ${details}<div class="st-members">${controls}</div></div>`;
-        }).join('');
-        return `<div data-st-list="${esc(list.id)}">${switcher(list.id,list.groups)}<div class="meal-shopping-list-editor">
-            ${packages+groups || '<p class="meal-shopping-empty">This list has no items.</p>'}</div></div>`;
+        }
+        const container = document.createElement('div');
+        container.dataset.stList = list.id;
+        container.shoppingRows = groups;
+        container.innerHTML = switcher(list.id,groups)+'<div class="meal-shopping-list-editor"></div>';
+        root.append(container);
+        const host = container.lastElementChild;
+        if (rows.length) stream(host,rows,html);
+        else host.textContent = 'This list has no items.';
     }
-    window.ShoppingTotals = {mountCurrent, switcher, breakdown, saved, status, esc, references,
+    window.ShoppingTotals = {mountCurrent, switcher, breakdown, saved, stream, status, esc, references,
         recipeUrl, sourceLink, sourceNotes};
     mountCurrent();
 })();

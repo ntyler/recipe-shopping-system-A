@@ -1,5 +1,5 @@
 {% import "includes/app_shell_macros.html" as shell %}
-{% if not planner_only %}
+{% if not shopping_only and not planner_only %}
 <section id="recipesPage"
          class="app-page-workspace app-page-workspace-recipes"
          data-app-page-workspace
@@ -122,10 +122,12 @@
     </div>
 </section>
 
+{% endif %}
+{% if not planner_only %}
 <section id="shoppingListsPage"
          class="app-page-workspace app-page-workspace-shopping"
          data-app-page-workspace
-         hidden>
+         {% if not shopping_only %}hidden{% endif %}>
     <div class="app-page-heading-row">
         <div>
             <h2>Shopping Lists</h2>
@@ -135,7 +137,7 @@
             {% endif %}
         </div>
         <div class="app-page-actions">
-            <a class="app-page-primary-action" href="#importPage" data-app-nav-link data-app-nav-action="app-page" data-app-page-target="importPage" data-app-nav-target="importPage">
+            <a class="app-page-primary-action" href="{{ url_for('main_bp.index') if shopping_only else '' }}#importPage" data-app-nav-link data-app-nav-action="app-page" data-app-page-target="importPage" data-app-nav-target="importPage">
                 {{ shell.svg_icon("plus") }}
                 <span>Import</span>
             </a>
@@ -146,26 +148,54 @@
         <span class="app-page-tab-label is-active">Current List <span data-shopping-count>{{ shopping_count }}</span></span>
     </div>
 
-    <section class="meal-shopping-saved-section" aria-labelledby="mealShoppingSavedTitle">
-        <div class="meal-shopping-saved-heading">
-            <div>
-                <h3 id="mealShoppingSavedTitle">Saved meal shopping lists</h3>
-                <p>Reopen ingredient lists created from your meal plans.</p>
-            </div>
-            <button type="button" class="app-page-secondary-action" onclick="return MealPlanShopping.openLists()">Open saved lists</button>
-        </div>
-        <div data-meal-shopping-saved-lists></div>
-    </section>
-
     <div class="app-page-layout">
         <div class="app-page-main-column">
+<div class="sl-actions">
+<details class="sl-tools"><summary>View &amp; Behavior</summary>
+<div class="app-card view-settings-card">
+
+    <p class="helper-text">Choose how the list is displayed, how buttons behave, and manage resets.</p>
+
+    <div hidden aria-hidden="true">
+        <input type="checkbox" id="openStoreUrlsToggle" checked onchange="saveOpenStoreUrlsSetting()">
+        <input type="checkbox" id="showItemButtonsToggle" checked onchange="saveShowItemButtonsSetting()">
+        <input type="checkbox" id="showBestProductToggle" checked onchange="saveShowBestProductSetting()">
+        <input type="checkbox" id="showQtyToggle" checked onchange="saveShowQtySetting()">
+        <input type="checkbox" id="hideCheckedItemsToggle" onchange="saveHideCheckedItemsSetting()">
+        <input type="checkbox" id="compactModeToggle" onchange="saveCompactModeSetting()">
+        <input type="checkbox" id="showImagesByDefaultToggle" checked onchange="saveShowImagesByDefaultSetting()">
+    </div>
+
+    <div class="view-control-section">
+        <div class="view-control-title">Product Tools</div>
+        <div class="view-control-row">
+            <form class="view-action-form" method="POST" action="/preview_grab_best_products" onsubmit="return grabBestProducts(event);">
+                <button type="submit" class="grab-products-btn view-action-btn">Grab Best Products</button>
+            </form>
+
+            <button type="button" class="grab-products-btn view-action-btn" onclick="openTestGrabAldiModal(this)">Test Grab ALDI</button>
+
+            <form class="view-action-form" method="POST" action="/clear_product_picks" onsubmit="return clearProductPicks(event);">
+                <button type="submit" class="clear-products-btn view-action-btn">Clear Product Picks</button>
+            </form>
+        </div>
+    </div>
+
+</div>
+
+</details>
+    <section class="meal-shopping-saved-section">
+        <button type="button" class="app-page-secondary-action" onclick="return MealPlanShopping.openLists()">Saved meal shopping lists</button>
+        <div data-meal-shopping-saved-lists></div>
+    </section>
+</div>
             {% include "sections/view_behavior.html" %}
-            <div id="shoppingViewsSection"
+            <div id="shoppingViewsSection" data-shopping-stream
                  class="app-card lazy-section-placeholder"
                  data-lazy-section="recipe-view"
                  data-lazy-url="{{ url_for('main_bp.recipe_view_section') }}"
                  aria-busy="false"
-                 hidden>
+                 {% if not shopping_only %}hidden{% endif %}>
                 <button type="button"
                         class="card-collapse-toggle"
                         onclick="loadLazySection('recipe-view', { focus: true }); return false;">
@@ -173,11 +203,15 @@
                 </button>
                 <div class="lazy-section-status" data-lazy-section-status aria-live="polite"></div>
             </div>
+            {% include "sections/shopping_stream.html" %}
             <section class="app-workspace-panel app-shopping-edit-panel" data-workspace-panel>
                 {% include "sections/edit_items.html" %}
             </section>
         </div>
         <aside class="app-page-rail" aria-label="Shopping summary">
+
+
+
             <article class="app-page-rail-card app-page-metric-card">
                 <span class="app-page-rail-icon">{{ shell.app_icon("shopping") }}</span>
                 <h3>Shopping Summary</h3>
@@ -194,17 +228,33 @@
                         <li>No enabled stores yet.</li>
                     {% endfor %}
                 </ul>
-                <a class="app-page-rail-link" href="#storesPage" data-app-nav-link data-app-nav-action="app-page" data-app-page-target="storesPage" data-app-nav-target="storesPage">Manage stores</a>
+                <a class="app-page-rail-link" href="{{ url_for('main_bp.index') if shopping_only else '' }}#storesPage" data-app-nav-link data-app-nav-action="app-page" data-app-page-target="storesPage" data-app-nav-target="storesPage">Manage stores</a>
             </article>
             <article class="app-page-rail-card app-page-soft-card">
                 <h3>Need Ideas?</h3>
                 <p>AI can suggest list items from your recipes and pantry.</p>
-                <a href="#aiPantryCookWhatImFeeling" data-app-nav-link data-app-nav-action="ai-pantry" data-app-page-target="pantryPage" data-app-nav-target="aiPantryCookWhatImFeeling" data-app-nav-lazy-section="pantry">Get Suggestions</a>
+                <a href="{{ url_for('main_bp.index') if shopping_only else '' }}#aiPantryCookWhatImFeeling" data-app-nav-link data-app-nav-action="ai-pantry" data-app-page-target="pantryPage" data-app-nav-target="aiPantryCookWhatImFeeling" data-app-nav-lazy-section="pantry">Get Suggestions</a>
             </article>
         </aside>
     </div>
 </section>
 
+<dialog id="mealPlanShoppingListsDialog" class="app-dialog meal-shopping-dialog" aria-labelledby="mealPlanShoppingListsDialogTitle">
+    <div class="app-dialog-card">
+        <div class="app-dialog-header">
+            <div>
+                <h3 id="mealPlanShoppingListsDialogTitle">Saved meal shopping lists</h3>
+                <p>Review your saved ingredients and check off what you have bought.</p>
+            </div>
+            <button type="button" class="app-dialog-close" data-meal-shopping-lists-close aria-label="Close saved meal shopping lists" onclick="return MealPlanShopping.closeLists()">&times;</button>
+        </div>
+        <p class="meal-shopping-status" data-meal-shopping-lists-status role="status" aria-live="polite"></p>
+        <div data-meal-shopping-lists-content></div>
+    </div>
+</dialog>
+{% endif %}
+{% if not shopping_only %}
+{% if not planner_only %}
 <section id="pantryPage"
          class="app-page-workspace app-page-workspace-pantry"
          data-app-page-workspace
@@ -633,19 +683,7 @@
     </div>
 </dialog>
 
-<dialog id="mealPlanShoppingListsDialog" class="app-dialog meal-shopping-dialog" aria-labelledby="mealPlanShoppingListsDialogTitle">
-    <div class="app-dialog-card">
-        <div class="app-dialog-header">
-            <div>
-                <h3 id="mealPlanShoppingListsDialogTitle">Saved meal shopping lists</h3>
-                <p>Review your saved ingredients and check off what you have bought.</p>
-            </div>
-            <button type="button" class="app-dialog-close" data-meal-shopping-lists-close aria-label="Close saved meal shopping lists" onclick="return MealPlanShopping.closeLists()">&times;</button>
-        </div>
-        <p class="meal-shopping-status" data-meal-shopping-lists-status role="status" aria-live="polite"></p>
-        <div data-meal-shopping-lists-content></div>
-    </div>
-</dialog>
+
 
 <section id="storesPage"
          class="app-page-workspace app-page-workspace-stores"
@@ -1079,4 +1117,5 @@
     </dialog>
     {% endif %}
 </section>
+{% endif %}
 {% endif %}

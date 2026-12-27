@@ -42,18 +42,30 @@ function cookbookCollection(container, key, build, changePage, pageKey) {
         host.append(label);
     }
 
-    function render(all, reset = false, partial = false, afterMount, groupPage) {
-        if (partial && page && !reset) return;
-        stop();
+    // Server-rendered recipe cards share the display controls but stay mounted
+    // so that edits, anchors and recipe ordering keep their original identity.
+    function range(all, reset = false, loading = false) {
         const size = Number(limit) || Math.max(all.length, 1);
-        page = reset ? 0 : Math.min(page, Math.max(0, Math.ceil(all.length / size) - 1));
-        remember();
-        const start = page * size;
+        const current = reset ? 0 : Math.min(page, Math.max(0, Math.ceil(all.length / size) - 1));
+        if (!loading || reset) {
+            page = current;
+            remember();
+        }
+        const start = current * size;
         const rows = all.slice(start, start + size);
-        prev.disabled = !page;
+        prev.disabled = !current;
         next.disabled = start + size >= all.length;
         prev.hidden = next.hidden = all.length <= size;
         const summary = prev.hidden ? "" : (start + 1) + "–" + (start + rows.length) + " of " + all.length;
+        controls.hidden = !summary;
+        status.textContent = summary;
+        return {rows,summary};
+    }
+
+    function render(all, reset = false, partial = false, afterMount, groupPage) {
+        if (partial && page && !reset) return;
+        stop();
+        const {rows,summary} = range(all,reset);
         controls.hidden = !summary && rows.length <= 16;
         status.textContent = summary || (controls.hidden ? "" : "Loading " + rows.length + " items…");
         container.setAttribute("aria-busy","true");
@@ -181,7 +193,7 @@ function cookbookCollection(container, key, build, changePage, pageKey) {
             move(Math.floor(index / Number(limit)));
         }
     }
-    return {render, display, reveal, destroy:() => { stop(); controls.remove(); }};
+    return {render, display, range, reveal, cancel:() => stop(), destroy:() => { stop(); controls.remove(); }};
 }
 
 function cookbookImage(row, sizes) {

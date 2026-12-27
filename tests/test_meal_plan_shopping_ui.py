@@ -448,6 +448,7 @@ function createNode(tag){
 }
 document.createElement=createNode;
 const saves=[],editorLinks=[];
+ctx.bindRecipeIngredientUnitPickerTrigger=input=>{assert.equal(input.tag,'input');input.reportValidity=()=>true;};
 ctx.openRecipeEditorFromItemQtySource=(url,ingredient)=>editorLinks.push({url,ingredient});
 ctx.saveItemModalDefaultQuantity=(quantity,unit)=>saves.push({kind:'default',quantity:quantity.value,unit:unit.value});
 ctx.saveItemModalRecipeQuantity=select=>saves.push({kind:'scale',value:select.value});

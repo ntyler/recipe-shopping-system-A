@@ -9,6 +9,7 @@
 {% block app_head %}
 {% include "includes/cookbook_preload.html" %}
 {% include "menus/preload.html" %}
+{% include "sections/shopping_preload.html" %}
 <script>
     // Hash routes never reach Flask. Start the authenticated library request as
     // soon as the browser knows the destination, in parallel with app assets.
@@ -85,6 +86,7 @@ data-performance-diagnostics="{{ '1' if performance_diagnostics_enabled else '0'
 data-user-id="{{ current_user.user_id if current_user else '' }}"
 data-viewer-user-id="{{ current_user.user_id if current_user else '' }}"
 data-app-initial-page="{{ initial_app_page|default('') }}"
+data-app-shopping-path="{{ url_for('main_bp.shopping_lists_page') }}"
 data-app-menus-path="{{ url_for('menu_bp.menus_page') }}"
 {% if recipe_library_path %}data-app-recipes-path="{{ recipe_library_path }}"{% endif %}
 {% if family_members is defined %}data-family-entry="settingsFamilyMembersPanel"{% endif %}
@@ -423,6 +425,7 @@ data-app-menus-path="{{ url_for('menu_bp.menus_page') }}"
 <script src="{{ url_for('static', filename='js/subscription-plans.js') }}"></script>
 <script src="{{ url_for('static', filename='js/home-address.js', v=home_address_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/cookbook-collection.js') }}"></script>
+<script src="{{ url_for('static', filename='js/shopping-list.js') }}"></script>
 <script src="{{ url_for('static', filename='js/menu-library.js') }}"></script>
 <script src="{{ url_for('static', filename='js/mobile-recipes.js', v=mobile_recipes_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/recipe-library.js', v=library_js_version) }}"></script>
