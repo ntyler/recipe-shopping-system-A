@@ -7,7 +7,9 @@
 {% set app_search_id = "cookbookMenuPdfLogGlobalSearch" %}
 {% set app_content_class = "menu-workspace app-layout-wide-workspace" %}
 
+{% block app_body_attributes %}data-user-id="{{ current_user.user_id if current_user else '' }}"{% endblock %}
 {% block app_styles %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/menu-library.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/menu_builder.css', v=menu_builder_css_version) }}">
 {% endblock %}
 
@@ -18,7 +20,6 @@
             <h1>Cookbook Menu PDF Log</h1>
         </div>
     </section>
-    <section class="menu-pdf-log-panel" aria-label="Cookbook menu PDF log">
-        {% include "menus/cookbook_menu_pdf_log.html" %}
-    </section>
+    {% include "menus/history.html" %}
 {% endblock %}
+{% block app_scripts %}{% include "menus/browser_scripts.html" %}{% endblock %}

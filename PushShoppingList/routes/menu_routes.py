@@ -37,6 +37,8 @@ from PushShoppingList.services.menu_import_service import extract_menu_facts_fro
 from PushShoppingList.services.menu_pdf_service import export_upload_menu_pdf
 from PushShoppingList.services.menu_pdf_service import generate_menu_pdf
 from PushShoppingList.services.menu_pdf_service import upload_menu_pdf
+from PushShoppingList.services.menu_library_service import cookbook_menu_detail, external_url, item_projection, library_projection
+from PushShoppingList.services.menu_store_service import find_menu, load_menu_store, pdf_logs_for_menu, restaurant_for
 from PushShoppingList.services.menu_store_service import delete_menu_pdf_log
 from PushShoppingList.services.menu_store_service import get_menu
 from PushShoppingList.services.menu_store_service import menus_by_cookbook
@@ -291,7 +293,7 @@ def menu_import_generate_route():
             status_code=400,
         )
 
-    sections = selected_items_as_sections(menu_id, item_ids)
+    sections = selected_items_as_sections(menu_id, item_ids, detail=menu_detail)
     if not sections:
         if wants_json_response():
             return jsonify({"ok": False, "error": "Selected menu items were not found."}), 400
@@ -488,20 +490,87 @@ def custom_menu_builder_route():
     return redirect(url_for("menu_bp.menu_view_route", menu_id=result.get("menu_id", "")))
 
 
+def private_menu_response(content):
+    response = current_app.make_response(content)
+    response.cache_control.private = True
+    response.cache_control.no_store = True
+    return response
+
+
+@menu_bp.get("/menus")
+def menus_page():
+    account_response = require_account_for_import(wants_json=False)
+    if account_response:
+        return account_response
+    return private_menu_response(render_template("menus/library.html", **menu_template_context()))
+
+
+@menu_bp.get("/api/menu-library")
+def menu_library_route():
+    account_response = require_account_for_import(wants_json=True)
+    if account_response:
+        return account_response
+    return private_menu_response(jsonify(menus=library_projection()))
+
+
+@menu_bp.get("/api/menu-history")
+def menu_history_route():
+    account_response = require_account_for_import(wants_json=True)
+    if account_response:
+        return account_response
+    menu_id = request.args.get("menu_id")
+    if menu_id:
+        payload = load_menu_store()
+        if not find_menu(payload, menu_id):
+            abort(404)
+        logs = pdf_logs_for_menu(payload, menu_id)
+    else:
+        logs = menu_pdf_logs_for_cookbook(request.args.get("cookbook_id", ""))
+    user = current_public_user() or {}
+    rows = []
+    for log in logs:
+        mid, lid = log.get("menu_id"), log.get("id")
+        if not mid or not lid:
+            continue
+        actions = {action: url_for(f"menu_bp.{action}_menu_pdf_log_route", menu_id=mid, log_id=lid)
+                   for action in ("regenerate", "reupload", "delete")}
+        if log.get("local_pdf_path"):
+            actions["view"] = url_for("menu_bp.view_menu_pdf_route", menu_id=mid, log_id=lid)
+        rows.append({
+            **{k: log.get(k) for k in ("generated_at", "menu_title", "restaurant_name", "source_type",
+                                      "pdf_title", "status", "file_size_bytes", "page_count",
+                                      "generated_by_model", "cloudflare_pdf_path")},
+            "local": log.get("local_pdf_path") if user.get("is_admin") else "",
+            "cloud": external_url(log.get("cloudflare_pdf_url")),
+            "menu": url_for("menu_bp.menu_view_route", menu_id=mid), "actions": actions,
+        })
+    return private_menu_response(jsonify(logs=rows))
+
+
+def render_menu_browser(detail, *, from_book=False):
+    if not detail:
+        abort(404)
+    return private_menu_response(render_template(
+        "menus/menu_view.html",
+        **menu_template_context(menu_detail=detail, sections=item_projection(detail), from_book=from_book),
+    ))
+
+
+@menu_bp.get("/menus/from-cookbook/<cookbook_id>")
+def cookbook_dishes_route(cookbook_id):
+    account_response = require_account_for_import(wants_json=False)
+    if account_response:
+        return account_response
+    return render_menu_browser(cookbook_menu_detail(cookbook_id), from_book=True)
+
+
 @menu_bp.route("/menus/<menu_id>", methods=["GET"])
 def menu_view_route(menu_id):
     account_response = require_account_for_import(wants_json=False)
     if account_response:
         return account_response
 
-    menu_detail = get_menu(menu_id)
-    if not menu_detail:
-        abort(404)
-
-    return render_template(
-        "menus/menu_view.html",
-        **menu_template_context(menu_detail=menu_detail),
-    )
+    return render_menu_browser(get_menu(menu_id))
 
 
 @menu_bp.route("/menus/<menu_id>/order-by-menu-section", methods=["POST"])
@@ -543,11 +612,13 @@ def menu_edit_route(menu_id):
     if account_response:
         return account_response
 
-    menu_detail = get_menu(menu_id)
-    if not menu_detail:
+    payload = load_menu_store()
+    menu = find_menu(payload, menu_id)
+    if not menu:
         abort(404)
 
     if request.method == "GET":
+        menu_detail = {"menu": menu, "restaurant": restaurant_for(payload, menu.get("restaurant_id"))}
         return render_template(
             "menus/menu_edit.html",
             **menu_template_context(menu_detail=menu_detail, error=""),
@@ -674,6 +745,5 @@ def cookbook_menu_pdf_log_route(cookbook_id):
         "menus/cookbook_menu_pdf_log_page.html",
         **menu_template_context(
             cookbook_id=cookbook_id,
-            menu_pdf_logs=menu_pdf_logs_for_cookbook(cookbook_id),
         ),
     )

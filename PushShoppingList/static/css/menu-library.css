@@ -1,0 +1,217 @@
+/* Menus share the app's theme, controls and progressive collection behavior. */
+.ml, .restaurant-menu-page:has(.ml) {
+    min-width: 0;
+    color: var(--app-text);
+    overflow-wrap: anywhere;
+    --menu-accent: var(--app-primary-hover);
+}
+.ml [hidden], .ml dialog:not([open]), .ml :empty:is(.ml-restaurant,.ml-orders,.ml-dish-actions) { display: none !important; }
+.ml :is(button, input[type=search], select, .ml-button, .ml-links a, .cb-display) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    width: auto;
+    max-width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    margin: 0;
+    padding: 9px 13px;
+    border: 1px solid var(--app-border-strong);
+    border-radius: 10px;
+    background: var(--app-surface);
+    color: var(--app-text-strong);
+    box-shadow: none;
+    font: inherit;
+    font-size: 14px;
+    line-height: 1.35;
+    font-weight: 650;
+    text-decoration: none;
+    text-align: center;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+.ml svg { height: 18px; width: 18px; flex: none; }
+.ml :is(button,a,input,select,summary):focus-visible { outline: 2px solid var(--app-focus); outline-offset: -2px; }
+.ml :is(button,.ml-button,.ml-links a):hover, .ml .ml-active, .ml button[aria-pressed=true] {
+    color: var(--menu-accent);
+    border-color: var(--app-primary);
+    background: var(--app-primary-soft);
+}
+.ml :is(button,a).ml-main { font-weight: 750; background: var(--app-primary); color: var(--app-bg); border-color: transparent; }
+.ml button.ml-main:hover, .ml a.ml-main:hover { background: var(--app-primary-hover); }
+.ml :disabled { cursor: default; opacity: .55; }
+.ml .ml-line, .ml .cb-pager, .ml .ml-dish-actions { display: flex; align-items: center; gap: 9px; justify-content: space-between; }
+.ml .ml-heading h2, .ml h3, .ml.ml-detail h2 { margin: 0; color: var(--app-text-strong); text-align: left; }
+.ml .ml-heading h2 { display: flex; align-items: center; gap: 9px; font-size: clamp(23px,3vw,28px); letter-spacing: -.03em; }
+.ml .ml-count, .ml .ml-source, .ml .ml-badges span {
+    background: var(--app-primary-soft);
+    color: var(--menu-accent);
+    padding: 4px 9px;
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1.35;
+    border-radius: 16px;
+    letter-spacing: 0;
+}
+.ml .ml-tools {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding-block: 14px;
+    position: sticky;
+    top: 0;
+    background: var(--app-bg);
+    z-index: 4;
+}
+.ml .ml-search { margin: 0; flex: 1 1 0; position: relative; min-width: 0; display: block; }
+.ml .ml-search svg { position: absolute; top: 50%; transform: translateY(-50%); left: 14px; color: var(--app-muted); }
+.ml input[type=search] {
+    width: 100%; font-size: 16px; font-weight: 450; cursor: text; padding-left: 40px;
+    border-color: var(--app-border); text-align: left;
+}
+.ml .ml-tools button { white-space: nowrap; }
+.ml :is([data-layout],[data-close]) { width: 44px; flex: none; padding: 0; }
+.ml:not(.ml-list) [data-layout] svg + svg, .ml-list [data-layout] svg:first-child { display: none; }
+.ml .ml-sub { margin: 4px 0 14px; color: var(--app-text-strong); }
+.ml .ml-sub :is(button,button:hover) { font-size: 13px; min-height: 36px; padding: 5px 7px; background: none; border: 0; color: var(--menu-accent); }
+.ml .ml-books { display: grid; grid-template-columns: repeat(auto-fill,minmax(255px,1fr)); gap: 16px; }
+.ml .ml-card, .ml .cb-slot, .ml .restaurant-menu-item, .ml .ml-logs article, .ml .ml-message {
+    border: 1px solid var(--app-border);
+    border-radius: 12px;
+    color: var(--app-text);
+    background: var(--app-surface);
+    min-width: 0;
+    overflow: hidden;
+}
+.ml .ml-card { position: relative; transition: border-color .15s; }
+.ml .ml-card:hover { border-color: var(--app-primary); }
+.ml .ml-link { display: flex; flex-direction: column; height: 100%; color: inherit; text-decoration: none; }
+.ml .ml-cover { display:grid; place-items: center; aspect-ratio: 4 / 3; background: var(--app-primary-soft); position: relative; }
+.ml .ml-cover svg { width: 44px; height: 44px; color: var(--menu-accent); }
+.ml .ml-cover img { position: absolute; inset: 0; height: 100%; width: 100%; object-fit: cover; }
+.ml button.ml-more {
+    border: 1px solid #ffffff40; color: white; background: #091722ea; width: 38px;
+    min-height: 38px; padding: 0; border-radius: 50%; position: absolute; top: 8px; right: 8px;
+}
+.ml .ml-info { padding: 13px 14px 8px; display: grid; gap: 4px; font-size: 13px; color: var(--app-muted); }
+.ml .ml-info h3, .ml .ml-dish-title h3 { font-size: 17px; line-height: 1.3; }
+.ml .ml-info :is(h3,span) { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.ml .ml-meta, .ml .ml-badges { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.ml .ml-meta { margin-top: auto; padding: 6px 14px 15px; color: var(--app-muted); font-size: 13px; }
+.ml .ml-items { color: var(--app-text-strong); font-weight: 650; }
+.ml .ml-source, .ml .ml-badges span { font-size: 12px; padding: 3px 7px; border-radius: 6px; }
+.ml.ml-list .ml-books { grid-template-columns: minmax(0,1fr); gap: 8px; }
+.ml.ml-list .ml-link { display: grid; align-items: center; grid-template-columns: 84px minmax(0, 1fr) minmax(242px, 36%); padding: 9px 60px 9px 9px; gap: 14px; }
+.ml.ml-list .ml-cover { aspect-ratio: 1; border-radius: 9px; overflow: hidden; }
+.ml.ml-list :is(.ml-info,.ml-meta) { padding: 0; margin: 0; }
+.ml.ml-list .ml-meta { justify-content: space-between; }
+.ml.ml-list .ml-more { top: 50%; transform: translateY(-50%); right: 12px; }
+.ml .ml-message { text-align: center; padding: 26px; }
+.ml .ml-message p { margin: 0 0 10px; }
+.ml .cb-pager { justify-content: center; flex-wrap: wrap; padding-block: 16px; font-size: 14px; }
+.ml .ml-top { position: fixed; right: 20px; bottom: 22px; box-shadow: 0 3px 14px #0002; z-index: 5; }
+.ml dialog {
+    position: fixed; inset: 0; margin: auto; padding: 18px; background: var(--app-bg); color: var(--app-text);
+    border: 1px solid var(--app-border-strong); border-radius: 16px; width: min(100%,460px); max-width: 100%; max-height: 92dvh;
+}
+.ml dialog::backdrop { background: #0009; }
+.ml dialog .ml-line { margin-bottom: 15px; }
+.ml dialog :is(.ml-links, form, .ml-orders) { display: grid; gap: 8px; }
+.ml dialog > a.ml-button { width: 100%; margin-top: 7px; }
+.ml dialog label { color: var(--app-muted); display: grid; gap: 6px; font-weight: 600; font-size: 14px; }
+.ml .cb-display { display: flex; background: none; border: 0; padding: 0; justify-content: space-between; margin: 12px 0 0; color: var(--app-muted); }
+.ml .cb-display select { min-width: 0; flex-shrink: 1; }
+.ml .ml-books .cb-slot { aspect-ratio: .84; }
+.ml.ml-list .cb-slot { aspect-ratio: auto; height: 103px; }
+.ml .cb-large .ml-card { content-visibility: auto; contain-intrinsic-block-size: auto 335px; }
+.ml.ml-list .cb-large .ml-card { contain-intrinsic-block-size: auto 103px; }
+.ml .ml-dishes .cb-slot, .ml .ml-logs .cb-slot { min-height: 154px; }
+.ml .cb-large :is(.restaurant-menu-item,.ml-logs article) { content-visibility:auto; contain-intrinsic-block-size:auto 154px; }
+
+/* Keep the restaurant details, menu tools and selection actions together. */
+.restaurant-menu-page:has(.ml) .restaurant-menu-hero {
+    background: var(--app-surface); border: 1px solid var(--app-border); margin: 0 0 10px; border-radius: 14px;
+}
+.restaurant-menu-page:has(.ml) .restaurant-menu-actions {
+    display: flex; flex-wrap: wrap; gap: 6px; background: transparent; border-color: var(--app-border); padding: 10px;
+}
+.restaurant-menu-page:has(.ml) .restaurant-menu-actions :is(a, button) {
+    background: var(--app-bg); border: 1px solid var(--app-border);
+    color: var(--app-text-strong); border-radius: 8px; padding: 7px 10px; margin: 0; font-size: 13px;
+    font-weight: 650; line-height: 1.35; min-height: 38px; width: auto;
+}
+.restaurant-menu-page:has(.ml) .restaurant-menu-actions :is(a, button):hover { color: var(--menu-accent); border-color: var(--menu-accent); }
+.restaurant-menu-page:has(.ml) .restaurant-menu-actions a:first-child { color: var(--menu-accent); }
+.restaurant-menu-page:has(.ml) .restaurant-menu-hero-main { padding: 18px; gap: 12px; }
+.restaurant-menu-page:has(.ml) .restaurant-menu-hero h1 { color: var(--app-text-strong); font-size: clamp(24px,3vw,34px); line-height: 1.15; }
+.restaurant-menu-page:has(.ml) .restaurant-info-card { background: var(--app-bg); border-color: var(--app-border); }
+.restaurant-menu-page:has(.ml) :is(.restaurant-info-card dd,.restaurant-info-card dt,.restaurant-menu-hero p) { color: var(--app-text); }
+.restaurant-menu-page:has(.ml) :is(.restaurant-info-card a, .restaurant-menu-footer a) { color: var(--menu-accent); }
+.restaurant-menu-page:has(.ml) .menu-disclosure { color: var(--app-muted); background: none; padding: 0; margin-top: 8px; border: none; font-weight: 500; }
+.restaurant-menu-page:has(.ml) .restaurant-info-card { padding: 0; background: none; border: 0; }
+.restaurant-menu-page:has(.ml) .restaurant-info-card dl { padding: 12px 0 4px; }
+.restaurant-menu-page:has(.ml) .restaurant-info-card summary, .ml-more-tools summary {
+    cursor: pointer; color: var(--menu-accent); font-size: 14px; font-weight: 650; padding: 8px 0;
+}
+.restaurant-menu-page:has(.ml) .restaurant-menu-hero-main { grid-template-columns: minmax(0,1fr) auto; align-items: center; }
+.restaurant-menu-page:has(.ml) .restaurant-menu-hero-main:has(details[open]) { grid-template-columns: 1fr; }
+.ml-more-tools { margin-left: auto; }
+.ml-more-tools[open] { flex-basis: 100%; }
+.ml-more-tools > div { display: flex; flex-wrap: wrap; gap: 7px; }
+.ml-more-tools summary { padding: 8px; }
+.ml select[data-jump] { max-width: 42%; }
+.ml .ml-bulk { padding: 12px; background: var(--app-surface); border-radius: 12px; flex-wrap: wrap; justify-content: flex-start; }
+.ml .ml-bulk span { font-size: 13px; color: var(--app-muted); }
+.ml .ml-bulk .ml-main { margin-left: auto; }
+.ml details { padding: 0; border-bottom: 1px solid var(--app-border); scroll-margin-top: 80px; }
+.ml summary { text-align: left; cursor: pointer; font-weight: 730; font-size: 18px; padding: 16px 0; color: var(--app-text-strong); }
+.ml summary::marker { color: var(--menu-accent); font-size: 14px; }
+.ml .ml-item-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill,minmax(min(335px,100%),1fr)); padding-bottom: 16px; }
+.ml :is(.restaurant-menu-item,.ml-logs article) { display: flex; flex-direction: column; gap: 9px; padding: 16px; }
+.ml .ml-dish-title { align-items: baseline; }
+.ml .ml-dish-title strong { color: var(--menu-accent); flex: none; max-width: 44%; }
+.ml :is(.restaurant-menu-item,.ml-logs article) p { font-size: 14px; line-height: 1.5; margin: 0; color: var(--app-muted); }
+.ml .ml-dish-actions { margin-top: auto; flex-wrap: wrap; justify-content: flex-start; column-gap: 16px; font-size: 14px; }
+.ml .ml-dish-actions :is(a,label), .ml-history a { min-height: 36px; display: inline-flex; align-items:center; color: var(--menu-accent); font-weight: 650; }
+.ml .ml-dish-actions label { gap: 7px; cursor: pointer; color: var(--app-text); }
+.ml .ml-dish-actions input { width: 17px; height: 17px; accent-color: var(--app-primary); margin: 0; }
+.ml .ml-logs { display: grid; gap: 10px; }
+.ml .ml-log-tools { max-width: 390px; margin-bottom: 12px; }
+.ml .ml-logs code { white-space: pre-wrap; }
+.ml .ml-logs [action$="/delete"] button { color: var(--app-danger); }
+@media (max-width: 1099px) {
+    .ml button.ml-top { bottom: calc(86px + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 770px) {
+    .ml .ml-books { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+    .ml .ml-tools { flex-wrap: wrap; padding-block: 10px; }
+    .ml .ml-search { flex: 1 1 100%; }
+    .ml .ml-controls { width: 100%; gap: 6px; }
+    .ml .ml-controls button { padding: 8px; flex: 1 1 auto; gap: 5px; }
+    .ml .ml-controls button[data-layout] { flex: none; }
+    .ml .ml-heading .ml-main { font-size: 13px; padding: 8px; }
+    .ml .ml-info { padding: 10px; gap: 3px; font-size: 12px; }
+    .ml .ml-info h3 { font-size: 16px; }
+    .ml .ml-meta { gap: 7px; padding: 0 10px 12px; font-size: 12px; }
+    .ml.ml-list .ml-link { grid-template-columns: 72px minmax(0,1fr); gap: 6px 10px; padding: 9px 54px 9px 9px; }
+    .ml.ml-list .ml-cover { grid-row: span 2; }
+    .ml.ml-list .ml-meta { grid-column: 2; justify-content: flex-start; }
+    .ml dialog { inset: auto 0 0; margin: 0 auto; border-radius: 16px 16px 0 0; padding: 15px 15px calc(16px + env(safe-area-inset-bottom)); }
+    .ml select[data-jump] { flex: 1; max-width: none; }
+    .ml details { scroll-margin-top: 132px; }
+    .ml .ml-sub { font-size: 14px; flex-wrap: wrap; }
+    .ml .ml-bulk { padding: 9px; gap: 6px; }
+    .ml .ml-bulk button { flex: 1 1 auto; padding: 7px 5px; }
+    .ml .ml-bulk .ml-main { flex-basis: 100%; }
+    .restaurant-menu-page:has(.ml) .restaurant-menu-hero-main { grid-template-columns: 1fr; padding: 12px 14px; gap: 3px; }
+    .restaurant-menu-page:has(.ml) .restaurant-menu-actions { padding: 6px; }
+    .restaurant-menu-page:has(.ml) .menu-disclosure { font-size: 12px; }
+    .ml-more-tools summary { font-size: 12px; padding-inline: 4px; }
+    .restaurant-menu-page:has(.ml) .restaurant-menu-actions :is(a,button) { padding: 6px 8px; font-size: 12px; }
+}
+@media (max-width: 365px) {
+    .ml .ml-controls button:not([data-layout]) svg { display: none; }
+    .ml .ml-heading .ml-main svg { display: none; }
+    .ml .ml-bulk span { flex-basis: 100%; }
+}

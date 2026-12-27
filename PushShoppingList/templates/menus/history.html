@@ -1,0 +1,12 @@
+<section id="pdf-history" class="ml ml-history" data-history
+         data-source="{{ url_for('menu_bp.menu_history_route', menu_id=menu.id) if menu is defined else url_for('menu_bp.menu_history_route', cookbook_id=cookbook_id) }}">
+    <details{% if menu is not defined %} open{% endif %}>
+        <summary>Menu PDF Log{% if menu is defined %} ({{ menu_pdf_count }}){% endif %}</summary>
+        {% if menu is defined and menu.cookbook_id %}
+        <a href="{{ url_for('menu_bp.cookbook_menu_pdf_log_route', cookbook_id=menu.cookbook_id) }}">Cookbook Log</a>
+        {% endif %}
+        <div class="ml-log-tools"></div>
+        <div class="ml-logs menu-stream"></div>
+        <div class="ml-message" role="status"><p>Loading PDF history…</p><button type="button" hidden>Try again</button></div>
+    </details>
+</section>

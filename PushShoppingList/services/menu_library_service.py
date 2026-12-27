@@ -1,0 +1,154 @@
+"""Small, read-only projections of the current workspace's restaurant menus."""
+from collections import Counter, defaultdict
+from urllib.parse import urlsplit
+
+from flask import url_for
+
+from PushShoppingList.services.cookbook_service import cookbook_card_catalog
+from PushShoppingList.services.image_variant_service import local_static_image_variants, remote_cover_card_path
+from PushShoppingList.services.menu_store_service import load_menu_store
+from PushShoppingList.services.recipe_edit_service import recipe_metadata_reader
+from PushShoppingList.services.recipe_url_service import recipe_cover_image_url
+
+
+def cookbook_thumbnail(url, *sources):
+    """Let the private image endpoint resolve and revalidate local WebP only on demand."""
+    for source in sources:
+        cover = (source or {}).get("cover_image")
+        if not isinstance(cover, dict):
+            continue
+        src = str(cover.get("url") or "")
+        if cover.get("path") or src.startswith("/recipe_cover_image?"):
+            thumb = recipe_cover_image_url(url, variant="thumb")
+            card = recipe_cover_image_url(url, variant="card")
+            return {"card_url": card, "srcset": f"{thumb} 240w, {card} 640w"}
+        if src.startswith("/static/"):
+            return local_static_image_variants(src, variants=("thumb", "card"))
+        if src.startswith("https://") and remote_cover_card_path(src).is_file():
+            return {"card_url": recipe_cover_image_url(url, variant="card")}
+    return {}
+
+
+def cookbook_dishes(book):
+    # Imported menus can live solely in the cookbook. A hand-entered category
+    # (for example Miscellaneous on a regular recipe) is not a restaurant menu.
+    return [row for row in book["recipes"] if row.get("menu_id") or row.get("menu_item_id")
+            or row.get("menu_order_url") or row.get("source_type", "").startswith("menu_item")]
+
+
+def library_projection():
+    store = load_menu_store()
+    books = {book["id"]: book for book in cookbook_card_catalog()["cookbooks"]}
+    restaurants = {r["id"]: r for r in store["restaurants"] if r.get("id")}
+    logs = Counter(log.get("menu_id") for log in store["pdf_logs"])
+    items = defaultdict(list)
+    for item in store["items"]:
+        items[item.get("menu_id")].append(item)
+    linked = set()
+    cards = []
+    covers = {}
+    menu_ids = {m.get("id") for m in store["menus"] if m.get("id")}
+    metadata = recipe_metadata_reader(len(store["menus"]) + len(books))
+
+    def cover_for(book, dishes):
+        key = book.get("id")
+        if key and key in covers:
+            return covers[key]
+        cover = {}
+        for row in book.get("recipes") or dishes:
+            url = row.get("url") or row.get("recipe_url")
+            if url:
+                cover = cookbook_thumbnail(url, row) or cookbook_thumbnail(url, metadata(url))
+            if cover:
+                break
+        if key:
+            covers[key] = cover
+        return cover
+
+    def add(menu, book, dishes, *, imported_book=False):
+        mid = menu.get("id")
+        restaurant = restaurants.get(menu.get("restaurant_id"), {})
+        name = menu.get("menu_title") or restaurant.get("restaurant_name") or "Restaurant menu"
+        if imported_book:
+            name = book["name"].replace("-", " ").replace("_", " ").title()
+            href = url_for("menu_bp.cookbook_dishes_route", cookbook_id=book["id"])
+        else:
+            href = url_for("menu_bp.menu_view_route", menu_id=mid)
+        cover = cover_for(book, dishes)
+        cards.append({
+            "href": href, "name": name, "restaurant": restaurant.get("restaurant_name") or "",
+            "book": book.get("name") or menu.get("cookbook_name") or "",
+            "source": "Cookbook" if imported_book else (menu.get("source_type") or "Menu").replace("_", " ").capitalize().replace("Ai ", "AI "),
+            "count": len(dishes), "pdfs": 0 if imported_book else logs[mid],
+            "items": [row.get("item_name") or row.get("menu_item_name") or row.get("name") or "" for row in dishes],
+            "created": menu.get("created_at"), "updated": menu.get("updated_at"),
+            "image": cover.get("card_url") or cover.get("thumb_url") or cover.get("src"),
+            "srcset": cover.get("srcset"),
+            "edit": url_for("menu_bp.cookbook_menu_builder_route", cookbook_id=book["id"]) if imported_book
+                    else url_for("menu_bp.menu_edit_route", menu_id=mid),
+            "fromBook": imported_book,
+        })
+
+    for menu in store["menus"]:
+        if not menu.get("id"):
+            continue
+        bid = menu.get("cookbook_id")
+        linked.add(bid)
+        add(menu, books.get(bid, {}), items[menu["id"]])
+    for bid, book in books.items():
+        if bid not in linked:
+            dishes = cookbook_dishes(book)
+            if dishes and not any(row.get("menu_id") in menu_ids for row in dishes):
+                add({}, book, dishes, imported_book=True)
+    return cards
+
+
+def cookbook_menu_detail(cookbook_id):
+    book = next((b for b in cookbook_card_catalog()["cookbooks"] if b["id"] == cookbook_id), None)
+    rows = cookbook_dishes(book) if book else []
+    if not rows:
+        return None
+    groups = {name: [] for name in book.get("menu_section_order", [])}
+    for row in rows:
+        groups.setdefault(row.get("menu_section") or "Menu", []).append({
+            "id": row["url"], "recipe_url": row["url"], "item_name": row.get("menu_item_name") or row["name"],
+            "menu_price": row.get("menu_price"), "menu_description": row.get("menu_description") or row.get("description"),
+            "menu_order_url": row.get("menu_order_url") or row.get("deep_link_url"),
+        })
+    return {
+        "menu": {"menu_title": book["name"].replace("-", " ").replace("_", " ").title(),
+                 "cookbook_id": book["id"], "cookbook_name": book["name"]},
+        "restaurant": {}, "pdf_logs": [],
+        "sections": [{"id": str(i), "section_name": name, "items": items}
+                     for i, (name, items) in enumerate(groups.items()) if items],
+    }
+
+
+def external_url(value):
+    try:
+        parts = urlsplit(value or "")
+        return value if parts.scheme in ("http", "https") and parts.hostname else ""
+    except ValueError:
+        return ""
+
+
+def item_projection(detail):
+    """Project just the fields used in the dish browser, never full stored records."""
+    result = []
+    for section in detail["sections"]:
+        rows = []
+        for item in section["items"]:
+            tags = list(item.get("dietary_tags") or [])
+            if item.get("is_spicy") or item.get("spice_level") not in (None, "", "none"):
+                tags.insert(0, "Spicy")
+            if item.get("chef_recommended"):
+                tags.append("Chef Recommended")
+            rows.append({
+                "id": item["id"], "name": item.get("item_name") or "Menu item",
+                "description": item.get("menu_description") or "", "price": item.get("menu_price") or "",
+                "tags": tags, "order": external_url(item.get("menu_order_url")),
+                "recipe": item.get("recipe_url") or "",
+            })
+        result.append({"id": section["id"], "name": section["section_name"],
+                       "description": section.get("section_description") or "", "items": rows})
+    return result

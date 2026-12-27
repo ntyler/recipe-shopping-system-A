@@ -1,0 +1,56 @@
+{% import "includes/app_shell_macros.html" as icons %}
+<div class="ml" data-menus data-source="{{ url_for('menu_bp.menu_library_route') }}">
+    <div class="ml-line ml-heading">
+        <h2>Menus <span class="ml-count" hidden></span></h2>
+        <a class="ml-button ml-main" href="{{ url_for('menu_bp.custom_menu_builder_route') }}">{{ icons.svg_icon("plus") }} Custom Menu</a>
+    </div>
+    <div class="ml-tools">
+        <label class="ml-search">{{ icons.svg_icon("search") }}
+            <input type="search" aria-label="Search menus, restaurants, cookbooks and dishes" placeholder="Search menus, restaurants or dishes">
+        </label>
+        <div class="ml-line ml-controls">
+            <button type="button" data-open="import">{{ icons.svg_icon("import") }} Import</button>
+            <button type="button" data-open="filter">{{ icons.svg_icon("filter") }} Filter</button>
+            <button type="button" data-open="sort">{{ icons.svg_icon("sort") }} Sort</button>
+            <button type="button" data-layout aria-label="Switch to list view">{{ icons.svg_icon("list") }}{{ icons.svg_icon("grid") }}</button>
+        </div>
+    </div>
+    <div class="ml-line ml-sub"><strong role="status">All menus</strong><button hidden type="button" data-clear>Clear filters</button></div>
+    <div class="ml-books menu-stream" aria-busy="true"></div>
+    <div class="ml-message" role="status"><p>Loading menus…</p><button type="button" hidden>Try again</button></div>
+    <template class="ml-template">
+        <article class="ml-card">
+            <a class="ml-link">
+                <div class="ml-cover">{{ icons.svg_icon("menus") }}</div>
+                <div class="ml-info"><h3></h3><span class="ml-restaurant"></span><span class="ml-book"></span></div>
+                <div class="ml-meta"><span class="ml-source"></span><span class="ml-items"></span><span class="ml-pdfs"></span></div>
+            </a>
+            <button class="ml-more" type="button" aria-haspopup="dialog">{{ icons.svg_icon("more") }}</button>
+        </article>
+    </template>
+    <dialog data-dialog="actions" aria-labelledby="mlActions">
+        <div class="ml-line"><h3 id="mlActions">Menu actions</h3><button data-close aria-label="Close">{{ icons.svg_icon("x") }}</button></div>
+        <div class="ml-links"></div>
+    </dialog>
+    <dialog data-dialog="import" aria-labelledby="mlImport">
+        <div class="ml-line"><h3 id="mlImport">Add a menu</h3><button data-close aria-label="Close">{{ icons.svg_icon("x") }}</button></div>
+        <a class="ml-button" href="{{ url_for('main_bp.index') }}#menuUrlPage">Import Menu URL</a>
+        <a class="ml-button" href="{{ url_for('main_bp.index') }}#menuDocumentPage">Import Menu From Document</a>
+        <a class="ml-button" href="{{ url_for('menu_bp.selected_cookbook_menu_builder_route') }}">Build from cookbook</a>
+    </dialog>
+    <dialog data-dialog="filter" aria-labelledby="mlFilters">
+        <div class="ml-line"><h3 id="mlFilters">Filter menus</h3><button data-close aria-label="Close">{{ icons.svg_icon("x") }}</button></div>
+        <form>
+            <label>Restaurant<select name="restaurant"></select></label>
+            <label>Cookbook<select name="book"></select></label>
+            <label>Source<select name="source"></select></label>
+            <label>PDFs<select name="pdfs"><option value="">All menus</option><option value="yes">With PDFs</option><option value="no">Without PDFs</option></select></label>
+            <button type="submit" class="ml-main">Apply filters</button>
+        </form>
+    </dialog>
+    <dialog data-dialog="sort" aria-labelledby="mlSort">
+        <div class="ml-line"><h3 id="mlSort">Sort menus</h3><button data-close aria-label="Close">{{ icons.svg_icon("x") }}</button></div>
+        <div class="ml-orders"></div>
+    </dialog>
+    <button class="ml-top" hidden type="button">↑ Back to top</button>
+</div>

@@ -195,6 +195,7 @@ from PushShoppingList.services.openai_throttle_service import throttled_chat_com
 from PushShoppingList.services.openai_usage_service import openai_usage_dashboard_for_user
 from PushShoppingList.services.subscription_service import plan_catalog
 from PushShoppingList.services.openai_usage_service import record_openai_usage
+from PushShoppingList.services.menu_library_service import cookbook_thumbnail
 from PushShoppingList.services.menu_store_service import menu_pdf_logs_by_cookbook
 from PushShoppingList.services.menu_store_service import load_menu_store, menu_pdf_logs_for_cookbook
 from PushShoppingList.services.menu_store_service import menus_by_cookbook
@@ -7151,24 +7152,6 @@ def cookbooks_page():
     response.cache_control.private = True
     response.cache_control.no_store = True
     return response
-
-
-def cookbook_thumbnail(url, *sources):
-    """Let the private image endpoint resolve and revalidate local WebP only on demand."""
-    for source in sources:
-        cover = (source or {}).get("cover_image")
-        if not isinstance(cover, dict):
-            continue
-        src = str(cover.get("url") or "")
-        if cover.get("path") or src.startswith("/recipe_cover_image?"):
-            thumb = recipe_cover_image_url(url, variant="thumb")
-            card = recipe_cover_image_url(url, variant="card")
-            return {"card_url": card, "srcset": f"{thumb} 240w, {card} 640w"}
-        if src.startswith("/static/"):
-            return local_static_image_variants(src, variants=("thumb", "card"))
-        if src.startswith("https://") and remote_cover_card_path(src).is_file():
-            return {"card_url": recipe_cover_image_url(url, variant="card")}
-    return {}
 
 
 def mobile_cookbook_library():

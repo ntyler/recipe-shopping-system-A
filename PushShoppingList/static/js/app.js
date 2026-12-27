@@ -584,9 +584,11 @@ function appShellUpdateHash(targetId, replace = false) {
         // library document. Fragments alone aren't visible to the server.
         const libraryPath = document.body.dataset.appRecipesPath;
         const cookbooksPath = document.body.dataset.appCookbooksPath;
-        if (libraryPath && document.body.dataset.appShellMode === "spa" && ["/", libraryPath, cookbooksPath].includes(url.pathname)) {
+        const menusPath = document.body.dataset.appMenusPath;
+        if (libraryPath && document.body.dataset.appShellMode === "spa" && ["/", libraryPath, cookbooksPath, menusPath].includes(url.pathname)) {
             const isCookbook = cookbooksPath && /^cookbooks(Card|Page)(\/|$)/.test(targetId);
-            url.pathname = !url.search && isCookbook ? cookbooksPath :
+            url.pathname = !url.search && menusPath && targetId === "menusPage" ? menusPath :
+                !url.search && isCookbook ? cookbooksPath :
                 targetId === "recipesPage" && !url.search ? libraryPath : "/";
         }
         url.hash = targetId;
@@ -851,6 +853,11 @@ async function openAppPage(pageId, options = {}) {
     }
 
     const targetId = options.targetId || "";
+    if (pageId === "menusPage" && window.menuLibrary) {
+        if (options.updateHash !== false) appShellUpdateHash("menusPage");
+        await window.menuLibrary.open();
+        return false;
+    }
     if (pageId === "cookbooksPage" && window.mobileCookbooks?.active() && !options.fullCookbooks) {
         if (options.updateHash !== false) appShellUpdateHash("cookbooksCard");
         await window.mobileCookbooks.open();

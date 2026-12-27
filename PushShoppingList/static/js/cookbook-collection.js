@@ -42,7 +42,7 @@ function cookbookCollection(container, key, build, changePage, pageKey) {
         host.append(label);
     }
 
-    function render(all, reset = false, partial = false, afterMount) {
+    function render(all, reset = false, partial = false, afterMount, groupPage) {
         if (partial && page && !reset) return;
         stop();
         const size = Number(limit) || Math.max(all.length, 1);
@@ -63,7 +63,10 @@ function cookbookCollection(container, key, build, changePage, pageKey) {
         const byNode = new Map();
         const large = rows.length > 500;
         const nodes = [];
-        let active = true, frame = 0, inFlight = 0;
+        let active = true, frame = 0;
+        // Many menus can share a cookbook cover. Limit distinct transfers, not
+        // the number of cards reusing a URL the browser already has in flight.
+        const inFlight = new Map();
         const schedule = () => { if (active && !frame) frame = requestAnimationFrame(progress); };
         const observer = new IntersectionObserver(entries => {
             for (const entry of entries) {
@@ -99,12 +102,15 @@ function cookbookCollection(container, key, build, changePage, pageKey) {
             covers.delete(i);
             const img = nodes[i].querySelector("img[data-cb-src]");
             if (!img) return;
-            inFlight++;
+            const source = img.dataset.cbSrc;
+            inFlight.set(source, (inFlight.get(source) || 0) + 1);
             img.fetchPriority = priority;
             img.onload = img.onerror = event => {
                 img.onload = img.onerror = null;
                 if (event.type === "error") img.remove();
-                inFlight--;
+                const remaining = inFlight.get(source) - 1;
+                if (remaining) inFlight.set(source, remaining);
+                else inFlight.delete(source);
                 schedule();
             };
             if (img.dataset.cbSet) img.srcset = img.dataset.cbSet;
@@ -128,12 +134,13 @@ function cookbookCollection(container, key, build, changePage, pageKey) {
             }
             const cap = navigator.connection?.saveData ? 1 : innerWidth < 700 ? 2 : 4;
             for (const i of near) {
-                if (inFlight >= cap + 2) break;
+                if (inFlight.size >= cap + 2) break;
                 if (covers.has(i)) image(i, "high");
             }
-            while (inFlight < cap && covers.size) image(covers.values().next().value, "low");
-            if (pending.size) schedule();
-            else if (!covers.size && !inFlight) {
+            let budget = 32;
+            while (inFlight.size < cap && covers.size && budget-- > 0) image(covers.values().next().value, "low");
+            if (pending.size || (covers.size && inFlight.size < cap)) schedule();
+            else if (!covers.size && !inFlight.size) {
                 observer.disconnect();
                 container.setAttribute("aria-busy", "false");
                 controls.hidden = !summary;
@@ -142,7 +149,7 @@ function cookbookCollection(container, key, build, changePage, pageKey) {
         }
 
         // Preserve the first batch in place as the remainder arrives.
-        const append = container.children.length <= rows.length &&
+        const append = !groupPage && container.children.length <= rows.length &&
             Array.from(container.children).every((node, i) => node === rows[i].node);
         const existing = append ? container.children.length : 0;
         const fragment = document.createDocumentFragment();
@@ -161,14 +168,20 @@ function cookbookCollection(container, key, build, changePage, pageKey) {
             if (i >= existing) fragment.append(node);
         }
         container.classList.toggle("cb-large", large);
-        if (append) container.append(fragment);
+        if (groupPage) container.replaceChildren(groupPage(rows, nodes));
+        else if (append) container.append(fragment);
         else container.replaceChildren(fragment);
         for (const node of nodes) observer.observe(node);
         for (let i = 0; i < Math.min(4, rows.length); i++) near.add(i);
         if (rows.length <= 16) progress();
         else schedule();
     }
-    return {render, display, destroy:() => { stop(); controls.remove(); }};
+    function reveal(index) {
+        if (limit !== "all" && index >= 0 && page !== Math.floor(index / Number(limit))) {
+            move(Math.floor(index / Number(limit)));
+        }
+    }
+    return {render, display, reveal, destroy:() => { stop(); controls.remove(); }};
 }
 
 function cookbookImage(row, sizes) {

@@ -130,7 +130,7 @@ def warm_startup_resources(app):
             "sections/app_workspaces.html", "sections/settings_workspace.html",
             "sections/user_account.html", "sections/home_meals.html",
             "sections/current_recipe_url_log.html", "sections/mobile_cookbooks.html",
-            "recipe_edit_page.html", "recipes.html", "cookbooks.html", "includes/cookbook_preload.html", "includes/recipe_title.html", "sections/recipe_discovery.html",
+            "recipe_edit_page.html", "recipes.html", "cookbooks.html", "includes/cookbook_preload.html", "menus/library.html", "menus/library_body.html", "includes/recipe_title.html", "sections/recipe_discovery.html",
         ):
             app.jinja_env.get_template(name)
         for name in RECIPE_BUNDLES:
@@ -140,7 +140,7 @@ def warm_startup_resources(app):
             "css/app.css", "js/app.js", "vendor/flag-icons/flags-4x3.svg",
             "css/recipe-reading.css", "css/shopping-workspace.css", "js/recipe-discovery.js",
             "css/mobile-cookbooks.css", "css/mobile-recipes.css", "js/mobile-cookbooks.js", "js/mobile-recipes.js",
-            "js/cookbook-collection.js", "css/recipe-library.css", "js/recipe-library.js", "css/recipe-pdfs.css", "js/recipe-pdfs.js",
+            "js/cookbook-collection.js", "js/menu-library.js", "css/menu-library.css", "css/recipe-library.css", "js/recipe-library.js", "css/recipe-pdfs.css", "js/recipe-pdfs.js",
             "js/recipe-preview-review.js", "js/food-rule-workspace.js", "js/package-scanner.js",
             "css/notifications.css", "css/personal-profiles.css", "js/personal-profiles.js",
             "js/interface-preferences.js", "js/device-sign-out.js", "js/cuisine-icon-visuals.js",

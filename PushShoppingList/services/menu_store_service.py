@@ -544,18 +544,29 @@ def get_menu(menu_id, payload=None):
     if not menu:
         return {}
 
+    # One stable sort and one grouping pass, regardless of the number of sections.
+    items = menu_items_for(payload, menu.get("id"))
+    grouped = {}
+    for item in items:
+        grouped.setdefault(item.get("menu_section_id"), []).append(item)
     sections = []
     for section in menu_sections_for(payload, menu.get("id")):
-        sections.append({
-            **section,
-            "items": menu_items_for(payload, menu.get("id"), section.get("id")),
-        })
+        sections.append({**section, "items": grouped.pop(section.get("id"), [])})
+    # Older imports can have dishes without a section or referencing a deleted one.
+    # Preserve their order and include them in selection, exports and the item count.
+    if grouped:
+        fallback_id = "unassigned"
+        existing = {section.get("id") for section in sections}
+        while fallback_id in existing:
+            fallback_id += "-other"
+        sections.append({"id": fallback_id, "section_name": "Other items", "menu_id": menu_id,
+                         "items": [item for item in items if item.get("menu_section_id") in grouped]})
 
     return {
         "menu": dict(menu),
         "restaurant": dict(restaurant_for(payload, menu.get("restaurant_id"))),
         "sections": sections,
-        "items": menu_items_for(payload, menu.get("id")),
+        "items": items,
         "pdf_logs": pdf_logs_for_menu(payload, menu.get("id")),
     }
 
@@ -673,8 +684,9 @@ def menus_by_cookbook():
     return grouped
 
 
-def selected_items_as_sections(menu_id, item_ids):
-    detail = get_menu(menu_id)
+def selected_items_as_sections(menu_id, item_ids, *, detail=None):
+    if detail is None:
+        detail = get_menu(menu_id)
     if not detail:
         return []
 

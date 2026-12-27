@@ -1,0 +1,6 @@
+<script>
+    if (location.hash === "#menusPage" || location.pathname === {{ url_for('menu_bp.menus_page')|tojson }}) {
+        window.initialMenus = fetch({{ url_for('menu_bp.menu_library_route')|tojson }},
+            {cache:"no-store", priority:"high", headers:{Accept:"application/json"}}).catch(() => null);
+    }
+</script>

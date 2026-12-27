@@ -6,33 +6,46 @@
 {% set app_active_nav_item = "menus" %}
 {% set app_search_id = "menuViewGlobalSearch" %}
 {% set app_content_class = "restaurant-menu-page app-layout-wide-workspace" %}
+{% block app_body_attributes %}data-user-id="{{ current_user.user_id if current_user else '' }}"{% endblock %}
 {% block app_styles %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/menu_builder.css', v=menu_builder_css_version) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/menu-library.css') }}">
 {% endblock %}
 {% set menu = menu_detail.menu %}
 {% set restaurant = menu_detail.restaurant %}
 {% block app_content %}
     <header class="restaurant-menu-hero">
         <nav class="restaurant-menu-actions" aria-label="Menu actions">
-            <a href="{{ url_for('main_bp.index') }}#cookbooksCard">Back to Cookbook</a>
-            <a href="{{ url_for('menu_bp.menu_view_route', menu_id=menu.id) }}">View Menu</a>
+            <a href="{{ url_for('menu_bp.menus_page') }}">← Menus</a>
+            {% if not from_book %}
             <a href="{{ url_for('menu_bp.menu_edit_route', menu_id=menu.id) }}">Edit Menu</a>
-            {% if menu.cookbook_id %}
-                <form method="POST" action="{{ url_for('menu_bp.menu_order_by_menu_section_route', menu_id=menu.id) }}">
-                    <button type="submit">Order by Menu Section</button>
-                </form>
-            {% endif %}
-            <form method="POST" action="{{ url_for('menu_bp.export_menu_pdf_route', menu_id=menu.id) }}">
-                <button type="submit">Export Menu PDF</button>
-            </form>
-            <form method="POST" action="{{ url_for('menu_bp.upload_menu_pdf_route', menu_id=menu.id) }}">
-                <button type="submit">Upload Menu PDF</button>
-            </form>
-            <form method="POST" action="{{ url_for('menu_bp.export_upload_menu_pdf_route', menu_id=menu.id) }}">
-                <button type="submit">Export + Upload Menu PDF</button>
-            </form>
-            {% if menu.is_public %}
-                <button type="button" onclick="navigator.clipboard && navigator.clipboard.writeText(window.location.href)">Copy Share Link</button>
+            <details class="ml-more-tools">
+                <summary>Menu tools</summary>
+                <div>
+                    <a href="#pdf-history">Menu PDF Log</a>
+                    {% if menu.cookbook_id %}
+                        <a href="{{ url_for('main_bp.cookbooks_page') }}#cookbooksCard/{{ menu.cookbook_id|urlencode }}">Back to Cookbook</a>
+                        <form method="POST" action="{{ url_for('menu_bp.menu_order_by_menu_section_route', menu_id=menu.id) }}">
+                            <button type="submit">Order by Menu Section</button>
+                        </form>
+                    {% endif %}
+                    <form method="POST" action="{{ url_for('menu_bp.export_menu_pdf_route', menu_id=menu.id) }}">
+                        <button type="submit">Export Menu PDF</button>
+                    </form>
+                    <form method="POST" action="{{ url_for('menu_bp.upload_menu_pdf_route', menu_id=menu.id) }}">
+                        <button type="submit">Upload Menu PDF</button>
+                    </form>
+                    <form method="POST" action="{{ url_for('menu_bp.export_upload_menu_pdf_route', menu_id=menu.id) }}">
+                        <button type="submit">Export + Upload Menu PDF</button>
+                    </form>
+                    {% if menu.is_public %}
+                        <button type="button" onclick="navigator.clipboard && navigator.clipboard.writeText(window.location.href)">Copy Share Link</button>
+                    {% endif %}
+                </div>
+            </details>
+            {% else %}
+            <a href="{{ url_for('main_bp.cookbooks_page') }}#cookbooksCard/{{ menu.cookbook_id|urlencode }}">Cookbook</a>
+            <a href="{{ url_for('menu_bp.cookbook_menu_builder_route', cookbook_id=menu.cookbook_id) }}">Build menu</a>
             {% endif %}
         </nav>
         <div class="restaurant-menu-hero-main">
@@ -41,15 +54,18 @@
                 {% if menu.menu_subtitle %}
                     <p>{{ menu.menu_subtitle }}</p>
                 {% endif %}
-                {% if menu.source_type == "ai_generated_menu" %}
+                {% if from_book %}
+                    <div class="menu-disclosure">From the {{ menu.cookbook_name }} cookbook</div>
+                {% elif menu.source_type == "ai_generated_menu" %}
                     <div class="menu-disclosure">This menu was generated with AI and should be reviewed before use.</div>
                 {% elif menu.source_type == "cookbook_generated_menu" %}
                     <div class="menu-disclosure">Created from cookbook: {{ menu.cookbook_name or "Cookbook" }}.</div>
                 {% elif menu.source_type == "imported_menu" %}
-                    <div class="menu-disclosure">Imported menu facts are preserved from the source. Recipes are AI-inferred only when generated from selected items.</div>
+                    <div class="menu-disclosure">Original menu details. AI creates recipes only for selected dishes.</div>
                 {% endif %}
             </div>
-            <div class="restaurant-info-card">
+            {% if restaurant %}<details class="restaurant-info-card">
+                <summary>Restaurant details</summary>
                 <dl>
                     {% if restaurant.cuisine_tags %}
                         <div><dt>Cuisine</dt><dd>{{ restaurant.cuisine_tags|join(", ") }}</dd></div>
@@ -78,116 +94,52 @@
                         <div><dt>Source</dt><dd><a href="{{ menu.source_url }}" target="_blank" rel="noopener noreferrer">Open source menu</a></dd></div>
                     {% endif %}
                 </dl>
-            </div>
+            </details>{% endif %}
         </div>
     </header>
 
-    <nav class="restaurant-section-nav" aria-label="Menu sections">
-        {% for section in menu_detail.sections %}
-            <a href="#section-{{ section.id }}">{{ section.section_name }}</a>
-        {% endfor %}
-    </nav>
-
-    <form id="menuItemRecipeForm"
-          method="POST"
-          action="{{ url_for('menu_bp.menu_import_generate_route') }}"
-          onsubmit="return validateMenuPageRecipeSelection()">
-        <input type="hidden" name="menu_id" value="{{ menu.id }}">
-        <section class="restaurant-menu-toolbar">
-            <div>
-                <h2>{{ menu.menu_title or "Menu" }}</h2>
-                {% if menu.menu_description %}
-                    <p>{{ menu.menu_description }}</p>
-                {% endif %}
-            </div>
-            <div class="restaurant-menu-toolbar-actions">
-                <button type="button" onclick="setMenuPageRecipeSelection(true)">Select All</button>
-                <button type="button" onclick="setMenuPageRecipeSelection(false)">Unselect All</button>
-                <button type="submit">Create Recipes From Menu Items</button>
-            </div>
-            <div id="menuPageRecipeValidation" class="menu-inline-status" aria-live="polite"></div>
-        </section>
-
-        {% for section in menu_detail.sections %}
-            <section id="section-{{ section.id }}" class="restaurant-menu-section">
-                <h2>{{ section.section_name }}</h2>
-                {% if section.section_description %}
-                    <p class="restaurant-section-description">{{ section.section_description }}</p>
-                {% endif %}
-                <div class="restaurant-menu-item-grid">
-                    {% for item in section["items"] %}
-                        <article class="restaurant-menu-item">
-                            <label class="restaurant-menu-item-select">
-                                <input type="checkbox"
-                                       name="menu_item_ids"
-                                       value="{{ item.id }}"
-                                       checked
-                                       data-menu-page-checkbox>
-                                <span>Create recipe</span>
-                            </label>
-                            <div class="restaurant-menu-item-title">
-                                <h3>{{ item.item_name }}</h3>
-                                <strong>{{ item.menu_price or "No price found" }}</strong>
-                            </div>
-                            <p>{{ item.menu_description or "No description found" }}</p>
-                            <div class="restaurant-menu-badges">
-                                {% if item.spice_level and item.spice_level != "none" %}
-                                    <span>Spicy</span>
-                                {% endif %}
-                                {% if item.dietary_tags %}
-                                    {% for tag in item.dietary_tags %}
-                                        <span>{{ tag }}</span>
-                                    {% endfor %}
-                                {% endif %}
-                                {% if item.chef_recommended %}
-                                    <span>Chef Recommended</span>
-                                {% endif %}
-                            </div>
-                        </article>
-                    {% endfor %}
-                </div>
-            </section>
-        {% endfor %}
-    </form>
-
-    <section class="menu-pdf-log-panel">
-        <div class="menu-panel-header">
-            <h2>Menu PDF Log</h2>
-            <a href="{{ url_for('menu_bp.cookbook_menu_pdf_log_route', cookbook_id=menu.cookbook_id) }}">Cookbook Log</a>
+    <div class="ml ml-detail" data-dishes data-key="{{ 'book:' ~ menu.cookbook_id if from_book else 'menu:' ~ menu.id }}">
+        <script type="application/json" data-sections>{{ sections|tojson }}</script>
+        {% if menu.menu_title and restaurant.restaurant_name and menu.menu_title != restaurant.restaurant_name %}<h2>{{ menu.menu_title }}</h2>{% endif %}
+        {% if menu.menu_description %}<p>{{ menu.menu_description }}</p>{% endif %}
+        <div class="ml-tools">
+            <label class="ml-search">{% import "includes/app_shell_macros.html" as icons %}{{ icons.svg_icon("search") }}
+                <input type="search" aria-label="Search this menu" placeholder="Search this menu">
+            </label>
+            <select data-jump aria-label="Jump to section"></select>
+            <button type="button" data-open="display">{{ icons.svg_icon("list") }} Display</button>
         </div>
-        {% set menu_pdf_logs = menu_detail.pdf_logs %}
-        {% include "menus/cookbook_menu_pdf_log.html" %}
-    </section>
-
+        <dialog data-dialog="display" aria-labelledby="mlDisplay">
+            <div class="ml-line"><h3 id="mlDisplay">Display menu items</h3><button data-close aria-label="Close">{{ icons.svg_icon("x") }}</button></div>
+        </dialog>
+        <div class="ml-line ml-sub"><strong role="status"></strong>
+            <div><button type="button" data-expand>Expand all</button><button type="button" data-collapse>Collapse all</button></div>
+        </div>
+        {% if not from_book %}
+        <form id="menuItemRecipeForm" method="POST" action="{{ url_for('menu_bp.menu_import_generate_route') }}">
+            <input type="hidden" name="menu_id" value="{{ menu.id }}">
+            <div class="ml-line ml-bulk">
+                <button type="button" data-select="all">Select All</button>
+                <button type="button" data-select="none">Unselect All</button>
+                <span data-selected role="status"></span>
+                <button class="ml-main" type="submit" disabled>Create Recipes From Menu Items</button>
+            </div>
+            <div id="menuPageRecipeValidation" role="alert"></div>
+        </form>
+        {% endif %}
+        <div class="ml-dishes menu-stream" aria-busy="true"></div>
+        <button class="ml-top" hidden type="button">↑ Back to top</button>
+    </div>
+    {% if not from_book %}
+        {% set menu_pdf_count = menu_detail.pdf_logs|length %}
+        {% include "menus/history.html" %}
+    {% endif %}
     <footer class="restaurant-menu-footer">
         <span>Generated by AI Pantry</span>
-        {% if menu.cookbook_name %}
-            <span>Created from cookbook: {{ menu.cookbook_name }}</span>
-        {% endif %}
+        {% if menu.cookbook_name %}<span>Created from cookbook: {{ menu.cookbook_name }}</span>{% endif %}
     </footer>
 {% endblock %}
 
 {% block app_scripts %}
-<script>
-function setMenuPageRecipeSelection(checked) {
-    document.querySelectorAll("[data-menu-page-checkbox]").forEach((box) => {
-        box.checked = Boolean(checked);
-    });
-}
-
-function validateMenuPageRecipeSelection() {
-    const checked = document.querySelectorAll("[data-menu-page-checkbox]:checked");
-    const status = document.getElementById("menuPageRecipeValidation");
-    if (!checked.length) {
-        if (status) {
-            status.textContent = "Select at least one menu item.";
-        }
-        return false;
-    }
-    if (status) {
-        status.textContent = "";
-    }
-    return true;
-}
-</script>
+{% include "menus/browser_scripts.html" %}
 {% endblock %}

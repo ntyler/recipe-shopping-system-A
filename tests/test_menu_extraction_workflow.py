@@ -1163,7 +1163,7 @@ def test_mega_menu_json_viewer_static_hooks_are_present():
     routes = Path("PushShoppingList/routes/recipe_routes.py").read_text(encoding="utf-8")
 
     assert "View Mega Menu JSON" in template
-    assert "viewMegaMenuJson(this, event)" in template
+    assert "viewMegaMenuJson(this,event)" in template.replace(" ", "")
     assert "copyMegaMenuJson" in script
     assert "downloadMegaMenuJson" in script
     assert "runFullRoutineForMenuSection" in script
@@ -1175,9 +1175,11 @@ def test_mega_menu_json_viewer_static_hooks_are_present():
     assert "/api/menu_mega_json_snapshots/<snapshot_id>/download" in routes
     assert "/api/menu_mega_json_snapshots/<snapshot_id>/retry-unpack" in routes
     assert "api_menu_mega_json_snapshot_route" in routes
-    assert "Generate Full Recipes for All" in template
+    assert "runFullRoutineForAllMenuRecipes(this)" in template
+    assert "generate full recipes for all" in template.lower()
     assert "Generate Full Section" in template
-    assert "Run Nutrition / Categories" in template
+    assert "runNutritionCategoriesForSelectedRecipes(this)" in template
+    assert "run nutrition / categories" in template.lower()
     assert "Generate PDFs" in template
 
 

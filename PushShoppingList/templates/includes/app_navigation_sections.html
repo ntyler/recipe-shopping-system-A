@@ -23,7 +23,7 @@
     <span class="app-nav-text">Recipes</span>
 </a>
 <a class="app-nav-link{% if active_item == 'menus' %} is-active{% endif %}"
-   href="{{ '#menusPage' if in_shell else home_href ~ '#menusPage' }}"
+   href="{{ '#menusPage' if in_shell else url_for('menu_bp.menus_page') }}"
    aria-label="Menus"
    title="Menus"
    data-tooltip="Menus"
