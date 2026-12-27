@@ -1295,12 +1295,12 @@ def meal_plan_home_preview(
     }
 
 
-def meal_plan_for_week(value=None, reference_date=None):
+def meal_plan_for_week(value=None, reference_date=None, *, snapshot=None):
     reference_day = parse_date(reference_date, fallback=date.today())
     selected_day = parse_date(value, fallback=reference_day)
     days = week_days(selected_day)
     day_keys = {day.isoformat() for day in days}
-    payload = load_meal_plan()
+    payload = snapshot if snapshot is not None else load_meal_plan()
     meals = [meal for meal in payload["meals"] if meal["date"] in day_keys]
     prep_steps_by_day = {day.isoformat(): [] for day in days}
     for batch in payload["batches"]:

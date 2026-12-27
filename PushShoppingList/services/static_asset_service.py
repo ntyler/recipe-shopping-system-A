@@ -36,7 +36,7 @@ RECIPE_BUNDLES = {
     ),
     "js/recipe-preview.bundle.js": (
         "ingredient-choices", "meal-plan-schedule", "meal-plan-panel", "meal-plan-shopping",
-        "planner-views", "recipe-preview-renderer", "recipe-reading", "recipe-preview", "recipe-edit-guard",
+        "planner-recipes", "planner-stream", "planner-views", "recipe-preview-renderer", "recipe-reading", "recipe-preview", "recipe-edit-guard",
     ),
     "js/recipe-editor.bundle.js": (
         "recipe-ai-impact", "recipe-edit-summary", "recipe-ai-tool-help", "recipe-edit-sections",

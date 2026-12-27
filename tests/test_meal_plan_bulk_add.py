@@ -86,7 +86,7 @@ def test_bulk_route_collection_scope_and_atomic_retry(scoped_client, monkeypatch
     client = scoped_client
     endpoint = "/api/meal-plan/batches/bulk"
     recipes = [{"url": "recipe://soup", "name": "Soup"}, {"url": "recipe://bread", "name": "Bread"}]
-    monkeypatch.setattr(main_routes, "meal_plan_recipe_option_rows", lambda rows: recipes)
+    monkeypatch.setattr(main_routes, "recipe_url_rows", lambda: recipes)
     first = {**batch_input(), "allocations": allocations()}
     second = {**first, "recipe_url": "recipe://bread", "recipe_name": "Untrusted name"}
     body = {"batches": [first, second]}

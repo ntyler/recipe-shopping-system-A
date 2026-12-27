@@ -322,8 +322,18 @@ def test_home_loads_only_preview_and_planner_is_private(rules_app, recipe_client
     assert not calls
     planner = recipe_client.get(endpoint + "?meal_week=2026-07-12")
     assert planner.cache_control.no_store and planner.cache_control.private
-    assert b'id="mealPlannerRecipe"' in planner.data and b"dish12" in planner.data
-    assert b"app-shell-body" not in planner.data and len(calls) == 1
+    assert b'id="mealPlannerRecipe"' in planner.data and b"data-planner-search" in planner.data
+    assert b"app-shell-body" not in planner.data and not calls
+    assert b"dish12" in recipe_client.get("/api/meal-plan/recipes").data
+    assert not calls
+    for path in ("/api/meal-plan/recipes", "/api/meal-plan/calendar", "/meal-planner"):
+        assert recipe_client.get(path + "?viewer_user_id=user-b").status_code == 403
+        assert rules_app.test_client().get(path).status_code in (401, 403, 302)
+    details = "/api/meal-plan/recipes"
+    for body in ({}, {"urls": [None]}, {"urls": ["test"] * 101}):
+        assert recipe_client.post(details, json=body).status_code == 400
+    assert recipe_client.post(details, json={"urls": ["recipe://foreign"]}).get_json() == {"recipes": []}
+    assert not calls
     assert recipe_client.get(endpoint + "?viewer_user_id=user-b").status_code == 403
     assert rules_app.test_client().get(endpoint).status_code in (401, 403, 302)
 

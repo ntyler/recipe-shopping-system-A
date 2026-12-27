@@ -154,7 +154,7 @@ def test_family_assignments_archived_people_and_completed_tasks_survive(isolated
 
 
 def test_group_routes_scope_and_saved_recipe_removed_from_collection(scoped_client, monkeypatch):
-    monkeypatch.setattr(main_routes, "meal_plan_recipe_option_rows", lambda _: [{"url": "recipe://soup", "name": "Soup"}])
+    monkeypatch.setattr(main_routes, "recipe_url_rows", lambda: [{"url": "recipe://soup", "name": "Soup"}])
     sign_in(scoped_client, "alice")
     row = entry()
     result = scoped_client.post('/api/meal-plan/batches/bulk', json={"batches": [{**row["batch"], "planned_yield": 18, "allocations": row["allocations"]}]}).json
@@ -166,7 +166,7 @@ def test_group_routes_scope_and_saved_recipe_removed_from_collection(scoped_clie
     assert scoped_client.get(url).status_code == 404
     assert scoped_client.patch(url, json={}).status_code == 404
     sign_in(scoped_client, "alice")
-    monkeypatch.setattr(main_routes, "meal_plan_recipe_option_rows", lambda _: [])
+    monkeypatch.setattr(main_routes, "recipe_url_rows", lambda: [])
     row = editable(detail)[0]
     response = scoped_client.patch(url, json={"revision": detail["plan"]["revision"], "batches": [{**row["batch"], "batch_id": row["batch_id"], "allocations": row["allocations"]}]})
     assert response.status_code == 200, response.json

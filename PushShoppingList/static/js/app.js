@@ -587,9 +587,15 @@ function appShellUpdateHash(targetId, replace = false) {
         const menusPath = document.body.dataset.appMenusPath;
         const shoppingPath = document.body.dataset.appShoppingPath;
         const pantryPath = document.body.dataset.appPantryPath;
-        if (libraryPath && document.body.dataset.appShellMode === "spa" && ["/", libraryPath, cookbooksPath, menusPath, shoppingPath, pantryPath].includes(url.pathname)) {
+        const plannerPath = document.body.dataset.appPlannerPath;
+        if (targetId !== "mealPlannerPage") {
+            url.searchParams.delete("meal_week");
+            url.searchParams.delete("planner_view");
+        }
+        if (libraryPath && document.body.dataset.appShellMode === "spa" && ["/", libraryPath, cookbooksPath, menusPath, shoppingPath, pantryPath, plannerPath].includes(url.pathname)) {
             const isCookbook = cookbooksPath && /^cookbooks(Card|Page)(\/|$)/.test(targetId);
-            url.pathname = !url.search && pantryPath && /^(aiPantry|pantryPage|pantryItem-)/.test(targetId) ? pantryPath :
+            url.pathname = plannerPath && targetId === "mealPlannerPage" ? plannerPath :
+                !url.search && pantryPath && /^(aiPantry|pantryPage|pantryItem-)/.test(targetId) ? pantryPath :
                 !url.search && shoppingPath && ["shoppingListsPage","shoppingViewsSection","sectionView","storeView"].includes(targetId) ? shoppingPath :
                 !url.search && menusPath && targetId === "menusPage" ? menusPath :
                 !url.search && isCookbook ? cookbooksPath :
@@ -750,6 +756,7 @@ function hideAppPageWorkspaces(exceptPage = null) {
     document.querySelectorAll("[data-app-page-workspace]").forEach(page => {
         if (page !== exceptPage) {
             // A late inventory response restores the remembered panel after inserting its markup.
+            if (page.id === "mealPlannerPage" && !page.hidden) window.PlannerStream?.leave(page);
             if (page.dataset.importMode && !page.hidden) window.importWorkspace?.leave(page);
             if (page.id === "pantryPage" && !page.hidden) {
                 window.pantryWorkspace?.leave();
@@ -915,6 +922,10 @@ async function openAppPage(pageId, options = {}) {
         appShellUpdateHash(targetId || pageId);
     }
 
+    if (pageId === "mealPlannerPage" && window.PlannerStream?.owns(page)) {
+        window.PlannerStream.resume(page);
+        return false;
+    }
     if (options.scroll !== false && scrollTarget) {
         window.requestAnimationFrame(() => {
             scrollToLazySectionTarget(targetId, page, {
@@ -1985,12 +1996,13 @@ async function refreshMealPlannerWorkspace({ date = "" } = {}) {
     page.dataset.mealPlannerStale = "1";
     if (date) page.dataset.mealPendingWeek = date;
     if (page.querySelector("dialog[open]")) return false;
+    if (window.PlannerStream?.owns(page)) return window.PlannerStream.refresh(page.dataset.mealPendingWeek);
     mealPlannerRefreshController?.abort();
     const controller = mealPlannerRefreshController = new AbortController();
     page.setAttribute("aria-busy", "true");
     const week = page.dataset.mealPendingWeek || page.dataset.mealWeek || "";
     try {
-        const response = await fetch(withCanonicalViewerUserId(`/api/meal-plan/workspace?meal_week=${encodeURIComponent(week)}`), {
+        const response = await fetch(withCanonicalViewerUserId(`/api/meal-plan/workspace?meal_week=${encodeURIComponent(week)}${window.PlannerStream ? "&calendar=1" : ""}`), {
             cache: "no-store", signal: controller.signal,
         });
         if (!response.ok || response.redirected) throw new Error("Unable to refresh Meal Planner. Reopen the planner to try again.");
@@ -2002,8 +2014,12 @@ async function refreshMealPlannerWorkspace({ date = "" } = {}) {
         if (page.querySelector("dialog[open]")) return false;
         const expanded = new Set([...page.querySelectorAll("[data-meal-family-details][open]")].map(item => item.dataset.mealFamilyDetails));
         // Keep this root node: the integrated preview retains its hidden/inert state.
+        if (next.dataset.progressivePlanner !== undefined) {
+            page.dataset.progressivePlanner = "";
+            page.dataset.localDay = next.dataset.localDay;
+        }
         page.innerHTML = next.innerHTML;
-        page.dispatchEvent(new Event("meal-planner-updated", {bubbles:true}));
+        page.dispatchEvent?.(new Event("meal-planner-updated", {bubbles:true}));
         const preview = document.querySelector("[data-home-section=meals]");
         if (preview) {
             const updated = refreshed.querySelector("[data-home-section=meals]");
@@ -2117,6 +2133,7 @@ async function toggleMealPlannerPrepStep(input) {
         const payload = await response.json().catch(() => ({}));
         if (!response.ok || !payload.ok) throw new Error(payload.error || "The prep step could not be saved.");
         input.checked = payload.step?.completed ?? completed;
+        globalThis.PlannerStream?.step(batchId,stepId,input.checked);
         card?.classList.toggle("is-complete", input.checked);
         if (status) status.textContent = input.checked ? "Completed." : "Marked incomplete.";
     } catch (error) {
@@ -3049,7 +3066,7 @@ function syncMealPlannerBatchControls(dialog) {
     const servings = MealPlanSchedule.sum(recipes.map(entry => summaries.get(entry).totalServings));
     const recipeCount = new Set(recipes.map(entry => entry.recipeUrl).filter(Boolean)).size;
     const save = dialog.querySelector('[data-meal-batch-save]');
-    save.disabled = Boolean(busy || loading || !state.entries.some(entry => entry.recipeUrl || entry.touched));
+    save.disabled = Boolean(busy || loading || window.PlannerRecipes?.pending(dialog) || !state.entries.some(entry => entry.recipeUrl || entry.touched));
     save.textContent = state.saving ? 'Saving meals…' : state.planEdit ? 'Save Changes' : `Save ${count} ${count === 1 ? 'Meal' : 'Meals'}`;
     dialog.querySelector('[data-meal-batch-help]').textContent = `${recipeCount} ${recipeCount === 1 ? 'recipe' : 'recipes'} · ${count} ${count === 1 ? 'meal' : 'meals'} · ${formatMealPlannerServingNumber(servings)} ${servings === 1 ? 'serving' : 'servings'} being planned`;
     const add = dialog.querySelector('[data-meal-editor-add]');
@@ -3253,9 +3270,10 @@ function addMealPlannerEditor() {
     });
     dialog.querySelector('[data-meal-editors]').appendChild(root);
     createMealPlannerEditor(dialog, root);
+    window.PlannerRecipes?.bind(dialog,root);
     const picker = root.querySelector('[name="recipe_url"]');
     picker.scrollIntoView({block: 'nearest', inline: 'nearest'});
-    picker.focus({preventScroll: true});
+    (root.querySelector('[data-planner-search]') || picker).focus({preventScroll: true});
     return false;
 }
 
@@ -3357,7 +3375,7 @@ async function saveMealPlannerBatch() {
     const dialog = document.getElementById('mealPlannerDialog');
     if (!dialog?.open) return;
     const state = mealPlannerScheduleState(dialog);
-    if (state.edit || (state.planEdit && !state.planEdit.ready) || mealPlannerBusy(state) || state.panel?.ui.loading || state.entries.some(entry => entry.panel?.ui.loading)) return;
+    if (window.PlannerRecipes?.pending(dialog) || state.edit || (state.planEdit && !state.planEdit.ready) || mealPlannerBusy(state) || state.panel?.ui.loading || state.entries.some(entry => entry.panel?.ui.loading)) return;
     const configured = [];
     const sharedError = dialog.querySelector('[data-meal-shared-error]');
     sharedError.hidden = true;
@@ -3544,6 +3562,7 @@ function syncMealPlannerServingsFromRecipe(input) {
     const entry = state?.entries.find(item => item.root.querySelector('[name="recipe_url"]') === recipeInput);
     if (!entry || state.edit) return false;
     if (mealPlannerBusy(state)) { recipeInput.value = entry.recipeUrl; return false; }
+    if (window.PlannerRecipes?.needsDetails(recipeInput)) return false;
     const option = recipeInput.selectedOptions?.[0];
     const selectedRecipe = String(option?.value || '').trim();
     const changed = selectedRecipe !== entry.recipeUrl;
@@ -3687,10 +3706,11 @@ function openMealPlannerDialog(dateValue = "", mealType = "") {
     syncMealPlannerServingsFromRecipe();
     syncMealPlannerEditorMode(dialog);
     dialog.showModal();
+    window.PlannerRecipes?.open(dialog);
     // Reusing the controller must still pick up archived, restored, or renamed
     // members from Settings. Recipe changes alone do not trigger extra refreshes.
     if (state.panel) void state.panel.loadMembers();
-    dialog.querySelector("#mealPlannerRecipe")?.focus();
+    (dialog.querySelector("[data-planner-search]") || dialog.querySelector("#mealPlannerRecipe"))?.focus();
     return false;
 }
 
@@ -3797,11 +3817,18 @@ function toggleMealPlannerCardMenu(button) {
             const action = target?.closest?.("button");
             return action && menu.contains(action) ? action : null;
         };
-        menu.addEventListener("pointerover", event => {
+        // Opening a popover beneath a stationary cursor can emit pointerover
+        // after keyboard focus. Only real movement should override that focus.
+        function previewPointer(event) {
             if (event.pointerType === "touch") return;
-            menu.mealPreviewPointer = menuAction(event.target);
+            if (menu.mealPreviewFocus && event.movementX === 0 && event.movementY === 0) return;
+            const target = menuAction(event.target);
+            if (menu.mealPreviewPointer === target) return;
+            menu.mealPreviewPointer = target;
             updateMealPlannerActionPreview(menu);
-        });
+        }
+        menu.addEventListener("pointerover", previewPointer);
+        menu.addEventListener("pointermove", previewPointer);
         menu.addEventListener("pointerout", event => {
             if (event.pointerType === "touch") return;
             menu.mealPreviewPointer = menuAction(event.relatedTarget);
@@ -3834,6 +3861,12 @@ function toggleMealPlannerCardMenu(button) {
         if (!menu.contains(event.target) && !button.contains(event.target)) closeMealPlannerCardMenu(menu);
     };
     menu.mealActionsScroll = event => {
+        // Scrolling a calendar cell into view can queue a scroll event just
+        // before the button is clicked. Close only if its anchor has moved.
+        if (event.target?.classList?.contains("app-meal-planner-grid")) {
+            const rect = button.getBoundingClientRect();
+            if (rect.right === anchor.right && rect.top === anchor.top) return;
+        }
         if (!menu.contains(event.target)) closeMealPlannerCardMenu(menu);
     };
     menu.mealActionsEscape = event => {
@@ -3871,7 +3904,7 @@ function runMealPlannerCardAction(button, action) {
 }
 
 function openMealPlanShopping(batchId = "", opener = document.activeElement) {
-    const selection = batchId ? {batch_ids:[batchId]} : {week_start:document.getElementById("mealPlannerPage")?.dataset.mealWeek};
+    const selection = batchId ? {batch_ids:[batchId]} : {week_start:opener?.closest?.("[data-planner-week]")?.dataset.plannerWeek || document.getElementById("mealPlannerPage")?.dataset.mealWeek};
     window.MealPlanShopping.open(selection, opener);
     return false;
 }
@@ -4001,6 +4034,8 @@ async function loadEntireMealPlan() {
         const data = await response.json();
         if (!current()) return false;
         if (!response.ok || !data.ok || data.plan?.id !== edit.id || !Array.isArray(data.batches)) throw new Error(data.error || 'Unable to load this meal plan.');
+        await window.PlannerRecipes?.prepare(dialog,data.batches);
+        if (!current()) return false;
         restoreEntireMealPlan(dialog, data);
         fields.hidden = false;
         panelVisibility(true);

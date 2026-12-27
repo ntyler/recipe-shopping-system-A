@@ -882,7 +882,7 @@ def meal_plan_recipe_option_rows(recipe_urls, recipe_ingredient_data=None):
         recipe_key = normalize_recipe_url_key(recipe_url)
         recipe_meta = recipe_ingredient_data.get(recipe_key, {})
         recipe_meta = recipe_meta if isinstance(recipe_meta, dict) else {}
-        recipe_data = load_saved_recipe_output(recipe_url)
+        recipe_data = load_saved_recipe_output(recipe_url) or {}
         scaling = recipe_scaling_from_data(recipe_data, default_to_common=False) or {}
         raw_scaling = (
             recipe_data.get("scaling")
@@ -928,9 +928,93 @@ def meal_plan_recipe_option_rows(recipe_urls, recipe_ingredient_data=None):
     return options
 
 
+def planner_recipe_names():
+    """Cheap, account-scoped index. Yield and ingredient choices belong to the editor."""
+    return {
+        row["url"]: {"url": row["url"], "name": str(row.get("name") or row.get("title") or row["url"]).strip()}
+        for row in recipe_url_rows() if row.get("url")
+    }
+
+
+@main_bp.route("/api/meal-plan/recipes", methods=["GET", "POST"])
+def planner_recipes():
+    if not (current_public_user() or is_guest_session()):
+        abort(403)
+    validate_master_data_viewer_scope()
+    if request.method == "GET":
+        rows = list(planner_recipe_names().values())
+    else:
+        body = request.get_json(silent=True)
+        urls = body.get("urls") if isinstance(body, dict) else None
+        if not isinstance(urls, list) or not 1 <= len(urls) <= 100 or not all(isinstance(u, str) for u in urls):
+            return jsonify(error="Choose up to 100 recipes."), 400
+        # A saved plan may reference a recipe no longer in the current collection.
+        recipes = {row["url"]: row for row in recipe_url_rows() if row.get("url")}
+        selected = [recipes[url] for url in dict.fromkeys(urls) if url in recipes]
+        rows = meal_plan_recipe_option_rows(selected) if selected else []
+        for row in rows:
+            row["edit_url"] = recipe_edit_page_url(row["url"]) + "#recipe-preview"
+    response = jsonify(recipes=rows)
+    response.cache_control.no_store = True
+    return response
+
+
+def planner_week_context():
+    """Render a calendar without preparing the Home dashboard or the recipe editor."""
+    today = request_local_calendar_date()
+    try:
+        week = meal_plan_for_week(request.args.get("meal_week"), reference_date=today)
+    except OverflowError:
+        abort(400)
+    urls = {normalize_recipe_url_key(row["url"]): row["url"] for row in recipe_url_rows() if row.get("url")}
+    covers = {}
+    metadata = recipe_metadata_reader(len(week["meals"]))
+    for meal in week["meals"]:
+        url = urls.get(normalize_recipe_url_key(meal["recipe_url"]))
+        if not url:
+            meal.update(edit_url="", cover_image={})
+            continue
+        if url not in covers:
+            saved = metadata(url) or {}
+            cover = saved.get("cover_image") or {}
+            cover = cover if isinstance(cover, dict) else {}
+            src = recipe_cover_image_url(url, variant="thumb") if cover.get("path") else recipe_cover_image_src(url, cover)
+            covers[url] = {"src": src, "thumb_url": src}
+        meal.update(edit_url=recipe_edit_page_url(url), cover_image=covers[url])
+    thumbnails = [item["src"] for item in covers.values() if (item["src"] or "").startswith("/recipe_cover_image?")]
+    return dict(meal_plan=week, planner_only=True, planner_dynamic=True, planner_has_recipes=bool(urls),
+                planner_thumbnails=thumbnails[:4], meal_plan_recipe_options=[], initial_app_page="mealPlannerPage")
+
+
+@main_bp.get("/meal-planner")
+def meal_planner_page():
+    user = current_public_user()
+    if not user:
+        return redirect(url_for("main_bp.index", _anchor="mealPlannerPage"))
+    validate_master_data_viewer_scope()
+    response = make_response(render_template(
+        "sections/meal_planner_page.html", **planner_week_context(), planner_document=True,
+        current_user=user, is_guest_demo=False, app_css_version=static_asset_version("css/app.css"),
+        app_js_version=static_asset_version("js/app.js"),
+    ))
+    response.cache_control.no_store = True
+    return response
+
+
+@main_bp.get("/api/meal-plan/calendar")
+def planner_calendar():
+    if not (current_public_user() or is_guest_session()):
+        abort(403)
+    validate_master_data_viewer_scope()
+    response = make_response(render_template("sections/app_workspaces.html", **planner_week_context(),
+                                             planner_grid_only=True))
+    response.cache_control.no_store = True
+    return response
+
+
 def meal_workspace_context(local_calendar_date, requested_meal_week, *, include_planner,
                            recipe_urls, recipe_ingredient_data, cookbook_assignments, recipe_preview_rows=()):
-    """Home needs its preview, but only the planner needs the full recipe picker."""
+    """Home needs the preview. The recipe picker loads independently of both views."""
     meal_plan = meal_plan_for_week(
         requested_meal_week,
         reference_date=local_calendar_date,
@@ -941,10 +1025,6 @@ def meal_workspace_context(local_calendar_date, requested_meal_week, *, include_
         for slot in home_meal_plan["slots"]
         for meal in slot["meals"]
     ]
-    recipe_options = meal_plan_recipe_option_rows(
-        recipe_urls,
-        recipe_ingredient_data=recipe_ingredient_data,
-    ) if include_planner else []
     meals = [*meal_plan["meals"], *home_preview_meals] if meal_plan else home_preview_meals
     planned_recipe_keys = {
         normalize_recipe_url_key(meal.get("recipe_url"))
@@ -988,7 +1068,8 @@ def meal_workspace_context(local_calendar_date, requested_meal_week, *, include_
         "home_today": local_calendar_date.isoformat(),
         "meal_plan": meal_plan,
         "home_meal_plan": home_meal_plan,
-        "meal_plan_recipe_options": recipe_options,
+        "meal_plan_recipe_options": [],
+        "planner_dynamic": True, "planner_has_recipes": bool(recipe_urls),
     }
 
 
@@ -997,6 +1078,10 @@ def meal_workspace_route():
     if not current_public_user() and not is_guest_session():
         return jsonify({"ok": False, "error": "Sign in to view your plan."}), 403
     validate_master_data_viewer_scope()
+    if request.args.get("calendar") == "1":
+        response = make_response(render_template("sections/app_workspaces.html", **planner_week_context()))
+        response.cache_control.no_store = True
+        return response
     preview_only = request.args.get("preview") == "1"
     context = meal_workspace_context(
         request_local_calendar_date(), request.args.get("meal_week", ""),
@@ -6417,9 +6502,11 @@ def planning_week_route():
         return jsonify({"ok": False, "error": "Sign in or start a guest workspace to view your plan."}), 403
     validate_master_data_viewer_scope()
     try:
-        return jsonify({"ok": True, **service.planning_week(
-            request.args.get("week_start"), reference_date=request_local_calendar_date(),
+        response = jsonify({"ok": True, **service.planning_week(
+            request.args.get("week_start"), reference_date=request_local_calendar_date(), view=request.args.get("view"),
         )})
+        response.cache_control.no_store = True
+        return response
     except ValueError as exc:
         return jsonify({"ok": False, "error": str(exc)}), getattr(exc, "status", 400)
 
@@ -6656,10 +6743,7 @@ def add_meal_prep_batch_route():
     if not isinstance(payload, dict):
         return jsonify({"ok": False, "error": "Provide a meal-prep batch."}), 400
     recipe_url = str(payload.get("recipe_url") or "").strip()
-    available_recipes = {
-        recipe["url"]: recipe
-        for recipe in meal_plan_recipe_option_rows(recipe_url_rows())
-    }
+    available_recipes = planner_recipe_names()
     if recipe_url not in available_recipes:
         return jsonify({"ok": False, "error": "Choose a recipe from your current recipe collection."}), 400
     try:
@@ -6690,7 +6774,7 @@ def prepare_meal_plan_entries(rows, saved=None):
     if not isinstance(rows, list) or not 1 <= len(rows) <= 100:
         raise ValueError("Add between 1 and 100 recipe plans.")
     saved = saved or {}
-    available_recipes = {recipe["url"]: recipe for recipe in meal_plan_recipe_option_rows(recipe_url_rows())}
+    available_recipes = planner_recipe_names()
     entries = []
     for index, entry in enumerate(rows):
         try:
@@ -6811,7 +6895,7 @@ def add_meal_plan_entry_route():
     recipe_url = str(payload.get("recipe_url") or "").strip()
     available_recipes = {
         recipe["url"]: recipe
-        for recipe in meal_plan_recipe_option_rows(recipe_url_rows())
+        for recipe in meal_plan_recipe_option_rows([row for row in recipe_url_rows() if row.get("url") == recipe_url])
     }
     if recipe_url not in available_recipes:
         return jsonify({"ok": False, "error": "Choose a recipe from your current recipe collection."}), 400

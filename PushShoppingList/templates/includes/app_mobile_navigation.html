@@ -28,7 +28,7 @@
        {% if in_shell %}data-app-nav-link data-app-nav-action="ai-pantry" data-app-page-target="pantryPage" data-app-nav-target="aiPantrySection" data-app-nav-lazy-section="pantry"{% endif %}>
         {{ shell.app_icon("pantry") }}<span>Pantry</span>
     </a>
-    <a class="app-mobile-nav-link reading-planner" href="{{ '#mealPlannerPage' if in_shell else home_href ~ '#mealPlannerPage' }}"
+    <a class="app-mobile-nav-link reading-planner{% if active_item == 'meal-planner' %} is-active{% endif %}"{% if active_item == 'meal-planner' %} aria-current="page"{% endif %} href="{{ '#mealPlannerPage' if in_shell else url_for('main_bp.meal_planner_page') }}"
        {% if in_shell %}data-app-nav-link data-app-nav-action="app-page" data-app-page-target="mealPlannerPage" data-app-nav-target="mealPlannerPage"{% endif %}>
         {{ shell.app_icon("meal") }}<span>Planner</span>
     </a>

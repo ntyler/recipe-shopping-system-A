@@ -50,6 +50,7 @@
 {% endblock %}
 
 {% block app_styles %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/planner-stream.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/subscription-plans.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/feedback-tickets.css', v=tickets_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/feedback-attachments.css', v=feedback_css_version) }}">
@@ -76,6 +77,7 @@ data-performance-diagnostics="{{ '1' if performance_diagnostics_enabled else '0'
 data-user-id="{{ current_user.user_id if current_user else '' }}"
 data-viewer-user-id="{{ current_user.user_id if current_user else '' }}"
 data-app-initial-page="{{ initial_app_page|default('') }}"
+data-app-planner-path="{{ url_for('main_bp.meal_planner_page') if not is_guest_demo else '' }}"
 data-app-pantry-path="{{ url_for('main_bp.pantry_page') if not is_guest_demo else '' }}"
 data-app-shopping-path="{{ url_for('main_bp.shopping_lists_page') }}"
 data-app-menus-path="{{ url_for('menu_bp.menus_page') }}"

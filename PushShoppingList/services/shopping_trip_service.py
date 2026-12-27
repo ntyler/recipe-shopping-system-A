@@ -219,13 +219,13 @@ def delete_shopping_trip(trip_id):
     return trip_id
 
 
-def planning_week(value=None, reference_date=None):
+def planning_week(value=None, reference_date=None, *, view=None):
     if value is not None:
         _date(value)
     try:
         with plans.MEAL_PLAN_LOCK:
-            calendar = plans.meal_plan_for_week(value, reference_date=reference_date)
-            plan = plans.load_meal_plan()
+            plan = {"batches": [], "meals": []} if view == "shopping" else plans.load_meal_plan()
+            calendar = plans.meal_plan_for_week(value, reference_date=reference_date, snapshot=plan)
     except OverflowError as exc:
         raise ShoppingTripError("Choose a week within the supported calendar range.") from exc
     # Existing template helpers use tuple keys, which cannot be JSON keys.
@@ -250,6 +250,9 @@ def planning_week(value=None, reference_date=None):
                 "batch_id": batch["id"], "meal_id": in_week[0]["id"],
             })
     unscheduled.sort(key=lambda row: (row["allocations"][0]["date"], row["recipe_name"], row["id"]))
+    if view == "prep":
+        return {"days": calendar["days"], "week_start": calendar["week_start"],
+                "prep_steps_by_day": calendar["prep_steps_by_day"], "unscheduled_prep_batches": unscheduled}
     options = shopping_trip_options()
     trips = sorted(
         (_view(row, options["lists"], options["stores"]) for row in load_shopping_trips()["trips"] if row["date"] in days),

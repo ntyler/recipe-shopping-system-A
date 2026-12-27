@@ -65,7 +65,7 @@
     <span class="app-nav-text">Pantry</span>
 </a>
 <a class="app-nav-link{% if active_item == 'meal-planner' %} is-active{% endif %}"
-   href="{{ '#mealPlannerPage' if in_shell else home_href ~ '#mealPlannerPage' }}"
+   href="{{ '#mealPlannerPage' if in_shell else url_for('main_bp.meal_planner_page') }}"
    aria-label="Meal Planner"
    title="Meal Planner"
    data-tooltip="Meal Planner"

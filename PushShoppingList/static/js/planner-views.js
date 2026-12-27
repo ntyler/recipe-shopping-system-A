@@ -69,11 +69,19 @@
             };
         });
         page.querySelectorAll('[data-planner-panel]').forEach(panel => {panel.onclick = handlePanelClick;});
+        if (root.hasAttribute?.('data-progressive-planner') && global.PlannerStream) {
+            global.PlannerStream.mount(root, {
+                show(view) {active = view; syncNavigation(false);},
+                render:renderWeek, request
+            });
+            return;
+        }
         syncNavigation(false);
         void refresh();
     }
     function select(view) {
         if (!Object.hasOwn(views,view)) return;
+        if (global.PlannerStream?.owns(page)) return global.PlannerStream.select(view);
         active = view; syncNavigation(true);
         if (view === 'meals' && page?.dataset.mealPlannerStale && typeof global.refreshMealPlannerWorkspace === 'function') {
             loadController?.abort();
@@ -82,6 +90,7 @@
     }
     function panelRoot() {return query(page,`[data-planner-panel="${active}"]`);}
     async function refresh() {
+        if (global.PlannerStream?.owns(page)) return global.PlannerStream.refresh();
         loadController?.abort();
         if (!page || active === 'meals') return;
         const root = panelRoot(), currentPage = page, view = active;
@@ -136,7 +145,7 @@
             input.onchange = async () => {
                 await global.toggleMealPlannerPrepStep(input);
                 // Refresh the Meals view too, so its existing prep row stays current.
-                if (page) page.dataset.mealPlannerStale = '1';
+                if (page && !global.PlannerStream?.owns(page)) page.dataset.mealPlannerStale = '1';
             };
         });
         root.querySelectorAll('.planner-card-menu').forEach(menu => {
@@ -282,6 +291,7 @@
         if (typeof global.openAppPage === 'function') await global.openAppPage('mealPlannerPage',{targetId:'mealPlannerPage'});
         page = document.getElementById('mealPlannerPage');
         if (!page) return;
+        if (global.PlannerStream?.owns(page)) return global.PlannerStream.refresh(date,'shopping');
         active = 'shopping'; syncNavigation(true);
         // The shared workspace refresh supplies the correct range and meal calendar.
         if (typeof global.refreshMealPlannerWorkspace === 'function') {

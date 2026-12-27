@@ -144,7 +144,7 @@ def scoped_client(monkeypatch, tmp_path):
     monkeypatch.setattr(service, "MEAL_PLAN_FILE", storage_service.scoped_package_path("meal_plan.json"))
     monkeypatch.setattr(main_routes, "current_public_user", lambda: {"user_id": g.authenticated_user_id} if g.authenticated_user_id else None)
     monkeypatch.setattr(main_routes, "is_guest_session", lambda: bool(g.authenticated_guest_session_id))
-    monkeypatch.setattr(main_routes, "recipe_url_rows", lambda: [])
+    monkeypatch.setattr(main_routes, "recipe_url_rows", lambda: [{"url": "recipe://soup", "name": "Soup"}])
     monkeypatch.setattr(main_routes, "meal_plan_recipe_option_rows", lambda rows: [{"url": "recipe://soup", "name": "Soup", "default_servings": 12}])
     monkeypatch.setattr(main_routes, "load_recipe_output", lambda url: {"ingredients": [{"name": "carrot"}]})
     # This fixture mounts only the meal planner blueprint. Exercise the whole

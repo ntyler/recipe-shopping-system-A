@@ -133,7 +133,7 @@ def test_shopping_dialogs_have_accessible_scoped_controls_and_workspace_entry_po
         close = next(attrs for _, attrs in parser.elements if f"{prefix}-close" in attrs)
         assert close["aria-label"]
         assert close["onclick"] == f"return {close_call}"
-    assert 'onclick="return openMealPlanShopping()"' in source
+    assert "onclick=\"return openMealPlanShopping('',this)\"" in source
     assert 'onclick="return MealPlanShopping.openLists()"' in source
     assert 'data-meal-shopping-saved-lists' in source
 

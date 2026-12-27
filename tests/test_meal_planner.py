@@ -624,14 +624,32 @@ def test_meal_plan_routes_create_and_delete_real_entries(monkeypatch, isolated_m
         assert "Past Filler" in html
         assert "openMealPlannerDialog('2026-07-09', 'breakfast')" in html
         assert 'data-meal-name="Past Filler"' in html
-        soup_option_start = html.index('<option value="recipe://soup"')
-        salad_option_start = html.index('<option value="recipe://salad"')
-        soup_option = html[soup_option_start:html.index("</option>", soup_option_start)]
-        salad_option = html[salad_option_start:html.index("</option>", salad_option_start)]
-        assert 'data-default-servings="8"' in soup_option
-        assert 'data-yield-label="8 servings"' in soup_option
-        assert 'data-default-servings="2.5"' in salad_option
-        assert 'data-yield-label="2.5 servings"' in salad_option
+        # Loading a week must not serialize every saved recipe's editor metadata.
+        assert '<option value="recipe://soup"' not in html
+        assert "data-planner-search" in html
+        names = client.get("/api/meal-plan/recipes")
+        assert names.cache_control.no_store
+        assert all(set(row) == {"url", "name"} for row in names.get_json()["recipes"])
+        details = client.post("/api/meal-plan/recipes", json={"urls": ["recipe://soup", "recipe://salad"]})
+        assert details.cache_control.no_store
+        soup, salad = details.get_json()["recipes"]
+        assert float(soup["default_servings"]) == 8
+        assert soup["yield_label"] == "8 servings"
+        assert float(salad["default_servings"]) == 2.5
+        assert salad["yield_label"] == "2.5 servings"
+        assert soup["edit_url"].endswith("#recipe-preview")
+        page = client.get("/meal-planner?meal_week=2026-07-10")
+        assert page.cache_control.no_store
+        assert b'data-planner-week="2026-07-06"' in page.data
+        assert b'data-planner-display' in page.data
+        assert b'Weeknight Soup' in page.data
+        assert b'app-home-dashboard' not in page.data
+        fragment = client.get("/api/meal-plan/calendar?meal_week=2026-07-10")
+        assert fragment.cache_control.no_store
+        assert b'data-planner-week="2026-07-06"' in fragment.data
+        assert b'Weeknight Soup' in fragment.data
+        assert b'<dialog' not in fragment.data
+        assert b'mealPlannerRecipe' not in fragment.data
         assert preview_batches[0] == [f"recipe://filler-{index}" for index in range(8)]
         assert preview_batches[1] == ["recipe://soup", "recipe://salad"]
 
@@ -716,7 +734,9 @@ def test_desktop_workspace_wires_meal_planner_and_sidebar_controls():
 
 
 def test_homepage_syncs_browser_local_calendar_date_without_utc_conversion():
-    index = read_text("PushShoppingList/templates/index.html")
+    for template in ("index.html", "sections/meal_planner_page.html"):
+        assert 'include "sections/pantry_start.html"' in read_text("PushShoppingList/templates/" + template)
+    index = read_text("PushShoppingList/templates/sections/pantry_start.html")
 
     assert 'var cookieName = "ai_pantry_local_date";' in index
     assert "now.getFullYear()" in index

@@ -138,7 +138,7 @@ const familyUrl = base + "/settings/family-members";
         await row.waitFor({state: "detached"});
         await more("Meal Planner");
         await page.locator("#mealPlannerPage:not([data-meal-planner-stale])").waitFor();
-        assert.equal(new URL(page.url()).pathname, "/");
+        assert.equal(new URL(page.url()).pathname, "/meal-planner");
         const beforeReturn = reads;
         await page.goBack();
         await check();

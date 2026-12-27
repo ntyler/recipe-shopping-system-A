@@ -1,0 +1,22 @@
+{% extends "layouts/app_layout.html" %}
+{% set app_page_title = "Meal Planner · AI Pantry" %}
+{% set app_active_nav_item = "meal-planner" %}
+{% set app_shell_mode = "route" %}
+{% set app_search_id = "plannerGlobalSearch" %}
+{% block app_head %}
+<link rel="preload" as="script" href="{{ url_for('static', filename='js/app.js', v=app_js_version) }}">
+<link rel="preload" as="script" href="{{ url_for('static', filename='js/recipe-preview.bundle.js') }}">
+{% endblock %}
+{% block app_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/family-members.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/planner-stream.css') }}">
+{% endblock %}
+{% block app_body_attributes %}
+data-user-id="{{ current_user.user_id }}" data-viewer-user-id="{{ current_user.user_id }}"
+data-app-initial-page="mealPlannerPage" data-planner-document
+{% endblock %}
+{% block app_body_start %}{% include "sections/pantry_start.html" %}{% endblock %}
+{% block app_content %}{% include "sections/app_workspaces.html" %}{% endblock %}
+{% block app_scripts %}
+<script src="{{ url_for('static', filename='js/family-members.js') }}" defer></script>
+{% endblock %}

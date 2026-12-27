@@ -239,6 +239,8 @@
     </div>
 </section>
 
+{% endif %}
+{% if not planner_only or planner_document %}
 <dialog id="mealPlanShoppingListsDialog" class="app-dialog meal-shopping-dialog" aria-labelledby="mealPlanShoppingListsDialogTitle">
     <div class="app-dialog-card">
         <div class="app-dialog-header">
@@ -266,10 +268,13 @@
             onclick="refreshMealPlannerWorkspace()">Try again</button>
 </section>
 {% else %}
+{% set has_recipes = planner_has_recipes if planner_dynamic else meal_plan_recipe_options %}
+{% if not planner_grid_only %}
 <section id="mealPlannerPage"
          class="app-page-workspace app-page-workspace-meal-planner"
          data-app-page-workspace
          data-meal-week="{{ meal_plan.week_start }}"
+         {% if planner_dynamic %}data-progressive-planner data-local-day="{{ meal_plan.reference_date }}"{% endif %}
          {% if initial_app_page|default("") != "mealPlannerPage" %}hidden{% endif %}>
     <div class="app-page-heading-row">
         <div>
@@ -281,7 +286,7 @@
                     class="app-page-primary-action"
                     data-planner-add-meal
                     onclick="return openMealPlannerDialog()"
-                    {% if not meal_plan_recipe_options %}disabled aria-disabled="true" title="Add a recipe before planning meals"{% endif %}>
+                    {% if not has_recipes %}disabled aria-disabled="true" title="Add a recipe before planning meals"{% endif %}>
                 {{ shell.svg_icon("plus") }}
                 <span>Add Meal</span>
             </button>
@@ -292,6 +297,7 @@
         </div>
     </div>
 
+    <div class="planner-navigation">
     <div class="app-meal-planner-toolbar" aria-label="Meal planner week controls">
         <a data-planner-week-link href="?meal_week={{ meal_plan.previous_week }}#mealPlannerPage" aria-label="Previous week">&larr;</a>
         <strong>{{ meal_plan.range_label }}</strong>
@@ -299,15 +305,29 @@
         <a data-planner-week-link class="app-page-secondary-action" href="?meal_week={{ meal_plan.today_week }}#mealPlannerPage">Today</a>
     </div>
 
+    {% if planner_dynamic %}
+    <label class="planner-display">Display
+        <select aria-label="Meal Planner display" data-planner-display>
+            <option value="weekly">Weekly View</option>
+            <option value="continuous">Continuous View</option>
+        </select>
+    </label>
+    {% endif %}
     <div class="planner-view-tabs" role="tablist" aria-label="Planning views">
         <button type="button" id="plannerMealsTab" role="tab" data-planner-view="meals" aria-selected="true" aria-controls="plannerMealsPanel" tabindex="0">Meals</button>
         <button type="button" id="plannerPrepTab" role="tab" data-planner-view="prep" aria-selected="false" aria-controls="plannerPrepPanel" tabindex="-1">Meal Prep</button>
         <button type="button" id="plannerShoppingTab" role="tab" data-planner-view="shopping" aria-selected="false" aria-controls="plannerShoppingPanel" tabindex="-1">Shopping</button>
     </div>
 
+    </div>
     <p class="app-dialog-status" data-meal-planner-refresh-status role="status" aria-live="polite" hidden></p>
     <div id="plannerMealsPanel" data-planner-panel="meals" role="tabpanel" aria-labelledby="plannerMealsTab" tabindex="0">
-    <div class="app-page-layout">
+    {% endif %}
+    {% if planner_dynamic and not planner_grid_only %}
+    <section class="planner-week-block" data-start="{{ meal_plan.week_start }}" aria-label="{{ meal_plan.range_label }}">
+        <h3>{{ meal_plan.range_label }}</h3>
+    {% endif %}
+    <div class="app-page-layout" data-planner-week="{{ meal_plan.week_start }}" data-range="{{ meal_plan.range_label }}" data-today="{{ meal_plan.today_week }}">
         <div class="app-page-main-column">
             <section class="app-meal-planner-grid" aria-label="Weekly meal plan">
                 <div class="app-meal-planner-corner" aria-hidden="true"></div>
@@ -354,7 +374,7 @@
                                         <span class="app-meal-action-preview-label" aria-hidden="true"></span>
                                         {% if meal.cover_image and meal.cover_image.src %}
                                             <a class="app-meal-image-link" href="{{ meal.edit_url or recipe_edit_page_url(meal.recipe_url) }}#recipe-preview" target="_blank" rel="noopener" aria-label="View {{ meal.recipe_name }} recipe (opens in a new tab)">
-                                                <img src="{{ meal.cover_image.thumb_url or meal.cover_image.card_url or meal.cover_image.src }}" alt="">
+                                                <img src="{{ meal.cover_image.thumb_url or meal.cover_image.card_url or meal.cover_image.src }}" alt="" decoding="async" loading="{{ 'eager' if planner_document and request.args.get("planner_view", "meals") == "meals" and meal.cover_image.thumb_url in planner_thumbnails else 'lazy' }}" width="48" height="48">
                                             </a>
                                         {% endif %}
                                         {% if meal.edit_url %}
@@ -403,7 +423,7 @@
                                     class="app-meal-add-slot{% if planned_meals %} has-meals{% endif %}"
                                     onclick="return openMealPlannerDialog('{{ day.date }}', '{{ meal_type }}')"
                                     aria-label="Add recipe to {{ meal_type }} for {{ day.weekday }} {{ day.day_label }}"
-                                    {% if not meal_plan_recipe_options %}disabled aria-disabled="true" title="Add a recipe before planning meals"{% endif %}>
+                                    {% if not has_recipes %}disabled aria-disabled="true" title="Add a recipe before planning meals"{% endif %}>
                                 <span aria-hidden="true">+</span>
                                 <span class="app-meal-add-slot-label">Add recipe</span>
                             </button>
@@ -412,11 +432,11 @@
                 {% endfor %}
             </section>
 
-            {% if not meal_plan_recipe_options %}
+            {% if not has_recipes %}
                 <div class="app-meal-planner-empty">
                     <strong>Add a recipe before planning meals.</strong>
                     <span>The planner uses your real recipe collection and does not create placeholder meals.</span>
-                    <a href="#importPage" data-app-nav-link data-app-nav-action="app-page" data-app-page-target="importPage" data-app-nav-target="importPage">Import recipes</a>
+                    <a href="{{ url_for('main_bp.index') if planner_document or planner_grid_only else '' }}#importPage" data-app-nav-link data-app-nav-action="app-page" data-app-page-target="importPage" data-app-nav-target="importPage">Import recipes</a>
                 </div>
             {% endif %}
         </div>
@@ -433,9 +453,9 @@
             <article class="app-page-rail-card">
                 <h3>Plan Actions</h3>
                 <ul class="app-page-link-list">
-                    <li><button type="button" class="meal-shopping-plan-action" data-plan-feature="grocery" onclick="return openMealPlanShopping()">Shop this plan</button></li>
-                    <li><a href="#recipesPage" data-app-nav-link data-app-nav-action="app-page" data-app-page-target="recipesPage" data-app-nav-target="recipesPage">Browse Recipes</a></li>
-                    <li><a href="#shoppingListsPage" data-app-nav-link data-app-nav-action="app-page" data-app-page-target="shoppingListsPage" data-app-nav-target="shoppingListsPage">Open Shopping List</a></li>
+                    <li><button type="button" class="meal-shopping-plan-action" data-plan-feature="grocery" onclick="return openMealPlanShopping('',this)">Shop this plan</button></li>
+                    <li><a href="{{ url_for('main_bp.index') if planner_document or planner_grid_only else '' }}#recipesPage" data-app-nav-link data-app-nav-action="app-page" data-app-page-target="recipesPage" data-app-nav-target="recipesPage">Browse Recipes</a></li>
+                    <li><a href="{{ url_for('main_bp.index') if planner_document or planner_grid_only else '' }}#shoppingListsPage" data-app-nav-link data-app-nav-action="app-page" data-app-page-target="shoppingListsPage" data-app-nav-target="shoppingListsPage">Open Shopping List</a></li>
                 </ul>
             </article>
             <article class="app-page-rail-card app-page-soft-card">
@@ -444,6 +464,8 @@
             </article>
         </aside>
     </div>
+    {% if not planner_grid_only %}
+    {% if planner_dynamic %}</section>{% endif %}
     </div>
 
     <div id="plannerPrepPanel" data-planner-panel="prep" role="tabpanel" aria-labelledby="plannerPrepTab" tabindex="0" hidden></div>
@@ -480,7 +502,12 @@
                                 <img data-meal-editor-image width="56" height="56" alt="" decoding="async" hidden>
                                 <span data-meal-editor-image-empty>No image</span>
                             </a>
-                            <label for="mealPlannerRecipe"><span class="sr-only">Recipe</span>
+                            <div class="planner-choice">
+                                {% if planner_dynamic %}
+                                <input type="search" class="planner-recipe-search" data-planner-search placeholder="Search recipes" aria-label="Search recipes" autocomplete="off">
+                                <span data-planner-recipe-status role="status" class="planner-recipe-status"></span>
+                                <button type="button" data-planner-recipe-retry hidden>Retry</button>
+                                {% endif %}<label for="mealPlannerRecipe"><span class="sr-only">Recipe</span>
                                 <select id="mealPlannerRecipe" name="recipe_url" required aria-describedby="mealPlannerServingsHelp" onchange="return syncMealPlannerServingsFromRecipe(this)">
                                     <option value="" data-default-servings="1" data-yield-label="">Choose a recipe</option>
                                     {% for recipe in meal_plan_recipe_options %}
@@ -495,6 +522,7 @@
                                     {% endfor %}
                                 </select>
                             </label>
+                            </div>
                             </div>
                             <div class="app-meal-editor-heading sr-only" data-meal-editor-heading>
                                 <h4 class="sr-only" data-meal-editor-number>Recipe 1</h4>
@@ -641,7 +669,8 @@
 </section>
 
 {% endif %}
-{% if not planner_only %}
+{% endif %}
+{% if not planner_only or planner_document %}
 <dialog id="shoppingTripDialog" class="app-dialog planner-trip-dialog" aria-labelledby="shoppingTripDialogTitle">
     <div class="app-dialog-card">
         <div class="app-dialog-header">
@@ -672,6 +701,8 @@
 
 
 
+{% endif %}
+{% if not planner_only %}
 <section id="storesPage"
          class="app-page-workspace app-page-workspace-stores"
          data-app-page-workspace

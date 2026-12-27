@@ -24,8 +24,7 @@ def test_family_dialogs(rules_app, scenario, monkeypatch):
         }).json["member"]
         if scenario == "editing":
             with monkeypatch.context() as patch:
-                patch.setattr(main_routes, "recipe_url_rows", lambda: [])
-                patch.setattr(main_routes, "meal_plan_recipe_option_rows", lambda rows: [
+                patch.setattr(main_routes, "recipe_url_rows", lambda: [
                     {"url": "recipe://soup", "name": "Soup", "default_servings": 12},
                 ])
                 patch.setattr(main_routes, "load_recipe_output", lambda url: {"ingredients": [{"name": "carrot"}]})

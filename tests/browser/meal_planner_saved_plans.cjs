@@ -40,7 +40,15 @@ const base = process.argv[3], cookie = JSON.parse(fs.readFileSync(0, 'utf8'));
                 const menu=page.locator('[data-meal-card-menu]').filter({visible:true});
                 if(!mobile) {
                     await menu.getByRole('button',{name:'Edit entire meal plan',exact:true}).evaluate(el=>el.focus({preventScroll:true}));
-                    assert.equal(await page.locator(`[data-meal-plan-group-id="${planId}"].is-edit-preview`).count(),4);
+                    const preview = await menu.evaluate((el,id)=>({
+                        count:[...document.querySelectorAll('[data-meal-plan-group-id].is-edit-preview')].filter(c=>c.dataset.mealPlanGroupId===id).length,
+                        pointer:el.mealPreviewPointer?.dataset.mealActionPreview,
+                        focus:el.mealPreviewFocus?.dataset.mealActionPreview,
+                        active:document.activeElement.dataset.mealActionPreview,
+                        previewCards:el.mealActionPreviewCards?.length,
+                        open:el.matches(':popover-open')
+                    }),planId);
+                    assert.equal(preview.count,4,JSON.stringify(preview));
                 }
                 await menu.getByRole('button',{name:'Edit entire meal plan',exact:true}).click();
                 if(!wait)return;
