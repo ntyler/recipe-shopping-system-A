@@ -179,20 +179,26 @@ def test_preview_preloads_only_a_current_private_card_and_keeps_original(
     assert card.read_bytes() == b"smaller"
 
 
-def test_offline_cover_is_private_and_bound_to_the_saved_source(recipe_client, rules_app):
+def test_offline_cover_is_private_and_bound_to_the_saved_source(recipe_client, rules_app, monkeypatch):
     from io import BytesIO
     from flask import session
     from PIL import Image
     from PushShoppingList.services import image_variant_service as images
     from PushShoppingList.services import recipe_edit_service as edit
+    from PushShoppingList.services import recipe_extract_service, storage_service
 
     url = "https://example.com/dish0"
     source = "https://example.com/cover.jpg"
+    # The library watches account-specific output, not the flat save fixture.
+    output = storage_service.scoped_extractor_data_path("output")
+    monkeypatch.setattr(edit, "OUTPUT_FOLDER", output)
+    monkeypatch.setattr(recipe_extract_service, "OUTPUT_FOLDER", output)
 
     def save_source(value):
         with rules_app.test_request_context("/"):
             session["user_id"] = "user-a"
-            recipe = edit.load_recipe_output_metadata(url)
+            output.mkdir(parents=True, exist_ok=True)
+            recipe = edit.load_recipe_output_metadata(url) or {"source_url": url, "recipe_title": "Dish"}
             edit.save_recipe_output(url, dict(recipe, cover_image={"url": value}))
 
     def preview():
@@ -200,14 +206,21 @@ def test_offline_cover_is_private_and_bound_to_the_saved_source(recipe_client, r
             "url": url, "preview": "1",
         }).get_json()["preview"]["recipe"]
 
+    def library_image():
+        page = recipe_client.get("/recipes").get_data(as_text=True)
+        cards = json.loads(page.split("data-library-index>", 1)[1].split("</script>", 1)[0])
+        return next(card["image"] for card in cards if card["url"] == url)
+
     save_source(source)
     buffer = BytesIO()
     Image.new("RGB", (800, 600)).save(buffer, "JPEG")
     images.cache_remote_cover_card(source, buffer.getvalue(), user_id="user-b")
     assert "card_image_url" not in preview()
+    assert library_image() == source
     path = images.cache_remote_cover_card(source, buffer.getvalue(), user_id="user-a")
     result = preview()
     assert result["image_url"] == source
+    assert library_image() == result["card_image_url"]
     response = recipe_client.get(result["card_image_url"])
     assert response.cache_control.private and response.cache_control.no_store
     assert response.data == path.read_bytes()
@@ -216,6 +229,7 @@ def test_offline_cover_is_private_and_bound_to_the_saved_source(recipe_client, r
     response.close()
     save_source(source + "?updated")
     assert "card_image_url" not in preview()
+    assert library_image() == source + "?updated"
     assert recipe_client.get(result["card_image_url"]).status_code == 404
 
 

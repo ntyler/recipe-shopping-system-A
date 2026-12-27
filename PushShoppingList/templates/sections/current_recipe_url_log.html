@@ -87,7 +87,17 @@
                 <span>Drag a handle or use the arrows to move a recipe. Changes save automatically.</span>
                 <button type="button" data-action="reorder">Done</button>
             </div>
-            <div class="rl-results" role="status"></div>
+            <div class="rl-display">
+                <div class="rl-results" role="status"></div>
+                <label><span>Display</span>
+                    <select data-display aria-label="Recipes per page">
+                        <option value="24">24 per page</option>
+                        <option value="48">48 per page</option>
+                        <option value="96">96 per page</option>
+                        <option value="all" selected>All — Continuous Scroll</option>
+                    </select>
+                </label>
+            </div>
             <div class="rl-grid" aria-label="Recipe collection"></div>
             <div class="rl-empty" hidden>
                 {% if current_urls %}
@@ -104,6 +114,7 @@
                 <span></span>
                 <button type="button" data-action="next">Next</button>
             </nav>
+            <button type="button" class="rl-top" data-action="top" aria-label="Back to top" title="Back to top" hidden>{{ shell.svg_icon("chevron-up") }}</button>
         </div>
         <aside aria-label="Recipe summary">
             <section>

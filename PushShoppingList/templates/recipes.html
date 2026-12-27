@@ -16,11 +16,29 @@
 <link rel="preload" as="style" href="{{ url_for('static', filename='css/app.css') }}">
 <link rel="preload" as="script" href="{{ url_for('static', filename='js/app.js') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-library.css') }}">
+<template id="recipeFirstCovers">
 {% for row in current_urls[:10] if row.image and row.image.startswith('/recipe_cover_image?') %}
 <link rel="preload" as="image" href="{{ row.image }}" fetchpriority="high"
       {% if row.srcset %}imagesrcset="{{ row.srcset }}" imagesizes="(max-width: 540px) 50vw, 340px"{% endif %}
       {% if loop.index > 4 %}media="(min-width: 700px)"{% endif %}>
 {% endfor %}
+</template>
+<script>
+    // The first rows in manual order may be unrelated to a restored view.
+    // In that case let the library request the right covers after sorting.
+    {
+        const covers = document.getElementById("recipeFirstCovers");
+        const key = "recipe-browser:" + {{ (current_user.user_id if current_user else 'guest')|tojson }};
+        let preload = true;
+        try {
+            const saved = JSON.parse(sessionStorage.getItem(key + ":library") || "{}");
+            preload = !sessionStorage.getItem(key + ":return") && !history.state?.[key + ":return"] &&
+                (!saved.order || saved.order === "manual") && !Object.keys(saved.filters || {}).length;
+        } catch { /* Start in the default order when storage is unavailable. */ }
+        if (preload) document.head.append(covers.content);
+        covers.remove();
+    }
+</script>
 {% if current_user and current_user.is_admin %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-pdfs.css') }}">
 {% endif %}

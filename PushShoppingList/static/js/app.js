@@ -24060,8 +24060,8 @@ async function postRecipeUrlOrderToEndpoint(endpoint, urls) {
     return data;
 }
 
-function bindRecipeQuantityInputs() {
-    document.querySelectorAll(".recipe-quantity-input").forEach(input => {
+function bindRecipeQuantityInputs(scope = document) {
+    scope.querySelectorAll(".recipe-quantity-input").forEach(input => {
         if (input.dataset.quantityBound === "1") {
             return;
         }

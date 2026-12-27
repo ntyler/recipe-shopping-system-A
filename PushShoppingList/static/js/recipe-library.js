@@ -2,7 +2,7 @@
 // operate on projections of that order. Never infer batch scope from mounted cards.
 window.recipeLibrary = (() => {
     "use strict";
-    const pageSize = 24;
+    const sizes = [24, 48, 96];
     const collator = new Intl.Collator(undefined, {numeric: true, sensitivity: "base"});
     const isMenu = r => r.needs_ai_recipe || ["menu_item_stub", "menu_item_inferred"].includes(r.source_type);
     const tab = document.getElementById("recipesPage");
@@ -10,6 +10,9 @@ window.recipeLibrary = (() => {
     const key = "recipe-browser:" + recipeFavoriteSyncScope();
     const sessionKey = key + ":return";
     const viewKey = key + ":view";
+    const displayKey = key + ":display";
+    const savedSize = Number(safeStorageGet(localStorage, displayKey));
+    let pageSize = sizes.includes(savedSize) ? savedSize : 0;
     const get = selector => root.querySelector(selector);
     const all = selector => [...root.querySelectorAll(selector)];
     const button = (text, data) => {
@@ -27,68 +30,152 @@ window.recipeLibrary = (() => {
     const pendingRating = new Set();
     const scaleChanges = new Map();
     let refreshQuantities;
-    // Keep just one upcoming row decoded, even for private no-store covers.
-    // Reuse the actual Image objects so a page change doesn't request them twice.
-    const upcoming = new Map();
-    const deferredCovers = new WeakMap();
-    let coverTimer;
-    const nearby = typeof IntersectionObserver === "function" && new IntersectionObserver(entries => {
-        for (const {target, isIntersecting} of entries) {
-            if (!isIntersecting || !target.isConnected) continue;
-            nearby.unobserve(target);
-            const row = deferredCovers.get(target);
-            if (row) loadCover(target, row);
-            deferredCovers.delete(target);
-        }
-    }, {root:scroller, rootMargin:"180px 0px"});
+    // There are two independent costs: building a card's menus/forms and fetching
+    // its cover. Keep both moving without waiting for a scroll or an intersection.
+    const pendingCards = new Set(), pendingCovers = new Set(), fetching = new Set();
+    let grid, cardTemplate, topButton, purgeEndpoint, frame, first = 0, last = 0, rangeDirty = false;
+    let backgroundReady = !window.recipeHeaderReady;
+    window.recipeHeaderReady?.then(() => {
+        backgroundReady = true;
+        viewportChanged();
+    });
+    const pageFor = index => pageSize ? Math.floor(index / pageSize) : 0;
+    // Reading innerWidth between card insertions forces a synchronous layout
+    // on mobile. Only recheck the viewport when it changes.
+    let compact = innerWidth < 700;
+    const screenCount = () => view === "list" || reordering ? 8 : compact ? 4 : 10;
 
-    function loadCover(img, row) {
+    function requestFrame() {
+        if (!frame && grid?.isConnected && !document.hidden && !tab.hidden) frame = requestAnimationFrame(progress);
+    }
+
+    function viewportChanged() {
+        rangeDirty = true;
+        requestFrame();
+    }
+
+    // Cards in each grid row share a bottom edge. Binary search lets a direct
+    // jump to the end take priority without measuring the entire collection.
+    function updateRange() {
+        const bounds = scroller.getBoundingClientRect();
+        const items = grid.children;
+        let lo = 0, hi = items.length;
+        while (lo < hi) {
+            const mid = (lo + hi) >>> 1;
+            if (items[mid].getBoundingClientRect().bottom <= bounds.top) lo = mid + 1;
+            else hi = mid;
+        }
+        first = last = lo;
+        while (last < items.length && items[last].getBoundingClientRect().top < bounds.bottom) last++;
+        rangeDirty = false;
+        topButton.hidden = scroller.scrollTop < Math.max(400, scroller.clientHeight);
+    }
+
+    function nextIndex(queue) {
+        for (let i = first; i < last; i++) if (queue.has(i)) return i;
+        // Give the next screen a head start after a jump, then resume in order.
+        const ahead = last + screenCount();
+        for (let i = last; i < ahead; i++) if (queue.has(i)) return i;
+        return queue.values().next().value;
+    }
+
+    function fetchCover(i, priority) {
+        pendingCovers.delete(i);
+        const row = visible[i];
+        const img = row.cover;
+        fetching.add(img);
+        img.fetchPriority = priority;
+        img.decoding = priority === "high" ? "auto" : "async";
+        img.onload = img.onerror = event => {
+            fetching.delete(img);
+            img.onload = img.onerror = null;
+            if (event.type === "error") {
+                const card = img.closest(".rl-card");
+                if (card) card.querySelector('[data-action="photo"]').hidden = true;
+                img.remove();
+            }
+            if (rangeDirty) requestFrame();
+            else loadCovers();
+        };
+        img.sizes = "(max-width: 540px) 50vw, 340px";
         if (row.srcset) img.srcset = row.srcset;
         img.src = row.image;
     }
 
-    function cover(row, priority) {
-        const img = new Image();
-        img.decoding = priority === "high" ? "auto" : "async";
-        img.fetchPriority = priority;
-        img.sizes = "(max-width: 540px) 50vw, 340px";
-        if (nearby && priority === "auto") {
-            deferredCovers.set(img, row);
-            nearby.observe(img);
-        } else {
-            if (priority === "auto") img.loading = "lazy";
-            loadCover(img, row);
-        }
-        return img;
+    function fillSlot(i) {
+        pendingCards.delete(i);
+        const card = cardFor(visible[i], i);
+        grid.children[i].replaceWith(card);
+        bindRecipeQuantityInputs(card);
+        return card;
     }
 
-    function prepareNextRow(start) {
-        clearTimeout(coverTimer);
-        upcoming.clear();
-        if (start >= matching.length || navigator.connection?.saveData ||
-            /2g/.test(navigator.connection?.effectiveType || "")) return;
-        coverTimer = setTimeout(() => {
-            if (tab.hidden || document.hidden || !root.isConnected) return;
-            for (const row of matching.slice(start, start + (innerWidth < 700 ? 2 : 5))) {
-                if (!row.image || new URL(row.image, location.href).origin !== location.origin) continue;
-                const img = cover(row, "low");
-                upcoming.set(row, img);
-                img.decode().catch(() => {
-                    if (upcoming.get(row) === img) upcoming.delete(row);
-                });
-            }
-        }, 800);
+    function progress() {
+        frame = 0;
+        if (!grid?.isConnected || document.hidden || tab.hidden) return;
+        if (!backgroundReady && scroller.scrollTop < 40) return;
+        if (rangeDirty) updateRange();
+        // Preserve the reader's current row when earlier slots change height.
+        const top = pendingCards.size && first > 0 ? grid.children[first]?.getBoundingClientRect().top : null;
+        const deadline = performance.now() + 5;
+        while (pendingCards.size) {
+            const i = nextIndex(pendingCards);
+            if (!backgroundReady && (i < first || i >= last)) break;
+            fillSlot(i);
+            if (performance.now() >= deadline) break;
+        }
+        if (top != null) {
+            const delta = grid.children[first].getBoundingClientRect().top - top;
+            if (delta) scroller.scrollBy({top:delta, behavior:"instant"});
+        }
+        loadCovers();
+        if (pendingCards.size && backgroundReady) requestFrame();
+    }
+
+    function loadCovers() {
+        if (!pendingCovers.size || !grid?.isConnected || document.hidden || tab.hidden) return;
+        const network = navigator.connection;
+        const limit = network?.saveData || /2g/.test(network?.effectiveType) ? 1 : compact ? 2 : 4;
+        while (pendingCovers.size) {
+            const i = nextIndex(pendingCovers);
+            const urgent = i >= first && i < last;
+            if (!backgroundReady && !urgent) break;
+            // Leave room for a jump even if every background slot is busy.
+            if (fetching.size >= limit + (urgent ? 2 : 0)) break;
+            fetchCover(i, urgent ? "high" : "low");
+        }
+    }
+
+    if (scroller) {
+        scroller.addEventListener("scroll", viewportChanged, {passive:true});
+        window.addEventListener("resize", () => {
+            compact = innerWidth < 700;
+            viewportChanged();
+        });
+        document.addEventListener("visibilitychange", viewportChanged);
+        window.addEventListener("pageshow", viewportChanged);
+        new MutationObserver(viewportChanged).observe(tab, {attributes:true, attributeFilter:["hidden"]});
     }
 
     function remember() {
-        safeStorageSet(sessionStorage, sessionKey, JSON.stringify({
+        if (grid?.isConnected) updateRange();
+        const state = JSON.stringify({
             filters, page, order, selecting, selected: [...selected], expanded: [...expanded],
-            scroll: scroller?.scrollTop, at: Date.now()
-        }));
+            scroll: scroller?.scrollTop, anchor:visible[first]?.url,
+            offset:grid?.children[first]?.getBoundingClientRect().top - scroller?.getBoundingClientRect().top,
+            at: Date.now()
+        });
+        safeStorageSet(sessionStorage, sessionKey, state);
+        // The editor return token is consumed once. Keep the position with this
+        // history entry for subsequent Back/Forward traversals as well.
+        try {
+            history.replaceState({...history.state, [sessionKey]:state}, "");
+        } catch { /* Session storage still covers the first return. */ }
     }
 
     function restore() {
-        const value = safeStorageGet(sessionStorage, sessionKey);
+        const back = performance.getEntriesByType("navigation")[0]?.type === "back_forward";
+        const value = (back && history.state?.[sessionKey]) || safeStorageGet(sessionStorage, sessionKey);
         if (!value) return;
         safeStorageSet(sessionStorage, sessionKey, "");
         try {
@@ -97,14 +184,15 @@ window.recipeLibrary = (() => {
             ({filters, page, order, selecting} = state);
             selected = new Set(state.selected);
             expanded = new Set(state.expanded);
-            return state.scroll;
+            return state;
         } catch { /* Discard an unreadable UI preference. */ }
     }
 
     function mount(section) {
         if (!section.matches(".rl")) return;
         clearTimeout(timer);
-        const scroll = !root ? restore() : scroller?.scrollTop;
+        const position = !root ? restore() : {scroll:scroller?.scrollTop};
+        const scroll = position?.scroll;
         if (!root && scroll == null) {
             try {
                 const saved = JSON.parse(safeStorageGet(sessionStorage,key + ":library") || "{}");
@@ -114,12 +202,19 @@ window.recipeLibrary = (() => {
         }
         const filtersOpen = root?.querySelector("#recipeBrowseFilters")?.hidden === false;
         root = section;
+        cardTemplate = get("[data-library-card]").content.firstElementChild;
+        topButton = get(".rl-top");
+        purgeEndpoint = get('[data-action="purge"]')?.dataset.endpoint;
         const index = get("[data-library-index]");
         rows = JSON.parse(index.textContent);
         if (rows.some(row => row.review)) window.ingredientAssessments?.followLibrary();
         index.remove();
+        const previous = byUrl;
         byUrl = new Map();
         for (const [position, row] of rows.entries()) {
+            const old = previous.get(row.url);
+            if ((old?.cover?.naturalWidth || fetching.has(old?.cover)) &&
+                    old.image === row.image && old.srcset === row.srcset) row.cover = old.cover;
             row.position = position;
             row.book = row.cookbook_is_unclassified || !row.cookbook_name ? "Unclassified" : row.cookbook_name;
             row.search = recipeSearchIndex(row) + " " + recipeSearchText([row.source_href, Object.values(row.ingredients)]);
@@ -182,8 +277,13 @@ window.recipeLibrary = (() => {
             if (target) move(from, byUrl.get(target.dataset.recipeUrl).position);
         };
         overview();
-        render();
-        if (scroll && scroller) requestAnimationFrame(() => { scroller.scrollTop = scroll; });
+        render(position?.anchor);
+        if (scroll && scroller) requestAnimationFrame(() => {
+            const i = visible.findIndex(row => row.url === position.anchor);
+            scroller.scrollTop = i >= 0 ? scroller.scrollTop + grid.children[i].getBoundingClientRect().top -
+                scroller.getBoundingClientRect().top - position.offset : scroll;
+            viewportChanged();
+        });
     }
 
     function endDrag() {
@@ -277,6 +377,7 @@ window.recipeLibrary = (() => {
             el.setAttribute("aria-pressed", String((el.dataset.recipeTab === "favorites") === !!filters.favorites));
         }
         get("[data-order]").value = order;
+        get("[data-display]").value = pageSize || "all";
         get(".rl-reorder").hidden = !reordering;
         get('#rl-tools [data-action="reorder"]').textContent = reordering ? "Finish reordering" : "Manual reorder mode";
         root.classList.toggle("rl-list", view === "list" || reordering);
@@ -295,7 +396,7 @@ window.recipeLibrary = (() => {
     function syncSelection() {
         const count = selected.size;
         const offPage = count - visible.filter(r => selected.has(r.url)).length;
-        const summary = count + " selected" + (offPage ? " · " + offPage + " outside this page" : "");
+        const summary = count + " selected" + (offPage ? " · " + offPage + (pageSize ? " outside this page" : " outside these results") : "");
         get(".rl-bulk").hidden = !selecting;
         get(".rl-bulk strong").textContent = summary;
         get("[data-scope]").textContent = summary;
@@ -309,29 +410,48 @@ window.recipeLibrary = (() => {
         for (const box of all("[data-recipe-batch-select]")) box.checked = selected.has(box.dataset.recipeUrl);
     }
 
-    function render() {
+    function render(anchor) {
         if (!root) return;
         const entries = Object.entries(filters);
         matching = rows.filter(r => entries.every(([field,value]) => matches(r,field,value)));
         if (order !== "manual") matching.sort(compare);
-        const pages = Math.ceil(matching.length / pageSize);
+        const pages = pageSize ? Math.ceil(matching.length / pageSize) : 1;
         page = Math.max(0,Math.min(page,pages - 1));
         const start = page * pageSize;
-        visible = matching.slice(start,start + pageSize);
+        visible = pageSize ? matching.slice(start,start + pageSize) : matching;
         safeStorageSet(sessionStorage,key + ":library", JSON.stringify({filters,order}));
         controls();
-        const grid = get(".rl-grid");
-        if (nearby) nearby.disconnect();
-        grid.replaceChildren(...visible.map(cardFor));
-        prepareNextRow(start + pageSize);
-        bindRecipeQuantityInputs();
+        grid = get(".rl-grid");
+        pendingCards.clear();
+        pendingCovers.clear();
+        // Keep already requested private thumbnails alive without retaining their forms.
+        for (const img of grid.querySelectorAll(".rl-photo img")) img.remove();
+        const focus = Math.max(0, visible.findIndex(row => row.url === anchor));
+        first = focus;
+        last = Math.min(visible.length, focus + screenCount());
+        grid.replaceChildren(...visible.map((row, i) => {
+            if (i >= first && i < last) return cardFor(row, i);
+            pendingCards.add(i);
+            const slot = document.createElement("div");
+            slot.className = "rl-slot";
+            slot.setAttribute("aria-hidden", "true");
+            return slot;
+        }));
+        bindRecipeQuantityInputs(grid);
+        for (const i of pendingCovers) {
+            if (fetching.size >= screenCount()) break;
+            fetchCover(i,"high");
+        }
+        viewportChanged();
         syncSelection();
         get(".rl-empty").hidden = !!visible.length;
         if (!visible.length && rows.length) get(".rl-empty h3").textContent =
             filters.favorites && !rows.some(r => r.favorite) ? "No favorites yet" : "No matching recipes";
         const count = matching.length;
-        get(".rl-results").textContent = count ? "Showing " + (start+1) + "–" + (start+visible.length) +
-            " of " + count + (count === 1 ? " recipe" : " recipes") : "";
+        const total = count + (count === 1 ? " recipe" : " recipes");
+        get(".rl-results").textContent = pageSize && count
+            ? "Showing " + (start+1) + "–" + (start+visible.length) + " of " + total
+            : (entries.length ? "Showing " + count + " matching " + (count === 1 ? "recipe" : "recipes") : "Showing all " + total);
         get(".rl-pagination").hidden = pages <= 1;
         get(".rl-pagination span").textContent = "Page " + (page+1) + " of " + pages;
         get('[data-action="previous"]').disabled = !page;
@@ -339,7 +459,9 @@ window.recipeLibrary = (() => {
     }
 
     function cardFor(row, index) {
-        const card = get("[data-library-card]").content.firstElementChild.cloneNode(true);
+        // Import directly into the active document. Moving a cached image
+        // through a template's inert document starts another private request.
+        const card = document.importNode(cardTemplate, true);
         const find = selector => card.querySelector(selector);
         const each = (selector,fn) => card.querySelectorAll(selector).forEach(fn);
         const number = row.position + 1;
@@ -353,23 +475,19 @@ window.recipeLibrary = (() => {
             el.dataset.recipeName = row.name;
         });
         find("[data-recipe-batch-select]").setAttribute("aria-label","Select " + row.name);
+        find("[data-recipe-batch-select]").checked = selected.has(row.url);
         setRecipeFavoriteButtonState(find("[data-recipe-favorite]"),row.favorite);
         find("h3 a").textContent = row.name;
         const photo = find(".rl-photo");
         photo.setAttribute("aria-label","View " + row.name);
         if (row.image) {
-            const firstScreen = index < (view === "list" ? 8 : innerWidth < 700 ? 4 : 10);
-            const img = upcoming.get(row) || cover(row, firstScreen ? "high" : "auto");
-            if (firstScreen) img.fetchPriority = "high";
+            const img = row.cover ??= new Image();
             img.alt = row.name;
             img.dataset.fullSrc = row.full_image || row.image;
-            img.onerror = () => {
-                img.remove();
-                find('[data-action="photo"]').hidden = true;
-            };
-            photo.append(img);
+            if (!img.hasAttribute("src")) pendingCovers.add(index);
+            if (!img.complete || img.naturalWidth || pendingCovers.has(index)) photo.append(img);
         }
-        find('[data-action="photo"]').hidden = !row.image;
+        find('[data-action="photo"]').hidden = !photo.querySelector("img");
         each("[data-preview],[data-edit]", link => {
             link.href = row.edit + (link.hasAttribute("data-preview") ? "#recipe-preview" : "#recipe-editor");
         });
@@ -383,13 +501,7 @@ window.recipeLibrary = (() => {
         const pdf = find("[data-generated]");
         if (pdf) pdf.dataset.publishRecipe = row.url;
         if (!pdf && !find("[data-original]")) find("[data-documents]").remove();
-        each("[data-star]", el => {
-            const n = Number(el.dataset.star);
-            el.classList.toggle("filled",n <= row.rating);
-            el.setAttribute("aria-pressed",String(n === row.rating));
-            el.disabled = pendingRating.has(row.url);
-            el.title = n === row.rating ? "Clear rating" : "Rate " + n + " out of 5";
-        });
+        updateStars(card, row);
         find("[data-time]").hidden = !row.time;
         find("[data-time] span").textContent = row.time;
         find("[data-category]").textContent = row.category;
@@ -443,7 +555,7 @@ window.recipeLibrary = (() => {
         });
         each("form", form => {
             form.elements.url.value = row.url;
-            form.dataset.confirmMessage = form.getAttribute("action") === get('[data-action="purge"]').dataset.endpoint
+            form.dataset.confirmMessage = form.getAttribute("action") === purgeEndpoint
                 ? "Permanently purge “" + row.name + "” from Current Recipes and every cookbook? This also removes unused shopping-list ingredients and the generated PDF."
                 : "Remove “" + row.name + "” from Current Recipes and clear unused shopping-list ingredients? Cookbook entries will be kept.";
         });
@@ -636,6 +748,11 @@ window.recipeLibrary = (() => {
             if (el.checked) selected.add(el.dataset.recipeUrl);
             else selected.delete(el.dataset.recipeUrl);
             syncSelection();
+        } else if (el.matches("[data-display]")) {
+            pageSize = sizes.includes(Number(el.value)) ? Number(el.value) : 0;
+            safeStorageSet(localStorage, displayKey, String(pageSize || "all"));
+            page = 0;
+            render();
         } else if (el.matches("[data-order]")) {
             order = el.value;
             reordering = false;
@@ -697,10 +814,17 @@ window.recipeLibrary = (() => {
                 reordering = false;
                 controls();
                 return syncSelection();
+            case "top":
+                scroller.scrollTop = 0;
+                get("[name=query]").focus({preventScroll:true});
+                return;
             case "matches":
-            case "visible":
-                for (const item of d.action === "matches" ? matching : visible) selected.add(item.url);
+            case "visible": {
+                if (!pageSize && d.action === "visible") updateRange();
+                const scope = d.action === "matches" ? matching : pageSize ? visible : visible.slice(first,last);
+                for (const item of scope) selected.add(item.url);
                 return syncSelection();
+            }
             case "clear-selection": selected.clear(); return syncSelection();
             case "review-selection":
                 return window.ingredientAssessments.selected([...selected])
@@ -778,15 +902,25 @@ window.recipeLibrary = (() => {
             if (byUrl.get(row.url) === row) {
                 rows = next;
                 rows.forEach((item,i) => item.position = i);
-                page = Math.floor(target / pageSize);
+                page = pageFor(target);
             }
             await refreshLazySection("recipe-view",{cacheBust:true});
         } catch (error) {
             alert(error.message || "Unable to save recipe order.");
         } finally {
             pendingOrder = false;
-            render();
+            render(row.url);
             all(".rl-card").find(card => card.dataset.recipeUrl === row.url)?.querySelector("h3 a").focus();
+        }
+    }
+
+    function updateStars(card, row) {
+        for (const el of card.querySelectorAll("[data-star]")) {
+            const n = Number(el.dataset.star);
+            el.classList.toggle("filled",n <= row.rating);
+            el.setAttribute("aria-pressed",String(n === row.rating));
+            el.disabled = pendingRating.has(row.url);
+            el.title = n === row.rating ? "Clear rating" : "Rate " + n + " out of 5";
         }
     }
 
@@ -807,14 +941,20 @@ window.recipeLibrary = (() => {
             alert(error.message || "Could not save rating.");
         } finally {
             pendingRating.delete(row.url);
-            render();
-            all(".rl-card").find(card => card.dataset.recipeUrl === row.url)?.querySelector('[data-star="' + value + '"]').focus({preventScroll:true});
+            if (order === "rating" || filters.rating) {
+                render(row.url);
+                all(".rl-card").find(card => card.dataset.recipeUrl === row.url)?.querySelector('[data-star="' + value + '"]').focus({preventScroll:true});
+            } else {
+                const current = byUrl.get(row.url);
+                const card = grid.children[visible.indexOf(current)];
+                if (card) updateStars(card, current);
+            }
         }
     }
 
     function selectionWarning() {
         const outside = selected.size - visible.filter(row => selected.has(row.url)).length;
-        return outside ? " Includes " + outside + " outside the current page." : "";
+        return outside ? " Includes " + outside + (pageSize ? " outside the current page." : " outside the current results.") : "";
     }
 
     async function purge() {
@@ -863,9 +1003,9 @@ window.recipeLibrary = (() => {
         if (!matching.includes(row)) {
             filters = {};
             order = "manual";
-            page = Math.floor(row.position/pageSize);
-        } else page = Math.floor(matching.indexOf(row)/pageSize);
-        render();
+            page = pageFor(row.position);
+        } else page = pageFor(matching.indexOf(row));
+        render(url);
     }
 
     function invalidate() {

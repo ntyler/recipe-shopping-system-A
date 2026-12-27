@@ -108,6 +108,7 @@ from PushShoppingList.services.ingredient_unit_service import unit_registry_payl
 from PushShoppingList.services.ingredient_unit_service import canonical_unit
 from PushShoppingList.services.ingredient_unit_service import display_unit
 from PushShoppingList.services.image_variant_service import cover_image_variant_payload as build_cover_image_variant_payload
+from PushShoppingList.services.image_variant_service import image_cache_version, remote_cover_card_path
 from PushShoppingList.services.image_variant_service import local_static_image_variants
 from PushShoppingList.services.item_state_service import load_item_state
 from PushShoppingList.services.item_state_service import save_item_manual_qty
@@ -4571,6 +4572,14 @@ def recipe_library_card(row, saved, meta):
     """Send the display/search index only. Full records stay in the recipe editor."""
     url = row["url"]
     cover = row.get("cover_image") or {}
+    thumbnail = cover.get("card_url") or cover.get("thumb_url")
+    source = cover.get("src") or ""
+    # Match the preview's private offline card when a recipe only has a remote
+    # cover. Never fetch or resize an external original to build the library.
+    if not thumbnail and source.startswith("https://") and not cover.get("path"):
+        cached = remote_cover_card_path(source)
+        if cached.is_file():
+            thumbnail = recipe_cover_image_url(url, variant="card", version=image_cache_version(cached))
     duration = row["cook_time"] or row["total_time"] or row["prep_time"]
     profiles = saved.get("dietary_profiles") or []
     if isinstance(profiles, str):
@@ -4619,7 +4628,7 @@ def recipe_library_card(row, saved, meta):
         "added": saved.get("created_at") or saved.get("imported_at") or row.get("added_at"),
         "updated": saved.get("updated_at") or saved.get("last_modified"),
         "full_image": cover.get("src"),
-        "image": cover.get("card_url") or cover.get("thumb_url") or cover.get("src"),
+        "image": thumbnail or cover.get("src"),
         "srcset": cover.get("srcset"),
         "edit": recipe_edit_page_url(url),
         "pdf": document_url("generated", PDF_KIND_GENERATED_RECIPE),

@@ -90,15 +90,41 @@
     & .rl-bulk strong, & .rl-reorder span { margin-right:auto; }
     & .rl-chips { margin-top:12px; }
     & .rl-chips button { min-height:30px; padding:4px 10px; font-size:13px; border-radius:18px; overflow-wrap:anywhere; }
-    & .rl-results { font-size:13px; color:var(--muted); margin:14px 0 10px; }
+    & .rl-display, & .rl-display label {
+        display:flex; align-items:center; gap:8px; font-size:13px; color:var(--muted); margin:0;
+    }
+    & .rl-display { justify-content:space-between; margin:8px 0 12px; }
+    & .rl-display select { font-size:13px; min-height:34px; padding:5px 8px; }
+    & button.rl-top {
+        position:sticky; bottom:18px; z-index:3; display:flex; margin:12px 0 0 auto;
+        width:44px; height:44px; padding:0; border-radius:50%; color:var(--green);
+        box-shadow:0 3px 12px #0003;
+    }
+    & .rl-top svg { width:22px; height:22px; }
+    @media (max-width:1099px) {
+        & button.rl-top { bottom:calc(80px + env(safe-area-inset-bottom,0px)); }
+    }
     & .rl-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(225px,100%),1fr)); gap:16px; align-items:stretch; }
     & .rl-card, & aside section, & .rl-empty { background:var(--panel); border:var(--line); border-radius:13px; }
-    & .rl-card { display:flex; flex-direction:column; position:relative; overflow-wrap:anywhere; }
+    & .rl-card {
+        display:flex; flex-direction:column; position:relative; overflow-wrap:anywhere;
+        /* Keep all cards searchable and images downloading while the browser
+           skips layout inside distant rows. Remember measured heights. */
+        content-visibility:auto;
+        contain-intrinsic-block-size:auto 400px;
+    }
+    &.rl-list .rl-card { contain-intrinsic-block-size:auto 160px; }
+    /* Reserve scroll range before the offscreen forms and menus are built. */
+    & .rl-slot { background:var(--soft); border-radius:13px; }
+    &:not(.rl-list) .rl-slot::before { content:""; display:block; aspect-ratio:1.5; }
+    &:not(.rl-list) .rl-slot::after { content:""; display:block; height:220px; }
+    &.rl-list .rl-slot { min-height:180px; }
     & .rl-card:hover { border-color:var(--app-border-strong); }
     & .rl-card:has([data-recipe-batch-select]:checked), & .rl-card.rl-drop { border-color:var(--app-primary); box-shadow:0 0 0 2px var(--app-primary); }
     & .rl-photo { width:100%; aspect-ratio: 1.5; border-radius:12px 12px 0 0; display:grid; place-items:center; position:relative; background:var(--soft); overflow:hidden; }
     & .rl-photo svg { width:40px; height:40px; color:var(--green); }
     & .rl-photo img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+    & .rl-photo img:not([src]) { visibility:hidden; }
     & .rl-actions, & .rl-select { position:absolute; top:9px; right:9px; display:flex; gap:5px; }
     & .rl-actions button, & .rl-select { border-radius:50%; background:var(--panel); border:var(--line); width:34px; height:34px; min-height:34px; padding:0; box-shadow:none; }
     & .rl-select { right:auto; left:9px; display:grid; place-items:center; margin:0; padding:0; cursor:pointer; }
@@ -228,6 +254,14 @@
         &.is-reordering .rl-move { grid-row:4; }
     }
     @container library (max-width: 530px) {
+        & .rl-display label span { display:none; }
+        & .rl-display select { min-height:44px; padding-inline:5px; }
+        & .rl-display label { flex:none; }
+        &:not(.rl-list) .rl-slot::before { aspect-ratio:1.12; }
+        &:not(.rl-list) .rl-slot::after { height:285px; }
+        &.rl-list .rl-slot { min-height:340px; }
+        & .rl-card { contain-intrinsic-block-size:auto 460px; }
+        &.rl-list .rl-card { contain-intrinsic-block-size:auto 316px; }
         & .rl-heading p { display:none; }
         & .rl-heading { margin-bottom:10px; }
         & .rl-tabs { gap:2px; }

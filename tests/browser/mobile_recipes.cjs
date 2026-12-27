@@ -34,7 +34,8 @@ const base = process.argv[2];
     try {
         await page.goto(base + "/#recipesPage");
         await cards.first().waitFor();
-        assert.equal(await cards.count(), 14);
+        await count(14);
+        assert.equal(await recipes.locator("[data-display]").inputValue(), "all");
         assert.equal(await recipes.locator("[data-open-pdfs]").count(),0);
         assert.equal(await page.locator("[data-current-recipe-row]").count(), 14);
         for (const width of [320,390,768,1024,1440]) {
@@ -100,7 +101,7 @@ const base = process.argv[2];
         const link = cards.nth(7).locator(".rl-photo");
         const url = await link.getAttribute("data-recipe-url");
         await link.scrollIntoViewIfNeeded();
-        const y = await region.evaluate(el => el.scrollTop);
+        const y = await link.evaluate(el => el.getBoundingClientRect().top);
         await link.tap();
         const preview = page.locator("#recipePreviewPage");
         const pencil = preview.getByRole("button", {name: "Quick Edit", exact: true});
@@ -115,8 +116,14 @@ const base = process.argv[2];
         await preview.getByRole("button", {name: "Cancel", exact: true}).tap();
         await pencil.waitFor();
         await page.goBack();
-        await cards.first().waitFor();
-        await page.waitForFunction(y => document.querySelector("[data-app-content]").scrollTop === y, y);
+        // Rows above the viewport can still use estimated heights. Verify the
+        // same recipe stays in place even when the absolute scroll offset changes.
+        await count(14);
+        assert.equal(await link.getAttribute("data-recipe-url"),url);
+        await page.waitForFunction(({url,y}) => {
+            const photo = [...document.querySelectorAll(".rl-photo")].find(el => el.dataset.recipeUrl === url);
+            return photo && Math.abs(photo.getBoundingClientRect().top - y) <= 3;
+        }, {url,y});
         assert.equal(await page.getByText("Manage full collection").count(),0);
         await page.locator("[data-current-recipe-row]").first().waitFor();
         await nav.getByText("Recipes", {exact: true}).tap();
