@@ -757,7 +757,7 @@ async function reviewRecipeFoodRules() {
     state.foodReview?.show();
 }
 
-async function openIntegratedRecipePreview({history = true, quick = false, preferences = null, editModule = null, first = null} = {}) {
+async function openIntegratedRecipePreview({history = true, quick = false, preferences = null, editModule = null, first = null, cover = null} = {}) {
     if (integratedRecipePreview) return;
     const form = document.getElementById('recipeEditForm');
     if (recipeAiGenerationPending) return setRecipeEditStatus('Please wait for AI Tools to finish.', true);
@@ -782,6 +782,7 @@ async function openIntegratedRecipePreview({history = true, quick = false, prefe
         .filter((node, index, nodes) => node && nodes.indexOf(node) === index)
         .map(node => ({node, hidden: node.hidden, inert: node.inert}));
     const state = integratedRecipePreview = {
+        entryCover: prepared ? cover : null,
         url: collected.original_url,
         draft: recipePreviewDraft(collected),
         options: {scale: currentRecipeEditScaleMultiplier(), ...loadRecipePreviewPreferences(), text_size: 'normal', nutrition_mode: 'per_serving'},
@@ -953,8 +954,17 @@ async function openIntegratedRecipePreview({history = true, quick = false, prefe
         if (integratedRecipePreview === state) void refreshRecipePreviewMeals(state);
     } else {
         const projection = refreshIntegratedRecipePreview({prepared});
-        if (initialOpen && !quick) requestAnimationFrame(focusPreview);
-        await Promise.all([projection, refreshRecipePreviewMeals(state)]);
+        if (initialOpen) requestAnimationFrame(focusPreview);
+        if (initialOpen && window.recipeHeaderReady && !previewUrl.searchParams.has('plan_discovery')) {
+            // A meal-plan refresh can reflow the card while its photo and
+            // checks are painting. A manual refresh or navigation wins.
+            window.recipeHeaderReady.then(() => {
+                if (integratedRecipePreview === state && !state.mealsAbort) void refreshRecipePreviewMeals(state);
+            });
+            await projection;
+        } else {
+            await Promise.all([projection, refreshRecipePreviewMeals(state)]);
+        }
     }
     if (previewUrl.searchParams.get("food_review") === "1" && integratedRecipePreview === state && state.projectionReady) {
         previewUrl.searchParams.delete("food_review");
@@ -1165,7 +1175,8 @@ function renderIntegratedRecipePreview(state) {
     rememberRecipePreviewChoices(state);
     const revealChoice = state.quick?.prepareChoiceReveal();
     const favorite = document.getElementById('recipeEditFavoriteButton')?.getAttribute('aria-pressed') === 'true';
-    state.page.querySelector('.recipe-preview-card').innerHTML = recipePreviewCardHtml(r, {
+    const display = r.card_image_url ? {...r, image_url: r.card_image_url} : r;
+    state.page.querySelector('.recipe-preview-card').innerHTML = recipePreviewCardHtml(display, {
         url: state.url, notesOpen, expandedChoices: state.expandedChoices, favorite, rating: currentRecipeRating(),
         combined: recipePreviewCombined(state),
         recipeNotes: state.draft.recipe_notes, notesBusy: state.notesBusy, editing: Boolean(state.quick),
@@ -1182,10 +1193,24 @@ function renderIntegratedRecipePreview(state) {
     input.disabled = !(recipeEditServingsParts(r.base_servings).number > 0);
     input.title = input.disabled ? 'Set the base servings in Recipe Information to adjust servings.' : '';
     state.page.querySelectorAll('[data-preview-action="less"], [data-preview-action="more"]').forEach(button => { button.disabled = input.disabled; });
-    const image = state.page.querySelector('[data-preview-image] img');
+    let image = state.page.querySelector('[data-preview-image] img');
     if (image) {
-        image.addEventListener('error', () => { image.hidden = true; }, {once: true});
-        if (image.complete && !image.naturalWidth) image.hidden = true;
+        // Keep the predecoded image when the projection confirms the same
+        // private URL. The renderer supplies the current recipe's alt text.
+        if (state.entryCover?.src === image.src && state.entryCover.naturalWidth) {
+            state.entryCover.alt = image.alt;
+            image.replaceWith(state.entryCover);
+            image = state.entryCover;
+        }
+        state.entryCover = null;
+        if (r.card_image_url) image.dataset.fullSrc = r.image_url;
+        function recoverCover() {
+            if (r.card_image_url && image.getAttribute('src') === r.card_image_url) {
+                image.src = r.image_url;
+            } else if (image.complete && !image.naturalWidth) image.hidden = true;
+        }
+        image.addEventListener('error', recoverCover);
+        if (image.complete && !image.naturalWidth) recoverCover();
     }
     updateSharedRatingControl(state.page.querySelector('[data-shared-rating-control]'), currentRecipeRating());
     setRecipeFavoriteButtonState(state.page.querySelector('[data-recipe-favorite]'), favorite);

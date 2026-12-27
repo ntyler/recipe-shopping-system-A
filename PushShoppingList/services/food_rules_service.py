@@ -132,7 +132,7 @@ def load_food_rules(*, people=None, list_id=None):
     data = read_document()
     if "_household" in data or people is not None:
         from PushShoppingList.services.personal_profiles import Household
-        household = Household(data)
+        household = Household(data, include_counts=False)
         if people is not None:
             household.targets(people)
         result = PersonalRules(household.effective(people, list_id))

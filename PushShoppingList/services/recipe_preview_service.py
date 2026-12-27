@@ -475,6 +475,44 @@ def prepare_recipe_preview(payload, *, saved=None):
     return project_recipe_preview(payload, url, saved, recipe)
 
 
+def _initial_preview_selections(saved, requirements, selections):
+    """Older imports offered optional suggestions without authoring a choice.
+
+    The editor normalizes these into required groups. Only use the original
+    for the first display when the saved row still proves it was a suggestion.
+    Never set a default on the recipe or guess between authored alternatives.
+    """
+    selected = normalize_selection_map(selections)
+    rows = saved.get("ingredients")
+    if not isinstance(rows, list):
+        return selected
+    for group in requirements:
+        options = group["options"]
+        if group["id"] in selected or group["default_option_id"] or len(options) != 2:
+            continue
+        index = group["sort_order"]
+        if index >= len(rows) or not isinstance(rows[index], dict):
+            continue
+        row = rows[index]
+        if "selection_required" in row or row.get("default_option_id") or row.get("original_is_default"):
+            continue
+        suggestions = row.get("substitutions")
+        if not isinstance(suggestions, list) or len(suggestions) != 1:
+            continue
+        suggestion = suggestions[0]
+        if not isinstance(suggestion, dict) or suggestion.get("optional") is not True or suggestion.get("inferred") is not True:
+            continue
+        if any(suggestion.get(key) for key in ("preferred", "is_default", "recipe_authored", "alternative_id", "option_type")):
+            continue
+        original, substitute = options
+        if (original["option_type"] == "original" and substitute["option_type"] == "substitution"
+                and len(original["items"]) == len(substitute["items"]) == 1
+                and row.get("ingredient") and row["ingredient"] == original["items"][0].get("ingredient")
+                and suggestion.get("ingredient") and suggestion["ingredient"] == substitute["items"][0].get("ingredient")):
+            selected[group["id"]] = original["id"]
+    return selected
+
+
 def project_recipe_preview(payload, url, saved, recipe):
     """Project a resolved recipe, including a server-created unsaved draft."""
     draft = payload.get("recipe")
@@ -482,8 +520,11 @@ def project_recipe_preview(payload, url, saved, recipe):
     type_registry = ingredient_type_service.ingredient_type_registry_payload()
     # Selections, scaled rows and the option headings all refer to the same draft.
     requirements = ingredient_requirements(recipe)
+    selections = payload.get("ingredient_option_selections")
+    if payload.get("use_saved_pdf_settings") is True:
+        selections = _initial_preview_selections(saved, requirements, selections)
     resolved, selected = resolve_preview_recipe(
-        recipe, options["scale"], payload.get("ingredient_option_selections"), type_registry,
+        recipe, options["scale"], selections, type_registry,
         requirements=requirements,
     )
     nutrition, basis, nutrition_mode, nutrition_modes, nutrition_notice, source_mode, factor = preview_nutrition(

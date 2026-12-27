@@ -7,13 +7,7 @@
 {% set app_content_class = "recipe-edit-standalone-shell" %}
 
 {% block app_head %}
-<link rel="preload" as="style" href="{{ url_for('static', filename='css/app.css') }}">
-<link rel="preload" as="script" href="{{ url_for('static', filename='js/app.js', v=app_js_version) }}">
-{# Match the relative ES import, which has no bundle version query. #}
-{% for module in ('food-rule-workspace', 'package-scanner', 'recipe-preview-unit', 'recipe-preview-picker', 'recipe-preview-edit-controls') %}
-<link rel="modulepreload" href="{{ url_for('static', filename='js/' ~ module ~ '.js').split('?')[0] }}">
-{% endfor %}
-<script data-recipe-url="{{ recipe_url }}"
+<script data-recipe-url="{{ recipe_url }}" data-cover="{{ preview_cover_url }}"
         {% if current_user and not is_guest_demo %}data-preferences-url="{{ url_for('account_bp.recipe_pdf_preferences_route', viewer_user_id=current_user.user_id) }}"{% endif %}>
 // Start the requested recipe alongside the editor assets. This response is
 // consumed once, on this page only. Later opens still check the server.
@@ -52,11 +46,20 @@
             headers: stream ? {Accept: "application/x-ndjson"} : {},
         }).then(readRecipe).catch(() => null),
     };
+    // Decode the cover while the recipe is in flight. Keep it alive until
+    // the preview takes over, even when the URL uses private no-store.
+    if (document.currentScript.dataset.cover && ["", "#recipe-preview"].includes(location.hash)) {
+        const cover = window.initialRecipeRequest.cover = new Image();
+        cover.fetchPriority = "high";
+        cover.src = document.currentScript.dataset.cover;
+        cover.decode?.().catch(() => {});
+    }
     if (preview) {
-        // Let the recipe use the first free server worker. Other panels
-        // can still be opened manually while their initial counts wait.
+        // Allow the first preview and its checks to paint before requesting
+        // background panel counts. Manual opens never wait on this promise.
         window.recipeHeaderReady = Promise.race([
-            window.initialRecipeRequest.response.then(() => undefined),
+            window.initialRecipeRequest.response.then(result => result?.data?.preview?.pendingReview)
+                .then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))),
             new Promise(resolve => setTimeout(resolve, 900)),
         ]);
         const controller = new AbortController();
@@ -68,6 +71,12 @@
     }
 }
 </script>
+<link rel="preload" as="style" href="{{ url_for('static', filename='css/app.css') }}">
+<link rel="preload" as="script" href="{{ url_for('static', filename='js/app.js', v=app_js_version) }}">
+{# Match the relative ES import, which has no bundle version query. #}
+{% for module in ('food-rule-workspace', 'package-scanner', 'recipe-preview-unit', 'recipe-preview-picker', 'recipe-preview-edit-controls') %}
+<link rel="modulepreload" href="{{ url_for('static', filename='js/' ~ module ~ '.js').split('?')[0] }}">
+{% endfor %}
 {# Evaluate after the classic food questions script, before DOMContentLoaded. #}
 <script type="module">
     import {createFoodReview} from {{ url_for('static', filename='js/recipe-preview-review.js').split('?')[0] | tojson }};
@@ -112,6 +121,9 @@ if (["", "#recipe-preview"].includes(location.hash)) {
 {% endblock %}
 
 {% block app_content %}
+    {% set cookbook_view = editor_cookbooks() %}
+    {% set ingredient_unit_config = editor_units() %}
+    {% set ingredient_type_config = editor_types() %}
     {% set recipe_edit_only = true %}
     {% include "sections/current_recipe_url_log.html" %}
 {% endblock %}
@@ -169,10 +181,10 @@ window.addEventListener("DOMContentLoaded", () => {
                 if (!window.history.state?.recipePreview) {
                     window.history.replaceState({...window.history.state, recipePreview: true, recipeEntry: true}, "", "#recipe-preview");
                 }
-                openIntegratedRecipePreview({history: false, preferences: initial?.preferences, first: initial?.data});
+                openIntegratedRecipePreview({history: false, preferences: initial?.preferences, first: initial?.data, cover: initial?.cover});
             }
-        });
-        window.releaseRecipeEntry?.();
+        }).finally(() => window.releaseRecipeEntry?.());
+        if (!pendingOptions.openPreview) window.releaseRecipeEntry?.();
     }
 });
 </script>

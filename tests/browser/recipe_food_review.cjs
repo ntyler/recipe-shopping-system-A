@@ -427,7 +427,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             const show = async () => {
                 await page.mouse.move(1,1);
                 await shield.evaluate(el => {
-                    el.closest('.recipe-preview-section-heading').scrollIntoView({block:'start'});
+                    el.closest('.reading-checks').scrollIntoView({block:'start'});
                     document.querySelector('#appContent').scrollTop -= document.querySelector('.recipe-preview-heading').offsetHeight+12;
                 });
             };
@@ -504,7 +504,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             const showShield = async () => {
                 await page.mouse.move(1,1);
                 await shield.evaluate(el => {
-                    el.closest('.recipe-preview-section-heading').scrollIntoView({block:'start'});
+                    el.closest('.reading-checks').scrollIntoView({block:'start'});
                     document.querySelector('#appContent').scrollTop -= document.querySelector('.recipe-preview-heading').offsetHeight+12;
                 });
             };

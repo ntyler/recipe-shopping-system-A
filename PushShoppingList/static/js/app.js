@@ -26115,7 +26115,7 @@ function fillRecipeEditor(recipe, originalUrl, options) {
     });
     updateRecipeEditorPdfControls(recipe);
     populateRecipeMenuMetadata(recipe);
-    setRecipeEditorCoverImage(coverImage, recipe.recipe_title || recipe.display_name || "Recipe title image");
+    setRecipeEditorCoverImage(coverImage, recipe.recipe_title || recipe.display_name || "Recipe title image", options.deferEditorRows);
     renderRecipeEditMultiselect("cuisine");
     renderRecipeEditMultiselect("dietary");
     renderRecipeEditMultiselect("custom");
@@ -26166,6 +26166,11 @@ function ensureRecipeEditorRows(form = document.getElementById("recipeEditForm")
     // Use the same revision we opened, even if another tab has since saved.
     form.loadingSavedRecipe = true;
     try {
+        for (const image of form.querySelectorAll("[data-recipe-edit-cover-image]")) {
+            if (image.deferredCover) {
+                applyRecipeEditorCoverSource(image, image.deferredCover);
+            }
+        }
         fillRecipeEditorRows(recipe, {deferIngredientControls: true}, false);
         delete form.pendingRecipeRows;
         rememberRecipeEditorSavedState(form);
@@ -47921,7 +47926,20 @@ function syncRecipeCoverGenerationControls(isBusy, hasImage) {
     });
 }
 
-function setRecipeEditorCoverImage(coverImage = {}, fallbackAlt = "") {
+function applyRecipeEditorCoverSource(image, {src, srcset}) {
+    delete image.deferredCover;
+    image.loading = "lazy";
+    image.decoding = "async";
+    if (srcset) {
+        image.sizes = "(max-width: 900px) 92vw, 720px";
+        image.srcset = srcset;
+    } else {
+        image.removeAttribute("srcset");
+    }
+    image.src = src;
+}
+
+function setRecipeEditorCoverImage(coverImage = {}, fallbackAlt = "", deferSources = false) {
     const normalized = normalizeRecipeEditorCoverImage(coverImage);
     const fields = [...document.querySelectorAll("[data-recipe-edit-cover-view]")];
     const images = [...document.querySelectorAll("[data-recipe-edit-cover-image]")];
@@ -47950,16 +47968,18 @@ function setRecipeEditorCoverImage(coverImage = {}, fallbackAlt = "") {
                 : ""
         );
         image.alt = alt;
+        delete image.deferredCover;
         if (displaySrc || nextSrc) {
-            image.src = displaySrc || nextSrc;
             image.dataset.fullSrc = fullSrc || nextSrc;
-            image.loading = "lazy";
-            image.decoding = "async";
-            if (normalized.srcset) {
-                image.srcset = normalized.srcset;
-                image.sizes = "(max-width: 900px) 92vw, 720px";
-            } else {
+            const source = {src: displaySrc || nextSrc, srcset: normalized.srcset};
+            if (deferSources) {
+                // The preview owns the visible cover. Even a hidden lazy
+                // editor image can trigger another private detail download.
                 image.removeAttribute("srcset");
+                image.removeAttribute("src");
+                image.deferredCover = source;
+            } else {
+                applyRecipeEditorCoverSource(image, source);
             }
             image.hidden = false;
         } else {

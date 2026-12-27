@@ -175,6 +175,10 @@ def evaluate_product(product, rules):
     product = product if isinstance(product, dict) else {"name": str(product or "")}
     from . import rule_analysis
     sources = list(_sources(product))
+    # Reuse the parsed source, never its verdict. Every term and rule still
+    # gets its own traversal, evidence, coverage and exception checks.
+    prepared = {}
+    component_names = None
     ingredients = [value for source, value in sources if source.startswith("Ingredient")]
     verified = {_words(s) for s in _strings(product.get("verified_attributes"))}
     if product.get("is_organic") is True:
@@ -210,7 +214,7 @@ def evaluate_product(product, rules):
                 else:
                     for name, value in sources:
                         if category in ("avoid", "review"):
-                            hit = relationships.assess(value, candidate, term_matches,
+                            hit = relationships.assess(value, candidate, term_matches, sources=prepared,
                                                        coverage=name.startswith("Ingredient"),
                                                        ingredient=name.startswith("Ingredient"))
                             if hit and relationships.strongest((evidence, hit)) is hit:
@@ -271,7 +275,10 @@ def evaluate_product(product, rules):
                     check["generic"] = True
             if (ingredients and category in ("avoid", "review") and outcome != "blocked"
                     and not (evidence and evidence.warning)):
-                rule_analysis.reconcile(check, rule, ingredients)
+                if component_names is None:
+                    component_names = [(item, ingredient_assessments.identity(item))
+                                       for item in rule_analysis.selected_components(ingredients)]
+                rule_analysis.reconcile(check, rule, ingredients, components=component_names)
                 if check["outcome"] != outcome:
                     if outcome == "unknown":
                         result["insufficient"].remove(label)

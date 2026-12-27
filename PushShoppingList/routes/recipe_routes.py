@@ -2,7 +2,6 @@ import json
 import os
 import re
 import zlib
-from collections import Counter
 from datetime import datetime
 from datetime import timezone
 from pathlib import Path
@@ -23,6 +22,7 @@ from flask import redirect
 from flask import render_template
 from flask import request
 from flask import send_file
+from flask import stream_template
 from flask import stream_with_context
 from flask import url_for
 from werkzeug.utils import secure_filename
@@ -89,7 +89,6 @@ from PushShoppingList.services.recipe_extract_service import VISION_SUPPORTED_IM
 from PushShoppingList.services.recipe_extract_service import VISION_SUPPORTED_IMAGE_SUFFIXES
 from PushShoppingList.services.recipe_extract_service import VISION_CONVERTIBLE_IMAGE_MIME_TYPES
 from PushShoppingList.services.recipe_extract_service import VISION_CONVERTIBLE_IMAGE_SUFFIXES
-from PushShoppingList.services.recipe_extract_service import OUTPUT_FOLDER
 from PushShoppingList.services.recipe_extract_service import recipe_cover_image_file_path
 from PushShoppingList.services.recipe_extract_service import recipe_archive_pdf_path
 from PushShoppingList.services.recipe_extract_service import recipe_pdf_path
@@ -98,7 +97,7 @@ from PushShoppingList.services.recipe_extract_service import unsupported_phone_i
 from PushShoppingList.services.cookbook_service import ensure_unclassified_cookbook_for_recipes
 from PushShoppingList.services.cookbook_service import ingredient_sections_from_recipe_data
 from PushShoppingList.services.cookbook_service import is_unclassified_cookbook
-from PushShoppingList.services.cookbook_service import cookbook_view
+from PushShoppingList.services.cookbook_service import editor_cookbook_choices
 from PushShoppingList.services.cookbook_service import load_cookbooks
 from PushShoppingList.services.cookbook_service import prepare_cookbook_menu_view
 from PushShoppingList.services.cookbook_service import category_metadata_has_values
@@ -131,6 +130,7 @@ from PushShoppingList.services.recipe_edit_service import generate_recipe_ingred
 from PushShoppingList.services.recipe_edit_service import generate_recipe_step_image
 from PushShoppingList.services.recipe_edit_service import load_editable_recipe
 from PushShoppingList.services.recipe_edit_service import load_recipe_output
+from PushShoppingList.services.recipe_edit_service import load_recipe_output_metadata
 from PushShoppingList.services.recipe_edit_service import is_shareable_pdf_public_url
 from PushShoppingList.services.recipe_edit_service import log_recipe_pdf_timing
 from PushShoppingList.services.recipe_edit_service import recipe_note_feedback
@@ -200,7 +200,10 @@ from PushShoppingList.services.recipe_quantity_service import update_recipe_quan
 from PushShoppingList.services.shopping_list_service import add_items
 from PushShoppingList.services.guest_session_service import is_guest_session
 from PushShoppingList.services.image_variant_service import ensure_webp_variant
+from PushShoppingList.services.image_variant_service import image_cache_version
 from PushShoppingList.services.image_variant_service import image_mimetype_for_path
+from PushShoppingList.services.image_variant_service import ready_webp_variant
+from PushShoppingList.services.image_variant_service import remote_cover_card_path
 from PushShoppingList.services.job_queue_service import enqueue_job
 from PushShoppingList.services.job_queue_service import inline_jobs_enabled
 from PushShoppingList.services.job_queue_service import queue_name_for_job
@@ -346,20 +349,7 @@ def static_asset_version(filename):
 
 
 def recipe_edit_cookbook_view():
-    view = cookbook_view([])
-
-    for cookbook in view.get("cookbooks", []):
-        # Keep counts for the section picker without embedding recipes in the editor.
-        cookbook["recipe_count"] = len(cookbook.get("recipes", []))
-        cookbook["menu_section_counts"] = Counter(
-            str(recipe["menu_section"]).strip().lower()
-            for recipe in cookbook.get("recipes", []) if recipe.get("menu_section")
-        )
-        cookbook["recipes"] = []
-        cookbook["menu_sections"] = {}
-
-    view["recipes"] = []
-    return view
+    return editor_cookbook_choices()
 
 
 def _uploaded_recipe_workflow_key(url):
@@ -3815,25 +3805,87 @@ def edit_recipe_page_route():
 
     # Only pass eligibility metadata that the editable projection omits. The
     # current field values come from the live draft, never this saved snapshot.
-    impact = _editor_impact(recipe_url)
-    return render_template(
+    saved = load_recipe_output_metadata(recipe_url) or {}
+    page = stream_template(
         "recipe_edit_page.html",
-        recipe_ai_impact=impact,
+        recipe_ai_impact=_editor_impact(saved),
+        preview_cover_url=_preview_cover_url(recipe_url, saved, preload=True),
         recipe_url=recipe_url,
         current_user=current_public_user(),
         is_guest_demo=is_guest_session(),
         current_urls=[],
         current_recipe_count=0,
-        cookbook_view=recipe_edit_cookbook_view(),
-        ingredient_unit_config=unit_registry_payload(),
-        ingredient_type_config=ingredient_type_registry_payload(),
+        editor_cookbooks=recipe_edit_cookbook_view,
+        editor_units=unit_registry_payload,
+        editor_types=ingredient_type_registry_payload,
         app_css_version=static_asset_version("css/app.css"),
         app_js_version=static_asset_version("js/app.js"),
     )
+    return _stream_editor_page(page)
 
 
-def _editor_impact(recipe_url):
-    saved = load_recipe_output(recipe_url) or {}
+def _stream_editor_page(page):
+    """Flush the head before building pickers so Chrome can start the recipe and cover."""
+    from PushShoppingList.services.static_asset_service import accepts_gzip
+
+    compressed = accepts_gzip()
+
+    def chunks():
+        # Batch Jinja's many small yields into two writes. Keep the authenticated
+        # template context and a single gzip stream for the entire document.
+        head = []
+        for part in page:
+            head.append(part)
+            if "</head>" in part:
+                break
+        start = "".join(head).encode()
+        if compressed:
+            compressor = zlib.compressobj(level=3, wbits=31)
+            yield compressor.compress(start) + compressor.flush(zlib.Z_SYNC_FLUSH)
+            yield compressor.compress("".join(page).encode()) + compressor.flush()
+        else:
+            yield start
+            yield "".join(page).encode()
+
+    response = Response(chunks(), mimetype="text/html")
+    response.call_on_close(page.close)
+    response.vary.add("Accept-Encoding")
+    if compressed:
+        response.headers["Content-Encoding"] = "gzip"
+    return response
+
+
+def _remote_cover_url(saved):
+    """Only hint the HTTPS image that the preview would request from the browser."""
+    cover = saved.get("cover_image")
+    if not isinstance(cover, dict) or cover.get("path"):
+        return ""
+    url = str(cover.get("url") or cover.get("src") or "").strip()
+    try:
+        parts = urlsplit(url)
+        if parts.scheme == "https" and parts.hostname and parts.username is None:
+            return url
+    except ValueError:
+        pass
+    return ""
+
+
+def _preview_cover_url(url, saved, *, preload=False):
+    """Use a ready, viewer-scoped WebP. Never encode an image on the page request."""
+    source = recipe_cover_image_file_path(saved.get("cover_image"))
+    if not source:
+        remote = _remote_cover_url(saved)
+        if remote:
+            card = remote_cover_card_path(remote)
+            if card.is_file():
+                return recipe_cover_image_url(url, variant="card", version=image_cache_version(card))
+        return remote if preload else ""
+    if ready_webp_variant(source, "card"):
+        return recipe_cover_image_url(url, variant="card", version=image_cache_version(source))
+    return recipe_cover_image_url(url) if preload else ""
+
+
+def _editor_impact(saved):
     return {
         "inferred": sorted(recipe_inference.inferred_fields_for_recipe(saved)),
         "placeholders": sorted(recipe_inference.PLACEHOLDER_TEXT_VALUES),
@@ -4416,7 +4468,8 @@ def api_recipe_route():
                 if viewer.is_guest or not viewer.viewer_user_id or request.args.get("viewer_user_id") != viewer.viewer_user_id:
                     abort(403)
                 result = load_editable_recipe(url)
-                return jsonify(**result, impact=_editor_impact(url), viewer=viewer.viewer_user_id), 200, {"Cache-Control": "private, no-store"}
+                impact = _editor_impact(load_recipe_output_metadata(url) or {})
+                return jsonify(**result, impact=impact, viewer=viewer.viewer_user_id), 200, {"Cache-Control": "private, no-store"}
             if request.args.get("food_review") == "1":
                 result = load_editable_recipe(url, local_review=True)
             else:
@@ -4425,7 +4478,6 @@ def api_recipe_route():
                 return jsonify(result)
             # Capture the remaining saved fields under the same lock. The
             # editor response already contains the canonical SQL rows.
-            from PushShoppingList.services.recipe_edit_service import load_recipe_output_metadata
             saved = load_recipe_output_metadata(url)
         if saved:
             stream = request.accept_mimetypes.best == "application/x-ndjson"
@@ -5106,13 +5158,16 @@ def api_recipe_preview_route():
 
 def _recipe_preview_result(payload, *, saved=None):
     from PushShoppingList.services.recipe_preview_service import build_recipe_preview
-    from PushShoppingList.services.recipe_edit_service import load_recipe_output_metadata
 
     result = build_recipe_preview(payload, saved=saved)
     url = str(payload.get("original_url") or payload.get("url") or "").strip()
     user = current_public_user()
     if saved is None and (user or payload.get("include_food_review") is True):
         saved = load_recipe_output_metadata(url) or {}
+    if saved and result["recipe"].get("image_url"):
+        card = _preview_cover_url(url, saved)
+        if card:
+            result["recipe"]["card_image_url"] = card
     if payload.get("include_food_review") is True:
         result["food_review"] = _preview_food_review(url, saved, result["recipe"], payload.get("product_session"))
     if user:
@@ -5495,6 +5550,13 @@ def recipe_cover_image_route():
     cover_image = find_recipe_cover_image(url)
     image_path = recipe_cover_image_file_path(cover_image)
 
+    if not image_path and variant == "card":
+        remote = _remote_cover_url({"cover_image": cover_image})
+        if remote:
+            card = remote_cover_card_path(remote)
+            if card.is_file():
+                return send_file(card, mimetype="image/webp", max_age=0)
+
     if not image_path:
         abort(404)
 
@@ -5527,20 +5589,11 @@ def recipe_cover_image_route():
 
 def find_recipe_cover_image(url):
     recipe_key = normalize_recipe_url_key(url)
-
-    for json_path in OUTPUT_FOLDER.glob("*.json"):
-        if json_path.name == "sorted_ingredients.json":
-            continue
-
-        try:
-            data = json.loads(json_path.read_text(encoding="utf-8"))
-        except Exception:
-            continue
-
-        if normalize_recipe_url_key(data.get("source_url", "")) == recipe_key:
-            cover_image = data.get("cover_image")
-            if isinstance(cover_image, dict):
-                return cover_image
+    # The editor's scoped lookup handles long filenames and legacy records.
+    data = load_recipe_output_metadata(url) or {}
+    cover_image = data.get("cover_image")
+    if isinstance(cover_image, dict) and normalize_recipe_url_key(data.get("source_url", "")) == recipe_key:
+        return cover_image
 
     recipe_meta = load_recipe_ingredients().get(recipe_key, {})
     cover_image = recipe_meta.get("cover_image") if isinstance(recipe_meta, dict) else None

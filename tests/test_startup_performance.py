@@ -106,6 +106,119 @@ def test_initial_preview_is_optional_private_and_specific_to_each_open(recipe_cl
     assert len(sessions) == 2
 
 
+def test_recipe_head_starts_requests_before_the_editor_pickers(recipe_client, monkeypatch):
+    import zlib
+    from PushShoppingList.routes import recipe_routes
+
+    lookups = []
+    original = recipe_routes.recipe_edit_cookbook_view
+
+    def choices():
+        lookups.append(True)
+        return original()
+
+    monkeypatch.setattr(recipe_routes, "recipe_edit_cookbook_view", choices)
+    for encoding in ("gzip", "identity"):
+        lookups.clear()
+        response = recipe_client.get(
+            "/recipe/edit", query_string={"viewer_user_id": "user-a", "url": "https://example.com/dish0"},
+            headers={"Accept-Encoding": encoding}, follow_redirects=True, buffered=False,
+        )
+        with response:
+            assert response.status_code == 200
+            assert response.cache_control.private and response.cache_control.no_store
+            assert "Accept-Encoding" in response.vary
+            chunks = iter(response.response)
+            head = next(chunks)
+            if encoding == "gzip":
+                decoder = zlib.decompressobj(wbits=31)
+                head = decoder.decompress(head)
+            assert b"window.initialRecipeRequest" in head and b"</head>" in head
+            assert not lookups
+            body = b"".join(chunks)
+            if encoding == "gzip":
+                body = decoder.decompress(body)
+                assert decoder.eof
+            assert b'ingredientUnitConfig' in body and b'</html>' in body
+            assert lookups == [True]
+
+
+def test_preview_preloads_only_a_current_private_card_and_keeps_original(
+        recipe_client, rules_app, tmp_path, monkeypatch):
+    import os
+    from html import unescape
+    from flask import session
+    from PushShoppingList.routes import recipe_routes
+    from PushShoppingList.services import recipe_edit_service as edit
+
+    url = "https://example.com/dish0"
+    source = tmp_path / "cover.png"
+    card = tmp_path / "cover__card.webp"
+    source.write_bytes(b"original")
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        saved = edit.load_recipe_output_metadata(url)
+        edit.save_recipe_output(url, dict(saved, cover_image={"path": "cover.png"}))
+    monkeypatch.setattr(recipe_routes, "recipe_cover_image_file_path", lambda cover: source)
+
+    def preview():
+        result = recipe_client.get("/api/recipe", query_string={"url": url, "preview": "1"})
+        return result.get_json()["preview"]["recipe"]
+
+    assert "card_image_url" not in preview() and not card.exists()
+    card.write_bytes(b"smaller")
+    view = preview()
+    image = view["card_image_url"]
+    assert "viewer_user_id=user-a" in image and "variant=card" in image and "&v=" in image
+    page = recipe_client.get("/recipe/edit", query_string={"viewer_user_id": "user-a", "url": url})
+    assert image in unescape(page.get_data(as_text=True))
+    assert recipe_client.get(image).data == b"smaller"
+    assert recipe_client.get(view["image_url"]).data == b"original"
+    os.utime(card, (1, 1))
+    assert "card_image_url" not in preview()
+    assert card.read_bytes() == b"smaller"
+
+
+def test_offline_cover_is_private_and_bound_to_the_saved_source(recipe_client, rules_app):
+    from io import BytesIO
+    from flask import session
+    from PIL import Image
+    from PushShoppingList.services import image_variant_service as images
+    from PushShoppingList.services import recipe_edit_service as edit
+
+    url = "https://example.com/dish0"
+    source = "https://example.com/cover.jpg"
+
+    def save_source(value):
+        with rules_app.test_request_context("/"):
+            session["user_id"] = "user-a"
+            recipe = edit.load_recipe_output_metadata(url)
+            edit.save_recipe_output(url, dict(recipe, cover_image={"url": value}))
+
+    def preview():
+        return recipe_client.get("/api/recipe", query_string={
+            "url": url, "preview": "1",
+        }).get_json()["preview"]["recipe"]
+
+    save_source(source)
+    buffer = BytesIO()
+    Image.new("RGB", (800, 600)).save(buffer, "JPEG")
+    images.cache_remote_cover_card(source, buffer.getvalue(), user_id="user-b")
+    assert "card_image_url" not in preview()
+    path = images.cache_remote_cover_card(source, buffer.getvalue(), user_id="user-a")
+    result = preview()
+    assert result["image_url"] == source
+    response = recipe_client.get(result["card_image_url"])
+    assert response.cache_control.private and response.cache_control.no_store
+    assert response.data == path.read_bytes()
+    with Image.open(BytesIO(response.data)) as image:
+        assert image.size == (640, 480) and image.format == "WEBP"
+    response.close()
+    save_source(source + "?updated")
+    assert "card_image_url" not in preview()
+    assert recipe_client.get(result["card_image_url"]).status_code == 404
+
+
 def test_preview_stream_flushes_recipe_before_private_checks(recipe_client, monkeypatch):
     import zlib
     from PushShoppingList.routes import recipe_routes

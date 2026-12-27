@@ -7,7 +7,7 @@ from . import ingredient_assessments, food_answers, rule_analysis
 
 
 def profile_context(*, by_record=False):
-    household = Household(food_profiles_service.read_document())
+    household = Household(food_profiles_service.read_document(), include_counts=False)
     rules = {key: [] for key in product_food_checks.CATEGORIES}
     for rule in household.merged(by_record=by_record):
         rules[rule["category"]].append(rule)

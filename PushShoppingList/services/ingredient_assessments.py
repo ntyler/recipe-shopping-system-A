@@ -428,10 +428,9 @@ def decide(name, target, action, evidence="", *, scope=""):
                        (key, target, action, clean(evidence, 300), int(time.time())))
 
 
-def evidence(item, target, *, require_coverage=True):
+def evidence(item, target, *, require_coverage=True, prepared=None):
     """Return candidate edges and an optional unresolved state, never a free-from claim."""
-    data = snapshot()
-    name = identity(item)
+    data, name = prepared if prepared is not None else (snapshot(), identity(item))
     edges = []
     row = data.get("rows", {}).get(name, {})
     decisions = decisions_for(item, data)

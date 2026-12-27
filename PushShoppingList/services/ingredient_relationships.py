@@ -2,6 +2,7 @@
 from dataclasses import dataclass, replace
 import json
 import re
+from typing import Optional
 
 from flask import g, has_request_context
 
@@ -245,8 +246,7 @@ def _clauses(value):
                     yield "optional " + text
 
 
-def text_evidence(value, target, topic, literal, *, prose=False, ingredient=True):
-    """Classify local clauses before applying the same vocabulary to each."""
+def _prepared_clauses(value):
     for clause in _clauses(value):
         clause = ingredient_terms.contextualize(clause.strip())
         if not clause:
@@ -259,7 +259,16 @@ def text_evidence(value, target, topic, literal, *, prose=False, ingredient=True
             for phrase in names:
                 if phrase in clause:
                     clause = re.sub(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", english, clause)
-        clause = re.sub(r"\b(?:sin|sans) ", "without ", clause)
+        yield re.sub(r"\b(?:sin|sans) ", "without ", clause)
+
+
+def text_evidence(value, target, topic, literal, *, prose=False, ingredient=True):
+    """Classify local clauses before applying the same vocabulary to each."""
+    yield from _clause_evidence(_prepared_clauses(value), target, topic, literal, prose=prose, ingredient=ingredient)
+
+
+def _clause_evidence(clauses, target, topic, literal, *, prose=False, ingredient=True):
+    for clause in clauses:
         if target == "gluten":
             hit = strongest(gluten_evidence(clause))
         elif topic:
@@ -291,15 +300,21 @@ def text_evidence(value, target, topic, literal, *, prose=False, ingredient=True
             yield hit
 
 
-def assess(item, term, literal, *, parents=(), depth=0, visited=None, coverage=True, ingredient=True):
-    """Follow only documented composition. Weaken uncertain links along the entire path."""
-    if depth >= 24:
-        return Evidence(term, "unknown", ("Composition depth limit reached",))
-    if visited is None:
-        visited = {}
+@dataclass(frozen=True)
+class _Source:
+    item: dict
+    name: str
+    key: str
+    identity: str
+    edges: tuple
+    clauses: tuple
+    prose: tuple
+    assessment: Optional[tuple]
+
+
+def prepare_source(item):
+    """Prepare one source for a single product evaluation, never across users or edits."""
     if isinstance(item, str):
-        if (item, coverage) in visited:
-            return visited[item, coverage]
         item = {"ingredient": item}
     if not isinstance(item, dict):
         return None
@@ -309,21 +324,57 @@ def assess(item, term, literal, *, parents=(), depth=0, visited=None, coverage=T
         item = {"ingredient_groups": [item], "is_choice_container": True,
                 "ingredient": item.get("requirement_label") or item.get("label") or "Ingredient choice"}
     name = options.ingredient_name(item)
-    key, target = normalize(name), normalize(term)
+    key = normalize(name)
     by_id, names = catalog()
     record = names.get(key) or by_id.get(str(item.get("ingredient_id") or item.get("master_ingredient_id")))
     canonical, edges = record or (name, ())
     identity = normalize(canonical)
-    if identity and identity in parents:
-        return Evidence(term, "unknown", (name, "Circular ingredient relationship"))
     texts = dict.fromkeys(normalize(str(v)) for v in (
         name, canonical, item.get("purchasable_item"), item.get("original_text")) if v)
     if item.get("is_choice_container") and item.get("ingredient_groups"):
         texts, edges = {}, ()
+    prose = () if item.get("is_choice_container") else tuple(
+        clause for key_name in ("preparation", "notes") if item.get(key_name)
+        for clause in _prepared_clauses(normalize(str(item[key_name])))
+    )
+    return _Source(item, name, key, identity, tuple(edges),
+                   tuple(tuple(_prepared_clauses(text)) for text in texts), prose,
+                   (ai.snapshot(), ai.identity(item)) if texts else None)
+
+
+def _source_for(item, sources):
+    if sources is None:
+        return prepare_source(item)
+    # One product can have many terms following the same composition links.
+    # Equal strings are interchangeable. Keep dicts (even temporary choices)
+    # alive and separate: identical names may have different label evidence.
+    key = item if isinstance(item, str) else id(item)
+    if key not in sources:
+        sources[key] = (item, prepare_source(item))
+    return sources[key][1]
+
+
+def assess(item, term, literal, *, parents=(), depth=0, visited=None, coverage=True, ingredient=True,
+           sources=None):
+    """Follow only documented composition. Weaken uncertain links along the entire path."""
+    if depth >= 24:
+        return Evidence(term, "unknown", ("Composition depth limit reached",))
+    if visited is None:
+        visited = {}
+    if isinstance(item, str) and (item, coverage) in visited:
+        return visited[item, coverage]
+    prepared = _source_for(item, sources)
+    if prepared is None:
+        return None
+    item, name, key = prepared.item, prepared.name, prepared.key
+    identity, edges = prepared.identity, prepared.edges
+    if identity and identity in parents:
+        return Evidence(term, "unknown", (name, "Circular ingredient relationship"))
+    target = normalize(term)
     hits = []
     topic = allergens.topic(target)
-    for text in texts:
-        hits.extend(text_evidence(text, target, topic, literal, ingredient=ingredient))
+    for clauses in prepared.clauses:
+        hits.extend(_clause_evidence(clauses, target, topic, literal, ingredient=ingredient))
     for field in ("ingredients_text", "ingredient_statement", "allergen_statement", "allergens", "may_contain"):
         values = item.get(field)
         for value in values if isinstance(values, list) else [values]:
@@ -338,12 +389,10 @@ def assess(item, term, literal, *, parents=(), depth=0, visited=None, coverage=T
     if missing and not any(item.get(k) for k in CHILD_FIELDS):
         hits.append(Evidence(term, "unknown", (name, missing, "Check the full label or ask the maker"),
                              "Ingredient source"))
-    if not item.get("is_choice_container"):
-        for field in ("preparation", "notes"):
-            if item.get(field):
-                hits.extend(text_evidence(normalize(str(item[field])), target, topic, literal, prose=True))
+    if prepared.prose:
+        hits.extend(_clause_evidence(prepared.prose, target, topic, literal, prose=True))
     if (UNKNOWN.search(key) or item.get("composition_status") in ("unknown", "unverified")
-            or (not texts and not any(item.get(field) for field in CHILD_FIELDS))):
+            or (not prepared.clauses and not any(item.get(field) for field in CHILD_FIELDS))):
         hits.append(Evidence(term, "unknown", (name, "Composition unverified")))
     if target == "gluten" and key in ("rice", "corn", "maize", "buckwheat"):
         hits.append(Evidence(term, "no_identified_conflict", (name, "Naturally free from Gluten")))
@@ -354,23 +403,24 @@ def assess(item, term, literal, *, parents=(), depth=0, visited=None, coverage=T
         # a name. Only following a catalog link can revisit a graph vertex.
         ancestors = parents + (identity,) if catalog_link else parents
         check = coverage and not catalog_link
-        hit = assess(child, term, literal, parents=ancestors, depth=depth + 1, visited=visited, coverage=check)
+        hit = assess(child, term, literal, parents=ancestors, depth=depth + 1, visited=visited,
+                     coverage=check, sources=sources)
         if isinstance(child, str):
             visited[child, check] = hit
         if not hit or RANK[hit.state] < RANK["unknown"]:
             return
         chain = (name, relation, *hit.chain)
         state = "potential_conflict" if uncertain and hit.state == "confirmed_conflict" else hit.state
-        sources = " · ".join(dict.fromkeys(filter(None, (provenance, hit.provenance))))
-        hits.append(replace(hit, chain=chain, provenance=sources, warning=warning or hit.warning,
+        origin = " · ".join(dict.fromkeys(filter(None, (provenance, hit.provenance))))
+        hits.append(replace(hit, chain=chain, provenance=origin, warning=warning or hit.warning,
                             exclude=hit.exclude and not (uncertain or cross_contact),
                             state="cross_contact" if cross_contact else state))
 
     for selected, path, child in child_groups(item):
         if selected:
             inherit(child, path or "Contains")
-    if texts:
-        suggestions, unresolved = ai.evidence(item, target, require_coverage=coverage)
+    if prepared.clauses:
+        suggestions, unresolved = ai.evidence(item, target, require_coverage=coverage, prepared=prepared.assessment)
         if coverage:
             disclosed, excluded, uncertain = food_answers.evidence(item, target)
             if excluded and unresolved.startswith(("Formulation varies.", "Composition uncertain.")):

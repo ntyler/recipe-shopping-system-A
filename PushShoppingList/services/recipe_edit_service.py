@@ -104,6 +104,7 @@ from PushShoppingList.services.openai_throttle_service import throttled_chat_com
 from PushShoppingList.services.openai_model_health import provider_error
 from PushShoppingList.services.openai_throttle_service import throttled_image_generation
 from PushShoppingList.services.purchase_mapping_service import apply_purchase_mapping_to_ingredient
+from PushShoppingList.services.recipe_ingredient_service import load_recipe_ingredient_metadata
 from PushShoppingList.services.recipe_ingredient_service import load_recipe_ingredients
 from PushShoppingList.services.recipe_ingredient_service import ingredient_detail_records
 from PushShoppingList.services.recipe_ingredient_service import recipe_ingredients_for_key
@@ -118,7 +119,6 @@ from PushShoppingList.services.recipe_master_data_service import ingredient_stor
 from PushShoppingList.services.recipe_master_data_service import INGREDIENT_STORE_SECTION_CLASSIFIER_VERSION
 from PushShoppingList.services.recipe_master_data_service import ingredient_master_records_for_items
 from PushShoppingList.services.recipe_master_data_service import ingredient_store_section_sort_key
-from PushShoppingList.services.recipe_master_data_service import ingredient_store_section_options
 from PushShoppingList.services.recipe_master_data_service import ingredient_store_section_details
 from PushShoppingList.services.recipe_master_data_service import normalized_master_name
 from PushShoppingList.services.recipe_master_data_service import clean_text as clean_master_text
@@ -4951,7 +4951,7 @@ def load_editable_recipe(url, *, local_review=False):
         menu_metadata.get("menu_id"),
     )
     log_recipe_pdf_fields("load_editable_recipe", recipe_data)
-    meta = load_recipe_ingredients().get(normalize_recipe_url_key(url), {})
+    meta = load_recipe_ingredient_metadata(url)
     cookbook_assignment = cookbook_recipe_assignment_for_url(url)
     pdf = editable_recipe_pdf_info(source_url, recipe_data)
     scaling = normalize_recipe_scaling_metadata(recipe_data.get("scaling"))
@@ -4994,6 +4994,7 @@ def load_editable_recipe(url, *, local_review=False):
     scaling["base_servings"] = servings or ""
     edit_ingredients = normalize_edit_ingredients(recipe_data.get("ingredients", []), recipe_url=source_url)
     edit_ingredients = canonicalize_edit_ingredients_for_scale(edit_ingredients, recipe_data)
+    sections = ingredient_store_section_details()
     result = {
         "ok": True,
         "recipe": {
@@ -5083,8 +5084,8 @@ def load_editable_recipe(url, *, local_review=False):
             **category_metadata,
         },
         "food_rules": load_food_rules(),
-        "store_sections": ingredient_store_section_options(),
-        "store_section_details": ingredient_store_section_details(),
+        "store_sections": [section["section_key"] for section in sections],
+        "store_section_details": sections,
     }
     return result
 
@@ -5246,7 +5247,9 @@ def editable_recipe_pdf_info(url, recipe_data=None):
 def source_pdf_asset_reference_for_url(source_url, fallback_recipe_data=None):
     source_url = str(source_url or "").strip()
     fallback_recipe_data = fallback_recipe_data if isinstance(fallback_recipe_data, dict) else {}
-    reference = load_recipe_output(source_url) if source_url else None
+    # Resolving the source PDF needs only the saved document fields. Do not
+    # load and migrate all its ingredient and equipment rows a second time.
+    reference = load_recipe_output_metadata(source_url) if source_url else None
 
     if not isinstance(reference, dict):
         reference = {}

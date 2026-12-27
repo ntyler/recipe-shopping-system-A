@@ -690,6 +690,8 @@ const listbox = {
 };
 const chips = {
     children: [],
+    closest() { return null; },
+    toggleAttribute(name, enabled) { this[name] = enabled; },
     replaceChildren(...children) { this.children = children; },
 };
 const parts = {

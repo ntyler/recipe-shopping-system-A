@@ -1,5 +1,7 @@
 import mimetypes
+from hashlib import sha256
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
 from PIL import Image
@@ -16,6 +18,37 @@ IMAGE_VARIANTS = {
 }
 
 VARIANT_SUFFIX_SEPARATOR = "__"
+
+
+def remote_cover_card_path(cover_url, *, user_id=None):
+    """An optional offline copy, scoped by both workspace and exact source URL."""
+    from .storage_service import extractor_root
+
+    key = sha256(cover_url.encode("utf-8")).hexdigest()
+    return (extractor_root(user_id) / "uploads" / "recipe_covers"
+            / "remote_previews" / f"{key}__card.webp")
+
+
+def cache_remote_cover_card(cover_url, content, *, user_id):
+    """Build a private preview from supplied image bytes, outside request handling.
+
+    No network access here or on the image route. Run again to refresh an
+    image replaced in place. Changing the URL automatically bypasses the copy.
+    """
+    from .storage_service import safe_user_id
+
+    if not user_id or safe_user_id(user_id) != user_id or not cover_url.startswith("https://"):
+        raise ValueError("Expected a workspace and an HTTPS cover URL.")
+    target = remote_cover_card_path(cover_url, user_id=user_id)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=target.parent) as tmp:
+        source = Path(tmp) / "source.img"
+        source.write_bytes(content)
+        card = ensure_webp_variant(source, "card")
+        if not card:
+            raise ValueError("Could not prepare a cover preview.")
+        card.replace(target)
+    return target
 
 
 def generated_static_cache_seconds():
@@ -69,6 +102,19 @@ def webp_variant_path(image_path, variant):
     return image_path.with_name(f"{image_path.stem}{suffix}")
 
 
+def ready_webp_variant(image_path, variant):
+    """Look up a fresh variant without doing any encoding on a page request."""
+    path = webp_variant_path(image_path, variant)
+    if path:
+        try:
+            info = path.stat()
+            if info.st_size and info.st_mtime_ns >= Path(image_path).stat().st_mtime_ns and path.is_file():
+                return path
+        except OSError:
+            pass
+    return None
+
+
 def ensure_webp_variant(image_path, variant):
     image_path = Path(image_path)
     spec = IMAGE_VARIANTS.get(str(variant or ""))
@@ -80,15 +126,8 @@ def ensure_webp_variant(image_path, variant):
     if not variant_path:
         return None
 
-    try:
-        if (
-            variant_path.is_file()
-            and variant_path.stat().st_mtime >= image_path.stat().st_mtime
-            and variant_path.stat().st_size > 0
-        ):
-            return variant_path
-    except OSError:
-        return None
+    if ready_webp_variant(image_path, variant):
+        return variant_path
 
     try:
         with Image.open(image_path) as image:

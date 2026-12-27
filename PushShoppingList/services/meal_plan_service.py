@@ -199,7 +199,10 @@ def meal_plan_member_summary(member, meals):
     return {**member, "meal_count": len(meal_ids)}
 
 
-def list_meal_plan_members(include_archived=False):
+def list_meal_plan_members(include_archived=False, *, include_counts=True):
+    if not include_counts:
+        return [member for member in load_meal_plan(members_only=True)["members"]
+                if include_archived or not member["archived"]]
     payload = load_meal_plan()
     return [
         meal_plan_member_summary(member, payload["meals"])
@@ -544,7 +547,7 @@ def allocated_batch_servings(meals):
     return sum((Decimal(str(meal.get("planned_servings") or 0)) for meal in meals), Decimal(0))
 
 
-def load_meal_plan():
+def load_meal_plan(*, members_only=False):
     with MEAL_PLAN_LOCK:
         def legacy_loader():
             if not MEAL_PLAN_FILE.exists():
@@ -562,6 +565,13 @@ def load_meal_plan():
             source_ref="meal_plan.json",
         )
 
+        members = [
+            member for value in (payload.get("members", []) if isinstance(payload, dict) else [])
+            for member in [normalize_member(value)] if member
+        ]
+        if members_only:
+            return {"members": members}
+
         meals = []
         for value in payload.get("meals", []) if isinstance(payload, dict) else []:
             normalized = normalize_meal(value) if isinstance(value, dict) else None
@@ -572,10 +582,6 @@ def load_meal_plan():
             for value in (payload.get("batches", []) if isinstance(payload, dict) else [])
             for batch in [normalize_meal_prep_batch(value)]
             if batch
-        ]
-        members = [
-            member for value in (payload.get("members", []) if isinstance(payload, dict) else [])
-            for member in [normalize_member(value)] if member
         ]
         groups = [
             group for value in (payload.get("groups", []) if isinstance(payload, dict) else [])

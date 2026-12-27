@@ -56,6 +56,14 @@ def safe_user_id(user_id):
     return re.sub(r"[^a-zA-Z0-9_-]+", "", str(user_id or ""))[:80]
 
 
+def _workspace_directory(root):
+    # Scoped paths are resolved many times for one preview. Keep resolving
+    # the active identity, but avoid repeatedly trying to create its folders.
+    if not root.is_dir():
+        root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
 def user_data_root(user_id=None):
     user_id = safe_user_id(user_id or active_user_id())
 
@@ -64,9 +72,7 @@ def user_data_root(user_id=None):
             raise RuntimeError("No authenticated user workspace is active.")
         return PACKAGE_DIR
 
-    root = USER_DATA_DIR / user_id
-    root.mkdir(parents=True, exist_ok=True)
-    return root
+    return _workspace_directory(USER_DATA_DIR / user_id)
 
 
 def guest_data_root(guest_session_id=None):
@@ -77,9 +83,7 @@ def guest_data_root(guest_session_id=None):
             raise RuntimeError("No authenticated guest workspace is active.")
         return PACKAGE_DIR
 
-    root = GUEST_DATA_DIR / guest_session_id
-    root.mkdir(parents=True, exist_ok=True)
-    return root
+    return _workspace_directory(GUEST_DATA_DIR / guest_session_id)
 
 
 def workspace_data_root():
@@ -91,9 +95,7 @@ def workspace_data_root():
 
 def extractor_root(user_id=None):
     if not user_id and active_guest_session_id():
-        root = guest_data_root() / "recipe-extractor"
-        root.mkdir(parents=True, exist_ok=True)
-        return root
+        return _workspace_directory(guest_data_root() / "recipe-extractor")
 
     user_id = safe_user_id(user_id or active_user_id())
 
@@ -102,9 +104,7 @@ def extractor_root(user_id=None):
             raise RuntimeError("No authenticated recipe workspace is active.")
         return LEGACY_EXTRACTOR_DIR
 
-    root = user_data_root(user_id) / "recipe-extractor"
-    root.mkdir(parents=True, exist_ok=True)
-    return root
+    return _workspace_directory(user_data_root(user_id) / "recipe-extractor")
 
 
 def package_data_path(*parts):

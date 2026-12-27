@@ -31,6 +31,28 @@ def rule(term):
 GLUTEN = {"avoid": [rule("gluten")]}
 
 
+def test_nested_sources_are_prepared_once_without_sharing_decisions(monkeypatch):
+    relationships = products.relationships
+    original = relationships.prepare_source
+    calls = []
+
+    def prepare(value):
+        calls.append(value)
+        return original(value)
+
+    monkeypatch.setattr(relationships, "prepare_source", prepare)
+    first = {"ingredient": "sauce", "ingredients": ["wheat"]}
+    second = {"ingredient": "sauce", "ingredients": ["milk"]}
+    item = {"ingredient": "dish", "components": [first, second]}
+    sources = {}
+    for term in ("wheat", "milk"):
+        hit = relationships.assess(item, term, products.term_matches, sources=sources)
+        assert hit.state == "confirmed_conflict"
+        assert term in " ".join(hit.chain).lower()
+    assert calls.count("wheat") == calls.count("milk") == 1
+    assert calls.count(first) == calls.count(second) == 1
+
+
 @pytest.mark.parametrize(
     "text,term,state",
     [
@@ -134,7 +156,11 @@ def test_combined_attribution_and_report(studio, monkeypatch):
                 == expected
             )
         house.selection = ["me", "b"]
-        monkeypatch.setattr(review, "Household", lambda data: house)
+        def review_household(data, *, include_counts):
+            assert include_counts is False
+            return house
+
+        monkeypatch.setattr(review, "Household", review_household)
         result = review.preview([dict(options=[dict(id="o", items=[dict(ingredient="wheat")])])])
         matrix = result["assessment"]["matrix"]
         assert matrix["total"] == 2

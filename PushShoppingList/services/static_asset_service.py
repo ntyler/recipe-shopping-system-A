@@ -137,9 +137,13 @@ def warm_startup_resources(app):
             "css/app.css", "js/app.js", "vendor/flag-icons/flags-4x3.svg",
             "css/recipe-reading.css", "css/shopping-workspace.css", "js/recipe-discovery.js",
             "js/recipe-preview-review.js", "js/food-rule-workspace.js", "js/package-scanner.js",
+            "css/notifications.css", "css/personal-profiles.css", "js/personal-profiles.js",
+            "js/interface-preferences.js", "js/device-sign-out.js", "js/cuisine-icon-visuals.js",
+            "js/master-data-navigation.js", "js/pdf-publication.js", "js/recipe-preview-position.js",
+            "js/recipe-preview-picker.js", "js/recipe-preview-unit.js", "js/recipe-preview-edit-controls.js",
         ):
             asset = _asset(name)
-            if asset:
+            if asset and 1024 <= asset[1].st_size <= MAX_COMPRESS_SIZE:
                 _compressed(asset[0], asset[2])
         # Parse the packaged symbols once, before the first tagged recipe.
         from .recipe_preview_service import preview_flag_symbols

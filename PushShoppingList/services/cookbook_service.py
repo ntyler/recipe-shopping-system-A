@@ -1,6 +1,7 @@
 import json
 import re
 import threading
+from collections import Counter
 from datetime import datetime
 from datetime import timezone
 from pathlib import Path
@@ -453,7 +454,7 @@ def clean_recipe_sections(value):
     return sections
 
 
-def clean_recipe_record(value):
+def clean_recipe_record(value, *, choices_only=False):
     if isinstance(value, str):
         value = {"url": value}
 
@@ -468,6 +469,13 @@ def clean_recipe_record(value):
 
     name = clean_text(value.get("name")) or url
     source_href = clean_text(value.get("source_href")) or url
+    if choices_only:
+        # Section lookup also matches menu URLs, IDs and item names.
+        return {
+            "url": url, "name": name, "source_href": source_href,
+            "custom_categories": clean_custom_categories(value.get("custom_categories")),
+            **{field: clean_text(value.get(field)) for field in COOKBOOK_RECIPE_METADATA_FIELDS},
+        }
     source_display_url = clean_text(value.get("source_display_url")) or url
     quantity = value.get("quantity") if value.get("quantity") is not None else 1
 
@@ -714,6 +722,20 @@ def _legacy_cuisine_category_option(value):
     return {"value": label, "label": label, "icon": icon}
 
 
+def _category_choice_index():
+    # Only index the built-in vocabulary. Custom labels still come from the
+    # current cookbook and must preserve their spelling.
+    labels = {}
+    for field, choices in COOKBOOK_CATEGORY_CHOICES.items():
+        for choice in choices:
+            label = _legacy_cuisine_category_option(choice)["value"] if field == "cuisine" else choice
+            labels.setdefault((field, normalized_label_key(label)), label)
+    return labels
+
+
+_CATEGORY_CHOICE_LABELS = _category_choice_index()
+
+
 def category_choice_label(field, value):
     text = clean_text(value)
 
@@ -722,17 +744,7 @@ def category_choice_label(field, value):
 
     if field == "cuisine":
         text = _legacy_cuisine_category_option(text)["value"]
-    text_key = normalized_label_key(text)
-    for choice in COOKBOOK_CATEGORY_CHOICES.get(field, ()):
-        comparable_choice = (
-            _legacy_cuisine_category_option(choice)["value"]
-            if field == "cuisine"
-            else choice
-        )
-        if normalized_label_key(comparable_choice) == text_key:
-            return comparable_choice
-
-    return text
+    return _CATEGORY_CHOICE_LABELS.get((field, normalized_label_key(text)), text)
 
 
 def cuisine_menu_section_label(value):
@@ -1386,12 +1398,13 @@ def active_cuisine_category_choices(user_id=None):
     ]
 
 
-def cookbook_category_choices(user_id=None):
+def cookbook_category_choices(user_id=None, *, cuisine_options=None):
     choices = {
         field: list(choices)
         for field, choices in COOKBOOK_CATEGORY_CHOICES.items()
     }
-    choices["cuisine"] = active_cuisine_category_choices(user_id=user_id)
+    choices["cuisine"] = (active_cuisine_category_choices(user_id=user_id) if cuisine_options is None
+                          else [option["label"] for option in cuisine_options])
     return choices
 
 
@@ -1765,12 +1778,39 @@ def apply_menu_store_metadata_to_recipe(recipe, menu_store, cookbook_id=""):
     return recipe
 
 
+def _add_cookbook_choices(view):
+    view["menu_sort_options"] = cookbook_menu_sort_options()
+    view["cuisine_category_options"] = active_cuisine_category_options()
+    view["category_choices"] = cookbook_category_choices(cuisine_options=view["cuisine_category_options"])
+    view["custom_tag_choices"] = cookbook_custom_tag_choices(view)
+
+
+def editor_cookbook_choices():
+    """The editor needs pickers and counts, not a searchable menu for every recipe."""
+    view = normalize_cookbooks_payload(load_cookbooks_raw_payload(), choices_only=True)
+    _add_cookbook_choices(view)
+    menu_store = menu_store_service.load_menu_store()
+    snapshot_index = menu_mega_json_service.load_snapshot_index()
+    for book in view["cookbooks"]:
+        book["is_unclassified"] = is_unclassified_cookbook(book)
+        if menu_store.get("items"):
+            for recipe in book["recipes"]:
+                if not recipe.get("menu_section"):
+                    apply_menu_store_metadata_to_recipe(recipe, menu_store, book["id"])
+        book["menu_section_choices"] = merged_cookbook_menu_section_choices(book, snapshot_index=snapshot_index)
+        book["recipe_count"] = len(book["recipes"])
+        book["menu_section_counts"] = Counter(
+            clean_text(recipe["menu_section"]).lower() for recipe in book["recipes"] if recipe.get("menu_section")
+        )
+        book["recipes"] = []
+        book["menu_sections"] = {}
+    view["recipes"] = []
+    return view
+
+
 def prepare_cookbook_menu_view(view):
     view = view if isinstance(view, dict) else {}
-    view["menu_sort_options"] = cookbook_menu_sort_options()
-    view["category_choices"] = cookbook_category_choices()
-    view["cuisine_category_options"] = active_cuisine_category_options()
-    view["custom_tag_choices"] = cookbook_custom_tag_choices(view)
+    _add_cookbook_choices(view)
     menu_store = menu_store_service.load_menu_store()
     snapshot_index = menu_mega_json_service.load_snapshot_index()
 
@@ -1798,7 +1838,7 @@ def prepare_cookbook_menu_view(view):
     return view
 
 
-def normalize_cookbooks_payload(payload):
+def normalize_cookbooks_payload(payload, *, choices_only=False):
     cookbooks = []
     seen_ids = set()
     raw_cookbooks = payload.get("cookbooks", []) if isinstance(payload, dict) else []
@@ -1821,7 +1861,7 @@ def normalize_cookbooks_payload(payload):
         seen_recipes = set()
 
         for recipe in cookbook.get("recipes", []):
-            record = clean_recipe_record(recipe)
+            record = clean_recipe_record(recipe, choices_only=choices_only)
             if not record:
                 continue
 

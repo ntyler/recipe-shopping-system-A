@@ -25,6 +25,18 @@ def isolated_plan(monkeypatch, tmp_path):
     return path
 
 
+def test_profile_roster_does_not_process_scheduled_meals(isolated_plan, monkeypatch):
+    isolated_plan.write_text(json.dumps({
+        "members": [{"id": "nate", "name": "Nate"}, {"id": "alex", "name": "Alex", "archived": True}],
+        "meals": [{"recipe_name": "Soup"}],
+    }), encoding="utf-8")
+    monkeypatch.setattr(service, "normalize_meal", lambda _: pytest.fail("Unexpected meal lookup"))
+    assert [row["id"] for row in service.list_meal_plan_members(include_counts=False)] == ["nate"]
+    members = service.list_meal_plan_members(include_archived=True, include_counts=False)
+    assert [row["id"] for row in members] == ["nate", "alex"]
+    assert all("meal_count" not in row for row in members)
+
+
 def family_batch(member, other=None):
     portions = [{"member_id": member["id"], "servings": 3}]
     if other:

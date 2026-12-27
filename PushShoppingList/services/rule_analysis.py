@@ -118,7 +118,7 @@ def selected_components(values, depth=0):
             yield from selected_components((child for chosen, _, child in child_groups(item) if chosen), depth+1)
 
 
-def reconcile(check, rule, values):
+def reconcile(check, rule, values, *, components=None):
     """An inference can only add a review. It cannot certify, block or remove a finding."""
     from . import food_answers
     data = knowledge.snapshot()
@@ -127,8 +127,9 @@ def reconcile(check, rule, values):
     category = check["category"]
     rid = key(category, rule)
     rank = {"cross_contact": 3, "potential_conflict": 2, "verify": 1, "unknown": 1}
-    for item in selected_components(values):
-        name = knowledge.identity(item)
+    if components is None:
+        components = ((item, knowledge.identity(item)) for item in selected_components(values))
+    for item, name in components:
         row = data["pairs"].get((name, CONTEXT.get(), rid))
         if not current(row, data) or category not in ("avoid", "review"):
             continue

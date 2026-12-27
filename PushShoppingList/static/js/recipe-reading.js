@@ -88,8 +88,10 @@ function createRecipeReading(state, content) {
             shortcuts.querySelector('summary').focus();
         }
     },{signal});
-    let selected, frame;
+    let selected, frame, active, scrolled = false;
     function highlight(id) {
+        if (id === active) return;
+        active = id;
         for (const link of links) {
             if (link.dataset.jump === id) link.setAttribute('aria-current','location');
             else link.removeAttribute('aria-current');
@@ -108,8 +110,13 @@ function createRecipeReading(state, content) {
         const row = targets.filter(item => Math.abs(item.y - y) < 3);
         highlight(row.find(item => item.id === selected)?.id || row[0]?.id || 'overview');
     }
-    function schedule() { if (!frame) frame = requestAnimationFrame(track); }
-    content.addEventListener('scroll',schedule,{passive:true,signal});
+    // Direct previews start at Overview. Reading scrollTop while the first
+    // card is being built forces a synchronous layout of the entire recipe.
+    highlight('overview');
+    function schedule() {
+        if (!frame && (scrolled || state.scroll)) frame = requestAnimationFrame(track);
+    }
+    content.addEventListener('scroll',() => { scrolled = true; schedule(); },{passive:true,signal});
     const observer = new ResizeObserver(schedule);
     observer.observe(card);
     observer.observe(nav);

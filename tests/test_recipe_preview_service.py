@@ -505,6 +505,25 @@ def test_missing_required_default_is_reported_not_silently_dropped(recipe):
     assert error.value.details["selection_needed"] is True
 
 
+def test_initial_preview_keeps_legacy_optional_suggestions_separate_from_required_choices(recipe):
+    row = {"ingredient": "beef broth", "quantity": "6", "unit": "cup",
+           "substitutions": [{"ingredient": "vegetable broth", "optional": True, "inferred": True}]}
+    recipe["ingredients"] = [row]
+    original = deepcopy(recipe)
+    payload = {"url": URL, "use_saved_pdf_settings": True}
+    first = preview.build_recipe_preview(payload)
+    assert first["recipe"]["ingredients"][0]["ingredient"] == "beef broth"
+    group, = preview.ingredient_requirements(recipe)
+    selected = {group["id"]: group["options"][1]["id"]}
+    changed = preview.build_recipe_preview(dict(payload, ingredient_option_selections=selected))
+    assert changed["recipe"]["ingredients"][0]["ingredient"] == "vegetable broth"
+    assert recipe == original
+    row["selection_required"] = True
+    with pytest.raises(preview.RecipePreviewError) as error:
+        preview.build_recipe_preview(payload)
+    assert error.value.status == 409
+
+
 def test_draft_overrides_saved_values_without_mutating_recipe_or_reading_draft_image(recipe):
     original = deepcopy(recipe)
     response, resolved = preview.prepare_recipe_preview({

@@ -1852,6 +1852,9 @@ window.masterEditor.mount(function () {
         };
         window.masterEditor.listen(window, 'resize', positionAliases);
         window.masterEditor.listen(document, 'scroll', positionAliases, true);
+        // Expanding Food relationships changes the panel height without
+        // resizing the window. Keep the add button inside the viewport.
+        window.masterEditor.listen(form, 'toggle', positionAliases, true);
         root.addEventListener('submit', event => {
             if (event.target.matches('.master-data-filter-form') && ingredientRowIsDirty(ingredientEditingRow)) {
                 if (!cancelIngredientRow(ingredientEditingRow, {restoreFocus: false})) event.preventDefault();

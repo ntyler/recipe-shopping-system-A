@@ -29,7 +29,7 @@ def _terms(rule):
 
 
 class Household:
-    def __init__(self, data):
+    def __init__(self, data, *, include_counts=True):
         rules, meta = profiles.unpack_document(data)
         self.original = data
         self.revision = meta["revision"]
@@ -39,7 +39,9 @@ class Household:
         check(self.state.get("version") == 1, "Unsupported personal profile format.")
         self.docs = {OWNER: {**rules, "_dietary": deepcopy(meta)}, **self.state["members"]}
         self.people = {OWNER: {"id": OWNER, "name": "My Profile", "archived": False}}
-        for member in family.list_meal_plan_members(include_archived=True):
+        # Food checks only need the roster. Counting every planned meal for
+        # every person on each preview is unrelated to profile selection.
+        for member in family.list_meal_plan_members(include_archived=True, include_counts=include_counts):
             self.people[member["id"]] = dict(member)
         self.planner_id = self.state.get("owner_member", "")
         if self.planner_id in self.people and self.planner_id != OWNER:

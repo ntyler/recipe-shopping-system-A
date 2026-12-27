@@ -27,7 +27,7 @@ RECIPE_INGREDIENTS_FILE = scoped_extractor_data_path("recipe_ingredients.json")
 RECIPE_INGREDIENTS_FILE.parent.mkdir(parents=True, exist_ok=True)
 
 
-def load_recipe_ingredients():
+def _read_recipe_ingredient_index():
     def legacy_loader():
         if not RECIPE_INGREDIENTS_FILE.exists():
             return {}
@@ -43,11 +43,20 @@ def load_recipe_ingredients():
         source_key="recipe_metadata",
         source_ref="recipe-extractor/data/recipe_ingredients.json",
     )
-    if isinstance(data, dict):
-        for recipe_data in data.values():
-            normalize_recipe_fraction_fields(recipe_data)
-        return data
-    return {}
+    return data if isinstance(data, dict) else {}
+
+
+def load_recipe_ingredient_metadata(url):
+    """Normalize only the requested entry when opening one recipe."""
+    entry = _read_recipe_ingredient_index().get(normalize_recipe_url_key(url))
+    return normalize_recipe_fraction_fields(entry) if isinstance(entry, dict) else {}
+
+
+def load_recipe_ingredients():
+    data = _read_recipe_ingredient_index()
+    for recipe_data in data.values():
+        normalize_recipe_fraction_fields(recipe_data)
+    return data
 
 
 def save_recipe_ingredients(data):
