@@ -1,7 +1,7 @@
 <div id="mobileCookbooks" data-url="{{ url_for('main_bp.cookbooks_section') }}" hidden>
     <section class="cb-library" aria-label="Cookbook library">
         <div class="cb-heading">
-            <h2>Cookbooks <span class="cb-count" aria-live="polite">{{ cookbook_count | default(0) }}</span></h2>
+            <h2><span data-cb-title>Cookbooks</span> <span class="cb-count" aria-live="polite">{{ cookbook_count | default(0) }}</span></h2>
             <button class="cb-primary" type="button" data-cb="new">{{ shell.svg_icon("plus") }} New Cookbook</button>
         </div>
         <div class="cb-tools">
@@ -14,6 +14,9 @@
                 <button type="button" data-cb="sort" aria-haspopup="dialog" title="Sort cookbooks">{{ shell.svg_icon("sort") }} Sort</button>
                 <button type="button" data-cb="view" aria-label="Switch to list view">{{ shell.svg_icon("list") }}{{ shell.svg_icon("grid") }}</button>
             </div>
+        </div>
+        <div class="cb-manager-tools" hidden>
+            <button type="button" data-cb="tools">Advanced tools &amp; bulk actions</button>
         </div>
         <div class="cb-books"></div>
         <div class="cb-empty" hidden>
@@ -43,6 +46,7 @@
         <div class="cb-menu" hidden></div>
         <button type="button" class="cb-manage" data-cb="advanced">{{ shell.svg_icon("settings") }} Manage cookbook</button>
     </section>
+    <button type="button" class="cb-top" hidden>↑ Back to top</button>
     <button type="button" class="cb-back cb-return" hidden>{{ shell.svg_icon("chevron-right") }} Back to Cookbooks</button>
     <div class="cb-skeleton" role="status" aria-label="Loading cookbooks" hidden>
         {% for i in range(4) %}<span></span>{% endfor %}

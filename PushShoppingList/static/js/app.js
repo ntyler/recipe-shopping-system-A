@@ -583,8 +583,11 @@ function appShellUpdateHash(targetId, replace = false) {
         // Keep SPA navigation, but let refresh and bookmarks use the dedicated
         // library document. Fragments alone aren't visible to the server.
         const libraryPath = document.body.dataset.appRecipesPath;
-        if (libraryPath && document.body.dataset.appShellMode === "spa" && ["/", libraryPath].includes(url.pathname)) {
-            url.pathname = targetId === "recipesPage" && !url.search ? libraryPath : "/";
+        const cookbooksPath = document.body.dataset.appCookbooksPath;
+        if (libraryPath && document.body.dataset.appShellMode === "spa" && ["/", libraryPath, cookbooksPath].includes(url.pathname)) {
+            const isCookbook = cookbooksPath && /^cookbooks(Card|Page)(\/|$)/.test(targetId);
+            url.pathname = !url.search && isCookbook ? cookbooksPath :
+                targetId === "recipesPage" && !url.search ? libraryPath : "/";
         }
         url.hash = targetId;
     }
@@ -1450,6 +1453,13 @@ function initAppShellNavigation() {
     let restoredLocation = "";
     window.addEventListener("popstate", () => {
         restoredLocation = "";
+        if (window.mobileCookbooks && (targetIdFromHash() === "cookbooksCard" ||
+                (location.pathname === document.body.dataset.appCookbooksPath && !location.hash))) {
+            // Crossing between the SPA and the cookbook URL can fire popstate alone.
+            restoredLocation = location.href;
+            openAppPage("cookbooksPage", {updateHash:false, scroll:false});
+            return;
+        }
         if (document.body.dataset.appShellMode !== "spa") return;
         if (settingsSectionFromTargetId(targetIdFromHash()) ||
                 document.querySelector("[data-settings-workspace]:not([hidden])") ||
@@ -4931,6 +4941,10 @@ function initGlobalAppSearch() {
 }
 
 function openNewCookbookForm() {
+    if (window.mobileCookbooks?.active()) {
+        openAppPage("cookbooksPage").then(() => window.mobileCookbooks.create());
+        return false;
+    }
     openAppPage("cookbooksPage", {
         targetId: "cookbooksCard",
         lazySection: "cookbooks",

@@ -11465,14 +11465,24 @@ def recipe_output_index():
     return build_recipe_output_index()
 
 
-def load_recipe_output_metadata(url):
+def recipe_metadata_reader(count):
+    """Reuse the workspace path and directory listing only for this catalog read."""
+    if count < 48 or durable_runtime.durable_backend_mode() not in {"json", "shadow"}:
+        return load_recipe_output_metadata
+    folder = Path(OUTPUT_FOLDER)
+    paths = set(folder.glob("*.json"))
+    return lambda url: load_recipe_output_metadata(url, _files=(folder, paths))
+
+
+def load_recipe_output_metadata(url, *, _files=None):
     """Read saved fields without loading ingredient or equipment requirements."""
     recipe_key = normalize_recipe_url_key(url)
     data = None
     mode = durable_runtime.durable_backend_mode()
     if mode in {"json", "shadow"}:
-        direct_path = recipe_output_json_path(url, output_folder=OUTPUT_FOLDER)
-        if direct_path.exists():
+        direct_path = recipe_output_json_path(url, output_folder=_files[0] if _files else OUTPUT_FOLDER)
+        present = direct_path in _files[1] if _files else direct_path.exists()
+        if present:
             direct_data = _read_recipe_output_json(direct_path)
             if isinstance(direct_data, dict):
                 identity_key = recipe_output_identity_key(direct_data, fallback_url=url)

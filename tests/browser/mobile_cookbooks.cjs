@@ -40,13 +40,31 @@ const base = process.argv[2];
         await page.goto(base + "/#cookbooksCard");
         await cards.first().waitFor();
         assert.deepEqual(requests, ["library"]);
-        for (const width of [320, 768, 1024, 390]) {
+        for (const width of [320, 768, 1024, 1440, 390]) {
             await page.setViewportSize({width, height: 844});
             assert.ok(await region.evaluate(el => el.scrollWidth <= el.clientWidth));
             const [a, b] = await cards.evaluateAll(els => els.slice(0, 2).map(el => el.getBoundingClientRect()));
             assert.equal(a.top, b.top);
             assert.ok(b.left > a.left);
         }
+        await library.locator(".cb-insights summary").tap();
+        assert.match(await library.locator(".cb-insights dl").innerText(), /Total recipes/);
+        const display = sheet.locator(".cb-display select");
+        await library.locator("[data-cb=sort]").tap();
+        assert.equal(await display.inputValue(), "all");
+        assert.deepEqual(await display.locator("option").evaluateAll(opts => opts.map(o => o.value)),
+            ["all", "50", "100", "250", "500"]);
+        await display.selectOption("50");
+        await library.locator("[data-cb=manage]").tap();
+        await library.locator(".cb-manager-tools").waitFor();
+        await library.locator("[data-cb=sort]").tap();
+        assert.equal(await display.inputValue(), "all");
+        await display.selectOption("100");
+        await root.locator(".cb-return").tap();
+        await library.locator("[data-cb=sort]").tap();
+        assert.equal(await display.inputValue(), "50");
+        await display.selectOption("all");
+        assert.deepEqual(requests, ["library"]);
         await search.fill("missing");
         await library.getByText("Clear search").tap();
         await search.fill("huancaina");

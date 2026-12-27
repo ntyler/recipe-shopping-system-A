@@ -100,3 +100,54 @@ def test_mobile_cookbook_flows(cookbook_client, rules_app):
         "name": cookie.key, "value": cookie.value,
     })
     assert result["errors"] == []
+
+
+def test_cookbook_stream_is_ordered_private_and_complete(cookbook_client, rules_app):
+    """The first usable rows arrive before the remainder. Browsing stays read-only."""
+    with rules_app.test_request_context("/"):
+        flask_session["user_id"] = "user-a"
+        data = cookbook_service.load_cookbooks()
+        rows = data["cookbooks"][0]["recipes"]
+        rows.extend({"url": f"https://example.com/new{i}", "name": f"New {i}"}
+                    for i in range(115))
+        cookbook_service.save_cookbooks(data)
+        before = cookbook_service.load_cookbooks()
+
+    page = cookbook_client.get("/cookbooks")
+    assert page.status_code == 200 and page.cache_control.private and page.cache_control.no_store
+    assert b"cookbook-collection.js" in page.data and b'id="mobileCookbooks"' in page.data
+    endpoint = "/sections/cookbooks?view=cards&id=supper"
+    headers = {"Accept": "application/x-ndjson"}
+    result = cookbook_client.get(endpoint, headers=headers)
+    assert result.mimetype == "application/x-ndjson"
+    assert result.cache_control.private and result.cache_control.no_store
+    body = result.data
+    assert b"personal recipe notes" not in body
+    first, *remaining = map(json.loads, body.splitlines())
+    assert len(first["cards"]) == 16
+    assert first["book"]["count"] == 117
+    cards = first["cards"] + [entry for group in remaining for entry in group]
+    assert [card["url"] for card in cards] == [item["url"] for item in rows]
+    assert cards == cookbook_client.get(endpoint).get_json()["cards"]
+    other = rules_app.test_client()
+    with other.session_transaction() as session:
+        session["user_id"] = "user-b"
+    assert other.get(endpoint, headers=headers).status_code == 404
+    with rules_app.test_request_context("/"):
+        flask_session["user_id"] = "user-a"
+        assert before == cookbook_service.load_cookbooks()
+
+
+def test_indexed_menu_precedence_matches_original():
+    items = [
+        dict(id="a", item_name="Same name", cookbook_id="other", url="https://example.com/a"),
+        dict(id="b", item_name="Same name", cookbook_id="supper", url="https://example.com/b"),
+        dict(id="c", item_name="Same name", cookbook_id="supper", url="https://example.com/c"),
+    ]
+    store = {"items": items}
+    indexed = cookbook_service.indexed_menu_store(store)
+    for row in (dict(name="Same name"), dict(name="Same name", menu_item_id="c"),
+                dict(name="Same name", source_url=items[2]["url"], menu_order_url=items[0]["url"]),
+                dict(name="Missing")):
+        expected = cookbook_service.menu_store_item_for_recipe(row, store, "supper")
+        assert cookbook_service.menu_store_item_for_recipe(row, indexed, "supper") == expected

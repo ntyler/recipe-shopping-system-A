@@ -4,7 +4,7 @@
     if (!root) return;
     const page = root.closest("#cookbooksPage");
     const scroller = page.closest("[data-app-content]");
-    const mobile = matchMedia("(max-width: 1099px)");
+    const topButton = root.querySelector(".cb-top");
     const find = s => root.querySelector(s);
     const library = find(".cb-library");
     const detail = find(".cb-detail");
@@ -20,12 +20,34 @@
         most: "Most recipes", least: "Fewest recipes",
     };
     let order = safeStorageGet(sessionStorage, scope + "sort") || "original";
-    let list = safeStorageGet(localStorage, scope + "view") === "list";
+    let list;
     let books, current, browser, data, libraryRequest;
     let revision = 0;
+    let collection, manager = false, insightBooks, pendingCards;
+    const grid = find(".cb-books");
+    function setupCollection(managing) {
+        if (collection && manager === managing) return;
+        collection?.destroy();
+        manager = managing;
+        grid.replaceChildren();
+        const key = scope + (manager ? "management" : "library");
+        list = (safeStorageGet(localStorage, key + ":view") ||
+            (manager ? "list" : safeStorageGet(localStorage, scope + "view"))) === "list";
+        collection = cookbookCollection(grid, key, card, () => {
+            renderLibrary();
+            scroller.scrollTop = 0;
+        });
+        find(".cb-manager-tools").hidden = !manager;
+        find("[data-cb-title]").textContent = manager ? "Manage cookbooks" : "Cookbooks";
+        library.classList.toggle("cb-manager", manager);
+        root.prepend(find(".cb-return"));
+        find(".cb-return").hidden = !manager;
+    }
     search.value = safeStorageGet(sessionStorage, scope + "query") || "";
     insights.open = safeStorageGet(localStorage, scope + "insights") === "open";
-    insights.ontoggle = () => safeStorageSet(localStorage, scope + "insights", insights.open ? "open" : "closed");
+    insights.ontoggle = () => {
+        safeStorageSet(localStorage, scope + "insights", insights.open ? "open" : "closed");
+    };
 
     function element(tag, text, className) {
         const node = document.createElement(tag);
@@ -50,24 +72,44 @@
     }
 
     function image(row) {
-        if (!row.image) return null;
-        const img = new Image();
-        img.alt = "";
-        img.loading = "lazy";
-        img.decoding = "async";
-        img.onerror = () => img.remove();
-        if (row.srcset) img.srcset = row.srcset;
-        img.sizes = "(max-width: 599px) 46vw, (max-width: 899px) 31vw, 23vw";
-        img.src = row.image;
-        return img;
+        return cookbookImage(row, list ? "80px" : "(max-width: 599px) 46vw, (max-width: 899px) 31vw, 23vw");
     }
 
-    async function get(view, id = "") {
+    async function streamedBook(response) {
+        const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+        let buffer = "";
+        async function next() {
+            while (!buffer.includes("\n")) {
+                const {done, value} = await reader.read();
+                if (done) throw new Error("Incomplete cookbook.");
+                buffer += value;
+            }
+            const end = buffer.indexOf("\n");
+            const part = JSON.parse(buffer.slice(0, end));
+            buffer = buffer.slice(end + 1);
+            return part;
+        }
+        const preview = await next();
+        preview.complete = async () => {
+            const rows = preview.cards.slice();
+            while (rows.length < preview.book.count) rows.push(...await next());
+            if (rows.length !== preview.book.count) throw new Error("Invalid cookbook size.");
+            return rows;
+        };
+        return preview;
+    }
+
+    async function get(view, id = "", signal) {
         const url = new URL(root.dataset.url, location.origin);
         url.searchParams.set("view", view);
         if (id) url.searchParams.set("id", id);
-        const response = await fetch(url, {headers: {"X-Requested-With": "fetch"}});
+        const initial = window.initialCookbooks;
+        if (view !== "choices") delete window.initialCookbooks;
+        const response = (initial?.url === url.href && await initial.response) ||
+            await fetch(url, {signal, cache:"no-store", headers: {"X-Requested-With": "fetch",
+                Accept:view === "cards" ? "application/x-ndjson" : "application/json"}});
         if (!response.ok || response.redirected) throw new Error("Couldn’t load cookbooks.");
+        if (response.headers.get("Content-Type")?.includes("application/x-ndjson")) return streamedBook(response);
         return response.json();
     }
 
@@ -91,7 +133,7 @@
         return item;
     }
 
-    function renderLibrary() {
+    function renderLibrary(reset = false) {
         if (!books) return;
         const query = normalize(search.value);
         const shown = books.filter(book => !query || book.search.includes(query));
@@ -109,7 +151,7 @@
         sort.title = "Sort cookbooks by " + orders[order];
         find(".cb-bar strong").textContent = query ? "Results" : "All Cookbooks";
         find(".cb-count").textContent = shown.length;
-        find(".cb-books").replaceChildren(...shown.map(book => book.node ||= card(book)));
+        collection.render(shown, reset);
         const empty = find(".cb-empty");
         empty.hidden = !!shown.length;
         empty.querySelector("h3").textContent = books.length ? "No matching cookbooks" : "Create your first cookbook";
@@ -118,12 +160,14 @@
         const action = empty.querySelector("button");
         action.textContent = books.length ? "Clear search" : "New Cookbook";
         action.onclick = books.length ? () => { search.value = ""; search.oninput(); search.focus(); } : () => edit();
-        insights.hidden = !books.length;
-        find(".cb-library .cb-manage").hidden = !books.length;
+        insights.hidden = manager || !books.length;
+        if (!insights.hidden) renderInsights();
+        find(".cb-library .cb-manage").hidden = manager || !books.length;
     }
 
     function renderInsights() {
-        if (!books.length) return;
+        if (!books?.length || books === insightBooks) return;
+        insightBooks = books;
         const largest = books.reduce((a, b) => b.count > a.count ? b : a);
         const stats = [
             ["Total cookbooks", books.length],
@@ -156,12 +200,13 @@
                 order = key;
                 safeStorageSet(sessionStorage, scope + "sort", key);
                 sheet.close();
-                renderLibrary();
+                renderLibrary(true);
                 scroller.scrollTop = 0;
             });
             choice.setAttribute("aria-pressed", String(key === order));
             options.append(choice);
         }
+        collection?.display(options, () => sheet.close());
         options.querySelector('[aria-pressed="true"]')?.focus();
     }
 
@@ -171,7 +216,8 @@
             ensureImportCookbookMenuOption(book);
             setImportCookbookDestination({cookbookId: book.id, cookbookName: book.name});
         }
-        openAppPage("importPage");
+        if (document.getElementById("importPage")) openAppPage("importPage");
+        else location.assign("/#importPage");
     }
 
     async function submit(control, url, values, method, message) {
@@ -295,6 +341,7 @@
     function recipeActions(row) {
         modal(row.name);
         const editor = button("View or edit recipe", () => {
+            browser?.remember();
             sheet.close();
             openRecipeEditPageFallback(editor, row.url);
         });
@@ -318,7 +365,11 @@
 
     function renderMenu() {
         const menu = find(".cb-menu");
-        menu.replaceChildren();
+        if (menu.childElementCount) return;
+        const sectionKey = scope + "sections:" + current.id;
+        let collapsed;
+        try { collapsed = new Set(JSON.parse(safeStorageGet(sessionStorage, sectionKey) || "[]")); }
+        catch { collapsed = new Set(); }
         for (const link of data.links) menu.append(externalLink(link.name, link.url));
         const sections = new Map(data.sections.map(name => [name, []]));
         for (const row of data.cards) {
@@ -329,12 +380,24 @@
         for (const [name, rows] of sections) {
             if (!rows.length) continue;
             const group = element("details");
-            group.open = true;
+            group.open = !collapsed.has(name);
+            group.ontoggle = () => {
+                if (group.open) collapsed.delete(name);
+                else collapsed.add(name);
+                safeStorageSet(sessionStorage, sectionKey, JSON.stringify([...collapsed]));
+            };
             group.append(element("summary", name + " · " + rows.length));
             for (const row of rows) {
                 const item = element("article");
                 const photo = image(row);
-                if (photo) item.append(photo);
+                if (photo) {
+                    photo.sizes = "110px";
+                    photo.loading = "lazy";
+                    if (row.srcset) photo.srcset = row.srcset;
+                    photo.src = row.image;
+                    photo.onerror = () => photo.remove();
+                    item.append(photo);
+                }
                 const body = element("div");
                 const title = element("a", row.name);
                 title.href = recipeEditPageUrl(row.url);
@@ -364,8 +427,9 @@
     function go(book, mode = "") {
         sheet.close();
         if (!library.hidden) {
-            safeStorageSet(sessionStorage, scope + "scroll", String(scroller.scrollTop));
+            safeStorageSet(sessionStorage, scope + (manager ? "managerScroll" : "scroll"), String(scroller.scrollTop));
         }
+        if (current && !find(".cb-recipes").hidden) browser?.remember();
         const id = book ? encodeURIComponent(book.id) : "";
         const hash = "cookbooksCard/" + id + (mode ? "/" + mode : "");
         appShellUpdateHash(hash, !!current && mode !== "manage");
@@ -374,6 +438,7 @@
 
     async function manage(id) {
         page.classList.add("cb-managing");
+        root.prepend(find(".cb-return"));
         find(".cb-return").hidden = false;
         await openAppPage("cookbooksPage", {fullCookbooks: true, updateHash: false, scroll: false,
             targetId: "cookbooksCard", lazySection: "cookbooks"});
@@ -398,10 +463,10 @@
             tab.setAttribute("aria-pressed", String(tab.dataset.cb === (menu ? "menu" : "recipes")));
         }
         if (menu) {
-            renderMenu();
+            if (!data.complete) renderMenu();
             counter.textContent = recipeCount(current.count);
         } else {
-            counter.textContent = recipeCount(detail.querySelectorAll(".mr-card").length);
+            counter.textContent = recipeCount(Number(detail.dataset.total));
         }
     }
 
@@ -409,14 +474,17 @@
         find(".cb-detail h2").textContent = current.name;
         find(".cb-tabs").hidden = !current.menu;
         const holder = find(".cb-recipes");
+        browser?.destroy();
+        find(".cb-menu").replaceChildren();
         holder.replaceChildren(find("#cbBrowser").content.cloneNode(true));
         browser = createMobileRecipeBrowser(holder.firstElementChild, {
             id: current.id, actions: recipeActions, add: () => addRecipes(current),
             updateCount: count => {
+                detail.dataset.total = count;
                 if (!holder.hidden) counter.textContent = recipeCount(count);
             },
         });
-        browser.setCards(data.cards);
+        browser.setCards(data.cards, !!data.complete);
     }
 
     async function open() {
@@ -430,108 +498,143 @@
         find("#mobileBookSheet")?.close();
         busy.hidden = true;
         error.hidden = true;
-        library.hidden = !!rawId || mode === "manage";
+        library.hidden = !!rawId || mode === "manage" || mode === "tools";
         detail.hidden = true;
         try {
             const id = decodeURIComponent(rawId || "");
-            if (mode === "manage") {
+            if ((mode === "manage" && id) || mode === "tools") {
                 await manage(id);
                 return;
             }
-            if (!books) {
-                busy.hidden = false;
-                find(".cb-books").replaceChildren();
-                find(".cb-empty").hidden = insights.hidden = find(".cb-library .cb-manage").hidden = true;
-                libraryRequest ||= get("library");
-                const response = await libraryRequest;
-                if (ticket !== revision) return;
-                books = response.books;
-                for (const book of books) book.search = normalize([book.name, ...book.titles].join(" "));
-                renderInsights();
-                renderLibrary();
-            }
-            const book = books.find(item => item.id === id);
-            if (!book) {
-                if (id) appShellUpdateHash("cookbooksCard", true);
-                current = data = browser = null;
+            if (!id) {
+                pendingCards?.abort();
+                pendingCards = null;
+                library.hidden = false;
+                current = data = null;
+                browser?.destroy();
+                browser = null;
                 find(".cb-recipes").replaceChildren();
                 find(".cb-menu").replaceChildren();
-                library.hidden = false;
-                if (!page.hidden) scroller.scrollTop = Number(safeStorageGet(sessionStorage, scope + "scroll")) || 0;
+                const rebuild = !collection || manager !== (mode === "manage") || !books;
+                setupCollection(mode === "manage");
+                find(".cb-return").hidden = !manager;
+                if (!books) {
+                    busy.hidden = false;
+                    grid.replaceChildren();
+                    find(".cb-empty").hidden = insights.hidden = find(".cb-library .cb-manage").hidden = true;
+                    libraryRequest ||= get("library");
+                    const response = await libraryRequest;
+                    if (ticket !== revision) return;
+                    books = response.books;
+                    for (const book of books) book.search = normalize([book.name, ...book.titles].join(" "));
+                }
+                if (rebuild) renderLibrary();
+                if (!page.hidden) scroller.scrollTop = Number(safeStorageGet(sessionStorage,
+                    scope + (manager ? "managerScroll" : "scroll"))) || 0;
                 return;
             }
-            if (book !== current || !data) {
+            if (id !== current?.id || !data) {
                 busy.hidden = false;
-                find(".cb-return").hidden = false;
-                const response = await get("cards", id);
+                // A page can be activated by both hash restoration and shell startup.
+                // Share that request, but discard late responses for a different book.
+                if (pendingCards?.id !== id) {
+                    pendingCards?.abort();
+                    const controller = new AbortController();
+                    pendingCards = {id, abort:() => controller.abort(), result:get("cards", id, controller.signal)};
+                }
+                const response = await pendingCards.result;
                 if (ticket !== revision) return;
                 data = response;
-                current = book;
+                current = books?.find(item => item.id === id) || response.book;
                 current.menu ||= data.links.length > 0 || data.cards.some(row => row.section || row.price || row.orderUrl);
+                detail.dataset.total = current.count;
                 showDetail();
+                scroller.scrollTop = 0;
             }
-            find(".cb-return").hidden = true;
+            busy.hidden = true;
             detail.hidden = false;
-            selectView(mode === "menu" && book.menu);
-            if (!page.hidden) await browser.open();
+            selectView(mode === "menu" && current.menu);
+            if (data.complete) {
+                const snapshot = data;
+                detail.setAttribute("aria-busy","true");
+                counter.textContent = "Loading " + recipeCount(current.count) + "…";
+                snapshot.remaining ||= snapshot.complete();
+                const cards = await snapshot.remaining;
+                if (ticket !== revision) return;
+                snapshot.cards = cards;
+                delete snapshot.complete;
+                delete snapshot.remaining;
+                current.menu ||= cards.some(row => row.section || row.price || row.orderUrl);
+                find(".cb-tabs").hidden = !current.menu;
+                browser.setCards(cards);
+                selectView(mode === "menu" && current.menu);
+            }
+            if (!page.hidden) browser.open();
         } catch (err) {
             if (ticket !== revision) return;
+            data = null;
             error.hidden = false;
             error.querySelector("p").textContent = "Couldn’t load this collection.";
             find(".cb-return").hidden = !rawId && mode !== "manage";
             console.warn("Cookbook library", err);
         } finally {
             if (ticket === revision) {
+                detail.removeAttribute("aria-busy");
                 busy.hidden = true;
-                libraryRequest = null;
+                libraryRequest = pendingCards = null;
             }
         }
     }
 
     function invalidate() {
-        books = data = libraryRequest = null;
+        pendingCards?.abort();
+        books = data = libraryRequest = insightBooks = pendingCards = null;
         revision++;
-        if (!page.hidden && mobile.matches && !page.classList.contains("cb-managing")) return open();
+        if (!page.hidden && !page.classList.contains("cb-managing")) return open();
     }
 
     function back() {
         const manageBook = page.classList.contains("cb-managing") && location.hash.split("/")[1];
-        appShellUpdateHash(manageBook ? "cookbooksCard/" + manageBook : "cookbooksCard", true);
+        const allTools = page.classList.contains("cb-managing") && !manageBook;
+        appShellUpdateHash(manageBook ? "cookbooksCard/" + manageBook :
+            allTools || (current && manager) ? "cookbooksCard//manage" : "cookbooksCard", true);
         open();
     }
 
     search.oninput = () => {
         safeStorageSet(sessionStorage, scope + "query", search.value);
-        renderLibrary();
+        renderLibrary(true);
         scroller.scrollTop = 0;
-        safeStorageRemove(sessionStorage, scope + "scroll");
+        safeStorageRemove(sessionStorage, scope + (manager ? "managerScroll" : "scroll"));
     };
     const commands = {
         new: () => edit(), sort: sortBooks, import: () => importRecipes(), close: () => sheet.close(),
         view: () => {
             list = !list;
-            safeStorageSet(localStorage, scope + "view", list ? "list" : "grid");
-            renderLibrary();
+            safeStorageSet(localStorage, scope + (manager ? "management" : "library") + ":view", list ? "list" : "grid");
+            library.classList.toggle("cb-list", list);
+            const toggle = find('[data-cb="view"]');
+            toggle.title = list ? "Switch to grid view" : "Switch to list view";
+            toggle.setAttribute("aria-label", toggle.title);
         },
         recipes: () => go(current), menu: () => go(current, "menu"),
         add: () => addRecipes(current), actions: () => actions(current),
-        manage: () => go(null, "manage"), advanced: () => go(current, "manage"), retry: open,
+        tools: () => go(null, "tools"), manage: () => go(null, "manage"), advanced: () => go(current, "manage"), retry: open,
     };
     for (const control of root.querySelectorAll("[data-cb]")) control.onclick = commands[control.dataset.cb];
     for (const control of root.querySelectorAll(".cb-back")) control.onclick = back;
 
-    mobile.addEventListener("change", () => {
-        root.hidden = !mobile.matches;
-        sheet.close();
-        find("#mobileBookSheet")?.close();
-        if (page.hidden) return;
-        if (mobile.matches) open();
-        else openAppPage("cookbooksPage", {updateHash: false, scroll: false});
-    });
+    topButton.onclick = () => {
+        scroller.scrollTop = 0;
+        (detail.hidden ? search : find(".cb-detail .cb-back")).focus({preventScroll:true});
+    };
+    scroller.addEventListener("scroll", () => {
+        topButton.hidden = page.hidden || scroller.scrollTop < scroller.clientHeight * 1.5;
+    }, {passive:true});
     window.addEventListener("pageshow", event => { if (event.persisted) invalidate(); });
-    root.hidden = !mobile.matches;
+    root.hidden = false;
     window.mobileCookbooks = {
-        active: () => mobile.matches, open, invalidate,
+        active: () => true, open, invalidate, create: () => edit(),
         syncFavorite: (url, favorite) => browser?.syncFavorite(url, favorite),
     };
 })();

@@ -454,7 +454,7 @@ def clean_recipe_sections(value):
     return sections
 
 
-def clean_recipe_record(value, *, choices_only=False):
+def clean_recipe_record(value, *, choices_only=False, card_only=False):
     if isinstance(value, str):
         value = {"url": value}
 
@@ -469,6 +469,20 @@ def clean_recipe_record(value, *, choices_only=False):
 
     name = clean_text(value.get("name")) or url
     source_href = clean_text(value.get("source_href")) or url
+    if card_only:
+        # Keep fields used for search, menu matching and display. Never hydrate
+        # notes, equipment, steps or scaling options for a collection card.
+        return {
+            "url": url, "name": name, "source_href": source_href,
+            "cover_image": clean_cover_image(value.get("cover_image")),
+            "rating": clean_recipe_rating(value.get("rating")),
+            "categories": clean_custom_categories(value.get("categories")),
+            "custom_categories": clean_custom_categories(value.get("custom_categories")),
+            **{field: clean_text(value.get(field)) for field in (
+                *COOKBOOK_RECIPE_METADATA_FIELDS, *COOKBOOK_CATEGORY_FIELDS, "description", "cook_time"
+            )},
+            **{field: bool(value.get(field)) for field in COOKBOOK_RECIPE_BOOLEAN_METADATA_FIELDS},
+        }
     if choices_only:
         # Section lookup also matches menu URLs, IDs and item names.
         return {
@@ -1703,8 +1717,34 @@ def menu_store_item_matches_cookbook(item, cookbook_id=""):
     return not item_cookbook_id or not active_cookbook_id or item_cookbook_id == active_cookbook_id
 
 
+def indexed_menu_store(store):
+    """Build one request-local lookup. First match in saved order wins, even across aliases."""
+    store = store or {}
+    urls, identifiers, names = {}, {}, {}
+    for position, item in enumerate(store.get("items", [])):
+        if not isinstance(item, dict):
+            continue
+        for key in menu_store_url_keys(item):
+            urls.setdefault(key, (position, item))
+        for key in menu_store_item_identifiers(item):
+            identifiers.setdefault(key, (position, item))
+        names.setdefault(normalized_label_key(item.get("item_name")), []).append((position, item))
+    return dict(store, _card_index=(urls, identifiers, names, menu_store_section_lookup(store)))
+
+
 def menu_store_item_for_recipe(recipe, menu_store, cookbook_id=""):
     recipe = recipe if isinstance(recipe, dict) else {}
+    index = (menu_store or {}).get("_card_index")
+    if index:
+        urls, identifiers, names, _ = index
+        for table, keys in ((urls, menu_store_url_keys(recipe)), (identifiers, menu_store_item_identifiers(recipe))):
+            first = min((table[k] for k in keys if k in table), key=lambda pair: pair[0], default=None)
+            if first:
+                return first[1]
+        candidates = (pair for field in ("name", "menu_item_name", "item_name")
+                      if (key := normalized_label_key(recipe.get(field)))
+                      for pair in names.get(key, ()) if menu_store_item_matches_cookbook(pair[1], cookbook_id))
+        return min(candidates, key=lambda pair: pair[0], default=(0, {}))[1]
     all_items = [
         item
         for item in (menu_store or {}).get("items", [])
@@ -1750,7 +1790,8 @@ def apply_menu_store_metadata_to_recipe(recipe, menu_store, cookbook_id=""):
     if not item:
         return recipe
 
-    sections_by_id = menu_store_section_lookup(menu_store)
+    index = (menu_store or {}).get("_card_index")
+    sections_by_id = index[3] if index else menu_store_section_lookup(menu_store)
     menu_section = (
         clean_text(item.get("menu_section"))
         or sections_by_id.get(clean_text(item.get("menu_section_id")), "")
@@ -1838,7 +1879,7 @@ def prepare_cookbook_menu_view(view):
     return view
 
 
-def normalize_cookbooks_payload(payload, *, choices_only=False):
+def normalize_cookbooks_payload(payload, *, choices_only=False, card_only=False):
     cookbooks = []
     seen_ids = set()
     raw_cookbooks = payload.get("cookbooks", []) if isinstance(payload, dict) else []
@@ -1861,7 +1902,7 @@ def normalize_cookbooks_payload(payload, *, choices_only=False):
         seen_recipes = set()
 
         for recipe in cookbook.get("recipes", []):
-            record = clean_recipe_record(recipe, choices_only=choices_only)
+            record = clean_recipe_record(recipe, choices_only=choices_only, card_only=card_only)
             if not record:
                 continue
 
@@ -1890,6 +1931,11 @@ def normalize_cookbooks_payload(payload, *, choices_only=False):
 
 def load_cookbooks():
     return normalize_cookbooks_payload(load_cookbooks_raw_payload())
+
+
+def cookbook_card_catalog():
+    """Read-only projection. Mutations must always load the complete cookbook."""
+    return normalize_cookbooks_payload(load_cookbooks_raw_payload(), card_only=True)
 
 
 def clear_cookbook_request_cache():

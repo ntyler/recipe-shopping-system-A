@@ -14,7 +14,7 @@
         {{ shell.app_icon("recipes") }}<span>Recipes</span>
     </a>
     <a class="app-mobile-nav-link reading-in-drawer{% if active_item == 'cookbooks' %} is-active{% endif %}"
-       href="{{ '#cookbooksCard' if in_shell else home_href ~ '#cookbooksCard' }}"
+       href="{{ '#cookbooksCard' if in_shell else cookbook_library_path|default(home_href) ~ '#cookbooksCard' }}"
        {% if in_shell %}data-app-nav-link data-app-nav-action="app-page" data-app-page-target="cookbooksPage" data-app-nav-target="cookbooksCard" data-app-nav-lazy-section="cookbooks"{% endif %}>
         {{ shell.app_icon("cookbooks") }}<span>Cookbooks</span>
     </a>

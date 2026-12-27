@@ -7,6 +7,7 @@
 {% set app_body_class = "account-action-token" if password_reset_token|default("") or two_factor_recovery_token|default("") or account_delete_token|default("") else "" %}
 
 {% block app_head %}
+{% include "includes/cookbook_preload.html" %}
 <script>
     // Hash routes never reach Flask. Start the authenticated library request as
     // soon as the browser knows the destination, in parallel with app assets.
@@ -418,6 +419,7 @@ data-app-initial-page="{{ initial_app_page|default('') }}"
 <script src="{{ url_for('static', filename='js/settings-workspace.js', v=settings_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/subscription-plans.js') }}"></script>
 <script src="{{ url_for('static', filename='js/home-address.js', v=home_address_js_version) }}"></script>
+<script src="{{ url_for('static', filename='js/cookbook-collection.js') }}"></script>
 <script src="{{ url_for('static', filename='js/mobile-recipes.js', v=mobile_recipes_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/recipe-library.js', v=library_js_version) }}"></script>
 {% if current_user and current_user.is_admin %}

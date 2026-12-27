@@ -182,6 +182,8 @@ def test_assignment_currency_without_optional_price(monkeypatch, tmp_path):
         await preview.locator('[data-preview-action=edit]:visible').waitFor();
         await ready();
         await page.reload();
+        // Reload starts in preview. Load the editor before inspecting its saved fields.
+        await click('Back to Editor');
         await page.locator('#recipeEditIngredientCount').filter({hasText:/\(10\)/}).waitFor({state:'attached'});
         assert.equal(await page.locator('#recipeEditMenuPriceCurrency').inputValue(),'EUR');
         assert.equal(await page.locator('#recipeEditMenuPrice').inputValue(),'');

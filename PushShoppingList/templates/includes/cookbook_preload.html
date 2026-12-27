@@ -1,0 +1,18 @@
+<script>
+    // Start the scoped summary request in parallel with the shared application shell.
+    if (location.pathname === {{ url_for('main_bp.cookbooks_page')|tojson }} ||
+            /^#cookbooks(Card|Page)(\/|$)/.test(location.hash)) {
+        const [, key, mode] = location.hash.split("/");
+        if (mode !== "tools" && !(key && mode === "manage")) {
+            try {
+                const url = new URL({{ url_for('main_bp.cookbooks_section')|tojson }}, location.href);
+                url.searchParams.set("view", key ? "cards" : "library");
+                if (key) url.searchParams.set("id", decodeURIComponent(key));
+                const response = fetch(url, {cache:"no-store", priority:"high",
+                    headers:{"X-Requested-With":"fetch", Accept:key ? "application/x-ndjson" : "application/json"}}).catch(() => null);
+                window.initialCookbooks = {url:url.href, response};
+                addEventListener("hashchange", () => { delete window.initialCookbooks; }, {once:true});
+            } catch { /* The normal handler reports malformed links. */ }
+        }
+    }
+</script>

@@ -1,0 +1,35 @@
+{% extends "layouts/app_layout.html" %}
+{% import "includes/app_shell_macros.html" as shell %}
+{% set app_page_title = "Cookbooks · AI Pantry" %}
+{% set app_active_nav_item = "cookbooks" %}
+{% set app_search_id = "cookbooksGlobalSearch" %}
+{% set app_shell_mode = "route" %}
+{% block app_head %}
+<link rel="preload" as="style" href="{{ url_for('static', filename='css/app.css') }}">
+<link rel="preload" as="script" href="{{ url_for('static', filename='js/app.js') }}">
+{% include "includes/cookbook_preload.html" %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/mobile-recipes.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/mobile-cookbooks.css') }}">
+{% endblock %}
+{% block app_body_attributes %}
+data-user-id="{{ current_user.user_id if current_user else '' }}"
+data-app-initial-page="cookbooksPage"
+{% endblock %}
+{% block app_content %}
+<section id="cookbooksPage" class="app-page-workspace app-page-workspace-cookbooks" data-app-page-workspace>
+    {% include "sections/mobile_cookbooks.html" %}
+    <div class="app-page-layout">
+        <div class="app-page-main-column">
+            <div id="cookbooksCard" class="app-card lazy-section-placeholder" hidden
+                 data-lazy-section="cookbooks" data-lazy-url="{{ url_for('main_bp.cookbooks_section') }}" aria-busy="false">
+                <div class="lazy-section-status" data-lazy-section-status aria-live="polite"></div>
+            </div>
+        </div>
+    </div>
+</section>
+{% endblock %}
+{% block app_scripts %}
+<script src="{{ url_for('static', filename='js/cookbook-collection.js') }}"></script>
+<script src="{{ url_for('static', filename='js/mobile-recipes.js') }}"></script>
+<script src="{{ url_for('static', filename='js/mobile-cookbooks.js') }}"></script>
+{% endblock %}

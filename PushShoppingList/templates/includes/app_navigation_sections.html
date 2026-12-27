@@ -33,7 +33,7 @@
     <span class="app-nav-text">Menus</span>
 </a>
 <a class="app-nav-link{% if active_item == 'cookbooks' %} is-active{% endif %}"
-   href="{{ '#cookbooksCard' if in_shell else home_href ~ '#cookbooksCard' }}"
+   href="{{ '#cookbooksCard' if in_shell else cookbook_library_path|default(home_href) ~ '#cookbooksCard' }}"
    aria-label="Cookbooks"
    title="Cookbooks"
    data-tooltip="Cookbooks"

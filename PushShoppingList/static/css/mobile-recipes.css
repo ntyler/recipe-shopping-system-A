@@ -28,6 +28,9 @@
         #cookbooksCard .cookbook-menu-recipe-actions .secondary { grid-column: 1 / -1; }
     }
 
+}
+
+@media screen {
     #mobileBookRecipes {
         color: var(--app-text);
         min-width: 0;

@@ -3,6 +3,7 @@ import json
 import os
 import re
 import uuid
+from itertools import islice
 from collections import Counter
 from copy import deepcopy
 from datetime import date
@@ -54,7 +55,7 @@ from PushShoppingList.services.food_rules_service import shopping_item_food_rule
 from PushShoppingList.services.food_rules_service import shopping_rules
 from PushShoppingList.services.feedback_service import feedback_dashboard_for_user
 from PushShoppingList.services.guest_session_service import GuestSessionStorageError, is_guest_session
-from PushShoppingList.services.cookbook_service import cookbook_view
+from PushShoppingList.services.cookbook_service import cookbook_view, cookbook_card_catalog, indexed_menu_store
 from PushShoppingList.services.cookbook_service import apply_menu_store_metadata_to_recipe
 from PushShoppingList.services.cookbook_service import merged_cookbook_menu_section_choices
 from PushShoppingList.services.cookbook_service import duration_minutes
@@ -174,7 +175,7 @@ from PushShoppingList.services.recipe_edit_service import PDF_KIND_GENERATED_REC
 from PushShoppingList.services.recipe_edit_service import PDF_KIND_WEBPAGE_BACKUP
 from PushShoppingList.services.recipe_edit_service import normalize_recipe_pdf_storage_metadata
 from PushShoppingList.services.recipe_edit_service import load_recipe_output
-from PushShoppingList.services.recipe_edit_service import load_recipe_output_metadata
+from PushShoppingList.services.recipe_edit_service import load_recipe_output_metadata, recipe_metadata_reader
 from PushShoppingList.services.recipe_edit_service import save_recipe_output
 from PushShoppingList.services.recipe_edit_service import delete_generated_recipe_pdf_for_recipe_deletion
 from PushShoppingList.services.product_selection_service import product_choices_by_item
@@ -6936,17 +6937,23 @@ def recipe_search_terms(saved, record, ingredient_record, assignment):
 
 
 def mobile_recipe_cards(cookbook=None, menu_store=None, *, discovery=False, only_url=None):
+    return list(iter_recipe_cards(cookbook, menu_store, discovery=discovery, only_url=only_url))
+
+
+def iter_recipe_cards(cookbook=None, menu_store=None, *, discovery=False, only_url=None):
     """Read the current workspace's collection without building the full editors."""
     index = {} if cookbook else cookbook_recipe_index()
     ingredients = load_recipe_ingredients()
-    cards = []
     rows = cookbook["recipes"] if cookbook else recipe_url_rows()
+    if cookbook:
+        menu_store = indexed_menu_store(menu_store)
+    metadata = recipe_metadata_reader(len(rows)) if cookbook else load_recipe_output_metadata
     for row in rows:
         url = row["url"]
         if only_url is not None and url != only_url:
             continue
         key = normalize_recipe_url_key(url)
-        saved = load_recipe_output_metadata(url) or {}
+        saved = metadata(url) or {}
         record = index.get("records_by_key", {}).get(key, {})
         if cookbook:
             record = apply_menu_store_metadata_to_recipe(row.copy(), menu_store, cookbook["id"])
@@ -6958,7 +6965,7 @@ def mobile_recipe_cards(cookbook=None, menu_store=None, *, discovery=False, only
             book = re.sub(r"[-_]", " ", book).title()
 
         if cookbook:
-            cover = cookbook_cover_image_for_view(row, saved, ingredients.get(key), variants=("thumb", "card"))
+            cover = cookbook_thumbnail(url, saved, ingredients.get(key), row)
         else:
             cover = recipe_cover_image_for_view(url, saved, ingredients.get(key), variants=("thumb", "card"))
         calories = recipe_view_nutrition_summary(saved.get("nutrition"))["calories"]
@@ -6968,7 +6975,7 @@ def mobile_recipe_cards(cookbook=None, menu_store=None, *, discovery=False, only
         profiles = saved.get("dietary_profiles") or record.get("dietary_profiles") or []
         if isinstance(profiles, str):
             profiles = [profiles]
-        cards.append({
+        card = {
             "url": url,
             "name": (saved.get("recipe_title") if cookbook else "") or row["name"],
             "search_terms": recipe_search_terms(saved, record, ingredients.get(key), assignment),
@@ -6992,7 +6999,7 @@ def mobile_recipe_cards(cookbook=None, menu_store=None, *, discovery=False, only
             "updated": saved.get("updated_at") or saved.get("last_modified"),
             "image": cover.get("card_url") or cover.get("thumb_url") or cover.get("src"),
             "srcset": cover.get("srcset"),
-        })
+        }
         if discovery:
             # Internal only. Never expose the stored recipe, notes or raw
             # ingredient records through the public cards response.
@@ -7018,7 +7025,7 @@ def mobile_recipe_cards(cookbook=None, menu_store=None, *, discovery=False, only
                     "quantity": recipe_base_ingredient_quantity(item, source),
                     "unit": recipe_base_ingredient_unit(item, source),
                 })
-            cards[-1].update(
+            card.update(
                 _food_scope=food_answers.source_key(saved, url) if saved else "",
                 _food_context=rule_analysis.culinary_context(saved or source),
                 ingredients=rows_for_matching, servings=recipe_base_servings(source),
@@ -7029,8 +7036,8 @@ def mobile_recipe_cards(cookbook=None, menu_store=None, *, discovery=False, only
                 calorie_basis=recipe_view_nutrition_summary(saved.get("nutrition"))["serving_basis"],
             )
         if cookbook:
-            cards[-1].update(mobile_menu_item_fields(record, saved))
-    return cards
+            card.update(mobile_menu_item_fields(record, saved))
+        yield card
 
 
 @main_bp.route("/recipes")
@@ -7134,9 +7141,39 @@ def shared_recipe_pdfs_section():
     return response
 
 
+@main_bp.route("/cookbooks")
+def cookbooks_page():
+    """Direct visits need the shared navigation, without the dashboard and other workspaces."""
+    response = make_response(render_template(
+        "cookbooks.html", current_user=current_public_user(), is_guest_demo=is_guest_session(),
+        app_css_version=static_asset_version("css/app.css"), app_js_version=static_asset_version("js/app.js"),
+    ))
+    response.cache_control.private = True
+    response.cache_control.no_store = True
+    return response
+
+
+def cookbook_thumbnail(url, *sources):
+    """Let the private image endpoint resolve and revalidate local WebP only on demand."""
+    for source in sources:
+        cover = (source or {}).get("cover_image")
+        if not isinstance(cover, dict):
+            continue
+        src = str(cover.get("url") or "")
+        if cover.get("path") or src.startswith("/recipe_cover_image?"):
+            thumb = recipe_cover_image_url(url, variant="thumb")
+            card = recipe_cover_image_url(url, variant="card")
+            return {"card_url": card, "srcset": f"{thumb} 240w, {card} 640w"}
+        if src.startswith("/static/"):
+            return local_static_image_variants(src, variants=("thumb", "card"))
+        if src.startswith("https://") and remote_cover_card_path(src).is_file():
+            return {"card_url": recipe_cover_image_url(url, variant="card")}
+    return {}
+
+
 def mobile_cookbook_library():
     """List memberships and resolve just one cover per book, in saved order."""
-    books = load_cookbooks()["cookbooks"]
+    books = cookbook_card_catalog()["cookbooks"]
     assigned = {normalize_recipe_url_key(row["url"]) for book in books for row in book["recipes"]}
     unassigned = [row for row in recipe_url_rows() if normalize_recipe_url_key(row["url"]) not in assigned]
     if unassigned:
@@ -7147,15 +7184,16 @@ def mobile_cookbook_library():
     menu_ids = {item.get("cookbook_id") for group in ("menus", "pdf_logs") for item in store.get(group, [])}
     ingredients = load_recipe_ingredients()
     summaries = []
+    metadata = recipe_metadata_reader(len(assigned))
     for book in books:
         rows = book["recipes"]
         cover = {}
         for row in rows:
             url = row["url"]
             meta = ingredients.get(normalize_recipe_url_key(url))
-            cover = cookbook_cover_image_for_view(row, recipe_meta=meta, variants=("thumb", "card"))
+            cover = cookbook_thumbnail(url, meta, row)
             if not cover:
-                cover = recipe_cover_image_for_view(url, load_recipe_output_metadata(url), variants=("thumb", "card"))
+                cover = cookbook_thumbnail(url, metadata(url))
             if cover:
                 break
         summaries.append({
@@ -7173,9 +7211,9 @@ def mobile_cookbook_library():
     return summaries
 
 
-def mobile_cookbook_detail(book):
+def mobile_cookbook_detail(book, *, stream=False):
     store = load_menu_store()
-    cards = mobile_recipe_cards(book, store)
+    cards = [] if stream else mobile_recipe_cards(book, store)
     links = []
     for menu in store.get("menus", []):
         if menu.get("cookbook_id") == book["id"] and menu.get("id"):
@@ -7189,7 +7227,29 @@ def mobile_cookbook_detail(book):
             if not re.match(r"^https?://", url, re.I):
                 continue
         links.append({"name": (log.get("pdf_title") or log.get("menu_title") or "Menu") + " (PDF)", "url": url})
-    return {"cards": cards, "links": links, "sections": merged_cookbook_menu_section_choices(book)}
+    detail = {"cards": cards, "links": links, "sections": merged_cookbook_menu_section_choices(book),
+            "book": {"id": book["id"], "name": book["name"], "count": len(book["recipes"]),
+                     "system": is_unclassified_cookbook(book),
+                     "menu": any(row.get("menu_id") or row.get("restaurant_id")
+                                 or row.get("source_type", "").startswith("menu_item") for row in book["recipes"])}}
+
+    if not stream:
+        return detail
+
+    # One authorized snapshot and one request. Never rebuild the full menu,
+    # re-read the cookbook, or restart enumeration between batches.
+    @stream_with_context
+    def batches():
+        rows = iter_recipe_cards(book, store)
+        detail["cards"] = list(islice(rows, 16))
+        yield json.dumps(detail, ensure_ascii=False) + "\n"
+        while True:
+            chunk = list(islice(rows, 96))
+            if not chunk:
+                break
+            yield json.dumps(chunk, ensure_ascii=False) + "\n"
+
+    return current_app.response_class(batches(), mimetype="application/x-ndjson")
 
 
 @main_bp.route("/sections/cookbooks")
@@ -7197,10 +7257,11 @@ def cookbooks_section():
     view = request.args.get("view")
     if view == "library":
         response = jsonify(books=mobile_cookbook_library())
+        response.cache_control.private = True
         response.cache_control.no_store = True
         return response
     if view in {"cards", "choices"}:
-        book = find_cookbook(load_cookbooks(), request.args.get("id", ""))
+        book = find_cookbook(cookbook_card_catalog(), request.args.get("id", ""))
         if not book:
             return jsonify(error="Cookbook not found."), 404
         if view == "choices":
@@ -7211,8 +7272,11 @@ def cookbooks_section():
                 if owner.get("cookbook_id") != book["id"]:
                     choices.append({"name": row["name"], "url": row["url"], "book": owner.get("cookbook_name")})
             response = jsonify(choices=choices)
+        elif request.headers.get("Accept") == "application/x-ndjson" and len(book["recipes"]) > 48:
+            response = mobile_cookbook_detail(book, stream=True)
         else:
             response = jsonify(mobile_cookbook_detail(book))
+        response.cache_control.private = True
         response.cache_control.no_store = True
         return response
     return render_template(

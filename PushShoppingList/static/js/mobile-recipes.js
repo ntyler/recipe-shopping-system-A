@@ -1,6 +1,5 @@
 function createMobileRecipeBrowser(root, cookbook) {
     "use strict";
-    const mobile = matchMedia("(max-width: 1099px)");
     const page = root.closest("[data-app-page-workspace]");
     const scroller = page.closest("[data-app-content]");
     const find = selector => root.querySelector(selector);
@@ -14,6 +13,7 @@ function createMobileRecipeBrowser(root, cookbook) {
     const collator = new Intl.Collator(undefined, {numeric: true, sensitivity: "base"});
     const byUrl = new Map();
     let records = [];
+    let loading = false;
     let state = {};
     try {
         state = JSON.parse(safeStorageGet(sessionStorage, key) || "{}") || {};
@@ -24,10 +24,15 @@ function createMobileRecipeBrowser(root, cookbook) {
     let favorites = state.favorites === true;
     let filters = state.filters || {};
     let restore = state.scroll || 0;
+    let anchor = state.anchor;
     let list = safeStorageGet(localStorage, key + ":view") === "list";
+    const collection = cookbookCollection(results, "cookbooks:" + recipeFavoriteSyncScope() + ":recipes",
+        makeCard, () => { restore = scroller.scrollTop = 0; save(); render(); }, key);
+    collection.display(find(".mr-sort"), () => sheet.close());
 
-    function save(scroll = 0) {
-        safeStorageSet(sessionStorage, key, JSON.stringify({order, favorites, filters, scroll}));
+    function save(scroll = 0, link = null) {
+        anchor = link && {url: link.dataset.recipeUrl, top: link.getBoundingClientRect().top};
+        safeStorageSet(sessionStorage, key, JSON.stringify({order, favorites, filters, scroll, anchor}));
     }
 
     function setView() {
@@ -57,15 +62,7 @@ function createMobileRecipeBrowser(root, cookbook) {
         get(".mr-more").setAttribute("aria-label", "Actions for " + row.name);
         get(".mr-more").onclick = () => cookbook.actions(row);
         if (row.image) {
-            const image = new Image();
-            image.alt = "";
-            image.loading = "lazy";
-            image.decoding = "async";
-            image.sizes = imageSize();
-            image.onerror = () => image.remove();
-            if (row.srcset) image.srcset = row.srcset;
-            image.src = row.image;
-            get(".mr-photo").append(image);
+            get(".mr-photo").append(cookbookImage(row, imageSize()));
         }
         const stars = get(".mr-rating");
         stars.setAttribute("aria-label", row.rating ? row.rating + " out of 5 stars" : "Unrated");
@@ -159,13 +156,12 @@ function createMobileRecipeBrowser(root, cookbook) {
         const criteria = {...filters, query: searchText(filters.query || "")};
         const visible = records.filter(row => matches(row, criteria, favorites));
         if (order !== "original") visible.sort(compare);
-        const nodes = visible.map(row => row.card ||= makeCard(row));
-        if (nodes.length !== results.childElementCount || nodes.some((node, i) => node !== results.children[i])) {
-            results.replaceChildren(...nodes);
-        }
-        cookbook.updateCount(visible.length);
+        collection.render(visible, resetScroll, loading, loading || resetScroll || !anchor ? null : restoreCard);
+        if (!loading) cookbook.updateCount(visible.length);
         updateToolbar();
-        if (!records.length) {
+        if (loading) {
+            showMessage("");
+        } else if (!records.length) {
             showMessage("This cookbook is empty.", "Add recipes", cookbook.add);
         } else if (!visible.length) {
             const noFavorites = favorites && !records.some(row => row.favorite);
@@ -180,29 +176,38 @@ function createMobileRecipeBrowser(root, cookbook) {
         }
         if (resetScroll) {
             scroller.scrollTop = 0;
+            restore = 0;
             save();
         }
     }
 
-    function setCards(cards) {
+    function setCards(cards, partial = false) {
+        loading = partial;
         records = cards;
         byUrl.clear();
         records.forEach(row => {
+            byUrl.set(row.url, row);
+            if (row.search !== undefined) return;
             row.search = recipeSearchIndex(row);
             row.added = Date.parse(row.added) || null;
             row.updated = Date.parse(row.updated) || null;
-            byUrl.set(row.url, row);
         });
-        prepareOptions();
+        if (partial && (order !== "original" || favorites || Object.keys(filters).length)) return;
+        if (!partial) {
+            prepareOptions();
+            if (sheet.open) updateCount();
+        }
         render();
     }
 
     function prepareOptions() {
+        const drafting = sheet.open ? draftFilters() : null;
         for (const field of ["book", "category", "cuisine", "profiles"]) {
             const options = [...new Set(records.flatMap(row => row[field]).filter(Boolean))].sort(collator.compare);
             const select = form.elements[field];
             select.closest("label").hidden = options.length === 0;
             select.replaceChildren(new Option("All", ""), ...options.map(value => new Option(value, value)));
+            if (drafting?.[field]) select.value = drafting[field];
         }
         for (const field of ["rating", "minutes", "calories"]) {
             form.elements[field].closest("label").hidden = !records.some(row => row[field] != null && row[field] > 0);
@@ -220,18 +225,27 @@ function createMobileRecipeBrowser(root, cookbook) {
         if (!sorts.some(o => !o.hidden && o.dataset.mrOrder === order)) order = "original";
     }
 
+    // Placeholder and real row heights can differ, particularly on narrow screens.
+    // Once the cards are mounted, align the link that opened the recipe editor.
+    function restoreCard() {
+        if (!anchor || page.hidden || root.closest("[hidden]")) return;
+        const link = byUrl.get(anchor.url)?.node?.querySelector(".mr-open");
+        if (!results.contains(link)) return;
+        scroller.scrollTop += link.getBoundingClientRect().top - anchor.top;
+        restore = scroller.scrollTop;
+        anchor = null;
+    }
     function open() {
-        if (page.hidden || page.classList.contains("rp-mode") || !mobile.matches) return;
-        scroller.scrollTop = restore;
-        restore = 0;
-        save();
+        if (page.hidden || page.classList.contains("rp-mode") || root.closest("[hidden]")) return;
+        if (restore > 0) scroller.scrollTop = restore;
+        if (!loading && !results.querySelector(".cb-slot")) restoreCard();
     }
 
     function syncFavorite(url, value) {
         const row = byUrl.get(url);
         if (!row || row.favorite === value) return;
         row.favorite = value;
-        if (row.card) setRecipeFavoriteButtonState(row.card.querySelector(".mr-heart"), value);
+        if (row.node) setRecipeFavoriteButtonState(row.node.querySelector(".mr-heart"), value);
         if (favorites) render();
     }
 
@@ -262,6 +276,10 @@ function createMobileRecipeBrowser(root, cookbook) {
     });
     let countTimer;
     function updateCount() {
+        if (loading) {
+            find("[data-local-count]").textContent = "Searching all recipes…";
+            return;
+        }
         const criteria = draftFilters();
         const count = records.filter(row => matches(row, criteria, form.elements.favorites.checked)).length;
         find("[data-local-count]").textContent = count + (count === 1 ? " match" : " matches");
@@ -300,10 +318,10 @@ function createMobileRecipeBrowser(root, cookbook) {
         if (!link) return;
         if (shouldLetRecipeEditorLinkNavigate(event)) return;
         restore = scroller.scrollTop;
-        save(restore);
+        save(restore, link);
         rememberRecipeEditPageReturnState(link);
     });
 
     setView();
-    return {syncFavorite, setCards, open};
+    return {syncFavorite, setCards, open, destroy:collection.destroy, remember() { restore = scroller.scrollTop; save(restore); }};
 }
