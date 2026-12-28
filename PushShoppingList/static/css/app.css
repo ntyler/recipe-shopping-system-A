@@ -72035,7 +72035,7 @@ body.is-resizing-store-section-master-column * {
         width: 100%;
         min-width: 0;
         max-width: 100%;
-        grid-template-columns: 116px minmax(0, 1fr) 150px 128px 160px;
+        grid-template-columns: 116px minmax(0, 1fr) 100px 92px 96px 84px 160px;
         row-gap: 8px;
         column-gap: 12px;
         padding-inline: 14px;
@@ -72077,7 +72077,7 @@ body.is-resizing-store-section-master-column * {
     [data-type-master-page] .type-master-table > .unit-master-table-head,
     [data-type-master-page] .type-master-table [data-type-master-row],
     [data-type-master-page] .type-master-table > .type-master-create-row {
-        grid-template-columns: 96px minmax(0, 1fr) 100px 100px 120px;
+        grid-template-columns: 96px minmax(0, 1fr) 74px 74px 64px 64px 120px;
         column-gap: 8px;
         padding-inline: 10px;
     }
@@ -72361,11 +72361,11 @@ body.is-resizing-store-section-master-column * {
     .type-master-page .type-master-table [data-type-master-row].is-mobile-expanded > .type-master-row-name-field { display: grid; grid-area: 1 / 2 / auto / 4; }
     .type-master-page .type-master-table [data-type-master-row].is-mobile-expanded > .unit-master-source-badge { display: inline-flex; grid-area: 2 / 1 / auto / 3; justify-self: start; }
     .type-master-page .type-master-table [data-type-master-row].is-mobile-expanded > .unit-master-usage { grid-area: 2 / 3 / auto / -1; }
-    .type-master-page .type-master-table [data-type-master-row].is-mobile-expanded > .type-master-row-actions { display: grid; grid-area: 3 / 1 / auto / -1; gap: 8px; }
+    .type-master-page .type-master-table [data-type-master-row].is-mobile-expanded > .type-master-row-actions { display: grid; grid-area: 5 / 1 / auto / -1; gap: 8px; }
     .type-master-page .type-master-table .type-master-row-actions > .type-master-row-cancel { display: block; }
     .type-master-page .type-master-table .type-master-row-actions > button { min-height: 44px; }
     .type-master-page .type-master-table .type-master-row-actions > .type-master-row-delete { grid-column: 1 / -1; }
-    .type-master-page .type-master-table .type-master-row-error { grid-area: 4 / 1 / auto / -1; }
+    .type-master-page .type-master-table .type-master-row-error { grid-area: 6 / 1 / auto / -1; }
     .type-master-page .type-master-table .unit-master-row:has(:focus-visible) { outline-width: 1px; }
     .type-master-page .type-master-table > .type-master-create-row { gap: 8px; border-top: 1px solid var(--app-border); }
     .type-master-page .type-master-create-row > :is(.type-master-order-cell, .unit-master-usage) { display: none; }
@@ -83165,6 +83165,57 @@ body.recipe-edit-standalone-page #recipeEditForm
     cursor: not-allowed;
 }
 
+.type-master-page .type-review-button, dialog.type-review :is(button,select) {
+    min-height: 40px; min-width: 0; padding: 8px 12px; border: 1px solid var(--app-border-strong);
+    border-radius: 8px; font: inherit; color: var(--app-text); background: var(--app-surface-soft); cursor: pointer;
+}
+dialog.type-review {
+    color:var(--app-text); background:var(--app-surface); width:min(660px,95vw); max-width:95vw;
+    max-height:90dvh; padding:0; border:1px solid var(--app-border); border-radius:14px; margin:auto;
+}
+dialog.type-review[open] { display:flex; flex-direction:column; }
+dialog.type-review::backdrop { background:rgb(0 10 20 / .65); }
+.type-review :is(header,footer) { padding:16px; }
+.type-review :is(h2,p) { margin:0; }
+.type-review p { font-size:14px; color:var(--app-muted); margin-top:8px; }
+.type-review :is(.type-review-controls, footer) { display:flex; align-items:end; flex-wrap:wrap; gap:10px; }
+.type-review-controls { margin-top:14px; }
+.type-review-controls label { display:grid; gap:4px; flex:1 1 145px; min-width:0; }
+.type-review [data-review-close] { margin-left:auto; }
+dialog.type-review button:disabled { opacity:.55; cursor:default; }
+dialog.type-review button:is([data-review-apply],[data-review-scan]):enabled { background:#087452; color:#fff; font-weight:700; }
+.type-review-results { overflow:auto; overscroll-behavior:contain; min-height:0; }
+.type-review-results :is(summary,.type-review-item) { border-top:1px solid var(--app-border); padding:12px 16px; }
+.type-review-results summary { background:var(--app-surface-soft); font-weight:700; cursor:pointer; }
+.type-review-results :is(.type-review-item, label) { display:flex; align-items:center; gap:10px; }
+.type-review-results label { padding:8px 16px; }
+.type-review-results input { width:18px; height:18px; flex:none; accent-color:var(--app-primary); }
+.type-review-item div { flex:1; overflow-wrap:anywhere; }
+.type-review-item a, .type-review-item small { display:block; margin-top:4px; }
+.type-review-item a { color:var(--app-primary-hover); }
+.type-review-item small { color:var(--app-muted); }
+.type-review-item select { max-width:40%; }
+@media (max-width:520px) {
+    .type-review-results .type-review-item { display:grid; grid-template-columns:auto minmax(0,1fr); }
+    .type-review-item select { grid-column:2; max-width:100%; }
+}
+.type-master-page .type-master-table label.type-visibility {
+    display: flex; align-items: center; gap: 8px; min-height: 42px; cursor: pointer;
+}
+.type-master-page .type-master-table label.type-visibility input {
+    width: 18px; height: 18px; min-width: 18px; margin: 0; accent-color: var(--app-primary);
+}
+@media (min-width: 761px) {
+    .type-master-page label.type-visibility span { display: none; }
+    .type-master-page .type-master-table [role=columnheader]:nth-child(n+5) { white-space: normal; }
+    .type-master-page .type-master-table .type-master-row-actions { grid-column: 7; }
+}
+@media (max-width: 600px) {
+    .type-master-page .type-master-table [data-type-master-row]:not(.is-mobile-expanded) label.type-visibility { display:none; }
+    .type-master-page .type-master-table label.type-visibility { grid-column: 1 / -1; }
+    .type-master-page .type-master-table label.type-visibility:has([data-visibility=show_in_recipe]) { grid-row: 3; }
+    .type-master-page .type-master-table label.type-visibility:has([data-visibility=show_in_pdf]) { grid-row: 4; }
+}
 .cuisine-category-master-create-order .store-section-master-order-step,
 .type-master-create-order .store-section-master-order-step {
     grid-column: 3;

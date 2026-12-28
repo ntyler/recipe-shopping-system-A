@@ -1421,6 +1421,10 @@ def ensure_recipe_master_schema(connection=None):
         """
     )
     migrate_ingredient_type_order(connection)
+    type_columns = recipe_master_column_names(connection, "workspace_ingredient_types")
+    for column in ("show_in_recipe", "show_in_pdf"):
+        if column not in type_columns:
+            connection.execute(f"ALTER TABLE workspace_ingredient_types ADD COLUMN {column} INTEGER")
     # Keep the legacy column compatible while enforcing the permanent-active
     # ingredient type invariant for existing databases.
     connection.execute(

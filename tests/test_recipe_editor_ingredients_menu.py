@@ -10948,8 +10948,8 @@ def test_recipe_editor_secondary_metadata_normalizes_buy_as_for_summaries():
     assert '.normalize("NFKD")' in comparison
     assert ".toLowerCase()" in comparison
     assert ".replace(/[^a-z0-9]+/g, \" \")" in comparison
-    assert "recipeIngredientComparableText(ingredient) === recipeIngredientComparableText(buyAs)" in comparison
-    assert "recipeIngredientViewNamesDifferOnlyByCount(ingredient, buyAs)" in comparison
+    assert "values.size || values.ingredient_size" in comparison
+    assert "plural(value) === target || plural(target) === value" in comparison
     assert 'return "";' in comparison
 
     summary = script[

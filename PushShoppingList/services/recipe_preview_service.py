@@ -19,6 +19,7 @@ from xml.etree import ElementTree
 
 from PushShoppingList.services import cuisine_category_service
 from PushShoppingList.services import ingredient_type_service
+from PushShoppingList.services import ingredient_role
 from PushShoppingList.services import recipe_edit_service
 from PushShoppingList.services import recipe_extract_service
 from PushShoppingList.services import recipe_print_data
@@ -87,27 +88,11 @@ def preview_options(value, recipe=None):
     }
 
 
-def preview_buy_as_name(item):
-    buy_as = text(item.get("purchasable_item")) or text(item.get("buy_as"))
-    ingredient = text(item.get("ingredient"))
-    if " ".join(buy_as.casefold().split()) == " ".join(ingredient.casefold().split()):
-        return ""
-    return buy_as
+preview_buy_as_name = ingredient_role.buy_as_label
 
 
 def preview_ingredient_type(item, registry):
-    """Project the workspace type label once for both live and PDF rendering."""
-    value = text(item.get("section") or item.get("ingredient_type")
-                 or item.get("ingredientType") or item.get("type"))
-    optional = item.get("optional") is True or text(item.get("optional")).lower() in {"1", "true", "yes", "on"}
-    value = value or ("optional" if optional else "main")
-    key = ingredient_type_service.type_key(value)
-    definition = next((entry for entry in registry.get("types", [])
-                       if any(ingredient_type_service.type_key(entry.get(field)) == key
-                              for field in ("id", "value", "name"))), None)
-    if definition and definition.get("seeded"):
-        key = ingredient_type_service.type_key(definition.get("value") or definition.get("id"))
-    return key, text(definition.get("name")) if definition else value
+    return ingredient_role.presentation(item, ingredient_role.definitions(registry))[:2]
 
 
 def preview_option_items(recipe, requirement_id, option, scale, type_registry=None):
@@ -115,6 +100,7 @@ def preview_option_items(recipe, requirement_id, option, scale, type_registry=No
     rows = []
     if type_registry is None:
         type_registry = ingredient_type_service.ingredient_type_registry_payload()
+    lookup = ingredient_role.definitions(type_registry)
     for component_index, component in enumerate(option["items"]):
         item = deepcopy(component)
         item["quantity"] = scale_quantity(recipe_base_ingredient_quantity(component, recipe), scale)
@@ -125,7 +111,8 @@ def preview_option_items(recipe, requirement_id, option, scale, type_registry=No
         item["option_id"] = option["id"]
         item["component_index"] = component_index
         item["buy_as_label"] = preview_buy_as_name(item)
-        item["ingredient_type_key"], item["ingredient_type_label"] = preview_ingredient_type(item, type_registry)
+        (item["ingredient_type_key"], item["ingredient_type_label"],
+         item["type_in_recipe"], item["type_in_pdf"]) = ingredient_role.presentation(item, lookup)
         rows.append(item)
     return rows
 
@@ -525,7 +512,7 @@ def project_recipe_preview(payload, url, saved, recipe):
     """Project a resolved recipe, including a server-created unsaved draft."""
     draft = payload.get("recipe")
     options = preview_options(payload.get("options"), recipe)
-    type_registry = ingredient_type_service.ingredient_type_registry_payload()
+    type_registry = {"_role_lookup": ingredient_role.definitions(ingredient_type_service.ingredient_type_registry_payload())}
     # Selections, scaled rows and the option headings all refer to the same draft.
     requirements = ingredient_requirements(recipe)
     selections = payload.get("ingredient_option_selections")

@@ -109,6 +109,10 @@ def print_fields(recipe):
         "Print settings": fields(FIELD),
     }
     display = display_settings(recipe, overrides_only=True)
+    from .ingredient_role import pdf_display
+    roles = pdf_display(recipe)
+    if roles:
+        groups["Ingredient labels"] = _digest(roles)
     if display:
         groups["Recipe display"] = _digest(display)
     if options["show_image"]:

@@ -2729,6 +2729,7 @@ def master_data_types_route():
         app_css_version=static_asset_version("css/app.css"),
         app_js_version=static_asset_version("js/app.js"),
         types_js_version=static_asset_version("js/types.js"),
+        review_csrf=admin_csrf_token(),
     )
 
 
@@ -2785,6 +2786,24 @@ def master_data_type_api_route(type_id):
         )
     status = int(result.pop("status", 200))
     return jsonify(result), status
+
+
+@main_bp.route("/api/master-data/types/review", methods=["POST"])
+def master_data_type_review_route():
+    from PushShoppingList.services import ingredient_type_review
+    from PushShoppingList.services.shopping_workspace import Changed
+
+    user = recipe_master_data.scoped_recipe_user_id()
+    if not active_user_id() or is_guest_session():
+        return jsonify(ok=False, error="Sign in to review recipe types."), 403
+    if not valid_token(request.headers.get("X-CSRF-Token")):
+        return jsonify(ok=False, error="Refresh the Types page before reviewing recipes."), 403
+    try:
+        return jsonify(ok=True, **ingredient_type_review.handle(user, request.get_json(silent=True)))
+    except Changed as error:
+        return jsonify(ok=False, error=str(error)), 409
+    except ValueError as error:
+        return jsonify(ok=False, error=str(error)), 422
 
 
 @main_bp.route("/api/master-data/types/<type_id>/references")

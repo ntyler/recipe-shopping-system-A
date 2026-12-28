@@ -35455,6 +35455,7 @@ function renderRecipeIngredientRecipeViewSecondary(
         );
     }
     if (status) append(status.text, `recipe-edit-ingredient-recipe-status ${status.className}`);
+    append(recipeIngredientReadingType(values), 'recipe-edit-ingredient-recipe-type');
     if (meaningfulBuyAs) append(`Buy as: ${meaningfulBuyAs}`, "recipe-edit-ingredient-recipe-buy-as");
     if (notes) append(notes, "recipe-edit-ingredient-recipe-notes");
     container.hidden = container.children.length === 0;
@@ -35736,12 +35737,7 @@ function recipeIngredientViewName(values = {}, hasChoices = false) {
 }
 
 function recipeIngredientViewMeaningfulBuyAs(values = {}, displayName = "") {
-    const ingredient = String(values.ingredient || displayName || "").trim();
-    const buyAs = String(values.purchasable_item || values.buy_as || "").trim();
-    if (!buyAs || recipeIngredientViewNamesDifferOnlyByCount(ingredient, buyAs)) {
-        return "";
-    }
-    return buyAs;
+    return recipeIngredientMeaningfulBuyAs({...values, ingredient:values.ingredient || displayName});
 }
 
 function syncRecipeIngredientSmartViewImage(imageCell, values = {}) {
@@ -35995,7 +35991,7 @@ function renderRecipeIngredientSmartViewDetails(
     appendRecipeIngredientSmartViewDetail(
         details,
         "Type",
-        recipeIngredientTypeLabel(values),
+        recipeIngredientReadingType(values),
     );
     const notes = String(values.notes || "").trim();
     appendRecipeIngredientSmartViewDetail(
@@ -36772,6 +36768,7 @@ const RECIPE_INGREDIENT_BUILT_IN_TYPES = [
     { value: "topping", label: "Topping" },
     { value: "sauce", label: "Sauce" },
     { value: "substitute", label: "Substitute" },
+    { value: "misc", label: "Misc" },
 ];
 let recipeIngredientTypeRegistryCache = null;
 
@@ -36793,6 +36790,7 @@ function recipeIngredientTypeRegistry() {
             id: String(item.id || item.value || item.name || ""),
             value: String(item.value || (item.seeded ? item.id : item.name) || ""),
             label: String(item.name || item.label || item.value || item.id || ""),
+            showInRecipe: item.show_in_recipe ?? !["main","misc"].includes(item.id),
             seeded: Boolean(item.seeded),
             custom: item.custom === true || !item.seeded,
             sortOrder: Number(item.sort_order) || index,
@@ -36855,6 +36853,12 @@ function recipeIngredientIsOptional(values = {}) {
 function recipeIngredientTypeLabel(values = {}) {
     const value = recipeIngredientTypeValue(values);
     return recipeIngredientTypeDefinition(value)?.label || value;
+}
+
+function recipeIngredientReadingType(values) {
+    const value = recipeIngredientTypeValue(values);
+    const visible = recipeIngredientTypeDefinition(value)?.showInRecipe ?? !['main','misc'].includes(recipeIngredientTypeKey(value));
+    return visible ? recipeIngredientTypeLabel(values) : recipeIngredientIsOptional(values) ? 'Optional' : '';
 }
 
 function recipeIngredientPluralUnit(unit, quantity, options = {}) {
@@ -36968,12 +36972,14 @@ function recipeIngredientComparableText(value) {
 function recipeIngredientMeaningfulBuyAs(values = {}) {
     const ingredient = String(values.ingredient || "").trim();
     const buyAs = String(values.purchasable_item || values.buy_as || "").trim();
-    if (
-        !buyAs
-        || recipeIngredientComparableText(ingredient) === recipeIngredientComparableText(buyAs)
-        || recipeIngredientViewNamesDifferOnlyByCount(ingredient, buyAs)
-    ) {
-        return "";
+    const key = value => value.normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ');
+    const plural = value => /(?:^| )(?:tomato|potato)$|(?:ch|sh|x)$/.test(value) ? value + 'es'
+        : /[^aeiou]y$/.test(value) ? value.slice(0,-1) + 'ies' : /[a-rt-z]$/.test(value) ? value + 's' : value;
+    const target = key(buyAs);
+    if (!target) return "";
+    for (const name of [ingredient, (values.size || values.ingredient_size || '') + ' ' + ingredient]) {
+        const value = key(name);
+        if (value && (value === target || plural(value) === target || plural(target) === value)) return "";
     }
     return buyAs;
 }
@@ -54052,6 +54058,10 @@ function chooseRecipeIngredientMasterOption(button) {
     closeRecipeEditRowMenus();
     if (!input.recipeIngredientDraft) input.blur?.();
     if (targetField === "purchasable_item") {
+        if (input.recipeIngredientDraft) {
+            input.recipeIngredientDraft.pick(name, button.dataset.masterIngredientId);
+            return false;
+        }
         setRowFieldValue(row, "purchasable_item", name, { dispatch: false });
         const buyAsField = recipeIngredientDirectField(row, "purchasable_item");
         syncRecipeIngredientPurchaseGroup(buyAsField);

@@ -184,7 +184,10 @@ function recipeChoiceIngredient(value, editing, index, length) {
     if (!editing) {
         const name = (value.ingredient && globalThis.IngredientLinks?.markup(value.ingredient,value))
             || escapeHtml(value.ingredient || 'Unnamed ingredient');
-        return `<div class="recipe-choice-ingredient">${recipeChoiceImage(value)}<div class="recipe-choice-details"><strong>${name}</strong>${amount ? `<span>${escapeHtml(amount)}</span>` : ''}${notes ? `<small>${escapeHtml(notes)}</small>` : ''}</div></div>`;
+        const buy = recipeIngredientMeaningfulBuyAs(value);
+        const details = [recipeIngredientReadingType(value), buy && 'Buy as: ' + buy, notes]
+            .filter(Boolean).map(text => '<small>' + escapeHtml(text) + '</small>').join('');
+        return `<div class="recipe-choice-ingredient">${recipeChoiceImage(value)}<div class="recipe-choice-details"><strong>${name}</strong>${amount ? `<span>${escapeHtml(amount)}</span>` : ''}${details}</div></div>`;
     }
     return `<div class="recipe-choice-component-editor" data-choice-component="${index}">
         ${recipeChoiceImage(value, true)}

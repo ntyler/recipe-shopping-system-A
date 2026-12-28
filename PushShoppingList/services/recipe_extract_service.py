@@ -230,7 +230,7 @@ Category prediction:
 - Preserve menu_section exactly as provided.
 - Return category_confidence as high, medium, or low; set category_review_required true when confidence is low.
 - Return category_prediction_reason as one short sentence.
-- For each ingredient, include section as one of: main, protein, vegetable, starch, noodle, rice, sauce, broth, seasoning, garnish, wrapper, topping, filling, marinade, batter, drink, dessert, misc.
+- For each ingredient use section "main" for ordinary required items. Use optional, garnish, topping, sauce or substitute only when the recipe indicates that role. Store section is separate.
 - For each equipment item, include category when clear: appliance, cookware, utensil, or prep.
 """.strip()
 MENU_ITEM_INFERENCE_WORKERS = _safe_int(
@@ -11032,6 +11032,8 @@ def normalize_extracted_ingredient_fields(json_data, source_text="", *, preserve
     )
     if not preserve_blank_units:
         from .ingredient_count_service import normalize_import_counts
+        from .ingredient_role import normalize_import_types
+        normalize_import_types(json_data)
         normalize_import_counts(json_data)
 
 
@@ -15398,7 +15400,7 @@ def _normalize_menu_recipe_bool(value, default=False):
 
 def _normalize_menu_ingredient_section(value):
     section = _normalize_menu_recipe_token(value).lower()
-    return section if section in MENU_RECIPE_INGREDIENT_SECTION_VALUES else "misc"
+    return section if section in MENU_RECIPE_INGREDIENT_SECTION_VALUES else clean_recipe_text(value or "") or "main"
 
 
 def _menu_recipe_category_metadata(inference, menu_item):
@@ -15426,6 +15428,7 @@ def _menu_recipe_category_metadata(inference, menu_item):
 
 
 def _normalize_predicted_ingredients(value):
+    from .ingredient_role import explicit, is_optional
     rows = []
     source = value if isinstance(value, list) else []
     for item in source:
@@ -15441,7 +15444,7 @@ def _normalize_predicted_ingredients(value):
                 "ingredient": name or original_text,
                 "preparation": clean_recipe_text(item.get("preparation") or ""),
                 "original_text": original_text or name,
-                "section": _normalize_menu_ingredient_section(item.get("section")),
+                "section": _normalize_menu_ingredient_section(explicit(item) or ("optional" if is_optional(item) else "main")),
             })
         else:
             text = clean_recipe_text(item)
@@ -15452,7 +15455,7 @@ def _normalize_predicted_ingredients(value):
                     "ingredient": text,
                     "preparation": "",
                     "original_text": text,
-                    "section": "misc",
+                    "section": "main",
                 })
     return rows
 

@@ -5808,6 +5808,10 @@ def recipe_pdf_revision(data, pdf_kind=PDF_KIND_GENERATED_RECIPE):
         display = display_settings(data, overrides_only=True)
         if display:
             fields["recipe_unit_display"] = display
+        from .ingredient_role import pdf_display
+        roles = pdf_display(data)
+        if roles:
+            fields["recipe_type_display"] = roles
     return hashlib.sha256(json.dumps(fields, sort_keys=True, default=str).encode()).hexdigest()
 
 

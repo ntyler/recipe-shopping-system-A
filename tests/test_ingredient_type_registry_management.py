@@ -94,8 +94,8 @@ def test_types_page_matches_compact_registry_and_exposes_inline_editors(
     soup = BeautifulSoup(response.get_data(as_text=True), "html.parser")
     assert soup.title.get_text(strip=True) == "Types"
     assert soup.select_one("[data-type-master-page]") is not None
-    assert soup.select_one("h1#typesTitle").get_text(" ", strip=True) == "Types ( 6 )"
-    assert soup.select_one("[data-type-master-total-count]").get_text(strip=True) == "6"
+    assert soup.select_one("h1#typesTitle").get_text(" ", strip=True) == "Types ( 7 )"
+    assert soup.select_one("[data-type-master-total-count]").get_text(strip=True) == "7"
     add_buttons = soup.select("button[data-type-master-add-button]")
     assert len(add_buttons) == 2
     assert all(button.get("type") == "button" for button in add_buttons)
@@ -106,7 +106,7 @@ def test_types_page_matches_compact_registry_and_exposes_inline_editors(
     assert soup.select_one(".type-master-filter-toolbar [data-type-master-search]") is not None
     assert soup.select_one(".type-master-list-section > header .type-master-visible-count").get_text(
         " ", strip=True
-    ) == "Showing 6 of 6 Types."
+    ) == "Showing 7 of 7 Types."
     type_category_list = soup.select_one(
         ".unit-master-catalog > .unit-master-category-list.type-master-category-list"
     )
@@ -126,10 +126,12 @@ def test_types_page_matches_compact_registry_and_exposes_inline_editors(
     assert [
         header.get_text(strip=True)
         for header in soup.select(".type-master-table [role='columnheader']")
-    ] == ["Order", "Type name", "Used in", "Source", "Action"]
-    assert soup.select_one(".type-master-table")["aria-colcount"] == "5"
-    assert [number.get_text(strip=True) for number in soup.select("[data-type-master-order-number]")] == ["1", "2", "3", "4", "5", "6"]
-    assert len(soup.select("[data-type-master-drag-handle][aria-describedby='typeMasterOrderHelp']")) == 6
+    ] == ["Order", "Type name", "Used in", "Source", "Show in Recipe", "Show in PDF", "Action"]
+    assert soup.select_one(".type-master-table")["aria-colcount"] == "7"
+    assert [number.get_text(strip=True) for number in soup.select("[data-type-master-order-number]")] == list("1234567")
+    assert len(soup.select("[data-type-master-drag-handle][aria-describedby='typeMasterOrderHelp']")) == 7
+    assert len(soup.select("[data-visibility]")) == 14
+    assert len(soup.select("[data-visibility][checked]")) == 10
     assert soup.select_one("[data-type-master-order-action='up']").has_attr("disabled")
     assert soup.select("[data-type-master-order-action='down']")[-1].has_attr("disabled")
     assert soup.select_one(".type-master-status-badge") is None
@@ -144,19 +146,19 @@ def test_types_page_matches_compact_registry_and_exposes_inline_editors(
     assert inline_create.select_one("button[type='submit'][data-type-master-create-submit]") is not None
     assert inline_create.select_one("button[type='button'][data-type-master-create-cancel]") is not None
     assert soup.select_one("dialog[data-type-master-usage-dialog]") is not None
-    assert len(soup.select("[data-type-master-row]")) == 6
+    assert len(soup.select("[data-type-master-row]")) == 7
     assert {
         row.select_one(".unit-master-source-badge").get_text(strip=True)
         for row in soup.select("[data-type-master-row]")
     } == {"Built-in"}
     seeded_save_buttons = soup.select("[data-type-master-row-save]")
-    assert len(seeded_save_buttons) == 6
+    assert len(seeded_save_buttons) == 7
     assert {
         button["data-type-id"]
         for button in seeded_save_buttons
-    } == {"main", "optional", "garnish", "topping", "sauce", "substitute"}
+    } == {"main", "optional", "garnish", "topping", "sauce", "substitute", "misc"}
     assert all(button.has_attr("disabled") for button in seeded_save_buttons)
-    assert len(soup.select("[data-type-master-row-name]")) == 6
+    assert len(soup.select("[data-type-master-row-name]")) == 7
     assert soup.select(".type-master-action-unavailable") == []
     assert soup.select("[data-type-master-row-delete]") == []
     static_root = Path(__file__).resolve().parents[1] / "PushShoppingList" / "static"
@@ -167,7 +169,7 @@ def test_types_page_matches_compact_registry_and_exposes_inline_editors(
     assert 'createName.focus({ preventScroll: true });' in script
     assert 'createForm.scrollIntoView({ block: "nearest", inline: "nearest" });' in script
     assert 'method: "PATCH"' in script
-    assert 'body: JSON.stringify({ name })' in script
+    assert 'body: JSON.stringify({ name, show_in_recipe:draft.show_in_recipe, show_in_pdf:draft.show_in_pdf })' in script
     assert 'item.custom ? "User-created" : "Built-in"' in script
     active_tab = soup.select_one("nav.master-data-tabs a.active")
     assert active_tab.get_text(strip=True) == "Types"
@@ -261,8 +263,10 @@ def test_types_and_cuisine_share_used_in_anchor_and_responsive_layout():
     assert type_tracks == [
         "116px",
         "minmax(0,1fr)",
-        "150px",
-        "128px",
+        "100px",
+        "92px",
+        "96px",
+        "84px",
         "160px",
     ]
     for child, expected_column in (
@@ -442,7 +446,8 @@ def test_types_reuse_usage_markup_and_cuisine_save_control(
     ).read_text(encoding="utf-8")
     assert 'action.className = "unit-master-action-cell type-master-row-actions";' in script
     assert 'action.setAttribute("role", "cell");' in script
-    assert "row.append(createOrderCell(item, index + 1), nameField, createUsageCell(item), sourceBadge, action, error);" in script
+    assert "createUsageCell(item), sourceBadge," in script
+    assert "...visibilityCells(item, draft), action, error);" in script
     assert 'button.title = `Show recipes using ${item.name}`;' in script
     assert 'empty.title = `No recipes currently use ${item.name}`;' in script
 
@@ -934,19 +939,19 @@ def test_type_order_route_preserves_edits_usage_and_survives_app_recreation(ingr
     with ingredient_type_app.test_client() as client:
         sign_in(client, 'user-a')
         initial = registry_for(client)['types']
-        assert [item['id'] for item in initial] == ['main', 'optional', 'garnish', 'topping', 'sauce', 'substitute']
+        assert [item['id'] for item in initial] == ['main', 'optional', 'garnish', 'topping', 'sauce', 'substitute', 'misc']
         moved = client.patch('/api/master-data/types/sauce', json={'action': 'move_to', 'position': 1})
         assert moved.status_code == 200
         ordered = moved.get_json()['registry']['types']
-        assert [item['id'] for item in ordered] == ['sauce', 'main', 'optional', 'garnish', 'topping', 'substitute']
-        assert [item['sort_order'] for item in ordered] == list(range(6))
+        assert [item['id'] for item in ordered] == ['sauce', 'main', 'optional', 'garnish', 'topping', 'substitute', 'misc']
+        assert [item['sort_order'] for item in ordered] == list(range(7))
         assert all('recipe_count' in item for item in ordered)
         renamed = client.patch('/api/master-data/types/main', json={'name': 'Main course'})
         assert renamed.status_code == 200
         assert [item['id'] for item in renamed.get_json()['registry']['types']] == [item['id'] for item in ordered]
         created = create_type(client, 'Finishing touch')['registry']['types'][-1]
         assert created['name'] == 'Finishing touch'
-        assert created['sort_order'] == 6
+        assert created['sort_order'] == 7
         user_b = ingredient_type_app.test_client()
         sign_in(user_b, 'user-b')
         assert user_b.patch('/api/master-data/types/' + created['id'], json={'action': 'move_to', 'position': 1}).status_code == 404
@@ -961,7 +966,7 @@ def test_type_order_route_preserves_edits_usage_and_survives_app_recreation(ingr
         assert registry[1]['name'] == 'Main course'
         soup = BeautifulSoup(client.get('/admin/master-data/types').data, 'html.parser')
         assert [row['data-type-id'] for row in soup.select('[data-type-master-row]')] == [item['id'] for item in registry]
-        assert soup.select_one('[data-type-master-create-order-number]').get_text() == '8'
+        assert soup.select_one('[data-type-master-create-order-number]').get_text() == '9'
 
 
 @pytest.mark.parametrize('position', [None, '', 'bad', True, False, 1.5, [], {}])

@@ -31,11 +31,11 @@ def test_moves_keep_complete_order_append_new_types_and_preserve_other_workspace
     result = types.move_workspace_ingredient_type("substitute", 1, user_id="mine")
     assert result["ok"] and result["changed"]
     items = types.ingredient_type_registry_payload("mine")["types"]
-    assert [item["id"] for item in items] == ["substitute", "main", "optional", "garnish", "topping", "sauce"]
-    assert [item["sort_order"] for item in items] == list(range(6))
+    assert [item["id"] for item in items] == ["substitute", "main", "optional", "garnish", "topping", "sauce", "misc"]
+    assert [item["sort_order"] for item in items] == list(range(7))
     assert types.ingredient_type_registry_payload("other") == other
     created = types.save_workspace_ingredient_type({"name": "Finishing"}, user_id="mine")
-    assert created["registry"]["types"][-1]["sort_order"] == 6
+    assert created["registry"]["types"][-1]["sort_order"] == 7
     assert created["registry"]["types"][-1]["id"] == created["type_id"]
 
     types.move_workspace_ingredient_type("substitute", 999, user_id="mine")
@@ -74,8 +74,11 @@ def legacy_table(connection, with_order=True):
     """)
 
 
+LEGACY_SEEDS = [item for item in types.INGREDIENT_TYPE_SEEDS if item[0] != "misc"]
+
+
 def insert_legacy_types(connection, owner, positions=None):
-    for index, (type_id, name) in reversed(list(enumerate(types.INGREDIENT_TYPE_SEEDS))):
+    for index, (type_id, name) in reversed(list(enumerate(LEGACY_SEEDS))):
         name = "Entree" if type_id == "main" else name
         values = [owner, type_id, name, name.lower(), "created", "untouched"]
         fields = "user_id, id, name, normalized_name, created_at, updated_at"
@@ -93,7 +96,7 @@ def test_schema_backfill_uses_seed_ids_preserves_names_and_is_idempotent(positio
     insert_legacy_types(connection, "old", positions)
     master_data.ensure_recipe_master_schema(connection)
     rows = connection.execute("SELECT * FROM workspace_ingredient_types ORDER BY sort_order").fetchall()
-    assert [row["id"] for row in rows] == [item[0] for item in types.INGREDIENT_TYPE_SEEDS]
+    assert [row["id"] for row in rows] == [item[0] for item in LEGACY_SEEDS]
     assert [row["sort_order"] for row in rows] == list(range(6))
     assert rows[0]["name"] == "Entree"
     assert {row["updated_at"] for row in rows} == {"untouched"}
@@ -115,9 +118,9 @@ def test_backfill_preserves_existing_order_and_appends_unpositioned_custom_types
     ordered_before = [tuple(row) for row in connection.execute("SELECT * FROM workspace_ingredient_types WHERE user_id='ordered' ORDER BY id")]
     master_data.ensure_recipe_master_schema(connection)
     ordered_after = [tuple(row) for row in connection.execute("SELECT * FROM workspace_ingredient_types WHERE user_id='ordered' ORDER BY id")]
-    assert ordered_before == ordered_after
+    assert [row + (None, None) for row in ordered_before] == ordered_after
     legacy = connection.execute("SELECT id, sort_order FROM workspace_ingredient_types WHERE user_id='legacy' ORDER BY sort_order").fetchall()
-    assert [row["id"] for row in legacy] == [item[0] for item in types.INGREDIENT_TYPE_SEEDS] + ["custom_a", "custom_b"]
+    assert [row["id"] for row in legacy] == [item[0] for item in LEGACY_SEEDS] + ["custom_a", "custom_b"]
     assert [row["sort_order"] for row in legacy] == list(range(8))
     connection.close()
 
@@ -155,6 +158,6 @@ assert types.move_workspace_ingredient_type(sys.argv[2], 1, user_id='mine')['ok'
         stdout, stderr = process.communicate(timeout=40)
         assert process.returncode == 0, stdout + stderr
     items = types.ingredient_type_registry_payload("mine")["types"]
-    assert len(items) == 8
-    assert [item["sort_order"] for item in items] == list(range(8))
+    assert len(items) == 9
+    assert [item["sort_order"] for item in items] == list(range(9))
     assert {item["name"] for item in items} == {name for _id, name in types.INGREDIENT_TYPE_SEEDS} | {"Concurrent A", "Concurrent B"}

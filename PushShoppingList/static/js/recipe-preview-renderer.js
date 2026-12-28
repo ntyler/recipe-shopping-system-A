@@ -266,8 +266,7 @@ function recipePreviewTotalsHtml(recipe, ingredientRow, choices) {
             const item = {...sourceRow, ...source};
             if (recipePreviewUnitRule(item).each) item.ingredient = sourceRow.ingredient;
             if (item.buy_as_label) sourceLabels.add(labelKey(item.buy_as_label));
-            const section = !['main', 'optional'].includes(item.ingredient_type_key) && item.ingredient_type_label;
-            return ingredientRow(item, source.index, true, origins.get(item.requirement_id) || section || 'Standard ingredient');
+            return ingredientRow(item, source.index, true, origins.get(item.requirement_id) || 'Standard ingredient');
         }).join('');
         // A total can carry its own guidance. Only suppress an exact recap when printing its sources.
         const repeated = total.buy_as_label && labelKey(total.buy_as_label) === [...sourceLabels].join(' / ');
@@ -324,9 +323,16 @@ function recipePreviewIngredientsHtml(model, url, expandedChoices = new Set(), c
         const {amount, name, notes} = recipePreviewMeasure(item);
         const key = recipePreviewIngredientTaskKey(url, item.requirement_id || index, item.option_id, item.component_index ?? index);
         const typeKey = item.ingredient_type_key || String(item.section || item.ingredient_type || (item.optional ? 'optional' : 'main')).trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
-        const type = combined && item.optional ? 'Optional'
-            : typeKey === 'main' ? '' : (item.ingredient_type_label || item.section || item.ingredient_type || typeKey);
-        const typeBadge = type ? `<span class="recipe-preview-ingredient-type" aria-label="Type: ${recipePreviewEscapeAttribute(type)}">${recipePreviewEscapeHtml(type)}</span>` : '';
+        const type = item.ingredient_type_label || item.section || item.ingredient_type || typeKey;
+        const fallback = !['main','misc'].includes(typeKey);
+        const screen = item.type_in_recipe ?? fallback, print = item.type_in_pdf ?? fallback;
+        const visibility = screen && print ? '' : screen ? ' data-screen-only' : ' data-print-only';
+        let typeBadge = screen || print ? `<span class="recipe-preview-ingredient-type"${visibility} aria-label="Type: ${recipePreviewEscapeAttribute(type)}">${recipePreviewEscapeHtml(type)}</span>` : '';
+        if (typeKey === 'optional' || item.optional === true) {
+            const optional = typeKey === 'optional';
+            const only = !optional || (!screen && !print) ? '' : screen ? ' data-print-only' : ' data-screen-only';
+            if (!optional || !screen || !print) typeBadge += `<small class="recipe-optional-note"${only}> (Optional)</small>`;
+        }
         const buyAs = item.buy_as_label ? `<small class="recipe-preview-buy-as">(Buy as: ${recipePreviewEscapeHtml(item.buy_as_label)})</small>` : '';
         const source = origin ? `<small class="recipe-total-source">${recipePreviewEscapeHtml(origin)}</small>` : '';
         const sourceIndex = combined ? ` data-preview-source-index="${index}"` : '';

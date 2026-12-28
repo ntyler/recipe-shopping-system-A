@@ -23,7 +23,7 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
         <header class="master-data-header">
             <div>
                 <h1 id="typesTitle">Types (<span data-type-master-total-count>{{ master_data.types|length }}</span>)</h1>
-                <p>Manage the ingredient roles available across this workspace.</p>
+                <p>Ingredient types describe a recipe role. Choose where to show each label. Store sections group shopping items separately.</p>
                 <div class="type-master-header-summary" aria-label="Type summary">
                     <span><strong data-type-master-seeded-count>{{ master_data.seeded_count }}</strong> system-seeded</span>
                     <span><strong data-type-master-custom-count>{{ master_data.custom_count }}</strong> user-created</span>
@@ -31,6 +31,9 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
                 </div>
             </div>
             <div class="type-master-header-actions">
+                {% if not is_guest_demo %}
+                <button type="button" class="type-review-button" data-review-types aria-haspopup="dialog">Review ingredient types</button>
+                {% endif %}
                 <button type="button"
                         class="type-master-add-shortcut type-master-header-add"
                         aria-controls="typeMasterInlineCreatePanel"
@@ -86,12 +89,14 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
                          aria-labelledby="allTypesTitle">
                     <h3 class="sr-only" id="allTypesTitle">Ingredient roles</h3>
                     <p class="sr-only" id="typeMasterOrderHelp">Drag to reorder Types, use the move buttons, or focus a drag handle and use Arrow Up, Arrow Down, Home, or End. Order changes save automatically. Clear search before reordering.</p>
-                    <div class="unit-master-table master-data-registry-table type-master-table" role="table" aria-colcount="5" aria-label="Ingredient types">
+                    <div class="unit-master-table master-data-registry-table type-master-table" role="table" aria-colcount="7" aria-label="Ingredient types">
                         <div class="unit-master-table-head" role="row">
                             <span role="columnheader">Order</span>
                             <span role="columnheader">Type name</span>
                             <span role="columnheader">Used in</span>
                             <span role="columnheader">Source</span>
+                            <span role="columnheader">Show in Recipe</span>
+                            <span role="columnheader">Show in PDF</span>
                             <span role="columnheader">Action</span>
                         </div>
                         <div data-type-master-rows>
@@ -160,6 +165,12 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
                                     <span class="unit-master-source-badge{% if type.custom %} user-created{% endif %}" role="cell">
                                         {{ "User-created" if type.custom else "Built-in" }}
                                     </span>
+                                    {% for key, label in [('show_in_recipe', 'Show in Recipe'), ('show_in_pdf', 'Show in PDF')] %}
+                                    <label class="type-visibility" role="cell">
+                                        <input type="checkbox" data-visibility="{{ key }}" aria-label="{{ label }} for {{ type.name }}"{% if type[key] %} checked{% endif %}>
+                                        <span>{{ label }}</span>
+                                    </label>
+                                    {% endfor %}
                                     <span class="unit-master-action-cell type-master-row-actions"
                                           role="cell"
                                           data-mobile-label="Action">
@@ -218,6 +229,12 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
                                 <span class="unit-master-usage-empty" aria-label="No recipes use the new Type">0</span>
                             </div>
                             <span class="unit-master-source-badge user-created" role="cell">User-created</span>
+                            {% for key, label in [('show_in_recipe', 'Show in Recipe'), ('show_in_pdf', 'Show in PDF')] %}
+                            <label class="type-visibility" role="cell">
+                                <input type="checkbox" name="{{ key }}" aria-label="{{ label }} for new type" checked>
+                                <span>{{ label }}</span>
+                            </label>
+                            {% endfor %}
                             <span class="unit-master-action-cell type-master-row-actions"
                                   role="cell"
                                   data-mobile-label="Action">
@@ -248,6 +265,23 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
             </div>
         </section>
 
+        <dialog class="type-review" aria-labelledby="typeReviewHeading" data-review-csrf="{{ review_csrf }}" data-review-url="{{ url_for('main_bp.master_data_type_review_route') }}">
+            <header>
+                <h2 id="typeReviewHeading">Review ingredient types</h2>
+                <p>Check for missing, miscellaneous or conflicting roles. Applying changes updates the original recipes wherever they appear.</p>
+                <div class="type-review-controls">
+                    <label>Scope<select data-review-scope><option value="">Choose a cookbook</option><option value="library">Entire library</option></select></label>
+                    <button type="button" data-review-scan disabled>Scan recipes</button>
+                </div>
+                <p role="status" aria-live="polite"></p>
+            </header>
+            <div class="type-review-results" tabindex="0" aria-label="Review results"></div>
+            <footer>
+                <button type="button" data-review-undo hidden>Undo last batch</button>
+                <button type="button" data-review-close>Close</button>
+                <button type="button" data-review-apply disabled>Apply selected</button>
+            </footer>
+        </dialog>
         <dialog id="typeMasterUsageDialog"
                 class="unit-master-usage-dialog"
                 data-type-master-usage-dialog

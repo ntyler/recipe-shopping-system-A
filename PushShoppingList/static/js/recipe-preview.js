@@ -972,6 +972,17 @@ async function openIntegratedRecipePreview({history = true, quick = false, prefe
         inputs.forEach(input => { input.disabled = false; });
     }
     const previewUrl = new URL(location.href);
+    let reviewTarget;
+    if (previewUrl.searchParams.has('type_review')) {
+        try {
+            const ref = JSON.parse(previewUrl.searchParams.get('type_review'));
+            if (Array.isArray(ref) && ref.length === 3) reviewTarget = ref.map(String);
+        } catch { /* A stale review link can still open the recipe. */ }
+        if (reviewTarget) {
+            quick = true;
+            state.options.combine_ingredients = false;
+        }
+    }
     if (page.querySelector('[data-preview-action="edit"]')) {
         // Only the editable preview gets private profile checks. Share one review
         // throughout preview and Quick Edit, independent of the saved recipe.
@@ -1000,6 +1011,20 @@ async function openIntegratedRecipePreview({history = true, quick = false, prefe
         } else {
             await Promise.all([projection, refreshRecipePreviewMeals(state)]);
         }
+    }
+    if (reviewTarget && integratedRecipePreview === state) {
+        const [requirement,option,component] = reviewTarget;
+        const node = [...page.querySelectorAll('[data-preview-requirement-id]')].find(row =>
+            row.dataset.previewRequirementId === requirement && row.dataset.previewOptionId === option
+            && row.dataset.previewComponent === component);
+        if (node) {
+            const details = node.closest('details');
+            if (details) details.open = true;
+            node.scrollIntoView({block:'center'});
+            node.querySelector('.recipe-task-text, .recipe-preview-option-text')?.click();
+        } else setRecipeEditStatus('This ingredient has changed. Review the current recipe.', true);
+        previewUrl.searchParams.delete('type_review');
+        window.history.replaceState(window.history.state, '', previewUrl);
     }
     if (previewUrl.searchParams.get("food_review") === "1" && integratedRecipePreview === state && state.projectionReady) {
         previewUrl.searchParams.delete("food_review");

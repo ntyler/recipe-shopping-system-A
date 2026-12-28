@@ -43,6 +43,213 @@
         }
     }
 
+    function bindReview(root, getTypes, refresh) {
+        const trigger = root.querySelector('[data-review-types]');
+        if (!trigger) return;
+        const box = root.querySelector('dialog.type-review');
+        const scope = box.querySelector('[data-review-scope]');
+        const scan = box.querySelector('[data-review-scan]');
+        const apply = box.querySelector('[data-review-apply]');
+        const undo = box.querySelector('[data-review-undo]');
+        const close = box.querySelector('[data-review-close]');
+        const results = box.querySelector('.type-review-results');
+        const status = box.querySelector('[role=status]');
+        const storageKey = () => 'typeReview:' + document.body.dataset.viewerUserId + ':' + scope.value;
+        const output = (tag, text) => {
+            const el = document.createElement(tag);
+            el.textContent = text;
+            return el;
+        };
+        let busy = false, writing = false, version = 0, items = [], history = [];
+        const request = async (action, payload = {}) => {
+            const response = await fetch(box.dataset.reviewUrl, {
+                method:'POST', headers:{'Content-Type':'application/json','X-Requested-With':'fetch','X-CSRF-Token':box.dataset.reviewCsrf},
+                body:JSON.stringify({action,scope:scope.value,...payload}),
+            });
+            const data = await response.json();
+            if (!response.ok || !data.ok) throw new Error(data.error || 'Request failed.');
+            return data;
+        };
+        const selected = () => items.filter(entry => entry.check.checked && entry.select.value);
+        function sync() {
+            const count = selected().length;
+            apply.textContent = count ? 'Apply selected (' + count + ')' : 'Apply selected';
+            scope.disabled = busy;
+            scan.disabled = busy || !scope.value;
+            apply.disabled = busy || !count;
+            undo.hidden = !history.length;
+            undo.disabled = busy;
+            close.disabled = writing;
+            results.inert = writing;
+        }
+        function reset() {
+            items = [];
+            results.replaceChildren();
+            status.textContent = '';
+            try { history = JSON.parse(localStorage.getItem(storageKey()) || '[]'); }
+            catch { history = []; }
+            if (!Array.isArray(history)) history = [];
+            sync();
+        }
+        scope.onchange = reset;
+        trigger.onclick = async () => {
+            box.showModal();
+            reset();
+            const run = ++version;
+            busy = true;
+            sync();
+            try {
+                const {books} = await request('books');
+                if (run !== version) return;
+                scope.length = 2;
+                for (const book of books) scope.add(new Option(book.name, book.id));
+                const current = new URL(location.href).searchParams.get('cookbook_id');
+                if (current && books.some(book => book.id === 'book:' + current)) scope.value = 'book:' + current;
+                reset();
+            } catch { status.textContent = 'Could not load cookbooks. You can still review the entire library.'; }
+            finally { if (run === version) { busy = false; sync(); } }
+        };
+        box.oncancel = event => { if (writing) event.preventDefault(); };
+        box.onclose = () => { version++; busy = false; };
+        close.onclick = () => box.close();
+        function makeGroups() {
+            const groups = {};
+            for (const [kind, label] of Object.entries({safe:'Safe to assign Main',review:'Needs manual review',conflict:'Conflicting types'})) {
+                const panel = document.createElement('details');
+                const summary = output('summary',label + ' (0)');
+                panel.append(summary);
+                const list = [];
+                if (kind === 'safe') {
+                    const all = document.createElement('input');
+                    all.type = 'checkbox';
+                    const caption = output('label','Select all safe items');
+                    caption.prepend(all);
+                    panel.append(caption);
+                    all.onchange = () => {
+                        for (const entry of list) {
+                            entry.check.checked = all.checked;
+                            if (all.checked) entry.select.value = 'main';
+                        }
+                        sync();
+                    };
+                    panel.onchange = () => {
+                        const n = list.filter(entry => entry.check.checked).length;
+                        all.checked = !!n && n === list.length;
+                        all.indeterminate = !!n && n !== list.length;
+                    };
+                }
+                results.append(panel);
+                groups[kind] = {panel, list, summary, label};
+            }
+            return groups;
+        }
+        function append(groups, recipe, item) {
+            const group = groups[item.kind];
+            const line = document.createElement('div');
+            line.className = 'type-review-item';
+            const check = document.createElement('input');
+            check.type = 'checkbox';
+            const context = item.name + ' in ' + recipe.title;
+            check.setAttribute('aria-label','Select ' + context);
+            const details = document.createElement('div');
+            const link = output('a',recipe.title);
+            const target = new URL(recipe.href,location.href);
+            target.searchParams.set('type_review',JSON.stringify(item.ref));
+            target.hash = 'recipe-preview';
+            link.href = target;
+            link.target = '_blank';
+            link.rel = 'noopener';
+            details.append(output('strong',item.name),link,output('small',(item.current || 'Missing type') + ' · ' + item.reason));
+            const select = document.createElement('select');
+            select.setAttribute('aria-label','Replacement type for ' + context);
+            select.add(new Option('Choose type',''));
+            for (const type of getTypes()) {
+                if (type.id !== 'misc' && (type.id === 'optional') === item.optional)
+                    select.add(new Option(type.name,type.id));
+            }
+            if (item.kind === 'safe') select.value = 'main';
+            check.disabled = !select.value;
+            select.onchange = () => {
+                check.disabled = !select.value;
+                check.checked = !!select.value;
+                sync();
+            };
+            check.onchange = sync;
+            line.append(check, details, select);
+            group.panel.append(line);
+            const entry = {recipe,item,check,select};
+            group.list.push(entry);
+            items.push(entry);
+            group.summary.textContent = group.label + ' (' + group.list.length + ')';
+        }
+        scan.onclick = async () => {
+            reset();
+            busy = true;
+            sync();
+            const run = ++version;
+            const groups = makeGroups();
+            results.inert = true;
+            let cursor = null, skipped = 0;
+            status.textContent = 'Checking recipes…';
+            try {
+                do {
+                    const data = await request('scan',{cursor});
+                    if (run !== version) return;
+                    for (const recipe of data.groups) for (const item of recipe.items) append(groups,recipe,item);
+                    skipped += data.unavailable;
+                    status.textContent = data.scanned + ' of ' + data.total + ' recipes checked · ' + items.length
+                        + ' items to review' + (skipped ? ' · ' + skipped + ' unavailable' : '');
+                    cursor = data.cursor;
+                } while (cursor);
+                const first = Object.values(groups).find(group => group.list.length);
+                if (first) first.panel.open = true;
+            } catch (error) {
+                if (run === version) { reset(); status.textContent = error.message; }
+            } finally { if (run === version) { busy = false; sync(); } }
+        };
+        async function save(revert) {
+            if (busy) return;
+            const batch = new Map();
+            for (const {recipe,item,select} of selected()) {
+                if (!batch.has(recipe.token)) batch.set(recipe.token,{});
+                batch.get(recipe.token)[item.id] = select.value;
+            }
+            const jobs = revert ? history.map(token => [token,null]) : [...batch];
+            const message = revert ? 'Undo the last batch for ' + jobs.length + ' recipes?'
+                : 'Update ' + selected().length + ' ingredient types in ' + jobs.length + ' original recipes?';
+            if (!jobs.length || !window.confirm(message)) return;
+            busy = writing = true;
+            sync();
+            let changed = 0, failed = 0, stored = true, warning = '';
+            for (const [index,[token,choices]] of jobs.entries()) {
+                status.textContent = 'Updating recipe ' + (index + 1) + ' of ' + jobs.length + '…';
+                try {
+                    const data = await request(revert ? 'undo' : 'apply',{token,choices,confirmed:true});
+                    if (!revert && !changed) history = [];
+                    changed += data.count;
+                    if (revert) history = history.filter(t => t !== token);
+                    else history.push(data.undo);
+                    try { localStorage.setItem(storageKey(), JSON.stringify(history)); }
+                    catch { stored = false; }
+                } catch (error) { failed++; warning = error.message; }
+            }
+            results.replaceChildren();
+            items = [];
+            if (changed) {
+                try { await refresh(); }
+                catch { warning = 'Refresh the page to see the latest usage counts.'; }
+            }
+            status.textContent = changed + (revert ? (changed === 1 ? ' change undone.' : ' changes undone.')
+                : (changed === 1 ? ' ingredient updated.' : ' ingredients updated.'))
+                + (failed ? ' ' + failed + ' recipes skipped. ' : ' ') + warning
+                + (!stored ? ' Undo is available only while this dialog stays open.' : history.length ? ' Undo within 24 hours on this device.' : '');
+            busy = writing = false;
+            sync();
+        }
+        undo.onclick = () => save(true);
+        apply.onclick = () => save(false);
+    }
+
     function initTypeMasterPage() {
         const root = document.querySelector("[data-type-master-page]");
         if (!root) return;
@@ -149,11 +356,29 @@
             return usage;
         };
 
+        const visibility = {show_in_recipe:'Show in Recipe', show_in_pdf:'Show in PDF'};
+        const visibilityCells = (item, draft) => Object.entries(visibility).map(([key, label]) => {
+            const cell = document.createElement('label');
+            cell.className = 'type-visibility';
+            cell.setAttribute('role', 'cell');
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.dataset.visibility = key;
+            checkbox.setAttribute('aria-label', label + ' for ' + item.name);
+            checkbox.checked = draft[key];
+            const caption = document.createElement('span');
+            caption.textContent = label;
+            cell.append(checkbox, caption);
+            return cell;
+        });
         const ensureDraft = item => {
             const id = String(item.id);
             if (!drafts.has(id)) {
                 drafts.set(id, {
                     originalName: item.name,
+                    original: item,
+                    show_in_recipe: item.show_in_recipe,
+                    show_in_pdf: item.show_in_pdf,
                     name: item.name,
                     saving: false,
                     deleting: false,
@@ -164,7 +389,8 @@
             return drafts.get(id);
         };
 
-        const draftIsDirty = draft => cleanText(draft.name) !== cleanText(draft.originalName);
+        const draftIsDirty = draft => cleanText(draft.name) !== cleanText(draft.originalName)
+            || Object.keys(visibility).some(key => draft[key] !== draft.original[key]);
         window.masterEditor.listen(window, "beforeunload", event => {
             if (![...drafts.values()].some(draftIsDirty) && (createForm.hidden || !cleanText(createName.value))) return;
             event.preventDefault();
@@ -207,8 +433,7 @@
                 actions.insertBefore(cancel, actions.querySelector('[data-type-master-row-delete]'));
             }
             actions.querySelector('[data-type-master-row-cancel]').disabled = draft.saving || draft.deleting;
-            const details = ['.type-master-row-name-field', '.unit-master-source-badge', '.type-master-row-actions'].map((selector, index) => {
-                const cell = row.querySelector(selector);
+            const details = Array.from(row.querySelectorAll('.type-master-row-name-field, .type-visibility, .unit-master-source-badge, .type-master-row-actions'), (cell, index) => {
                 cell.id = `typeDetails-${id}-${index}`;
                 return cell.id;
             }).join(' ');
@@ -239,6 +464,10 @@
             controls.name.setAttribute("aria-invalid", String(Boolean(message)));
             controls.name.classList.toggle("is-dirty", dirty);
             controls.name.disabled = draft.saving || draft.deleting;
+            row.querySelectorAll('[data-visibility]').forEach(box => {
+                box.checked = draft[box.dataset.visibility];
+                box.disabled = controls.name.disabled;
+            });
             controls.save.disabled = orderPending || !dirty || draft.saving || draft.deleting;
             controls.save.textContent = draft.saving ? "Saving…" : "Save";
             if (controls.delete) {
@@ -389,7 +618,8 @@
             error.dataset.typeMasterRowError = "";
             error.hidden = true;
 
-            row.append(createOrderCell(item, index + 1), nameField, createUsageCell(item), sourceBadge, action, error);
+            row.append(createOrderCell(item, index + 1), nameField, createUsageCell(item), sourceBadge,
+                ...visibilityCells(item, draft), action, error);
             syncRowState(row);
             return row;
         };
@@ -554,6 +784,7 @@
             if (!item) return null;
             const draft = ensureDraft(item);
             draft.name = rowControls(row).name.value;
+            row.querySelectorAll('[data-visibility]').forEach(box => { draft[box.dataset.visibility] = box.checked; });
             draft.errors = {};
             draft.feedback = "";
             row.dataset.typeMasterSearchValue = draft.name;
@@ -588,7 +819,7 @@
                 );
                 const { response, data } = await requestJson(url, {
                     method: "PATCH",
-                    body: JSON.stringify({ name }),
+                    body: JSON.stringify({ name, show_in_recipe:draft.show_in_recipe, show_in_pdf:draft.show_in_pdf }),
                 });
                 if (!response.ok || data.ok === false) {
                     draft.saving = false;
@@ -744,7 +975,8 @@
             try {
                 const { response, data } = await requestJson(root.dataset.createUrl, {
                     method: "POST",
-                    body: JSON.stringify({ name }),
+                    body: JSON.stringify({ name, show_in_recipe:createForm.elements.show_in_recipe.checked,
+                        show_in_pdf:createForm.elements.show_in_pdf.checked }),
                 });
                 if (!response.ok || data.ok === false) {
                     const failureMessage = data.errors?.name || data.error || "The type could not be added.";
@@ -930,9 +1162,14 @@
         createForm.addEventListener("submit", saveNewType);
         createName.addEventListener("input", () => setCreateError(""));
         search.addEventListener("input", applySearch);
+        bindReview(root, () => registry.types, async () => {
+            const {response, data} = await requestJson(root.dataset.createUrl);
+            if (!response.ok || !data.registry) throw new Error();
+            updateRegistry(data.registry);
+        });
 
         root.addEventListener("input", event => {
-            if (!event.target.matches("[data-type-master-row-name]")) return;
+            if (!event.target.matches("[data-type-master-row-name], [data-visibility]")) return;
             captureRowDraft(event.target.closest("[data-type-master-row]"));
         });
         root.addEventListener("keydown", event => {

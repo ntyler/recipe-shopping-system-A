@@ -13,8 +13,18 @@ INGREDIENT_TYPE_SEEDS = (
     ("topping", "Topping"),
     ("sauce", "Sauce"),
     ("substitute", "Substitute"),
+    ("misc", "Misc"),
 )
-INGREDIENT_TYPE_SEED_VERSION = "ingredient_types_v1"
+INGREDIENT_TYPE_SEED_VERSION = "ingredient_types_v2"
+VISIBILITY_FIELDS = ("show_in_recipe", "show_in_pdf")
+
+
+def _with_visibility(item, row=None):
+    default = item["id"] not in ("main", "misc") and type_key(item["name"]) != "misc"
+    for field in VISIBILITY_FIELDS:
+        value = row[field] if row is not None and field in row.keys() else None
+        item[field] = default if value is None else bool(value)
+    return item
 
 
 def clean_type_name(value):
@@ -47,11 +57,18 @@ def _seed_registry(connection, user_id):
         """,
         (user_id,),
     ).fetchone()
-    if marker:
+    if marker and marker[0] == INGREDIENT_TYPE_SEED_VERSION:
         return False
 
     timestamp = master_data.utc_now_iso()
     for sort_order, (type_id, name) in enumerate(INGREDIENT_TYPE_SEEDS):
+        if marker:
+            if type_id != "misc":
+                continue
+            sort_order = connection.execute(
+                "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM workspace_ingredient_types WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()[0]
         connection.execute(
             """
             INSERT OR IGNORE INTO workspace_ingredient_types (
@@ -71,7 +88,7 @@ def _seed_registry(connection, user_id):
         )
     connection.execute(
         """
-        INSERT INTO workspace_ingredient_type_registry_seeds (
+        INSERT OR REPLACE INTO workspace_ingredient_type_registry_seeds (
             user_id, seed_version, seeded_at
         ) VALUES (?, ?, ?)
         """,
@@ -85,8 +102,7 @@ def _seed_registry(connection, user_id):
 def _registry_from_connection(connection, user_id):
     rows = connection.execute(
         """
-        SELECT id, name, normalized_name, is_seeded, is_active, sort_order,
-               created_at, updated_at
+        SELECT *
           FROM workspace_ingredient_types
          WHERE user_id = ?
          ORDER BY sort_order ASC, normalized_name ASC, id ASC
@@ -96,7 +112,7 @@ def _registry_from_connection(connection, user_id):
     types = []
     for row in rows:
         seeded = bool(row["is_seeded"])
-        types.append({
+        types.append(_with_visibility({
             "id": str(row["id"]),
             "name": str(row["name"]),
             "value": str(row["id"]) if seeded else str(row["name"]),
@@ -105,7 +121,11 @@ def _registry_from_connection(connection, user_id):
             "active": True,
             "sort_order": int(row["sort_order"] or 0),
             "updated_at": str(row["updated_at"] or ""),
-        })
+        }, row))
+    # Older workspaces remain read-only until the first registry mutation.
+    if types and not any(t["id"] == "misc" or type_key(t["name"]) == "misc" for t in types):
+        misc = default_ingredient_type_registry_payload()["types"][-1]
+        types.append(dict(misc, sort_order=len(types)))
     return {"types": types}
 
 
@@ -113,7 +133,7 @@ def default_ingredient_type_registry_payload():
     """Return built-in ingredient types without creating workspace rows."""
     return {
         "types": [
-            {
+            _with_visibility({
                 "id": type_id,
                 "name": name,
                 "value": type_id,
@@ -122,7 +142,7 @@ def default_ingredient_type_registry_payload():
                 "active": True,
                 "sort_order": sort_order,
                 "updated_at": "",
-            }
+            })
             for sort_order, (type_id, name) in enumerate(INGREDIENT_TYPE_SEEDS)
         ]
     }
@@ -495,6 +515,9 @@ def save_workspace_ingredient_type(values, type_id="", user_id=None):
     values = values if isinstance(values, dict) else {}
     name = clean_type_name(values.get("name") or values.get("canonical_name"))
     errors = {}
+    for field in VISIBILITY_FIELDS:
+        if field in values and not isinstance(values[field], bool):
+            return {"ok": False, "status": 422, "error": "Choose a valid display setting."}
     if not name:
         errors["name"] = "Enter a type name."
     elif len(name) > 40:
@@ -513,12 +536,16 @@ def save_workspace_ingredient_type(values, type_id="", user_id=None):
             ).fetchone()
             if not existing:
                 return {"ok": False, "status": 404, "error": "Type not found."}
+            if "name" not in values and "canonical_name" not in values and any(k in values for k in VISIBILITY_FIELDS):
+                name = existing["name"]
+                errors.pop("name", None)
         if name:
             name_key = type_key(name)
             reserved_seed_id = INGREDIENT_TYPE_RESERVED_SEED_IDS_BY_KEY.get(
                 name_key
             )
-            if reserved_seed_id and reserved_seed_id != type_id:
+            if reserved_seed_id and reserved_seed_id != type_id and not (
+                    existing and existing["normalized_name"] == name_key):
                 errors["name"] = "That name is reserved for a system-seeded type."
             collision = connection.execute(
                 """
@@ -597,6 +624,12 @@ def save_workspace_ingredient_type(values, type_id="", user_id=None):
                     timestamp,
                 ),
             )
+        for field in VISIBILITY_FIELDS:
+            if field in values:
+                connection.execute(
+                    f"UPDATE workspace_ingredient_types SET {field} = ? WHERE user_id = ? AND id = ?",
+                    (int(values[field]), user_id, type_id),
+                )
         registry = _registry_from_connection(connection, user_id)
 
     return {

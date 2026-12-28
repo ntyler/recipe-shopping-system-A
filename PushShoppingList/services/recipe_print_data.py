@@ -8,6 +8,7 @@ from . import storage_service as storage
 
 
 _catalog = ContextVar("recipe_print_catalog", default=None)
+role_cache = ContextVar("recipe_print_roles", default=None)
 
 
 @contextmanager
@@ -25,9 +26,11 @@ def indexed_cookbooks():
                 if key:
                     records.setdefault(key, row)
     token = _catalog.set((owner, records))
+    roles = role_cache.set({})
     try:
         yield
     finally:
+        role_cache.reset(roles)
         _catalog.reset(token)
 
 
