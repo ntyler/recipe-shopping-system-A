@@ -43,11 +43,14 @@ export function reviewUnits({dialog,esc,api,list,saved,persist,estimates,busy,ba
         const label=[row.name,row.preparation].filter(Boolean).join(' · ');
         const before=[row.amount,row.unit].filter(Boolean).join(' ') || 'No amount';
         const safe=row.kind==='safe';
-        return `<label class="st-unit-entry">
-            ${safe?`<input data-unit-entry type="checkbox" checked value="${esc(row.id)}">`:''}
-            <span><strong>${esc(label)}</strong><small>${esc(row.recipe)}</small></span>
-            <b>${esc(before)}${safe?' each':''}</b>
-        </label>`;
+        return `<div class="st-unit-line">
+            <label class="st-unit-entry">
+                ${safe?`<input data-unit-entry type="checkbox" checked value="${esc(row.id)}">`:''}
+                <span><strong>${esc(label)}</strong><small>${esc(row.recipe)}</small></span>
+                <b>${esc(before)}${safe?' each':''}</b>
+            </label>
+            ${window.IngredientLinks?.markup(row.name,row,'icon') || ''}
+        </div>`;
     }
     function undoButton() {
         const last=saved.unitUndo;

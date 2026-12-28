@@ -382,7 +382,11 @@ window.recipeLibrary = (() => {
             const count = document.createElement("span");
             count.textContent = item.count;
             el.append(count);
-            box.append(el);
+            const line = document.createElement("div");
+            line.className = "rl-ingredient-line";
+            line.append(el);
+            if (window.IngredientLinks) line.insertAdjacentHTML("beforeend",window.IngredientLinks.markup(item.name,item,"icon"));
+            box.append(line);
         }
     }
 

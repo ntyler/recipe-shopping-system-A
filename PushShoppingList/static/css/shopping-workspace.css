@@ -278,16 +278,27 @@
     aside.st-editor .st-selection { color:var(--shop-accent); }
     aside.st-editor .st-attention, aside.st-editor .st-alert { color:var(--shop-warning); }
     aside.st-editor .st-info-text { color:var(--st-info); }
-    aside.st-editor button.st-disclosure {
-        display:grid; width:100%; border:0; border-radius:0; padding:16px var(--st-pad);
+    aside.st-editor .st-heading {
+        display:grid; width:100%; box-sizing:border-box; color:var(--app-text); padding:16px var(--st-pad);
         grid-template-columns:46px minmax(0,1fr) auto; align-items:center; gap:5px 14px;
         text-align:left; font-weight:500; line-height:1.4; font-size:.86rem; white-space:normal;
     }
-    aside.st-editor button.st-disclosure:is(:hover,[aria-expanded=true]) {
+    aside.st-editor .st-heading:is(:hover,:has([aria-expanded=true])) {
         color:var(--app-text); background:color-mix(in srgb,var(--st-info) 5%,var(--shop-panel));
     }
     aside.st-editor .st-disclosure:focus-visible, aside.st-editor [data-more]:focus-visible { outline-offset:-3px; }
-    aside.st-editor .st-disclosure strong { font-size:1.02rem; }
+    aside.st-editor .st-heading strong { font-size:1.02rem; overflow-wrap:anywhere; }
+    aside.st-editor .st-heading button, aside.st-editor button.st-fix-issue {
+        font:inherit; padding:0; min-width:0; min-height:0; height:auto; text-align:left;
+        border:0; background:none; white-space:normal; cursor:pointer; box-shadow:none;
+    }
+    aside.st-editor .st-heading .st-disclosure {
+        grid-area:1/3/3/4; display:flex; flex-direction:column; align-items:end; justify-content:center;
+        gap:5px; min-height:44px;
+    }
+    aside.st-editor .st-heading .st-issue { grid-area:2/2; overflow-wrap:anywhere; }
+    aside.st-editor button.st-fix-issue { display:inline; color:inherit; text-decoration:underline; }
+    aside.st-editor :is(.st-disclosure,.st-issue):hover { text-decoration:underline; }
     aside.st-editor .st-art {
         grid-column:1; grid-row:1/3; width:100%; aspect-ratio:1;
         background:url('../images/shopping-ingredients.svg') 100% center / 500% 100% no-repeat;
@@ -304,9 +315,11 @@
     aside.st-editor .st-selection { grid-column:2/-1; font-weight:600; }
     aside.st-editor [data-choice=skip] .st-selection { color:var(--app-muted); }
     aside.st-editor [aria-expanded=true] .st-down { transform:rotate(180deg); }
-    aside.st-editor .st-disclosure[aria-expanded=true] .st-issue .st-brief,
-    aside.st-editor [aria-expanded=true] :is(.st-brief,.st-selection),
-    aside.st-editor [aria-expanded=false] .st-expanded { display:none; }
+    aside.st-editor .st-heading:has([aria-expanded=true]) .st-issue .st-brief,
+    aside.st-editor [data-more][aria-expanded=true] .st-brief,
+    aside.st-editor [data-more][aria-expanded=false] .st-expanded,
+    aside.st-editor .st-heading:has([aria-expanded=true]) .st-selection,
+    aside.st-editor .st-heading:has([aria-expanded=false]) .st-expanded { display:none; }
     aside.st-editor .st-body { padding:0 var(--st-pad) 16px; background:color-mix(in srgb,var(--st-info) 5%,var(--shop-panel)); }
     aside.st-editor .st-origins { background:var(--shop-panel); border-radius:9px; border:var(--shop-line); overflow:hidden; }
     aside.st-editor .st-origins ul { list-style:none; padding:0; margin:0; }
@@ -333,8 +346,8 @@
     aside.st-editor input[aria-invalid=true] { border-color:var(--shop-warning); }
     @media (max-width:520px) {
         aside.st-editor { --st-pad:12px; width:calc(100vw - 14px); }
-        aside.st-editor button.st-disclosure { grid-template-columns:32px minmax(0,1fr) auto; gap:5px 8px; font-size:.8rem; }
-        aside.st-editor .st-disclosure strong { font-size:.95rem; }
+        aside.st-editor .st-heading { grid-template-columns:32px minmax(0,1fr) auto; gap:5px 8px; font-size:.8rem; }
+        aside.st-editor .st-heading strong { font-size:.95rem; }
         aside.st-editor .st-confirmed { margin-right:0; }
         aside.st-editor .st-origin { gap:7px; padding:10px 8px; font-size:.85rem; }
         aside.st-editor .st-origin > span:last-child { max-width:32vw; }
@@ -355,8 +368,14 @@
     #shoppingReview header [data-edit=retry] { color:var(--shop-accent); padding:2px 0; min-height:28px; border:0; font-size:.88rem; }
     #shoppingReview .st-navigation button { color:var(--shop-accent); border:0; padding:4px; font-size:.91rem; }
     #shoppingReview [data-edit=close] { color:var(--app-muted); font-size:1.5rem; min-width:38px; }
-    #shoppingReview button.st-disclosure { padding:13px var(--st-pad); grid-template-columns:38px minmax(0,1fr) auto; gap:4px 8px; }
-    #shoppingReview .st-disclosure strong { font-size:1rem; }
+    #shoppingReview .st-heading { padding:13px var(--st-pad); grid-template-columns:38px minmax(0,1fr) auto; gap:4px 8px; }
+    #shoppingReview .st-heading strong { font-size:1rem; }
+    #shoppingReview .st-heading:not(:has(.im-link)) + .st-body [data-im-mode=link] {
+        display:block; min-height:30px;
+    }
+    #shoppingReview .st-body button:is(.im-assign,.st-fix-issue) {
+        min-height:0; padding:0; width:auto; line-height:1.5; background:none; border:0;
+    }
     #shoppingReview .st-confirmed { margin:0; }
     #shoppingReview .st-origin { display:block; padding:10px; }
     #shoppingReview .st-origin:has([data-editing="Editing"]) { box-shadow:inset 3px 0 var(--shop-warning); }
@@ -434,6 +453,8 @@
     #shoppingReview .st-unit-review summary b { float:right; font-variant-numeric:tabular-nums; }
     #shoppingReview .st-unit-review [data-kind="safe"] summary,
     #shoppingReview .st-unit-review [data-unit-undo] { color:var(--shop-accent); }
+    #shoppingReview .st-unit-line { display:flex; align-items:center; }
+    #shoppingReview .st-unit-entry { flex:1; min-width:0; }
     #shoppingReview .st-unit-review label {
         display:flex; align-items:center; margin:0; padding:10px; gap:9px; border-top:var(--shop-line); overflow-wrap:anywhere;
     }
@@ -452,7 +473,7 @@
     }
     @media (max-width:520px) {
         #shoppingReview { --st-pad:10px; }
-        #shoppingReview button.st-disclosure { grid-template-columns:32px minmax(0,1fr) auto; }
+        #shoppingReview .st-heading { grid-template-columns:32px minmax(0,1fr) auto; }
         #shoppingReview .st-navigation button, #recipePreviewPage .st-correction :is(button,input) { min-height:44px; }
     }
     [data-st-list] .st-toggle, #shopCart .shop-line-name .st-toggle {

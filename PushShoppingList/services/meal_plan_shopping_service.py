@@ -491,6 +491,11 @@ def current_shopping_quantity_sources(items, *, components_by_group=None, for_sh
                 result[key][-1].update(label="Added by you", addition=dict(row, source=contribution["id"]))
             if for_shopping:
                 result[key][-1]["parts"] = row.get("quantity_parts")
+                if row.get("components"):
+                    from .shopping_totals import component_master_ids
+                    ids = component_master_ids(row["components"])
+                    if ids:
+                        result[key][-1]["master_ids"] = ids
     return result
 
 

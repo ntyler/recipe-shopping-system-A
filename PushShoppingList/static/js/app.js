@@ -4403,6 +4403,9 @@ function globalAppSearchHighlightedTitle(title, query) {
 }
 
 function globalAppSearchOptionUrl(form, result) {
+    if (result.trackingGroup === "ingredients" && window.IngredientLinks?.url(result.id)) {
+        return window.IngredientLinks.url(result.id);
+    }
     if (result.url) {
         const url = new URL(result.url, window.location.origin);
         const privatePaths = new Set([
@@ -4445,6 +4448,11 @@ function globalAppSearchCreateOption(form, result, query, index) {
     option.id = `${input ? input.id : "globalSearch"}Option${index}`;
     option.className = "app-global-search-result";
     option.href = globalAppSearchOptionUrl(form, result);
+    if (result.trackingGroup === "ingredients") {
+        option.target = "_blank";
+        option.rel = "noopener noreferrer";
+        option.title = "Open master ingredient";
+    }
     option.setAttribute("role", "option");
     option.setAttribute("aria-selected", "false");
     option.tabIndex = -1;
@@ -4877,6 +4885,10 @@ function globalAppSearchOpenResult(form, index) {
         }
     }
     const destination = globalAppSearchOptionUrl(form, result);
+    if (result.trackingGroup === "ingredients" && window.IngredientLinks?.url(result.id)) {
+        window.open(destination, "_blank", "noopener,noreferrer");
+        return false;
+    }
     if (destination === window.location.pathname + window.location.search + "#recipe-preview"
         && recipeEditorStandalonePageIsActive() && typeof openIntegratedRecipePreview === "function") {
         // A fragment-only navigation would skip the recipe page's startup handler.
@@ -24585,6 +24597,7 @@ const RECIPE_EDIT_INGREDIENT_MASTER_VERSION_STORAGE_KEY = "ingredient-master-dat
 window.addEventListener("storage", event => {
     if (event && event.key === RECIPE_EDIT_INGREDIENT_MASTER_VERSION_STORAGE_KEY) {
         recipeEditIngredientMasterCache.clear();
+        window.IngredientLinks?.refresh();
         scheduleEditorFoodReview();
     }
 });
@@ -35549,7 +35562,10 @@ function renderRecipeIngredientRecipeViewItem(item, row, values, alternativeGrou
         )
     );
     if (primaryNameElement) {
-        primaryNameElement.textContent = showSeparatePreparation ? ingredientName : name;
+        const label = showSeparatePreparation ? ingredientName : name;
+        if (window.IngredientLinks && !hasChoices && ingredientName) {
+            primaryNameElement.innerHTML = window.IngredientLinks.markup(label, values);
+        } else primaryNameElement.textContent = label;
     }
     if (preparationElement) {
         preparationElement.textContent = showSeparatePreparation ? preparation : "";
@@ -36046,7 +36062,9 @@ function renderRecipeIngredientSmartViewCard(
 
     const nameElement = card.querySelector("[data-smart-view-name]");
     if (nameElement) {
-        nameElement.textContent = name;
+        if (window.IngredientLinks && values.ingredient) {
+            nameElement.innerHTML = window.IngredientLinks.markup(name, values);
+        } else nameElement.textContent = name;
         nameElement.title = name;
     }
     syncRecipeIngredientSmartViewImage(
@@ -58164,8 +58182,10 @@ function updateRecipeIngredientSummary(row) {
         || "Unnamed ingredient";
     const modalBuyAs = recipeIngredientMeaningfulBuyAs(modalValues);
     if (previewName) {
-        previewName.textContent = recipeIngredientSentenceCase(modalIngredientName)
-            || modalIngredientName;
+        const label = recipeIngredientSentenceCase(modalIngredientName) || modalIngredientName;
+        if (window.IngredientLinks && (modalValues.ingredient_id || modalValues.master_ingredient_id)) {
+            previewName.innerHTML = window.IngredientLinks.markup(label, modalValues);
+        } else previewName.textContent = label;
     }
     if (previewBuyAs) {
         previewBuyAs.textContent = modalBuyAs ? `Buy as: ${modalBuyAs}` : "";

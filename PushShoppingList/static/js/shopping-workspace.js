@@ -386,7 +386,9 @@
             const metadata=[row.variant,row.size,row.label,status.checked?'Checked':status.mixed?'Partly checked':null].filter(Boolean);
             const summary = cartQuantity(row);
             return header+`<div class="shop-line st-group${row.id?' shop-package':''}">${image?'<img decoding="async" data-cart-photo="'+escape(image)+'" alt="" referrerpolicy="no-referrer">':''}<div>
-                <div class="shop-line-name">${product?btn('product',row.name,'class="shop-link" data-id="'+product.id+'"'):'<strong>'+escape(row.name)+'</strong>'}
+                <div class="shop-line-name">${product?btn('product',row.name,'class="shop-link" data-id="'+product.id+'"')+
+                    (row.id?'':window.IngredientLinks?.markup(row.name,row,'icon')||''):
+                    '<strong>'+(window.IngredientLinks?.markup(row.name,row)||escape(row.name))+'</strong>'}
                 ${summary?.amount||''}</div>${summary?.details||''}
                 ${metadata.length?'<small>'+escape(metadata.join(' · '))+'</small>':''}
                 ${row.id?`<div class="shop-flex">${step(row.quantity,row.id,row.name)}

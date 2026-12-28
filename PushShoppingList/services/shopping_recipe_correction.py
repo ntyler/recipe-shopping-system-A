@@ -20,6 +20,7 @@ def _locations(recipe, source):
                 if not name or name.casefold() != source["ingredient"].strip().casefold():
                     continue
                 yield dict(ref=ref, index=index, parent=requirement["sort_order"], option=option_index,
+                           ingredient_id=item.get("ingredient_id") or item.get("master_ingredient_id"),
                            name=name, label=option.get("label"), component=component,
                            amount=str(recipe_base_ingredient_quantity(item, recipe) or ""),
                            unit=str(recipe_base_ingredient_unit(item, recipe) or ""),

@@ -680,7 +680,7 @@ def master_data_candidate(group, row):
         master_data_url_service.build_master_data_url(
             route_kind,
             viewer_user_id=registered_viewer_user_id(),
-            overrides={"search": row.get("name")},
+            overrides={"edit_ingredient_id": row["id"]} if group == "ingredients" else {"search": row.get("name")},
         ),
         secondary=result_context(
             section,

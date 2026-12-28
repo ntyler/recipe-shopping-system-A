@@ -38,6 +38,9 @@
     <script defer src="{{ url_for('static', filename='js/plan-testing.js', v=plan_test_js_version) }}"></script>
     {% endif %}
     {% if not app_public_auth|default(false) %}
+    {% if master_navigation and master_navigation.owner %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/ingredient-links.css', v=ingredient_links_css_version) }}">
+    {% endif %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/shopping-workspace.css', v=workspace_css_version) }}">
     <script defer src="{{ url_for('static', filename='js/shopping.bundle.js') }}"></script>
     {% endif %}
@@ -101,6 +104,10 @@
         data-viewer-user-id="{{ current_user.user_id if current_user else '' }}"></script>
 <script src="{{ url_for('static', filename='js/ingredient-tools.bundle.js') }}"
         data-viewer-user-id="{{ current_user.user_id if current_user and not is_guest_demo|default(false) else '' }}"></script>
+{% if master_navigation and master_navigation.owner and not app_public_auth|default(false) %}
+<script src="{{ url_for('static', filename='js/ingredient-links.js', v=ingredient_links_js_version) }}"
+        data-csrf="{{ session.get('admin_csrf', '') }}"></script>
+{% endif %}
 <script src="{{ url_for('static', filename='js/app.js', v=app_js_version) }}"></script>
 {% block workspace_start %}{% endblock %}
 {% if master_navigation %}

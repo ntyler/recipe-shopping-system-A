@@ -181,7 +181,11 @@ function recipeChoiceImage(value, editing = false) {
 function recipeChoiceIngredient(value, editing, index, length) {
     const amount = recipeIngredientViewAmount(value);
     const notes = [value.preparation, value.notes].filter(Boolean).join(' · ');
-    if (!editing) return `<div class="recipe-choice-ingredient">${recipeChoiceImage(value)}<div class="recipe-choice-details"><strong>${escapeHtml(value.ingredient || 'Unnamed ingredient')}</strong>${amount ? `<span>${escapeHtml(amount)}</span>` : ''}${notes ? `<small>${escapeHtml(notes)}</small>` : ''}</div></div>`;
+    if (!editing) {
+        const name = (value.ingredient && globalThis.IngredientLinks?.markup(value.ingredient,value))
+            || escapeHtml(value.ingredient || 'Unnamed ingredient');
+        return `<div class="recipe-choice-ingredient">${recipeChoiceImage(value)}<div class="recipe-choice-details"><strong>${name}</strong>${amount ? `<span>${escapeHtml(amount)}</span>` : ''}${notes ? `<small>${escapeHtml(notes)}</small>` : ''}</div></div>`;
+    }
     return `<div class="recipe-choice-component-editor" data-choice-component="${index}">
         ${recipeChoiceImage(value, true)}
         ${recipeChoiceIngredientFields(value)}

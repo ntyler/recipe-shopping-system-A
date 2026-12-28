@@ -247,6 +247,11 @@ function recipePreviewTotalsHtml(recipe, ingredientRow, choices) {
         }
         const measure = recipePreviewMeasure(total);
         const amount = [measure.amount, measure.name].filter(Boolean).join(' ');
+        const masterIds = total.sources.map(({index}) => {
+            const source = recipe.ingredients[index];
+            return source.ingredient_id || source.master_ingredient_id;
+        }).filter(Boolean);
+        const reference = {ingredient:original.ingredient,master_ids:[...new Set(masterIds)]};
         const part = text => {
             const number = text.match(/^(?:\d+ )?\d+(?:\/\d+|\.\d+)?/);
             return number ? recipePreviewMeasure({...total, quantity:number[0], size:''}).amount : text;
@@ -273,6 +278,7 @@ function recipePreviewTotalsHtml(recipe, ingredientRow, choices) {
             <details data-preview-total>
                 <summary><span class="recipe-preview-choice-title">${esc(amount)}${optional}${split}${buyAs}${substitutes}</span>
                     <span class="recipe-preview-choice-chevron" aria-hidden="true">›</span></summary>
+                ${globalThis.IngredientLinks?.markup(measure.name,reference,'action') || ''}
                 <ul>${sources}</ul>
             </details></li>`;
     }).join('') || '<li>No ingredients specified.</li>';
@@ -325,7 +331,7 @@ function recipePreviewIngredientsHtml(model, url, expandedChoices = new Set(), c
         const source = origin ? `<small class="recipe-total-source">${recipePreviewEscapeHtml(origin)}</small>` : '';
         const sourceIndex = combined ? ` data-preview-source-index="${index}"` : '';
         const note = notes ? `<small class="recipe-ingredient-note">${recipePreviewEscapeHtml(notes)}</small>` : '';
-        const description = recipePreviewEscapeHtml(name) + buyAs + typeBadge + substitutes + note;
+        const description = (globalThis.IngredientLinks?.markup(name,item) || recipePreviewEscapeHtml(name)) + buyAs + typeBadge + substitutes + note;
         return `<li${sourceIndex} data-preview-requirement-id="${recipePreviewEscapeAttribute(item.requirement_id || '')}" data-preview-option-id="${recipePreviewEscapeAttribute(item.option_id || '')}" data-preview-component="${Number(item.component_index ?? 0)}" class="${active ? 'recipe-task-row' : 'recipe-preview-option-item'}" data-preview-ingredient-type="${recipePreviewEscapeAttribute(typeKey)}">
             ${active ? `<input type="checkbox" class="recipe-task-check" aria-label="Mark ${recipePreviewEscapeAttribute(item.ingredient)} as prepared" data-task-key="${recipePreviewEscapeAttribute(key)}">` : ''}
             <div class="${active ? 'recipe-task-text' : 'recipe-preview-option-text'}"><span class="recipe-preview-amount">${recipePreviewEscapeHtml(amount)}</span>${amount && source ? '&nbsp;' : ' '}<span>${active ? description : `<span class="recipe-option-description">${description}</span>`}</span>${source}</div></li>`;

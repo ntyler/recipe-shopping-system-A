@@ -229,6 +229,8 @@
     & aside button:not(.rl-primary) { width:100%; min-height:33px; padding:6px 3px; justify-content:space-between; color:var(--ink); font-weight:500; text-align:left; overflow-wrap:anywhere; }
     & aside button span { color:var(--muted); flex:none; font-variant-numeric:tabular-nums; }
     & .rl-ingredients button { text-transform:capitalize; }
+    & .rl-ingredient-line { display:flex; align-items:center; gap:4px; }
+    & .rl-ingredient-line button { flex:1; min-width:0; }
     & .rl-ai button { width:100%; margin-top:12px; }
     & .rl-menu {
         position:fixed; inset:auto; margin:0; padding:6px; width:min(304px,calc(100vw - 16px));

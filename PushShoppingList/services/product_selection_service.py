@@ -503,6 +503,9 @@ def load_item_quantity_context(items=None, *, for_shopping=False):
             })
             if for_shopping:
                 source = quantity_sources[purchase_group_key][-1]
+                master_id = ingredient.get("ingredient_id") or ingredient.get("master_ingredient_id")
+                if master_id:
+                    source["master_ids"] = [str(master_id)]
                 if source["url"]:
                     source["ref"] = (normalize_recipe_url_key(source["url"]), index)
                     if index < len(targets):

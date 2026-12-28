@@ -15,7 +15,7 @@
     const selected = '[data-choice=accept],[data-choice=adjust],[data-choice=clear]';
     // Review every contribution, including unopened pages and pending rows.
     const rowsOf = root => root.shoppingRows ? root.shoppingRows.filter(r=>r.quantity_version).map(r=>({
-        name:r.name,id:r.quantity_id,version:r.quantity_version,primary:r.primary,totals:r.totals,
+        name:r.name,master_ids:r.master_ids,id:r.quantity_id,version:r.quantity_version,primary:r.primary,totals:r.totals,
         combination:r.combination,missingDemand:r.missing_demand,sources:r.sources || []
     })) : [...root.querySelectorAll('[data-quantity-info]:not([data-quantity-info=""])')].map(read);
     const trigger = (action, text, attrs='') => `<button type="button" data-edit="${action}" ${attrs}>${esc(text)}</button>`;
@@ -167,7 +167,8 @@
             const title=link ? sourceLink({...source,label:label+entry}).replace('<a ',`<a aria-label="${esc(label+entry)}" data-source="${index}" ${problem?'data-problem':''} `) : esc(label);
             return `<div class="st-contribution${problem?' st-attention':''}">
                 <div>${icon(problem?'alert':'good')}${title}</div>
-                <small>${esc([source.quantity||source.requirement,problem].filter(Boolean).join(' · '))}</small>
+                <small>${esc(source.quantity||source.requirement||'')}${problem && (source.quantity||source.requirement)?' · ':''}${problem && link?
+                    `<button type="button" class="st-fix-issue" aria-label="Fix ${esc(problem)} in ${esc(label)}">${esc(problem)}</button>`:esc(problem||'')}</small>
                 ${source.quantity && source.requirement && source.quantity!==source.requirement?`<small>Required · ${esc(source.requirement)}</small>`:''}
                 ${context?`<small class="st-context">${esc(context)}</small>`:''}
             </div>`;
@@ -215,15 +216,20 @@
         const saved = ['accepted','manual'].includes(primary.status);
         const warning = flagged.length>0 || row.missingDemand || primary.status==='partial';
         return `<section data-edit-id="${esc(row.id)}" aria-label="${esc(row.name)}">
-            <button type="button" class="st-disclosure" aria-controls="${id}" aria-expanded="${index===0}">
+            <div class="st-heading">
                 <span aria-hidden="true" class="st-art st-art-${artwork(row.name)}"></span>
-                <strong>${esc(row.name)}</strong><span class="st-count">${count} ${icon('down')}</span>
-                <span class="st-issue ${warning?'st-attention':'st-info-text'}">
-                    ${icon(warning?'alert':'info')}<span>${sourceSummary(row,flagged)}</span></span>
-                ${row.sources?.length?`<span class="st-confirmed">${known.length?icon('good'):''}${known.length} known</span>`:''}
+                <strong>${window.IngredientLinks?.markup(row.name,row) || esc(row.name)}</strong>
+                <button type="button" class="st-disclosure" aria-controls="${id}" aria-expanded="${index===0}"
+                    aria-label="${esc(row.name)} · ${count} · ${known.length} known">
+                    <span class="st-count">${count} ${icon('down')}</span>
+                    ${row.sources?.length?`<span class="st-confirmed">${known.length?icon('good'):''}${known.length} known</span>`:''}
+                </button>
+                <button type="button" class="st-issue ${warning?'st-attention':'st-info-text'}" aria-controls="${id}">
+                    ${icon(warning?'alert':'info')}<span>${sourceSummary(row,flagged)}</span></button>
                 <span class="st-selection" hidden></span>
-            </button>
+            </div>
             <div class="st-body" id="${id}" ${index===0?'':'hidden'}>
+            ${window.IngredientLinks?.markup(row.name,row,'link') || ''}
             ${breakdownList(row,groups,id)}
             ${basis(row,groups)}
             ${mode==='bulk'?offer(null):''}
@@ -545,7 +551,7 @@
         return data;
     }
     function freshRows(s,rows) {
-        const incoming=new Map(rows.map(r=>[r.quantity_id,{name:r.name,id:r.quantity_id,version:r.quantity_version,
+        const incoming=new Map(rows.map(r=>[r.quantity_id,{name:r.name,master_ids:r.master_ids,id:r.quantity_id,version:r.quantity_version,
             primary:r.primary,totals:r.totals,combination:r.combination,missingDemand:r.missing_demand,sources:r.sources||[]}]));
         const ids=s.mode==='bulk'?[...new Set([...(s.draft.order||[]),...rows.filter(r=>unresolved(r)).map(r=>r.quantity_id)])]:[s.item];
         return ids.map(id=>incoming.get(id)).filter(Boolean);
@@ -772,6 +778,7 @@
             if (!s || s.units || s.busy || s.saving || s.restoring || s.refreshSaved || s.list!==list || s.mode!=='bulk') return;
             const next=freshRows(s,rows.filter(row=>row.quantity_id && row.primary));
             if (s.rows.length===next.length && next.every((row,i)=>row.id===s.rows[i].id &&
+                String(row.master_ids)===String(s.rows[i].master_ids) &&
                 row.version===s.rows[i].version && (row.version || row.primary.display===s.rows[i].primary.display))) return;
             remember();
             mount(s,next);
@@ -818,6 +825,18 @@
     });
     dialog.addEventListener('click',event=>{
         event.stopPropagation();
+        const issue = event.target.closest('.st-issue,.st-fix-issue');
+        if (issue) {
+            const section = issue.closest('section');
+            const source = issue.closest('.st-contribution')?.querySelector('[data-source]');
+            const flagged = section.querySelectorAll('[data-source][data-problem]');
+            reveal(section);
+            remember();
+            if (source) jump(source);
+            else if (flagged.length===1) jump(flagged[0]);
+            else section.querySelector('.st-body [data-source],.st-options button')?.focus();
+            return;
+        }
         const link=event.target.closest('[data-source]');
         if (link) {
             event.preventDefault();

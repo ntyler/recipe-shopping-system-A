@@ -78,6 +78,7 @@ def _review(scope, context):
                 if kind == "safe":
                     eligible[identifier] = url
                 items.append(dict(id=identifier, kind=kind, recipe=_title(recipe), url=url,
+                                  ingredient_id=item.get("ingredient_id") or item.get("master_ingredient_id"),
                                   name=item.get("ingredient") or item.get("name") or "Ingredient",
                                   amount=item.get("quantity") or item.get("base_quantity") or item.get("recipe_qty"),
                                   unit=item.get("unit") or item.get("base_unit") or item.get("unit_raw"),

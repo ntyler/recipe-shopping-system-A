@@ -3799,8 +3799,9 @@ const assert = require('node:assert/strict');
             if (origin !== base) return route.abort();
             if (pathname === '/api/device-status') return route.fulfill({json:{ok:true}});
             if (pathname === '/api/account/recipe-pdf-preferences' && request.method() === 'PATCH') return route.continue();
-            // Preview, the saved PDF lookup and the draft ingredient review are read-only POSTs.
+            // Allow only read-only operations. Link confirmation and creation must never fire on preview.
             if (request.method() === 'POST' && (pathname === '/api/recipe_preview/related' ||
+                (pathname === '/api/master-data/ingredients/links' && request.postDataJSON().action === 'resolve') ||
                 (pathname === '/api/recipe_preview/food-review' && request.postDataJSON().ai !== true))) {
                 return route.continue();
             }

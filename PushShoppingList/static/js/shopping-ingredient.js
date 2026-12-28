@@ -91,7 +91,8 @@ export async function openCorrection({data,source,problem,target,latest,send,dra
                 <button type="button" data-abort>Cancel</button>
                 <button type="button" data-return>Review quantities</button></div>`;
         const get=selector=>box.querySelector(selector);
-        get('strong').textContent='Edit '+item.name;
+        if (window.IngredientLinks) get('strong').innerHTML='Edit '+window.IngredientLinks.markup(item.name,item);
+        else get('strong').textContent='Edit '+item.name;
         get('p').textContent=[problem,[item.amount,item.unit].filter(Boolean).join(' '),
             source.kind==='meal_plan'?'Saved meal quantities stay unchanged.':'',
             source.snapshot?'Saving replaces the shopping preview with the saved recipe.':''].filter(Boolean).join(' · ');

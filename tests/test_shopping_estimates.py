@@ -448,13 +448,16 @@ def test_shopping_correction_browser(shop, correction_recipes, scenario):
                                         today_date="2026-12-25", selected_date="2026-12-25", date_days=[])
     if scenario == "picker":
         from PushShoppingList.services import recipe_edit_service as editor, recipe_url_service
+        from PushShoppingList.services import recipe_master_data_service as master
         from test_shopping_workspace import URL, ingredients
         with shop.app.test_request_context("/"):
             session["user_id"] = "user-a"
+            with master.recipe_master_connection() as db:
+                soda = master.upsert_master_record(db, "ingredients", "user-a", "Lemon-lime soda")
             dish = editor.load_recipe_output(URL)
             editor.save_recipe_output(URL, dict(dish, recipe_title="Inca Kola", ingredients=[
                 dict(ingredient="Lemon-lime soda", quantity="2", unit="", recipe_ingredient_id="soda",
-                     preparation="chilled"),
+                     preparation="chilled", ingredient_id=soda["id"]),
             ]))
             recipe_url_service.save_recipe_urls([URL])
             ingredients.save_recipe_ingredients({URL: dict(name="Inca Kola", url=URL, ingredients=["Lemon-lime soda"])})
@@ -483,9 +486,58 @@ def test_shopping_correction_browser(shop, correction_recipes, scenario):
             assert (item["unit"], item["quantity"], item["preparation"]) == ("bottle", "2", "chilled")
 
 
+def test_master_ingredient_navigation_is_scoped_explicit_and_read_only(shop):
+    from PushShoppingList.services import recipe_master_data_service as master
+
+    path = "/api/master-data/ingredients/links"
+    client = shop.client
+    snapshot = client.get(API+"&view=cart").get_json()
+    headers = {"X-CSRF-Token": snapshot["csrf"]}
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        with master.recipe_master_connection() as db:
+            def seed(owner, name):
+                return master.upsert_master_record(db, "ingredients", owner, name)["id"]
+            soda = seed("user-a", "Lemon-lime soda")
+            lemon = seed("user-a", "Preserved lemon")
+            private = seed("user-b", "Lemon-lime soda")
+            db.execute("""INSERT INTO ingredient_aliases
+                (user_id,ingredient_id,alias_name,normalized_alias,created_at,updated_at)
+                VALUES (?,?,?,?,?,?)""", ("user-a", soda, "Fizz", "fizz", "2026", "2026"))
+
+    def post(**data):
+        return client.post(path, json=data, headers=headers)
+    def resolve(*items):
+        response = post(action="resolve", items=list(items))
+        assert response.status_code == 200 and response.cache_control.no_store
+        return response.json["results"]
+
+    assert client.post(path, json=dict(action="resolve", items=[])).status_code == 403
+    assert post(action="resolve", items=[dict(name="Bad", ids=["abc"])]).status_code == 400
+    exact, alias, multi, missing, stale, foreign = resolve(
+        dict(name="Fizz", ids=[lemon]), dict(name="FIZZ"),
+        dict(name="Drink", ids=[soda, lemon, soda]), dict(name="Fizz powder"),
+        dict(name="Fizz", ids=[999999999]), dict(name="Lemon-lime soda", ids=[private]))
+    assert exact["matches"] == [{"id":lemon, "name":"Preserved lemon"}]
+    assert alias["matches"] == [{"id":soda, "name":"Lemon-lime soda"}]
+    assert {r["id"] for r in multi["matches"]} == {lemon, soda}
+    assert missing == {"matches":[], "stale":False}
+    assert stale == foreign == {"matches":[], "stale":True}
+    assert post(action="link", name="Fizzy", ingredient_id=soda).status_code == 400
+    assert post(action="link", name="Fizzy", ingredient_id=private, confirm=True).status_code == 404
+    assert post(action="link", name="Fizzy", ingredient_id=soda, confirm=True).status_code == 200
+    assert resolve(dict(name="Fizzy"))[0] == alias
+    assert post(action="create", name="Fizzy", confirm=True).status_code == 409
+    assert post(action="create", name="Fizz", confirm=True).status_code == 409
+    created = post(action="create", name="New ingredient", confirm=True)
+    assert resolve(dict(name="New ingredient"))[0]["matches"] == [created.json["record"]]
+    assert client.get(API+"&view=cart").get_json()["rows"] == snapshot["rows"]
+
+
 def test_shopping_recipe_sources_browser(shop, monkeypatch):
     from PushShoppingList.services.item_state_service import save_item_manual_qty
     from PushShoppingList.services import product_selection_service as products
+    from PushShoppingList.services import recipe_master_data_service as master
 
     # Use real cart projections with synthetic sources. No model or live storage.
     monkeypatch.setattr(ai, "suggest", lambda pending: ({}, ""))
@@ -501,6 +553,10 @@ def test_shopping_recipe_sources_browser(shop, monkeypatch):
             sources.append(dict(id=f"meal:{len(sources)}", recipe_name=recipe, recipe_url=url, servings=4,
                                 items=[dict(id=item.lower(), name=item, quantity=amount)]))
 
+        with master.recipe_master_connection() as db:
+            master.upsert_master_record(db, "ingredients", "user-a", "Lemon-lime soda")
+            peppers = [master.upsert_master_record(db, "ingredients", "user-a", name)["id"]
+                       for name in ("White pepper", "Black pepper")]
         add("Passion Fruit (Pitcher)", "Lemon-lime soda", "1 bottle")
         add("Inca Kola", "Lemon-lime soda", "2")
         add("Pescado a la Macho", "Garlic", "¼ cup tablespoon")
@@ -519,6 +575,7 @@ def test_shopping_recipe_sources_browser(shop, monkeypatch):
         add("Same title", "Pepper", "1 tsp", "https://example.com/p?x=2&y=3")
         add("Same title", "Pepper", "", "https://example.com/p?x=2&y=3")
         add("Same title", "Pepper", "2 tsp")
+        sources[-1]["items"][0]["components"] = [{"ingredient_id": key} for key in peppers]
         add("Unit <b>test</b> " + "longname"*10, "Salt", "", "")
         # Reproduce the long estimate queue, including items without recipe data.
         names = ["Lemon-lime soda", "Garlic", "Onion", "Cilantro", "Pepper", "Salt", "Milk"]

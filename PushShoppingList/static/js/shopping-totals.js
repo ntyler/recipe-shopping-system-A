@@ -82,7 +82,7 @@
         const approved = status==='accepted' || status==='manual';
         const edit = status==='review' && row.quantity_version;
         const info = row.quantity_version && (approved || ['partial','review'].includes(status)) ? esc(JSON.stringify({name:row.name,id:row.quantity_id,
-            version:row.quantity_version,primary:row.primary,totals,combination:row.combination,
+            master_ids:row.master_ids,version:row.quantity_version,primary:row.primary,totals,combination:row.combination,
             missingDemand:row.missing_demand,sources:row.sources || []})) : '';
         const amount = `<span class="st-quantity" data-quantity-id="${esc(row.quantity_id)}" data-quantity-info="${info}">
             ${edit?`<button type="button" class="st-set" data-estimate="edit" aria-controls="shoppingReview" aria-label="Set quantity for ${esc(row.name)}">${amounts}</button>`:''}
@@ -198,10 +198,11 @@
             if (typeof row === 'number') return renderItem(list.items[row],row);
             const {amount,details} = breakdown(row,list.id,true);
             const members = row.ids.map(id=>byId.get(id));
-            const controls = members.map(i=>renderItem(list.items[i],i,true)).join('');
+            const controls = members.map(i=>renderItem(members.length===1 && row.master_ids ?
+                {...list.items[i],master_ids:row.master_ids} : list.items[i],i,true)).join('');
             if (members.length===1) return `<div class="st-group"><div class="st-summary">${controls}${amount}</div>${details}</div>`;
             const checked = members.filter(i=>list.items[i].checked).length;
-            return `<div class="st-group"><div class="st-summary"><strong>${esc(row.name)}</strong>
+            return `<div class="st-group"><div class="st-summary"><strong>${window.IngredientLinks?.markup(row.name,row) || esc(row.name)}</strong>
                 <small data-st-status>${checked===members.length?'Checked':checked?'Partly checked':members.length+' entries'}</small>${amount}</div>
                 ${details}<div class="st-members">${controls}</div></div>`;
         }

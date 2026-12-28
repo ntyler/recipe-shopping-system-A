@@ -258,7 +258,8 @@ from PushShoppingList.services.user_account_service import user_display_name
 from PushShoppingList.services import admin_support_service as admin_support
 from PushShoppingList.services import device_status_service as device_status
 from PushShoppingList.services.guest_session_service import guest_session_is_valid
-from PushShoppingList.services.user_management_service import csrf_token as admin_csrf_token
+from PushShoppingList.services import ingredient_links
+from PushShoppingList.services.user_management_service import csrf_token as admin_csrf_token, valid_token
 from PushShoppingList.services.admin_support_service import support_access_notices_for_user
 from PushShoppingList.services.device_status_service import device_status_summary
 from PushShoppingList.services.device_status_service import record_device_status_event
@@ -3223,6 +3224,21 @@ def update_master_data_store_section_route(section_id):
         success_prefix=action_messages.get(action, "Store Section updated: {name}."),
     )
     return redirect(build_canonical_master_data_url("store_sections"))
+
+
+@main_bp.post("/api/master-data/ingredients/links")
+def ingredient_master_links_route():
+    if is_guest_session() or not current_public_user() or not valid_token(request.headers.get("X-CSRF-Token")):
+        abort(403)
+    data = request.get_json()
+    if not isinstance(data, dict):
+        abort(400)
+    if data.get("action") == "resolve":
+        response = jsonify(results=ingredient_links.resolve(data.get("items")))
+    else:
+        response = jsonify(record=ingredient_links.confirm(data))
+    response.cache_control.no_store = True
+    return response
 
 
 @main_bp.route("/api/master-data/ingredients/options")

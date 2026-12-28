@@ -292,6 +292,11 @@ def include_current_amounts(rows, *, document=None, editing=False, only=None):
                     sources.append(dict(ingredient=name, quantity=""))
         elif any(s.get("manual") for s in sources):
             sources = [s for s in sources if s.get("manual") or s.get("meal_plan_source_id")]
+        # Keep navigation metadata out of quantity hashes and saved estimate versions.
+        master_ids = {key for source in sources for key in source.get("master_ids", [])}
+        if master_ids:
+            row["master_ids"] = sorted(master_ids)
+            sources = [{k: v for k, v in source.items() if k != "master_ids"} for source in sources]
         row.update(summaries.compute(scope, [row["name"], sources],
                                      lambda: shopping_totals.summarize(row["name"], sources)))
     project(rows, "current", document if document is not None else plans.load_shopping_plans(), editing=editing)

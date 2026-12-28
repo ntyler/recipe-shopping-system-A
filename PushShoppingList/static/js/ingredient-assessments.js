@@ -258,6 +258,9 @@ window.ingredientAssessments = (() => {
         function composition(row) {
             const item = element('details');
             item.append(element('summary',[row.name,row.variant,states[row.state] || 'Needs review'].filter(Boolean).join(' · ')));
+            if (window.IngredientLinks && row.name) {
+                item.insertAdjacentHTML('beforeend',window.IngredientLinks.markup('Open master ingredient',row,'action'));
+            }
             if (row.message) item.append(element('div',row.message));
             if (row.checked) {
                 item.append(element('small',[row.category, row.model, new Date(row.checked * 1000).toLocaleDateString(),

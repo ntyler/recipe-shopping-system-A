@@ -306,7 +306,7 @@ def test_master_data_search_candidate_uses_session_scoped_page_url(monkeypatch, 
     split = urlsplit(item["url"])
     assert split.path == "/admin/master-data/ingredients"
     assert parse_qsl(split.query) == [
-        ("search", "Café & Honey"),
+        ("edit_ingredient_id", "42"),
     ]
     assert "user_id" not in parse_qs(split.query)
 

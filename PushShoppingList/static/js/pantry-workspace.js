@@ -808,6 +808,10 @@
 
         function itemActions(item) {
             panel(name(item));
+            if (window.IngredientLinks && item.ingredient_name) {
+                body.insertAdjacentHTML('afterbegin',window.IngredientLinks.markup(
+                    'Open master ingredient',{...item,name:item.ingredient_name},'action'));
+            }
             const lifecycle = action => {
                 const values = new FormData();
                 values.set("action", action);

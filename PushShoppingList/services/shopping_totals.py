@@ -324,11 +324,17 @@ def summarize(name, sources):
     return result
 
 
+def component_master_ids(components):
+    return sorted({str(item.get("ingredient_id") or item.get("master_ingredient_id"))
+                   for item in components or [] if isinstance(item, dict)
+                   and (item.get("ingredient_id") or item.get("master_ingredient_id"))})
+
+
 def saved_groups(items, contributions, *, include_amounts=True):
     """Project saved plan items without replacing their individual checkboxes."""
     rows = []
-    parts = {(source["id"], row["id"]): row.get("quantity_parts")
-             for source in contributions for row in source.get("items", [])} if include_amounts else {}
+    entries = {(source["id"], row["id"]): row
+               for source in contributions for row in source.get("items", [])} if include_amounts else {}
     additions = {c["id"]: dict(r, source=c["id"]) for c in contributions
                  if c.get("added_by_user") for r in c["items"]}
     for group in groups(items):
@@ -340,14 +346,19 @@ def saved_groups(items, contributions, *, include_amounts=True):
             rows.append(group)
             continue
         sources = []
+        master_ids = set()
         for member in members:
             for source in member["sources"]:
+                entry = entries.get((source["id"], member["id"]), {})
+                master_ids.update(component_master_ids(entry.get("components")))
                 sources.append(dict(ref=source["id"], label=source["recipe_name"], url=source["recipe_url"],
                                     ingredient=member["name"], item_key=member["id"], quantity=source["quantity"],
-                                    parts=parts.get((source["id"], member["id"])),
+                                    parts=entry.get("quantity_parts"),
                                     amount_unspecified=source.get("amount_unspecified")))
                 if source["id"] in additions:
                     sources[-1]["addition"] = additions[source["id"]]
+        if master_ids:
+            group["master_ids"] = sorted(master_ids)
         group.update(summarize(group["name"], sources))
         for detail in group["sources"]:
             detail.setdefault("kind", "meal_plan")

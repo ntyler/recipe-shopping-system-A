@@ -498,6 +498,8 @@ def create_app(config=None):
             "interface_js_version": static_asset_version("js/interface-preferences.js"),
             "interface_css_version": static_asset_version("css/interface-preferences.css"),
             "master_navigation": workspace,
+            "ingredient_links_js_version": static_asset_version("js/ingredient-links.js"),
+            "ingredient_links_css_version": static_asset_version("css/ingredient-links.css"),
             "master_shortcuts": master_data_navigation.search_shortcuts(workspace),
             "master_navigation_js_version": static_asset_version("js/master-data-navigation.js"),
             "master_tables_js_version": static_asset_version("js/master-tables.js") if workspace.get("current") else "",

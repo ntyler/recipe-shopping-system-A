@@ -1,0 +1,46 @@
+/* Ingredient names keep their surrounding typography and line height. */
+body [data-im-name] > .im-link, .im-picker .im-link, body [data-im-name] > .im-assign {
+    display:inline; padding:0; margin:0; border:0; background:none; box-shadow:none;
+    color:inherit; font:inherit; text-align:inherit; white-space:normal; line-height:inherit;
+    cursor:pointer; text-decoration:underline; text-decoration-style:dotted; text-underline-offset:3px;
+    text-decoration-color:color-mix(in srgb,currentColor 45%,transparent);
+    min-width:0; min-height:0; height:auto; width:auto; overflow-wrap:anywhere;
+}
+.im-link::after { content:"\00a0↗"; color:var(--shop-accent,var(--app-primary-hover)); font-size:.85em; }
+body [data-im-mode=icon] > .im-link {
+    display:inline-grid; place-items:center; min-width:26px; min-height:28px; text-decoration:none;
+}
+body [data-im-mode=icon] > .im-link::after { content:"↗"; font-size:1em; }
+body [data-im-mode=icon] > button.im-link::after { content:"▾"; }
+@media (pointer:coarse) {
+    body [data-im-mode=icon] > .im-link { min-width:40px; min-height:44px; }
+}
+button.im-link::after { content:"\00a0▾"; }
+body [data-im-name] > .im-assign, body [data-im-name] > .im-link:is(:hover,:focus-visible), .im-picker .im-link {
+    color:var(--shop-accent,var(--app-primary-hover)); text-decoration:underline;
+}
+body [data-im-name] > .im-assign { font-size:.85rem; margin-bottom:8px; }
+body [data-im-name] :focus-visible, .im-picker :focus-visible { outline:2px solid currentColor; outline-offset:2px; }
+.im-picker {
+    color:var(--app-text); background:var(--app-surface); border:1px solid var(--app-border);
+    border-radius:14px; width:min(390px,92vw); max-height:85dvh; padding:20px; overflow:auto; overflow-wrap:anywhere;
+    box-sizing:border-box;
+}
+.im-picker::backdrop { background:rgba(0,10,20,.65); }
+.im-picker h3 { margin:0 0 6px; }
+.im-picker input { width:100%; margin-top:14px; }
+.im-picker .im-results { display:grid; max-height:32dvh; overflow:auto; gap:6px; margin:12px 0; }
+.im-picker .im-results > * { text-align:left; padding:8px; }
+.im-picker [hidden] { display:none; }
+.im-picker > button { margin-right:6px; }
+.im-picker button, .im-picker input {
+    color:var(--app-text); background:var(--app-bg); border:1px solid var(--app-border);
+    padding:8px 10px; border-radius:7px; font:inherit; min-height:40px; box-sizing:border-box;
+}
+.im-picker button { cursor:pointer; }
+.im-picker button:is(:hover,:focus-visible) { border-color:var(--app-primary-hover); }
+.im-picker [role=status] { font-size:.9em; line-height:1.45; }
+@media print {
+    body [data-im-name] > .im-link { text-decoration:none; }
+    .im-link::after, .im-assign, .im-picker, [data-im-mode=action], [data-im-mode=icon] { display:none; }
+}

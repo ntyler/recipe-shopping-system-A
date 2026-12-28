@@ -88,12 +88,38 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
         assert.match(await soda.locator('.st-origin').first().innerText(),/Inca Kola[\s\S]*2[\s\S]*Missing unit/);
         assert.match(await soda.locator('.st-origin').last().textContent(),/Passion Fruit \(Pitcher\)[\s\S]*1 bottle/);
         assert.equal(await editor.locator('[data-choice]').count(),0);
+        const master = soda.locator('.st-heading a.im-link');
+        await master.waitFor();
+        assert.equal(await master.getAttribute('target'),'_blank');
+        assert.equal(await master.getAttribute('rel'),'noopener noreferrer');
+        assert.equal(await soda.locator('button a, a button').count(),0);
+        const openMaster = async keyboard => {
+            await master.focus();
+            const scroll = await editor.locator('.st-cards').evaluate(el=>el.scrollTop);
+            const [tab] = await Promise.all([page.waitForEvent('popup'),keyboard?master.press('Enter'):master.click()]);
+            try {
+                const row = tab.locator('[data-ingredient-master-row]');
+                await row.first().waitFor();
+                assert.equal(await row.count(),1);
+                const url = new URL(tab.url());
+                assert.equal(url.pathname,'/admin/master-data/ingredients');
+                assert.equal(url.searchParams.get('edit_ingredient_id'),await row.getAttribute('data-master-record-id'));
+                assert.equal((await row.locator('[data-ingredient-row-name]').inputValue()).toLowerCase(),'lemon-lime soda');
+                assert.equal(await tab.evaluate(()=>!!window.opener),false);
+            } finally { await tab.close(); }
+            await page.bringToFront();
+            assert.equal(page.url(),audit.url);
+            assert.equal(await toggle(soda).getAttribute('aria-expanded'),'true');
+            assert.equal(await editor.locator('.st-cards').evaluate(el=>el.scrollTop),scroll);
+        };
+        await openMaster(false);
+        if (process.env.LINK_QA) await editor.screenshot({path:path.join(process.env.LINK_QA,'links-desktop.png')});
         for (const width of [1920,1340,1339,390,320]) {
             await size(width,width>=1339?900:width===390?844:640);
             await capture('expanded',width);
             await toggle(soda).press('Enter');
             assert.equal(await editor.locator('.st-body:visible').count(),0);
-            assert.match(await toggle(soda).innerText(),/Inca Kola/);
+            assert.match(await soda.locator('.st-heading').innerText(),/Inca Kola/);
             await capture('collapsed',width);
             await expand('Lemon-lime soda');
         }
@@ -103,15 +129,18 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
         await capture('edit',320);
         await size(390,844);
         await capture('edit',390);
+        await openMaster(true);
+        assert.equal(await input.inputValue(),'2 bottles');
+        if (process.env.LINK_QA) await editor.screenshot({path:path.join(process.env.LINK_QA,'links-mobile.png')});
         await expand('Garlic');
-        assert.match(await toggle(soda).innerText(),/Selected · 2 bottles/);
+        assert.match(await soda.locator('.st-heading').innerText(),/Selected · 2 bottles/);
         assert.match(await toggle(garlic).innerText(),/12 recipes/);
         assert.match(await garlic.locator('.st-flagged').innerText(),/Pescado a la Macho[\s\S]*¼ cup tablespoon[\s\S]*Conflicting units/);
         const calamari=garlic.locator('.st-origin').filter({hasText:'Calamari Frito'});
         assert.equal(await calamari.count(),1);
         assert.equal(await calamari.locator('.st-contribution').count(),2);
         await expand('Onion');
-        assert.match(await toggle(onion).innerText(),/6 missing units/);
+        assert.match(await onion.locator('.st-heading').innerText(),/6 missing units/);
         assert.match(await toggle(onion).innerText(),/19 known/);
         assert.equal(await onion.locator('.st-flagged:visible').count(),6);
         assert.equal(await onion.locator('.st-origin:visible').count(),6);
@@ -120,11 +149,16 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
         await action(onion,'Hide known amounts');
         assert.equal(await onion.locator('.st-origin:visible').count(),6);
         await expand('Cilantro');
-        assert.match(await toggle(card('Cilantro')).innerText(),/Mixed units · sprigs and cups/);
+        assert.match(await card('Cilantro').locator('.st-heading').innerText(),/Mixed units · sprigs and cups/);
         assert.match(await toggle(card('Cilantro')).innerText(),/4 known/);
         assert.equal(await card('Cilantro').locator('.st-flagged').count(),0);
         await expand('Pepper');
         const pepper=card('Pepper');
+        await pepper.locator('button.im-link').click();
+        const choices = page.getByRole('dialog',{name:'Choose a master ingredient'});
+        assert.deepEqual((await choices.locator('a.im-link').allTextContents()).sort(),['Black pepper','White pepper']);
+        await action(choices,'Cancel');
+        assert.equal(await toggle(pepper).getAttribute('aria-expanded'),'true');
         assert.match(await toggle(pepper).innerText(),/2 recipes/);
         assert.equal(await pepper.locator('.st-flagged .st-contribution').count(),2);
         assert.match(await pepper.textContent(),/Missing amount/);
@@ -146,6 +180,19 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
             const rect=el.getBoundingClientRect(), viewport=el.parentElement.getBoundingClientRect();
             return rect.top>=viewport.top && rect.bottom<=viewport.bottom;
         }));
+        await action(last,'Link to master ingredient');
+        const picker = page.locator('dialog.im-picker[open]');
+        await picker.getByRole('searchbox').fill('Lemon-lime soda');
+        await action(picker,'Lemon-lime soda');
+        assert.equal(await last.locator('a.im-link').count(),0);
+        await action(picker,'Cancel');
+        assert.equal(await last.locator('a.im-link').count(),0);
+        await action(last,'Link to master ingredient');
+        await picker.getByRole('searchbox').fill('Lemon-lime soda');
+        await action(picker,'Lemon-lime soda');
+        await action(picker,'Confirm link');
+        await last.locator('a.im-link').waitFor();
+        assert.equal(await last.locator('a.im-link').getAttribute('href'),await master.getAttribute('href'));
         assert.equal(await input.inputValue(),'2 bottles');
         await expand('Lemon-lime soda');
         await size(1920,1080);

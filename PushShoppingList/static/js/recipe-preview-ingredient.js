@@ -103,7 +103,8 @@ export function openIngredientMaster(id, search) {
     if (!id) return;
     closeRecipeEditRowMenus();
     // Search narrows the registry on older servers. Only the exact ID may open the editor.
-    window.open(masterDataViewerUrl('/admin/master-data/ingredients', {edit_ingredient_id:id, search}), '_blank', 'noopener');
+    const url = window.IngredientLinks?.url(id) ?? masterDataViewerUrl('/admin/master-data/ingredients', {edit_ingredient_id:id, search});
+    if (url) window.open(url, '_blank', 'noopener,noreferrer');
 }
 
 function bindIngredientPicker(form, draft, generation, refreshReview) {
