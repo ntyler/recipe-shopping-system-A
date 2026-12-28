@@ -1366,12 +1366,63 @@
         progress.focus({preventScroll:true});
     };
     let syncing = false, cancelled = false;
+    function reviewOutdated(plan, retry) {
+        const c = plan.counts;
+        show("Shared PDF scan", {title:c.checked + " published PDFs checked"});
+        body.append(facts({"Up to date":String(c.current), "Outdated":String(c.outdated),
+            "Needs review":String(c.review), "Private":String(c.private), "Unpublished":String(c.unpublished)}));
+        body.append(node("p","This scan uses saved records. It leaves originals, private PDFs and unpublished recipes alone."));
+        if (plan.review?.length) {
+            const review = node("details"), list = node("ul","","rp-sync-list");
+            for (const row of plan.review) list.append(node("li",row.title + " · " + row.reason));
+            review.append(node("summary","Needs manual review (" + plan.review.length + ")"), list);
+            body.append(review);
+        }
+        if (!plan.items.length) return footer();
+        const list = node("ul","","rp-sync-list rp-review-list");
+        const selected = new Set();
+        const all = node("input"), label = node("label");
+        all.type = "checkbox";
+        label.append(all, "Select all outdated PDFs");
+        const apply = button("", () => sync(plan.items.filter(item => selected.has(item.id)), true),
+            null, "rp-primary");
+        function update() {
+            all.checked = selected.size === plan.items.length;
+            all.indeterminate = Boolean(selected.size && !all.checked);
+            apply.disabled = !selected.size;
+            apply.textContent = "Regenerate selected (" + selected.size + ")";
+        }
+        for (const item of plan.items) {
+            const li = node("li"), row = node("label"), check = node("input");
+            check.type = "checkbox";
+            check.checked = Boolean(retry?.has(item.id));
+            if (check.checked) selected.add(item.id);
+            check.onchange = () => {
+                if (check.checked) selected.add(item.id);
+                else selected.delete(item.id);
+                update();
+            };
+            row.append(check, node("span",item.title + " · " + item.reason));
+            li.append(row);
+            list.append(li);
+        }
+        all.onchange = () => {
+            selected.clear();
+            for (const check of list.querySelectorAll("input")) check.checked = all.checked;
+            if (all.checked) for (const item of plan.items) selected.add(item.id);
+            update();
+        };
+        update();
+        body.append(label,list,node("p","Regenerating replaces the selected public PDFs at their existing links using saved print and privacy settings. Keep this tab open to queue the entire selection."));
+        footer(apply);
+    }
     for (const tool of toolList.querySelectorAll("[data-sync]")) tool.onclick = () => {
         closeTools();
         toolsButton.focus();
         guard(async () => {
             const plan = await window.recipePublication.request({plan:tool.dataset.sync}, csrf);
             if (root.hidden) return;
+            if (tool.dataset.sync === "outdated") return reviewOutdated(plan);
             const c = plan.counts;
             show(tool.textContent.trim(), {title:plan.items.length + " eligible generated PDF" + (plan.items.length === 1 ? "" : "s")});
             body.append(facts({"Missing":String(c.missing), "Outdated":String(c.outdated),
@@ -1390,8 +1441,8 @@
         });
     };
 
-    async function sync(items) {
-        if (busy || running) return;
+    async function sync(items, regenerate = false) {
+        if (busy || running || !items.length) return;
         dialog.close();
         running = syncing = true;
         cancelled = false;
@@ -1401,23 +1452,31 @@
         meter.max = items.length;
         meter.value = 0;
         const failures = [];
+        const retry = new Set();
         render();
         progress.focus();
         try {
             for (const item of items) {
                 if (cancelled) break;
-                title.textContent = "Publishing " + (meter.value + 1) + " of " + items.length;
-                info.textContent = item.title;
+                title.textContent = (regenerate ? "Regenerating " : "Publishing ") + (meter.value + 1) + " of " + items.length;
+                info.textContent = item.title + " · " + (meter.value - failures.length) + " complete · " +
+                    failures.length + " failed · " + (items.length - meter.value) + " remaining";
                 try {
-                    const result = await window.recipePublication.request({id:item.id, approval:item.approval}, csrf);
+                    const result = regenerate ? await window.recipePublication.regenerate(item, csrf) :
+                        await window.recipePublication.request({id:item.id, approval:item.approval}, csrf);
                     if (!result.ok) throw new Error("Review the document and retry.");
-                } catch (err) { failures.push(item.title + " — " + err.message); }
+                } catch (err) {
+                    failures.push(item.title + " — " + err.message);
+                    retry.add(item.id);
+                }
                 meter.value++;
             }
             title.textContent = cancelled ? "Sync stopped" : "Cloud sync complete";
             info.textContent = (meter.value - failures.length) + " synced · " + failures.length + " failed · " +
                 (items.length - meter.value) + " skipped";
             if (failures.length) info.append(node("p",failures.join(" · ")));
+            if (regenerate && retry.size) info.append(button("Retry failed updates", () => guard(async () =>
+                reviewOutdated(await window.recipePublication.request({plan:"outdated"}, csrf), retry))));
         } finally {
             meter.hidden = stop.hidden = true;
             find("[data-dismiss]").hidden = false;

@@ -81,7 +81,11 @@ def effective_settings(recipe):
 
 def print_fields(recipe):
     """Cheap hashes of groups of print inputs, independent of editor and storage metadata."""
+    from . import recipe_print_data
+    recipe = recipe_print_data.resolve(recipe)
     profile = recipe.get(FIELD)
+    if not isinstance(profile, dict) or profile.get("version") != 1 or profile.get("scope") != _scope(recipe):
+        profile = None
     try:
         options = _options(profile.get("options"), stored=True) if isinstance(profile, dict) else preview_options(DEFAULTS)
     except RecipePreviewError:
@@ -92,9 +96,11 @@ def print_fields(recipe):
 
     groups = {
         "Recipe details": fields("recipe_title", "title", "name", "display_name", "description", "menu_description",
-            "source_url", "document_source_url", "author", "author_name", "recipe_author", "prep_time", "cook_time",
-            "total_time", "cuisine", "cuisine_tags", "dietary_preferences", "dietary_preference", "recipe_categories",
-            "categories", "meal_type", "course", "main_ingredient", "cooking_method", "occasion", "custom_categories",
+            "source_url", "document_source_url", "author", "author_name", "recipe_author"),
+        "Times": _digest([recipe_print_data.metric(key, recipe[key])
+                          for key in ("prep_time", "cook_time", "inactive_time", "total_time")]),
+        "Recipe categories": fields("cuisine", "cuisine_tags", "dietary_preferences", "dietary_preference",
+            "meal_type", "course", "main_ingredient", "cooking_method", "occasion", "custom_categories",
             "custom_tags", "tags", "prep_time_group"),
         "Servings": fields("servings", "scaling", "quantity"),
         "Ingredients": fields("ingredients"),
@@ -108,8 +114,13 @@ def print_fields(recipe):
     if options["show_image"]:
         cover = recipe.get("cover_image")
         if isinstance(cover, dict):
+            image = recipe_print_data.cover_file(cover)
+            try:
+                stamp = image.stat().st_mtime_ns if image else None
+            except OSError:
+                stamp = None
             groups["Recipe image"] = _digest([cover.get(key) for key in ("path", "url", "src", "mime_type", "sha256")],
-                                              recipe.get("cover_image_generated_at"))
+                                              recipe.get("cover_image_generated_at"), stamp)
     if options["show_nutrition"]:
         groups["Nutrition"] = fields("nutrition", "nutrition_serving_basis", *PORTION_WEIGHTS, *RECIPE_WEIGHTS)
     if options["print_notes"]:

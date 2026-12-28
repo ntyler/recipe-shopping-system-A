@@ -21,6 +21,7 @@ from PushShoppingList.services import cuisine_category_service
 from PushShoppingList.services import ingredient_type_service
 from PushShoppingList.services import recipe_edit_service
 from PushShoppingList.services import recipe_extract_service
+from PushShoppingList.services import recipe_print_data
 from PushShoppingList.services.ingredient_unit_service import display_unit, normalize_fraction_text, normalize_recipe_unit_fields
 from PushShoppingList.services.recipe_ingredient_totals import combined_ingredients
 from PushShoppingList.services.recipe_unit_display import display_settings
@@ -430,7 +431,7 @@ def preview_instruction_rows(draft, saved):
     return sorted(result, key=lambda row: row["step_number"])
 
 
-def prepare_recipe_preview(payload, *, saved=None):
+def prepare_recipe_preview(payload, *, saved=None, publishing=False, printing=False):
     """Build the public projection plus raw resolved data for export/shopping.
 
     Draft cover paths are deliberately ignored: image replacement/removal already
@@ -447,7 +448,12 @@ def prepare_recipe_preview(payload, *, saved=None):
     if not saved:
         raise RecipePreviewError("Recipe was not found.", 404)
     recipe = deepcopy(saved)
+    if printing or publishing:
+        recipe = recipe_print_data.resolve(recipe)
+        recipe["source_url"] = recipe.get("document_source_url") or url
     draft = payload.get("recipe")
+    if publishing and draft is not None:
+        raise RecipePreviewError("Publish a saved recipe only.")
     if draft is not None and not isinstance(draft, dict):
         raise RecipePreviewError("Recipe draft must be an object.")
     if draft:
@@ -469,6 +475,8 @@ def prepare_recipe_preview(payload, *, saved=None):
         recipe.update({key: deepcopy(value) for key, value in draft.items() if key in allowed})
         if "instructions" in draft:
             recipe["instructions"] = preview_instruction_rows(draft["instructions"], saved.get("instructions", []))
+    if printing or publishing:
+        normalize_recipe_unit_fields(recipe, log_unrecognized=False)
     if payload.get("use_saved_pdf_settings") is True:
         from PushShoppingList.services.recipe_pdf_settings import saved_settings
         payload = {**payload, **(saved_settings(saved) or {})}
@@ -692,7 +700,7 @@ def prepare_recipe_preview_pdf_document(driver, view, options, renderer_source):
 
 
 def create_recipe_preview_pdf(payload):
-    response, resolved = prepare_recipe_preview(payload)
+    response, resolved = prepare_recipe_preview(payload, printing=True)
     return _render_pdf(text(payload.get("original_url") or payload.get("url")), response, resolved)
 
 
@@ -709,11 +717,7 @@ def render_saved_recipe_pdf(url, saved, destination):
         recipe.pop("rating", None)
         recipe.pop("favorite", None)
     recipe.setdefault("recipe_title", recipe.get("title") or recipe.get("name"))
-    recipe["source_url"] = recipe.get("document_source_url", url)
-    # The editor normalizes legacy units when opening a recipe. Apply the same
-    # conversion on a copy so printing never rewrites the authored quantities.
-    normalize_recipe_unit_fields(recipe, log_unrecognized=False)
-    response, resolved = project_recipe_preview(settings, url, recipe, recipe)
+    response, resolved = prepare_recipe_preview({**settings, "url": url}, saved=recipe, publishing=True)
     # Never request arbitrary remote assets during unattended publication.
     if not re.match(r"^data:image/(?:png|jpeg|webp|gif);base64,", response["recipe"]["image_url"], re.I):
         response["recipe"]["image_url"] = ""
@@ -723,6 +727,8 @@ def render_saved_recipe_pdf(url, saved, destination):
 
 def _render_pdf(url, response, resolved):
     view = deepcopy(response["recipe"])
+    for key in ("prep_time", "cook_time", "inactive_time", "total_time", "servings"):
+        view[key] = recipe_print_data.metric(key, view.get(key))
     # Keep the live projection's URL preference. A saved local cover uses an
     # authenticated route there, so embed only that same file for this renderer.
     # A missing saved file also has no fallback in the live cover-image route.
@@ -731,6 +737,12 @@ def _render_pdf(url, response, resolved):
         view["image_url"] = recipe_extract_service.recipe_pdf_cover_image_src({
             "path": cover["path"], "mime_type": cover.get("mime_type"),
         })
+    elif response["options"]["show_image"]:
+        cached = recipe_print_data.cover_file(cover)
+        if cached:
+            view["image_url"] = recipe_extract_service.recipe_pdf_cover_image_src({
+                "path": str(cached), "mime_type": "image/webp",
+            })
     options = response["options"]
     html = build_recipe_preview_pdf_html(view, resolved, options)
     renderer_source = (Path(__file__).resolve().parents[1] / "static/js/recipe-preview-renderer.js").read_text(encoding="utf-8")

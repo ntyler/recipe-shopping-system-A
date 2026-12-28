@@ -1,0 +1,156 @@
+.master-data-page.rs-directory { gap: 12px; padding-bottom: 24px; }
+.rs-directory {
+    container: restaurants / inline-size;
+    color: var(--app-text);
+    width: 100%;
+    min-width: 0;
+}
+.rs-directory :is(.master-data-header, .rs-controls, .rs-meta, .rs-actions, .rs-links, .rs-identity, dialog header) {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+.rs-directory :is(.master-data-header, .rs-meta, dialog header) { justify-content: space-between; }
+.rs-directory .master-data-header { margin: 6px 0; text-align: left; flex-wrap: wrap; }
+.rs-directory .master-data-header h1 { font-size: 25px; margin: 0 0 6px; text-align: left; }
+.rs-directory .master-data-header p { color: var(--app-muted); font-weight: 400; margin: 0; }
+.rs-directory :is(.rs-controls, .rs-actions, .rs-links) { flex-wrap: wrap; }
+.rs-directory :is([data-rs], .rs-controls select, .rs-search) {
+    border: 1px solid var(--app-border-strong);
+    border-radius: 8px;
+    color: var(--app-text);
+    background: var(--app-surface);
+    font-weight: 600;
+    font-size: 14px;
+    min-height: 38px;
+    padding: 6px 12px;
+    width: auto;
+    margin: 0;
+    cursor: pointer;
+}
+.rs-directory [data-rs]:hover { border-color: var(--app-primary); }
+.rs-directory [data-rs]:disabled { opacity: .6; cursor: wait; }
+.rs-directory button.rs-primary {
+    background: var(--app-primary);
+    border-color: transparent;
+    color: var(--app-bg);
+    padding: 10px 16px;
+}
+.rs-directory button.rs-primary:hover { background: var(--app-primary-hover); }
+.rs-directory .rs-search { display: flex; align-items: center; flex: 1 1 250px; gap: 10px; cursor: text; }
+.rs-directory .rs-search svg { width: 18px; height: 18px; color: var(--app-muted); }
+.rs-directory .rs-search input {
+    padding: 0; margin: 0;
+    background: transparent; color: var(--app-text);
+    font-size: 14px; width: 100%; min-width: 0;
+    border: 0; font-weight: normal; min-height: 24px;
+}
+.rs-directory .rs-meta { font-size: 13px; color: var(--app-muted); margin: 0; min-height: 20px; flex-wrap: wrap; }
+.rs-directory button.rs-link:focus-visible { outline: 2px solid var(--app-focus); }
+.rs-directory button.rs-link { min-height: 28px; }
+.rs-directory button.rs-link, .rs-directory :is(.rs-content, .rs-menu, dialog) a {
+    color: var(--app-primary);
+    background: transparent;
+    border: none;
+    font-weight: 600;
+    margin: 0; padding: 0;
+    min-height: auto;
+    text-decoration: none;
+}
+.rs-directory :is(.rs-link, a):hover { text-decoration: underline; }
+.rs-content { border: 1px solid var(--app-border); border-radius: 10px; }
+.rs-content table { table-layout: fixed; border-collapse: collapse; width: 100%; text-align: left; font-size: 14px; }
+.rs-content th:first-child { width: 24%; }
+.rs-content th:nth-child(2) { width: 18%; }
+.rs-content th:nth-child(4) { width: 9%; }
+.rs-content th:nth-child(5) { width: 11%; }
+.rs-content th:last-child { width: 15%; }
+.rs-content tr { content-visibility: auto; contain-intrinsic-size: auto 74px; }
+.rs-content th {
+    color: var(--app-muted);
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: .035em;
+}
+.rs-content :is(th, td) { padding: 14px 12px; }
+.rs-content td { border-top: 1px solid var(--app-border); vertical-align: middle; }
+.rs-content tr:hover { background: var(--app-surface-muted); }
+.rs-content :is(td:first-child,td:nth-child(2)) { overflow-wrap: anywhere; max-width: 280px; }
+.rs-content :is(th,td):is(:nth-child(4),:nth-child(5)) { text-align: center; }
+.rs-content .rs-actions { flex-wrap: nowrap; gap: 6px; }
+.rs-directory .rs-actions button { min-height: 34px; padding: 6px 10px; }
+.rs-logo {
+    position: relative; display: grid; place-items: center;
+    flex: 0 0 42px; height: 42px; border-radius: 10px; overflow: hidden;
+    color: var(--app-primary); background: var(--app-primary-soft);
+    font-size: 15px; font-weight: 700;
+}
+.rs-logo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: var(--app-surface); }
+.rs-identity strong { color: var(--app-text-strong); font-size: 15px; }
+.rs-links { font-size: 12px; margin-top: 4px; }
+.rs-stars { color: var(--app-warning); font-size: 16px; white-space: nowrap; }
+.rs-state {
+    display: inline-block; border-radius: 12px; padding: 4px 9px;
+    font-size: 12px; font-weight: 600; white-space: nowrap;
+    color: var(--app-primary); background: var(--app-primary-soft);
+}
+.rs-state[data-state="Needs review"] { color: var(--app-warning); background: var(--app-warning-soft); }
+.rs-state[data-state="Archived"] { color: var(--app-muted); background: var(--app-bg); }
+.rs-directory .rs-state + button { display: block; font-size: 12px; margin-top: 4px; }
+.rs-directory :is(dialog,.rs-menu) {
+    background: var(--app-surface); color: var(--app-text);
+    border: 1px solid var(--app-border-strong); border-radius: 12px;
+    box-shadow: var(--app-shadow-sm); padding: 0;
+    max-height: 85dvh; width: min(520px, 94vw); font-size: 14px;
+}
+.rs-directory dialog::backdrop { background: rgb(0 8 18 / .65); }
+.rs-directory dialog header { padding: 14px 18px; border-bottom: 1px solid var(--app-border); }
+.rs-directory dialog h2 { font-size: 18px; margin: 0; }
+.rs-body { padding: 18px; overflow: auto; max-height: calc(85dvh - 110px); overflow-wrap: anywhere; }
+.rs-body section, .rs-body fieldset { margin: 12px 0; min-width: 0; padding: 14px; border-radius: 8px; border: 1px solid var(--app-border); }
+.rs-body :is(li, label, .rs-actions) { margin: 12px 0; }
+.rs-body label { display: flex; align-items: flex-start; gap: 8px; }
+.rs-body input { flex: none; width: 16px; height: 16px; }
+.rs-body #otherSource { display: block; width: 100%; margin: 10px 0; min-height: 40px; background: var(--app-surface); color: var(--app-text); border: 1px solid var(--app-border); }
+.rs-body ul { list-style: none; padding: 0; margin: 0; }
+.rs-directory .rs-menu { position: fixed; margin: 0; width: max-content; max-width: 95vw; padding: 6px; }
+.rs-directory .rs-menu :is(button,a) {
+    display: block; width: 100%; padding: 10px 12px; border: none;
+    text-align: left; border-radius: 6px; color: var(--app-text);
+}
+.rs-directory .rs-menu :is(button,a):hover { background: var(--app-primary-soft); }
+.rs-directory [role=alert]:not([hidden]) { color: var(--app-danger); padding: 10px; }
+.rs-directory #sourceEmpty { text-align: center; margin: 36px 12px; }
+.rs-directory [hidden], [data-restaurant-edit-modal][hidden], [data-restaurant-master] [hidden] { display: none !important; }
+[data-restaurant-master] .recipe-edit-restaurant-modal-header { grid-template-columns: 1fr auto; }
+
+@container restaurants (max-width: 930px) {
+    .rs-directory .rs-content { border: none; }
+    .rs-content table:not([hidden]), .rs-content tbody { display: block; }
+    .rs-content thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+    .rs-content tr {
+        display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: center;
+        gap: 12px 6px; padding: 14px; margin-bottom: 10px; border-radius: 10px;
+        border: 1px solid var(--app-border); background: var(--app-surface);
+    }
+    .rs-content td { padding: 0; border: none; }
+    .rs-content td:is(:first-child,:nth-child(2)) { grid-column: 1 / -1; max-width: none; }
+    .rs-content td:nth-child(6) { grid-column: span 2; }
+    .rs-content td[data-label] { text-align: center; }
+    .rs-content td[data-label]::before { content: attr(data-label); display: block; color: var(--app-muted); margin-bottom: 4px; font-size: 12px; }
+    .rs-content .rs-actions { justify-content: flex-end; }
+    .rs-content .rs-actions button { min-height: 40px; }
+}
+@media (max-width: 820px) {
+    .master-data-page.rs-directory { padding-bottom: 90px; }
+}
+@container restaurants (max-width: 560px) {
+    .rs-directory .rs-controls select { flex: 1; min-width: 0; font-size: 13px; padding: 6px; }
+    .rs-directory .rs-search { flex-basis: 100%; }
+    .rs-directory .rs-search input { font-size: 16px; }
+    .rs-directory .master-data-header h1 { font-size: 22px; }
+    .rs-directory .master-data-header { margin: 2px 0; gap: 10px; }
+    .rs-directory .rs-content tr { contain-intrinsic-size: auto 205px; }
+    .rs-directory .master-data-header .rs-primary { width: 100%; }
+    .rs-stars { font-size: 14px; }
+}

@@ -2903,7 +2903,7 @@ def editable_restaurant_duplicate_candidates(payload, values, exclude_restaurant
     matches = []
     for restaurant in payload.get("restaurants", []):
         restaurant_id = clean_recipe_menu_text(restaurant.get("id") or restaurant.get("restaurant_id"))
-        if not restaurant_id or restaurant_id == exclude_restaurant_id:
+        if restaurant.get("archived_at") or not restaurant_id or restaurant_id == exclude_restaurant_id:
             continue
         reasons = editable_restaurant_duplicate_reasons(candidate, restaurant)
         strong = bool(set(reasons) & {"phone", "street_address", "menu_url"})
@@ -3254,7 +3254,7 @@ def list_editable_restaurants(query="", limit=100):
     restaurants = []
     for restaurant in payload.get("restaurants", []):
         restaurant_id = clean_recipe_menu_text(restaurant.get("id") or restaurant.get("restaurant_id"))
-        if not restaurant_id:
+        if restaurant.get("archived_at") or not restaurant_id:
             continue
         menu = editable_restaurant_menu_for(payload, restaurant_id)
         option = editable_menu_source_option_from_records(restaurant, menu)
@@ -3279,16 +3279,16 @@ def list_editable_restaurants(query="", limit=100):
     return {"ok": True, "restaurants": restaurants[:limit], "count": len(restaurants)}
 
 
-def get_editable_restaurant(restaurant_id):
+def get_editable_restaurant(restaurant_id, *, shared_only=False):
     restaurant_id = clean_recipe_menu_text(restaurant_id)
     with menu_store_service.MENU_STORE_LOCK:
         payload = menu_store_service.load_menu_store()
-        if normalize_editable_restaurant_store_metadata(payload):
+        if not shared_only and normalize_editable_restaurant_store_metadata(payload):
             menu_store_service.save_menu_store(payload)
     restaurant = menu_store_service.restaurant_for(payload, restaurant_id)
     if not restaurant:
         return {"ok": False, "error": "Restaurant source was not found."}
-    menu = editable_restaurant_menu_for(payload, restaurant_id)
+    menu = {} if shared_only else editable_restaurant_menu_for(payload, restaurant_id)
     return {"ok": True, "restaurant": editable_menu_source_option_from_records(restaurant, menu)}
 
 
@@ -3364,7 +3364,7 @@ def create_editable_restaurant(values, create_anyway=False):
     return {"ok": True, "created": True, "restaurant": option}
 
 
-def update_editable_restaurant(restaurant_id, values, menu_id=""):
+def update_editable_restaurant(restaurant_id, values, menu_id="", *, shared_only=False):
     values = values if isinstance(values, dict) else {}
     restaurant_id = clean_recipe_menu_text(restaurant_id)
     menu_id = clean_recipe_menu_text(menu_id)
@@ -3374,11 +3374,13 @@ def update_editable_restaurant(restaurant_id, values, menu_id=""):
     with menu_store_service.MENU_STORE_LOCK:
         store = menu_store_service.load_menu_store()
         restaurant = menu_store_service.restaurant_for(store, restaurant_id)
-        if not restaurant:
+        if not restaurant or restaurant.get("archived_at"):
             return {"ok": False, "error": "Restaurant source was not found."}
-        menu = menu_store_service.find_menu(store, menu_id) if menu_id else editable_restaurant_menu_for(
-            store, restaurant_id
-        )
+        menu = {}
+        if not shared_only:
+            menu = menu_store_service.find_menu(store, menu_id) if menu_id else editable_restaurant_menu_for(
+                store, restaurant_id
+            )
         if menu and clean_recipe_menu_text(menu.get("restaurant_id")) != restaurant_id:
             return {"ok": False, "error": "The selected menu does not belong to this restaurant."}
         try:
@@ -3398,6 +3400,10 @@ def assign_editable_restaurant_to_recipe(recipe_url, restaurant_id, menu_id="", 
     recipe_url = clean_recipe_menu_text(recipe_url)
     restaurant_id = clean_recipe_menu_text(restaurant_id)
     menu_id = clean_recipe_menu_text(menu_id)
+    with menu_store_service.MENU_STORE_LOCK:
+        restaurant = menu_store_service.restaurant_for(menu_store_service.load_menu_store(), restaurant_id)
+        if not restaurant or restaurant.get("archived_at"):
+            return {"ok": False, "error": "Restaurant source was not found."}
     recipe_data = load_recipe_output(recipe_url)
     if not isinstance(recipe_data, dict):
         return {"ok": False, "error": "Recipe source was not found."}
@@ -3532,7 +3538,7 @@ def update_editable_source_documents(recipe_url, values):
     return {"ok": True, **fields}
 
 
-def editable_restaurant_usage_recipe_records():
+def editable_restaurant_usage_recipe_records(*, distinct=True, links_only=False):
     """Load every distinct recipe output in the active account without UI/page limits."""
     records = []
     seen = set()
@@ -3548,7 +3554,14 @@ def editable_restaurant_usage_recipe_records():
         if entry.name == "sorted_ingredients.json":
             continue
         output_path = Path(entry)
-        recipe_data = _read_recipe_output_json(output_path)
+        if links_only:
+            # The directory needs source IDs and URLs, never ingredient fraction formatting.
+            try:
+                recipe_data = json.loads(output_path.read_bytes())
+            except (OSError, ValueError):
+                continue
+        else:
+            recipe_data = _read_recipe_output_json(output_path)
         if not isinstance(recipe_data, dict):
             continue
         metadata = recipe_menu_source_metadata(recipe_data)
@@ -3571,7 +3584,7 @@ def editable_restaurant_usage_recipe_records():
             if normalize_recipe_url_key(recipe_url)
             else f"file:{output_path.name.casefold()}"
         )
-        if identity in seen:
+        if distinct and identity in seen:
             continue
         try:
             modified = entry.stat().st_mtime
@@ -4220,11 +4233,15 @@ def editable_menu_source_options():
 
     for menu in payload.get("menus", []):
         restaurant = restaurants.get(menu.get("restaurant_id"), {})
+        if restaurant.get("archived_at"):
+            continue
         option = editable_menu_source_option_from_records(restaurant, menu)
         if option.get("value"):
             options.append(option)
 
     for restaurant in payload.get("restaurants", []):
+        if restaurant.get("archived_at"):
+            continue
         option = editable_menu_source_option_from_records(restaurant, {})
         if option.get("value"):
             options.append(option)
@@ -5801,6 +5818,14 @@ def generated_pdf_content_revision(data):
 
 
 def list_recipe_pdf_storage_metadata(*, include_local=False):
+    if include_local:
+        from .recipe_print_data import indexed_cookbooks
+        with indexed_cookbooks():
+            return _list_recipe_pdf_storage_metadata(include_local=True)
+    return _list_recipe_pdf_storage_metadata(include_local=False)
+
+
+def _list_recipe_pdf_storage_metadata(*, include_local):
     rows = []
     names = load_recipe_url_meta() if include_local else {}
     for recipe_data in _pdf_records(include_local):

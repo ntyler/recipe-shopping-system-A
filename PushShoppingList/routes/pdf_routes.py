@@ -98,13 +98,15 @@ def health_documents(user):
 
 def process_document(user, pdf, history, approval, single, scanning=False):
     previous = health.saved_result(history, user, pdf)
+    approved_content = pdf["info"].get("content_revision")
     repair = None
     if approval is not None:
         repair = {"at": shares.now_iso(), "outcome": "failed"}
         try:
             with workspace_write_lock("pdf-publication", timeout_seconds=2):
                 current = health_documents(user).get(health.identity(user, pdf))
-                if not current or health.version(current) != health.version(pdf):
+                if (not current or health.version(current) != health.version(pdf)
+                        or current["info"].get("content_revision") != approved_content):
                     raise repairs.RepairStopped("The document changed. Check it again before repairing.")
                 repairs.apply(user, current, previous, approval)
             repair.update(outcome="successful", message="Replacement verified.")
@@ -130,7 +132,8 @@ def process_document(user, pdf, history, approval, single, scanning=False):
         try:
             with workspace_write_lock("pdf-publication", timeout_seconds=2):
                 current = health_documents(user).get(health.identity(user, pdf))
-                if not current or health.version(current) != health.version(pdf):
+                if (not current or health.version(current) != health.version(pdf)
+                        or current["info"].get("content_revision") != approved_content):
                     raise trash.Conflict("The document changed. Check the stored copies again.")
                 # A repair may have simply copied old bytes. It cannot upgrade
                 # a past layout or approve new settings without rendering them.
@@ -437,10 +440,11 @@ def publish_pdf(lookup=False, save_settings=False):
         return jsonify(error="This library operation is unavailable."), 403
     owner = user["user_id"]
     background = request.headers.get("Prefer") == "respond-async"
+    reviewed = background and set(payload) == {"id", "approval"} and is_admin_user(user)
     if background:
         if request.headers.get("X-Viewer-User-Id") != owner:
             return jsonify(error="Account changed. Reload the recipe."), 403
-        if set(payload) != {"url"} or not payload["url"]:
+        if not reviewed and (set(payload) != {"url"} or not payload["url"]):
             return jsonify(error="Select one saved recipe."), 400
     else:
         with _job_lock:
@@ -449,6 +453,9 @@ def publish_pdf(lookup=False, save_settings=False):
             _jobs[owner] = ("", Event(), "publication")
     try:
         if background:
+            if reviewed:
+                job, _ = pdf_jobs.submit_reviewed(user, payload["id"], payload["approval"])
+                return jsonify(ok=True, viewer=owner, job=job), 202, {"Cache-Control": "private, no-store"}
             from PushShoppingList.services import recipe_pdf_settings
             job, saved = pdf_jobs.submit(user, payload["url"], settings, request.headers.get("X-Recipe-Revision"),
                                         request.headers.get("X-PDF-Settings-Revision"),

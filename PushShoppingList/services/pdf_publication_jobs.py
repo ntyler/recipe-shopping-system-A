@@ -27,6 +27,7 @@ def snapshot(saved):
     if not saved.get("source_url"):
         raise publication.Conflict(CHANGED)
     return _digest(edit.recipe_pdf_revision(saved), edit.recipe_edit_revision(saved),
+                   edit.generated_pdf_content_revision(saved),
                    edit.normalize_recipe_pdf_storage_metadata(saved, publication.GENERATED),
                    str(edit.recipe_pdf_path(saved["source_url"], publication.GENERATED).name),
                    publication.LAYOUT)
@@ -123,7 +124,24 @@ def active_for(uid, url):
     return None
 
 
-def submit(user, url, options, revision, profile_revision, *, force=False):
+def submit_reviewed(user, key, approval):
+    """Validate the library selection before queueing, without persisting its token."""
+    state = publication.trash.load(user)
+    items = publication.library.documents(user, state)
+    row = items.get(key)
+    if not row or not row.get("r2_public_url") or not row.get("r2_object_key"):
+        raise publication.Conflict("Select a previously published PDF.")
+    pdf, saved, _ = publication.source(user, row["recipe_url"], state, items)
+    if row != pdf:
+        raise publication.Conflict(CHANGED)
+    publication.check_approval(user, pdf, approval)
+    if edit.generated_pdf_content_revision(saved) != pdf["info"].get("content_revision"):
+        raise publication.Conflict(CHANGED)
+    return submit(user, row["recipe_url"], None, edit.recipe_edit_revision(saved), settings.revision(saved),
+                  force=True, reviewed=snapshot(saved))
+
+
+def submit(user, url, options, revision, profile_revision, *, force=False, reviewed=None):
     from . import feedback_service
     uid = user["user_id"]
     if not url or uid != storage.active_user_id() or not revision:
@@ -135,7 +153,8 @@ def submit(user, url, options, revision, profile_revision, *, force=False):
         active = [job for row in _recent(uid, active=True) if (job := _check(row))["status"] in ACTIVE]
         saved = edit.load_recipe_output_metadata(url) or {}
         if (saved.get("source_url") != url or saved.get("generated_pdf_private")
-                or saved.get("generated_pdf_detached") or edit.recipe_edit_revision(saved) != revision):
+                or saved.get("generated_pdf_detached") or edit.recipe_edit_revision(saved) != revision
+                or (reviewed and snapshot(saved) != reviewed)):
             raise publication.Conflict(CHANGED)
         for job in active:
             data = job["input_payload"]
@@ -159,7 +178,7 @@ def submit(user, url, options, revision, profile_revision, *, force=False):
         except feedback_service.FeedbackUnavailable:
             # Honor a possible opt-out even if preferences are temporarily unavailable.
             muted = ["recipe_pdfs"]
-        payload = dict(url=url, key=request_key, snapshot=snapshot(saved), force=force,
+        payload = dict(url=url, key=request_key, snapshot=reviewed or snapshot(saved), force=force,
                        title=str(saved.get("recipe_title") or saved.get("title") or "Recipe")[:160],
                        notify="recipe_pdfs" not in muted)
         local = not queue.app_is_production() and not queue.redis_url_configured()

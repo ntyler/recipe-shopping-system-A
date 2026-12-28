@@ -100,6 +100,11 @@ def normalize_store(payload):
     for key in normalized:
         value = payload.get(key)
         normalized[key] = value if isinstance(value, list) else []
+    # Some menu imports predate the shorter source ID field.
+    normalized["restaurants"] = [
+        dict(row, id=row["restaurant_id"]) if not row.get("id") and row.get("restaurant_id") else row
+        for row in normalized["restaurants"] if isinstance(row, dict)
+    ]
     return normalized
 
 
@@ -209,18 +214,27 @@ def menu_identity_key(menu, restaurant=None):
     ])
 
 
-def find_restaurant(payload, restaurant_name="", website_url="", source_url=""):
+def find_restaurant(payload, restaurant_name="", website_url="", source_url="", *, location=None):
     name_key = restaurant_name_key(restaurant_name)
     website_url = clean_text(website_url)
     source_url = clean_text(source_url)
     source_key = menu_source_identity_key(source_url)
 
+    candidates = [row for row in payload.get("restaurants", []) if not row.get("archived_at")]
+    if location:
+        def compatible(row):
+            for field in ("city", "state", "address_line", "full_address", "postal_code"):
+                left, right = clean_text(row.get(field)), clean_text(location.get(field))
+                if left and right and left.casefold() != right.casefold():
+                    return False
+            return True
+        candidates = [row for row in candidates if compatible(row)]
     if source_key:
-        for restaurant in payload.get("restaurants", []):
+        for restaurant in candidates:
             if restaurant_source_identity_key(restaurant) == source_key:
                 return restaurant
 
-    for restaurant in payload.get("restaurants", []):
+    for restaurant in candidates:
         if website_url and clean_text(restaurant.get("restaurant_website_url")) == website_url:
             return restaurant
         if source_url and menu_source_identity_key(restaurant.get("source_menu_url")) == source_key:
@@ -309,6 +323,7 @@ def upsert_restaurant(payload, raw_restaurant, source_url=""):
         normalized.get("restaurant_name", ""),
         normalized.get("restaurant_website_url", ""),
         normalized.get("source_menu_url", ""),
+        location=normalized,
     )
 
     if restaurant:

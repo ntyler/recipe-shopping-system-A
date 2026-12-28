@@ -159,7 +159,8 @@ def signer():
 def consent(user, pdf, result, steps):
     snapshot = archive(pdf) if "recapture" in steps else None
     snapshot_hash = hashlib.sha256(snapshot.read_bytes()).hexdigest() if snapshot else ""
-    return health.digest(health.identity(user, pdf), health.version(pdf), result["checked"], snapshot_hash,
+    return health.digest(health.identity(user, pdf), health.version(pdf), pdf["info"].get("content_revision"),
+                         result["checked"], snapshot_hash,
                          result["checks"], steps, result.get("repair"))
 
 
@@ -214,14 +215,18 @@ def read_cloud(key, check):
 def backup(user, pdf, name, blob):
     root = health.cache_path(user).parent / "recovery" / health.identity(user, pdf)
     root.mkdir(parents=True, exist_ok=True)
-    with (root / (uuid4().hex + "-" + name)).open("xb") as stream:
+    path = root / (uuid4().hex + "-" + name)
+    with path.open("xb") as stream:
         stream.write(blob)
+    return path
 
 
 def _check_saved_recipe(pdf, expected_recipe):
     latest = edit.load_recipe_output_metadata(pdf["recipe_url"]) or {}
     kind = health.kind(pdf)
     if (edit.recipe_pdf_revision(latest) != edit.recipe_pdf_revision(expected_recipe)
+            or (kind == health.GENERATED and pdf["info"].get("content_revision")
+                and edit.generated_pdf_content_revision(latest) != pdf["info"]["content_revision"])
             or latest.get("generated_pdf_detached") or latest.get("generated_pdf_private")
             or edit.normalize_recipe_pdf_storage_metadata(latest, kind)
             != edit.normalize_recipe_pdf_storage_metadata(expected_recipe, kind)):
@@ -336,6 +341,10 @@ def apply(user, pdf, result, approval):
         check = health.inspect_file(stage, pdf, saved)
         if check["status"] != "healthy":
             raise RepairStopped("Replacement validation failed. The original was preserved.")
+        if "regenerate" in steps and pdf["info"].get("content_revision"):
+            latest = health.recipe(pdf)
+            if not latest or edit.generated_pdf_content_revision(latest) != pdf["info"]["content_revision"]:
+                raise RepairStopped("Printed details changed. Check the document again.")
         if "local" in steps:
             local = checks["local"]
             if local["status"] == "missing":

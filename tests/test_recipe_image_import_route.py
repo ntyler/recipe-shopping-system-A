@@ -1680,7 +1680,7 @@ def test_equipment_image_prompt_starts_collapsed_in_editor_ui():
     assert ".recipe-image-prompt pre[hidden]" in css
 
 
-def test_create_recipe_pdf_auto_estimates_uploaded_recipe(monkeypatch, tmp_path):
+def test_uploaded_recipe_pdf_leaves_nutrition_estimation_opt_in(monkeypatch, tmp_path):
     user_id, _user_data_dir = configure_image_user(monkeypatch, tmp_path)
     app = create_app()
     recipe_url = "uploaded://meal.png"
@@ -1718,7 +1718,15 @@ def test_create_recipe_pdf_auto_estimates_uploaded_recipe(monkeypatch, tmp_path)
         save_result = recipe_edit_service.save_editable_recipe(recipe_url, recipe_payload)
         assert save_result["ok"] is True
 
-        result = recipe_routes.create_recipe_pdf_from_url(recipe_url)
+        before = recipe_edit_service.load_editable_recipe(recipe_url)["recipe"]
+        with monkeypatch.context() as guard:
+            def unexpected(*args, **kwargs):
+                raise AssertionError("Creating a PDF must not estimate nutrition or edit the recipe")
+            guard.setattr(recipe_routes, "estimate_recipe_nutrition", unexpected)
+            guard.setattr(recipe_routes, "save_editable_recipe", unexpected)
+            result = recipe_routes.create_recipe_pdf_from_url(recipe_url)
+        assert recipe_edit_service.load_editable_recipe(recipe_url)["recipe"] == before
+        assert recipe_routes.ensure_uploaded_recipe_nutrition_estimate(recipe_url)["ok"]
         saved_recipe = recipe_edit_service.load_editable_recipe(recipe_url)["recipe"]
 
     assert result["ok"] is True

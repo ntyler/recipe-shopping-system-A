@@ -822,8 +822,9 @@ def test_regenerate_chain_validates_conditional_overwrite_and_saves_metadata(
         return Path(pdf_path)
 
     monkeypatch.setattr(recipe_extract_service, "write_recipe_page_pdf", fake_write)
-    # The repair module imports this symbol inside the function.
-    monkeypatch.setattr(recipe_extract_service, "build_video_text_pdf_html", lambda *_a, **_k: "<html></html>")
+    def legacy_renderer(*args, **kwargs):
+        raise AssertionError("Repairs must use the same renderer as the recipe preview")
+    monkeypatch.setattr(recipe_extract_service, "build_video_text_pdf_html", legacy_renderer)
     uploads = []
 
     def fake_upload(path, **kwargs):

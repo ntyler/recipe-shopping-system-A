@@ -488,35 +488,6 @@ def _menu_nutrition_inference_from_rows(rows, model=""):
     }
 
 
-def _menu_pdf_generation_from_result(existing, result):
-    existing = existing if isinstance(existing, dict) else {}
-    result = result if isinstance(result, dict) else {}
-    generated_pdf_path = str(
-        result.get("generated_pdf_path")
-        or result.get("generated_recipe_pdf_path")
-        or result.get("pdf_path")
-        or existing.get("generated_pdf_path")
-        or ""
-    ).strip()
-    generated_cloudflare_pdf_path = str(
-        result.get("generated_cloudflare_pdf_path")
-        or result.get("generated_cloudflare_pdf_url")
-        or result.get("generated_recipe_pdf_url")
-        or result.get("pdf_public_url")
-        or result.get("public_url")
-        or existing.get("generated_cloudflare_pdf_path")
-        or ""
-    ).strip()
-    return {
-        **default_pdf_generation(),
-        **existing,
-        "status": "generated" if result.get("ok") else existing.get("status", "not_generated"),
-        "generated_pdf_path": generated_pdf_path,
-        "generated_cloudflare_pdf_path": generated_cloudflare_pdf_path,
-        "generated_at": _utc_now_iso() if result.get("ok") else existing.get("generated_at"),
-    }
-
-
 def _existing_nutrition_success(recipe, recipe_url=""):
     nutrition = recipe.get("nutrition")
     rows = _nutrition_rows_from_value(nutrition)
@@ -669,52 +640,13 @@ def create_recipe_pdf_from_url(recipe_url, *, overwrite_r2=False):
             "error": "Recipe URL is required.",
         }
 
-    if not _is_uploaded_recipe_nutrition_complete(recipe_url):
-        estimate_result = ensure_uploaded_recipe_nutrition_estimate(recipe_url)
-        if not estimate_result.get("ok"):
-            return {
-                **estimate_result,
-                "ok": False,
-                "error": (
-                    estimate_result.get("error")
-                    or "Estimate per serving basis is required before creating the recipe PDF."
-                ),
-                "success": False,
-            }
-
-    if not _is_uploaded_recipe_nutrition_complete(recipe_url):
-        return {
-            "ok": False,
-            "error": "Estimate per serving basis is required before creating the recipe PDF.",
-            "success": False,
-        }
-
-    result = (
+    # PDF generation reads saved nutrition as-is. Estimation is a separate
+    # opt-in action. The publisher persists only the document metadata.
+    return (
         create_editable_recipe_pdf(recipe_url, overwrite_r2=True)
         if overwrite_r2
         else create_editable_recipe_pdf(recipe_url)
     )
-    if result.get("ok") and not result.get("reused"):
-        try:
-            loaded_recipe = load_editable_recipe(recipe_url) or {}
-            recipe_payload = loaded_recipe.get("recipe") if isinstance(loaded_recipe, dict) else {}
-            recipe_payload = recipe_payload if isinstance(recipe_payload, dict) else {}
-            if recipe_payload:
-                updated_recipe = {
-                    **recipe_payload,
-                    "pdf_generation": _menu_pdf_generation_from_result(
-                        recipe_payload.get("pdf_generation"),
-                        result,
-                    ),
-                }
-                save_result = save_editable_recipe(recipe_url, updated_recipe)
-                if save_result.get("ok"):
-                    result["recipe_json"] = updated_recipe
-                else:
-                    result["pdf_generation_warning"] = save_result.get("error") or "Unable to save PDF generation status."
-        except Exception as exc:
-            result["pdf_generation_warning"] = str(exc)
-    return result
 
 
 def run_generated_recipe_pdf_creation(recipe_url, context="import"):
@@ -3936,10 +3868,10 @@ def recipe_restaurant_detail_route(restaurant_id):
 @recipe_bp.route("/api/recipe/restaurants/<restaurant_id>/fetch-details", methods=["POST"])
 def recipe_restaurant_fetch_details_route(restaurant_id):
     """Scan configured public sources and retain an evidence-backed pending review."""
-    selected = get_editable_restaurant(restaurant_id)
+    data = request.get_json(silent=True) or {}
+    selected = get_editable_restaurant(restaurant_id, shared_only=data.get("shared_only") is True)
     if not selected.get("ok"):
         return jsonify(selected), 404
-    data = request.get_json(silent=True) or {}
     restaurant = {**(selected.get("restaurant") or {})}
     discovery_fields = {
         "restaurant_name": "restaurant_name",

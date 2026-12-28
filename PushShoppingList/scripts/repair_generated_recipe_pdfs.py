@@ -441,14 +441,16 @@ def regenerate_and_replace_object(
     """Regenerate locally, validate, overwrite the same key, and verify metadata."""
     from PushShoppingList.services import cloudflare_r2_storage
     from PushShoppingList.services import recipe_edit_service
-    from PushShoppingList.services.recipe_extract_service import build_video_text_pdf_html
     from PushShoppingList.services.recipe_extract_service import validate_generated_recipe_pdf
-    from PushShoppingList.services.recipe_extract_service import write_recipe_page_pdf
+    from PushShoppingList.services.recipe_preview_service import render_saved_recipe_pdf
 
     data_root = normalized_users_data_root(data_root)
 
     if source_record.workspace_id != target_record.workspace_id:
         return {"ok": False, "error": "Repair source belongs to a different user workspace."}
+    if any(record.data.get("generated_pdf_private") or record.data.get("generated_pdf_detached")
+           for record in (source_record, target_record)):
+        return {"ok": False, "error": "Cannot publish a private or detached document."}
 
     title = recipe_title(source_record)
     with selected_workspace(
@@ -456,23 +458,11 @@ def regenerate_and_replace_object(
         source_record.workspace_id,
         output_folder=target_record.output_folder,
     ):
-        recipe_data = recipe_edit_service.recipe_with_menu_metadata(dict(source_record.data))
-        html_text = build_video_text_pdf_html(
-            source_record.source_url,
-            "",
-            title,
-            recipe_data=recipe_data,
-        )
+        recipe_data = dict(source_record.data)
+        recipe_data.setdefault("recipe_title", title)
         with tempfile.TemporaryDirectory(prefix="recipe-pdf-repair-") as temporary_folder:
             staged_pdf = Path(temporary_folder) / "validated-recipe.pdf"
-            write_recipe_page_pdf(
-                source_record.source_url,
-                html_text,
-                None,
-                staged_pdf,
-                expected_recipe=recipe_data,
-                expected_title=title,
-            )
+            render_saved_recipe_pdf(source_record.source_url, recipe_data, staged_pdf)
             validation = validate_generated_recipe_pdf(
                 staged_pdf,
                 expected_recipe=recipe_data,

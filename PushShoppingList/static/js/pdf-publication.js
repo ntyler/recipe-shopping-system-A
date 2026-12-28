@@ -207,6 +207,34 @@
         else notify();
     }
 
+    async function jobStatuses(ids, csrf, signal) {
+        const response = await fetch("/pdfs/publication/jobs", {
+            method:"POST", signal, cache:"no-store", redirect:"error", body:JSON.stringify(ids),
+            headers:{"Content-Type":"application/json","X-Viewer-User-Id":viewer,"X-CSRF-Token":csrf}
+        });
+        if (response.status === 403) token = "";
+        if (!response.ok) throw Error("Could not check the PDF job. Refresh the library.");
+        const data = await response.json();
+        if (!data.ok || data.viewer !== viewer) throw Error("Account changed. Reload the library.");
+        return data.jobs;
+    }
+
+    // The library advances one reviewed document at a time. The worker owns
+    // each accepted job even if navigation interrupts the library's progress UI.
+    async function regenerate(item, csrf) {
+        const result = await request({id:item.id, approval:item.approval}, csrf,
+            AbortSignal.timeout(30000), false, {Prefer:"respond-async"});
+        if (result.viewer !== viewer || !result.job?.id) throw Error("Could not confirm the PDF job.");
+        for (;;) {
+            await new Promise(resolve => setTimeout(resolve, 1200));
+            const [job] = await jobStatuses([result.job.id], csrf, AbortSignal.timeout(15000));
+            if (!job || job.id !== result.job.id) throw Error("Check the PDF status in the library.");
+            if (job.status === "completed") return result;
+            if (!["queued","running","cancel_requested"].includes(job.status))
+                throw Error(job.error || "Check the PDF before retrying.");
+        }
+    }
+
     async function poll() {
         timer = null;
         if (polling || !watching.size || document.hidden) return;
@@ -215,17 +243,10 @@
         try {
             const signal = AbortSignal.timeout(12000);
             token ||= await sessionToken("", signal);
-            const response = await fetch("/pdfs/publication/jobs", {
-                method:"POST", signal, cache:"no-store", redirect:"error", body:JSON.stringify(ids),
-                headers:{"Content-Type":"application/json","X-Viewer-User-Id":viewer,"X-CSRF-Token":token}
-            });
-            if (response.status === 403) token = "";
-            if (!response.ok) throw Error();
-            const data = await response.json();
-            if (!data.ok || data.viewer !== viewer) throw Error();
+            const jobs = await jobStatuses(ids, token, signal);
             failures = 0;
             for (const id of ids) {
-                const job = data.jobs.find(row => row.id === id);
+                const job = jobs.find(row => row.id === id);
                 if (!job || !["queued","running","cancel_requested"].includes(job.status)) {
                     watching.delete(id);
                     if (job) finished(job);
@@ -280,7 +301,7 @@
         } catch {}
     }
 
-    window.recipePublication = {open, lookup, request, changed, signedIn, verifiedUrl, submit, watch, follow, recipePage};
+    window.recipePublication = {open, lookup, request, changed, signedIn, verifiedUrl, submit, watch, follow, recipePage, regenerate};
     if (signedIn) document.addEventListener("click", event => {
         const card = event.target.closest("[data-publish-recipe]");
         if (!card || event.defaultPrevented) return;

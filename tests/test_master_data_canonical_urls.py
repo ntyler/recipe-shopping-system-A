@@ -21,6 +21,7 @@ MASTER_DATA_PAGES = (
     "/admin/master-data/units",
     "/admin/master-data/types",
     "/admin/master-data/cuisine-categories",
+    "/admin/master-data/restaurant-sources",
     "/admin/master-data/store-sections",
 )
 
@@ -1370,6 +1371,7 @@ def test_page_tabs_keep_canonical_admin_target_scope(master_data_app):
             "/admin/master-data/units",
             "/admin/master-data/types",
             "/admin/master-data/cuisine-categories",
+            "/admin/master-data/restaurant-sources",
         }:
             # These definitions belong to one session/browser workspace and do
             # not have a coherent aggregate/all-users view.

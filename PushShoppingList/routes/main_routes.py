@@ -2479,6 +2479,40 @@ def unit_master_data_context(scope_info):
     }
 
 
+@main_bp.route("/admin/master-data/restaurant-sources")
+def master_data_restaurant_sources_route():
+    scope, canonical_redirect = validate_canonical_master_data_page_request(
+        "restaurant_sources", allow_admin_scope=False,
+    )
+    if canonical_redirect:
+        return canonical_redirect
+    return render_template(
+        "restaurant_sources.html", master_data=scope,
+        current_user=current_public_user(), is_guest_demo=is_guest_session(),
+        app_css_version=static_asset_version("css/app.css"),
+        app_js_version=static_asset_version("js/app.js"),
+        sources_js_version=static_asset_version("js/restaurant-sources.js"),
+        sources_css_version=static_asset_version("css/restaurant-sources.css"),
+    )
+
+
+@main_bp.route("/api/master-data/restaurant-sources", methods=["GET", "POST"])
+def master_data_restaurant_sources_api():
+    from PushShoppingList.services import restaurant_sources_service as sources
+
+    validate_master_data_viewer_scope()
+    try:
+        if request.method == "GET":
+            data = sources.catalog()
+        else:
+            data = sources.action(request.get_json(silent=True))
+    except sources.SourceError as exc:
+        return jsonify(ok=False, error=str(exc)), 409
+    response = jsonify(data)
+    response.cache_control.no_store = True
+    return response
+
+
 @main_bp.route("/admin/master-data/units")
 def master_data_units_route():
     scope_info, canonical_redirect = validate_canonical_master_data_page_request(

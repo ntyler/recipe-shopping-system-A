@@ -29,9 +29,9 @@ def test_master_navigation_discovery(rules_app, monkeypatch, role):
     assert ("Health Conditions" in home.select_one("#masterDataHelp").text) == (role == "admin")
     shortcuts = json.loads(home.select_one("#masterDataShortcuts").string)
     assert (shortcuts[-1]["key"] == "health_conditions") == (role == "admin")
-    assert len(shortcuts) == {"admin": 9, "user": 8, "guest": 7}[role]
+    assert len(shortcuts) == {"admin": 10, "user": 9, "guest": 8}[role]
     for query, expected in [
-        ("measurement units", "units"), ("ingredient management", "ingredients"),
+        ("restaurant sources", "restaurant-sources"), ("measurement units", "units"), ("ingredient management", "ingredients"),
         ("core tables", "ingredients"), ("reference data", "ingredients"),
         ("health conditions", "health-conditions" if role == "admin" else None),
         ("dietary profiles", "dietary-profiles" if role != "guest" else None),

@@ -505,6 +505,8 @@ def build_menu_candidates():
         ))
 
     for restaurant_id, restaurant in restaurants.items():
+        if restaurant.get("archived_at"):
+            continue
         related_menu = next(
             (menu for menu in menus.values() if clean_text(menu.get("restaurant_id")) == restaurant_id),
             None,

@@ -15,7 +15,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def read_text(relative_path):
-    return (ROOT / relative_path).read_text(encoding="utf-8")
+    text = (ROOT / relative_path).read_text(encoding="utf-8")
+    if relative_path.endswith("current_recipe_url_log.html"):
+        editor = ROOT / "PushShoppingList/templates/partials/restaurant_source_editor.html"
+        text = text.replace('{% include "partials/restaurant_source_editor.html" %}', editor.read_text(encoding="utf-8"))
+    return text
 
 
 def configure_recipe_editor_storage(monkeypatch, tmp_path):
@@ -2073,10 +2077,11 @@ def test_restaurant_source_edit_uses_accessible_modal_and_save_wiring():
     assert template.count('<option value="">Unknown</option>') >= 2
     assert "cancelRecipeRestaurantSourceEdit" in template
     assert "async function saveRecipeRestaurantSource(form, options = {})" in script
-    assert "function editRecipeRestaurantSource(button, event = null)" in script
+    assert "function editRecipeRestaurantSource(button, event = null, masterRecord = null)" in script
     assert "event.stopPropagation();" in script
     assert 'form.querySelector("input:invalid")' in script
-    assert 'fetch("/api/recipe/restaurant-source"' in script
+    assert 'let endpoint = "/api/recipe/restaurant-source"' in script
+    assert 'await fetch(endpoint,' in script
     assert 'save.textContent = "Saving..."' in script
     assert "recipeRestaurantEditSnapshot" in script
     assert "function recipeRestaurantModalFocusableElements()" in script
@@ -2099,7 +2104,7 @@ def test_restaurant_source_edit_uses_accessible_modal_and_save_wiring():
     assert "function updateRecipeRestaurantStructuredHours(control)" in script
     assert "function toggleRecipeRestaurantSplitHours(button)" in script
     assert 'const restaurantId = recipeEditInputValue("recipeEditRestaurantId")' in script
-    assert 'const linkedSource = currentRecipeRestaurantSourceOption();' in script
+    assert 'const linkedSource = masterRecord || currentRecipeRestaurantSourceOption();' in script
     assert 'const selected = linkedSource || recipeRestaurantFallbackFromEditor();' in script
     assert 'event.key === "Escape"' in script
     assert 'event.key !== "Tab"' in script

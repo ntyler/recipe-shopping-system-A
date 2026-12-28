@@ -26,6 +26,8 @@ LIBRARIES = (
     Library("types", "Types", "main_bp.master_data_types_route", "ingredient types"),
     Library("cuisine_categories", "Cuisine Categories", "main_bp.master_data_cuisine_categories_route",
             "cuisines cuisine category"),
+    Library("restaurant_sources", "Restaurant Sources", "main_bp.master_data_restaurant_sources_route",
+            "restaurant locations menus recipes sources duplicates"),
     Library("store_sections", "Store Sections", "main_bp.master_data_store_sections_route",
             "store section aisles"),
     Library("dietary_profiles", "Dietary Profiles", "main_bp.master_dietary_profiles",

@@ -42158,6 +42158,15 @@ body.recipe-edit-standalone-page .recipe-edit-ingredient-column-view-empty > but
     overflow: hidden !important;
 }
 
+[data-restaurant-master-link]:not([hidden]) {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--app-primary);
+}
+
+[data-restaurant-master-link] svg { width: 15px; height: 15px; }
+
 .recipe-edit-restaurant-modal-backdrop {
     position: fixed;
     inset: 0;

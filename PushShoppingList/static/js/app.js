@@ -44077,6 +44077,7 @@ async function backfillUnlinkedRecipeRestaurants(button) {
         });
         const data = await response.json();
         if (!response.ok || !data.ok) throw new Error(data.error || "Unable to link restaurant recipes.");
+        window.dispatchEvent(new Event("restaurant-usage-changed"));
         recipeRestaurantUsageQuery = "";
         const search = document.querySelector("[data-restaurant-usage-search]");
         if (search) search.value = "";
@@ -44332,6 +44333,7 @@ async function commitRecipeRestaurantDuplicateMerge(button) {
         });
         const data = await response.json();
         if (!response.ok || !data.ok) throw new Error(data.error || "Unable to merge duplicate recipes.");
+        window.dispatchEvent(new Event("restaurant-usage-changed"));
         closeRecipeRestaurantDuplicateReview();
         loadRecipeRestaurantUsage(recipeRestaurantUsageRestaurantId, { page: 1, query: recipeRestaurantUsageQuery, reviewOnly: recipeRestaurantUsageReviewOnly });
     } catch (err) {
@@ -44394,6 +44396,7 @@ async function commitRecipeRestaurantDuplicateDelete(button) {
         });
         const data = await response.json();
         if (!response.ok || !data.ok) throw new Error(data.error || "Unable to delete duplicate recipe.");
+        window.dispatchEvent(new Event("restaurant-usage-changed"));
         closeRecipeRestaurantDuplicateReview();
         loadRecipeRestaurantUsage(recipeRestaurantUsageRestaurantId, { page: 1, query: recipeRestaurantUsageQuery, reviewOnly: recipeRestaurantUsageReviewOnly });
     } catch (err) {
@@ -44885,6 +44888,7 @@ async function fetchRecipeRestaurantDetails(button, force = false) {
             headers: { "Accept": "application/json", "Content-Type": "application/json" },
             body: JSON.stringify({
                 force,
+                shared_only: form.hasAttribute("data-restaurant-master"),
                 restaurant_name: form.querySelector('[data-restaurant-edit-field="restaurant_name"]')?.value || "",
                 restaurant_phone: form.querySelector('[data-restaurant-edit-field="restaurant_phone"]')?.value || "",
                 restaurant_website_url: form.querySelector('[data-restaurant-edit-field="restaurant_website_url"]')?.value || "",
@@ -45268,6 +45272,12 @@ function updateRecipeRestaurantRatingEditor(form = recipeRestaurantEditForm()) {
 
 function updateRecipeRestaurantEditState(form = recipeRestaurantEditForm()) {
     if (!form) return;
+    const masterLink = form.querySelector("[data-restaurant-master-link]");
+    if (masterLink) {
+        const id = recipeRestaurantRecordId(recipeRestaurantEditSelection);
+        masterLink.hidden = !id;
+        masterLink.href = "/admin/master-data/restaurant-sources?edit_restaurant_id=" + encodeURIComponent(id);
+    }
     const save = form.querySelector("[data-restaurant-edit-save]");
     const changed = recipeRestaurantEditHasChanges(form);
     const canNormalizeFallback = recipeRestaurantEditCreateMode
@@ -45278,7 +45288,7 @@ function updateRecipeRestaurantEditState(form = recipeRestaurantEditForm()) {
     updateRecipeRestaurantRatingEditor(form);
 }
 
-function editRecipeRestaurantSource(button, event = null) {
+function editRecipeRestaurantSource(button, event = null, masterRecord = null) {
     if (event) {
         event.preventDefault();
         event.stopPropagation();
@@ -45286,7 +45296,7 @@ function editRecipeRestaurantSource(button, event = null) {
     if (globalThis.recipeSourceEditor && !globalThis.recipeSourceEditor.beforeRestaurant()) return false;
     const modal = recipeRestaurantEditModal();
     const form = recipeRestaurantEditForm();
-    const linkedSource = currentRecipeRestaurantSourceOption();
+    const linkedSource = masterRecord || currentRecipeRestaurantSourceOption();
     const selected = linkedSource || recipeRestaurantFallbackFromEditor();
     const hasNormalizedRestaurant = Boolean(recipeRestaurantRecordId(selected));
     if (!modal || !form) return false;
@@ -45310,7 +45320,8 @@ function editRecipeRestaurantSource(button, event = null) {
     if (save) save.textContent = hasNormalizedRestaurant ? "Save Changes" : "Create Restaurant";
     updateRecipeRestaurantScanActionLabel(selected);
     recipeRestaurantDirectory = [];
-    loadRecipeRestaurantDirectory();
+    if (!masterRecord) loadRecipeRestaurantDirectory();
+    else form.querySelector("h2").textContent = hasNormalizedRestaurant ? "Edit Restaurant Source" : "Add Restaurant Source";
     closeRecipeRestaurantUsagePanel();
     closeRecipeRestaurantFetchReview({ restoreFocus: false });
     closeRecipeRestaurantDuplicateReview({ restoreFocus: false });
@@ -45679,6 +45690,13 @@ function selectExistingDuplicateRestaurant(button) {
     const duplicates = [...recipeRestaurantDuplicateCandidates];
     const duplicate = duplicates[0];
     closeRecipeRestaurantDuplicatePanel(button);
+    if (button.closest("[data-restaurant-master]")) {
+        closeRecipeRestaurantSourceModal();
+        if (recipeRestaurantEditModal()?.hidden) {
+            window.dispatchEvent(new CustomEvent("restaurant-source-select", {detail: duplicates}));
+        }
+        return false;
+    }
     if (duplicates.length > 1) {
         recipeRestaurantDirectory = duplicates;
         renderRecipeRestaurantSelector(duplicates);
@@ -45726,18 +45744,29 @@ async function saveRecipeRestaurantSource(form, options = {}) {
         weekly_hours: values.restaurant_weekly_hours,
     });
     try {
-        const response = await fetch("/api/recipe/restaurant-source", {
+        const master = form.hasAttribute("data-restaurant-master");
+        const id = recipeRestaurantRecordId(selected);
+        let endpoint = "/api/recipe/restaurant-source";
+        let payload = {
+            action: recipeRestaurantEditCreateMode ? "create" : "update",
+            create_anyway: Boolean(options.createAnyway),
+            assign_restaurant: true,
+            recipe_url: recipeEditorSourceUrlForOpen(),
+            restaurant_id: id,
+            menu_id: selectedMenuId,
+            ...values,
+        };
+        if (master) {
+            delete values.menu_item_url;
+            endpoint = recipeRestaurantEditCreateMode ? "/api/recipe/restaurants" : "/api/master-data/restaurant-sources";
+            payload = recipeRestaurantEditCreateMode
+                ? { ...values, create_anyway: Boolean(options.createAnyway) }
+                : { action: "edit", id, values, revision: form.dataset.revision };
+        }
+        const response = await fetch(endpoint, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                action: recipeRestaurantEditCreateMode ? "create" : "update",
-                create_anyway: Boolean(options.createAnyway),
-                assign_restaurant: true,
-                recipe_url: recipeEditorSourceUrlForOpen(),
-                restaurant_id: recipeRestaurantRecordId(selected),
-                menu_id: selectedMenuId,
-                ...values,
-            }),
+            body: JSON.stringify(payload),
         });
         const data = await response.json();
         if (response.status === 409 && data.duplicate_detected) {
@@ -45745,6 +45774,13 @@ async function saveRecipeRestaurantSource(form, options = {}) {
             return false;
         }
         if (!response.ok || !data.ok) throw new Error(data.error || "Unable to save restaurant source.");
+        try { localStorage.setItem("restaurant-source-change", String(Date.now())); } catch {}
+        if (master) {
+            delete form.dataset.saving;
+            closeRecipeRestaurantSourceModal({force: true});
+            window.dispatchEvent(new CustomEvent("restaurant-source-saved", {detail: data.restaurant}));
+            return false;
+        }
         const savedRestaurant = { ...selected, ...(data.restaurant || {}) };
         savedRestaurant.menu_item_url = values.menu_item_url || recipeRestaurantOriginalMenuItemUrl;
         savedRestaurant.menu_id = savedRestaurant.menu_id || selectedMenuId;

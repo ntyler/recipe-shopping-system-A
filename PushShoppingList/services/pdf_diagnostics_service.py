@@ -62,8 +62,7 @@ def _inspect(user, pdf, saved, history):
         issues["missing"] = "The last storage check found a missing cloud copy or public link."
     elif status in ("unchecked", "review", "pending"):
         issues.setdefault("review", "Cloud verification is incomplete. Run Check Cloud Storage.")
-    if status == "outdated" or (entry.get("revision") and (
-            entry["revision"] != pdf["info"].get("revision") or entry.get("layout") != publication.LAYOUT)):
+    if status == "outdated" or (entry.get("revision") and not publication.current_revision(entry, pdf["info"])):
         issues["outdated"] = "The saved recipe, PDF layout or stored copies have changed."
     if local.get("status") == "healthy" and entry.get("sha256") and local["sha256"] != entry["sha256"]:
         issues["outdated"] = "The local PDF differs from the last published version."

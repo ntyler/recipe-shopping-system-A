@@ -560,7 +560,7 @@ def test_last_verified_copy_survives_failed_update_and_retry(damaged, library, r
     with monkeypatch.context() as denied:
         denied.setattr(r2, "upload_pdf", lambda *a, **kw: {"ok":False, "code":"upload_denied"})
         assert post(library, url=URL).status_code == 409
-    assert cloud["data"] == GOOD
+    assert cloud["data"] == damaged.read_bytes() == GOOD
     assert status()["status"] == "failed" and status()["public_url"] == link
     assert post(library, url=URL).json["public_url"] == link
     assert cloud["data"] == updated and cloud["uploads"] == 2

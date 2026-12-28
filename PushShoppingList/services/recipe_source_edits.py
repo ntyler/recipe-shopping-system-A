@@ -81,7 +81,9 @@ def prepare(edits):
             store = menu_store_service.load_menu_store()
             restaurant = menu_store_service.restaurant_for(store, restaurant_id)
             menu = menu_store_service.find_menu(store, menu_id) if menu_id else None
-            if not restaurant or (menu_id and (not menu or menu.get("restaurant_id") != restaurant_id)):
+            if not restaurant or restaurant.get("archived_at") or (
+                menu_id and (not menu or menu.get("restaurant_id") != restaurant_id)
+            ):
                 raise ValueError("This restaurant or menu is no longer available.")
         result["association"] = {"restaurant_id": restaurant_id, "menu_id": menu_id}
     for kind in PDF_KINDS:

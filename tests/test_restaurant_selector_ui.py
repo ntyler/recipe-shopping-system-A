@@ -5,7 +5,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def read_text(relative_path: str) -> str:
-    return (ROOT / relative_path).read_text(encoding="utf-8")
+    text = (ROOT / relative_path).read_text(encoding="utf-8")
+    if relative_path.endswith("current_recipe_url_log.html"):
+        editor = ROOT / "PushShoppingList/templates/partials/restaurant_source_editor.html"
+        text = text.replace('{% include "partials/restaurant_source_editor.html" %}', editor.read_text(encoding="utf-8"))
+    return text
 
 
 def test_restaurant_selector_is_searchable_accessible_and_header_scoped():

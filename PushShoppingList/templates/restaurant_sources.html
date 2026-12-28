@@ -1,0 +1,84 @@
+{% extends "layouts/master_workspace.html" %}
+{% set app_page_title = "Restaurant Sources" %}
+{% set app_shell_mode = "route" %}
+{% set app_active_nav_item = "settings" %}
+{% set app_search_id = "restaurantSourcesGlobalSearch" %}
+{% set app_content_class = "master-data-app-content" %}
+
+{% block app_head %}
+<link rel="preload" href="{{ url_for('static', filename='js/restaurant-sources.js', v=sources_js_version) }}" as="script">
+<link rel="preload" href="{{ url_for('main_bp.master_data_restaurant_sources_api') }}" as="fetch" crossorigin="anonymous">
+{% endblock %}
+{% block app_styles %}
+<link rel="stylesheet" data-master-style href="{{ url_for('static', filename='css/restaurant-sources.css', v=sources_css_version) }}">
+{% endblock %}
+{% block app_body_attributes %}
+data-user-id="{{ master_data.viewer_user_id or '' }}" data-viewer-user-id="{{ master_data.viewer_user_id or '' }}"
+{% endblock %}
+{% block library_content %}
+<section class="master-data-page rs-directory" aria-labelledby="sourceTitle"
+         data-menu="{{ url_for('menu_bp.menu_view_route', menu_id='SOURCE_ID') }}"
+         data-cookbook="{{ url_for('main_bp.cookbooks_page') }}#cookbooksCard/">
+    {% include "includes/master_data_tabs.html" %}
+    <header class="master-data-header">
+        <div>
+            <h1 id="sourceTitle">Restaurant Sources <span id="sourceCount"></span></h1>
+            <p>Manage restaurant details shared by recipes, cookbooks and menus.</p>
+        </div>
+        <button class="rs-primary" data-rs="add">+ Add restaurant</button>
+    </header>
+    <div class="rs-controls">
+        <label class="rs-search">{{ shell.svg_icon("search") }}
+            <input type="search" aria-label="Search restaurant sources" placeholder="Search restaurants or locations">
+        </label>
+        <select aria-label="Filter restaurants" id="sourceFilter">
+            <option value="">All sources</option>
+            <option>Active</option>
+            <option>Needs review</option>
+            <option>Possible duplicates</option>
+            <option>Missing website</option>
+            <option>Missing address</option>
+            <option>Unused</option>
+            <option>Archived</option>
+        </select>
+        <select aria-label="Sort restaurants" id="sourceSort">
+            <option value="name">Name A–Z</option>
+            <option value="reverse">Name Z–A</option>
+            <option value="recipes">Most recipes</option>
+            <option value="cookbooks">Most cookbooks</option>
+            <option value="rating">Highest rating</option>
+            <option value="updated">Recently updated</option>
+            <option value="city">City</option>
+        </select>
+    </div>
+    <div class="rs-meta">
+        <span role="status" id="sourceProgress">Loading restaurants…</span>
+        <button data-rs="duplicates" class="rs-link" hidden></button>
+    </div>
+    <div id="sourceError" role="alert" hidden></div>
+    <div class="rs-content">
+        <table aria-label="Restaurant sources">
+            <thead>
+                <tr>
+                    <th>Restaurant</th><th>Location</th><th>Rating</th>
+                    <th>Recipes</th><th>Cookbooks</th><th>Status</th><th>Actions</th>
+                </tr>
+            </thead>
+            <tbody id="sourceRows"></tbody>
+        </table>
+        <p id="sourceEmpty" hidden></p>
+    </div>
+    <div class="rs-menu" popover="auto"></div>
+    <dialog aria-labelledby="sourceDialogTitle">
+        <header><h2 id="sourceDialogTitle"></h2><button data-rs="close" aria-label="Close">×</button></header>
+        <div class="rs-body"></div>
+        <div role="alert" hidden></div>
+    </dialog>
+    {% with source_master = true %}
+        {% include "partials/restaurant_source_editor.html" %}
+    {% endwith %}
+</section>
+{% endblock %}
+{% block library_scripts %}
+<script data-master-init src="{{ url_for('static', filename='js/restaurant-sources.js', v=sources_js_version) }}"></script>
+{% endblock %}

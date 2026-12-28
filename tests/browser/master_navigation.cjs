@@ -91,7 +91,7 @@ const base = process.argv[2];
         await page.waitForURL(base + "/#rulesCard");
         await entry.click();
         await testPage("ingredients", "Ingredient");
-        assert.equal(await nav.getByRole("link").count(), 8);
+        assert.equal(await nav.getByRole("link").count(), 9);
         assert.ok(await entry.isVisible());
         await page.evaluate(() => { window.originalSidebar = document.querySelector(".settings-workspace-nav"); });
         await shot("ingredients");
@@ -166,7 +166,7 @@ const base = process.argv[2];
         await page.evaluate(() => { window.originalSidebar = document.querySelector(".settings-workspace-nav"); });
         for (const [path, label, title = label] of [
             ["units", "Units"], ["types", "Types"], ["store-sections", "Store Sections"],
-            ["cuisine-categories", "Cuisine Categories"], ["dietary-profiles", "Dietary Profiles"],
+            ["cuisine-categories", "Cuisine Categories"], ["restaurant-sources", "Restaurant Sources"], ["dietary-profiles", "Dietary Profiles"],
             ["ingredients", "Ingredients", "Ingredient"], ["equipment", "Equipment"],
             ["health-conditions", "Health Conditions", "Health Conditions Master Library"],
         ]) {
@@ -200,7 +200,9 @@ const base = process.argv[2];
                     await resize(width);
                     await checkFit(width);
                     if (width === 1280 && theme === "dark") await shot("collapsed");
-                    await collapse.click();
+                    const closeDrawer = page.locator("[data-app-mobile-nav-close]");
+                    if (await closeDrawer.isVisible()) await closeDrawer.click();
+                    else await collapse.click();
                     await resize(width);
                     await checkFit(width);
                 }
@@ -296,7 +298,7 @@ const base = process.argv[2];
         assert.deepEqual(await page.evaluate(() => window.masterDataPageResults("health conditions")), []);
         await entry.click();
         await testPage("ingredients", "Ingredient");
-        assert.equal(await picker.locator("option").count(),7);
+        assert.equal(await picker.locator("option").count(),8);
         console.log(JSON.stringify({errors}));
     } catch (error) {
         await shot("error");
