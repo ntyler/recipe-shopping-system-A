@@ -294,6 +294,54 @@ globalThis.recipeEditHistory = (() => {
         lastSnapshot = recipeEditorCurrentSaveSnapshot(form);
         updateRecipeEditorDirtyState(form);
     }
+    // A shared restaurant save is independent of recipe Undo. Update just
+    // the linked fields, including older cookbook and source edits, without
+    // recording the rest of the current draft as saved.
+    function acceptRestaurant(record) {
+        const id = recipeRestaurantRecordId(record);
+        const metadata = collectRecipeMenuMetadataPayload();
+        const names = Object.keys(metadata).filter(key => key.startsWith('restaurant_') || key === 'source_menu_url');
+        const fields = Object.fromEntries(names.map(key => [key,metadata[key]]));
+        const menuFields = Object.fromEntries(names.filter(key => key in RECIPE_EDIT_MENU_METADATA_INPUT_IDS)
+            .map(key => [RECIPE_EDIT_MENU_METADATA_INPUT_IDS[key],metadata[key]]));
+        const links = {recipeEditMenuItemUrl:recipeEditInputValue('recipeEditMenuItemUrl'),
+            recipeEditSourceMenuUrl:recipeEditInputValue('recipeEditSourceMenuUrl')};
+        const saved = snapshot => {
+            if (!snapshot) return snapshot;
+            const data = JSON.parse(snapshot);
+            if (data.payload.recipe.restaurant_id !== id) return snapshot;
+            Object.assign(data.payload.recipe,fields);
+            return JSON.stringify(data);
+        };
+        if (recipeEditSavedFormSnapshots.has(form)) {
+            recipeEditSavedFormSnapshots.set(form,saved(recipeEditSavedFormSnapshots.get(form)));
+        }
+        quick?.updateRestaurant?.(saved);
+        function remap(patch) {
+            const updated = {...patch};
+            if (patch.menu) {
+                const menu = JSON.parse(patch.menu);
+                if (menu.recipeEditRestaurantId === id) updated.menu = JSON.stringify({...menu,...menuFields});
+            }
+            if (patch.sourceData && recipeRestaurantRecordId(patch.sourceData.restaurant) === id) {
+                updated.sourceData = {...patch.sourceData,restaurant:record};
+            }
+            if (patch.source) {
+                const source = JSON.parse(patch.source);
+                if (!source.edits?.association) {
+                    if (!('menu_item_url' in (source.edits || {}))) source.fields.recipeEditMenuItemUrl = links.recipeEditMenuItemUrl;
+                    if (!('source_menu_url' in (source.edits || {}))) source.fields.recipeEditSourceMenuUrl = links.recipeEditSourceMenuUrl;
+                    updated.source = JSON.stringify(source);
+                }
+            }
+            return updated;
+        }
+        history?.remap(remap);
+        parent?.remap(remap);
+        lastSnapshot = saved(lastSnapshot);
+        if (preview()) Object.assign(preview().draft,fields);
+        if (!form.pendingRecipeRows) updateRecipeEditorDirtyState(form);
+    }
     function record(explicit, snapshot = recipeEditorCurrentSaveSnapshot(form), createdChoice, clearedChecks) {
         clearTimeout(timer);
         timer = null;
@@ -469,6 +517,6 @@ globalThis.recipeEditHistory = (() => {
             await renderDraft(view,null);
         }
     }
-    return {attach,openPreview,begin,end,reset,observe,record,recordAction,confirmChoice,update,flush,savedRating,acceptRating,workspace,applySaved,
+    return {attach,openPreview,begin,end,reset,observe,record,recordAction,confirmChoice,update,flush,savedRating,acceptRating,acceptRestaurant,workspace,applySaved,
         get busy() {return restoring;}};
 })();

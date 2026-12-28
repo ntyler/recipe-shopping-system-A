@@ -27,6 +27,68 @@ globalThis.recipePreviewSources = (() => {
     const canEdit = state => !!state.page.querySelector('[data-preview-action="edit"]');
     let session;
 
+    function restaurantId(state) {
+        const id = recipeEditInputValue('recipeEditRestaurantId');
+        return canEdit(state) && recipeRestaurantMasterUrl(id) ? id : '';
+    }
+
+    // Both preview controls use the recipe-side editor. The directory and
+    // its search results aren't needed until the selector is actually used.
+    async function openRestaurant(state, trigger) {
+        const id = restaurantId(state);
+        const modal = recipeRestaurantEditModal();
+        const source = state.sourceTrigger;
+        if (!id || !modal?.hidden || session || source.loading || state.aiBusy || !state.projectionReady) return;
+        const current = () => !source.signal.aborted && trigger.isConnected && !session && modal.hidden
+            && !state.aiBusy && state.projectionReady && !trigger.closest('[inert]')
+            && integratedRecipePreview === state && id === restaurantId(state);
+        const report = text => {
+            source.restaurantError = text;
+            recipePreviewStatus(text, true);
+        };
+        source.loading = true;
+        trigger.setAttribute('aria-busy','true');
+        try {
+            const response = await fetch('/api/master-data/restaurant-sources', {
+                method:'POST', signal:source.signal, headers:{'Content-Type':'application/json'},
+                body:JSON.stringify({action:'detail',id}),
+            });
+            if (!current()) return;
+            const unavailable = 'This restaurant is unavailable. Check its assignment in Links & PDFs.';
+            if (response.status === 409 || response.status === 404) return report(unavailable);
+            if (!response.ok) throw new Error();
+            const {ok,restaurant:record,revision} = await response.json();
+            if (!current()) return;
+            if (!ok || record?.restaurant_master_id !== id || recipeRestaurantRecordId(record) !== id || !revision) {
+                return report(unavailable);
+            }
+            const selected = {...record, menu_id:recipeEditInputValue('recipeEditMenuId'),
+                source_menu_url:recipeEditInputValue('recipeEditSourceMenuUrl') || record.source_menu_url};
+            editRecipeRestaurantSource(trigger, null, selected, revision);
+            if (modal.hidden) return report(message.textContent || 'Finish editing your sources in Links & PDFs first.');
+            if (source.restaurantError && state.page.querySelector('#recipePreviewStatus')?.textContent === source.restaurantError) {
+                recipePreviewStatus('');
+            }
+            delete source.restaurantError;
+        } catch {
+            if (current()) report('Could not open this restaurant. Select the restaurant name to retry.');
+        } finally {
+            source.loading = false;
+            trigger.removeAttribute('aria-busy');
+        }
+    }
+
+    function restaurantSaved(record) {
+        const state = integratedRecipePreview;
+        if (!state || !record || recipeRestaurantRecordId(record) !== restaurantId(state)) return;
+        // Keep the live card and all of its reading controls in place.
+        const name = restaurantName();
+        const line = state.page.querySelector('.preview-source-restaurant');
+        for (const el of line?.querySelectorAll('strong, .recipe-restaurant-master') || []) el.textContent = name;
+        if (state.model?.source_attribution?.kind === 'restaurant') state.model.source_attribution.name = name;
+        state.draft.restaurant_name = name;
+    }
+
     // Source links can be edited, and a reference PDF can be replaced after import.
     const explanations = {
         recipeEditDocumentSourceUrl: {
@@ -185,7 +247,7 @@ globalThis.recipePreviewSources = (() => {
         button.setAttribute('aria-controls', drawer.id);
         button.setAttribute('aria-describedby', tip.id);
         const {hide} = bindRecipePreviewActionHelp(button, tip, signal, () => !session && !drawer.open);
-        return {button, tip, hide};
+        return {button, tip, hide, signal};
     }
 
     function decorate(state) {
@@ -202,11 +264,19 @@ globalThis.recipePreviewSources = (() => {
             card.querySelector('.recipe-preview-assignment').after(line);
         }
         const plain = line.querySelector('.preview-source-restaurant strong');
-        const master = plain && recipeRestaurantMasterLink(name);
-        if (master) {
+        if (plain && restaurantId(state)) {
+            const master = document.createElement('button');
+            master.type = 'button';
+            master.className = 'recipe-restaurant-master';
+            master.textContent = name;
+            master.title = 'Edit restaurant source';
+            master.setAttribute('aria-haspopup','dialog');
+            master.onclick = () => openRestaurant(state,master);
             plain.dataset.printOnly = '';
             master.dataset.screenOnly = '';
             plain.after(master);
+            const pencil = line.querySelector('.preview-restaurant-edit');
+            if (pencil) master.after(pencil);
         }
         tip.textContent = hasData
             ? 'View restaurant information, original source links, menu documents, and generated recipe PDFs.'
@@ -336,7 +406,11 @@ globalThis.recipePreviewSources = (() => {
     }
 
     function dismiss() {
-        if (!session) return false;
+        if (!session) {
+            if (recipeRestaurantEditModal()?.hidden !== false) return false;
+            closeRecipeRestaurantSourceModal();
+            return true;
+        }
         if (activeHelp) hideHelp();
         else if (drawer.querySelector('[data-restaurant-edit-modal]:not([hidden])')) closeRecipeRestaurantSourceModal();
         else close();
@@ -352,5 +426,5 @@ globalThis.recipePreviewSources = (() => {
     drawer.onclick = event => {
         if (event.target === drawer && event.clientX < drawer.getBoundingClientRect().left) close();
     };
-    return {createTrigger, decorate, sync, dismiss, restaurantName};
+    return {createTrigger, decorate, sync, dismiss, restaurantName, restaurantId, openRestaurant, restaurantSaved};
 })();

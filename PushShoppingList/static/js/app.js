@@ -42817,7 +42817,7 @@ function closeRecipeRestaurantModalBackgroundPopovers() {
 }
 
 function captureRecipeRestaurantModalScrollState() {
-    const containers = Array.from(document.querySelectorAll("[data-app-content], .app-sidebar"))
+    const containers = Array.from(document.querySelectorAll("[data-app-content], #appContent, .app-sidebar"))
         .map(element => ({
             element,
             scrollLeft: element.scrollLeft,
@@ -43902,6 +43902,9 @@ function applyRecipeRestaurantUsageResponse(data) {
     if (ambiguousCount > 0) notices.push(`${ambiguousCount} ambiguous match${ambiguousCount === 1 ? "" : "es"} require review.`);
     if (duplicateCount > 0) notices.push(`${duplicateCount} possible duplicate restaurant record${duplicateCount === 1 ? "" : "s"} found.`);
     if (!notices.length && data.included_current_recipe) notices.push("Includes the current recipe.");
+    if (recipeRestaurantUsageTotal > 1) {
+        notices.unshift(`Shared restaurant changes apply to all ${recipeRestaurantUsageTotal} linked recipes.`);
+    }
     if (note) {
         note.textContent = notices.join(" ");
         note.hidden = !notices.length;
@@ -45382,7 +45385,7 @@ function updateRecipeRestaurantEditState(form = recipeRestaurantEditForm()) {
     updateRecipeRestaurantRatingEditor(form);
 }
 
-function editRecipeRestaurantSource(button, event = null, masterRecord = null) {
+function editRecipeRestaurantSource(button, event = null, masterRecord = null, previewRevision = "") {
     if (event) {
         event.preventDefault();
         event.stopPropagation();
@@ -45393,7 +45396,8 @@ function editRecipeRestaurantSource(button, event = null, masterRecord = null) {
     const linkedSource = masterRecord || currentRecipeRestaurantSourceOption();
     const selected = linkedSource || recipeRestaurantFallbackFromEditor();
     const hasNormalizedRestaurant = Boolean(recipeRestaurantRecordId(selected));
-    if (!modal || !form) return false;
+    if (!modal || !modal.hidden || !form) return false;
+    if (previewRevision) form.dataset.previewRevision = previewRevision;
     recipeRestaurantOriginalMenuItemUrl = recipeEditInputValue("recipeEditMenuItemUrl")
         || recipeRestaurantRecordValue(selected, "menu_item_url")
         || recipeEditorSourceUrlForOpen();
@@ -45461,6 +45465,10 @@ function closeRecipeRestaurantSourceModal(options = {}) {
         return false;
     }
     restaurantEditor.dispose(form);
+    delete form.dataset.previewRevision;
+    clearTimeout(recipeRestaurantSelectorDebounce);
+    ++recipeRestaurantDirectoryRequest;
+    recipeRestaurantSelectorElements().input?.removeAttribute("aria-busy");
     stopRecipeRestaurantUsage();
     document.querySelector("[data-restaurant-usage-panel]")?.setAttribute("hidden", "");
     const fetchReview = recipeRestaurantFetchReviewPanel();
@@ -45485,6 +45493,7 @@ function closeRecipeRestaurantSourceModal(options = {}) {
     const trigger = recipeRestaurantEditTrigger;
     recipeRestaurantEditTrigger = null;
     trigger?.focus({ preventScroll: true });
+    window.workspaceHistory?.update();
     return false;
 }
 
@@ -45854,7 +45863,25 @@ async function saveRecipeRestaurantSource(form, options = {}) {
             menu_id: selectedMenuId,
             ...values,
         };
-        if (master) {
+        // Linked preview edits share the master editor's revision check. Only
+        // use the recipe endpoint when the user actually changes an association
+        // or a menu field. The recipe's menu URL may differ from the master.
+        const direct = form.dataset.previewRevision;
+        const linked = direct && !recipeRestaurantEditCreateMode && id === recipeRestaurantOriginalRestaurantId;
+        const initial = linked && JSON.parse(recipeRestaurantEditSnapshot).values;
+        const shared = linked && values.menu_item_url === initial.menu_item_url
+            && values.source_menu_url === initial.source_menu_url;
+        if (shared) {
+            endpoint = "/api/master-data/restaurant-sources";
+            const sharedValues = {...values};
+            delete sharedValues.menu_item_url;
+            delete sharedValues.source_menu_url;
+            payload = { action: "edit", id, values: sharedValues, revision: direct };
+        } else if (linked) {
+            payload.assign_restaurant = false;
+            if (values.source_menu_url === initial.source_menu_url) delete payload.source_menu_url;
+            if (values.menu_item_url === initial.menu_item_url) delete payload.menu_item_url;
+        } else if (master) {
             delete values.menu_item_url;
             endpoint = recipeRestaurantEditCreateMode ? "/api/recipe/restaurants" : "/api/master-data/restaurant-sources";
             payload = recipeRestaurantEditCreateMode
@@ -45872,6 +45899,7 @@ async function saveRecipeRestaurantSource(form, options = {}) {
             return false;
         }
         if (!response.ok || !data.ok) throw new Error(data.error || "Unable to save restaurant source.");
+        invalidateRecipeEditorCache();
         try { localStorage.setItem("restaurant-source-change", String(Date.now())); } catch {}
         showRecipeQuantityUpdatedMessage("", "", "", recipeRestaurantEditCreateMode ? "Restaurant created." : "Restaurant changes saved.");
         if (master) {
@@ -45881,15 +45909,22 @@ async function saveRecipeRestaurantSource(form, options = {}) {
             return false;
         }
         const savedRestaurant = { ...selected, ...(data.restaurant || {}) };
+        if (linked && values.source_menu_url === initial.source_menu_url) {
+            savedRestaurant.source_menu_url = recipeEditInputValue("recipeEditSourceMenuUrl");
+        }
         savedRestaurant.menu_item_url = values.menu_item_url || recipeRestaurantOriginalMenuItemUrl;
-        savedRestaurant.menu_id = savedRestaurant.menu_id || selectedMenuId;
+        if (linked) {
+            savedRestaurant.menu_item_url = values.menu_item_url === initial.menu_item_url
+                ? recipeEditInputValue("recipeEditMenuItemUrl") : values.menu_item_url;
+        }
+        savedRestaurant.menu_id = linked ? recipeRestaurantOriginalMenuId : savedRestaurant.menu_id || selectedMenuId;
         recipeRestaurantEditSelection = savedRestaurant;
         recipeRestaurantDisplaySource = savedRestaurant;
         syncRecipeRestaurantMenuSourceSelection(savedRestaurant);
         setValue("recipeEditRestaurantName", recipeRestaurantRecordValue(savedRestaurant, "restaurant_name"));
         setValue("recipeEditRestaurantWebsiteUrl", recipeRestaurantRecordValue(savedRestaurant, "restaurant_website_url"));
         setValue("recipeEditSourceMenuUrl", recipeRestaurantRecordValue(savedRestaurant, "source_menu_url"));
-        setValue("recipeEditMenuItemUrl", values.menu_item_url || recipeRestaurantOriginalMenuItemUrl);
+        setValue("recipeEditMenuItemUrl", savedRestaurant.menu_item_url);
         setValue("recipeEditRestaurantPhone", recipeRestaurantRecordValue(savedRestaurant, "restaurant_phone"));
         const savedAddress = savedRestaurant.restaurant_address || [
             recipeRestaurantRecordValue(savedRestaurant, "restaurant_street_address"),
@@ -45911,6 +45946,11 @@ async function saveRecipeRestaurantSource(form, options = {}) {
         closeRecipeRestaurantSourceModal({ force: true });
         updateRecipeEditRestaurantCard();
         globalThis.recipeSourceEditor?.restaurantSaved();
+        if (direct) {
+            globalThis.recipeSourceEditor?.render();
+            globalThis.recipePreviewSources?.restaurantSaved(savedRestaurant);
+            globalThis.recipeEditHistory?.acceptRestaurant(savedRestaurant);
+        }
     } catch (err) {
         if (error) { error.textContent = err.message || "Unable to save restaurant source."; error.hidden = false; }
     } finally {

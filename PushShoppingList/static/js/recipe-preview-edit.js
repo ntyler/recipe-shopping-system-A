@@ -977,7 +977,14 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         }
         const sourceEditor = globalThis.recipeSourceEditor;
         const source = one('.recipe-preview-source');
-        if (sourceEditor && source?.querySelector('.preview-source-web a')) {
+        const sources = globalThis.recipePreviewSources;
+        if (source?.querySelector('.preview-source-restaurant') && sources?.restaurantId(state)) {
+            const pencil = action('Edit restaurant source', () => sources.openRestaurant(state,pencil), 'edit');
+            pencil.classList.add('preview-restaurant-edit');
+            pencil.setAttribute('aria-haspopup','dialog');
+            pencil.dataset.screenOnly = '';
+            source.append(pencil);
+        } else if (sourceEditor && source?.querySelector('.preview-source-web a')) {
             const editSource = () => dialog('Source URL',
                 input('Source URL','url',sourceEditor.read('document_source_url'),'type="url"'), data => {
                     if (sourceEditor.invalidLink(data.url.trim())) return 'Enter a valid HTTP or HTTPS link.';
@@ -1031,6 +1038,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         hasPendingImage: kind => [...images.values()].some(change => change.kind === kind)};
     globalThis.recipeEditHistory?.begin({
         refresh,
+        updateRestaurant: rebase => { baseline.snapshot = rebase(baseline.snapshot); },
         captureImages: () => [...images].map(([row,change]) => [row ? rows(change.kind).indexOf(row) : 0,change])
             .filter(([index]) => index >= 0),
         restoreImages(pending) {

@@ -12,6 +12,20 @@
     #recipePreviewPage .recipe-preview-source :is(.preview-source-identity, .preview-source-web, a, .preview-source-details) { flex-wrap: nowrap; }
     #recipePreviewPage .preview-source-identity > span { white-space: nowrap; font-weight: normal; }
     #recipePreviewPage .preview-source-identity strong { color: var(--app-text-strong); font-weight: 600; }
+    #recipePreviewPage .preview-source-restaurant button.recipe-restaurant-master {
+        appearance: none;
+        background: transparent;
+        border: 0;
+        padding: 0;
+        font: inherit;
+        font-weight: 600;
+        text-align: start;
+        min-width: 0;
+        overflow-wrap: anywhere;
+        white-space: normal;
+        cursor: pointer;
+    }
+    #recipePreviewPage .preview-source-restaurant [aria-busy=true] { cursor: progress; }
     #recipePreviewPage .recipe-preview-source svg { flex: none; }
     #recipePreviewPage .recipe-preview-source .preview-source-web:where(:not(:first-child))::before { content: "·"; margin-inline: 3px; }
     #recipePreviewPage .recipe-preview-source :is(svg, .recipe-edit-inline-icon) { width: 15px; height: 15px; }
@@ -21,6 +35,8 @@
         #recipePreviewPage .recipe-preview-source :is(.preview-source-identity, .preview-source-web) { flex-basis: 100%; min-height: 32px; }
         #recipePreviewPage .recipe-preview-source .preview-source-web::before { display: none; }
         #recipePreviewPage .recipe-preview-source a { min-height: 32px; }
+        #recipePreviewPage .preview-source-restaurant button { min-height: 40px; }
+        #recipePreviewPage .preview-source-restaurant .preview-restaurant-edit { min-width: 40px; }
         #recipePreviewPage .recipe-preview-source .preview-source-edit { display:inline-flex; align-items:center; gap:5px; width:auto; min-height:34px; }
         #recipePreviewPage .preview-source-edit::after { content:"Edit Source"; font-size:13px; }
     }

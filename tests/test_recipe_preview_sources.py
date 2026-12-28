@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 from urllib.parse import urlencode
 
+import pytest
 from flask import redirect, send_file, session
 
 from PushShoppingList.app import create_app
@@ -13,7 +14,8 @@ from test_recipe_pdf_durability import one_page_text_pdf
 from test_recipe_save_backend import RECIPE_SAVE_TEST_USER_ID, configure_recipe_save_storage, seed_recipe
 
 
-def test_preview_sources(monkeypatch, tmp_path):
+@pytest.fixture
+def preview_sources(monkeypatch, tmp_path):
     menu_options = editor.editable_menu_source_options
     configure_recipe_save_storage(monkeypatch, tmp_path)
     monkeypatch.setattr(editor, "editable_menu_source_options", menu_options)
@@ -86,6 +88,11 @@ def test_preview_sources(monkeypatch, tmp_path):
             "url": {"manual": manual, "menu": url, "shared": shared, "separate": separate, "same": same}[kind],
         }))
 
+    return app, url, manual, shared
+
+
+def test_preview_sources(preview_sources):
+    app, url, manual, _ = preview_sources
     script = Path(__file__).with_name("browser") / "recipe_preview_sources.cjs"
     assert run_browser(app, f"require({json.dumps(str(script.resolve()))})", {}) == []
     saved = editor.load_recipe_output(url)
@@ -95,3 +102,19 @@ def test_preview_sources(monkeypatch, tmp_path):
     assert saved["description"].startswith("Tender potatoes")
     assert menu_store_service.load_menu_store()["restaurants"][0]["restaurant_name"] == "Pisco Mar Kitchen"
     assert editor.load_recipe_output(manual)["document_source_url"] == "https://example.test/by-hand"
+
+
+def test_direct_restaurant_preview(preview_sources):
+    app, url, _, shared = preview_sources
+    original = editor.load_recipe_output(url)
+    other = editor.load_recipe_output(shared)
+    script = Path(__file__).with_name("browser") / "recipe_preview_restaurant.cjs"
+    assert run_browser(app, f"require({json.dumps(str(script.resolve()))})", {}) == []
+    store = menu_store_service.load_menu_store()
+    assert store["restaurants"][0]["restaurant_name"] == "Pisco Mar Centro"
+    assert store["restaurants"][1]["restaurant_name"] == "Garden Cafe"
+    assert store["menus"][0]["source_url"] == "https://www.piscomarindy.com/En.html"
+    for before, key in ((original, url), (other, shared)):
+        after = editor.load_recipe_output(key)
+        for field in ("restaurant_id", "menu_id", "menu_item_url", "description", "ingredients"):
+            assert after.get(field) == before.get(field)

@@ -37,7 +37,8 @@ const base = process.argv[2], screens = process.env.AI_PANTRY_SOURCE_SCREENSHOTS
     const ready = () => preview.locator('.recipe-preview-card[aria-busy=false]').waitFor();
     async function render(name, root=preview) {
         const next = page.waitForResponse(r => r.url() === base + '/api/recipe_preview');
-        await button(name,root).click();
+        if (['Undo','Redo'].includes(name)) await page.locator('[data-history-step='+name.toLowerCase()+']').click();
+        else await button(name,root).click();
         assert((await next).ok());
         await ready();
     }
@@ -260,11 +261,20 @@ const base = process.argv[2], screens = process.env.AI_PANTRY_SOURCE_SCREENSHOTS
         assert.match(page.url(), /recipe\/edit.*#recipe-preview/);
         assert.match(await page.title(), /Papas/);
         const sourceLine = preview.locator('.recipe-preview-source');
-        const master = sourceLine.getByRole('link', {name:'Pisco Mar', exact:true});
+        const direct = button('Pisco Mar',sourceLine);
         assert.match(await sourceLine.innerText(), /Restaurant:\s*Pisco Mar/);
-        assert.equal(await master.getAttribute('target'), '_blank');
+        assert.equal(await direct.getAttribute('aria-haspopup'), 'dialog');
         assert.equal(await sourceLine.locator('.preview-source-web a').getAttribute('href'),
             'https://fromtherestaurant.com/pisco-mar/menu/9546-Allisonville-Rd');
+        await direct.press('Enter');
+        const sourceModal = page.locator('[data-restaurant-edit-modal]');
+        await sourceModal.waitFor();
+        assert(await drawer.isHidden());
+        assert.equal(page.context().pages().length,1);
+        assert.equal(await sourceModal.locator('[data-restaurant-edit-field=restaurant_name]').inputValue(),'Pisco Mar');
+        const master = sourceModal.getByRole('link',{name:'Open in Master Data'});
+        assert.equal(await master.getAttribute('target'), '_blank');
+        const masterHref = await master.getAttribute('href');
         const [directory] = await Promise.all([page.waitForEvent('popup'), master.click()]);
         try {
             const modal = directory.locator('[data-restaurant-master] [data-restaurant-edit-field="restaurant_name"]:visible');
@@ -276,10 +286,13 @@ const base = process.argv[2], screens = process.env.AI_PANTRY_SOURCE_SCREENSHOTS
         } finally {
             await directory.close();
         }
+        await page.keyboard.press('Escape');
+        await sourceModal.waitFor({state:'hidden'});
+        assert(await direct.evaluate(el=>document.activeElement===el));
         assert.equal(await snapshot(), draft);
         assert(await drawer.isHidden());
         assert.equal(await panel.locator('[data-restaurant-field=name] a').getAttribute('href'),
-            await master.getAttribute('href'));
+            masterHref);
         assert.equal(await page.locator('vite-error-overlay, nextjs-portal').count(),0);
         await page.evaluate(() => document.fonts.ready);
         const before = await layout();
@@ -433,9 +446,11 @@ const base = process.argv[2], screens = process.env.AI_PANTRY_SOURCE_SCREENSHOTS
         await drawer.getByRole('textbox').fill('temporary');
         await page.keyboard.press('Enter');
         await render('Done',drawer);
-        const cafe = sourceLine.getByRole('link',{name:'Garden Cafe',exact:true});
+        const cafe = button('Garden Cafe',sourceLine);
         await cafe.waitFor();
-        assert.match(await cafe.getAttribute('href'), /edit_restaurant_id=cafe/);
+        await cafe.click();
+        await preview.locator('#recipePreviewStatus').filter({hasText:/Save or undo/}).waitFor();
+        assert(await sourceModal.isHidden());
         await render('Cancel');
         assert.equal(await snapshot(),draft);
         await open();
@@ -482,7 +497,7 @@ const base = process.argv[2], screens = process.env.AI_PANTRY_SOURCE_SCREENSHOTS
         await button('Undo restaurant change').waitFor();
         await render('Done',drawer);
         await render('Cancel');
-        await sourceLine.getByRole('link',{name:'Pisco Mar Kitchen',exact:true}).waitFor();
+        await button('Pisco Mar Kitchen',sourceLine).waitFor();
         await page.goto(base + '/start/manual');
         await ready();
         await button('Add Source',preview).hover();
