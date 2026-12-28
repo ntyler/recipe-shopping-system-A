@@ -1096,6 +1096,18 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
         await page.evaluate(() => setRecipeEditIngredientView('choices',{persist:false}));
         const full = page.locator('#recipeEditIngredientViewChoices');
         await full.locator('[data-choice-finding=conflict]').first().waitFor();
+        // A question button must not push the finding into the name's row.
+        const standard = full.locator('.recipe-choices-standard-item').filter({hasText:'Crema de Huancaína sauce'}).first();
+        for (const layout of ['grid','list']) {
+            await full.locator(`[data-choice-action="standard-layout"][data-layout="${layout}"]`).click();
+            const dimensions = await standard.evaluate(item => {
+                const name = item.querySelector('strong').getBoundingClientRect();
+                const note = item.querySelector('[data-choice-finding]').getBoundingClientRect();
+                return {width:name.width, below:note.top >= name.bottom, overflow:item.scrollWidth-item.clientWidth};
+            });
+            assert(dimensions.width >= 90 && dimensions.below && dimensions.overflow <= 1,
+                layout + ' ingredient text layout ' + JSON.stringify(dimensions));
+        }
         await full.locator('.fq-trigger').first().click();
         await dialog.getByText(/Recorded answers/).waitFor();
         await button(dialog,'Close').click();

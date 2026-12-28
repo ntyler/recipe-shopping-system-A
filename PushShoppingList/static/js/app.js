@@ -60524,7 +60524,11 @@ async function checkEditorFoodReview() {
             note.dataset.choiceFinding = loc.selected ? result.status : 'alternative';
             note.textContent = (loc.selected ? '' : 'Alternative · ') + [...new Set(result.issues.map(issue =>
                 [issue.generic ? 'Verify composition' : issue.label, issue.chain?.join(' → ')].filter(Boolean).join(' · ')))].join(', ');
-            (line.querySelector('.choice-field-ingredient, div:last-child') || line).append(note);
+            // The question button can be the last child. Keep the finding out
+            // of the horizontal strip that holds the name and controls.
+            const target = line.closest('.recipe-choices-standard-item')
+                || line.querySelector('.choice-field-ingredient, .recipe-choice-details');
+            (target || line).append(note);
         });
         rows.forEach((row,i) => updateRecipeIngredientFoodRuleWarning(row,selected[i]));
     } catch (error) {
