@@ -484,8 +484,8 @@ export function createFoodReview(state, signal, initialSession) {
             const assessed = entry.assessed;
             if (!assessed) continue;
             const concern = assessed.checks.some(attention);
-            if (assessed.checks.length) {
-                const action = rowAction(assessed,show);
+            const action = rowAction(assessed,show);
+            if (action) {
                 if (state.quick) {
                     // Keep explanations aligned with the text, clear of the editing tools.
                     const text = line.querySelector('.recipe-task-text > span:nth-child(2), .recipe-preview-option-text > span:nth-child(2)');

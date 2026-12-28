@@ -14,7 +14,8 @@ from test_recipe_save_backend import RECIPE_SAVE_TEST_USER_ID, configure_recipe_
 
 def run_quick_edit(monkeypatch, tmp_path, scenario, nutrition=None, url="https://example.test/quick-edit",
                    instructions=None, equipment=None, ingredients=None, initial_cookbook=None, master_ingredients=None,
-                   cover_image=None, master_equipment=None, cookbook_sections=None, direct_preview=False, setup_masters=None):
+                   cover_image=None, master_equipment=None, cookbook_sections=None, direct_preview=False, setup_masters=None,
+                   recipe_title="Corn Spoon Bread"):
     configure_recipe_save_storage(monkeypatch, tmp_path)
     if master_equipment:
         recipe_master_data_service.sync_recipe_master_records(
@@ -44,7 +45,7 @@ def run_quick_edit(monkeypatch, tmp_path, scenario, nutrition=None, url="https:/
     fixture = Path(__file__).parent / "fixtures" / "corn_spoon_bread_requirements.json"
     if ingredients is None:
         ingredients = json.loads(fixture.read_text(encoding="utf-8"))["ingredients"]
-    seed_recipe(url, recipe_title="Corn Spoon Bread", description="Original", servings="12 servings",
+    seed_recipe(url, recipe_title=recipe_title, description="Original", servings="12 servings",
                 ingredients=ingredients, nutrition=nutrition or {}, cover_image=cover_image or {},
                 equipment=equipment or [{"equipment": "oven"}, {"equipment": "whisk"}],
                 instructions=instructions or [{"instruction": "Preheat oven.", "time": "5 min", "equipment_used": ["oven"]},
@@ -681,6 +682,113 @@ def test_preview_quick_edit_cancel_and_save(monkeypatch, tmp_path):
     assert saved["instructions"][1]["equipment_used"] == ["oven", "whisk"]
     assert saved["instructions"][1]["ingredients_used"] == ["yellow cornmeal"]
     assert saved["recipe_notes"][0]["items"] == ["Serve warm."]
+
+
+def test_preview_ingredient_readability(monkeypatch, tmp_path):
+    from test_rules_editor import data_dir
+
+    # An unverified preference belongs in Ingredient Checks, not on every row.
+    folder = data_dir(tmp_path, RECIPE_SAVE_TEST_USER_ID)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "food_rules.json").write_text(json.dumps({
+        "prefer": [{"label": "Organic", "terms": ["organic"]}], "avoid": [], "require": [], "review": [],
+    }), encoding="utf-8")
+    ingredients = [
+        dict(ingredient="chicken thighs", quantity="2", unit="piece", preparation="cut into bite-sized pieces"),
+        dict(ingredient="rice", quantity="1", unit="cup", preparation="washed and rinsed"),
+        dict(ingredient="carrots", quantity="2", unit="each", size="large", purchasable_item="large carrots", preparation="sliced"),
+        dict(ingredient="onion", quantity="1", unit="each", size="medium", purchasable_item="medium onion", preparation="chopped"),
+        dict(ingredient="water", quantity="3", unit="cup"),
+        dict(ingredient="olive oil", quantity="2", unit="tablespoon", purchasable_item="extra virgin olive oil"),
+        dict(ingredient="cumin", quantity="1", unit="teaspoon"),
+        dict(ingredient="coriander", quantity="1/2", unit="teaspoon"),
+        dict(ingredient="cilantro leaves", quantity="1", unit="cup", preparation="chopped"),
+    ]
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        const folder = process.env.AI_PANTRY_INGREDIENT_SCREENSHOTS;
+        const list = preview.locator('.recipe-preview-ingredients');
+        await page.emulateMedia({reducedMotion:'reduce'});
+        page.setDefaultTimeout(7000);
+        page.on('console', msg => {
+            if (['warning','error'].includes(msg.type())) errors.push(msg.text());
+        });
+        await page.route('**/static/js/firebase-auth.js',route=>route.fulfill({body:''}));
+        let lookups = 0;
+        page.on('request',req=>{
+            if (req.url().endsWith('/api/master-data/ingredients/links')) lookups++;
+        });
+        await page.goto(base+'/test-quick-edit#recipe-preview');
+        await ready();
+        assert.match(await page.title(),/Aguadito de Pollo/);
+        assert.equal(new URL(page.url()).pathname,'/recipe/edit');
+        assert.equal(await page.locator('vite-error-overlay, nextjs-portal').count(),0);
+        await page.evaluate(()=>window.aiPantryTheme.setPreference('dark'));
+        if (folder) {
+            const ms = [];
+            for(let i=0; i<5; i++) {
+                await page.reload();
+                await ready();
+                ms.push(await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>
+                    requestAnimationFrame(()=>resolve(performance.now()))))));
+            }
+            require('node:fs').writeFileSync(folder+'/ingredients-qa.json',JSON.stringify({base,ms,lookups}));
+        }
+        const showIngredients = async (width,height,mode) => {
+            await page.setViewportSize({width,height});
+            const jump = preview.locator('.reading-nav button[aria-controls=reading-links]');
+            if (await jump.isVisible() && await jump.getAttribute('aria-expanded')==='false') await jump.click();
+            await preview.locator('a[data-jump=ingredients]').click();
+            const fits = await list.evaluate(el=>[el,...el.querySelectorAll('.recipe-task-row,.recipe-task-text')]
+                .every(row=>row.scrollWidth<=row.clientWidth+1));
+            assert(fits, 'Ingredient overflow at '+width);
+            if (folder && [1920,390,430].includes(width)) {
+                await page.mouse.move(0,0);
+                await page.screenshot({path:folder+'/ingredients-'+mode+'-'+width+'.png',animations:'disabled'});
+            }
+        };
+        const checkList = async () => {
+            await preview.locator('.reading-checks').filter({hasText:'Unverified preference'}).waitFor();
+            assert.equal(await list.locator('a, [data-im-name], .im-link, .fra-row-action').count(),0);
+            const items = list.locator('.recipe-task-text');
+            assert.equal(await items.count(),9);
+            assert.match(await items.nth(2).innerText(),/^2 large carrots\s+sliced$/);
+            assert.match(await items.nth(3).innerText(),/^1 medium onion\s+chopped$/);
+            assert.deepEqual(await list.locator('.recipe-preview-buy-as').allInnerTexts(),['(Buy as: extra virgin olive oil)']);
+        };
+        await checkList();
+        assert.equal(await list.locator('.quick-row-tools').count(),0);
+        await showIngredients(390,844,'reading');
+        await showIngredients(1920,1080,'reading');
+        const box = list.locator('.recipe-task-check').first();
+        await box.check();
+        assert.equal(await list.locator('.recipe-task-text').first().getAttribute('aria-pressed'),'true');
+        await click('Combined');
+        await checkList();
+        assert(await box.isChecked());
+        await box.uncheck();
+        await click('Detailed');
+        assert(!await box.isChecked());
+        await render('Quick Edit');
+        await checkList();
+        for (const [width,height] of [[1920,1080],[1440,950],[1024,768],[768,1024],[430,932],[390,844],[360,740]]) {
+            await page.evaluate(theme=>window.aiPantryTheme.setPreference(theme),width===430?'light':'dark');
+            await showIngredients(width,height,'edit');
+        }
+        await click('Combined');
+        await checkList();
+        assert.equal(lookups,0);
+        await click('Edit ingredient', row('ingredient',2));
+        assert.equal(await dialog.locator('[name=unit]').inputValue(),'each');
+        assert.equal(await dialog.locator('[name=purchasable_item]').inputValue(),'large carrots');
+        await click('Cancel',dialog);
+        assert(!await list.locator('.recipe-task-check').nth(2).isChecked());
+        assert.equal(saves,0);
+    """, ingredients=ingredients, master_ingredients=[i["ingredient"] for i in ingredients],
+        direct_preview=True, recipe_title="Aguadito de Pollo",
+        equipment=[{"equipment": name} for name in ("large pot", "cutting board", "knife")],
+        instructions=[{"instruction": "Heat the olive oil in a large pot and sauté the onion."},
+                      {"instruction": "Add the chicken, carrots, cumin and coriander."},
+                      {"instruction": "Add the rice and water. Simmer and stir in the cilantro."}])
 
 
 def test_quick_ingredient_master_link_and_advanced_draft(monkeypatch, tmp_path):
@@ -2983,6 +3091,8 @@ def test_combined_ingredients_reuse_checks_and_restore_after_quick_edit(monkeypa
         await detailCheck.check();
         await mode('Combined');
         assert.match(await summary.innerText(), /6 eggs\s*2 required \+ 4 optional/);
+        assert.equal(await summary.locator('.recipe-preview-amount').innerText(),'6');
+        assert.equal(await total.locator('[data-im-name],.im-link,a').count(),0);
         assert(await check.evaluate(el => el.indeterminate));
         await summary.press('Enter');
         assert.equal(await sources.count(), 2);

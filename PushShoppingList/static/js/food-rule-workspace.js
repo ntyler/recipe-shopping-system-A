@@ -67,9 +67,21 @@ export function assessShield(shield, hint, matrix) {
     hint.textContent = summary;
     shield.setAttribute('aria-label',summary.replaceAll('\n',', '));
 }
+// The full matrix and Ingredient Checks still report every result. Only
+// actionable findings need a marker beside the ingredient in the checklist.
+function previewWarning(row) {
+    for (const status of ['confirmed_conflict','possible_conflict','insufficient_information']) {
+        if (row.checks.some(c => c.status === status)) return status;
+    }
+    if (row.composition_state === 'failed') return 'failed';
+    const failure = row.checks.find(c => c.processing === 'failed' || c.processing === 'retry_required');
+    if (failure) return failure.processing;
+    if (row.checks.some(c => c.status === 'preference_not_met')) return 'preference_not_met';
+}
 export function rowAction(row, open) {
+    const status = previewWarning(row);
+    if (!status) return null;
     const issues = row.checks.filter(attention);
-    const status = worst(row.checks);
     const terms = unique(issues.map(concern));
     const text = (status === 'confirmed_conflict' ? 'Conflict' : 'Verify') + ' · ' +
         terms.slice(0,3).join(', ') + (terms.length>3 ? ' and '+(terms.length-3)+' more' : '');

@@ -104,13 +104,15 @@ def test_hidden_units_and_aliases_in_view_and_edit(recipe, unit_registry_app):
                 assert text in line
             assert " each " not in line
             assert "2 rice" in line and "rices" not in line
-            assert "2 each lemons" in _card(view, combined, editing=True).get_text(" ", strip=True)
+            quick = _card(view, combined, editing=True).get_text(" ", strip=True)
+            assert "2 lemons" in quick and "1/2 small lemon" in quick and " each " not in quick
         assert master.save_workspace_unit({"recipe_display_mode":"always"}, "count_each")["ok"]
         assert master.save_workspace_unit({"recipe_display_mode":"hidden"}, "volume_cup")["ok"]
         model = preview.build_recipe_preview({"url":URL, "options":{"scale":2}})["recipe"]
         line = _card(model).get_text(" ", strip=True)
         assert "4 each lemons" in line and "4 flour" in line and "4 cups" not in line
-        assert "4 cups flour" in _card(model, editing=True).get_text(" ", strip=True)
+        quick = _card(model, editing=True).get_text(" ", strip=True)
+        assert "4 cups flour" in quick and "4 each lemons" in quick
         assert model["ingredients"][3]["unit"] == "cup"
     assert recipe == before
 

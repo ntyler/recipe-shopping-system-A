@@ -278,7 +278,7 @@ const {retry,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
         const badge=Number(await shield.locator('.food-review-count').innerText());
         assert(badge>0 && badge<10);
         assert.equal(await page.locator('.fra-row-action.actionable').count(),badge);
-        assert.equal(await page.locator('.recipe-preview-ingredients .fra-row-action').count(),10);
+        assert.equal(await page.locator('.recipe-preview-ingredients .fra-row-action').count(),badge);
         assert(!(await page.locator('.recipe-preview-ingredients').innerText()).includes('AI assessment incomplete'));
         for(const [width,height] of [[1920,1080],[1440,900],[1366,768],[390,844]]) {
             await page.setViewportSize({width,height});
@@ -374,7 +374,8 @@ const {retry,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
         await button(modal,'Close assessment').click();
         for (const mode of ['detailed','combined']) {
             await page.locator('[data-ingredient-view="'+mode+'"]').click();
-            assert.equal(await page.locator('.fra-row-action').count(),10);
+            assert.equal(await page.locator('.fra-row-action').count(),badge);
+            assert.equal(await page.locator('.fra-row-action .green').count(),0);
         }
         await shield.click();
         await modal.getByText('↻  Recheck').click();

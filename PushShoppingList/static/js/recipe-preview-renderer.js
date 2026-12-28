@@ -153,7 +153,10 @@ function recipePreviewUnitRule(item) {
     const each = id === 'count_each' || /^each$/i.test(unit);
     const piece = id === 'count_piece' || /^(?:pieces?|pcs?|count)$/i.test(unit);
     const mode = item.displayRule?.mode || (each || piece ? 'automatic' : 'always');
-    const hidden = mode === 'hidden' || (mode === 'automatic' && (each || (piece && item.size)));
+    // Quick Edit exposes stored units, except when a quantity already conveys
+    // an automatic count. The ingredient dialog still shows the actual unit.
+    const showStored = item.showStoredUnits && !(each && String(item.quantity ?? '').trim());
+    const hidden = !showStored && (mode === 'hidden' || (mode === 'automatic' && (each || (piece && item.size))));
     return {hidden, each, piece};
 }
 
@@ -251,11 +254,7 @@ function recipePreviewTotalsHtml(recipe, ingredientRow, choices) {
         }
         const measure = recipePreviewMeasure(total);
         const amount = [measure.amount, measure.name].filter(Boolean).join(' ');
-        const masterIds = total.sources.map(({index}) => {
-            const source = recipe.ingredients[index];
-            return source.ingredient_id || source.master_ingredient_id;
-        }).filter(Boolean);
-        const reference = {ingredient:original.ingredient,master_ids:[...new Set(masterIds)]};
+        const quantity = measure.amount ? `<span class="recipe-preview-amount">${esc(measure.amount)}</span> ` : '';
         const part = text => {
             const number = text.match(/^(?:\d+ )?\d+(?:\/\d+|\.\d+)?/);
             return number ? recipePreviewMeasure({...total, quantity:number[0], size:''}).amount : text;
@@ -279,9 +278,8 @@ function recipePreviewTotalsHtml(recipe, ingredientRow, choices) {
         return `<li class="recipe-preview-choice-group recipe-preview-total">
             <input type="checkbox" data-preview-choice-check aria-label="Mark all ${recipePreviewEscapeAttribute(amount)} as prepared">
             <details data-preview-total>
-                <summary><span class="recipe-preview-choice-title">${esc(amount)}${optional}${split}${buyAs}${substitutes}</span>
+                <summary><span class="recipe-preview-choice-title">${quantity}${esc(measure.name)}${optional}${split}${buyAs}${substitutes}</span>
                     <span class="recipe-preview-choice-chevron" aria-hidden="true">›</span></summary>
-                ${globalThis.IngredientLinks?.markup(measure.name,reference,'action') || ''}
                 <ul>${sources}</ul>
             </details></li>`;
     }).join('') || '<li>No ingredients specified.</li>';
@@ -309,8 +307,7 @@ function recipePreviewSwaps(group, alternatives, ingredientRow) {
 
 function recipeDisplayRow(item, recipe) {
     const key = String(item.unit || '').trim().toLowerCase();
-    const rule = recipe.unit_display?.[key];
-    return {...item, displayRule:recipe.showStoredUnits ? {...rule, mode:'always'} : rule};
+    return {...item, displayRule:recipe.unit_display?.[key], showStoredUnits:recipe.showStoredUnits};
 }
 
 function recipePreviewIngredientsHtml(model, url, expandedChoices = new Set(), combined = false, editing = false) {
@@ -341,7 +338,7 @@ function recipePreviewIngredientsHtml(model, url, expandedChoices = new Set(), c
         const source = origin ? `<small class="recipe-total-source">${recipePreviewEscapeHtml(origin)}</small>` : '';
         const sourceIndex = combined ? ` data-preview-source-index="${index}"` : '';
         const note = notes ? `<small class="recipe-ingredient-note">${recipePreviewEscapeHtml(notes)}</small>` : '';
-        const description = (globalThis.IngredientLinks?.markup(name,item) || recipePreviewEscapeHtml(name)) + buyAs + typeBadge + substitutes + note;
+        const description = recipePreviewEscapeHtml(name) + buyAs + typeBadge + substitutes + note;
         return `<li${sourceIndex} data-preview-requirement-id="${recipePreviewEscapeAttribute(item.requirement_id || '')}" data-preview-option-id="${recipePreviewEscapeAttribute(item.option_id || '')}" data-preview-component="${Number(item.component_index ?? 0)}" class="${active ? 'recipe-task-row' : 'recipe-preview-option-item'}" data-preview-ingredient-type="${recipePreviewEscapeAttribute(typeKey)}">
             ${active ? `<input type="checkbox" class="recipe-task-check" aria-label="Mark ${recipePreviewEscapeAttribute(item.ingredient)} as prepared" data-task-key="${recipePreviewEscapeAttribute(key)}">` : ''}
             <div class="${active ? 'recipe-task-text' : 'recipe-preview-option-text'}"><span class="recipe-preview-amount">${recipePreviewEscapeHtml(amount)}</span>${amount && source ? '&nbsp;' : ' '}<span>${active ? description : `<span class="recipe-option-description">${description}</span>`}</span>${source}</div></li>`;

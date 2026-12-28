@@ -83,7 +83,10 @@ module.exports = async ({page, click, snap, paint, editor, estimates}) => {
     const record = card.locator('.st-heading a.im-link');
     const url = await record.getAttribute('href');
     assert.equal(await form.locator('a.im-link').getAttribute('href'),url);
-    assert.equal(await page.locator('.recipe-preview-ingredients .recipe-task-text a.im-link').first().getAttribute('href'),url);
+    // The shopping correction form lives inside the preview but keeps its own master link.
+    const names = page.locator('.recipe-preview-ingredients .recipe-task-text');
+    assert(await names.filter({hasText:'lemon-lime soda'}).first().isVisible());
+    assert.equal(await names.locator('a, .im-link, [data-im-name]').count(),0);
     await snap('links-quick-edit');
     const amount = form.locator('[name=amount]');
     await amount.fill('3');
