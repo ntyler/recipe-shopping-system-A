@@ -2063,10 +2063,12 @@ def test_restaurant_source_edit_uses_accessible_modal_and_save_wiring():
     assert 'data-rating-toggle-selected="true"' in macros
     assert 'class="recipe-edit-rating-clear"' not in macros
     assert macros.count('data-rating-value="{{ rating_value }}"') == 1
-    assert "Restaurant's main website." in template
-    assert "Page containing the full restaurant menu." in template
-    assert "Direct source page or deep link for this recipe or menu item." in template
-    assert "Advanced Restaurant Details" in template
+    for key in ("overview", "hours", "ordering", "media", "rewards", "notes", "advanced"):
+        assert f'data-r-tab="{key}"' in template
+        assert f'aria-controls="restaurant-panel-{key}"' in template
+        assert f'data-r-panel="{key}"' in template
+    assert "data-r-external" in template
+    assert 'data-r-mode="grouped"' in template and 'data-r-mode="daily"' in template
     assert "Advanced Raw Data" in template
     assert 'data-restaurant-hours-day="{{ day }}"' in template
     assert '<option value="open_24_hours">Open 24 hours</option>' in template
@@ -2079,7 +2081,7 @@ def test_restaurant_source_edit_uses_accessible_modal_and_save_wiring():
     assert "async function saveRecipeRestaurantSource(form, options = {})" in script
     assert "function editRecipeRestaurantSource(button, event = null, masterRecord = null)" in script
     assert "event.stopPropagation();" in script
-    assert 'form.querySelector("input:invalid")' in script
+    assert 'if (!restaurantEditor.validate(form)) return false;' in script
     assert 'let endpoint = "/api/recipe/restaurant-source"' in script
     assert 'await fetch(endpoint,' in script
     assert 'save.textContent = "Saving..."' in script
@@ -2096,7 +2098,9 @@ def test_restaurant_source_edit_uses_accessible_modal_and_save_wiring():
     assert "color: #fbbf24;" in css
     assert "color: #9ca3af;" in css
     assert "border-radius: 7px;" in css
-    assert css.count("[data-shared-rating-control] .recipe-edit-rating-star {") == 1
+    # The shared control has a second rule for reduced motion.
+    assert '[data-shared-rating-control] .recipe-edit-rating-star {' in css
+    assert '[data-shared-rating-control] .recipe-edit-rating-star.active {' in css
     assert '[data-shared-rating-control] .recipe-edit-rating-star[aria-checked="true"]' in css
     assert ".recipe-edit-header-rating .recipe-edit-rating-star {" not in css
     assert ".recipe-edit-restaurant-rating-editor .recipe-edit-rating-star {" not in css

@@ -63,7 +63,7 @@ def test_restaurant_selector_switch_create_and_recipe_specific_url_behavior():
     script = read_text("PushShoppingList/static/js/app.js")
 
     assert 'fetch(`/api/recipe/restaurants?q=' in script
-    assert 'fetch(`/api/recipe/restaurants/${encodeURIComponent(id)}`)' in script
+    assert 'fetch(`/api/recipe/restaurants/${encodeURIComponent(id)}`, {signal})' in script
     assert "No restaurants found" in script
     assert "+ Create New Restaurant" in script
     assert "function handleRecipeRestaurantSelectorKeydown(input, event)" in script

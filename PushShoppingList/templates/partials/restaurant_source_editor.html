@@ -3,7 +3,28 @@
     <section class="recipe-edit-restaurant-modal{% if source_master %} recipe-edit-standalone-page{% endif %}" role="dialog" aria-modal="true" aria-labelledby="recipeEditRestaurantModalTitle">
     <div class="recipe-edit-restaurant-form" data-restaurant-edit-form role="form" {% if source_master %}data-restaurant-master="1"{% endif %} aria-label="Edit Restaurant Source form">
         <header class="recipe-edit-restaurant-modal-header">
-            <h2 id="recipeEditRestaurantModalTitle">Edit Restaurant Source</h2>
+            <div class="rs-editor-identity">
+                <button type="button" class="rs-editor-logo" aria-label="Change restaurant logo" onclick="return toggleRecipeRestaurantLogoChooser(this)">
+                    <span class="recipe-edit-restaurant-avatar" data-restaurant-edit-logo>
+                        <img alt="" hidden>
+                        <span data-restaurant-edit-logo-fallback>R</span>
+                    </span>
+                    <span class="rs-pencil">{{ shell.svg_icon("edit") }}</span>
+                </button>
+                <div class="rs-titles">
+                    <h2 id="recipeEditRestaurantModalTitle">Edit Restaurant Source</h2>
+                    <strong data-r-name></strong>
+                </div>
+                <div class="recipe-edit-restaurant-logo-chooser" data-restaurant-logo-chooser hidden>
+                    <button type="button" onclick="return chooseRecipeRestaurantLogoUpload(this)">Upload Image</button>
+                    <button type="button" onclick="return chooseRecipeRestaurantLogoUrl(this)">Use Image URL</button>
+                    <button type="button" class="delete" onclick="return removeRecipeRestaurantLogo(this)">Remove</button>
+                    <button type="button" onclick="return closeRecipeRestaurantLogoChooser(this)">Cancel</button>
+                    <input type="file" accept="image/png,image/jpeg,image/webp" data-restaurant-logo-file hidden>
+                    <input type="hidden" data-restaurant-edit-field="restaurant_logo_data_url">
+                    <input type="hidden" data-restaurant-edit-field="restaurant_logo_action" value="keep">
+                </div>
+            </div>
             <div class="recipe-edit-restaurant-selector" data-restaurant-selector {% if source_master %}hidden{% endif %}>
                 <label for="recipeEditRestaurantSelectorInput">Restaurant</label>
                 <div class="recipe-edit-restaurant-combobox">
@@ -31,90 +52,74 @@
                 <div id="recipeEditRestaurantSelectorList" class="recipe-edit-restaurant-selector-list" role="listbox" aria-label="Restaurants" data-restaurant-selector-list hidden></div>
                 <span class="recipe-edit-restaurant-selector-status" data-restaurant-selector-status aria-live="polite"></span>
             </div>
-            <button type="button" class="recipe-edit-restaurant-modal-close" aria-label="Close Edit Restaurant Source" onclick="return cancelRecipeRestaurantSourceEdit(this)">{{ shell.svg_icon("x") }}</button>
-        </header>
-        <div class="recipe-edit-restaurant-modal-body">
-        <section class="recipe-edit-restaurant-usage" data-restaurant-usage>
-            <div>
-                <h3>Restaurant Usage</h3>
-                <p class="recipe-edit-restaurant-usage-primary" data-restaurant-usage-recipes>Loading usage…</p>
-                <p data-restaurant-usage-cookbooks hidden></p>
-                <small data-restaurant-usage-note hidden></small>
-            </div>
-            <div class="recipe-edit-restaurant-usage-actions">
-                {% if not source_master %}
-                <a data-restaurant-master-link target="_blank" rel="noopener noreferrer" hidden>Open in Master Data {{ shell.svg_icon("external-link") }}</a>
-                {% endif %}
-                <button type="button" data-restaurant-usage-repair onclick="return reviewUnlinkedRecipeRestaurants(this)" hidden>Review Unlinked Recipes</button>
-                <button type="button" data-restaurant-usage-view data-restaurant-usage-mode="loading" onclick="return handleRecipeRestaurantUsageAction(this)" disabled>View Recipes</button>
-            </div>
-        </section>
-        <section class="recipe-edit-restaurant-primary-column">
-        <h3>Primary Restaurant Details</h3>
-        <div class="recipe-edit-restaurant-form-logo">
-            <span class="recipe-edit-restaurant-avatar" data-restaurant-edit-logo>
-                <img src="" alt="" hidden>
-                <span data-restaurant-edit-logo-fallback>R</span>
-            </span>
-            <div>
-                <button type="button" onclick="return toggleRecipeRestaurantLogoChooser(this)">Change Logo</button>
-                <button type="button" class="delete" onclick="return removeRecipeRestaurantLogo(this)">Remove</button>
-            </div>
-            <div class="recipe-edit-restaurant-logo-chooser" data-restaurant-logo-chooser hidden>
-                <button type="button" onclick="return chooseRecipeRestaurantLogoUpload(this)">Upload Image</button>
-                <button type="button" onclick="return chooseRecipeRestaurantLogoUrl(this)">Use Image URL</button>
-                <button type="button" onclick="return closeRecipeRestaurantLogoChooser(this)">Cancel</button>
-                <input type="file" accept="image/png,image/jpeg,image/webp" data-restaurant-logo-file hidden>
-                <input type="hidden" data-restaurant-edit-field="restaurant_logo_data_url">
-                <input type="hidden" data-restaurant-edit-field="restaurant_logo_action" value="keep">
-                <p class="recipe-edit-restaurant-logo-error" data-restaurant-logo-error hidden></p>
-            </div>
-        </div>
-        <label class="recipe-edit-restaurant-form-wide"><span>Restaurant Name</span><input type="text" data-restaurant-edit-field="restaurant_name" required></label>
-        <fieldset class="recipe-edit-restaurant-rating-editor recipe-edit-rating-field">
-            <legend>Rating</legend>
-            <input type="hidden" data-rating-input data-restaurant-edit-field="restaurant_rating">
-            {{ shell.rating_control("recipeEditRestaurantRatingStars", "Restaurant rating", mode="restaurant") }}
-        </fieldset>
-        <label><span>Phone</span><input type="tel" data-restaurant-edit-field="restaurant_phone"></label>
-        <label class="recipe-edit-restaurant-form-wide"><span>Website URL</span><input type="url" data-restaurant-edit-field="restaurant_website_url"><small>Restaurant's main website.</small></label>
-        <label class="recipe-edit-restaurant-form-wide"><span>Menu URL</span><input type="url" data-restaurant-edit-field="source_menu_url"><small>Page containing the full restaurant menu.</small></label>
-        {% if not source_master %}<label class="recipe-edit-restaurant-form-wide"><span>Menu Item URL</span><input type="url" data-restaurant-edit-field="menu_item_url"><small>Direct source page or deep link for this recipe or menu item.</small></label>{% endif %}
-        <label class="recipe-edit-restaurant-form-wide"><span>Street Address</span><input type="text" data-restaurant-edit-field="restaurant_street_address"></label>
-        <label><span>City</span><input type="text" data-restaurant-edit-field="restaurant_city"></label>
-        <label><span>State or Region</span><input type="text" data-restaurant-edit-field="restaurant_state"></label>
-        <label><span>Postal Code</span><input type="text" data-restaurant-edit-field="restaurant_postal_code"></label>
-        <label><span>Country</span><input type="text" data-restaurant-edit-field="restaurant_country"></label>
-        <label class="recipe-edit-restaurant-form-wide"><span>Restaurant Note</span><textarea rows="3" data-restaurant-edit-field="restaurant_note_text"></textarea></label>
-        <section class="recipe-edit-restaurant-social-editor recipe-edit-restaurant-form-wide" data-restaurant-social-links-editor>
-            <div class="recipe-edit-restaurant-social-header">
-                <div><strong>Social Links</strong><small>Add official restaurant social profiles.</small></div>
-                <button type="button" onclick="return addRecipeRestaurantSocialLink(this)">+ Add Social Link</button>
-            </div>
-            <div class="recipe-edit-restaurant-social-rows" data-restaurant-social-links-rows></div>
-            <input type="hidden" data-restaurant-edit-field="restaurant_social_links" value="[]">
-        </section>
-        </section>
-        <section class="recipe-edit-restaurant-advanced recipe-edit-restaurant-operational-column">
-            <header class="recipe-edit-restaurant-advanced-header">
-                <h3>Advanced Restaurant Details</h3>
+            <div class="rs-tools">
                 <button type="button"
                         class="recipe-edit-restaurant-fetch-button"
                         data-restaurant-fetch-button
                         onclick="return fetchRecipeRestaurantDetails(this, false)">
-                    {{ shell.svg_icon("download") }}
-                    <span data-restaurant-fetch-label>Scan Restaurant Information</span>
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M20 11a8 8 0 1 0-2 7M20 4v7h-7"/>
+                    </svg>
+                    <span data-restaurant-fetch-label title="Scan Restaurant Information">Scan info</span>
                 </button>
-            </header>
-            <div class="recipe-edit-restaurant-advanced-body">
-                <section class="recipe-edit-restaurant-hours-editor">
-                    <h3>Hours</h3>
-                    <p>Set weekly hours here. Existing unstructured hours remain preserved below until you change this schedule.</p>
+                <button type="button" class="recipe-edit-restaurant-modal-close" aria-label="Close Edit Restaurant Source" onclick="return cancelRecipeRestaurantSourceEdit(this)">{{ shell.svg_icon("x") }}</button>
+            </div>
+        </header>
+        <div class="rs-tabs" role="tablist" aria-label="Restaurant information">
+            <button type="button" id="restaurant-tab-overview" role="tab" data-r-tab="overview" aria-selected="true" aria-controls="restaurant-panel-overview" tabindex="0">Overview</button>
+            <button type="button" id="restaurant-tab-hours" role="tab" data-r-tab="hours" aria-selected="false" aria-controls="restaurant-panel-hours" tabindex="-1">Hours</button>
+            <button type="button" id="restaurant-tab-ordering" role="tab" data-r-tab="ordering" aria-selected="false" aria-controls="restaurant-panel-ordering" tabindex="-1">Ordering &amp; delivery</button>
+            <button type="button" id="restaurant-tab-media" role="tab" data-r-tab="media" aria-selected="false" aria-controls="restaurant-panel-media" tabindex="-1">Links &amp; media</button>
+            <button type="button" id="restaurant-tab-rewards" role="tab" data-r-tab="rewards" aria-selected="false" aria-controls="restaurant-panel-rewards" tabindex="-1">Rewards</button>
+            <button type="button" id="restaurant-tab-notes" role="tab" data-r-tab="notes" aria-selected="false" aria-controls="restaurant-panel-notes" tabindex="-1">Notes</button>
+            <button type="button" id="restaurant-tab-advanced" role="tab" data-r-tab="advanced" aria-selected="false" aria-controls="restaurant-panel-advanced" tabindex="-1">Advanced</button>
+        </div>
+        <div class="recipe-edit-restaurant-modal-body">
+            <section id="restaurant-panel-overview" role="tabpanel" aria-labelledby="restaurant-tab-overview" data-r-panel="overview">
+                <section class="recipe-edit-restaurant-primary-column">
+                    <h3>{{ shell.svg_icon("stores") }} Restaurant details</h3>
+                    <label class="recipe-edit-restaurant-form-wide"><span>Restaurant name</span><input type="text" data-restaurant-edit-field="restaurant_name" required></label>
+                    <label><span>Phone</span><input type="tel" data-restaurant-edit-field="restaurant_phone"></label>
+                    <fieldset class="recipe-edit-restaurant-rating-editor recipe-edit-rating-field">
+                        <legend>Rating</legend>
+                        <input type="hidden" data-rating-input data-restaurant-edit-field="restaurant_rating">
+                        {{ shell.rating_control("recipeEditRestaurantRatingStars", "Restaurant rating", mode="restaurant") }}
+                    </fieldset>
+                    <label class="recipe-edit-restaurant-form-wide"><span>Website</span><input type="url" data-restaurant-edit-field="restaurant_website_url"></label>
+                    <label class="recipe-edit-restaurant-form-wide"><span>Menu URL</span><input type="url" data-restaurant-edit-field="source_menu_url"></label>
+                    {% if not source_master %}<label class="recipe-edit-restaurant-form-wide"><span>Menu item URL</span><input type="url" data-restaurant-edit-field="menu_item_url"></label>{% endif %}
+                </section>
+                <section class="rs-location">
+                    <h3>{{ shell.svg_icon("map-pin") }} Location</h3>
+                    <div class="rs-location-preview">
+                        <div data-r-map hidden></div>
+                        <div class="rs-address">{{ shell.svg_icon("map-pin") }} <span data-r-address></span></div>
+                        <a data-r-maps target="_blank" rel="noopener noreferrer" hidden>Open in Maps {{ shell.svg_icon("external-link") }}</a>
+                    </div>
+                    <label class="recipe-edit-restaurant-form-wide"><span>Street address</span><input type="text" data-restaurant-edit-field="restaurant_street_address"></label>
+                    <label><span>City</span><input type="text" data-restaurant-edit-field="restaurant_city"></label>
+                    <label><span>State or region</span><input type="text" data-restaurant-edit-field="restaurant_state"></label>
+                    <label><span>Postal code</span><input type="text" data-restaurant-edit-field="restaurant_postal_code"></label>
+                    <label><span>Country</span><input type="text" list="rs-countries" data-restaurant-edit-field="restaurant_country"></label>
+                    <datalist id="rs-countries"></datalist>
+                </section>
+            </section>
+            <section id="restaurant-panel-hours" role="tabpanel" aria-labelledby="restaurant-tab-hours" data-r-panel="hours" class="recipe-edit-restaurant-operational-column" hidden>
+                <div class="rs-hours-head">
+                    <h3>{{ shell.svg_icon("clock") }} Weekly hours</h3>
+                    <div class="rs-modes" role="group" aria-label="Hours display">
+                        <button type="button" data-r-mode="grouped" aria-pressed="true">Grouped</button>
+                        <button type="button" data-r-mode="daily" aria-pressed="false">By day</button>
+                    </div>
+                </div>
+                <div class="rs-hours-labels" aria-hidden="true"><span>Days</span><span>Status</span><span>Opens</span><span>Closes</span></div>
                     <div class="recipe-edit-restaurant-hours-grid" data-restaurant-hours-grid>
                         {% for day in ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday") %}
                         <div class="recipe-edit-restaurant-hours-row" data-restaurant-hours-day="{{ day }}">
+                            <select data-r-days aria-label="Edit a day separately"></select>
                             <strong>{{ day }}</strong>
                             <select aria-label="{{ day }} hours status" data-hours-state onchange="updateRecipeRestaurantStructuredHours(this)"><option value="open">Open</option><option value="closed">Closed</option><option value="open_24_hours">Open 24 hours</option></select>
+                            <span class="rs-clock-labels" aria-hidden="true"><span>Opens</span><span>Closes</span></span>
                             <input type="time" aria-label="{{ day }} opening time" data-hours-open onchange="updateRecipeRestaurantStructuredHours(this)">
                             <input type="time" aria-label="{{ day }} closing time" data-hours-close onchange="updateRecipeRestaurantStructuredHours(this)">
                             <button type="button" data-hours-add-split onclick="return toggleRecipeRestaurantSplitHours(this)">+ Split hours</button>
@@ -125,37 +130,18 @@
                         </div>
                         {% endfor %}
                     </div>
-                    <label class="recipe-edit-restaurant-form-wide"><span>Hours Notes</span><input type="text" data-hours-notes placeholder="Holiday hours may vary"></label>
-                    <details class="recipe-edit-restaurant-raw-hours">
-                        <summary>Advanced Raw Data</summary>
-                        <label><span>Original / Raw Hours</span><textarea rows="3" data-restaurant-edit-field="restaurant_raw_hours_data"></textarea></label>
-                    </details>
-                </section>
-                <label class="recipe-edit-restaurant-form-wide"><span>Rewards Program</span><textarea rows="3" data-restaurant-edit-field="restaurant_rewards_program"></textarea><small>Optional loyalty or rewards program details.</small></label>
-                <label class="recipe-edit-restaurant-form-wide"><span>Active Promotions</span><textarea rows="3" data-restaurant-edit-field="restaurant_active_promotions"></textarea><small>Current discounts or promotions, one per line.</small></label>
-                <details class="recipe-edit-restaurant-subsection recipe-edit-restaurant-form-wide" data-restaurant-advanced-location>
-                    <summary>Advanced Location</summary>
-                    <div class="recipe-edit-restaurant-subsection-grid">
-                        <label><span>Latitude</span><input type="number" min="-90" max="90" step="any" data-restaurant-edit-field="restaurant_latitude"></label>
-                        <label><span>Longitude</span><input type="number" min="-180" max="180" step="any" data-restaurant-edit-field="restaurant_longitude"></label>
-                    </div>
-                </details>
-                <details class="recipe-edit-restaurant-subsection recipe-edit-restaurant-form-wide" data-restaurant-advanced-media>
-                    <summary>Advanced Media</summary>
-                    <div class="recipe-edit-restaurant-subsection-grid">
-                        <label class="recipe-edit-restaurant-form-wide" data-restaurant-logo-url-panel>
-                            <span>Restaurant Logo / Image URL</span>
-                            <input type="url" data-restaurant-edit-field="restaurant_logo_url" placeholder="https://example.com/logo.png">
-                            <small>Enter the approved official logo or restaurant image URL.</small>
-                        </label>
-                    </div>
-                </details>
+                <p data-r-hours-help>Switch to By day to adjust individual days.</p>
+                <label><span>Hours notes</span><textarea rows="3" data-hours-notes placeholder="Holiday hours may vary"></textarea></label>
+            </section>
+            <section id="restaurant-panel-ordering" role="tabpanel" aria-labelledby="restaurant-tab-ordering" data-r-panel="ordering" hidden>
+                <h3>{{ shell.svg_icon("stores") }} Ordering &amp; delivery</h3>
                 <div class="recipe-edit-restaurant-availability-row recipe-edit-restaurant-form-wide">
-                    <label><span>Current Status</span><select data-restaurant-edit-field="restaurant_current_status"><option value="unknown">Unknown</option><option value="operating">Operating</option><option value="temporarily_closed">Temporarily Closed</option><option value="permanently_closed">Permanently Closed</option></select><small>Permanent business status, not real-time open-now.</small></label>
+                    <label><span>Current Status</span><select data-restaurant-edit-field="restaurant_current_status"><option value="unknown">Unknown</option><option value="operating">Operating</option><option value="temporarily_closed">Temporarily Closed</option><option value="permanently_closed">Permanently Closed</option></select><small>Business status is independent of opening hours.</small></label>
                     <label><span>Online Payment</span><select data-restaurant-edit-field="restaurant_online_payment_available"><option value="">Unknown</option><option value="true">Yes</option><option value="false">No</option></select></label>
                     <label><span>Online Ordering</span><select data-restaurant-edit-field="restaurant_online_ordering_available"><option value="">Unknown</option><option value="true">Yes</option><option value="false">No</option></select></label>
                     <label><span>Pickup</span><select data-restaurant-edit-field="restaurant_pickup_available"><option value="">Unknown</option><option value="true">Yes</option><option value="false">No</option></select></label>
                     <label><span>Delivery</span><select data-restaurant-edit-field="restaurant_delivery_available"><option value="">Unknown</option><option value="true">Yes</option><option value="false">No</option></select></label>
+                    <label><span>Reservations</span><select data-restaurant-edit-field="restaurant_reservation_available"><option value="">Unknown</option><option value="true">Yes</option><option value="false">No</option></select></label>
                 </div>
                 <section class="recipe-edit-restaurant-social-editor recipe-edit-restaurant-ordering-editor recipe-edit-restaurant-form-wide" data-restaurant-ordering-links-editor>
                     <div class="recipe-edit-restaurant-social-header">
@@ -168,15 +154,62 @@
                     <div class="recipe-edit-restaurant-social-rows" data-restaurant-ordering-links-rows></div>
                     <input type="hidden" data-restaurant-edit-field="restaurant_ordering_links" value="[]">
                 </section>
-                <details class="recipe-edit-restaurant-raw-hours recipe-edit-restaurant-form-wide" data-restaurant-additional-raw-data>
-                    <summary>Advanced Raw Data</summary>
-                    <div class="recipe-edit-restaurant-raw-data-grid">
-                        <label><span>Reservations</span><select data-restaurant-edit-field="restaurant_reservation_available"><option value="">Unknown</option><option value="true">Yes</option><option value="false">No</option></select></label>
-                        <label class="recipe-edit-restaurant-form-wide"><span>Allergy Information Note</span><textarea rows="2" data-restaurant-edit-field="restaurant_allergy_information_note"></textarea></label>
+            </section>
+            <section id="restaurant-panel-media" role="tabpanel" aria-labelledby="restaurant-tab-media" data-r-panel="media" hidden>
+                <h3>{{ shell.svg_icon("external-link") }} Links &amp; media</h3>
+                <div class="rs-media">
+                    <span class="recipe-edit-restaurant-avatar" data-restaurant-edit-logo>
+                        <img alt="" hidden>
+                        <span data-restaurant-edit-logo-fallback>R</span>
+                    </span>
+                    <button type="button" onclick="return toggleRecipeRestaurantLogoChooser(this)">Change Logo</button>
+                    <button type="button" class="delete" onclick="return removeRecipeRestaurantLogo(this)">Remove</button>
+                </div>
+                <details class="recipe-edit-restaurant-subsection recipe-edit-restaurant-form-wide" data-restaurant-advanced-media open>
+                    <summary>Advanced Media</summary>
+                    <div class="recipe-edit-restaurant-subsection-grid">
+                        <label class="recipe-edit-restaurant-form-wide" data-restaurant-logo-url-panel>
+                            <span>Restaurant Logo / Image URL</span>
+                            <input type="url" data-restaurant-edit-field="restaurant_logo_url" placeholder="https://example.com/logo.png">
+                            <small>Enter the approved official logo or restaurant image URL.</small>
+                        </label>
                     </div>
                 </details>
-            </div>
-        </section>
+                <section class="recipe-edit-restaurant-social-editor recipe-edit-restaurant-form-wide" data-restaurant-social-links-editor>
+                    <div class="recipe-edit-restaurant-social-header">
+                        <div><strong>Social Links</strong><small>Add official restaurant social profiles.</small></div>
+                        <button type="button" onclick="return addRecipeRestaurantSocialLink(this)">+ Add Social Link</button>
+                    </div>
+                    <div class="recipe-edit-restaurant-social-rows" data-restaurant-social-links-rows></div>
+                    <input type="hidden" data-restaurant-edit-field="restaurant_social_links" value="[]">
+                </section>
+            </section>
+            <section id="restaurant-panel-rewards" role="tabpanel" aria-labelledby="restaurant-tab-rewards" data-r-panel="rewards" hidden>
+                <h3>Rewards &amp; promotions</h3>
+                <label class="recipe-edit-restaurant-form-wide"><span>Rewards Program</span><textarea rows="3" data-restaurant-edit-field="restaurant_rewards_program"></textarea><small>Optional loyalty or rewards program details.</small></label>
+                <label class="recipe-edit-restaurant-form-wide"><span>Active Promotions</span><textarea rows="3" data-restaurant-edit-field="restaurant_active_promotions"></textarea><small>Current discounts or promotions, one per line.</small></label>
+            </section>
+            <section id="restaurant-panel-notes" role="tabpanel" aria-labelledby="restaurant-tab-notes" data-r-panel="notes" hidden>
+                <h3>Notes</h3>
+                <label class="recipe-edit-restaurant-form-wide"><span>Restaurant Note</span><textarea rows="3" data-restaurant-edit-field="restaurant_note_text"></textarea></label>
+                <label class="recipe-edit-restaurant-form-wide"><span>Allergy Information Note</span><textarea rows="2" data-restaurant-edit-field="restaurant_allergy_information_note"></textarea></label>
+            </section>
+            <section id="restaurant-panel-advanced" role="tabpanel" aria-labelledby="restaurant-tab-advanced" data-r-panel="advanced" hidden>
+                <h3>Advanced</h3>
+                <details class="recipe-edit-restaurant-subsection recipe-edit-restaurant-form-wide" data-restaurant-advanced-location>
+                    <summary>Advanced Location</summary>
+                    <div class="recipe-edit-restaurant-subsection-grid">
+                        <label><span>Latitude</span><input type="number" min="-90" max="90" step="any" data-restaurant-edit-field="restaurant_latitude"></label>
+                        <label><span>Longitude</span><input type="number" min="-180" max="180" step="any" data-restaurant-edit-field="restaurant_longitude"></label>
+                    </div>
+                </details>
+                <details class="recipe-edit-restaurant-raw-hours">
+                    <summary>Advanced Raw Data</summary>
+                    <label><span>Original / Raw Hours</span><textarea rows="3" data-restaurant-edit-field="restaurant_raw_hours_data"></textarea></label>
+                </details>
+            </section>
+            <template data-r-external><a target="_blank" rel="noopener noreferrer">{{ shell.svg_icon("external-link") }}</a></template>
+        </div>
         <aside class="recipe-edit-restaurant-fetch-review"
                data-restaurant-fetch-review
                role="dialog"
@@ -208,7 +241,8 @@
                 <button type="button" class="primary" data-restaurant-scan-apply-high onclick="return applyRecipeRestaurantInformationScan(this, 'high_confidence')">Apply All High Confidence</button>
             </footer>
         </aside>
-        <p class="recipe-edit-restaurant-form-error" data-restaurant-edit-error hidden></p>
+        <p class="recipe-edit-restaurant-logo-error" data-restaurant-logo-error hidden></p>
+        <p class="recipe-edit-restaurant-form-error" data-restaurant-edit-error role="alert" hidden></p>
         <section class="recipe-edit-restaurant-duplicate" data-restaurant-duplicate-panel hidden aria-live="assertive">
             <div>
                 <strong>A similar restaurant already exists.</strong>
@@ -220,7 +254,6 @@
                 <button type="button" onclick="return closeRecipeRestaurantDuplicatePanel(this)">Cancel</button>
             </div>
         </section>
-        </div>
         <aside class="recipe-edit-restaurant-usage-panel" data-restaurant-usage-panel aria-labelledby="recipeEditRestaurantUsageTitle" hidden>
             <header>
                 <h3 id="recipeEditRestaurantUsageTitle" data-restaurant-usage-panel-title>Recipes Using This Restaurant</h3>
@@ -269,6 +302,17 @@
             </footer>
         </aside>
         <footer class="recipe-edit-restaurant-form-actions">
+            <section class="rs-usage" data-restaurant-usage aria-label="Restaurant Usage">
+                {{ shell.svg_icon("cookbooks") }}
+                <p class="recipe-edit-restaurant-usage-primary" data-restaurant-usage-recipes>Loading usage…</p>
+                <button type="button" data-restaurant-usage-view data-restaurant-usage-mode="loading" onclick="return handleRecipeRestaurantUsageAction(this)" disabled>View Recipes</button>
+                <p data-restaurant-usage-cookbooks hidden></p>
+                {% if not source_master %}
+                <a data-restaurant-master-link title="Open in Master Data" target="_blank" rel="noopener noreferrer" hidden>Open in Master Data {{ shell.svg_icon("external-link") }}</a>
+                {% endif %}
+                <button type="button" data-restaurant-usage-repair onclick="return reviewUnlinkedRecipeRestaurants(this)" hidden>Review Unlinked Recipes</button>
+                <small data-restaurant-usage-note hidden></small>
+            </section>
             <button type="button" onclick="return cancelRecipeRestaurantSourceEdit(this)">Cancel</button>
             <button type="button" class="primary" data-restaurant-edit-save onclick="return saveRecipeRestaurantSource(this.closest('[data-restaurant-edit-form]'))" disabled>Save Changes</button>
         </footer>

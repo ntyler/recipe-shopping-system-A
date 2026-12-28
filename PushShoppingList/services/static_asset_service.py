@@ -32,11 +32,12 @@ RECIPE_BUNDLES = {
     ),
     "css/recipe-display.bundle.css": (
         "light-mode", "light-mode-recipes", "light-mode-reference", "recipe-discovery",
-        "food-questions", "food-label-scanner",
+        "food-questions", "food-label-scanner", "restaurant-editor",
     ),
     "js/recipe-preview.bundle.js": (
         "ingredient-choices", "meal-plan-schedule", "meal-plan-panel", "meal-plan-shopping",
         "planner-recipes", "planner-stream", "planner-views", "recipe-preview-renderer", "recipe-reading", "recipe-preview", "recipe-edit-guard",
+        "restaurant-editor",
     ),
     "js/recipe-editor.bundle.js": (
         "recipe-ai-impact", "recipe-edit-summary", "recipe-ai-tool-help", "recipe-edit-sections",

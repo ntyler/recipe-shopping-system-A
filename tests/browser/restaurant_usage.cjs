@@ -68,6 +68,15 @@ const {cookie, recipe} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
         const search = panel.getByRole("searchbox");
         const view = page.locator("[data-restaurant-usage-view]");
         const close = panel.getByLabel("Close restaurant usage");
+        const form = page.locator("[data-restaurant-edit-form]");
+        const tab = key => form.locator('[data-r-tab="' + key + '"]');
+        const menuItem = form.locator('[data-restaurant-edit-field="menu_item_url"]');
+        const save = form.locator("[data-restaurant-edit-save]");
+        assert(await form.getByRole("combobox").first().isVisible());
+        assert.equal(await menuItem.inputValue(), recipe);
+        await tab("notes").click();
+        await form.locator('[data-restaurant-edit-field="restaurant_note_text"]').fill("Draft");
+        assert(await save.isEnabled());
         const open = async n => {
             await page.evaluate(id => setRecipeRestaurantEditMode({id, restaurant_name: "Restaurant " + id}), String(n));
             await view.click();
@@ -96,6 +105,10 @@ const {cookie, recipe} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
         assert((await rows.first().locator("a").getAttribute("href")).includes("/recipe/edit?"));
         assert(await rows.nth(1).locator(".recipe-edit-restaurant-duplicate-badge").isVisible());
         await close.click();
+        assert.equal(await tab("notes").getAttribute("aria-selected"), "true");
+        assert.equal(await form.locator('[data-restaurant-edit-field="restaurant_note_text"]').inputValue(), "Draft");
+        await tab("overview").click();
+        assert.equal(await menuItem.inputValue(), recipe);
         await page.setViewportSize({width: 390, height: 844});
         for (const n of [0, 1, 20, 50, 500, 1000]) {
             await open(n);

@@ -43114,6 +43114,7 @@ function addRecipeRestaurantSocialLink(button) {
     if (!editor || !rows) return false;
     const row = recipeRestaurantSocialLinkRow(editor, { platform: "other_social", url: "" });
     rows.append(row);
+    restaurantEditor.sync(editor.closest("[data-restaurant-edit-form]"));
     row.querySelector("[data-restaurant-social-platform]")?.focus();
     return false;
 }
@@ -43232,6 +43233,7 @@ function addRecipeRestaurantOrderingLink(button) {
     const provider = recipeRestaurantOrderingProviders.find(([key]) => key === "other" || !usedProviders.has(key))?.[0] || "other";
     const row = recipeRestaurantOrderingLinkRow(editor, { provider, url: "", is_active: true });
     rows.append(row);
+    restaurantEditor.sync(editor.closest("[data-restaurant-edit-form]"));
     row.querySelector("[data-restaurant-ordering-provider]")?.focus();
     return false;
 }
@@ -43537,6 +43539,11 @@ function recipeRestaurantEditComparableState(form = recipeRestaurantEditForm()) 
     return {
         restaurant_id: recipeRestaurantRecordId(recipeRestaurantEditSelection),
         create_mode: recipeRestaurantEditCreateMode,
+        // Incomplete time pairs are intentionally absent from the normalized payload.
+        hoursDraft: Array.from(form.querySelectorAll("[data-restaurant-hours-day]"), row => [
+            row.querySelector("[data-hours-split]").hidden,
+            ...Array.from(row.querySelectorAll("input"), input => input.value),
+        ]),
         values: recipeRestaurantEditValues(form),
     };
 }
@@ -43563,6 +43570,7 @@ function bindRecipeRestaurantEditFields(form) {
 function populateRecipeRestaurantEditForm(record, options = {}) {
     const form = recipeRestaurantEditForm();
     if (!form) return;
+    restaurantEditor.reset(form);
     const keepMenuItemUrl = String(options.menuItemUrl ?? recipeRestaurantOriginalMenuItemUrl ?? "").trim();
     form.querySelectorAll("[data-restaurant-edit-field]").forEach(input => {
         const field = input.dataset.restaurantEditField;
@@ -43599,6 +43607,7 @@ function populateRecipeRestaurantEditForm(record, options = {}) {
     hydrateRecipeRestaurantOrderingLinks(form, recipeRestaurantOrderingLinksFromRecord(record));
     closeRecipeRestaurantLogoChooser(form.querySelector("[data-restaurant-logo-chooser]"));
     hydrateRecipeRestaurantStructuredHours(form, record || {});
+    if (!recipeRestaurantEditCreateMode) restaurantEditor.rememberLegacyHours(form, record);
     updateRecipeRestaurantEditState(form);
 }
 
@@ -43738,13 +43747,16 @@ async function switchRecipeRestaurantSelection(restaurantId, options = {}) {
     }
     updateRecipeRestaurantSelectorClearButton();
     if (status) status.textContent = "Loading restaurant...";
+    const signal = restaurantEditor.signal(form);
     try {
-        const response = await fetch(`/api/recipe/restaurants/${encodeURIComponent(id)}`);
+        const response = await fetch(`/api/recipe/restaurants/${encodeURIComponent(id)}`, {signal});
         const data = await response.json();
+        if (signal.aborted) return false;
         if (!response.ok || !data.ok) throw new Error(data.error || "Unable to load restaurant.");
         setRecipeRestaurantEditMode(data.restaurant || data, { create: false });
         closeRecipeRestaurantSelector({ restoreValue: true });
     } catch (err) {
+        if (signal.aborted) return false;
         const error = form.querySelector("[data-restaurant-edit-error]");
         if (error) {
             error.textContent = err.message || "Unable to load restaurant.";
@@ -43876,14 +43888,10 @@ function applyRecipeRestaurantUsageResponse(data) {
     const legacyCount = Number(recipeRestaurantUsageMigrationStatus.legacy_possible_match_count) || 0;
     const ambiguousCount = Number(recipeRestaurantUsageMigrationStatus.ambiguous_match_count) || 0;
     const duplicateCount = Number(data.duplicate_restaurant_count) || 0;
-    if (count) {
-        count.innerHTML = recipeRestaurantUsageTotal > 0
-            ? `Used by <strong>${recipeRestaurantUsageTotal} recipe${recipeRestaurantUsageTotal === 1 ? "" : "s"}</strong>`
-            : "Not currently used by any recipes.";
-    }
+    if (count) count.textContent = "";
     if (cookbooks) {
-        cookbooks.textContent = `Across ${cookbookCount} cookbook${cookbookCount === 1 ? "" : "s"}`;
-        cookbooks.hidden = recipeRestaurantUsageTotal <= 0;
+        cookbooks.textContent = `${cookbookCount} cookbook${cookbookCount === 1 ? "" : "s"}`;
+        cookbooks.hidden = false;
     }
     const notices = [];
     if (legacyCount > 0) notices.push(`${legacyCount} additional legacy recipe${legacyCount === 1 ? "" : "s"} may need restaurant linking.`);
@@ -43897,7 +43905,7 @@ function applyRecipeRestaurantUsageResponse(data) {
     if (view) {
         view.hidden = false;
         view.disabled = false;
-        view.textContent = "View Recipes";
+        view.textContent = `${recipeRestaurantUsageTotal} recipe${recipeRestaurantUsageTotal === 1 ? "" : "s"} →`;
         view.dataset.restaurantUsageMode = "view";
         view.dataset.restaurantId = recipeRestaurantUsageRestaurantId;
     }
@@ -44599,8 +44607,8 @@ function recipeRestaurantWeeklyHoursFromForm(form = recipeRestaurantEditForm()) 
             return;
         }
         const ranges = [
-            [row.querySelector("[data-hours-open]")?.value, row.querySelector("[data-hours-close]")?.value],
-            [row.querySelector("[data-hours-open-two]")?.value, row.querySelector("[data-hours-close-two]")?.value],
+            [row.querySelector("[data-hours-open]")?.value, restaurantEditor.closingTime(row.querySelector("[data-hours-close]"))],
+            [row.querySelector("[data-hours-split]").hidden ? "" : row.querySelector("[data-hours-open-two]")?.value, restaurantEditor.closingTime(row.querySelector("[data-hours-close-two]"))],
         ].map(([opens, closes]) => ({
             opens: recipeRestaurantNormalizeHoursTime(opens),
             closes: recipeRestaurantNormalizeHoursTime(closes, { allowEndOfDay: true }),
@@ -44921,9 +44929,12 @@ function setRecipeRestaurantFetchError(message) {
 
 function updateRecipeRestaurantScanActionLabel(record = recipeRestaurantEditSelection) {
     const label = recipeRestaurantEditForm()?.querySelector("[data-restaurant-fetch-label]");
-    if (label) label.textContent = record?.restaurant_information_last_scanned_at
+    if (!label) return;
+    label.title = record?.restaurant_information_last_scanned_at
         ? "Refresh Restaurant Information"
         : "Scan Restaurant Information";
+    label.textContent = recipeRestaurantEditCreateMode ? "Scan info" : "Refresh info";
+    label.closest("button").disabled = !recipeRestaurantRecordId(record) || recipeRestaurantEditCreateMode;
 }
 
 async function fetchRecipeRestaurantDetails(button, force = false) {
@@ -44939,12 +44950,17 @@ async function fetchRecipeRestaurantDetails(button, force = false) {
     closeRecipeRestaurantFetchReview({ restoreFocus: false });
     button.disabled = true;
     button.setAttribute("aria-busy", "true");
+    const signal = restaurantEditor.signal(form);
+    button.setAttribute("aria-label", "Scanning restaurant information…");
+    const mainButton = form.querySelector("[data-restaurant-fetch-button]");
+    mainButton.disabled = true;
     const originalLabel = label?.textContent || button.textContent.trim();
-    if (label) label.textContent = "Scanning restaurant information…";
+    if (label) label.textContent = "Scanning…";
     else button.textContent = "Scanning…";
     if (error) error.hidden = true;
     try {
         const response = await fetch(`/api/recipe/restaurants/${encodeURIComponent(restaurantId)}/fetch-details`, {
+            signal,
             method: "POST",
             headers: { "Accept": "application/json", "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -44963,15 +44979,20 @@ async function fetchRecipeRestaurantDetails(button, force = false) {
             }),
         });
         const data = await response.json().catch(() => ({}));
+        if (signal.aborted) return false;
         if (!response.ok || !data.ok) throw new Error(data.error || "Restaurant information could not be scanned.");
         renderRecipeRestaurantFetchReview(data);
     } catch (err) {
-        setRecipeRestaurantFetchError(err.message || "Restaurant information could not be scanned.");
+        if (!signal.aborted) setRecipeRestaurantFetchError(err.message || "Restaurant information could not be scanned.");
     } finally {
-        button.disabled = false;
-        button.removeAttribute("aria-busy");
-        if (label) label.textContent = originalLabel;
-        else button.textContent = originalLabel;
+        if (!signal.aborted || button !== mainButton) {
+            button.removeAttribute("aria-label");
+            button.disabled = false;
+            button.removeAttribute("aria-busy");
+            if (label) label.textContent = originalLabel;
+            else button.textContent = originalLabel;
+            if (!signal.aborted) mainButton.disabled = false;
+        }
     }
     return false;
 }
@@ -45154,10 +45175,13 @@ async function applyRecipeRestaurantInformationScan(button, mode = "selected") {
         fields: selectedFieldKeys,
     });
     button.disabled = true;
+    const signal = restaurantEditor.signal(form);
+    const scan = recipeRestaurantInformationScan;
     const originalText = button.textContent;
     button.textContent = "Applying…";
     try {
         const response = await fetch(`/api/recipe/restaurants/${encodeURIComponent(restaurantId)}/apply-information-scan`, {
+            signal,
             method: "POST",
             headers: { "Accept": "application/json", "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -45169,6 +45193,7 @@ async function applyRecipeRestaurantInformationScan(button, mode = "selected") {
             }),
         });
         const data = await response.json().catch(() => ({}));
+        if (signal.aborted || scan !== recipeRestaurantInformationScan) return false;
         if (!response.ok || !data.ok) throw new Error(data.error || "Restaurant information could not be applied.");
         const appliedValues = data.applied_values && typeof data.applied_values === "object"
             ? data.applied_values
@@ -45176,16 +45201,17 @@ async function applyRecipeRestaurantInformationScan(button, mode = "selected") {
         const appliedFields = Array.isArray(data.applied_fields) ? data.applied_fields : Object.keys(appliedValues);
         applyRecipeRestaurantScanValuesToForm(form, appliedValues);
         markRecipeRestaurantScanRowsApplied(panel, appliedFields);
+        updateRecipeRestaurantScanApplyActions();
         if (message) message.textContent = appliedFields.length
             ? `${appliedFields.length} change${appliedFields.length === 1 ? "" : "s"} applied to the pending form.`
             : "No eligible changes were applied.";
-        updateRecipeRestaurantScanApplyActions();
     } catch (err) {
-        setRecipeRestaurantFetchError(err.message || "Restaurant information could not be applied.");
+        if (!signal.aborted && scan === recipeRestaurantInformationScan) {
+            updateRecipeRestaurantScanApplyActions();
+            if (message) message.textContent = err.message || "Restaurant information could not be applied.";
+        }
     } finally {
-        button.disabled = false;
         button.textContent = originalText;
-        updateRecipeRestaurantScanApplyActions();
     }
     return false;
 }
@@ -45215,28 +45241,28 @@ function recipeRestaurantEditValues(form = recipeRestaurantEditForm()) {
 function updateRecipeRestaurantEditLogo(form = recipeRestaurantEditForm()) {
     if (!form) return;
     const values = recipeRestaurantEditValues(form);
-    const preview = form.querySelector("[data-restaurant-edit-logo]");
-    const image = preview?.querySelector("img");
-    const fallback = preview?.querySelector("[data-restaurant-edit-logo-fallback]");
     const initials = (values.restaurant_name || "Restaurant").split(/\s+/).slice(0, 2).map(part => part[0] || "").join("").toUpperCase();
-    const previewUrl = values.restaurant_logo_data_url || values.restaurant_logo_url;
-    if (fallback) {
+    const previewUrl = values.restaurant_logo_data_url || (/^(https?:\/\/|\/[^/])/i.test(values.restaurant_logo_url) ? values.restaurant_logo_url : "");
+    const error = form.querySelector("[data-restaurant-logo-error]");
+    for (const preview of form.querySelectorAll("[data-restaurant-edit-logo]")) {
+        const image = preview.querySelector("img");
+        const fallback = preview.querySelector("[data-restaurant-edit-logo-fallback]");
         fallback.textContent = initials || "R";
-        fallback.hidden = Boolean(previewUrl);
-    }
-    if (image) {
-        image.src = previewUrl || "";
         image.alt = previewUrl ? `${values.restaurant_name || "Restaurant"} logo preview` : "";
+        if ((image.getAttribute("src") || "") === previewUrl) continue;
+        error.hidden = true;
         image.hidden = !previewUrl;
+        fallback.hidden = Boolean(previewUrl);
         image.onerror = () => {
             image.hidden = true;
-            if (fallback) fallback.hidden = false;
-            const error = form.querySelector("[data-restaurant-logo-error]");
-            if (error && values.restaurant_logo_url && !values.restaurant_logo_data_url) {
+            fallback.hidden = false;
+            if (values.restaurant_logo_url && !values.restaurant_logo_data_url) {
                 error.textContent = "The logo image could not be loaded from that URL.";
                 error.hidden = false;
             }
         };
+        if (previewUrl) image.src = previewUrl;
+        else image.removeAttribute("src");
     }
 }
 
@@ -45347,6 +45373,7 @@ function updateRecipeRestaurantEditState(form = recipeRestaurantEditForm()) {
         && !recipeRestaurantOriginalRestaurantId
         && Boolean(form.querySelector('[data-restaurant-edit-field="restaurant_name"]')?.value.trim());
     if (save && !form.dataset.saving) save.disabled = !changed && !canNormalizeFallback;
+    restaurantEditor.sync(form);
     updateRecipeRestaurantEditLogo(form);
     updateRecipeRestaurantRatingEditor(form);
 }
@@ -45411,7 +45438,9 @@ function editRecipeRestaurantSource(button, event = null, masterRecord = null) {
     if (error) error.hidden = true;
     closeRecipeRestaurantDuplicatePanel(form.querySelector("[data-restaurant-duplicate-panel]"));
     updateRecipeRestaurantEditState(form);
-    form.querySelector('[data-restaurant-edit-field="restaurant_name"]')?.focus();
+    const focusTarget = window.matchMedia("(pointer: coarse)").matches
+        ? "[data-r-tab=overview]" : '[data-restaurant-edit-field="restaurant_name"]';
+    form.querySelector(focusTarget)?.focus({preventScroll: true});
     return false;
 }
 
@@ -45427,6 +45456,7 @@ function closeRecipeRestaurantSourceModal(options = {}) {
         && !window.confirm("Discard unsaved restaurant changes?")) {
         return false;
     }
+    restaurantEditor.dispose(form);
     stopRecipeRestaurantUsage();
     document.querySelector("[data-restaurant-usage-panel]")?.setAttribute("hidden", "");
     const fetchReview = recipeRestaurantFetchReviewPanel();
@@ -45458,12 +45488,13 @@ function recipeRestaurantModalFocusableElements() {
     const modal = recipeRestaurantEditModal();
     const duplicateReview = recipeRestaurantDuplicateReviewPanel();
     const review = recipeRestaurantFetchReviewPanel();
+    const usage = modal?.querySelector("[data-restaurant-usage-panel]:not([hidden])");
     const scope = duplicateReview && !duplicateReview.hidden
         ? duplicateReview
-        : (review && !review.hidden ? review : modal);
+        : (review && !review.hidden ? review : usage || modal);
     return scope ? Array.from(scope.querySelectorAll(
-        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href]'
-    )).filter(element => !element.hidden && element.offsetParent !== null) : [];
+        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], summary'
+    )).filter(element => element.tabIndex >= 0 && !element.hidden && element.offsetParent !== null) : [];
 }
 
 document.addEventListener("keydown", event => {
@@ -45490,6 +45521,12 @@ document.addEventListener("keydown", event => {
         const usagePanel = document.querySelector("[data-restaurant-usage-panel]");
         if (usagePanel && !usagePanel.hidden) {
             closeRecipeRestaurantUsagePanel();
+            return;
+        }
+        const chooser = modal.querySelector("[data-restaurant-logo-chooser]:not([hidden])");
+        if (chooser) {
+            closeRecipeRestaurantLogoChooser(chooser);
+            modal.querySelector(".rs-editor-logo")?.focus();
             return;
         }
         closeRecipeRestaurantSourceModal({ force: false });
@@ -45553,8 +45590,10 @@ function chooseRecipeRestaurantLogoUpload(button) {
                 fileInput.value = "";
                 return;
             }
+            const signal = restaurantEditor.signal(form);
             const reader = new FileReader();
             reader.onload = () => {
+                if (signal.aborted) return;
                 const dataInput = form.querySelector('[data-restaurant-edit-field="restaurant_logo_data_url"]');
                 if (dataInput) dataInput.value = String(reader.result || "");
                 const action = form.querySelector('[data-restaurant-edit-field="restaurant_logo_action"]');
@@ -45564,7 +45603,7 @@ function chooseRecipeRestaurantLogoUpload(button) {
                 closeRecipeRestaurantLogoChooser(fileInput);
             };
             reader.onerror = () => {
-                if (error) { error.textContent = "The selected logo image could not be read."; error.hidden = false; }
+                if (!signal.aborted && error) { error.textContent = "The selected logo image could not be read."; error.hidden = false; }
             };
             reader.readAsDataURL(file);
         });
@@ -45576,6 +45615,7 @@ function chooseRecipeRestaurantLogoUpload(button) {
 function chooseRecipeRestaurantLogoUrl(button) {
     const form = button?.closest("[data-restaurant-edit-form]");
     const chooser = button?.closest("[data-restaurant-logo-chooser]");
+    restaurantEditor.select(form, "media");
     const details = form?.querySelector("[data-restaurant-advanced-media]");
     const panel = form?.querySelector("[data-restaurant-logo-url-panel]");
     if (details) details.open = true;
@@ -45590,6 +45630,7 @@ function removeRecipeRestaurantLogo(button) {
     form.querySelectorAll('[data-restaurant-edit-field="restaurant_logo_url"], [data-restaurant-edit-field="restaurant_logo_data_url"]').forEach(input => { input.value = ""; });
     const action = form.querySelector('[data-restaurant-edit-field="restaurant_logo_action"]');
     if (action) action.value = "remove";
+    closeRecipeRestaurantLogoChooser(button);
     updateRecipeRestaurantEditState(form);
     return false;
 }
@@ -45626,7 +45667,8 @@ function hydrateRecipeRestaurantStructuredHours(form = recipeRestaurantEditForm(
     const legacyText = recipeRestaurantRecordValue(record, "restaurant_hours_text")
         || recipeRestaurantRecordValue(record, "restaurant_raw_hours_data");
     const weekly = Object.keys(persisted).length ? persisted : recipeRestaurantWeeklyHoursFromText(legacyText);
-    const rawHours = recipeRestaurantRecordValue(record, "restaurant_raw_hours_data");
+    const rawHours = recipeRestaurantRecordValue(record, "restaurant_raw_hours_data")
+        || (!Object.keys(persisted).length ? legacyText : "");
     const noteLine = String(legacyText || "").split(/\r?\n/).find(value => /^Notes:/i.test(value));
     const hoursNotes = recipeRestaurantRecordValue(record, "restaurant_hours_notes")
         || (noteLine ? noteLine.replace(/^Notes:\s*/i, "") : "");
@@ -45647,13 +45689,12 @@ function hydrateRecipeRestaurantStructuredHours(form = recipeRestaurantEditForm(
         row.querySelectorAll('input[type="time"]').forEach(input => { input.value = ""; });
         if (state) state.value = day?.closed ? "closed" : day?.open_24_hours ? "open_24_hours" : "open";
         const ranges = Array.isArray(day?.ranges) && !day?.open_24_hours ? day.ranges : [];
-        if (ranges[0]) {
-            row.querySelector("[data-hours-open]").value = ranges[0].opens || "";
-            row.querySelector("[data-hours-close]").value = ranges[0].closes === "24:00" ? "" : ranges[0].closes || "";
-        }
-        if (ranges[1]) {
-            row.querySelector("[data-hours-open-two]").value = ranges[1].opens || "";
-            row.querySelector("[data-hours-close-two]").value = ranges[1].closes === "24:00" ? "" : ranges[1].closes || "";
+        for (const [index, suffix] of ["", "-two"].entries()) {
+            const end = row.querySelector(`[data-hours-close${suffix}]`);
+            const range = ranges[index];
+            end.dataset.midnight = String(range?.closes === "24:00");
+            end.value = range?.closes === "24:00" ? "00:00" : range?.closes || "";
+            row.querySelector(`[data-hours-open${suffix}]`).value = range?.opens || "";
         }
         if (split) split.hidden = !ranges[1];
         if (splitButton) splitButton.textContent = ranges[1] ? "Remove split" : "+ Split hours";
@@ -45669,6 +45710,7 @@ function hydrateRecipeRestaurantStructuredHours(form = recipeRestaurantEditForm(
     }
     const raw = form.querySelector('[data-restaurant-edit-field="restaurant_raw_hours_data"]');
     if (raw) raw.value = rawHours;
+    restaurantEditor.groupHours(form);
     console.debug("restaurant-hours-hydration", {
         event: "weekly_hours_mapped_to_form",
         day_count: form.querySelectorAll("[data-restaurant-hours-day]").length,
@@ -45694,16 +45736,16 @@ function syncRecipeRestaurantHoursRow(row) {
     row.querySelectorAll('input[type="time"]').forEach(input => { input.disabled = closed || open24; });
     const splitButton = row.querySelector("[data-hours-add-split]");
     if (splitButton) splitButton.disabled = closed || open24;
-    if ((closed || open24) && row.querySelector("[data-hours-split]")) {
-        row.querySelector("[data-hours-split]").hidden = true;
-        if (splitButton) splitButton.textContent = "+ Split hours";
-    }
+    const split = row.querySelector("[data-hours-split]");
+    if (splitButton && split) splitButton.setAttribute("aria-expanded", String(!split.hidden && !closed && !open24));
 }
 
 function updateRecipeRestaurantStructuredHours(control) {
     const form = control?.closest("[data-restaurant-edit-form]");
     if (!form) return false;
-    form.querySelectorAll("[data-restaurant-hours-day]").forEach(syncRecipeRestaurantHoursRow);
+    const row = control.closest("[data-restaurant-hours-day]");
+    syncRecipeRestaurantHoursRow(row);
+    restaurantEditor.copyDay(row);
     updateRecipeRestaurantEditState(form);
     return false;
 }
@@ -45714,12 +45756,9 @@ function toggleRecipeRestaurantSplitHours(button) {
     if (!split || row?.querySelector("[data-hours-state]")?.value !== "open") return false;
     split.hidden = !split.hidden;
     button.textContent = split.hidden ? "+ Split hours" : "Remove split";
-    if (split.hidden) {
-        split.querySelectorAll("input").forEach(input => { input.value = ""; });
-        updateRecipeRestaurantStructuredHours(button);
-    } else {
-        split.querySelector("input")?.focus();
-    }
+    if (split.hidden) split.querySelectorAll("input").forEach(input => { input.value = ""; });
+    updateRecipeRestaurantStructuredHours(button);
+    if (!split.hidden) split.querySelector("input")?.focus();
     return false;
 }
 
@@ -45784,16 +45823,8 @@ async function saveRecipeRestaurantSource(form, options = {}) {
     const values = recipeRestaurantEditValues(form);
     const error = form.querySelector("[data-restaurant-edit-error]");
     const save = form.querySelector("[data-restaurant-edit-save]");
-    if (!values.restaurant_name) {
-        if (error) { error.textContent = "Restaurant Name is required."; error.hidden = false; }
-        return false;
-    }
-    const invalid = form.querySelector("input:invalid");
-    if (invalid) {
-        if (error) { error.textContent = invalid.validationMessage || "Please correct the highlighted field."; error.hidden = false; }
-        invalid.focus();
-        return false;
-    }
+    if (!restaurantEditor.validate(form)) return false;
+    restaurantEditor.keepUnchangedHours(form, values);
     const selected = recipeRestaurantEditSelection || currentRecipeRestaurantSourceOption() || {};
     const selectedMenuId = recipeRestaurantMenuIdForSave(selected);
     if (!recipeRestaurantEditCreateMode && !recipeRestaurantRecordId(selected)) return false;
@@ -45838,6 +45869,7 @@ async function saveRecipeRestaurantSource(form, options = {}) {
         }
         if (!response.ok || !data.ok) throw new Error(data.error || "Unable to save restaurant source.");
         try { localStorage.setItem("restaurant-source-change", String(Date.now())); } catch {}
+        showRecipeQuantityUpdatedMessage("", "", "", recipeRestaurantEditCreateMode ? "Restaurant created." : "Restaurant changes saved.");
         if (master) {
             delete form.dataset.saving;
             closeRecipeRestaurantSourceModal({force: true});

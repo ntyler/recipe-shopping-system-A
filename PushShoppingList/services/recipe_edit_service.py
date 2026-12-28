@@ -2783,22 +2783,16 @@ def editable_menu_source_option_from_records(restaurant, menu):
             restaurant.get("promotions") if isinstance(restaurant.get("promotions"), list) else []
         ),
         "restaurant_online_payment_available": recipe_menu_bool_for_editor(
-            first_recipe_menu_text(
-                restaurant.get("online_payment_available") if restaurant else None,
-                restaurant.get("online_payment") if restaurant else None,
-            ),
+            restaurant.get("online_payment_available"), restaurant.get("online_payment"),
         ),
         "restaurant_delivery_available": recipe_menu_bool_for_editor(
-            first_recipe_menu_text(
-                restaurant.get("delivery_available") if restaurant else None,
-                restaurant.get("delivery") if restaurant else None,
-            ),
+            restaurant.get("delivery_available"), restaurant.get("delivery"),
         ),
         "restaurant_online_ordering_available": recipe_menu_bool_for_editor(restaurant.get("online_ordering_available")),
         "restaurant_pickup_available": recipe_menu_bool_for_editor(restaurant.get("pickup_available")),
         "restaurant_reservation_available": recipe_menu_bool_for_editor(restaurant.get("reservation_available")),
-        "restaurant_latitude": clean_recipe_menu_text(restaurant.get("latitude")),
-        "restaurant_longitude": clean_recipe_menu_text(restaurant.get("longitude")),
+        "restaurant_latitude": str(restaurant["latitude"]).strip() if restaurant.get("latitude") is not None else "",
+        "restaurant_longitude": str(restaurant["longitude"]).strip() if restaurant.get("longitude") is not None else "",
         "restaurant_rating_count": clean_recipe_menu_text(restaurant.get("rating_count")),
         "restaurant_social_links": restaurant.get("social_links") if isinstance(restaurant.get("social_links"), list) else [],
         "restaurant_social_urls": restaurant.get("social_urls") if isinstance(restaurant.get("social_urls"), list) else [],
