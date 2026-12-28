@@ -4409,13 +4409,11 @@ def api_recipe_route():
                 viewer = validate_authenticated_viewer(request.args)
                 if viewer.is_guest or not viewer.viewer_user_id or request.args.get("viewer_user_id") != viewer.viewer_user_id:
                     abort(403)
-                result = load_editable_recipe(url)
+                result = load_editable_recipe(url, read_only_source=True)
                 impact = _editor_impact(load_recipe_output_metadata(url) or {})
                 return jsonify(**result, impact=impact, viewer=viewer.viewer_user_id), 200, {"Cache-Control": "private, no-store"}
-            if request.args.get("food_review") == "1":
-                result = load_editable_recipe(url, local_review=True)
-            else:
-                result = load_editable_recipe(url)
+            result = load_editable_recipe(url, local_review=request.args.get("food_review") == "1",
+                                          read_only_source=True)
             if request.args.get("preview") != "1" or not current_public_user() or is_guest_session():
                 return jsonify(result)
             # Capture the remaining saved fields under the same lock. The

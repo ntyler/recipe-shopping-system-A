@@ -316,6 +316,7 @@ body.recipe-preview-active { overflow: auto; }
 .recipe-preview-cuisine img { display: inline-block; width: 1.4em; height: 1.05em; margin-right: .35em; object-fit: contain; vertical-align: -.1em; }
 .recipe-preview-source { margin: 0 0 8px; color: var(--app-muted); font-size: .88em; }
 .recipe-preview-source a { color: var(--app-primary-hover); }
+.recipe-preview-source svg { width: 1em; height: 1em; vertical-align: middle; }
 .recipe-preview-description { margin: 0; line-height: 1.55; white-space: pre-line; }
 .recipe-preview-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 15px 0; margin-bottom: 18px; border-block: 1px solid var(--app-border-strong); }
 .recipe-preview-metrics > div { display: flex; justify-content: center; gap: 13px; align-items: center; padding: 0 12px; border-left: 1px solid var(--app-border-strong); }
@@ -2154,7 +2155,8 @@ body:has(.mobile-assignment[open]) { overflow: hidden; overscroll-behavior: none
     #recipePreviewPage .recipe-preview-print-rating svg { width: 1.2em; height: 1.2em; }
     #recipePreviewPage .recipe-preview-print-rating span { margin-left: 1mm; font-weight: 600; }
     #recipePreviewPage .recipe-preview-source { margin: 0 0 2mm; font-size: .85em; }
-    #recipePreviewPage :is(.recipe-preview-source-author, .recipe-preview-author-only) { display: none; }
+    #recipePreviewPage :is(.recipe-preview-source-author, .recipe-preview-author-only, .recipe-preview-source svg) { display: none; }
+    #recipePreviewPage .preview-source-identity ~ .preview-source-web::before { content: " · "; }
     #recipePreviewPage .recipe-preview-print-metadata { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.8mm 5mm; clear: both; margin: -1mm 0 3mm; padding-bottom: 2mm; border-bottom: 1px solid #ddd; font-size: .9em; break-inside: avoid; }
     #recipePreviewPage .recipe-preview-metadata-field { min-width: 0; overflow-wrap: anywhere; }
     #recipePreviewPage .recipe-preview-metadata-field[data-field="custom_tags"] { grid-column: span 2; }

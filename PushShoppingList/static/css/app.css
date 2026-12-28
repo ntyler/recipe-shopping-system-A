@@ -42065,6 +42065,23 @@ body.recipe-edit-standalone-page .recipe-edit-ingredient-column-view-empty > but
     min-width: 0;
 }
 
+.recipe-restaurant-attribution { overflow-wrap: anywhere; }
+.recipe-restaurant-attribution > span { color: var(--app-muted); font-size: 11px; }
+.recipe-restaurant-attribution .recipe-restaurant-master,
+#recipePreviewPage .recipe-preview-source .recipe-restaurant-master {
+    color: var(--app-primary-hover);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+.recipe-restaurant-master:hover { text-decoration-thickness: 2px; }
+.recipe-restaurant-master:focus-visible,
+#recipePreviewPage .recipe-preview-source a:focus-visible {
+    outline: 2px solid var(--app-primary);
+    outline-offset: 3px;
+    border-radius: 3px;
+}
+
 .recipe-edit-standalone-page .recipe-edit-restaurant-identity strong {
     color: var(--app-text-strong);
     font-size: 11px;

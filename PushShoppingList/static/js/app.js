@@ -26713,10 +26713,38 @@ function recipeMenuSourceOptionByValue(value) {
     return recipeEditMenuSourceOptions.find(option => recipeMenuMetadataText(option.value) === selectedValue) || null;
 }
 
+// The select also contains synthetic legacy options. Only the server's active,
+// workspace-scoped master records are valid destinations for an editor link.
+const recipeRestaurantMasterIds = new Set();
+
+function recipeRestaurantMasterUrl(id) {
+    const {viewerUserId, isGuestDemo} = document.body.dataset;
+    if (!id || !viewerUserId || isGuestDemo === "true" || !recipeRestaurantMasterIds.has(id)) return "";
+    return masterDataViewerUrl("/admin/master-data/restaurant-sources", {edit_restaurant_id:id});
+}
+
+function recipeRestaurantMasterLink(name) {
+    const href = recipeRestaurantMasterUrl(recipeEditInputValue("recipeEditRestaurantId"));
+    if (!name || !href) return null;
+    const link = document.createElement("a");
+    link.className = "recipe-restaurant-master";
+    link.href = href;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.title = "Open " + name + " in Restaurant Sources (new tab)";
+    link.textContent = name;
+    link.addEventListener("click", event => event.stopPropagation());
+    return link;
+}
+
 function populateRecipeMenuSourceSelect(recipe = {}) {
     const select = document.getElementById("recipeEditMenuSourceSelect");
 
     recipeEditMenuSourceOptions = recipeMenuSourceOptionsFromRecipe(recipe);
+    recipeRestaurantMasterIds.clear();
+    for (const source of [recipe, ...recipeEditMenuSourceOptions]) {
+        if (source.restaurant_master_id) recipeRestaurantMasterIds.add(String(source.restaurant_master_id));
+    }
     if (!select) {
         return;
     }
@@ -42673,7 +42701,11 @@ function updateRecipeEditRestaurantCard() {
         link.href = href || "#";
     };
 
-    setText('[data-restaurant-field="name"]', name, "No restaurant source");
+    const identity = document.querySelector('[data-restaurant-field="name"]');
+    if (identity) {
+        identity.replaceChildren(recipeRestaurantMasterLink(name) || name || "No restaurant source");
+        identity.previousElementSibling.hidden = !name;
+    }
     setText('[data-restaurant-field="cuisine"]', cuisine);
     setText('[data-restaurant-field="address"]', address);
     const phoneDigits = phone.replace(/\D/g, "");
@@ -43646,6 +43678,7 @@ function recipeRestaurantMenuIdForSave(selected) {
 
 function syncRecipeRestaurantMenuSourceSelection(savedRestaurant) {
     const restaurantId = recipeRestaurantRecordId(savedRestaurant);
+    if (restaurantId) recipeRestaurantMasterIds.add(restaurantId);
     const menuId = String(savedRestaurant?.menu_id || "").trim();
     const value = recipeMenuSourceOptionValue(restaurantId, menuId);
     const previousRestaurantId = recipeEditInputValue("recipeEditRestaurantId");
@@ -45303,8 +45336,10 @@ function updateRecipeRestaurantEditState(form = recipeRestaurantEditForm()) {
     const masterLink = form.querySelector("[data-restaurant-master-link]");
     if (masterLink) {
         const id = recipeRestaurantRecordId(recipeRestaurantEditSelection);
-        masterLink.hidden = !id;
-        masterLink.href = "/admin/master-data/restaurant-sources?edit_restaurant_id=" + encodeURIComponent(id);
+        const href = recipeRestaurantMasterUrl(id);
+        masterLink.hidden = !href;
+        if (href) masterLink.href = href;
+        else masterLink.removeAttribute("href");
     }
     const save = form.querySelector("[data-restaurant-edit-save]");
     const changed = recipeRestaurantEditHasChanges(form);

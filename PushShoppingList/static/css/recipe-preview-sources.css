@@ -1,7 +1,7 @@
 /* The PDF renderer uses only the recipe markup. These controls are live-preview only. */
 @media screen {
     #recipePreviewPage .recipe-preview-source,
-    #recipePreviewPage .recipe-preview-source :is(.preview-source-restaurant, a, .preview-source-details) {
+    #recipePreviewPage .recipe-preview-source :is(.preview-source-identity, .preview-source-web, a, .preview-source-details) {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
@@ -9,11 +9,21 @@
         min-width: 0;
         overflow-wrap: anywhere;
     }
-    #recipePreviewPage .recipe-preview-source :is(.preview-source-restaurant, a, .preview-source-details) { flex-wrap: nowrap; }
-    #recipePreviewPage .preview-source-restaurant { color: var(--app-text-strong); font-weight: 600; }
-    #recipePreviewPage .preview-source-restaurant:has(+ a, + .recipe-preview-source-author)::after { content: "·"; color: var(--app-muted); margin-inline: 3px; }
+    #recipePreviewPage .recipe-preview-source :is(.preview-source-identity, .preview-source-web, a, .preview-source-details) { flex-wrap: nowrap; }
+    #recipePreviewPage .preview-source-identity > span { white-space: nowrap; font-weight: normal; }
+    #recipePreviewPage .preview-source-identity strong { color: var(--app-text-strong); font-weight: 600; }
+    #recipePreviewPage .recipe-preview-source svg { flex: none; }
+    #recipePreviewPage .recipe-preview-source .preview-source-web:where(:not(:first-child))::before { content: "·"; margin-inline: 3px; }
     #recipePreviewPage .recipe-preview-source :is(svg, .recipe-edit-inline-icon) { width: 15px; height: 15px; }
     #recipePreviewPage .recipe-preview-source a svg { width: 12px; height: 12px; }
+    @media (max-width: 600px) {
+        #recipePreviewPage .recipe-preview-source { column-gap: 10px; }
+        #recipePreviewPage .recipe-preview-source :is(.preview-source-identity, .preview-source-web) { flex-basis: 100%; min-height: 32px; }
+        #recipePreviewPage .recipe-preview-source .preview-source-web::before { display: none; }
+        #recipePreviewPage .recipe-preview-source a { min-height: 32px; }
+        #recipePreviewPage .recipe-preview-source .preview-source-edit { display:inline-flex; align-items:center; gap:5px; width:auto; min-height:34px; }
+        #recipePreviewPage .preview-source-edit::after { content:"Edit Source"; font-size:13px; }
+    }
     #recipePreviewPage .preview-source-details {
         font-size: 13px;
         color: var(--app-primary-hover);
@@ -265,5 +275,5 @@
 }
 @media print {
     #recipePreviewSourceDrawer, #recipePreviewSourceDrawer::backdrop,
-    #recipePreviewPage .recipe-preview-source :is(.preview-source-details, .preview-source-restaurant, svg) { display: none !important; }
+    #recipePreviewPage .recipe-preview-source :is(.preview-source-details, svg) { display: none !important; }
 }

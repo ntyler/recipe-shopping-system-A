@@ -963,7 +963,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         }
         const sourceEditor = globalThis.recipeSourceEditor;
         const source = one('.recipe-preview-source');
-        if (sourceEditor && source?.querySelector('a')) {
+        if (sourceEditor && source?.querySelector('.preview-source-web a')) {
             const editSource = () => dialog('Source URL',
                 input('Source URL','url',sourceEditor.read('document_source_url'),'type="url"'), data => {
                     if (sourceEditor.invalidLink(data.url.trim())) return 'Enter a valid HTTP or HTTPS link.';
@@ -971,7 +971,9 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
                     sourceEditor.render();
                     refresh();
                 });
-            source.append(action('Edit source URL',editSource,'edit'));
+            const edit = action('Edit source URL',editSource,'edit');
+            edit.classList.add('preview-source-edit');
+            source.append(edit);
         }
         const metrics = one('.recipe-preview-metrics');
         const difficulty = document.createElement('div');

@@ -303,6 +303,41 @@ def test_preview_assignment_uses_draft_without_scaling_price_or_restoring_cleare
     assert recipe == original
 
 
+@pytest.mark.parametrize("metadata, expected", [
+    ({"restaurant_name":"Pisco Mar"}, "Restaurant: Pisco Mar"),
+    ({"source_type":"store","store_name":"Meijer"}, "Store: Meijer"),
+    ({"site_name":"Allrecipes"}, "Website: Allrecipes"),
+    ({"source_type":"cookbook","cookbook_name":"Family Favorites"}, "Cookbook: Family Favorites"),
+    ({"source_type":"manual","author":{"name":"Nathaniel"}}, "Created by: Nathaniel"),
+    ({"source_name":"Community archive"}, "Source: Community archive"),
+    ({}, "Website: example.test"),
+])
+def test_source_attribution_and_external_link_survive_print(recipe, metadata, expected):
+    recipe.update(metadata)
+    recipe["document_source_url"] = URL + "?dish=1&size=2#menu"
+    before = deepcopy(recipe)
+    for mode in ({}, {"publishing":True}, {"printing":True}):
+        view = preview.prepare_recipe_preview({"url":URL}, saved=recipe, **mode)[0]["recipe"]
+        line = shared_preview_card(view).select_one(".recipe-preview-source")
+        assert expected in " ".join(line.get_text(" ",strip=True).split())
+        assert [a["href"] for a in line.select("a")] == [recipe["document_source_url"]]
+        assert not line.select("button")
+    assert recipe == before
+
+
+def test_source_labels_are_escaped_and_never_derive_a_restaurant_from_a_domain(recipe):
+    recipe.update(source_url="https://fromtherestaurant.com/menu", restaurant_id="unlinked")
+    view = preview.build_recipe_preview({"url":URL}, saved=recipe)["recipe"]
+    assert view["source_attribution"]["kind"] == "website"
+    recipe.update(restaurant_name='<b>A & B</b>',document_source_url="javascript:alert(1)")
+    line = shared_preview_card(preview.build_recipe_preview({"url":URL}, saved=recipe)["recipe"]).select_one(".recipe-preview-source")
+    assert not line.select("a, b")
+    assert "<b>A & B</b>" in line.get_text()
+    recipe.pop("restaurant_name")
+    recipe.update(author="",source_url="manual://recipe/empty")
+    assert not shared_preview_card(preview.build_recipe_preview({"url":URL},saved=recipe)["recipe"]).select(".recipe-preview-source")
+
+
 def test_explicit_selected_option_and_stale_selection_fallback(recipe):
     selected = preview.build_recipe_preview({
         "url": URL, "ingredient_option_selections": {"butter-choice": "simple"},

@@ -19,6 +19,9 @@ globalThis.recipeSourceEditor = (() => {
     message.setAttribute("role", "status");
     message.hidden = true;
     docList.before(message);
+    const attribution = document.createElement("div");
+    attribution.className = "editor-source-attribution";
+    docList.before(attribution);
     let recipe = {}, edits = {}, draft = null, picker = null, menu = null, savedRestaurant = null;
     let preview = "", previewFile = null, reading = false, regenerate = false;
     const pencil = '<svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m4 16 12-12 4 4-12 12H4zM13 7l4 4"/></svg>';
@@ -438,6 +441,14 @@ globalThis.recipeSourceEditor = (() => {
     function render() {
         if (!recipe || !template) return;
         closeMenu();
+        // Restaurant attribution already lives in the adjacent Restaurant Source card.
+        const source = recipe.source_attribution;
+        const web = read("document_source_url");
+        attribution.hidden = !!recipeEditInputValue("recipeEditRestaurantName") || !source
+            || (!source.name && (!web || invalidLink(web)));
+        if (!attribution.hidden) {
+            attribution.innerHTML = recipePreviewSourceHtml({source_attribution:{...source, url:invalidLink(web) ? '' : web}}, '');
+        }
         const empty = docList.querySelector("[data-recipe-edit-document-empty]");
         if (empty) empty.hidden = true;
         Object.entries(links).forEach(([key, info]) => renderLink(key, info));

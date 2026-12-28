@@ -36,6 +36,7 @@ from PushShoppingList.services.currency_catalog_service import get_currency_by_a
 from PushShoppingList.services.currency_catalog_service import infer_currency_code_from_price
 from PushShoppingList.services.currency_catalog_service import resolve_currency_code
 from PushShoppingList.services.food_rules_service import load_food_rules
+from PushShoppingList.services import recipe_source
 from PushShoppingList.services.menu_mega_json_service import load_menu_mega_json_snapshot
 from PushShoppingList.services.menu_mega_json_service import load_snapshot_index
 from PushShoppingList.services.cookbook_service import COOKBOOK_CATEGORY_ALL_FIELDS
@@ -2747,6 +2748,7 @@ def editable_menu_source_option_from_records(restaurant, menu):
         "value": editable_menu_source_option_value(restaurant_id, menu_id),
         "id": restaurant_id,
         "restaurant_id": restaurant_id,
+        "restaurant_master_id": recipe_source.master_id(restaurant),
         "menu_id": menu_id,
         "label": editable_menu_source_option_label(restaurant, menu),
         "menu_title": clean_recipe_menu_text(menu.get("menu_title")),
@@ -4224,6 +4226,7 @@ def dedupe_editable_menu_source_options(options):
 
 def editable_menu_source_options():
     payload = menu_store_service.load_menu_store()
+    recipe_source.remember_restaurants(payload)
     restaurants = {
         restaurant.get("id"): restaurant
         for restaurant in payload.get("restaurants", [])
@@ -4523,6 +4526,7 @@ def editable_recipe_menu_metadata(recipe_data):
 
     return {
         **fields,
+        "restaurant_master_id": recipe_source.master_id(restaurant),
         "restaurant_id": first_recipe_menu_text(
             recipe_menu_relation_value(recipe_data, "restaurant_id"),
             restaurant.get("id"),
@@ -4978,17 +4982,22 @@ def recipe_edit_revision(data):
     return hashlib.sha256(json.dumps(identity, default=str).encode()).hexdigest()
 
 
-def load_editable_recipe(url, *, local_review=False):
+def load_editable_recipe(url, *, local_review=False, read_only_source=False):
     url = str(url or "").strip()
     loaded_recipe_data = load_recipe_output(url, equipment_consumer="editor_api")
     recipe_data = loaded_recipe_data or {"source_url": url}
-    recipe_data = lazy_backfill_editable_recipe_restaurant(url, recipe_data)
+    # Reading a source header must not create a record or reassign a legacy
+    # recipe. Explicit migration workflows retain the backfill helper.
+    if not read_only_source:
+        recipe_data = lazy_backfill_editable_recipe_restaurant(url, recipe_data)
     apply_recipe_pdf_asset_aliases(recipe_data)
     source_url = str(recipe_data.get("source_url") or url).strip() or url
     hydrate_source_pdf_assets_from_url(recipe_data, source_url)
     menu_metadata = editable_recipe_menu_metadata(recipe_data)
     menu_source_options = editable_menu_source_options()
     menu_source_option = editable_menu_source_option_for_recipe(menu_metadata, menu_source_options)
+    if read_only_source and menu_source_option.get("restaurant_id") != menu_metadata.get("restaurant_master_id"):
+        menu_source_option = {}
     if menu_source_option and not recipe_data.get("explicit_restaurant_association"):
         menu_metadata = apply_editable_menu_source_option(menu_metadata, menu_source_option)
     if recipe_data.get("source_menu_url_override"):
@@ -5051,6 +5060,7 @@ def load_editable_recipe(url, *, local_review=False):
             "updated_at": recipe_data.get("updated_at") or "",
             "source_url": recipe_data.get("source_url") or url,
             "document_source_url": recipe_data.get("document_source_url", source_url),
+            "source_attribution": recipe_source.describe(recipe_data),
             "menu_item_url": recipe_data.get("menu_item_url", source_url),
             "source_pdf_name": recipe_data.get("source_pdf_name", ""),
             "generated_pdf_name": recipe_data.get("generated_pdf_name", ""),
@@ -5812,6 +5822,9 @@ def recipe_pdf_revision(data, pdf_kind=PDF_KIND_GENERATED_RECIPE):
         roles = pdf_display(data)
         if roles:
             fields["recipe_type_display"] = roles
+        source = recipe_source.describe(data)
+        if source["kind"]:
+            fields["recipe_source_display"] = source
     return hashlib.sha256(json.dumps(fields, sort_keys=True, default=str).encode()).hexdigest()
 
 

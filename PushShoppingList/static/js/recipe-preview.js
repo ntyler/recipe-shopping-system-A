@@ -448,6 +448,7 @@ function recipePreviewDraft(collected = collectRecipeEditorPayload()) {
     const categories = collectRecipeEditorCategoryValues();
     return {...(recipeEditOriginalSnapshot || {}), ...collected.recipe, ...categories,
         recipe_categories: categories, course: categories.meal_type,
+        source_edits: {association: globalThis.recipeSourceEditor?.payload().source_edits.association},
         source_url: globalThis.recipeSourceEditor?.read('document_source_url') ?? collected.recipe.source_url,
         cookbook_name: document.getElementById('recipeEditCookbookField')?.dataset.currentCookbookName || ''};
 }
@@ -1247,6 +1248,7 @@ function renderIntegratedRecipePreview(state) {
     const favorite = document.getElementById('recipeEditFavoriteButton')?.getAttribute('aria-pressed') === 'true';
     const display = r.card_image_url ? {...r, image_url: r.card_image_url} : r;
     state.page.querySelector('.recipe-preview-card').innerHTML = recipePreviewCardHtml(display, {
+        restaurant: globalThis.recipePreviewSources?.restaurantName(),
         url: state.url, notesOpen, expandedChoices: state.expandedChoices, favorite, rating: currentRecipeRating(),
         combined: recipePreviewCombined(state),
         recipeNotes: state.draft.recipe_notes, notesBusy: state.notesBusy, editing: Boolean(state.quick),

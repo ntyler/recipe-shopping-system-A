@@ -23,6 +23,7 @@ from PushShoppingList.services import ingredient_role
 from PushShoppingList.services import recipe_edit_service
 from PushShoppingList.services import recipe_extract_service
 from PushShoppingList.services import recipe_print_data
+from PushShoppingList.services import recipe_source
 from PushShoppingList.services.ingredient_unit_service import display_unit, normalize_fraction_text, normalize_recipe_unit_fields
 from PushShoppingList.services.recipe_ingredient_totals import combined_ingredients
 from PushShoppingList.services.recipe_unit_display import display_settings
@@ -437,7 +438,7 @@ def prepare_recipe_preview(payload, *, saved=None, publishing=False, printing=Fa
     recipe = deepcopy(saved)
     if printing or publishing:
         recipe = recipe_print_data.resolve(recipe)
-        recipe["source_url"] = recipe.get("document_source_url") or url
+        recipe.setdefault("source_url", url)
     draft = payload.get("recipe")
     if publishing and draft is not None:
         raise RecipePreviewError("Publish a saved recipe only.")
@@ -511,6 +512,7 @@ def _initial_preview_selections(saved, requirements, selections):
 def project_recipe_preview(payload, url, saved, recipe):
     """Project a resolved recipe, including a server-created unsaved draft."""
     draft = payload.get("recipe")
+    source = recipe_source.describe(saved, draft)
     options = preview_options(payload.get("options"), recipe)
     type_registry = {"_role_lookup": ingredient_role.definitions(ingredient_type_service.ingredient_type_registry_payload())}
     # Selections, scaled rows and the option headings all refer to the same draft.
@@ -558,6 +560,7 @@ def project_recipe_preview(payload, url, saved, recipe):
         "custom_tags": preview_classification_text(recipe.get("custom_categories", categories.get("custom_categories")), recipe.get("custom_tags", categories.get("custom_tags")), recipe.get("tags", categories.get("tags"))),
         "prep_time_group": preview_classification_text(recipe.get("prep_time_group", categories.get("prep_time_group"))),
         "source_url": text(recipe.get("source_url")),
+        "source_attribution": source,
         "tags": preview_tags(recipe),
         "cookbook_name": text(recipe.get("cookbook_name")),
         "menu_section": text(recipe.get("menu_section")),

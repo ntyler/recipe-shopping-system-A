@@ -201,14 +201,12 @@ globalThis.recipePreviewSources = (() => {
             line.className = 'recipe-preview-source recipe-preview-author-only';
             card.querySelector('.recipe-preview-assignment').after(line);
         }
-        const link = line.querySelector('a');
-        if (link) link.insertAdjacentHTML('beforeend', recipePreviewIcon('external'));
-        if (name) {
-            const label = document.createElement('span');
-            label.className = 'preview-source-restaurant';
-            label.innerHTML = recipePreviewIcon('restaurant');
-            label.append(name);
-            line.prepend(label);
+        const plain = line.querySelector('.preview-source-restaurant strong');
+        const master = plain && recipeRestaurantMasterLink(name);
+        if (master) {
+            plain.dataset.printOnly = '';
+            master.dataset.screenOnly = '';
+            plain.after(master);
         }
         tip.textContent = hasData
             ? 'View restaurant information, original source links, menu documents, and generated recipe PDFs.'
@@ -354,5 +352,5 @@ globalThis.recipePreviewSources = (() => {
     drawer.onclick = event => {
         if (event.target === drawer && event.clientX < drawer.getBoundingClientRect().left) close();
     };
-    return {createTrigger, decorate, sync, dismiss};
+    return {createTrigger, decorate, sync, dismiss, restaurantName};
 })();

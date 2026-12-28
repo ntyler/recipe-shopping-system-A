@@ -4,6 +4,7 @@ from contextvars import ContextVar
 import re
 
 from . import cookbook_service as books
+from . import recipe_source
 from . import storage_service as storage
 
 
@@ -27,9 +28,11 @@ def indexed_cookbooks():
                     records.setdefault(key, row)
     token = _catalog.set((owner, records))
     roles = role_cache.set({})
+    restaurants = recipe_source.scan_names.set({})
     try:
         yield
     finally:
+        recipe_source.scan_names.reset(restaurants)
         role_cache.reset(roles)
         _catalog.reset(token)
 

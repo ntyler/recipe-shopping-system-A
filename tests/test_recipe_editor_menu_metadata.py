@@ -1791,6 +1791,26 @@ def test_structured_restaurant_hours_and_online_ordering_save_without_overwritin
     assert preserved["raw_hours_data"] == "Original provider hours"
 
 
+def test_read_only_editor_never_creates_or_reassigns_a_restaurant(monkeypatch, tmp_path):
+    configure_editor_recipe_storage(monkeypatch, tmp_path)
+    url = "https://example.test/restaurant"
+    menu_store_service.save_menu_store({"restaurants":[
+        {"id":"mar","restaurant_name":"Pisco Mar"},
+        {"id":"old","restaurant_name":"Closed","archived_at":"2024-01-01"}]})
+    store = menu_store_service.load_menu_store()
+    for ident, name, link in [("mar","Pisco Mar","mar"), ("old","Closed",""),
+                              ("gone","Pisco Mar",""), ("","Legacy kitchen","")]:
+        data = dict(source_url=url, recipe_title="Soup", restaurant_name=name, restaurant_id=ident,
+                    ingredients=[], instructions=[])
+        recipe_edit_service.save_recipe_output(url, data)
+        result = recipe_edit_service.load_editable_recipe(url, read_only_source=True)["recipe"]
+        assert result["restaurant_master_id"] == link
+        assert result["restaurant_id"] == ident
+        assert result["restaurant_name"] == name
+        assert recipe_edit_service.load_recipe_output(url)["restaurant_id"] == ident
+        assert menu_store_service.load_menu_store() == store
+
+
 def test_legacy_embedded_restaurant_is_lazily_backfilled_without_deleting_snapshot(monkeypatch, tmp_path):
     configure_editor_recipe_storage(monkeypatch, tmp_path)
     existing = recipe_edit_service.create_editable_restaurant({

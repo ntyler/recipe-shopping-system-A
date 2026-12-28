@@ -157,3 +157,6 @@
     :is(#recipeEditPanelSourceInformation, #recipePreviewSourceContent) .recipe-edit-document-row:has(.source-file-actions) strong { grid-column: 2 / -1; }
     :is(#recipeEditPanelSourceInformation, #recipePreviewSourceContent) .source-edit { margin-left: 0; }
 }
+.editor-source-attribution .recipe-preview-source { margin: 8px 0; overflow-wrap: anywhere; }
+.editor-source-attribution .recipe-preview-source svg { margin-inline: 0 4px; }
+.editor-source-attribution .preview-source-identity strong { color: var(--app-text-strong); }

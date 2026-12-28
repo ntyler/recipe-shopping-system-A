@@ -26,6 +26,10 @@ function recipePreviewIcon(name) {
         pdf: '<path d="M14 2H5v20h14V7zM14 2v6h5M8 12h8M8 16h8"/>',
         external: '<path d="M6 18 18 6M7 6h11v11"/>',
         restaurant: '<path d="M3 10h18l-2-6H5l-2 6Zm2 0v10h14V10M9 20v-6h6v6M9 4l-1 6m7-6 1 6"/>',
+        website: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3q-8 9 0 18 8-9 0-18Z"/>',
+        creator: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+        cookbook: '<path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/>',
+        store: '<path d="M2 4h3l3 12h11l3-9H6"/><circle cx="9" cy="20" r="1"/><circle cx="18" cy="20" r="1"/>',
         plus: '<path d="M12 5v14M5 12h14"/>',
         minus: '<path d="M5 12h14"/>',
         clock: '<circle cx="12" cy="13" r="8"/><path d="M12 9v5l3 2M9 2h6M12 2v3"/>',
@@ -410,6 +414,40 @@ function recipePreviewPrintRatingHtml(rating) {
     return score ? `${stars}<span>${score}/5</span>` : stars;
 }
 
+// The shared renderer only emits public attribution and web links. Internal
+// navigation is added by the live editor after this markup is mounted.
+function recipePreviewSourceHtml(r, restaurant, author) {
+    const esc = recipePreviewEscapeHtml;
+    const attribution = r.source_attribution || {};
+    let {kind, name} = attribution;
+    if (restaurant) {
+        kind = 'restaurant';
+        name = restaurant;
+    } else if (restaurant === '' && kind === 'restaurant') {
+        kind = name = '';
+    }
+    const raw = attribution.url ?? r.source_url;
+    const url = recipePreviewWebUrl(raw) ? raw : '';
+    const host = url && new URL(url).hostname.replace(/^www\./, '');
+    const same = (a,b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+    const labels = {restaurant:'Restaurant', store:'Store', website:'Website', cookbook:'Cookbook', creator:'Created by', source:'Source'};
+    const parts = [];
+    const justHost = !name || (kind === 'website' && same(name,host));
+    if (!justHost) {
+        const duplicate = kind === 'cookbook' && same(name,r.cookbook_name);
+        const icon = kind === 'source' ? 'website' : kind;
+        parts.push(`<span class="preview-source-identity preview-source-${recipePreviewEscapeAttribute(kind)}"${duplicate ? ' data-print-only' : ''}>${recipePreviewIcon(icon)}<span>${esc(labels[kind] || 'Source')}:</span> <strong>${esc(name)}</strong></span>`);
+    }
+    if (author && !same(author,name)) {
+        parts.push(`<span class="recipe-preview-source-author">By ${esc(author)}</span>`);
+    }
+    if (url) {
+        const prefix = justHost ? recipePreviewIcon('website') + 'Website: ' : '';
+        parts.push(`<span class="preview-source-web">${prefix}<a href="${recipePreviewEscapeAttribute(url)}" target="_blank" rel="noopener noreferrer">${esc(host)}${recipePreviewIcon('external')}</a></span>`);
+    }
+    return parts.length ? `<p class="recipe-preview-source${!url && !name ? ' recipe-preview-author-only' : ''}">${parts.join(' ')}</p>` : '';
+}
+
 function recipePreviewCardHtml(r, context = {}) {
     const esc = recipePreviewEscapeHtml;
     const url = context.url || r.source_url || '';
@@ -417,14 +455,13 @@ function recipePreviewCardHtml(r, context = {}) {
     const rating = context.rating ?? r.rating ?? 0;
     const expandedChoices = context.expandedChoices || new Set();
     const author = r.author && typeof r.author === 'object' ? r.author.name : r.author;
-    const source = recipePreviewWebUrl(r.source_url || '') ? r.source_url : '';
-    const sourceLabel = source ? new URL(source).hostname.replace(/^www\./, '') : '';
     const metrics = [['prep_time','Prep Time','clock'],['cook_time','Cook Time','cook'],['total_time','Total Time','clock'],['servings','Servings','servings']];
     if (r.inactive_time) metrics.splice(2,0,['inactive_time','Inactive Time','clock']);
     const printMetadata = [['course','Course'],['cuisine','Cuisine'],['dietary_preferences','Dietary Preferences'],
         ['main_ingredient','Main Ingredient'],['cooking_method','Cooking Method'],['occasion','Occasion'],
         ['custom_tags','Custom Tags'],['prep_time_group','Prep Time Group'],['author','Author']]
-        .filter(([key]) => r[key]).map(([key,label]) => `<div class="recipe-preview-metadata-field" data-field="${key}"><span class="recipe-preview-metadata-label">${label}</span><span class="recipe-preview-metadata-value">${key === 'cuisine' && r.cuisine_items?.length ? r.cuisine_items.map(recipePreviewCuisineHtml).join(', ') : esc(r[key])}</span></div>`).join('');
+        .filter(([key]) => r[key] && !(key === 'author' && r.source_attribution?.kind === 'creator' && author === r.source_attribution.name))
+        .map(([key,label]) => `<div class="recipe-preview-metadata-field" data-field="${key}"><span class="recipe-preview-metadata-label">${label}</span><span class="recipe-preview-metadata-value">${key === 'cuisine' && r.cuisine_items?.length ? r.cuisine_items.map(recipePreviewCuisineHtml).join(', ') : esc(r[key])}</span></div>`).join('');
     return `
         <header class="recipe-preview-summary">
             <div class="recipe-preview-photo" data-preview-image>${r.image_url ? `<img src="${recipePreviewEscapeAttribute(r.image_url)}" alt="${recipePreviewEscapeAttribute(r.title)}">` : `<span class="recipe-preview-no-image">${recipePreviewIcon('image')}No recipe image</span>`}
@@ -439,7 +476,7 @@ function recipePreviewCardHtml(r, context = {}) {
                     return `<span>${cuisine ? recipePreviewCuisineHtml(cuisine) : esc(tag)}</span>`;
                 }).join('')}</div>
                 <dl class="recipe-preview-assignment">${[['Cookbook',r.cookbook_name || 'Unassigned'],['Section',r.menu_section || 'Not specified'],['Menu Price (optional)',r.menu_price || 'Not set']].map(([label,value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
-                ${author || source ? `<p class="recipe-preview-source${source ? '' : ' recipe-preview-author-only'}">${author ? `<span class="recipe-preview-source-author">By ${esc(author)}${source ? ' · ' : ''}</span>` : ''}${source ? `<a href="${recipePreviewEscapeAttribute(source)}" target="_blank" rel="noopener noreferrer">${esc(sourceLabel)}</a>` : ''}</p>` : ''}
+                ${recipePreviewSourceHtml(r, context.restaurant, author)}
                 ${r.description ? `<p class="recipe-preview-description">${esc(r.description)}</p>` : ''}</div>
         </header>
         <div class="recipe-preview-metrics">${metrics.map(([key,label,icon]) => `<div data-preview-metric="${key}">${recipePreviewIcon(icon)}<span><span>${label}</span><strong>${esc(String(r[key] || 'Not specified'))}</strong></span></div>`).join('')}</div>
