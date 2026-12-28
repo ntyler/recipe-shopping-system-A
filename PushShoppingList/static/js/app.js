@@ -1603,6 +1603,10 @@ function setRecipeFavoriteButtonState(button, favorite) {
     const isFavorite = Boolean(favorite);
     const recipeName = button.dataset.recipeName || "recipe";
     button.setAttribute("aria-pressed", isFavorite ? "true" : "false");
+    if (button.matches('.recipe-preview-favorite')) {
+        button.closest('.recipe-preview-summary')?.querySelector('.recipe-preview-print-heart')
+            ?.setAttribute('aria-label', isFavorite ? 'Favorite' : 'Not a favorite');
+    }
     button.setAttribute(
         "aria-label",
         `${isFavorite ? "Remove" : "Add"} ${recipeName} ${isFavorite ? "from" : "to"} favorites`

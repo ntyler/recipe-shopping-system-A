@@ -126,8 +126,13 @@ def print_fields(recipe):
     if options["print_notes"]:
         groups["Recipe notes"] = fields("recipe_notes", "recipe_note_sections", "source_notes")
     if options["show_favorites_rating"]:
-        groups["Rating"] = _digest(edit.normalize_recipe_rating(recipe.get("rating")))
-        groups["Favorite"] = _digest(bool(recipe.get("favorite")))
+        rating = edit.normalize_recipe_rating(recipe.get("rating"))
+        favorite = bool(recipe.get("favorite"))
+        groups["Rating"] = _digest(rating)
+        groups["Favorite"] = _digest(favorite)
+        # Only older PDFs that omitted an empty indicator need a layout refresh.
+        if not rating or not favorite:
+            groups["PDF layout"] = _digest("outlined-rating-and-heart-v1")
     return groups
 
 

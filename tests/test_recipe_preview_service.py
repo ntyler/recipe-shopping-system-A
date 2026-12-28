@@ -695,7 +695,8 @@ def test_pdf_visibility_text_size_and_escaping_preserve_projection(recipe, monke
 
 
 @pytest.mark.parametrize("favorite, draft_rating, expected", [
-    (True, 3, 3), (False, 4, 4), (True, 0, 0), (False, None, 0), (True, "5", 5),
+    (False, 0, 0), (True, 0, 0), (False, 1, 1), (True, 2, 2), (False, 3, 3),
+    (True, 4, 4), (True, 5, 5), (False, None, 0), (True, "5", 5),
 ])
 def test_pdf_personalization_uses_saved_favorite_and_draft_rating(recipe, monkeypatch, favorite, draft_rating, expected):
     recipe.update(favorite=favorite, rating=2)
@@ -706,9 +707,12 @@ def test_pdf_personalization_uses_saved_favorite_and_draft_rating(recipe, monkey
     assert options["show_favorites_rating"] is True
     card = shared_preview_card(model)
     assert card.select_one("[data-recipe-favorite]")["aria-pressed"] == str(favorite).lower()
+    heart = card.select_one(".recipe-preview-print-heart")
+    assert heart["aria-label"] == ("Favorite" if favorite else "Not a favorite")
+    assert heart.select_one("svg") and not heart.find("button")
     rating = card.select_one(".recipe-preview-print-rating")
     assert rating.get_text(strip=True) == (f"{expected}/5" if expected else "")
-    assert len(rating.select("svg")) == (5 if expected else 0)
+    assert len(rating.select("svg")) == 5
     assert len(rating.select('svg:not([fill="none"])')) == expected
     assert not rating.find("button")
     assert recipe == original

@@ -2087,7 +2087,7 @@ body:has(.mobile-assignment[open]) { overflow: hidden; overscroll-behavior: none
         -webkit-print-color-adjust: exact;
         print-color-adjust: exact;
     }
-    #recipePreviewPage [data-print-favorites-rating="true"] .recipe-preview-summary:has([data-recipe-favorite][aria-pressed="true"]) .recipe-preview-print-heart {
+    #recipePreviewPage [data-print-favorites-rating="true"] .recipe-preview-print-heart {
         display: grid;
         place-items: center;
     }
@@ -2096,9 +2096,13 @@ body:has(.mobile-assignment[open]) { overflow: hidden; overscroll-behavior: none
         width: 7mm;
         height: 7mm;
         margin-right: 2mm;
-        color: #d73752;
+        color: #495966;
     }
-    #recipePreviewPage .recipe-preview-print-heart svg { width: 5mm; height: 5mm; fill: currentColor; }
+    #recipePreviewPage .recipe-preview-print-heart svg { width: 5mm; height: 5mm; fill: none; }
+    #recipePreviewPage .recipe-preview-summary:has([data-recipe-favorite][aria-pressed="true"]) .recipe-preview-print-heart svg {
+        color: #d73752;
+        fill: currentColor;
+    }
     #recipePreviewPage .recipe-preview-summary:has(.recipe-preview-photo:not([hidden]) > img:not([hidden])) .recipe-preview-print-heart {
         position: absolute;
         top: 1.5mm;

@@ -214,6 +214,48 @@ def test_lookup_requires_current_account_and_document(damaged, library, rules_ap
         "ok":True, "reused":True, "outdated":True, "public_url":link}
 
 
+@pytest.mark.parametrize("visible,rating,favorite,needs_update", [
+    (True, 0, True, True), (True, 2, False, True), (True, 0, False, True),
+    (True, 2, True, False), (False, 0, False, False),
+])
+def test_outline_refresh_only_for_affected_publications(
+        damaged, library, rules_app, monkeypatch, visible, rating, favorite, needs_update):
+    from PushShoppingList.services import recipe_pdf_settings as settings
+    from PushShoppingList.services.recipe_preview_service import preview_options
+
+    mock_cloud(rules_app, damaged, monkeypatch, BAD)
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        saved = edit.load_recipe_output_metadata(URL)
+        saved.update(favorite=favorite, rating=rating)
+        saved[settings.FIELD] = settings.validate_save(saved, saved, {
+            "revision": settings.revision(saved), "ingredient_option_selections": {},
+            "options": preview_options({"show_favorites_rating": visible}),
+            "approved": ["show_favorites_rating"] if visible else [],
+        })
+        edit.save_recipe_output(URL, saved)
+
+    # Simulate the publication fingerprint stored before empty indicators were printed.
+    fields = settings.print_fields
+    with monkeypatch.context() as legacy:
+        legacy.setattr(settings, "print_fields", lambda value: {
+            key: digest for key, digest in fields(value).items() if key != "PDF layout"
+        })
+        link = post(library, url=URL).json["public_url"]
+
+    renders = []
+    def render(pdf, saved, destination):
+        renders.append(pdf["recipe_url"])
+        destination.write_bytes(GOOD)
+
+    monkeypatch.setattr(publication.repairs, "render", render)
+    assert row_for(library)["cloud_state"] == ("outdated" if needs_update else "synced")
+    assert not renders
+    assert post(library, url=URL).json["public_url"] == link
+    assert post(library, url=URL).json["reused"]
+    assert renders == ([URL] if needs_update else [])
+
+
 def test_layout_update_renders_once_then_reuses(damaged, library, rules_app, monkeypatch):
     cloud = mock_cloud(rules_app, damaged, monkeypatch, BAD)
     link = post(library, url=URL).json["public_url"]

@@ -989,11 +989,25 @@ def test_print_favorite_and_rating_follow_preview_without_saving_the_draft(monke
         const favorite = preview.locator('[data-recipe-favorite]');
         const stars = preview.locator('[data-preview-rating="3"]');
         const photo = preview.locator('[data-preview-image] img');
-        const checkPrint = async (showHeart, score, overPhoto = true) => {
+        const changeOption = async (control, checked) => {
+            // Switching from print to screen closes the options panel on a media-query change.
+            await preview.locator('#recipePreviewOptions[hidden]').waitFor({state:'attached'});
+            await click('Preview Options');
+            await control.setChecked(checked);
+            await page.keyboard.press('Escape');
+        };
+        const checkPrint = async (isFavorite, score, overPhoto = true, enabled = true) => {
             assert(await heart.isHidden() && await rating.isHidden());
             await page.emulateMedia({media:'print'});
-            assert.equal(await heart.isVisible(), showHeart);
-            if (showHeart) {
+            assert.equal(await heart.isVisible(), enabled);
+            assert.equal(await rating.isVisible(), enabled);
+            if (enabled) {
+                assert.equal(await heart.getAttribute('aria-label'), isFavorite ? 'Favorite' : 'Not a favorite');
+                const fill = await heart.locator('svg').evaluate(svg => getComputedStyle(svg).fill);
+                assert.equal(fill, isFavorite ? 'rgb(215, 55, 82)' : 'none');
+                assert.equal(await rating.locator('svg:visible').count(), 5);
+                assert.equal(await rating.locator('svg:not([fill="none"])').count(), score);
+                assert.equal((await rating.innerText()).trim(), score ? score + '/5' : '');
                 const badge = await heart.boundingBox();
                 if (overPhoto) {
                     const image = await photo.boundingBox();
@@ -1004,8 +1018,6 @@ def test_print_favorite_and_rating_follow_preview_without_saving_the_draft(monke
                     assert(badge.x < title.x + title.width / 2 && Math.abs(badge.y - title.y) < 2);
                 }
             }
-            assert.equal(await rating.isVisible(), Boolean(score));
-            if (score) assert.equal(await rating.innerText(), score + '/5');
             assert(await favorite.isHidden() && await stars.isHidden());
             await page.emulateMedia({media:'screen'});
         };
@@ -1020,7 +1032,7 @@ def test_print_favorite_and_rating_follow_preview_without_saving_the_draft(monke
         const pending = new Promise(resolve => { release = resolve; });
         await page.route(base + '/api/recipe_favorite', async route => {
             await pending;
-            await route.fulfill({json:{ok:true, favorite:true}});
+            await route.fulfill({json:{ok:true, favorite:route.request().postDataJSON().favorite}});
         });
         await page.route(base + '/api/recipe_preview/pdf', route => {
             payload = route.request().postDataJSON();
@@ -1036,20 +1048,23 @@ def test_print_favorite_and_rating_follow_preview_without_saving_the_draft(monke
         assert.equal(payload.recipe.rating, 3);
         assert.equal(payload.options.show_favorites_rating, true);
         await checkPrint(true, 3);
-        await option.uncheck();
-        await checkPrint(false, 0);
+        await changeOption(option, false);
+        await checkPrint(true, 3, true, false);
         assert.equal(await favorite.getAttribute('aria-pressed'), 'true');
         assert.equal(await stars.getAttribute('aria-checked'), 'true');
-        await option.check();
+        await changeOption(option, true);
         await preview.locator('[data-preview-rating="0"]').click();
         await page.waitForFunction(() => !integratedRecipePreview.historyBusy);
         await checkPrint(true, 0);
+        await favorite.click();
+        await page.waitForFunction(() => !integratedRecipePreview.historyBusy);
+        await checkPrint(false, 0);
         await photo.evaluate(el => { el.src = 'data:image/png;base64,bm90YW5pbWFnZQ=='; });
         await photo.waitFor({state:'hidden'});
-        await checkPrint(true, 0, false);
-        await preview.getByLabel('Recipe image', {exact:true}).uncheck();
+        await checkPrint(false, 0, false);
+        await changeOption(preview.getByLabel('Recipe image', {exact:true}), false);
         await page.setViewportSize({width:390, height:844});
-        await checkPrint(true, 0, false);
+        await checkPrint(false, 0, false);
         assert.equal(saves, 0);
     """, cover_image={"url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="})
 
