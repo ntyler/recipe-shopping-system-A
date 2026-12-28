@@ -559,7 +559,8 @@ def test_app_workspaces_define_mockup_style_individual_pages():
     assert 'data-import-mode="menu-url"' in template
     assert '{% include "menus/library_body.html" %}' in template
     assert "Import Menu From Document" in read_text("PushShoppingList/templates/menus/library_body.html")
-    assert '{% include "sections/edit_items.html" %}' in template
+    assert 'data-shop="edit-list"' in template
+    assert 'sections/edit_items.html' not in template
 
 
 def test_settings_workspace_groups_moved_sections_without_renaming_behaviors():

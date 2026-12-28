@@ -12,7 +12,7 @@
     const cartButton = find('.shop-cart');
     const notice = find('#notificationPopover');
     const review = find('#shoppingReview');
-    let parkedCorrection;
+    let parkedCorrection, editor;
     const storeButton = find('.shop-location');
     let drawer, opener, origin, picked, activeImage, amount = 1;
     let state, busy, generation = 0, timer, scans = [], associations = [], alternatives;
@@ -86,6 +86,7 @@
         }
     }
     function close(restore=true) {
+        if (editor) return editor.exit(true);
         if (!drawer) return;
         if (drawer === review && review.hasAttribute('open')) return;
         drawer.hidden = true;
@@ -95,6 +96,7 @@
         if (restore) opener.focus({preventScroll:true});
     }
     function toggle(panel,trigger) {
+        if (editor) return editor.exit(true);
         parkedCorrection = null;
         if (drawer === review && review.hasAttribute('open')) {
             if (panel===cart || panel===review) return window.shoppingReview.resume();
@@ -124,15 +126,17 @@
         const nav = find('[data-app-mobile-nav-drawer]:not([hidden])');
         if ((!drawer && !nav) || find('dialog[open], [data-profile-menu-panel]:not([hidden]), .reading-more[aria-expanded=true], .reading-shortcuts[open]')) return;
         if (e.key==='Escape' && drawer && drawer!==review) {
+            if (editor && find('.quick-picker-menu:not([hidden])')) return;
             // Let the search combobox dismiss its own popup before closing the drawer.
             if (e.target.closest('[data-global-search-form]')?.querySelector('[data-app-global-search][aria-expanded=true]')) return;
             e.preventDefault();
             e.stopImmediatePropagation();
+            if (editor) return editor.back();
             close();
         }
         const panel = nav || (!shell.hasAttribute('data-dock') && drawer);
         if (e.key==='Tab' && panel) {
-            const els = [...panel.querySelectorAll('button:not(:disabled),a[href],input,select,summary')].filter(el=>el.getClientRects().length);
+            const els = [...panel.querySelectorAll('button:not(:disabled),a[href],input,select,textarea,summary')].filter(el=>el.getClientRects().length);
             if (!panel.contains(document.activeElement) || document.activeElement===(e.shiftKey?els[0]:els.at(-1))) {
                 e.preventDefault();
                 (e.shiftKey ? els.at(-1) : els[0])?.focus();
@@ -162,7 +166,7 @@
     const home = bell.dataset.home;
     const escape = value => String(value??'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
     const btn = (action,label,opts='')=>`<button type="button" data-shop="${action}" ${opts}>${escape(label)}</button>`;
-    const heading = (title,symbol) => `<div class="shop-heading"><h2>${symbol?icon(symbol):''}${escape(title)}</h2>${btn('close','×','aria-label="Close '+escape(title)+'"')}</div>`;
+    const heading = (title,symbol,actions="") => `<div class="shop-heading"><h2>${symbol?icon(symbol):''}${escape(title)}</h2>${actions}${btn('close','×','aria-label="Close '+escape(title)+'"')}</div>`;
     const recipeURL = r=>'/recipe/edit?viewer_user_id='+encodeURIComponent(viewer)+'&url='+encodeURIComponent(r.url)+'#recipe-preview';
     const currency = (cents,unit)=>new Intl.NumberFormat('en-US',{style:'currency',currency:unit}).format(cents/100);
     const price = offer=>offer?.cents==null?'Price unknown':currency(offer.cents,offer.currency);
@@ -183,6 +187,8 @@
                 body:JSON.stringify({revision:state.revision,list:state.active,...body})}:{}),
         });
         if ([401,403].includes(res.status)) {
+            editor?.destroy();
+            editor=null;
             window.shoppingReview?.reset();
             close(false);
             modal.close();
@@ -197,7 +203,8 @@
             storeButton.setAttribute('aria-label',storeButton.title);
             throw Error('Refresh to check your account.');
         }
-        const data = await res.json();
+        const data = await res.json().catch(()=>null);
+        if (!data) throw Error('Could not read the shopping response. Reopen the list before retrying.');
         if (!res.ok || !data.ok || data.viewer!==viewer) throw Error(data.error || 'Unable to open shopping data.');
         // Header refreshes intentionally omit recipe quantities.
         if (data.rows) data.cartLoaded = view==='cart';
@@ -239,6 +246,7 @@
         return {checked:count===names.length, mixed:count>0 && count<names.length};
     }
     function display(data, force=false) {
+        if (editor) return editor.check(data);
         const changed = data.revision!==state?.revision;
         const rowsChanged = data.cartLoaded!==state?.cartLoaded || (drawer===cart && data!==state &&
             JSON.stringify(data.rows)!==JSON.stringify(state?.rows));
@@ -266,13 +274,27 @@
         if (data.cartLoaded) window.shoppingReview?.reconcile(data.active,data.rows);
         if (changed && !product.hidden) drawProduct();
     }
+    async function readDrawer() {
+        if (drawer!==cart && drawer!==review) return api();
+        const initial=drawer===cart && !state?.cartLoaded && state?.active==='current'
+            && !state.rows.some(r=>r.id) && window.shoppingList?.takeInitialAmounts?.();
+        if (initial) {
+            const [header,groups]=await Promise.all([api(),initial]);
+            if (groups && header.revision===state?.revision && header.rows.length===groups.length &&
+                header.rows.every((r,i)=>r.name===groups[i].name && groups[i].quantity_id &&
+                    JSON.stringify(r.members||[r.name])===JSON.stringify(groups[i].members))) {
+                return {...header,cartLoaded:true,rows:header.rows.map((row,i)=>({...row,...groups[i]}))};
+            }
+        }
+        return api('cart');
+    }
     async function refresh() {
         if (busy) return;
         const id = ++generation;
         const pending = cart.querySelector('[data-quantity-status]');
         if (drawer===cart && pending) pending.textContent='Loading quantities…';
         try {
-            const data=await api(drawer===cart || drawer===review?'cart':'');
+            const data=await readDrawer();
             if (generation===id) display(data);
         } catch (error) {
             if (generation!==id) return;
@@ -286,7 +308,8 @@
                 }
                 status.innerHTML='Could not load quantities. '+btn('retry','Retry');
             }
-            if (drawer===cart) message(error.message);
+            if (editor) editor.failed(error.message);
+            else if (drawer===cart) message(error.message);
         }
     }
     async function write(body) {
@@ -335,6 +358,7 @@
         return {amount:`<span class="st-lines">${lines}${note?`<em>${escape(note)}</em>`:''}</span>`};
     }
     function drawCart() {
+        if (editor) return;
         const totals = new Map();
         let excluded=0, section, needsHint=false;
         // Price the entire snapshot before yielding the first visible lines.
@@ -375,20 +399,21 @@
         const store=place();
         const controls = needsHint && !state.cartLoaded
             ? '<small role="status" data-quantity-status>Loading quantities…</small>'
-            : state.rows.some(row=>row.sources?.length) ? window.ShoppingTotals?.switcher(state.active,state.rows)
+            : state.rows.some(row=>row.sources?.length) ? window.ShoppingTotals?.switcher(state.active,state.rows,true)
             : '<button type="button" class="st-fix-units" data-estimate="units" aria-controls="shoppingReview">Fix missing units</button>';
-        const restore = preserve(cart,heading('Shopping list','shopping-cart')+`<div class="shop-scroll" data-st-list="${escape(state.active)}"><div class="shop-controls">
+        const restore = preserve(cart,heading('Shopping list','shopping-cart',
+            '<button type="button" data-shop="edit-list" class="le-accent">'+icon('edit')+'Edit</button>')+`<div class="shop-scroll" data-st-list="${escape(state.active)}"><div class="shop-controls">
             <select data-shop="list" aria-label="Active shopping list">${state.lists.map(l=>`<option value="${escape(l.id)}" ${l.id===state.active?'selected':''}>${escape(l.name)}</option>`).join('')}</select>
             ${controls||''}
             <button type="button" data-shop="location" class="shop-link shop-place" aria-haspopup="dialog">
                 ${icon('map-pin')}<span>${escape(state.home)} · ${methodName()}${store?'<small>'+escape([store.label,store.address].filter(Boolean).join(' · '))+'</small>':''}</span>
                 <b>${store?'Change':'Choose store'}${icon('chevron-right')}</b></button></div>
             <div data-shop-lines></div>
-            ${needsHint?'<small class="shop-hint">Edit ingredient quantities in the full list.</small>':''}
             ${state.offers.length?'<div class="shop-controls">'+btn('browse','Browse saved products')+'</div>':''}</div>
             <div class="shop-foot"><div class="shop-total">${icon('price')}<span>${estimate}</span><strong>${escape(total)}</strong></div>
             ${excluded?'<small>'+excluded+' unpriced or unavailable '+(excluded===1?'item':'items')+' excluded</small>':''}
-            <button type="button" data-shop="full" class="shop-primary">Open full shopping list ${icon('chevron-right')}</button></div>`);
+            <button type="button" data-shop="quick-add" class="shop-primary">${icon('plus')} Add item</button>
+            <button type="button" data-shop="full">Open full shopping list ${icon('chevron-right')}</button></div>`);
         const host = cart.querySelector('[data-shop-lines]');
         host.closest('[data-st-list]').shoppingRows = state.rows;
         // Drain photos in list order even when the user never scrolls.
@@ -655,8 +680,66 @@
             drawProduct();
         }
     });
+    async function openEditor(trigger,quick) {
+        if(editor || busy) return;
+        const savedDialog=trigger.closest('#mealPlanShoppingListsDialog');
+        if(savedDialog) {
+            window.MealPlanShopping.closeLists();
+            if(savedDialog.open) return;
+        }
+        const opening=drawer!==cart;
+        if(opening) toggle(cart,cartButton);
+        const requested=trigger.dataset.list;
+        if(!state) await refresh();
+        if(requested && requested!==state?.active && state)
+            await write({action:'preferences',list:requested});
+        if(!state || (requested && requested!==state.active) || drawer!==cart || editor)
+            return message('Check that the list has finished loading and try again.');
+        const snapshot=state;
+        let hydrated, editorChanged=false;
+        if(opening && !state.cartLoaded) refresh();
+        editor=window.createShoppingEditor({
+            cart,state,quick,
+            observed(data) {
+                editorChanged=data.revision!==snapshot.revision;
+                hydrated=!editorChanged && data.cartLoaded ? data : null;
+            },
+            preview:(text,name)=>api('',{action:'preview_items',text,name,list:snapshot.active,revision:snapshot.revision}),
+            async commit(body) {
+                generation++;
+                busy=true;
+                try { return await api('cart',body); }
+                finally { busy=false; }
+            },
+            leave(closing,data,body) {
+                editor=null;
+                if(data) {
+                    if(data.active==='current') {
+                        const removed=new Set(body.changes.filter(c=>c.kind==='remove').map(c=>c.id));
+                        for(const row of snapshot.rows) if(body.clear || removed.has(row.quantity_id)) {
+                            for(const n of row.members||[row.name]) localStorage.removeItem('item-checked:'+n.trim().toLowerCase().replace(/\s+/g,' '));
+                        }
+                    }
+                    display(data,true);
+                    channel?.postMessage('changed');
+                    if(data.active==='current') refreshFullList();
+                    message(quick?'Item added':'Shopping list saved');
+                } else if(hydrated) display(hydrated);
+                else if(!snapshot.cartLoaded || editorChanged) refresh();
+                if(closing) close();
+                else cart.querySelector('[data-shop="'+(quick?'quick-add':'edit-list')+'"]')?.focus({preventScroll:true});
+            },
+        });
+    }
+    function refreshFullList() {
+        if(window.shoppingList?.ready() || find('#shoppingListsPage:not([hidden])'))
+            window.shoppingList?.refresh();
+    }
+
     async function act(el) {
         const {shop,id,itemKey,storeKey,candidate}=el.dataset;
+        if (shop==='edit-list'||shop==='quick-add') return openEditor(el,shop==='quick-add');
+        if (editor && shop!=='cart' && shop!=='close') return editor.exit(true);
         if (shop==='close') return modal.open ? modal.close() : close();
         if (shop==='account') return find('[data-profile-menu-trigger]').click();
         if (shop==='rules') return;
@@ -754,7 +837,7 @@
         const el=e.target.closest('[data-shop]');
         if (modal.contains(e.target) && e.target.closest('a')) modal.close();
         if (e.target.closest('[data-scan-recipe]')) sessionStorage.setItem('shop-scan:'+viewer,e.target.closest('a').href);
-        if (drawer && drawer!==review && !drawer.contains(e.target) && !modal.contains(e.target) && !e.target.closest('#notificationBell,.shop-cart,.shop-location')
+        if (drawer && !editor && drawer!==review && !drawer.contains(e.target) && !modal.contains(e.target) && !e.target.closest('#notificationBell,.shop-cart,.shop-location')
             && !shell.hasAttribute('data-dock')) close(false);
         if (!product.hidden && e.target.closest('[data-app-nav-link],.app-sidebar a,.app-mobile-bottom-nav a,.app-global-search-dropdown a')) {
             alternatives=null;
@@ -775,7 +858,7 @@
     document.addEventListener('change',event=>{
         if (state?.active==='current' && event.target.matches('.item-check')) display(state,true);
     });
-    if (channel) channel.onmessage=()=>refresh();
+    if (channel) channel.onmessage=()=>{refresh();refreshFullList();};
     window.shoppingQuantityToken = async () => state?.csrf || (await api()).csrf;
     window.addEventListener('shopping-quantities-applied',event=>{
         if (state?.active===event.detail && state.cartLoaded) {

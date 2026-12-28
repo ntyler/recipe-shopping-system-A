@@ -126,6 +126,8 @@ def _aggregate(contributions):
     for contribution in contributions:
         for row in contribution.get("items", []):
             item = items.setdefault(row["id"], {"id": row["id"], "name": row["name"], "sources": []})
+            if contribution.get("added_by_user"):
+                item["section"] = row["section"]
             item["sources"].append({
                 "id": contribution["id"], "recipe_name": contribution["recipe_name"],
                 "recipe_url": contribution["recipe_url"], "servings": contribution["servings"],
@@ -485,6 +487,8 @@ def current_shopping_quantity_sources(items, *, components_by_group=None, for_sh
                 "amount_unspecified": row.get("amount_unspecified", False),
                 "url": contribution["recipe_url"], "meal_plan_source_id": contribution["id"],
             })
+            if contribution.get("added_by_user"):
+                result[key][-1].update(label="Added by you", addition=dict(row, source=contribution["id"]))
             if for_shopping:
                 result[key][-1]["parts"] = row.get("quantity_parts")
     return result
@@ -494,7 +498,11 @@ def merge_plan_quantity_sources(quantity_sources, planner_sources, *, match_orig
     """Replace only the same recipe's baseline, retaining unrelated/manual demand."""
     result = quantity_sources if owned else deepcopy(quantity_sources)
     for key, additions in planner_sources.items():
-        urls = {normalize_recipe_url_key(source["url"]) for source in additions}
+        urls = {normalize_recipe_url_key(source["url"]) for source in additions if source["url"]}
+        if not urls:
+            # Manual demand is additive and cannot replace a recipe baseline.
+            result.setdefault(key, []).extend(additions)
+            continue
         for existing_key, sources in result.items():
             result[existing_key] = [source for source in sources if source.get("manual") or not (
                 (normalize_item_key(source.get("purchase_group_key") or existing_key) == key

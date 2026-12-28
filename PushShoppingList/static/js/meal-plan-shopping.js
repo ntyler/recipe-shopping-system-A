@@ -224,7 +224,8 @@
                         <span><strong>${escape(item.name)}</strong>${hasSummary?'':`<small>${escape(item.quantity || 'As needed')}</small>`}
                         ${item.rule_warning?`<small class="pp-warning">${escape(item.rule_warning)}</small>`:""}</span>
                         </label>`;
-                const heading = `<button type="button" data-shopping-list-back>← All saved lists</button><h4>${escape(s.list.name)}</h4>`;
+                const heading = `<button type="button" data-shopping-list-back>← All saved lists</button><h4>${escape(s.list.name)}</h4>
+                    <button type="button" data-shop="edit-list" data-list="${escape(s.list.id)}">Edit list</button>`;
                 if (window.ShoppingTotals) {
                     root.innerHTML = heading;
                     window.ShoppingTotals.saved(s.list,renderItem,root);

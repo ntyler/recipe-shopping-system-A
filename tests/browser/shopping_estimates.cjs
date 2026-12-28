@@ -28,6 +28,7 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
             page.waitForEvent('popup'),
             page.evaluate(() => { window.open('/admin/master-data/units', '_blank'); })
         ]);
+        await settings.waitForLoadState('load');
         const row = settings.locator('[data-unit-master-row][data-unit-id="count_each"]');
         await row.locator('[data-unit-row-display]').click();
         await settings.locator('#unitDisplayOptions [data-mode="always"]').click();
@@ -65,6 +66,7 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
     };
     await size(1920,1080);
     await click('.shop-cart');
+    await click('#shopCart .le-tools summary');
     if (estimates==='sources') {
         const soda = card('Lemon-lime soda'), garlic = card('Garlic'), onion = card('Onion');
         const toggle = row=>row.locator('.st-disclosure');

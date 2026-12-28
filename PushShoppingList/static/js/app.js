@@ -69243,7 +69243,6 @@ async function refreshStoreMarkup(options = {}) {
 
     const html = await response.text();
     const nextPage = new DOMParser().parseFromString(html, "text/html");
-    replaceSectionFromPage(nextPage, "#editItemsSection");
     if (options.quantityOnly) {
         // Keep the active library card, input focus and scroll position intact.
         await Promise.all(["cookbooks", "recipe-view"].map(section =>

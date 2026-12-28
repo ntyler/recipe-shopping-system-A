@@ -500,7 +500,7 @@ class ProductSelectionServiceTest(unittest.TestCase):
         self.assertIn('savedState !== "expanded"', script)
         self.assertIn("function saveCookbookName", script)
         self.assertIn("restoreCookbookRecipeCollapseState", script)
-        self.assertIn('replaceSectionFromPage(nextPage, "#editItemsSection")', script)
+        self.assertNotIn("#editItemsSection", script)
         self.assertIn('/api/cookbooks/${encodeURIComponent(cookbookId)}${purgeRecipes ? "/purge" : ""}', script)
         self.assertIn('refreshLazySection("cookbooks"', script)
         self.assertIn(".cookbooks-layout", css)

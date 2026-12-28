@@ -137,6 +137,9 @@
             {% endif %}
         </div>
         <div class="app-page-actions">
+            <button type="button" class="app-page-primary-action" data-shop="edit-list" data-list="current" aria-controls="shopCart">
+                {{ shell.svg_icon("edit") }}<span>Edit list</span>
+            </button>
             <a class="app-page-primary-action" href="{{ url_for('main_bp.index') if shopping_only else '' }}#importPage" data-app-nav-link data-app-nav-action="app-page" data-app-page-target="importPage" data-app-nav-target="importPage">
                 {{ shell.svg_icon("plus") }}
                 <span>Import</span>
@@ -204,9 +207,6 @@
                 <div class="lazy-section-status" data-lazy-section-status aria-live="polite"></div>
             </div>
             {% include "sections/shopping_stream.html" %}
-            <section class="app-workspace-panel app-shopping-edit-panel" data-workspace-panel>
-                {% include "sections/edit_items.html" %}
-            </section>
         </div>
         <aside class="app-page-rail" aria-label="Shopping summary">
 

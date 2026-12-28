@@ -141,6 +141,14 @@ module.exports = async function shoppingTotals({page,loc,click,snap,paint,errors
     // Simulate a server still running the previous backend after the JS update.
     // The header has names only. A failed cart request must remain retryable.
     await page.keyboard.press('Escape');
+    // The first page projection can now supply the cart. Model the previous
+    // server there as well, so we exercise the fallback and its retry control.
+    await page.route('**/sections/recipe-view?*', async route=>{
+        if (new URL(route.request().url()).searchParams.get('view')!=='amounts') return route.fallback();
+        const data=await (await route.fetch()).json();
+        for (const row of data.groups) delete row.quantity_id;
+        return route.fulfill({json:data});
+    });
     await page.reload();
     await loc('#shopCart [data-quantity-status]').waitFor({state:'attached'});
     let attempts = 0;

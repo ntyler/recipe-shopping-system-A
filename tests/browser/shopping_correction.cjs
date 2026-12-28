@@ -12,6 +12,7 @@ module.exports=async({page,loc,click,snap,paint,editor})=>{
     };
     await page.setViewportSize({width:1920,height:1080});
     await click('.shop-cart');
+    await click('#shopCart .le-tools summary');
     await click('#shopCart .st-estimate');
     await editor.getByText(/No reliable suggestions/).waitFor();
     assert.equal(await editor.getAttribute('role'),'complementary');

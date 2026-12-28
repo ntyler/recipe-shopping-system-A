@@ -142,14 +142,12 @@ from PushShoppingList.services.recipe_url_service import recipe_archive_pdf_url
 from PushShoppingList.services.recipe_url_service import recipe_cover_image_url
 from PushShoppingList.services.recipe_url_service import add_recipe_urls
 from PushShoppingList.services.recipe_url_service import remove_recipe_url
-from PushShoppingList.services.recipe_url_service import save_recipe_urls
 from PushShoppingList.services.recipe_url_service import save_recipe_url_name
 from PushShoppingList.services.recipe_url_service import save_recipe_url_quantity
 from PushShoppingList.services.recipe_url_service import normalize_recipe_url_key
 from PushShoppingList.services.recipe_url_service import normalize_recipe_quantity
 from PushShoppingList.services.recipe_ingredient_service import load_recipe_ingredients
 from PushShoppingList.services.recipe_ingredient_service import remove_recipe_and_unused_ingredients
-from PushShoppingList.services.recipe_ingredient_service import save_recipe_ingredients
 from PushShoppingList.services.recipe_ingredient_service import save_ingredients_for_recipe
 from PushShoppingList.services.recipe_ingredient_service import update_saved_recipe_purchase_mapping
 from PushShoppingList.services.recipe_quantity_service import effective_recipe_quantity
@@ -183,7 +181,6 @@ from PushShoppingList.services.product_selection_service import store_price_cell
 from PushShoppingList.services.rules_display_service import load_rules_display
 from PushShoppingList.services.shopping_list_service import load_items
 from PushShoppingList.services.shopping_list_service import add_items
-from PushShoppingList.services.shopping_list_service import save_items
 from PushShoppingList.services.shopping_list_service import save_recipe_option_selections
 from PushShoppingList.services.store_directory_service import store_catalog
 from PushShoppingList.services.store_settings_service import clean_store_settings
@@ -1194,7 +1191,6 @@ def shell_context(active_public_user=None):
 
     return {
         **shared_page_context(active_public_user),
-        "raw_items": "\n".join(items),
         "items": items,
         "shopping_count": len(current_groups(items, load_item_state())),
         "recipe_preview_rows": recipe_preview_rows,
@@ -7390,7 +7386,7 @@ def shopping_lists_page():
     initial = shopping_index(items, names, load_item_state(), stores) if len(names) <= 500 else None
     response = make_response(render_template(
         "sections/shopping_page.html", current_user=user, is_guest_demo=is_guest_session(),
-        initial_shopping_index=initial, raw_items="\n".join(items),
+        initial_shopping_index=initial,
         shopping_count=len(initial["groups"]) if initial else len(names),
         available_stores=stores["stores"], enabled_stores=stores["enabled_stores"],
         app_css_version=static_asset_version("css/app.css"), app_js_version=static_asset_version("js/app.js"),
@@ -7417,7 +7413,7 @@ def shopping_projection(view):
 
     settings = load_store_settings()
     if view == "index":
-        return jsonify(raw="\n".join(items), **shopping_index(items, names, state, settings))
+        return jsonify(**shopping_index(items, names, state, settings))
     if view == "prices":
         stores, enabled = settings["stores"], settings["enabled_stores"]
         mappings = purchase_mapping_lookup_for_items(names, state)
@@ -7680,28 +7676,10 @@ def store_options_section():
     )
 
 
-@main_bp.route("/clear", methods=["POST"])
-def clear_list():
-    save_items([])
-    save_recipe_urls([])
-    save_recipe_ingredients({})
-
-    return redirect("/")
-
-
-@main_bp.route("/save", methods=["POST"])
-def save_list():
-    raw_items = request.form.get("items", "")
-    items = [
-        line.strip()
-        for line in raw_items.splitlines()
-        if line.strip()
-    ]
-
-    save_items(items)
-    sort_ingredients()
-
-    return redirect("/")
+@main_bp.post("/clear")
+@main_bp.post("/save")
+def retired_shopping_form():
+    return jsonify(ok=False, error="Reopen your shopping list and choose Edit list."), 410
 
 
 @main_bp.route("/api/cookbooks", methods=["POST"])

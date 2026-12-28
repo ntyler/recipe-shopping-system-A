@@ -242,7 +242,9 @@ def summarize(name, sources):
             raw = f"{source.get('value') or ''} {source.get('unit') or ''}".strip()
         detail = dict(label=source.get("label") or "Unknown source", quantity=raw,
                       ingredient=source.get("ingredient") or name, url=source.get("url") or "")
-        if source.get("manual"):
+        if source.get("addition"):
+            detail.update(kind="manual", addition=source["addition"])
+        elif source.get("manual"):
             detail["kind"] = "manual"
         elif source.get("meal_plan_source_id"):
             detail["kind"] = "meal_plan"
@@ -327,6 +329,8 @@ def saved_groups(items, contributions, *, include_amounts=True):
     rows = []
     parts = {(source["id"], row["id"]): row.get("quantity_parts")
              for source in contributions for row in source.get("items", [])} if include_amounts else {}
+    additions = {c["id"]: dict(r, source=c["id"]) for c in contributions
+                 if c.get("added_by_user") for r in c["items"]}
     for group in groups(items):
         members = group.pop("members")
         group["ids"] = [m["id"] for m in members]
@@ -342,9 +346,11 @@ def saved_groups(items, contributions, *, include_amounts=True):
                                     ingredient=member["name"], item_key=member["id"], quantity=source["quantity"],
                                     parts=parts.get((source["id"], member["id"])),
                                     amount_unspecified=source.get("amount_unspecified")))
+                if source["id"] in additions:
+                    sources[-1]["addition"] = additions[source["id"]]
         group.update(summarize(group["name"], sources))
         for detail in group["sources"]:
-            detail["kind"] = "meal_plan"
+            detail.setdefault("kind", "meal_plan")
         rows.append(group)
     return rows
 

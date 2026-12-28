@@ -38,7 +38,8 @@ def project(rows, list_id, document, *, editing=False):
         row["quantity_id"] = item
         basis = row.pop("quantity_basis", None)
         if not basis:
-            continue
+            # Exact totals can also have a shopper-selected purchase quantity.
+            basis = workspace.key(row["name"], row.get("totals"), row["sources"])
         if editing:
             row["_basis"] = basis
             row["_original"] = row["primary"]
@@ -47,6 +48,7 @@ def project(rows, list_id, document, *, editing=False):
             saved = None
         row["quantity_version"] = workspace.key(item, basis, saved)
         if saved:
+            row["calculated"] = row["primary"]
             row["primary"] = saved["primary"]
 
 

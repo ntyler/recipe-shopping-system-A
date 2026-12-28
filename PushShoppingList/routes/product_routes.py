@@ -48,7 +48,11 @@ def shopping_workspace():
             return jsonify(ok=False, error="Invalid shopping action."), 400
     try:
         view = request.args.get("view") if body is None else ""
-        if view == "addresses" or body and body.get("action") == "address":
+        if body and body.get("action") == "preview_items":
+            # Stateless parsing only. Commit rechecks list, revision and duplicates.
+            from PushShoppingList.services.shopping_editor import preview_items
+            data = preview_items(body)
+        elif view == "addresses" or body and body.get("action") == "address":
             from PushShoppingList.services import home_address_service as addresses
             if body:
                 if not isinstance(body.get("id"), str) or not addresses.use_saved_home_address(body["id"]):
@@ -63,7 +67,7 @@ def shopping_workspace():
             data = shopping.workspace(body, include_amounts=cart)
             # Only the open drawer needs recipe quantities. Resolve them outside
             # the workspace locks and keep routine header refreshes inexpensive.
-            if cart and data["active"] == "current":
+            if cart and data.get("active") == "current":
                 shopping.include_current_amounts(data["rows"])
     except shopping.Changed as error:
         return jsonify(ok=False, error=str(error)), 409

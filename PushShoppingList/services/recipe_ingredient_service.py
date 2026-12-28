@@ -266,6 +266,14 @@ def remove_unused_ingredients_from_shopping_list(removed_ingredients, remaining_
     if not keys_to_remove:
         return
 
+    # Removing a recipe must not discard independent shopping additions.
+    from .meal_plan_shopping_service import load_shopping_plans
+    from .storage_service import active_user_id
+    if active_user_id():
+        manual = {ingredient_key(row["name"]) for record in load_shopping_plans()["lists"]
+                  if record["id"] == "current" for source in record["contributions"]
+                  if source.get("added_by_user") for row in source["items"]}
+        keys_to_remove -= manual
     filtered_items = []
 
     for item in load_items():

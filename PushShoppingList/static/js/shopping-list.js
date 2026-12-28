@@ -26,8 +26,17 @@
     const activeKey = scope + "active";
     let active = safeStorageGet(localStorage, activeKey) || "section";
     let data, pending, recipeLoad, editData, prices, markers, controller, epoch = 0;
-    let amountRequest = 0;
-    let search, sort, fold, display, notices, count, restoreToken = 0, dirty = false;
+    let amountRequest = 0, initialAmounts;
+    // The drawer and this page share the current-list projection on first paint.
+    // Only hand off one in-flight or just-completed read, never a previous list.
+    function takeInitialAmounts() {
+        const pending = initialAmounts;
+        initialAmounts = null;
+        if (!pending || page.hidden || performance.now()-pending.start>2500) return null;
+        return pending.read.then(result=>pending.version===epoch && pending.serial===amountRequest
+            ? result.groups : null, ()=>null);
+    }
+    let search, sort, fold, display, notices, count, restoreToken = 0;
 
     function notice(key, text, retry) {
         const box = find('[data-sl-notice="' + key + '"]') || node("div");
@@ -159,9 +168,6 @@
                 event.target.click();
             }
         });
-        const raw = page.querySelector("#editItemsSection textarea");
-        raw?.addEventListener("input",()=>{dirty = true;});
-        if (raw) raw.form?.addEventListener("submit",()=>{dirty = false;});
         restoreViewBehaviorSettings();
     }
 
@@ -557,7 +563,9 @@
         const serial = view==="amounts" ? ++amountRequest : null;
         try {
             const incremental = view==="food-rules" && window.TextDecoderStream;
-            const result = await request(incremental?"review-lines":view,controller.signal);
+            const read = request(incremental?"review-lines":view,controller.signal);
+            if (serial===1) initialAmounts={read,version,serial,start:performance.now()};
+            const result = await read;
             await toolsReady;
             if (version!==epoch || (serial && serial!==amountRequest)) return;
             if (incremental) return notice(view);
@@ -614,8 +622,6 @@
                 row.text = [row.name,row.section,...row.members,...row.members.map(n=>data.members[n].buy)].join(" ").toLowerCase();
             }
             for (const el of document.querySelectorAll("[data-shopping-count]")) el.textContent=result.groups.length;
-            const raw=page.querySelector("#editItemsSection textarea");
-            if (raw && !dirty && result.raw!=null) raw.value = result.raw;
             notice("index");
             find("[data-st-switch]").textContent="Loading quantities…";
             notice("food-rules","Checking food rules…");
@@ -696,7 +702,7 @@
         view.collection.reveal([...view.el.querySelectorAll("[data-recipe-view-card]")].indexOf(target));
         render(view);
     }
-    window.shoppingList = {open,refresh,show,reveal,checkedItems,clearChecked,updated,ready:()=>!!data,
+    window.shoppingList = {open,refresh,takeInitialAmounts,show,reveal,checkedItems,clearChecked,updated,ready:()=>!!data,
         recipes:async()=>{await open();return show("recipe");}};
     if (document.body.hasAttribute("data-shopping-document")) open();
 })();

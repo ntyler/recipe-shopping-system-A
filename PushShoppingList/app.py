@@ -481,8 +481,8 @@ def create_app(config=None):
         guest = is_guest_session()
         workspace = master_data_navigation.navigation(viewer, guest)
         plan_tester = bool(viewer and entitlements.current_policy(viewer["user_id"]))
-        if plan_tester:
-            # Initialize once before parallel dashboard and settings requests renew the cookie.
+        if viewer:
+            # Every signed-in page hosts the cart. Issue one token before parallel lookups can race to renew the cookie.
             from PushShoppingList.services.user_management_service import csrf_token
             csrf_token()
         return {

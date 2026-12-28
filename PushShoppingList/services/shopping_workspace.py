@@ -340,7 +340,7 @@ def workspace(body=None, *, include_amounts=False):
                 if (not all(isinstance(x, str) for x in (active, location, method)) or active not in lists
                         or method not in ("pickup", "delivery") or location and location not in places):
                     raise ValueError("Select an existing list, store and shopping method.")
-            elif body.get("action") != "quantity" or body.get("list") != active or active not in lists:
+            elif body.get("action") not in ("quantity", "edit") or body.get("list") != active or active not in lists:
                 raise ValueError("Select a valid list.")
         if active not in lists:
             active = "current"
@@ -354,10 +354,13 @@ def workspace(body=None, *, include_amounts=False):
                                      or (method == "pickup" and place.get("store") == offer["store"] and place.get("pickup") is False))
         record = lists[active]
         if body is not None:
+            if body["action"] == "edit":
+                from .shopping_editor import edit_list
+                edit_list(doc, record, items, offers, body)
             if body["action"] == "quantity":
                 update_package(record, items, offers, body)
-                if record not in doc["lists"]:
-                    doc["lists"].append(record)
+            if body["action"] in ("edit", "quantity") and record not in doc["lists"]:
+                doc["lists"].append(record)
             doc["workspace"] = dict(list=active, location=location, method=method)
             try:
                 if items != original:
@@ -380,6 +383,11 @@ def workspace(body=None, *, include_amounts=False):
             if include_amounts:
                 from .shopping_estimates import project
                 project(rows, active, doc)
+        for row in rows:
+            if not row.get("id"):
+                match = shopping_totals.identity(row["name"])
+                if match != shopping_totals.key(row["name"]):
+                    row["match"] = match
         return dict(revision=revision(), lists=[dict(id=r["id"], name=r["name"]) for r in lists.values()],
                     active=active, home=home.get("label") or "Home", places=list(places.values()), location=place.get("id", ""), method=method,
                     offers=list(offers.values()), rows=rows)

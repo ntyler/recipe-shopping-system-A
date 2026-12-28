@@ -500,13 +500,11 @@ body {
         }
 
         .recipe-entry-heading,
-        .recipe-entry-helper,
-        .edit-items-heading {
+        .recipe-entry-helper {
             text-align: center;
         }
 
-        .recipe-url-box,
-        .edit-items-box {
+        .recipe-url-box {
             background: #202425;
             border: 1px solid #555;
             color: #fff;
@@ -522,12 +520,7 @@ body {
             height: 120px;
         }
 
-        .edit-items-box {
-            min-height: 180px;
-        }
-
-        .recipe-url-box:focus,
-        .edit-items-box:focus {
+        .recipe-url-box:focus {
             border-color: #00cc66;
             box-shadow: 0 0 0 3px rgba(0,204,102,0.18);
         }

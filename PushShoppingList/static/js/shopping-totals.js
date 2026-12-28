@@ -16,16 +16,21 @@
         catch { /* Keep disclosures in memory if tab storage is full. */ }
     }
 
-    function switcher(list, rows) {
+    function switcher(list, rows, drawer=false) {
         const count = rows.filter(row=>['partial','review'].includes(row.primary?.status)).length;
         const sparkle = document.querySelector('#shopIcons')?.content.querySelector('[data-icon=sparkles]')?.innerHTML || '';
         return `<div class="st-actions"><div class="st-switch" role="group" aria-label="Shopping quantities">
             ${['Combined','Detailed'].map(text => `<button type="button" data-st-mode="${text.toLowerCase()}"
             aria-pressed="${mode(list)===text.toLowerCase()}">${text}</button>`).join('')}</div>
+            ${drawer?`<details class="le-tools" ${sessionStorage.getItem('shop-tools:'+viewer)==='open'?'open':''}>
+                <summary>${sparkle} Quantity tools</summary>`:''}
             <button type="button" class="st-estimate" data-estimate="bulk" aria-controls="shoppingReview" ${count?'':'hidden'}>
             ${sparkle}<span>Estimate missing quantities (${count})</span></button>
-            <button type="button" class="st-fix-units" data-estimate="units" aria-controls="shoppingReview">Fix missing units</button></div>`;
+            <button type="button" class="st-fix-units" data-estimate="units" aria-controls="shoppingReview">Fix missing units</button>${drawer?'</details>':''}</div>`;
     }
+    document.addEventListener('toggle',e=>{
+        if(e.target.matches?.('.le-tools')) sessionStorage.setItem('shop-tools:'+viewer,e.target.open?'open':'closed');
+    },true);
     function references(primary) {
         const links = (primary?.references||[]).filter(ref=>ref.url.startsWith('https://')).map(ref=>
             `<a target="_blank" rel="noopener noreferrer" href="${esc(ref.url)}">${esc(ref.label)}</a>`);
@@ -50,7 +55,7 @@
         return `<a href="/recipe/edit?${esc(target)}#recipe-preview"${attrs}>${label}</a>`;
     }
     function sourceNotes(source) {
-        return [source.size,source.package_size,source.preparation,source.variant,
+        return [source.addition?.notes,source.size,source.package_size,source.preparation,source.variant,
             source.purchase && 'Buy as '+source.purchase].filter(Boolean).join(' · ');
     }
     function breakdown(row, list, deferDetails=false) {
@@ -76,7 +81,7 @@
         if (!row.sources?.length && !totals.length && !explanation) return {amount:amounts, details:''};
         const approved = status==='accepted' || status==='manual';
         const edit = status==='review' && row.quantity_version;
-        const info = row.quantity_version ? esc(JSON.stringify({name:row.name,id:row.quantity_id,
+        const info = row.quantity_version && (approved || ['partial','review'].includes(status)) ? esc(JSON.stringify({name:row.name,id:row.quantity_id,
             version:row.quantity_version,primary:row.primary,totals,combination:row.combination,
             missingDemand:row.missing_demand,sources:row.sources || []})) : '';
         const amount = `<span class="st-quantity" data-quantity-id="${esc(row.quantity_id)}" data-quantity-info="${info}">
