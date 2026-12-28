@@ -14,7 +14,7 @@ from test_recipe_save_backend import RECIPE_SAVE_TEST_USER_ID, configure_recipe_
 
 def run_quick_edit(monkeypatch, tmp_path, scenario, nutrition=None, url="https://example.test/quick-edit",
                    instructions=None, equipment=None, ingredients=None, initial_cookbook=None, master_ingredients=None,
-                   cover_image=None, master_equipment=None, cookbook_sections=None, direct_preview=False):
+                   cover_image=None, master_equipment=None, cookbook_sections=None, direct_preview=False, setup_masters=None):
     configure_recipe_save_storage(monkeypatch, tmp_path)
     if master_equipment:
         recipe_master_data_service.sync_recipe_master_records(
@@ -28,6 +28,8 @@ def run_quick_edit(monkeypatch, tmp_path, scenario, nutrition=None, url="https:/
                 for item in master_ingredients
             ]},
         )
+    if setup_masters:
+        setup_masters()
     if initial_cookbook:
         monkeypatch.setattr(cookbook_service, "COOKBOOKS_FILE", tmp_path / "cookbooks.json")
         monkeypatch.setattr(recipe_edit_service, "cookbook_recipe_assignment_for_url",
@@ -708,7 +710,8 @@ def test_quick_ingredient_master_link_and_advanced_draft(monkeypatch, tmp_path):
         await tab.setViewportSize({width:390, height:844});
         await tab.reload();
         await record.locator('[data-ingredient-row-name]').fill('fine white cornmeal');
-        const refresh = page.waitForResponse(r => new URL(r.url()).pathname === '/api/master-data/ingredients/' + id + '/editor');
+        const refresh = page.waitForResponse(r => new URL(r.url()).pathname === '/api/master-data/ingredients/links'
+            && r.request().postDataJSON().details && r.request().postDataJSON().items[0].ids[0]===id);
         await record.locator('[data-ingredient-row-save]').click();
         assert((await refresh).ok());
         await page.waitForFunction(() =>
@@ -829,6 +832,9 @@ def test_quick_unit_picker_floats_and_supports_keyboard_navigation(monkeypatch, 
             await page.setViewportSize({width,height});
             await dialog.locator('[name=quantity]').focus();
             await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+            // Make the measurement row visible before measuring popup movement.
+            // At 320px it can start below the independently scrolling form.
+            await unit.scrollIntoViewIfNeeded();
             const before = await layout();
             await unit.click();
             assert.equal(await unit.getAttribute('aria-expanded'), 'true');
@@ -4411,7 +4417,8 @@ BUNDLES = r"""
         await render('Cancel');
         assert.equal(await snapshot(), draft);
         assert.equal(await preview.locator('[data-preview-scale="2"]').getAttribute('aria-pressed'), 'true');
-        assert.equal(await butter.locator('.quick-action').count(), 0);
+        // Food question buttons also exist in reading mode, independently of editing.
+        assert.equal(await butter.locator('.quick-action:not(.fq-trigger)').count(), 0);
         assert(await butter.locator(':scope > ul .recipe-task-check').isChecked());
 
         await render('Quick Edit');

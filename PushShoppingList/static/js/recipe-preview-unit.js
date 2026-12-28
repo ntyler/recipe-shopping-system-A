@@ -1,5 +1,5 @@
 import {action,setInput} from './recipe-preview-edit-controls.js';
-import {createPreviewPicker} from './recipe-preview-picker.js';
+import {createPreviewPicker, pickerCheck, pickerManagementLink} from './recipe-preview-picker.js';
 
 const key = recipeIngredientUnitKey;
 const registryUrl = '/admin/master-data/units';
@@ -44,7 +44,7 @@ function optionHtml(unit, id) {
         class="recipe-edit-ingredient-master-option${unit.selected ? ' is-selected' : ''}">
         <strong>${esc(unit.name || 'No unit')}</strong>
         <span>${esc(unit.short || '')}</span><span>${esc(unit.category || '')}</span>
-        <span class="recipe-edit-ingredient-master-check" aria-hidden="true">${recipeEditSvgIcon('check')}</span>
+        ${pickerCheck()}
     </button>`;
 }
 
@@ -57,14 +57,7 @@ function amountParts(value) {
 // Use one menu for the whole page. The popup positioner temporarily places
 // it inside the native dialog that owns the active input.
 function createUnitMenu() {
-    const manage = document.body.hasAttribute('data-can-manage-units') ? document.createElement('a') : null;
-    if (manage) {
-        manage.href = masterDataViewerUrl(registryUrl);
-        manage.target = '_blank';
-        manage.rel = 'noopener noreferrer';
-        manage.textContent = 'Manage units';
-        manage.onclick = () => closeRecipeEditRowMenus();
-    }
+    const manage = pickerManagementLink(registryUrl, 'Manage units');
     let anchor;
     const observer = new IntersectionObserver(entries => {
         if (entries.some(entry => entry.target === anchor && !entry.isIntersecting)) closeRecipeEditRowMenus();

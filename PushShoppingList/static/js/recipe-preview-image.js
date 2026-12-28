@@ -71,37 +71,37 @@ export function showPhoto(container, url, alt, empty = 'No image available') {
     image.src = url;
 }
 
-// The ingredient picker already owns the link and the master selection.
-// Keep the original image visible for comparison with a generated candidate.
-export function ingredientPhoto(form, signal) {
-    const photo = document.createElement('div');
-    photo.className = 'quick-ingredient-photo';
-    form.querySelector('[data-ingredient-hint]').after(photo);
-    bindViewer(form.closest('dialog'));
-    let version = 0;
-    return async (item, id) => {
-        const request = ++version;
-        const local = item && recipeIngredientImageUrl(item);
-        photo.hidden = !local && !id;
-        photo.replaceChildren();
-        if (photo.hidden) return;
-        let master;
-        if (id) {
-            try {
-                const response = await fetch(masterDataViewerUrl('/api/master-data/ingredients/' + id + '/editor'), {signal});
-                const data = await response.json();
-                if (response.ok && data.ok && String(data.record?.id) === id) master = data.record.image_url;
-            } catch { /* A local image is still useful when the registry is offline. */ }
+// Render both thumbnails through the same viewer. Replacing a pending image
+// detaches its handlers from the visible row even if it finishes loading later.
+export function ingredientPhoto(container) {
+    let currentUrl, currentName;
+    return (item, record) => {
+        const url = imageUrl(item && recipeIngredientImageUrl(item)) || imageUrl(record?.image_url);
+        const name = item?.ingredient || record?.name;
+        const label = url === record?.image_url ? 'Master ingredient' : sourceName(item?.ingredient_image_source);
+        if (url === currentUrl && name === currentName) {
+            const caption = container.querySelector('small');
+            if (caption && caption.textContent !== label) {
+                caption.textContent = label;
+                const image = container.querySelector('img');
+                image.alt = name + ' · ' + label;
+                image.parentElement.setAttribute('aria-label','View full size — '+image.alt);
+            }
+            return;
         }
-        if (signal.aborted || request !== version) return;
-        const url = local || master;
-        photo.hidden = !url;
+        currentUrl = url;
+        currentName = name;
+        container.replaceChildren();
+        container.hidden = !url;
         if (!url) return;
-        const label = master && url === master ? 'Master ingredient' : sourceName(item.ingredient_image_source);
-        showPhoto(photo, imageUrl(url), item.ingredient + ' · ' + label, 'Image unavailable');
+        showPhoto(container, url, name + ' · ' + label);
+        const image = container.querySelector('img');
+        image.addEventListener('error', () => {
+            if (container.contains(image)) container.hidden = true;
+        }, {once:true});
         const caption = document.createElement('small');
         caption.textContent = label;
-        photo.append(caption);
+        container.append(caption);
     };
 }
 

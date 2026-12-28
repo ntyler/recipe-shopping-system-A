@@ -2,15 +2,30 @@ import {setInput} from './recipe-preview-edit-controls.js';
 
 let nextId = 0;
 
+export function pickerManagementLink(path, text) {
+    if (!path || !document.body.hasAttribute('data-can-manage-units')) return null;
+    const link = document.createElement('a');
+    link.href = masterDataViewerUrl(path);
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = text;
+    link.onclick = () => closeRecipeEditRowMenus();
+    return link;
+}
+
+export function pickerCheck() {
+    return '<span class="recipe-edit-ingredient-master-check" aria-hidden="true">' + recipeEditSvgIcon('check') + '</span>';
+}
+
 // Keep the popup inside the native dialog and outside its scrolling form.
 // A single list can serve all of a dialog's inputs of the same kind.
 export function createPreviewPicker(box, {kind,title,options,optionHtml,empty,footer,onClose,onSelect,
-    chevron = true, openOnFocus = true}) {
+    chevron = true, openOnFocus = true, floating = false}) {
     const menu = document.createElement('div');
     menu.className = 'recipe-edit-row-menu recipe-edit-ingredient-master-menu quick-picker-menu quick-' + kind + '-menu';
     menu.hidden = true;
     const unit = kind === 'unit';
-    if (unit) menu.popover = 'manual';
+    if (unit || floating) menu.popover = 'manual';
     menu.innerHTML = '<div class="recipe-edit-ingredient-master-heading"><strong></strong><span role="status"></span></div>'
         + '<div class="recipe-edit-ingredient-master-list" role="listbox"></div>';
     menu.querySelector('strong').textContent = title;
@@ -25,7 +40,7 @@ export function createPreviewPicker(box, {kind,title,options,optionHtml,empty,fo
     box.append(menu);
     let matches, filtering, initial, cancelled;
     menu.onPickerClose = field => {
-        if (unit) menu.hidePopover?.();
+        if (unit || floating) menu.hidePopover?.();
         onClose?.(field,cancelled,initial);
     };
     function show(field, filter = false) {
@@ -88,7 +103,7 @@ export function createPreviewPicker(box, {kind,title,options,optionHtml,empty,fo
             field.focus({preventScroll:true});
         } else if (event.key === 'Enter' && event.target === field) {
             event.preventDefault();
-            if (unit) event.stopPropagation();
+            if (unit || floating) event.stopPropagation();
             const active = list.querySelector('.is-active');
             if (active) active.click();
             else closeRecipeEditRowMenus();
@@ -106,7 +121,10 @@ export function createPreviewPicker(box, {kind,title,options,optionHtml,empty,fo
         box.addEventListener('close', event => {
             if (!menu.hidden && event.target.contains(menu)) closeRecipeEditRowMenus();
         }, true);
-    } else box.addEventListener('close', () => controller.abort(), {once:true});
+    } else box.addEventListener('close', () => {
+        if (!menu.hidden) closeRecipeEditRowMenus();
+        controller.abort();
+    }, {once:true});
 
     function bind(field) {
         field.dataset.quickPicker = kind;

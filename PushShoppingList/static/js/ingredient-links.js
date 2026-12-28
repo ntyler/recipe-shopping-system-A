@@ -18,8 +18,8 @@
             ? item.master_ids : [item.ingredient_id || item.master_ingredient_id].filter(Boolean);
         return `<span data-im-name="${esc(name)}" data-im-ids="${esc(ids.join(','))}" data-im-mode="${mode}">${mode==='name'?esc(label):''}</span>`;
     }
-    async function post(body) {
-        const response = await fetch(endpoint, {method:'POST', cache:'no-store',
+    async function post(body, signal) {
+        const response = await fetch(endpoint, {method:'POST', cache:'no-store', signal,
             headers:{'Content-Type':'application/json','X-CSRF-Token':csrf}, body:JSON.stringify(body)});
         if (!response.ok) throw new Error(response.status===409 ? 'Already linked. Close to refresh.' : 'Could not load this ingredient. Try again.');
         return response.json();
@@ -221,7 +221,11 @@
         scan(document.body);
     }
     window.addEventListener('pageshow', event => { if (event.persisted) refresh(); });
-    window.IngredientLinks = {markup, url, refresh};
+    async function details(items, signal) {
+        const {results} = await post({action:'resolve', details:true, items}, signal);
+        return results.map(({matches, stale}) => !stale && matches.length === 1 ? matches[0] : null);
+    }
+    window.IngredientLinks = {markup, url, refresh, details};
     scan(document.body);
     new MutationObserver(changes => {
         for (const change of changes) {

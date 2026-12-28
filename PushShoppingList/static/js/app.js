@@ -54130,7 +54130,7 @@ function chooseRecipeIngredientMasterOption(button) {
     if (!input.recipeIngredientDraft) input.blur?.();
     if (targetField === "purchasable_item") {
         if (input.recipeIngredientDraft) {
-            input.recipeIngredientDraft.pick(name, button.dataset.masterIngredientId);
+            input.recipeIngredientDraft.pick(name, button.dataset.masterIngredientId, selectedMaster);
             return false;
         }
         setRowFieldValue(row, "purchasable_item", name, { dispatch: false });
@@ -54221,7 +54221,7 @@ function chooseRecipeIngredientMasterOption(button) {
         });
     }
     if (input.recipeIngredientDraft) {
-        input.recipeIngredientDraft.pick(masterFieldValues, match);
+        input.recipeIngredientDraft.pick(masterFieldValues, match, selectedMaster);
         return false;
     }
     if (row.ingredientDraftName !== undefined) row.ingredientDraftName = name;
@@ -58494,6 +58494,7 @@ function positionRecipeEditPopupMenu(menu, button) {
     const margin = isIngredientOptionsMenu ? 16 : 8;
     const gap = isIngredientOptionsMenu ? 10 : 6;
     const unitMenu = menu.classList.contains("quick-unit-menu");
+    const floatingPicker = unitMenu || menu.matches(".quick-picker-menu[popover]");
     const dialog = unitMenu ? button.closest("dialog[open]") : button.closest(".recipe-edit-dialog, [data-recipe-ingredient-edit-panel][open], [data-recipe-edit-cover-dialog][open], dialog.preview-edit-dialog[open]");
     const ingredientCard = isIngredientOptionsMenu
         ? button.closest(".recipe-edit-tabs-card")
@@ -58502,7 +58503,7 @@ function positionRecipeEditPopupMenu(menu, button) {
 
     menu.classList.add("recipe-edit-floating-menu");
     portalRecipeEditPopupMenu(menu, button);
-    if (unitMenu && menu.showPopover && !menu.matches(":popover-open")) menu.showPopover();
+    if (floatingPicker && menu.showPopover && !menu.matches(":popover-open")) menu.showPopover();
     menu.style.left = "0px";
     menu.style.top = "0px";
     menu.style.right = "auto";

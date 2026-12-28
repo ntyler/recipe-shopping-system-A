@@ -523,6 +523,13 @@ def test_master_ingredient_navigation_is_scoped_explicit_and_read_only(shop):
     assert {r["id"] for r in multi["matches"]} == {lemon, soda}
     assert missing == {"matches":[], "stale":False}
     assert stale == foreign == {"matches":[], "stale":True}
+    detail = post(action="resolve", details=True, items=[dict(name="Fizz"),dict(name="Other",ids=[private])])
+    assert detail.status_code == 200 and detail.cache_control.no_store
+    match, missing = detail.json["results"]
+    assert match["matches"][0]["aliases"] == ["Fizz"]
+    assert "store_section_source" in match["matches"][0] and "image_url" in match["matches"][0]
+    assert missing == foreign
+    assert post(action="resolve", details=True, items=[dict(name="Fizz")]*3).status_code == 400
     assert post(action="link", name="Fizzy", ingredient_id=soda).status_code == 400
     assert post(action="link", name="Fizzy", ingredient_id=private, confirm=True).status_code == 404
     assert post(action="link", name="Fizzy", ingredient_id=soda, confirm=True).status_code == 200

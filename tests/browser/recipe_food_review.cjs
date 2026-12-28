@@ -28,6 +28,8 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
     const bar = page.locator('dialog.fra[open]');
     const shield = page.locator('.food-review-toggle');
     const button = (root,name) => root.getByRole('button',{name,exact:true});
+    const undoButton = page.locator('[data-history-step=undo]');
+    const redoButton = page.locator('[data-history-step=redo]');
     const clean = async () => assert.equal(await page.locator('.food-review-bar,.food-review-icon,.food-shopping-icon,.rule-matrix').count(),0);
     const status = async (kind,count) => {
         const badge = count ? ':has(.food-review-count:text-is("'+count+'"))' : ':not(:has(.food-review-count))';
@@ -473,11 +475,11 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             page.once('dialog',dialog => dialog.accept());
             await sauce.getByRole('button',{name:/Delete .*ingredient/i}).click();
             await status('clear',0);
-            await button(head,'Undo').click();
+            await undoButton.click();
             await status('review',1);
-            await button(head,'Redo').click();
+            await redoButton.click();
             await status('clear',0);
-            await button(head,'Undo').click();
+            await undoButton.click();
             await status('review',1);
             await recheck();
             await bar.waitFor();
@@ -538,9 +540,9 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             page.once('dialog', dialog => dialog.accept());
             await row.getByRole('button',{name:/Delete .*ingredient/i}).click();
             await status('clear',0);
-            await button(head,'Undo').click();
+            await undoButton.click();
             await status('conflict',1);
-            await button(head,'Redo').click();
+            await redoButton.click();
             await status('clear',0);
             const removed = page.waitForRequest(req => req.url().endsWith('/api/recipe_preview'));
             await recheck();
@@ -768,7 +770,6 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             return;
         }
         if (scenario === 'alignment') {
-            const head = page.locator('.recipe-preview-heading');
             const ingredients = page.locator('.recipe-preview-ingredients');
             const group = ingredients.locator('.recipe-preview-choice-group');
             const rows = group.locator('li[data-quick-kind=component]');
@@ -825,9 +826,9 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await status('conflict',1);
             await ingredients.locator('[data-ingredient-view=detailed]').click();
             await group.locator('summary').click();
-            await button(head,'Undo').click();
+            await undoButton.click();
             await status('clear',0);
-            await button(head,'Redo').click();
+            await redoButton.click();
             await status('conflict',1);
             await recheck();
             await close();
@@ -913,7 +914,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await check();
             await done();
             assert.equal(await snapshot(),original);
-            assert(await button(head,'Undo').isDisabled());
+            assert(await undoButton.isDisabled());
             await group.locator('summary').click();
             await editFromAssessment(item.locator('.fra-row-action'));
             assert.equal(await panel.locator('[name=ingredient]').inputValue(),'gluten');
@@ -968,9 +969,9 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await done();
             await count('selected');
             assert.equal(await snapshot(),unsaved);
-            await button(head,'Undo').click();
+            await undoButton.click();
             await count('alternative');
-            await button(head,'Redo').click();
+            await redoButton.click();
             await count('selected');
             await group.locator('input[value=broth]').check();
             await count('alternative');
@@ -1029,7 +1030,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 assert.equal(await selected.locator('.recipe-preview-amount').innerText(), '2 cups');
                 assert.match(await selected.locator('.recipe-task-text').innerText(), /fish broth/);
                 await shot('expanded-broth');
-                await button(head,'Undo').click();
+                await undoButton.click();
                 await group.waitFor({state:'detached'});
                 await warning.waitFor();
                 console.log(JSON.stringify({errors}));
@@ -1126,7 +1127,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 await warning.waitFor();
                 assert.equal(await group.count(),0);
                 await page.setViewportSize({width:1440,height:900});
-                await button(head,'Redo').click();
+                await redoButton.click();
                 await expanded.waitFor();
                 assert.equal(await group.locator('summary .recipe-preview-selection:visible').innerText(),'water');
                 await shot('expanded-desktop');
@@ -1202,9 +1203,9 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
         assert.equal(await page.locator('li[data-quick-kind=ingredient]:visible').count(),3);
         await page.setViewportSize({width:1440,height:900});
         const head = page.locator('.recipe-preview-heading');
-        await button(head, 'Undo').click();
+        await undoButton.click();
         await warning.waitFor();
-        await button(head,'Redo').click();
+        await redoButton.click();
         await warning.waitFor({state:'detached'});
         await editFromAssessment(conflict);
         const field = panel.locator('[name=ingredient]');
@@ -1216,7 +1217,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
         const selected = page.locator('.recipe-preview-choice-option[data-selected=true]');
         assert.match(await selected.innerText(), /citric acid/);
         assert.match(await page.locator('.recipe-preview-choice-option[data-selected=false]').innerText(), /lemon juice/);
-        await button(head, 'Undo').click();
+        await undoButton.click();
         await page.locator('.recipe-preview-choice-group').waitFor({state:'detached'});
         await editFromAssessment(conflict);
         await field.fill('lemon juice');

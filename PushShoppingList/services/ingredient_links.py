@@ -19,9 +19,9 @@ def _id(value):
     return int(text)
 
 
-def resolve(items):
+def resolve(items, *, details=False):
     """Match explicit references first. Never let a stale ID fall through to a different record."""
-    if not isinstance(items, list) or len(items) > 100:
+    if not isinstance(items, list) or len(items) > (2 if details else 100):
         raise BadRequest("Invalid ingredient batch.")
     keys, wanted, names = [], set(), set()
     for item in items:
@@ -34,7 +34,7 @@ def resolve(items):
             wanted.update(ids)
         else:
             names.add(name)
-    if len(wanted) > 500:
+    if len(wanted) > (2 if details else 500):
         raise BadRequest("Too many ingredient references.")
 
     owner = master.scoped_recipe_user_id()
@@ -67,6 +67,32 @@ def resolve(items):
                     f"SELECT id, name FROM ingredients WHERE user_id=? AND id IN ({marks})",
                     (owner, *wanted),
                 )}
+                # Quick Edit only uses unambiguous matches. Keep normal link batches
+                # small and avoid loading the master editor's entire registry.
+                if details:
+                    ids = set()
+                    for name, explicit in keys:
+                        targets = explicit or by_name[name]
+                        if len(targets) == 1:
+                            ids.update(targets)
+                    ids.intersection_update(records)
+                    if ids:
+                        marks = ",".join("?" for _ in ids)
+                        fields = ("id", "image_url", "store_section", "store_section_source",
+                                  "store_section_user_confirmed", "store_section_confidence",
+                                  "store_section_rule", "store_section_reason", "classifier_version")
+                        columns = master.recipe_master_column_names(db, "ingredients")
+                        projection = ", ".join(field for field in fields if field in columns)
+                        for row in db.execute(
+                            f"SELECT {projection} FROM ingredients WHERE user_id=? AND id IN ({marks})",
+                            (owner, *ids),
+                        ):
+                            records[row["id"]].update(dict(row), aliases=[])
+                        for row in db.execute(
+                            f"SELECT ingredient_id, alias_name FROM ingredient_aliases WHERE user_id=? AND ingredient_id IN ({marks})",
+                            (owner, *ids),
+                        ):
+                            records[row[0]]["aliases"].append(row[1])
 
     result = []
     for name, ids in keys:

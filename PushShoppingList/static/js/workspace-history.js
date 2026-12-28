@@ -411,7 +411,11 @@
     const observer = new MutationObserver(update);
     document.querySelectorAll('[data-app-page-workspace], [data-app-home-dashboard], #shopCart, #recipePreviewPage, #settingsLanguagePanel, #settingsKeyboardShortcutsPanel, #recipeEditForm, #rulesCard').forEach(el=>
         observer.observe(el,{attributes:true,attributeFilter:['hidden','open','inert']}));
-    document.addEventListener('toggle',e=>{if(e.target.matches('dialog')) update();},true);
+    // A modal can remove itself on close before the queued toggle reaches
+    // document. Recheck the active history even when no edit was committed.
+    const dialogChanged = event => { if (event.target.matches('dialog')) update(); };
+    document.addEventListener('toggle', dialogChanged, true);
+    document.addEventListener('close', dialogChanged, true);
     window.addEventListener('hashchange',update);
     window.addEventListener('popstate',update);
     if (channel) channel.onmessage = ({data})=>{

@@ -1,8 +1,8 @@
-import {action, dialog, input, select} from './recipe-preview-edit-controls.js';
+import {action, dialog, fitDialog, input, select} from './recipe-preview-edit-controls.js';
 import {mountFoodReview} from './recipe-preview-review.js';
 import {bindUnitPicker} from './recipe-preview-unit.js';
-import {createPreviewPicker} from './recipe-preview-picker.js';
-import {bindGeneration, ingredientPhoto} from './recipe-preview-image.js';
+import {createPreviewPicker, pickerCheck, pickerManagementLink} from './recipe-preview-picker.js';
+import {bindGeneration, bindViewer, ingredientPhoto} from './recipe-preview-image.js';
 
 export function masterId(item) {
     const id = String(item.ingredient_id || item.master_ingredient_id || '');
@@ -124,64 +124,165 @@ export function openIngredientMaster(id, search) {
     if (url) window.open(url, '_blank', 'noopener,noreferrer');
 }
 
+const normalizedName = value => String(value || '').trim().replace(/\s+/g,' ').toLowerCase();
+const sectionKey = recipeIngredientStoreSectionKey;
+
+function sectionOverridden(item) {
+    return item.store_section_source === 'recipe_override' || recipeIngredientMatchFlag(item.store_section_custom);
+}
+
+function bindSectionSource(form, draft) {
+    const field = form.elements.store_section;
+    const hint = form.querySelector('#quick-section-source');
+    const reset = form.querySelector('[data-reset-section]');
+    let master;
+    const overridden = () => {
+        const selection = field.resolve();
+        return sectionOverridden(draft) || (!!selection && sectionKey(selection.value) !== sectionKey(draft.store_section));
+    };
+    const masterSources = ['manual','user_master_data'];
+    const legacy = source => !source || source === 'legacy';
+    function display(record) {
+        master = record;
+        const selected = field.resolve()?.value;
+        const source = master?.store_section_source;
+        const trusted = master?.store_section && (masterSources.includes(source)
+            || (legacy(source) && recipeIngredientMatchFlag(master.store_section_user_confirmed)));
+        const draftSource = draft.store_section_source;
+        const inherited = trusted && sectionKey(selected) === sectionKey(master.store_section)
+            && (masterSources.includes(draftSource) || (legacy(draftSource) && draft.match_source === 'ingredient master data'));
+        reset.hidden = !trusted || !overridden();
+        hint.textContent = !selected ? 'Unassigned' : overridden() ? 'Recipe override' : inherited ? 'Inherited from master'
+            : draftSource === 'ai' ? 'AI suggestion'
+            : ['deterministic_rule','global_master_data'].includes(draftSource) ? 'Automatically classified'
+            : 'Unconfirmed';
+    }
+    field.addEventListener('input', () => display(master));
+    reset.onclick = () => {
+        if (reset.hidden || !master) return;
+        // Reset only this draft. A confirmed master default is not a
+        // user-confirmed override on the recipe.
+        Object.assign(draft, {
+            store_section:master.store_section, store_section_source:'user_master_data',
+            store_section_user_confirmed:'false', store_section_custom:'false', store_section_save_to_master:'false',
+            store_section_confidence:master.store_section_confidence ?? 1,
+            store_section_rule:master.store_section_rule || 'master.user_exact',
+            store_section_reason:master.store_section_reason || '', classifier_version:master.classifier_version || '',
+        });
+        field.setValue(draft.store_section);
+        display(master);
+    };
+    return {display, overridden};
+}
+
+// The two controls share one small, account-scoped lookup per dialog. Explicit
+// master choices take precedence over names. Ambiguous names stay unlinked.
 function bindIngredientPicker(form, draft, generation, refreshReview) {
     const box = form.closest('dialog');
     const field = form.elements.ingredient;
     const buy = form.elements.purchasable_item;
     const store = form.elements.store_section;
+    const section = bindSectionSource(form,draft);
+    const controller = new AbortController();
+    const {signal} = controller;
+    const hint = form.querySelector('[data-ingredient-hint]');
+    const showIngredient = ingredientPhoto(form.querySelector('.quick-ingredient-photo'));
+    const showPurchase = ingredientPhoto(form.querySelector('.quick-buy-photo'));
+    bindViewer(box);
     let previousName = field.value;
-    let followsName = !buy.value || buy.value === previousName;
-    let storeEdited = recipeIngredientMatchFlag(draft.store_section_custom) || draft.store_section_source === 'recipe_override';
-    store.addEventListener('input', () => { storeEdited = true; });
-    const openBuy = action('Open Buy As master ingredient', () => openIngredientMaster(buy.dataset.masterId, buy.value), 'external', '');
-    openBuy.disabled = true;
-    buy.closest('label').after(openBuy);
-    buy.recipeIngredientDraft = {
-        id:() => buy.dataset.masterId || '',
-        pick(name,id) {
-            buy.value = name;
-            buy.dispatchEvent(new Event('input',{bubbles:true}));
-            closeRecipeEditRowMenus();
-            buy.dataset.masterId = id || '';
-            buy.dataset.selectedName = name;
-            openBuy.disabled = !id;
-        },
+    let followsName = !buy.value || normalizedName(buy.value) === normalizedName(previousName);
+    let chosenBuy = '', timer, revision = 0;
+    const records = new Map();
+    const names = new Map();
+    const currentId = () => field.value.trim() === draft.ingredient ? masterId(draft) : '';
+    const remember = (id,record) => {
+        if (id && record) records.set(String(id), {...record, id:String(id)});
     };
-    buy.dataset.recipeIngredientMasterField = 'purchasable_item';
-    bindRecipeIngredientMasterPicker(buy);
-    buy.addEventListener('input', () => {
-        followsName = false;
-        delete buy.dataset.selectedName;
-        delete buy.dataset.masterId;
-        openBuy.disabled = true;
-    });
     const open = action('Open master ingredient', () => {
         openIngredientMaster(currentId(), draft.master_ingredient_name || draft.master_normalized_name || draft.ingredient);
     }, 'external', 'Open master');
     open.classList.add('quick-open-master');
     field.closest('label').after(open);
-    const hint = form.querySelector('[data-ingredient-hint]');
-    const controller = new AbortController();
-    const {signal} = controller;
-    const showPhoto = ingredientPhoto(form, signal);
-    const currentId = () => field.value.trim() === draft.ingredient ? masterId(draft) : '';
+    const openBuy = action('Open Buy As master ingredient', () => openIngredientMaster(buy.dataset.masterId, buy.value), 'external', '');
+    buy.closest('label').after(openBuy);
+
+    function render() {
+        const primary = records.get(currentId());
+        const item = field.value.trim() === draft.ingredient ? draft : null;
+        showIngredient(item,primary);
+        section.display(primary);
+        const name = normalizedName(buy.value);
+        const id = chosenBuy || (name && name === normalizedName(field.value) ? currentId() : names.get(name));
+        const same = id && currentId() ? id === currentId() : name === normalizedName(field.value)
+            || [primary?.name,...(primary?.aliases || [])].some(value => normalizedName(value) === name);
+        const purchase = records.get(id);
+        buy.dataset.masterId = name ? (id || (same && currentId()) || '') : '';
+        openBuy.disabled = !buy.dataset.masterId;
+        showPurchase(null,name && !same ? purchase : null);
+    }
+
+    async function lookup(version) {
+        if (!window.IngredientLinks?.details || signal.aborted || version!==revision) return;
+        const refs = [];
+        const add = (name,id) => {
+            if (!name || name.length>250 || (id ? records.has(id) : names.has(normalizedName(name)))) return;
+            refs.push({name,ids:id?[id]:[]});
+        };
+        const id = currentId();
+        if (id) add(field.value.trim(),id);
+        if (chosenBuy || normalizedName(buy.value)!==normalizedName(field.value)) add(buy.value.trim(),chosenBuy);
+        if (!refs.length) return;
+        try {
+            const matches = await window.IngredientLinks.details(refs,signal);
+            if (signal.aborted || version!==revision) return;
+            matches.forEach((record,i) => {
+                const ref = refs[i];
+                if (ref.ids.length && String(record?.id)!==ref.ids[0]) return;
+                if (!ref.ids.length) names.set(normalizedName(ref.name),record ? String(record.id) : '');
+                if (record) remember(record.id,record);
+            });
+            render();
+        } catch { /* The draft and any local image remain usable offline. */ }
+    }
+    function refresh(delay = 0) {
+        clearTimeout(timer);
+        const version = ++revision;
+        render();
+        if (delay) timer = setTimeout(()=>lookup(version),delay);
+        else lookup(version);
+    }
+    buy.recipeIngredientDraft = {
+        id:() => buy.dataset.masterId || '',
+        pick(name,id,record) {
+            buy.value = name;
+            chosenBuy = String(id || '');
+            remember(chosenBuy,record);
+            followsName = chosenBuy && currentId() ? chosenBuy === currentId() : normalizedName(name)===normalizedName(field.value);
+            refresh();
+        },
+    };
+    buy.dataset.recipeIngredientMasterField = 'purchasable_item';
+    bindRecipeIngredientMasterPicker(buy);
+    buy.addEventListener('input', () => {
+        chosenBuy = '';
+        followsName = !buy.value.trim() || normalizedName(buy.value)===normalizedName(field.value);
+        refresh(220);
+    });
+
     const update = () => {
         if (previousName !== field.value && followsName) {
             buy.value = field.value;
-            delete buy.dataset.masterId;
+            chosenBuy = '';
         }
         previousName = field.value;
-        if (followsName) {
-            buy.dataset.masterId = currentId();
-            openBuy.disabled = !currentId();
-        }
         generation?.sync();
-        showPhoto(field.value.trim() === draft.ingredient ? draft : null, currentId());
         open.disabled = !currentId();
         open.title = open.disabled ? 'Select a master ingredient to open its record' : 'Open master ingredient';
         hint.textContent = open.disabled ? 'Select a match to open its master record, or keep a custom name.' : '';
+        refresh();
     };
-    const pick = (fields, match) => {
+    const pick = (fields, match, record) => {
+        remember(fields.ingredient_id,record);
         if (fields.ingredient !== draft.ingredient) {
             if (draft.original_text && !draft.source_text) draft.source_text = draft.original_text;
             delete draft.original_text;
@@ -194,12 +295,13 @@ function bindIngredientPicker(form, draft, generation, refreshReview) {
             delete draft.purchase_group;
         }
         delete draft.master_ingredient_id;
-        if (storeEdited) {
+        const preserveSection = section.overridden();
+        if (preserveSection) {
             for (const key of Object.keys(fields)) if (key.startsWith('store_section') || key === 'classifier_version') delete fields[key];
         }
         Object.assign(draft, fields, match);
         field.value = fields.ingredient;
-        if (!storeEdited) store.setValue(draft.store_section);
+        if (!preserveSection) store.setValue(draft.store_section);
         update();
         refreshReview?.();
     };
@@ -220,55 +322,60 @@ function bindIngredientPicker(form, draft, generation, refreshReview) {
     form.addEventListener('focusin', event => { if (event.target !== document.getElementById('recipeIngredientMasterMenu')?.recipeEditAnchorButton) closePicker(); });
     box.addEventListener('close', () => {
         closePicker();
+        clearTimeout(timer);
         controller.abort();
     }, {once:true});
     window.visualViewport?.addEventListener('resize', handleRecipeEditRowMenuScrollOrResize, {signal});
     window.visualViewport?.addEventListener('scroll', handleRecipeEditRowMenuScrollOrResize, {signal});
 
-    // The registry notifies other tabs only after an explicit master save.
-    // Refresh by id and ignore results for a name edited while awaiting it.
-    let version = 0;
+    // Refresh only the changed record, never a whole ingredient registry.
     window.addEventListener('storage', async event => {
-        if (event.key !== RECIPE_EDIT_INGREDIENT_MASTER_VERSION_STORAGE_KEY) return;
-        const id = currentId();
-        if (!id || !event.newValue?.startsWith(id + ':')) return;
-        const request = ++version;
+        if (event.key !== RECIPE_EDIT_INGREDIENT_MASTER_VERSION_STORAGE_KEY || !event.newValue) return;
+        const id = event.newValue.split(':')[0];
+        if (!id || (id !== currentId() && id !== buy.dataset.masterId)) return;
+        const primary = id === currentId();
+        records.delete(id);
+        names.clear();
+        const version = ++revision;
         try {
-            const response = await fetch(masterDataViewerUrl(`/api/master-data/ingredients/${id}/editor`), {signal});
-            const result = await response.json();
-            if (signal.aborted || currentId() !== id || request !== version) return;
-            if (response.status === 404) {
-                delete draft.ingredient_id;
-                delete draft.master_ingredient_id;
+            const [record] = await window.IngredientLinks.details([{name:primary?field.value:buy.value,ids:[id]}],signal);
+            if (signal.aborted || version!==revision) return;
+            if (!record) {
+                if (primary) {
+                    delete draft.ingredient_id;
+                    delete draft.master_ingredient_id;
+                }
+                if (id===chosenBuy) chosenBuy = '';
                 return update();
             }
-            const record = result.record;
-            if (!response.ok || !result.ok || String(record?.id) !== id) throw new Error();
-            const name = record.name || record.normalized_name;
-            if (draft.purchasable_item === draft.ingredient) draft.purchasable_item = name;
-            Object.assign(draft, {ingredient:name, parsed_name:name, normalized_name:record.normalized_name,
-                master_normalized_name:record.normalized_name, master_ingredient_name:name,
-                matched_master_ingredient:record.normalized_name, ingredient_image_url:record.image_url});
-            if (!storeEdited) {
-                draft.store_section = record.store_section;
-                store.setValue(draft.store_section);
+            remember(id,record);
+            if (primary) {
+                const name = record.name;
+                Object.assign(draft, {ingredient:name, parsed_name:name, normalized_name:normalizedName(name),
+                    master_normalized_name:normalizedName(name), master_ingredient_name:name,
+                    matched_master_ingredient:normalizedName(name), ingredient_image_url:record.image_url});
+                if (!section.overridden()) {
+                    draft.store_section = record.store_section;
+                    draft.store_section_source = record.store_section_source;
+                    store.setValue(draft.store_section);
+                }
+                field.value = name;
+            } else {
+                buy.value = record.name;
+                chosenBuy = id;
             }
-            field.value = name;
             update();
         } catch {
-            if (!signal.aborted && currentId() === id) hint.textContent = 'Could not refresh the master record. Your edits are still here.';
+            if (!signal.aborted && version===revision) hint.textContent = 'Could not refresh the master record. Your edits are still here.';
         }
     }, {signal});
     update();
     update.reset = () => {
         previousName = field.value;
-        buy.value = draft.purchasable_item || draft.buy_as || '';
-        followsName = !buy.value || buy.value === previousName;
-        if (buy.dataset.selectedName !== buy.value) {
-            delete buy.dataset.masterId;
-            openBuy.disabled = true;
-        }
-        storeEdited = recipeIngredientMatchFlag(draft.store_section_custom) || draft.store_section_source === 'recipe_override';
+        const nextBuy = draft.purchasable_item || draft.buy_as || '';
+        if (buy.value !== nextBuy) chosenBuy = '';
+        buy.value = nextBuy;
+        followsName = !buy.value || normalizedName(buy.value) === normalizedName(previousName);
         store.setValue(draft.store_section);
         form.elements.section.setValue(recipeIngredientTypeValue(draft));
         update();
@@ -279,11 +386,11 @@ function bindIngredientPicker(form, draft, generation, refreshReview) {
 // Reuse the preview listbox and the same registry options as Advanced Edit.
 function bindDetails(form, item) {
     const box = form.closest('dialog');
-    function bind(field, title, options, current, custom = false) {
+    function bind(field, title, options, current, path) {
         const select = document.createElement('select');
         select.innerHTML = options;
         const entries = Array.from(select.options, opt => ({value:opt.value, name:opt.textContent}));
-        const store = field.name === 'store_section';
+        const store = field.name === 'store_section', custom = field.name === 'size';
         const key = store ? recipeIngredientStoreSectionKey : recipeIngredientTypeKey;
         const match = value => entries.find(entry => key(entry.name) === key(value) || key(entry.value) === key(value));
         field.resolve = () => match(field.value);
@@ -299,15 +406,29 @@ function bindDetails(form, item) {
         field.setValue(current);
         field.addEventListener('input', icon);
         const picker = createPreviewPicker(box, {
-            kind:field.name, title, empty:custom ? 'Keep this size' : 'Choose an existing value',
+            kind:field.name, title, floating:true,
+            footer:pickerManagementLink(path,'Manage '+title.toLowerCase()),
+            empty:custom ? 'No matches. Keep this size or choose another.' : 'No matching '+title.toLowerCase(),
             options:(value,filter) => {
-                const matches = entries.filter(entry => !filter || key(entry.name).includes(key(value)));
-                return {matches,status:matches.length + ' results'};
+                const query = filter ? key(value) : '';
+                const matches = entries.filter(entry => !query || [entry.name,entry.value].some(term=>key(term).includes(query)));
+                const selected = match(value);
+                if (query) matches.sort((a,b) => Number(b===selected)-Number(a===selected)
+                    || Number(key(b.name).startsWith(query))-Number(key(a.name).startsWith(query)));
+                return {matches, status:matches.length + (matches.length===1?' result':' results')};
             },
-            optionHtml:(entry,id) => '<button type="button" class="recipe-edit-ingredient-master-option" tabindex="-1" role="option" id="' + id
-                + '" aria-selected="' + (field.resolve() === entry) + '">' + (store ? recipeIngredientStoreSectionIconHtml(entry.value) : '')
-                + '<strong>' + recipePreviewEscapeHtml(entry.name) + '</strong></button>',
-            onClose:(input,cancel,initial) => { if (cancel) input.setValue(initial); },
+            optionHtml:(entry,id) => {
+                const selected = field.resolve() === entry;
+                return '<button type="button" class="recipe-edit-ingredient-master-option'+(selected?' is-selected':'')+'" tabindex="-1" role="option" id="' + id
+                    + '" aria-selected="' + selected + '">' + (store ? recipeIngredientStoreSectionIconHtml(entry.value) : '')
+                    + '<strong>' + recipePreviewEscapeHtml(entry.name) + '</strong>' + pickerCheck() + '</button>';
+            },
+            onClose:(input,cancel,initial) => {
+                if (cancel) {
+                    input.value = initial;
+                    input.dispatchEvent(new Event('input',{bubbles:true}));
+                }
+            },
             onSelect:(input,entry) => {
                 input.setValue(entry.value);
                 input.dispatchEvent(new Event('input',{bubbles:true}));
@@ -318,9 +439,9 @@ function bindDetails(form, item) {
         picker.bind(field);
     }
     const type = recipeIngredientTypeValue(item);
-    bind(form.elements.section,'Ingredient types',recipeIngredientTypeOptions(type),type);
-    bind(form.elements.store_section,'Store sections',recipeStoreSectionOptions(item.store_section),item.store_section);
-    bind(form.elements.size,'Sizes',['small','medium','large','extra large'].map(s => '<option>'+s+'</option>').join(''),item.size,true);
+    bind(form.elements.section,'Ingredient types',recipeIngredientTypeOptions(type),type,'/admin/master-data/types');
+    bind(form.elements.store_section,'Store sections',recipeStoreSectionOptions(item.store_section),item.store_section,'/admin/master-data/store-sections');
+    bind(form.elements.size,'Sizes',['small','medium','large','extra large'].map(s => '<option>'+s+'</option>').join(''),item.size);
     const optional = form.elements.optional;
     if (optional) {
         const field = form.elements.section;
@@ -340,14 +461,22 @@ export function ingredientDialog(title, item, apply, {component = false, bundleN
     let generation;
     const checked = recipeIngredientIsOptional(item) ? 'checked' : '';
     return dialog(title, bundleName
+        + '<h3 class="quick-group-title">Ingredient details</h3>'
         + '<div class="quick-ingredient-lookup">'
         + input('Ingredient','ingredient',item.ingredient,'required autocomplete="off" aria-describedby="quick-ingredient-hint"')
         + '</div><small id="quick-ingredient-hint" data-ingredient-hint></small>'
+        + '<div class="quick-ingredient-photo" hidden></div>'
+        + '<div class="quick-classification">' + input('Ingredient Type','section')
+        + '<div><div class="quick-aisle">' + input('Store Section','store_section','','placeholder="Unassigned" aria-describedby="quick-section-source"')
+        + '<span class="quick-aisle-icon" aria-hidden="true"></span></div>'
+        + '<div class="quick-section-info"><small id="quick-section-source" role="status"></small>'
+        + '<button type="button" data-reset-section hidden>Reset to master</button></div></div></div>'
+        + '<h3 class="quick-group-title">Purchasing</h3>'
         + '<div class="quick-buy-lookup">' + input('Buy As','purchasable_item',item.purchasable_item || item.buy_as || '', 'placeholder="Use ingredient name" autocomplete="off"') + '</div>'
+        + '<div class="quick-buy-photo" hidden></div>'
+        + '<h3 class="quick-group-title">Recipe details</h3>'
         + '<div class="quick-grid quick-measures">' + input('Quantity','quantity',item.quantity) + input('Unit','unit',item.unit)
         + input('Size','size',item.size,'placeholder="Optional"') + '</div>'
-        + '<div class="quick-classification">' + input('Ingredient Type','section')
-        + '<div class="quick-aisle">' + input('Store Section','store_section','','placeholder="Unassigned"') + '<span class="quick-aisle-icon" aria-hidden="true"></span></div></div>'
         + input('Preparation','preparation',item.preparation) + input('Notes','notes',item.notes)
         + (component
             ? `<label class="quick-check"><input type="checkbox" name="optional" ${checked}>Optional ingredient</label>`
@@ -376,6 +505,7 @@ export function ingredientDialog(title, item, apply, {component = false, bundleN
         return apply(data);
     }, form => {
         form.closest('dialog').classList.add('quick-ingredient');
+        fitDialog(form.closest('dialog'));
         bindDetails(form,draft);
         form.checkDetails = () => {
             if (!form.elements.section.resolve()) return 'Choose an ingredient type from the list.';

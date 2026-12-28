@@ -751,8 +751,7 @@ export function mountFoodReview(form, context, read, update, component) {
     }
     panel.append(title,comparison,reasons,keepLabel,shop,options,status,controls,note);
     const fields = form.querySelector('.quick-fields');
-    if (focus || hasChoice) fields.querySelector('[data-ingredient-hint]').after(panel);
-    else fields.insertBefore(panel,fields.querySelector('.quick-equipment-images'));
+    fields.insertBefore(panel,fields.querySelector('.quick-equipment-images'));
     showChecks(reasons,row,scope, () => { refreshRules = true; });
     syncActions();
     panel.ontoggle = () => {
@@ -782,7 +781,7 @@ export function mountFoodReview(form, context, read, update, component) {
     if (focus) requestAnimationFrame(() => {
         if (!box.open) return;
         title.focus({preventScroll:true});
-        fields.scrollTop = 0;
+        title.scrollIntoView({block:'nearest'});
     });
     return refresh;
 }

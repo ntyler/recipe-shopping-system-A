@@ -3256,7 +3256,7 @@ def ingredient_master_links_route():
     if not isinstance(data, dict):
         abort(400)
     if data.get("action") == "resolve":
-        response = jsonify(results=ingredient_links.resolve(data.get("items")))
+        response = jsonify(results=ingredient_links.resolve(data.get("items"), details=data.get("details") is True))
     else:
         response = jsonify(record=ingredient_links.confirm(data))
     response.cache_control.no_store = True
