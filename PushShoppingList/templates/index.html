@@ -223,81 +223,18 @@ data-app-menus-path="{{ url_for('menu_bp.menus_page') }}"
                        data-app-nav-target="recipesPage"
                        data-app-nav-lazy-section="current-recipes">View all</a>
                 </div>
-                {% if recipe_preview_rows %}
-                    <div class="app-home-recipe-grid" role="group" aria-label="Recent recipe cards">
-                        {% for recipe in recipe_preview_rows[:4] %}
-                            <article class="app-recipe-card app-home-recipe-card"
-                                     data-recipe-url="{{ recipe.url }}"
-                                     onclick="return openHomeRecipeCardEditor(this, event)">
-                                <div class="app-home-recipe-actions">
-                                    <button type="button"
-                                            class="app-home-recipe-favorite"
-                                            data-recipe-favorite
-                                            data-recipe-url="{{ recipe.url }}"
-                                            data-recipe-name="{{ recipe.name }}"
-                                            aria-label="{% if recipe.favorite %}Remove {{ recipe.name }} from favorites{% else %}Add {{ recipe.name }} to favorites{% endif %}"
-                                            aria-pressed="{% if recipe.favorite %}true{% else %}false{% endif %}"
-                                            onclick="return toggleRecipeFavorite(this, event)">
-                                        {{ shell.svg_icon("heart") }}
-                                    </button>
-                                </div>
-                                <a class="app-home-recipe-media"
-                                   href="{{ recipe_edit_page_url(recipe.url) }}"
-                                   data-recipe-url="{{ recipe.url }}"
-                                   onclick="return openRecipeEditPageFromMenu(this, event)">
-                                    {% if recipe.cover_image and recipe.cover_image.src %}
-                                        <img src="{{ recipe.cover_image.card_url or recipe.cover_image.thumb_url or recipe.cover_image.src }}"
-                                             alt="{{ recipe.cover_image.alt or recipe.name }}"
-                                             loading="{{ 'eager' if loop.first else 'lazy' }}" decoding="async"
-                                             {% if loop.first %}fetchpriority="high"{% endif %}>
-                                    {% else %}
-                                        {{ shell.app_icon("recipes") }}
-                                    {% endif %}
-                                </a>
-                                <div class="app-recipe-card-body app-home-recipe-body">
-                                    <h3><a href="{{ recipe_edit_page_url(recipe.url) }}"
-                                           data-recipe-url="{{ recipe.url }}"
-                                           onclick="return openRecipeEditPageFromMenu(this, event)">{{ recipe.name }}</a></h3>
-                                    <div class="app-recipe-card-metadata app-home-recipe-metadata">
-                                        <div class="app-recipe-card-meta-line app-recipe-card-meta-line-primary">
-                                            {% set recipe_rating = recipe.rating | default(0, true) | int %}
-                                            {% set recipe_rating_stars = recipe.rating_stars | default("☆☆☆☆☆", true) %}
-                                            <span class="app-recipe-card-rating app-home-recipe-rating" aria-label="{% if recipe_rating %}{{ recipe_rating }} out of 5 stars{% else %}Unrated recipe{% endif %}">
-                                                {% for star in recipe_rating_stars %}<span class="{% if star == '★' %}is-selected{% else %}is-unselected{% endif %}" aria-hidden="true">{{ star }}</span>{% endfor %}
-                                            </span>
-                                            {% if recipe.card_cook_time %}
-                                                <span class="app-recipe-card-meta-item app-home-recipe-time"><span class="app-recipe-card-meta-icon" aria-hidden="true">&#9201;</span>{{ recipe.card_cook_time }}</span>
-                                            {% endif %}
-                                            {% if recipe.card_calories %}
-                                                <span class="app-recipe-card-meta-item app-home-recipe-calories"><span class="app-recipe-card-meta-icon" aria-hidden="true">&#128293;</span>{{ recipe.card_calories }}</span>
-                                            {% endif %}
-                                        </div>
-                                        {% if recipe.home_badge %}
-                                            <div class="app-recipe-card-meta-line app-recipe-card-category-line">
-                                                <span class="app-recipe-card-meta-text">{{ recipe.home_badge }}</span>
-                                            </div>
-                                        {% endif %}
-                                        {% if recipe.cookbook_name and not recipe.cookbook_is_unclassified %}
-                                            {% set cookbook_display_name = recipe.cookbook_name %}
-                                            {% if " " not in cookbook_display_name and cookbook_display_name == cookbook_display_name|lower and ("-" in cookbook_display_name or "_" in cookbook_display_name) %}
-                                                {% set cookbook_display_name = cookbook_display_name|replace("-", " ")|replace("_", " ")|title %}
-                                            {% endif %}
-                                            <div class="app-recipe-card-meta-line app-recipe-card-cookbook-line">
-                                                <span class="app-recipe-card-meta-text" title="{{ cookbook_display_name }}">{{ cookbook_display_name }}</span>
-                                            </div>
-                                        {% endif %}
-                                    </div>
-                                </div>
-                            </article>
-                        {% endfor %}
-                    </div>
-                {% else %}
-                    <div class="app-home-empty-state">
-                        <strong>No recipes yet.</strong>
-                        <span>Import a recipe URL or create a recipe to see it here.</span>
-                        <a href="#recipeUrlsPage" data-app-nav-link data-app-nav-action="app-page" data-app-page-target="recipeUrlsPage" data-app-nav-target="recipeUrlsPage">Import recipe URLs</a>
-                    </div>
-                {% endif %}
+                <div id="homeRecentRecipes" class="rl"{% if not recent_recipe_cards %} hidden{% endif %}>
+                    <script type="application/json" data-recent-index>{{ recent_recipe_cards|default([])|tojson }}</script>
+                    {% with recent_cards_only=true %}
+                        {% include "sections/current_recipe_url_log.html" %}
+                    {% endwith %}
+                    <div class="app-home-recipe-grid" role="group" aria-label="Recent recipe cards"></div>
+                </div>
+                <div class="app-home-empty-state"{% if recent_recipe_cards %} hidden{% endif %}>
+                    <strong>No recipes yet.</strong>
+                    <span>Import a recipe URL or create a recipe to see it here.</span>
+                    <a href="#recipeUrlsPage" data-app-nav-link data-app-nav-action="app-page" data-app-page-target="recipeUrlsPage" data-app-nav-target="recipeUrlsPage">Import recipe URLs</a>
+                </div>
             </section>
 
             {% include "sections/home_meals.html" %}

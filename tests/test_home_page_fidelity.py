@@ -276,7 +276,7 @@ def test_deleted_import_result_ui_marks_history_and_disables_recipe_result_links
     assert ".bulk-progress-item.deleted" in css
 
 
-def test_home_template_has_right_aligned_favorite_without_overflow_action():
+def test_home_uses_the_recipe_library_card_and_actions():
     template = read_text("PushShoppingList/templates/index.html")
     home_start = template.index('<section class="app-home-dashboard"')
     home_end = template.index("{% include \"sections/app_workspaces.html\" %}")
@@ -290,39 +290,17 @@ def test_home_template_has_right_aligned_favorite_without_overflow_action():
     assert "home_recent_imports" in home
     assert "app-home-import-result-note" in home
     assert "app-home-panel-title" in home
-    assert 'recipe.rating_stars | default("☆☆☆☆☆", true)' in home
-    assert "Unrated recipe" in home
-    assert "star_number <= recipe.rating" not in home
-    assert "&#9733;" not in home
-    assert "Time TBD" not in home
-    assert '<article class="app-recipe-card app-home-recipe-card"' in home
-    assert 'onclick="return openHomeRecipeCardEditor(this, event)"' in home
-    assert home.count('onclick="return openRecipeEditPageFromMenu(this, event)"') >= 2
-    assert '<div class="app-recipe-card-body app-home-recipe-body">' in home
-    assert "app-recipe-card-metadata app-home-recipe-metadata" in home
-    assert "recipe.card_cook_time" in home
-    assert "recipe.card_calories" in home
-    assert "recipe.cookbook_name and not recipe.cookbook_is_unclassified" in home
-    assert "recipe.home_badge" in home
-    assert "&#9201;" in home
-    assert "&#128293;" in home
-    assert "&#128218;" not in home
-    assert "&#127991;&#65039;" not in home
-    assert home.index("app-home-recipe-rating") < home.index("recipe.card_cook_time")
-    assert home.index("recipe.card_cook_time") < home.index("recipe.card_calories")
-    assert home.index("recipe.card_calories") < home.index("recipe.home_badge")
-    assert home.index("recipe.home_badge") < home.index("recipe.cookbook_name and not recipe.cookbook_is_unclassified")
-    assert 'cookbook_display_name|replace("-", " ")|replace("_", " ")|title' in home
-    assert "data-recipe-favorite" in home
-    assert 'aria-pressed="{% if recipe.favorite %}true{% else %}false{% endif %}"' in home
-    assert 'onclick="return toggleRecipeFavorite(this, event)"' in home
-    assert 'shell.svg_icon("heart")' in home
-    actions = home[
-        home.index('<div class="app-home-recipe-actions">'):
-        home.index('</div>', home.index('<div class="app-home-recipe-actions">'))
-    ]
-    assert actions.count("<button") == 1
-    assert "app-home-recipe-favorite" in actions
+    assert "data-recent-index" in home
+    assert "recent_cards_only=true" in home
+    assert '{% include "sections/current_recipe_url_log.html" %}' in home
+    library = read_text("PushShoppingList/templates/sections/current_recipe_url_log.html")
+    assert library.count('<article class="rl-card"') == 1
+    assert "recipe_card_template(recent=true)" in library
+    assert "recipe_card_template()" in library
+    for token in ("data-recipe-favorite", 'data-menu="actions"', "data-star", "data-time",
+                  "data-energy-serving", "data-energy-total", "data-inferred", "data-review",
+                  'data-menu="book"', 'data-action="details"'):
+        assert token in library
 
 
 def test_home_summary_cards_use_the_mockup_specific_svg_icons_only():

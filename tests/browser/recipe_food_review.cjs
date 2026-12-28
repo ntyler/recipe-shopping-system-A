@@ -111,7 +111,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
     }
     try {
         await page.goto(base + '/#currentRecipeUrlLogCard');
-        await page.locator('.rl-card').first().waitFor();
+        await page.locator('#recipesPage .rl-card').first().waitFor();
         await page.evaluate(() => window.aiPantryTheme.setPreference('dark'));
         if (scenario === 'teriyaki-library') {
             page.setDefaultTimeout(14000);
@@ -127,7 +127,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 prompts.push(dialog.message());
                 await dialog.accept();
             });
-            const card = page.locator('.rl-card[data-recipe-url="https://example.com/dish0"]');
+            const card = page.locator('#recipesPage .rl-card[data-recipe-url="https://example.com/dish0"]');
             for (const attempt of [1,2]) {
                 await card.locator('[data-menu=actions]').click();
                 const action = button(card, 'Re-apply food rules to this recipe');
@@ -719,7 +719,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await library.click();
             await button(guard,'Save Changes').click();
             await button(other,'Save Without PDF').click();
-            await other.locator('.rl-card').first().waitFor();
+            await other.locator('#recipesPage .rl-card').first().waitFor();
             const latest = await context.request.get(base + '/api/recipe?url=' +
                 encodeURIComponent('https://example.com/dish0'));
             assert.equal((await latest.json()).recipe.description, 'Edited after reloading');
@@ -999,8 +999,8 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             return;
         }
         await page.locator('[data-quick="review"]').click();
-        assert.equal(await page.locator('.rl-card').count(),1);
-        await page.locator('.rl-card [data-review]').click();
+        assert.equal(await page.locator('#recipesPage .rl-card').count(),1);
+        await page.locator('#recipesPage .rl-card [data-review]').click();
         await bar.waitFor();
         assert.equal(await bar.locator('.fra-overview-row').count()>0,true);
         await openQuick();
@@ -1143,7 +1143,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await button(page,'Save Without PDF').click();
             await head.locator('[data-preview-action="edit"]:visible').waitFor();
             await page.goto(base + '/#currentRecipeUrlLogCard');
-            await page.locator('.rl-card [data-review]').click();
+            await page.locator('#recipesPage .rl-card [data-review]').click();
             await bar.waitFor();
             await openQuick();
             await page.locator('[data-ingredient-view=detailed]').click();
@@ -1239,8 +1239,8 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
         await page.locator('[data-quick="review"] [data-total="review"]').filter({hasText:/^0$/}).waitFor();
         const clear = page.locator('.rl-chips [data-action=reset]');
         if (await clear.isVisible()) await clear.click();
-        await page.locator('.rl-card').first().waitFor();
-        assert.equal(await page.locator('.rl-card [data-review]:visible').count(),0);
+        await page.locator('#recipesPage .rl-card').first().waitFor();
+        assert.equal(await page.locator('#recipesPage .rl-card [data-review]:visible').count(),0);
         console.log(JSON.stringify({errors}));
     } catch (err) {
         await shot('error-'+scenario);

@@ -592,11 +592,11 @@ def test_app_shell_context_provides_recipe_preview_rows():
     route = read_text("PushShoppingList/routes/main_routes.py")
 
     assert "recipe_preview_rows = recipe_url_log_rows(" in route
-    assert "recipe_urls[:8]" in route
+    assert "recipe_urls[:4]" in route
     assert 'image_variants=("card", "thumb")' in route
-    assert 'recipe["card_cook_time"] = recipe_card_cook_time_label(recipe)' in route
-    assert 'recipe["card_calories"] = recipe_card_calories_label(recipe.get("calories"))' in route
-    assert '"recipe_preview_rows": recipe_preview_rows' in route
+    assert 'recent_cards = [row.pop("library_card") for row in recipe_preview_rows]' in route
+    assert 'apply_cookbook_assignments_to_recipe_rows(recent_cards, cookbook_assignments)' in route
+    assert '"recent_recipe_cards": recent_cards' in route
 
 
 def test_app_css_defines_scoped_design_tokens_and_responsive_shell():

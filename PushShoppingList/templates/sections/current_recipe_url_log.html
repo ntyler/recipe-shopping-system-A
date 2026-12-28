@@ -10,7 +10,138 @@
     {% endfor %}
 {% endif %}
 
-{% if not recipe_edit_only %}
+{% macro recipe_card_template(recent=false) %}
+    <template {% if recent %}data-recent-card{% else %}data-library-card{% endif %}>
+        <article class="rl-card" {% if recent %}data-recent-recipe-row{% else %}data-current-recipe-row{% endif %}>
+            <a class="rl-photo" data-preview onclick="return openRecipeEditPageFromMenu(this, event)">{{ shell.app_icon("recipes") }}</a>
+            {% if not recent %}
+            <label class="rl-select">
+                <input type="checkbox" data-recipe-batch-select>
+            </label>
+            {% endif %}
+            <div class="rl-actions">
+                <button type="button" data-recipe-favorite data-collection-favorite onclick="return toggleRecipeFavorite(this,event)">{{ shell.svg_icon("heart") }}</button>
+                <button type="button" data-menu="actions">{{ shell.svg_icon("more") }}</button>
+            </div>
+            {% if not recent %}
+            <div class="rl-move">
+                <button type="button" data-move="-1" aria-label="Move up">↑</button>
+                <span draggable="true" title="Drag to reorder">⠿</span>
+                <button type="button" data-move="1" aria-label="Move down">↓</button>
+            </div>
+            {% endif %}
+            <div class="rl-body">
+                <h3><a data-preview onclick="return openRecipeEditPageFromMenu(this, event)"></a></h3>
+                <div class="rl-meta">
+                    <div class="rl-stars" role="group" aria-label="Rate recipe">
+                        {% for star in range(1,6) %}<button type="button" data-star="{{ star }}" aria-label="Rate {{ star }} out of 5">★</button>{% endfor %}
+                    </div>
+                    <span data-time>{{ shell.svg_icon("clock") }}<span></span></span>
+                </div>
+                <div class="rl-energy" data-energy hidden>
+                    <span data-energy-serving></span>
+                    <span data-energy-total aria-live="polite"></span>
+                </div>
+                <div class="rl-labels">
+                    <span data-category></span>
+                    <span data-inferred>AI-inferred</span>
+                    <span data-stub>Menu stub</span>
+                    <span class="menu-recipe-status-failed" data-failed></span>
+                    <a data-review onclick="return openRecipeEditPageFromMenu(this, event)"></a>
+                </div>
+            </div>
+            <div class="rl-controls">
+                <button type="button" data-menu="book">{{ shell.svg_icon("cookbooks") }}<span></span></button>
+                <button type="button" data-action="details" aria-expanded="false">Details {{ shell.svg_icon("chevron-down") }}</button>
+            </div>
+            <div class="rl-scale">
+                <div class="rl-yield">
+                    <span>Servings</span>
+                    <div class="rl-stepper">
+                        <button type="button" data-step="-1">−</button>
+                        <input data-servings type="number" inputmode="decimal" min="0.01" step="any">
+                        <button type="button" data-step="1">+</button>
+                    </div>
+                    <span data-yield-text hidden></span>
+                </div>
+                <div class="rl-multiplier">
+                    <label>Scale <select class="recipe-quantity-input recipe-scaling-select" data-inline-quantity-save="1"></select></label>
+                    <button type="button" data-reset-scale><span>Reset</span><span aria-hidden="true">↺</span></button>
+                </div>
+                <span data-scale-status role="status" aria-live="polite"></span>
+            </div>
+            <div class="rl-details" hidden>
+                <p data-description></p>
+                <p data-basis></p>
+                <a data-preview onclick="return openRecipeEditPageFromMenu(this, event)">View full recipe</a>
+                <a data-edit onclick="return openRecipeEditPageFromMenu(this, event)">Edit recipe</a>
+                <a data-source target="_blank" rel="noopener noreferrer">Source</a>
+            </div>
+            <div class="rl-menu" data-popup="book" popover aria-label="Assign cookbook">
+                <button type="button" onclick="return createRecipeLogCookbook(this)">Create New Cookbook</button>
+                <strong>Move to cookbook</strong>
+                {% for book in cookbook_view.cookbooks %}
+                <button type="button" data-cookbook-id="{{ book.id }}" data-cookbook-name="{{ book.name }}"
+                        data-cookbook-unclassified="{{ '1' if book.is_unclassified else '0' }}"
+                        onclick="return moveRecipeLogCookbook(this)">{{ book.name }}</button>
+                {% endfor %}
+                {% if unclassified_cookbook.id %}
+                <button type="button" class="rl-danger" data-cookbook-id="{{ unclassified_cookbook.id }}"
+                        data-cookbook-name="{{ unclassified_cookbook.name }}" data-cookbook-unclassified="1"
+                        onclick="return deleteRecipeLogCookbookAssignment(this)">Remove cookbook assignment</button>
+                {% endif %}
+            </div>
+            <div class="rl-menu" data-popup="actions" popover aria-label="Recipe actions">
+                <strong>Recipe</strong>
+                <a data-preview onclick="return openRecipeEditPageFromMenu(this, event)">View recipe</a>
+                <a data-edit onclick="return openRecipeEditPageFromMenu(this, event)">Edit recipe</a>
+                <button type="button" onclick="return estimateCurrentRecipeNutritionFromMenu(this)">Estimate per serving basis</button>
+                <button type="button" onclick="return jumpToRecipeViewRecipe(this,event)">View in Shopping Lists</button>
+                <a data-source target="_blank" rel="noopener noreferrer">Open source</a>
+                <a data-order-link target="_blank" rel="noopener noreferrer">Open menu order URL</a>
+                <strong data-documents>Documents</strong>
+                <a class="recipe-url-summary-pdf" data-generated target="_blank" rel="noopener noreferrer">Open recipe PDF</a>
+                <a class="recipe-url-summary-source-pdf" data-original target="_blank" rel="noopener noreferrer">Open source PDF</a>
+                <strong>Images</strong>
+                <button type="button" data-action="photo">View full image</button>
+                {% for missing, label in [(false, 'Regenerate images'), (true, 'Generate missing images')] %}
+                <details>
+                    <summary>{{ label }}</summary>
+                    {% for scope,title in [('all','All sections'), ('title','Title image only'), ('ingredients','Ingredients only'), ('equipment','Equipment only'), ('instructions','Instruction steps only')] %}
+                    <button type="button" onclick="return generateCurrentRecipeImagesFromMenu(this, { missingOnly: {{ missing|tojson }}, imageScope: '{{ scope }}' })">{{ title }}</button>
+                    {% endfor %}
+                </details>
+                {% endfor %}
+                <strong>Food Rules</strong>
+                <button type="button" onclick="return reapplyFoodRulesForCurrentRecipe(this,event)">Re-apply food rules to this recipe</button>
+                <div data-menu-ai>
+                    <strong>Menu AI</strong>
+                    <button type="button" data-stub onclick="return generateMenuStubRecipe(this,event)">Generate Fast Recipe</button>
+                    <button type="button" data-menu-section onclick="return generateMenuStubSection(this,event)">Generate Fast Section</button>
+                    <button type="button" data-menu-section onclick="return generateMenuStubFullSection(this,event)">Generate Full Section</button>
+                    <button type="button" data-menu-snapshot-id onclick="return viewMegaMenuJson(this,event)">View Mega Menu JSON</button>
+                </div>
+                <strong>Organization</strong>
+                <button type="button" data-action="assign">Assign cookbook</button>
+                {% if not recent %}
+                <button type="button" data-move="-1">Move up</button>
+                <button type="button" data-move="1">Move down</button>
+                {% endif %}
+                <strong>Removal</strong>
+                {% for action, label in [('remove','Remove from Current Recipes'), ('purge','Purge from all cookbooks and Current Recipes')] %}
+                <form method="post" data-removal="{{ action }}" class="remove-recipe-form" action="{{ url_for('recipe_bp.' ~ action ~ '_recipe_route') }}">
+                    <input type="hidden" name="url">
+                    <button class="rl-danger" type="submit">{{ label }}</button>
+                </form>
+                {% endfor %}
+            </div>
+        </article>
+    </template>
+{% endmacro %}
+
+{% if recent_cards_only %}
+    {{ recipe_card_template(recent=true) }}
+{% elif not recipe_edit_only %}
 <section id="currentRecipeUrlLogCard" class="rl" aria-labelledby="rl-title">
     <script type="application/json" data-library-index>{{ current_urls|tojson }}</script>
     <header class="rl-heading">
@@ -162,126 +293,7 @@
         <button type="button" data-selected class="rl-danger" onclick="return clearSelectedCurrentRecipes(this)">Clear selected recipes</button>
         <button type="button" data-selected class="rl-danger" data-action="purge" data-endpoint="{{ url_for('recipe_bp.purge_recipe_route') }}">Clear and purge selected recipes</button>
     </div>
-    <template data-library-card>
-        <article class="rl-card" data-current-recipe-row>
-            <a class="rl-photo" data-preview onclick="return openRecipeEditPageFromMenu(this, event)">{{ shell.app_icon("recipes") }}</a>
-            <label class="rl-select">
-                <input type="checkbox" data-recipe-batch-select>
-            </label>
-            <div class="rl-actions">
-                <button type="button" data-recipe-favorite data-collection-favorite onclick="return toggleRecipeFavorite(this,event)">{{ shell.svg_icon("heart") }}</button>
-                <button type="button" data-menu="actions">{{ shell.svg_icon("more") }}</button>
-            </div>
-            <div class="rl-move">
-                <button type="button" data-move="-1" aria-label="Move up">↑</button>
-                <span draggable="true" title="Drag to reorder">⠿</span>
-                <button type="button" data-move="1" aria-label="Move down">↓</button>
-            </div>
-            <div class="rl-body">
-                <h3><a data-preview onclick="return openRecipeEditPageFromMenu(this, event)"></a></h3>
-                <div class="rl-meta">
-                    <div class="rl-stars" role="group" aria-label="Rate recipe">
-                        {% for star in range(1,6) %}<button type="button" data-star="{{ star }}" aria-label="Rate {{ star }} out of 5">★</button>{% endfor %}
-                    </div>
-                    <span data-time>{{ shell.svg_icon("clock") }}<span></span></span>
-                </div>
-                <div class="rl-energy" data-energy hidden>
-                    <span data-energy-serving></span>
-                    <span data-energy-total aria-live="polite"></span>
-                </div>
-                <div class="rl-labels">
-                    <span data-category></span>
-                    <span data-inferred>AI-inferred</span>
-                    <span data-stub>Menu stub</span>
-                    <span class="menu-recipe-status-failed" data-failed></span>
-                    <a data-review onclick="return openRecipeEditPageFromMenu(this, event)"></a>
-                </div>
-            </div>
-            <div class="rl-controls">
-                <button type="button" data-menu="book">{{ shell.svg_icon("cookbooks") }}<span></span></button>
-                <button type="button" data-action="details" aria-expanded="false">Details {{ shell.svg_icon("chevron-down") }}</button>
-            </div>
-            <div class="rl-scale">
-                <div class="rl-yield">
-                    <span>Servings</span>
-                    <div class="rl-stepper">
-                        <button type="button" data-step="-1">−</button>
-                        <input data-servings type="number" inputmode="decimal" min="0.01" step="any">
-                        <button type="button" data-step="1">+</button>
-                    </div>
-                    <span data-yield-text hidden></span>
-                </div>
-                <div class="rl-multiplier">
-                    <label>Scale <select class="recipe-quantity-input recipe-scaling-select" data-inline-quantity-save="1"></select></label>
-                    <button type="button" data-reset-scale><span>Reset</span><span aria-hidden="true">↺</span></button>
-                </div>
-                <span data-scale-status role="status" aria-live="polite"></span>
-            </div>
-            <div class="rl-details" hidden>
-                <p data-description></p>
-                <p data-basis></p>
-                <a data-preview onclick="return openRecipeEditPageFromMenu(this, event)">View full recipe</a>
-                <a data-edit onclick="return openRecipeEditPageFromMenu(this, event)">Edit recipe</a>
-                <a data-source target="_blank" rel="noopener noreferrer">Source</a>
-            </div>
-            <div class="rl-menu" data-popup="book" popover aria-label="Assign cookbook">
-                <button type="button" onclick="return createRecipeLogCookbook(this)">Create New Cookbook</button>
-                <strong>Move to cookbook</strong>
-                {% for book in cookbook_view.cookbooks %}
-                <button type="button" data-cookbook-id="{{ book.id }}" data-cookbook-name="{{ book.name }}"
-                        data-cookbook-unclassified="{{ '1' if book.is_unclassified else '0' }}"
-                        onclick="return moveRecipeLogCookbook(this)">{{ book.name }}</button>
-                {% endfor %}
-                {% if unclassified_cookbook.id %}
-                <button type="button" class="rl-danger" data-cookbook-id="{{ unclassified_cookbook.id }}"
-                        data-cookbook-name="{{ unclassified_cookbook.name }}" data-cookbook-unclassified="1"
-                        onclick="return deleteRecipeLogCookbookAssignment(this)">Remove cookbook assignment</button>
-                {% endif %}
-            </div>
-            <div class="rl-menu" data-popup="actions" popover aria-label="Recipe actions">
-                <strong>Recipe</strong>
-                <a data-preview onclick="return openRecipeEditPageFromMenu(this, event)">View recipe</a>
-                <a data-edit onclick="return openRecipeEditPageFromMenu(this, event)">Edit recipe</a>
-                <button type="button" onclick="return estimateCurrentRecipeNutritionFromMenu(this)">Estimate per serving basis</button>
-                <button type="button" onclick="return jumpToRecipeViewRecipe(this,event)">View in Shopping Lists</button>
-                <a data-source target="_blank" rel="noopener noreferrer">Open source</a>
-                <a data-order-link target="_blank" rel="noopener noreferrer">Open menu order URL</a>
-                <strong data-documents>Documents</strong>
-                <a class="recipe-url-summary-pdf" data-generated target="_blank" rel="noopener noreferrer">Open recipe PDF</a>
-                <a class="recipe-url-summary-source-pdf" data-original target="_blank" rel="noopener noreferrer">Open source PDF</a>
-                <strong>Images</strong>
-                <button type="button" data-action="photo">View full image</button>
-                {% for missing, label in [(false, 'Regenerate images'), (true, 'Generate missing images')] %}
-                <details>
-                    <summary>{{ label }}</summary>
-                    {% for scope,title in [('all','All sections'), ('title','Title image only'), ('ingredients','Ingredients only'), ('equipment','Equipment only'), ('instructions','Instruction steps only')] %}
-                    <button type="button" onclick="return generateCurrentRecipeImagesFromMenu(this, { missingOnly: {{ missing|tojson }}, imageScope: '{{ scope }}' })">{{ title }}</button>
-                    {% endfor %}
-                </details>
-                {% endfor %}
-                <strong>Food Rules</strong>
-                <button type="button" onclick="return reapplyFoodRulesForCurrentRecipe(this,event)">Re-apply food rules to this recipe</button>
-                <div data-menu-ai>
-                    <strong>Menu AI</strong>
-                    <button type="button" data-stub onclick="return generateMenuStubRecipe(this,event)">Generate Fast Recipe</button>
-                    <button type="button" data-menu-section onclick="return generateMenuStubSection(this,event)">Generate Fast Section</button>
-                    <button type="button" data-menu-section onclick="return generateMenuStubFullSection(this,event)">Generate Full Section</button>
-                    <button type="button" data-menu-snapshot-id onclick="return viewMegaMenuJson(this,event)">View Mega Menu JSON</button>
-                </div>
-                <strong>Organization</strong>
-                <button type="button" data-action="assign">Assign cookbook</button>
-                <button type="button" data-move="-1">Move up</button>
-                <button type="button" data-move="1">Move down</button>
-                <strong>Removal</strong>
-                {% for action, label in [('remove','Remove from Current Recipes'), ('purge','Purge from all cookbooks and Current Recipes')] %}
-                <form method="post" class="remove-recipe-form" action="{{ url_for('recipe_bp.' ~ action ~ '_recipe_route') }}">
-                    <input type="hidden" name="url">
-                    <button class="rl-danger" type="submit">{{ label }}</button>
-                </form>
-                {% endfor %}
-            </div>
-        </article>
-    </template>
+    {{ recipe_card_template() }}
 </section>
 {% else %}
 <script id="ingredientUnitConfig" type="application/json">{{ ingredient_unit_config | default({"units": [], "aliases": {}}) | tojson }}</script>

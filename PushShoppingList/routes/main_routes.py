@@ -1107,6 +1107,7 @@ def meal_workspace_route():
 
 
 def shell_context(active_public_user=None):
+    from PushShoppingList.services import recipe_library_index
     from PushShoppingList.services.shopping_totals import current_groups
     items = load_items()
     recipe_urls = recipe_url_rows()
@@ -1118,21 +1119,22 @@ def shell_context(active_public_user=None):
         for recipe in recipe_urls
         if isinstance(recipe, dict) and normalize_recipe_url_key(recipe.get("url"))
     }
+    food_rules = load_food_rules() if recipe_urls else None
     recipe_preview_rows = recipe_url_log_rows(
-        recipe_urls[:8],
+        recipe_urls[:4],
         cookbook_assignments,
+        food_rules=food_rules,
+        projection=recipe_library_index.recent_projection(food_rules) if recipe_urls else None,
         image_variants=("card", "thumb"),
         recipe_ingredient_data=recipe_ingredient_data,
-        include_review=False,
+        library=True,
     )
-    cookbook_records_by_key = recipe_cookbook_index.get("records_by_key", {})
-    for recipe in recipe_preview_rows:
-        recipe_key = normalize_recipe_url_key(recipe.get("url"))
-        cookbook_record = cookbook_records_by_key.get(recipe_key, {})
-        recipe["home_badge"] = recipe_home_badge_label(recipe, cookbook_record)
-        recipe["home_preview_time"] = recipe_home_preview_time_label(recipe)
-        recipe["card_cook_time"] = recipe_card_cook_time_label(recipe)
-        recipe["card_calories"] = recipe_card_calories_label(recipe.get("calories"))
+    recent_cards = [row.pop("library_card") for row in recipe_preview_rows]
+    apply_cookbook_assignments_to_recipe_rows(recent_cards, cookbook_assignments)
+    # Home needs the same display fields, without the full ingredient search index.
+    for card in recent_cards:
+        card.pop("ingredients", None)
+        card.pop("search_terms", None)
     # The shell only needs names and counts. Grouping every recipe by every
     # menu sort belongs to the full cookbook editor, not initial navigation.
     cookbook_view_data = {"cookbooks": [
@@ -1193,7 +1195,7 @@ def shell_context(active_public_user=None):
         **shared_page_context(active_public_user),
         "items": items,
         "shopping_count": len(current_groups(items, load_item_state())),
-        "recipe_preview_rows": recipe_preview_rows,
+        "recent_recipe_cards": recent_cards,
         "recipe_pdfs_css_version": static_asset_version("css/recipe-pdfs.css"),
         "recipe_pdfs_js_version": static_asset_version("js/recipe-pdfs.js"),
         "mobile_recipes_css_version": static_asset_version("css/mobile-recipes.css"),

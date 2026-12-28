@@ -27,6 +27,14 @@ def test_prepared_collection_is_shared_between_routes_and_scoped_to_user(reviewe
     library = cards(reviewed.get("/recipes"))
     assert len(library) == 14 and library[0]["conflicts"] == 1
     assert cards(reviewed.get("/sections/current-recipes")) == library
+    home = reviewed.get("/").get_data(as_text=True)
+    recent = json.loads(home.split("data-recent-index>", 1)[1].split("</script>", 1)[0])
+    assert len(recent) == 4
+    for card, row in zip(recent, library):
+        assert "ingredients" not in card and "search_terms" not in card
+        for field in ("name", "url", "favorite", "rating", "time", "category", "ai_inferred",
+                      "kcal_per_serving", "kcal_at_base", "review", "conflicts", "cookbook_name"):
+            assert card.get(field) == row.get(field)
     assert review.call_count == 14
     other = reviewed.application.test_client()
     assert other.get("/recipes").status_code in (302, 401, 403)

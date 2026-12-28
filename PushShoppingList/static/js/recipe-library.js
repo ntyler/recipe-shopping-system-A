@@ -23,6 +23,9 @@ window.recipeLibrary = (() => {
         return el;
     };
     let root, rows = [], matching = [], visible = [], byUrl = new Map();
+    const home = document.getElementById("homeRecentRecipes");
+    const recentGrid = home?.querySelector(".app-home-recipe-grid");
+    const recentByUrl = new Map();
     let filters = {}, page = 0, order = "manual", selecting = false, reordering = false;
     let view = safeStorageGet(localStorage, viewKey) === "list" ? "list" : "grid";
     let selected = new Set(), expanded = new Set();
@@ -33,7 +36,7 @@ window.recipeLibrary = (() => {
     // There are two independent costs: building a card's menus/forms and fetching
     // its cover. Keep both moving without waiting for a scroll or an intersection.
     const pendingCards = new Set(), pendingCovers = new Set(), fetching = new Set();
-    let grid, cardTemplate, topButton, purgeEndpoint, frame, first = 0, last = 0, rangeDirty = false;
+    let grid, cardTemplate, topButton, frame, first = 0, last = 0, rangeDirty = false;
     let backgroundReady = !window.recipeHeaderReady;
     window.recipeHeaderReady?.then(() => {
         backgroundReady = true;
@@ -188,6 +191,43 @@ window.recipeLibrary = (() => {
         } catch { /* Discard an unreadable UI preference. */ }
     }
 
+    function bindCardActions(container) {
+        container.addEventListener("click", click);
+        container.addEventListener("keydown", menuKeys);
+        container.addEventListener("beforetoggle", positionMenu, true);
+    }
+
+    function prepareCard(row, position) {
+        row.position = position;
+        row.book = row.cookbook_is_unclassified || !row.cookbook_name ? "Unclassified" : row.cookbook_name;
+    }
+
+    function renderRecent(collection) {
+        if (!recentGrid) return;
+        const open = new Set([...recentGrid.querySelectorAll(".expanded")].map(card => card.dataset.recipeUrl));
+        const template = home.querySelector("[data-recent-card]").content.firstElementChild;
+        if (cardTemplate) {
+            // The list of available cookbooks can change without a page reload.
+            const books = '[data-popup="book"]';
+            template.querySelector(books).replaceWith(cardTemplate.querySelector(books).cloneNode(true));
+        }
+        // The same recipe can be mounted in both panes. Never move its image
+        // between them or include a dashboard entry in the batch selection.
+        recentByUrl.clear();
+        const cards = collection.slice(0, 4).map((source, index) => {
+            const row = {...source, cover:null};
+            prepareCard(row, index);
+            recentByUrl.set(row.url, row);
+            const card = cardFor(row, index, template);
+            if (open.has(row.url)) details(card, true);
+            return card;
+        });
+        recentGrid.replaceChildren(...cards);
+        home.hidden = !cards.length;
+        home.parentElement.querySelector(".app-home-empty-state").hidden = !!cards.length;
+        bindRecipeQuantityInputs(recentGrid);
+    }
+
     function mount(section) {
         if (!section.matches(".rl")) return;
         clearTimeout(timer);
@@ -204,7 +244,6 @@ window.recipeLibrary = (() => {
         root = section;
         cardTemplate = get("[data-library-card]").content.firstElementChild;
         topButton = get(".rl-top");
-        purgeEndpoint = get('[data-action="purge"]')?.dataset.endpoint;
         const index = get("[data-library-index]");
         rows = JSON.parse(index.textContent);
         if (rows.some(row => row.review)) window.ingredientAssessments?.followLibrary();
@@ -215,8 +254,7 @@ window.recipeLibrary = (() => {
             const old = previous.get(row.url);
             if ((old?.cover?.naturalWidth || fetching.has(old?.cover)) &&
                     old.image === row.image && old.srcset === row.srcset) row.cover = old.cover;
-            row.position = position;
-            row.book = row.cookbook_is_unclassified || !row.cookbook_name ? "Unclassified" : row.cookbook_name;
+            prepareCard(row, position);
             row.search = recipeSearchIndex(row) + " " + recipeSearchText([row.source_href, Object.values(row.ingredients)]);
             byUrl.set(row.url, row);
         }
@@ -238,10 +276,8 @@ window.recipeLibrary = (() => {
         if (![...get("[data-order]").options].some(option => !option.hidden && option.value === order)) order = "manual";
         get("#recipeBrowseFilters").hidden = !filtersOpen;
         get('[data-action="filters"]').setAttribute("aria-expanded", String(filtersOpen));
-        root.addEventListener("click", click);
+        bindCardActions(root);
         root.addEventListener("change", change);
-        root.addEventListener("keydown", menuKeys);
-        root.addEventListener("beforetoggle", positionMenu, true);
         get("[name=query]").oninput = event => {
             const query = event.target.value;
             clearTimeout(timer);
@@ -277,6 +313,7 @@ window.recipeLibrary = (() => {
             if (target) move(from, byUrl.get(target.dataset.recipeUrl).position);
         };
         overview();
+        renderRecent(rows);
         render(position?.anchor);
         if (scroll && scroller) requestAnimationFrame(() => {
             const i = visible.findIndex(row => row.url === position.anchor);
@@ -458,10 +495,10 @@ window.recipeLibrary = (() => {
         get('[data-action="next"]').disabled = page + 1 >= pages;
     }
 
-    function cardFor(row, index) {
+    function cardFor(row, index, recentTemplate = null) {
         // Import directly into the active document. Moving a cached image
         // through a template's inert document starts another private request.
-        const card = document.importNode(cardTemplate, true);
+        const card = document.importNode(recentTemplate || cardTemplate, true);
         const find = selector => card.querySelector(selector);
         const each = (selector,fn) => card.querySelectorAll(selector).forEach(fn);
         const number = row.position + 1;
@@ -474,8 +511,11 @@ window.recipeLibrary = (() => {
             el.dataset.recipeNumber = number;
             el.dataset.recipeName = row.name;
         });
-        find("[data-recipe-batch-select]").setAttribute("aria-label","Select " + row.name);
-        find("[data-recipe-batch-select]").checked = selected.has(row.url);
+        const select = find("[data-recipe-batch-select]");
+        if (select) {
+            select.setAttribute("aria-label","Select " + row.name);
+            select.checked = selected.has(row.url);
+        }
         setRecipeFavoriteButtonState(find("[data-recipe-favorite]"),row.favorite);
         find("h3 a").textContent = row.name;
         const photo = find(".rl-photo");
@@ -484,8 +524,22 @@ window.recipeLibrary = (() => {
             const img = row.cover ??= new Image();
             img.alt = row.name;
             img.dataset.fullSrc = row.full_image || row.image;
-            if (!img.hasAttribute("src")) pendingCovers.add(index);
-            if (!img.complete || img.naturalWidth || pendingCovers.has(index)) photo.append(img);
+            if (recentTemplate) {
+                img.loading = "lazy";
+                img.fetchPriority = index === 0 ? "high" : "auto";
+                img.decoding = "async";
+                img.onerror = () => {
+                    find('[data-action="photo"]').hidden = true;
+                    img.remove();
+                };
+                img.sizes = "(max-width: 540px) 60vw, 340px";
+                if (row.srcset) img.srcset = row.srcset;
+                img.src = row.image;
+                photo.append(img);
+            } else {
+                if (!img.hasAttribute("src")) pendingCovers.add(index);
+                if (!img.complete || img.naturalWidth || pendingCovers.has(index)) photo.append(img);
+            }
         }
         find('[data-action="photo"]').hidden = !photo.querySelector("img");
         each("[data-preview],[data-edit]", link => {
@@ -537,7 +591,7 @@ window.recipeLibrary = (() => {
         for (const type of ["actions","book"]) {
             const popup = find('[data-popup="' + type + '"]');
             const trigger = find('[data-menu="' + type + '"]');
-            popup.id = "rl-" + type + "-" + number;
+            popup.id = (recentTemplate ? "recent-" : "rl-") + type + "-" + number;
             trigger.setAttribute("popovertarget",popup.id);
             trigger.setAttribute("aria-label",(type === "book" ? "Assign cookbook for " : "Actions for ") + row.name);
         }
@@ -547,7 +601,7 @@ window.recipeLibrary = (() => {
         bindScale(find(".rl-scale"), row, find("[data-energy]"));
         find("[data-description]").textContent = row.description;
         find("[data-basis]").textContent = row.serving_basis ? "Serving basis · " + row.serving_basis : "";
-        details(card,expanded.has(row.url));
+        details(card,!recentTemplate && expanded.has(row.url));
         each("[data-move]", el => {
             const offset = row.position + Number(el.dataset.move);
             el.disabled = !canMove() || offset < 0 || offset >= rows.length;
@@ -555,7 +609,7 @@ window.recipeLibrary = (() => {
         });
         each("form", form => {
             form.elements.url.value = row.url;
-            form.dataset.confirmMessage = form.getAttribute("action") === purgeEndpoint
+            form.dataset.confirmMessage = form.dataset.removal === "purge"
                 ? "Permanently purge “" + row.name + "” from Current Recipes and every cookbook? This also removes unused shopping-list ingredients and the generated PDF."
                 : "Remove “" + row.name + "” from Current Recipes and clear unused shopping-list ingredients? Cookbook entries will be kept.";
         });
@@ -688,11 +742,13 @@ window.recipeLibrary = (() => {
     }
 
     function syncQuantity(url, quantity, error = "") {
-        const row = byUrl.get(url);
-        if (!row) return;
-        row.quantity = quantity;
-        const card = all(".rl-card").find(el => el.dataset.recipeUrl === url);
-        card?.querySelector(".rl-scale").dispatchEvent(new CustomEvent("scaleupdated", {detail:error}));
+        for (const [map, container] of [[byUrl,grid], [recentByUrl,recentGrid]]) {
+            const row = map.get(url);
+            if (!row) continue;
+            row.quantity = quantity;
+            const card = [...container.children].find(el => el.dataset.recipeUrl === url);
+            card?.querySelector(".rl-scale").dispatchEvent(new CustomEvent("scaleupdated", {detail:error}));
+        }
     }
 
     function queueScale(url, quantity) {
@@ -708,7 +764,7 @@ window.recipeLibrary = (() => {
 
     async function saveScale(url, change) {
         // Serialize writes per recipe, coalescing clicks while a request is in flight.
-        let saved = byUrl.get(url).quantity, error = "";
+        let saved = (byUrl.get(url) || recentByUrl.get(url)).quantity, error = "";
         while (saved !== change.quantity) {
             const requested = change.quantity;
             try {
@@ -766,7 +822,8 @@ window.recipeLibrary = (() => {
         if (!el) return;
         const d = el.dataset;
         const card = el.closest(".rl-card");
-        const row = byUrl.get(card?.dataset.recipeUrl);
+        const recent = event.currentTarget === home;
+        const row = (recent ? recentByUrl : byUrl).get(card?.dataset.recipeUrl);
         const menu = el.closest("[popover]");
         if (menu?.matches(":popover-open")) menu.hidePopover();
         if (d.star) return rate(row,Number(d.star));
@@ -831,6 +888,7 @@ window.recipeLibrary = (() => {
                     .then(message => showRecipeQuantityUpdatedMessage("", "", "", message))
                     .catch(error => window.alert(error.message));
             case "details":
+                if (recent) return details(card,!card.classList.contains("expanded"));
                 if (expanded.has(row.url)) expanded.delete(row.url);
                 else expanded.add(row.url);
                 return details(card,expanded.has(row.url));
@@ -865,7 +923,7 @@ window.recipeLibrary = (() => {
     function positionMenu(event) {
         const menu = event.target;
         if (event.newState !== "open" || !menu.matches(".rl-menu")) return;
-        const trigger = event.source || get('[popovertarget="' + menu.id + '"]') || document.activeElement;
+        const trigger = event.source || event.currentTarget.querySelector('[popovertarget="' + menu.id + '"]') || document.activeElement;
         const rect = trigger.getBoundingClientRect();
         const below = innerHeight - rect.bottom - 12;
         const above = rect.top - 12;
@@ -902,6 +960,7 @@ window.recipeLibrary = (() => {
             if (byUrl.get(row.url) === row) {
                 rows = next;
                 rows.forEach((item,i) => item.position = i);
+                renderRecent(rows);
                 page = pageFor(target);
             }
             await refreshLazySection("recipe-view",{cacheBust:true});
@@ -935,17 +994,26 @@ window.recipeLibrary = (() => {
                 body:JSON.stringify({url:row.url,expected,rating})
             });
             const data = await response.json();
-            if (Number.isInteger(data.rating) && byUrl.has(row.url)) byUrl.get(row.url).rating = data.rating;
+            if (Number.isInteger(data.rating)) {
+                for (const map of [byUrl,recentByUrl]) {
+                    if (map.has(row.url)) map.get(row.url).rating = data.rating;
+                }
+            }
             if (!response.ok || !data.ok) throw new Error(data.error || "Could not save rating.");
         } catch (error) {
             alert(error.message || "Could not save rating.");
         } finally {
             pendingRating.delete(row.url);
-            if (order === "rating" || filters.rating) {
+            const recent = recentByUrl.get(row.url);
+            if (recent) updateStars(recentGrid.children[recent.position], recent);
+            const current = byUrl.get(row.url);
+            if (current && (order === "rating" || filters.rating)) {
                 render(row.url);
-                all(".rl-card").find(card => card.dataset.recipeUrl === row.url)?.querySelector('[data-star="' + value + '"]').focus({preventScroll:true});
-            } else {
-                const current = byUrl.get(row.url);
+                if (!tab.hidden) {
+                    all(".rl-card").find(card => card.dataset.recipeUrl === row.url)
+                        ?.querySelector('[data-star="' + value + '"]').focus({preventScroll:true});
+                }
+            } else if (current) {
                 const card = grid.children[visible.indexOf(current)];
                 if (card) updateStars(card, current);
             }
@@ -990,6 +1058,7 @@ window.recipeLibrary = (() => {
     }
 
     function syncFavorite(url, favorite) {
+        if (recentByUrl.has(url)) recentByUrl.get(url).favorite = favorite;
         const row = byUrl.get(url);
         if (!row || row.favorite === favorite) return;
         row.favorite = favorite;
@@ -1031,6 +1100,12 @@ window.recipeLibrary = (() => {
         if (!root) return;
         const card = all(".rl-card").find(el => el.dataset.recipeUrl === url);
         card?.querySelector("h3 a").focus({preventScroll:true});
+    }
+    if (recentGrid) {
+        const index = home.querySelector("[data-recent-index]");
+        bindCardActions(home);
+        renderRecent(JSON.parse(index.textContent));
+        index.remove();
     }
     return {mount,batch,syncFavorite,reveal,selectionWarning,invalidate,remember,returnToCard,syncQuantity,pendingScale};
 })();

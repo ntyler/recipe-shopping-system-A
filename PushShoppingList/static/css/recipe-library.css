@@ -5,7 +5,9 @@
     backdrop-filter: none;
 }
 #recipesPage .rl-loading:not([data-lazy-state=error]) .rl-retry { display:none; }
-#recipesPage #currentRecipeUrlLogCard.rl {
+#homeRecentRecipes[hidden], #homeRecentRecipes + .app-home-empty-state[hidden] { display:none !important; }
+#recipesPage #currentRecipeUrlLogCard.rl,
+#homeRecentRecipes.rl {
     --line: 1px solid var(--app-border);
     --panel: var(--app-surface);
     --soft: var(--app-surface-soft);
@@ -297,5 +299,21 @@
     @container library (max-width: 290px) {
         &:not(.rl-list).is-selecting .rl-select { top:49px; }
         & .rl-tabs button { padding-inline:4px; }
+    }
+    /* Keep four cards beside the meal plan when space allows, and preserve the mobile strip. */
+    & .app-home-recipe-grid .rl-card { scroll-snap-align:start; }
+    @media (min-width: 1100px) {
+        @container library (width < 720px) {
+            & .app-home-recipe-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+        }
+        @container library (720px <= width <= 880px) {
+            & .app-home-recipe-grid {
+                & .rl-body { padding-inline:9px; }
+                & .rl-meta { column-gap:5px; font-size:12px; }
+                & .rl-stars button { width:18px; }
+                & .rl-controls { margin-inline:7px; gap:2px; }
+                & .rl-controls button { font-size:12px; gap:3px; }
+            }
+        }
     }
 }

@@ -27,7 +27,7 @@ const base = process.argv[2];
     const cards = recipes.locator(".rl-card");
     const region = page.locator("[data-app-content]");
     const tap = selector => recipes.locator(selector).tap();
-    const count = n => page.waitForFunction(n => document.querySelectorAll(".rl-card").length === n,n);
+    const count = n => page.waitForFunction(n => document.querySelectorAll("#recipesPage .rl-card").length === n,n);
     const capture = async name => {
         if (process.env.RECIPE_SCREENSHOTS) await page.screenshot({path:process.env.RECIPE_SCREENSHOTS + "/" + name + ".png"});
     };
@@ -76,7 +76,7 @@ const base = process.argv[2];
         await tap("[data-recipe-favorite]");
         assert.ok((await saved).ok());
         await recipes.getByText(/No favorites yet/).waitFor();
-        assert.equal(await page.locator(".app-home-recipe-favorite").first().getAttribute("aria-pressed"), "false");
+        assert.equal(await page.locator("#homeRecentRecipes [data-recipe-favorite]").first().getAttribute("aria-pressed"), "false");
         await page.reload();
         await recipes.getByText(/No favorites yet/).waitFor();
         const nav = page.locator(".app-mobile-bottom-nav");
@@ -121,7 +121,7 @@ const base = process.argv[2];
         await count(14);
         assert.equal(await link.getAttribute("data-recipe-url"),url);
         await page.waitForFunction(({url,y}) => {
-            const photo = [...document.querySelectorAll(".rl-photo")].find(el => el.dataset.recipeUrl === url);
+            const photo = [...document.querySelectorAll("#recipesPage .rl-photo")].find(el => el.dataset.recipeUrl === url);
             return photo && Math.abs(photo.getBoundingClientRect().top - y) <= 3;
         }, {url,y});
         assert.equal(await page.getByText("Manage full collection").count(),0);

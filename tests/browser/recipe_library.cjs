@@ -61,7 +61,7 @@ const cookie = JSON.parse(fs.readFileSync(0, "utf8"));
         assert.equal(await display.inputValue(),"all");
         await count(27);
         await page.waitForFunction(() => {
-            const images = [...document.querySelectorAll(".rl-photo img")];
+            const images = [...document.querySelectorAll("#recipesPage .rl-photo img")];
             return images.length === 12 && images.every(img => img.complete && img.naturalWidth);
         });
         assert.equal(await root.locator(".rl-results").innerText(),"Showing all 27 recipes");
@@ -157,7 +157,7 @@ const cookie = JSON.parse(fs.readFileSync(0, "utf8"));
         assert.deepEqual(await page.evaluate(() => menuStubRecipeUrlsForSection("Specials")),[baseUrl(25)]);
         await click("[data-view=grid]");
         await root.locator("[name=query]").fill("tarragon");
-        await page.waitForFunction(() => document.querySelectorAll(".rl-card").length === 1);
+        await page.waitForFunction(() => document.querySelectorAll("#recipesPage .rl-card").length === 1);
         assert.equal(await first.locator("h3").innerText(),"Recipe 26");
         await action("matches");
         assert.match(await root.locator(".rl-bulk strong").innerText(),/3 selected.*2 outside/);

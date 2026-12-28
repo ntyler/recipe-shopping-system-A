@@ -9,11 +9,15 @@ from PushShoppingList.services import cookbook_service
 from PushShoppingList.services import recipe_edit_service as edit
 from PushShoppingList.services import recipe_url_service as urls
 from test_ingredient_image_lightbox import run_browser
-from test_rules_editor import rules_app
+from test_rules_editor import data_dir, rules_app
 
 
 @pytest.fixture
-def recipe_client(rules_app):
+def recipe_client(rules_app, tmp_path, monkeypatch):
+    # Save where the library watches for changes between requests.
+    output = data_dir(tmp_path) / "output"
+    output.mkdir(exist_ok=True)
+    monkeypatch.setattr(edit, "OUTPUT_FOLDER", output)
     client = rules_app.test_client()
     with client.session_transaction() as session:
         session["user_id"] = "user-a"

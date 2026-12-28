@@ -106,13 +106,13 @@ def _restore_reviews(store):
 
 
 class _Projection:
-    def __init__(self, previous, rules_key, versions, evidence):
+    def __init__(self, previous, rules_key, assessments, evidence, media=()):
         self.previous = previous
         self.rows = {}
         self.reviews = {}
         self.restored = {}
-        self.media = versions[5:]
-        self.policy = (rules_key, versions[1], evidence, _digest(ingredient_relationships.catalog()))
+        self.media = media
+        self.policy = (rules_key, assessments, evidence, _digest(ingredient_relationships.catalog()))
 
     def lookup(self, recipe, saved, metadata):
         key = _digest((recipe, saved, metadata))
@@ -156,6 +156,24 @@ _collections = OrderedDict()
 _lock = threading.Lock()
 
 
+def recent_projection(rules):
+    """Reuse validated review counts on Home without scanning or rebuilding the library."""
+    if not has_request_context() or not storage.active_user_id() or durable.durable_backend_mode() != "json":
+        return None
+    root = storage.user_data_root()
+    scope = (storage.active_user_id(), str(root), str(master.RECIPE_MASTER_DB_PATH))
+    try:
+        evidence = _evidence()
+        assessments = _db(root / "ingredient_assessments.sqlite3")
+    except OSError:
+        return None
+    if evidence is None:
+        return None
+    projection = _Projection(None, _digest(rules), assessments, evidence)
+    projection.restored = _restore_reviews(_review_store(root, scope, projection.policy))
+    return projection
+
+
 def materialize(recipes, rules, build):
     """One writer per account. Revalidate even when another worker made the edit."""
     if not has_request_context() or not storage.active_user_id() or durable.durable_backend_mode() != "json":
@@ -180,7 +198,7 @@ def materialize(recipes, rules, build):
         key = (_digest(recipes), rules_key, versions, evidence)
         if key == collection.key:
             return deepcopy(collection.context)
-        projection = _Projection(collection.projection, rules_key, versions, evidence)
+        projection = _Projection(collection.projection, rules_key, versions[1], evidence, versions[5:])
         store = _review_store(root, scope, projection.policy)
         if collection.projection is None:
             projection.restored = _restore_reviews(store)
