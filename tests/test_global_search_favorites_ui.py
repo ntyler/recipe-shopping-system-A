@@ -62,6 +62,7 @@ const timers=new Map(),requests=[],navigations=[],announcements=[];let timerId=0
 const window={location:{origin:'https://example.test',assign:url=>navigations.push(String(url))},
  setTimeout(callback,delay){const id=++timerId;timers.set(id,{callback,delay});return id;},clearTimeout:id=>timers.delete(id)};
 const ctx={console,window,document,URL,AbortController,Set,
+ matchMedia:media=>({media,matches:false,addEventListener(){}}),
  appShellSetSearchStatus:message=>announcements.push(message),normalizeAppShellSearchText:value=>String(value).trim().toLowerCase(),
  appShellNavTargetId:link=>link.getAttribute('href').split('#')[1]||'',activateAppShellNavLink:()=>{},
  fetch:async(url,options={})=>{const call={url:new URL(String(url),window.location.origin),options};requests.push(call);return respond(call);},

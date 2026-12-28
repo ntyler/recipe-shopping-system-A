@@ -82,6 +82,7 @@
                 return false;
             }
             Object.assign(preferences, result.preferences);
+            window.dispatchEvent(new Event('preferences-saved'));
             status(note, container.matches("dialog") ? "" : "Changes saved.");
             return true;
         } catch {
@@ -114,6 +115,12 @@
             preview();
         }
         fill(preferences);
+        window.addEventListener('history-preferences', event=>{
+            Object.assign(preferences,event.detail);
+            fill(preferences);
+            applyFormats();
+            changed();
+        });
         changed();
         form.addEventListener("change", changed);
         byId("restoreLanguage").onclick = () => { fill(defaults); changed(); };
@@ -326,5 +333,9 @@
         updateSearchHint();
     };
     byId("restoreShortcuts").onclick = () => openEditor(null);
+    window.addEventListener('history-preferences', event=>{
+        Object.assign(preferences,event.detail);
+        render();
+    });
     render();
 })();

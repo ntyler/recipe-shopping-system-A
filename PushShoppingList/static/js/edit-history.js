@@ -11,7 +11,7 @@ function createEditHistory(initial, limit = 50) {
         if (!keys.length) return;
         const previous = next('undo');
         const merge = group && previous?.group === group;
-        const entry = merge ? previous : {label,group,before:{},after:{}};
+        const entry = merge ? previous : {label,group,before:{},after:{},time:Date.now()};
         for (const key of keys) {
             if (!(key in entry.before)) entry.before[key] = current[key];
             entry.after[key] = state[key];
@@ -38,7 +38,7 @@ function createEditHistory(initial, limit = 50) {
     // Preview interactions can have their own storage. Only move these entries
     // between stacks after the corresponding operation has succeeded.
     function recordAction(action) {
-        const entry = {label:action.label,action};
+        const entry = {label:action.label,action,time:action.time || Date.now()};
         undo.push(entry);
         if (undo.length > limit) undo.shift();
         redo.length = 0;
@@ -64,6 +64,7 @@ function createEditHistory(initial, limit = 50) {
         edits.forEach((entry,i)=>Object.assign(entry,patches[i]));
     }
     return {next,record,move,recordAction,transferActions,discardActions,remap,
+        entries(direction) { return stack(direction).slice().reverse(); },
         replaceRedo(entries) { redo.splice(0,redo.length,...entries); },
         rebase(fields) { current = {...current,...fields}; },
         get current() {return current;}};

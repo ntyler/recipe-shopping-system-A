@@ -8549,6 +8549,9 @@ def save_editable_recipe_ingredient(
             previous_recipe_data=existing_data,
             force_store_sections_from_recipe=True,
         )
+        if has_request_context():
+            from .history_workspaces import ingredient_saved
+            ingredient_saved(source_url, recipe_data, target_index, existing_ingredient, ingredient)
 
     warnings = []
     derived_syncs = (

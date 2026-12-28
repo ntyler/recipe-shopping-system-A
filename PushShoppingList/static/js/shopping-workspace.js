@@ -246,6 +246,7 @@
         return {checked:count===names.length, mixed:count>0 && count<names.length};
     }
     function display(data, force=false) {
+        window.workspaceHistory?.update();
         if (editor) return editor.check(data);
         const changed = data.revision!==state?.revision;
         const rowsChanged = data.cartLoaded!==state?.cartLoaded || (drawer===cart && data!==state &&
@@ -638,6 +639,7 @@
         } catch (error) { message(error.message); }
     }
     window.shoppingWorkspace={close,toggle,follow,refresh,
+        historyList:()=>state?.active || 'current',
         openList(id) {
             if (find('#mealPlanShoppingListsDialog')) window.MealPlanShopping.openList(id,cartButton);
             else {

@@ -1,0 +1,65 @@
+/* Keep the header's single history group independent of page-level toolbars. */
+[data-edit-history][hidden], .eh-panel[hidden], .eh-notice[hidden] { display:none !important; }
+[data-edit-history] {
+    display:inline-flex; flex:none; order:-3; border:1px solid var(--app-border-strong);
+    border-radius:8px; background:var(--app-surface-soft); color:var(--app-text);
+}
+[data-edit-history] button, .eh-panel button, .eh-notice button {
+    background:none; color:inherit; border:0; border-radius:6px; margin:0;
+    min-width:0; height:auto; width:auto; padding:8px 10px;
+    font:inherit; display:inline-flex; align-items:center; justify-content:center; gap:6px; cursor:pointer;
+}
+[data-edit-history] button { min-height:36px; min-width:36px; font-size:13px; font-weight:600; padding:6px 9px; }
+.app-topbar .app-toolbar-actions > a.app-toolbar-primary { order:-2; }
+[data-edit-history] [data-history-step=redo] svg { transform:scaleX(-1); }
+[data-history-toggle] { box-shadow:-1px 0 var(--app-border-strong); }
+[data-history-toggle] svg:last-child { width:14px; height:14px; }
+[data-edit-history] button:disabled,.eh-panel button:disabled { opacity:.42; cursor:default; }
+:is([data-edit-history],.eh-panel,.eh-notice) button:is(:hover,:focus-visible,[aria-expanded=true],.eh-range):enabled {
+    color:var(--shop-accent,var(--app-primary)); background:color-mix(in srgb,currentColor 12%,transparent);
+}
+.eh-panel,.eh-notice {
+    position:fixed; z-index:19010; box-sizing:border-box; color:var(--app-text);
+    background:var(--app-surface,#162431); border:1px solid var(--app-border-strong);
+    box-shadow:0 12px 40px #0005; border-radius:13px; font-size:14px; line-height:1.4;
+}
+.eh-panel { width:min(380px,calc(100vw - 24px)); display:flex; flex-direction:column; overflow:hidden; }
+.eh-panel header,.eh-panel footer,.eh-notice { padding:12px 16px; display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.eh-panel header { font-weight:700; font-size:16px; padding-bottom:4px; }
+.eh-scope { margin:0 16px 12px; color:var(--shop-accent,var(--app-primary)); font-weight:600; overflow-wrap:anywhere; }
+.eh-panel select.eh-scope { background:var(--app-surface-soft); border:1px solid var(--app-border-strong); width:auto; padding:7px; }
+.eh-list { overflow:auto; overscroll-behavior:contain; padding:6px; border-block:1px solid var(--app-border); }
+.eh-list small,.eh-panel footer,.eh-empty { color:var(--app-muted); font-size:12px; }
+.eh-list small,.eh-empty { padding:8px 10px; display:block; }
+.eh-list button { width:100%; text-align:left; justify-content:space-between; min-height:40px; overflow-wrap:anywhere; }
+.eh-list time { color:var(--app-muted); font-size:12px; white-space:nowrap; }
+.eh-panel footer { background:var(--app-surface-soft); }
+.eh-notice { bottom:calc(22px + env(safe-area-inset-bottom,0px)); left:50%; transform:translateX(-50%); max-width:min(95vw,510px); width:max-content; padding:9px 14px; overflow-wrap:anywhere; }
+.eh-notice button { color:var(--shop-accent,var(--app-primary)); font-weight:700; }
+.eh-local { display:inline-flex; flex-wrap:wrap; gap:6px; margin-right:auto; }
+.eh-local button { margin:0; font-size:13px; padding:6px 10px; min-height:34px; }
+.eh-local button:disabled { opacity:.45; }
+@media(max-width:600px) {
+    .recipe-edit-restaurant-form-actions:has(.eh-local),.stores-dialog .app-dialog-header:has(.eh-local) { flex-wrap:wrap; }
+    .eh-local button { min-height:40px; }
+}
+@media(max-width:1350px) {
+    [data-history-toggle] :is(span,svg:last-child) { display:none; }
+}
+@media(max-width:1099px) {
+    [data-edit-history] [data-history-step] { display:none; }
+    [data-history-toggle] { box-shadow:none; }
+    .eh-notice { bottom:calc(88px + env(safe-area-inset-bottom,0px)); }
+}
+@media(max-width:767px) {
+    body.app-shell-body :is([data-app-header],.reading-mobile-tools) .app-header-search:has([data-edit-history]) {
+        grid-template-columns:minmax(0,1fr) 44px 44px;
+    }
+    .app-header-search [data-edit-history] { order:1; border-radius:11px; }
+    [data-edit-history] [data-history-toggle] { width:42px; height:42px; }
+    [data-edit-history] [data-history-toggle] svg { width:21px; height:21px; }
+    .eh-panel { width:auto; padding-bottom:env(safe-area-inset-bottom,0px); border-radius:18px 18px 0 0; }
+    .eh-panel button { min-height:44px; }
+    .eh-panel header { padding-block:6px; }
+    .eh-list button { padding-block:12px; }
+}

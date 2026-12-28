@@ -70,6 +70,13 @@ const base = process.argv[2];
         await first.locator('[data-star="4"][aria-pressed="true"]').waitFor();
         await first.locator("[data-recipe-favorite]").tap();
         await cards.locator('[data-recipe-favorite][aria-pressed="true"]').waitFor();
+        for (const state of ["false","true"]) {
+            await page.locator('[data-history-toggle]').tap();
+            const panel=page.locator('#editHistoryPanel');
+            await panel.getByText('Home · Recent recipes').waitFor();
+            await panel.locator('.eh-list button').filter({hasText:/Favorite Papas/}).tap();
+            await first.locator('[data-recipe-favorite][aria-pressed="'+state+'"]').waitFor();
+        }
         await first.locator("[data-action=details]").tap();
         await first.locator(".rl-details").waitFor();
         await first.locator('[data-step="1"]').tap();

@@ -488,6 +488,7 @@
     }
 
     async function open() {
+        window.workspaceHistory?.update();
         const ticket = ++revision;
         const [, rawId, mode] = location.hash.split("/");
         const busy = find(".cb-skeleton");

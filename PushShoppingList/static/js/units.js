@@ -403,6 +403,7 @@ window.masterEditor.mount(function () {
             const confirm = displayMenu.querySelector('[data-confirm-hide]');
             const pick = mode => {
                 draft.values.recipe_display_mode = mode;
+                rememberUnit(id,'Change recipe display');
                 draft.feedback = draft.feedbackType = '';
                 delete draft.errors.recipe_display_mode;
                 syncRowState(row);
@@ -493,8 +494,42 @@ window.masterEditor.mount(function () {
             feedback.hidden = !feedback.textContent;
             feedback.classList.toggle('is-error', Boolean(dirty && validationMessage || draft.feedbackType === 'error'));
         };
+        // This editor owns alias chips and display mode in addition to native fields.
+        // Associate history with the row draft so Save/Cancel discard it together.
+        function rememberUnit(id,label,group) {
+            if (!window.workspaceHistory || !id || !rowDrafts.has(id)) return;
+            const draft = rowDraft(id);
+            const history = draft.history ||= createEditHistory({...draft.original, aliases:JSON.stringify(draft.original.aliases)});
+            history.record({...draft.values, aliases:JSON.stringify(draft.values.aliases)},label,group);
+            window.workspaceHistory.register('units',()=>{
+                const item = rowDrafts.get(inlineUnitId);
+                const stack = item?.history;
+                if (!stack || !root.isConnected || !root.getClientRects().length) return;
+                const row = rowFor(inlineUnitId);
+                return {active:!!row, exclusive:true, key:inlineUnitId,
+                    title:'Unit · '+(item.values.canonical_name || 'New unit'), busy:mutationPending || orderPending || aiSuggestionPending,
+                    undo:stack.entries('undo'),redo:stack.entries('redo'),
+                    move(direction) {
+                        if (!stack.move(direction)) return false;
+                        item.values={...stack.current,aliases:JSON.parse(stack.current.aliases)};
+                        item.errors={};
+                        item.feedback='';
+                        const name=row.querySelector('[data-unit-row-name]'), category=row.querySelector('[data-unit-row-category]');
+                        if (name) name.value=item.values.canonical_name;
+                        if (category) category.value=item.values.category;
+                        if (editorUnitId===inlineUnitId && !form.hidden) {
+                            editorAliases=[...item.values.aliases];
+                            renderAliasChips();
+                            syncEditorState();
+                        }
+                        syncRowState(row);
+                        return true;
+                    }};
+            });
+        }
         const resetRow = id => {
             rowDrafts.delete(String(id));
+            window.workspaceHistory?.update();
             const draft = rowDraft(id), row = rowFor(id);
             if (!row) return;
             if (row.querySelector('[data-unit-row-name]')) row.querySelector('[data-unit-row-name]').value = draft.values.canonical_name;
@@ -539,6 +574,7 @@ window.masterEditor.mount(function () {
             if (mutationPending || orderPending) return false;
             if (inlineUnitId && inlineUnitId !== id && !releaseInlineRow()) return false;
             inlineUnitId = id;
+            window.workspaceHistory?.update();
             if (phoneLayout.matches && expand) expandedUnitIds.add(id);
             selectRow(id);
             inlineField = field;
@@ -574,7 +610,9 @@ window.masterEditor.mount(function () {
                     delete draft.errors.aliases;
                     draft.feedback = '';
                 }
+                const aliasesChanged=JSON.stringify(draft.values.aliases)!==JSON.stringify(editorAliases);
                 draft.values.aliases = [...editorAliases];
+                if (aliasesChanged) rememberUnit(editorUnitId,'Edit aliases');
                 draft.pendingAlias = aliasInput.value;
             }
             const errors = editorValidation();
@@ -1506,6 +1544,7 @@ window.masterEditor.mount(function () {
                 const addReturn = draftTrigger;
                 if (id === NEW_UNIT_ID) { removeNewUnit(); draftTrigger = null; }
                 rowDrafts.delete(id);
+                window.workspaceHistory?.update();
                 inlineUnitId = '';
                 mutationPending = false;
                 updateRegistry(result.registry);
@@ -1569,12 +1608,15 @@ window.masterEditor.mount(function () {
         addButtons.forEach(button => {
             button.addEventListener("click", event => openNewUnit(event.currentTarget));
         });
+        let nameGroup = {};
+        root.addEventListener('focusin',()=>{nameGroup={};});
         const changeRowField = event => {
             const name = event.target.matches('[data-unit-row-name]');
             if (!name && !event.target.matches('[data-unit-row-category]')) return;
             const row = event.target.closest('[data-unit-master-row]'), id = row.dataset.unitId, draft = rowDraft(id);
             const key = name ? 'canonical_name' : 'category';
             draft.values[key] = event.target.value;
+            rememberUnit(id,name?'Rename unit':'Change unit category',name?nameGroup:null);
             draft.touched[key] = true;
             if (!form.hidden && editorUnitId === id) { resetSuggestions(); setEditorFeedback(''); }
             delete draft.errors[key];

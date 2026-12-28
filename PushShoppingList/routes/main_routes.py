@@ -265,6 +265,9 @@ from PushShoppingList.services.device_status_service import device_status_summar
 from PushShoppingList.services.device_status_service import record_device_status_event
 
 main_bp = Blueprint("main_bp", __name__)
+
+from PushShoppingList.services.workspace_history import history_api
+main_bp.add_url_rule("/api/edit-history", view_func=history_api, methods=["GET", "POST"])
 address_openai_client = None
 APP_LOCAL_DATE_COOKIE = "ai_pantry_local_date"
 RECIPE_VIEW_PAGE_SIZE = 8

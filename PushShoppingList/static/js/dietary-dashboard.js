@@ -159,6 +159,7 @@ function dietaryDashboardModel(data) {
                 <b data-category="${key}"></b>${label}</button>`).join("");
         const alerts = find(".fd-alerts");
         function sync(error="") {
+            window.workspaceHistory?.update();
             const history = draft.history;
             bar.hidden = !count && !busy && !history.next("redo") && !error;
             action("undo").disabled = busy || !history.next("undo");
@@ -548,6 +549,15 @@ function dietaryDashboardModel(data) {
             showRecipeQuantityUpdatedMessage("","","",text);
         }
         // A disabled save button receives pointerdown but cannot submit a draft.
+        window.workspaceHistory?.register('rules',()=>({
+            active:root.isConnected && !!root.getClientRects().length, exclusive:true, busy,
+            title:'Food Rules · Draft', undo:draft.history.entries('undo'), redo:draft.history.entries('redo'),
+            move(key) {
+                if (busy || !draft.history.move(key)) return false;
+                render(null,true);
+                return true;
+            },
+        }),signal);
         action("save").addEventListener("pointerdown",()=>{
             if (!busy && invalid) table.showMissing(rules);
         },{signal});

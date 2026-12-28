@@ -171,8 +171,30 @@
         restoreViewBehaviorSettings();
     }
 
-    function syncChecks(input) {
+    let checks;
+    function syncChecks(input, replay=false) {
         const key = input.closest(".row").dataset.key;
+        if (!replay && window.workspaceHistory) {
+            checks ||= createEditHistory({});
+            const name = input.closest(".row").dataset.itemName || key;
+            checks.recordAction({key, checked:input.checked, label:(input.checked?'Check ':'Uncheck ')+name});
+            window.workspaceHistory?.register('checks',()=>({
+                active:root.isConnected && !!root.getClientRects().length && !!(checks.next('undo') || checks.next('redo')),
+                title:'Shopping list · Checkmarks', undo:checks.entries('undo'), redo:checks.entries('redo'),
+                move(direction,entry) {
+                    const action=entry.action;
+                    const row=Array.from(data.elements.get(action.key) || []).find(item=>item.isConnected);
+                    const box=row?.querySelector('.item-check');
+                    const before=direction==='undo'?action.checked:!action.checked;
+                    if (!box || checked(action.key)!==before) return false;
+                    box.checked=!before;
+                    syncChecks(box,true);
+                    checks.move(direction);
+                    window.dispatchEvent(new Event('shopping-check-changed'));
+                    return true;
+                }
+            }));
+        }
         safeStorageSet(localStorage,"item-checked:"+key,input.checked?"1":"0");
         for (const el of data.elements.get(key) || []) {
             const box = el.querySelector(".item-check");

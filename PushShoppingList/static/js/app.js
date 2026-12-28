@@ -1830,6 +1830,8 @@ async function toggleRecipeFavorite(button, event = null) {
 
     const wasFavorite = button.getAttribute("aria-pressed") === "true";
     const nextFavorite = !wasFavorite;
+    const cardArea = button.closest("[data-app-home-dashboard]") ? "home" :
+        button.closest("#recipesPage") ? "library" : "";
     applyRecipeFavoriteSyncPayload({
         urls: [recipeUrl],
         favorite: nextFavorite,
@@ -1844,10 +1846,12 @@ async function toggleRecipeFavorite(button, event = null) {
             headers: {
                 "Content-Type": "application/json",
                 "X-Requested-With": "fetch",
+                ...(cardArea && window.workspaceHistory ? {"X-Edit-Receipt":cardArea} : {}),
             },
             body: JSON.stringify({
                 url: recipeUrl,
                 favorite: nextFavorite,
+                expected: wasFavorite,
             }),
         });
         const data = await response.json();
@@ -53376,13 +53380,13 @@ function recipeIngredientSubstitutionRows(item = {}) {
                     ?? option.isSelected
                     ?? false,
                 ingredient,
-                original_text:
-                    option.original_text
-                    || option.originalText
+                // An explicitly cleared source must survive a draft history restore.
+                original_text: option.original_text ?? (
+                    option.originalText
                     || option.source_note
                     || option.sourceNote
                     || option.text
-                    || ingredient,
+                    || ingredient),
                 preparation: option.preparation ?? option.notes ?? option.reason ?? "",
                 purchasable_item:
                     option.purchasable_item

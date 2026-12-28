@@ -4480,7 +4480,10 @@ def api_recipe_route():
         if "expected_revision" in data:
             image_args["expected_revision"] = data["expected_revision"] or ""
         with workspace_write_lock("recipe-editor"):
+            from PushShoppingList.services import history_workspaces
+            prior = history_workspaces.recipe_before(original_url, data)
             result = save_editable_recipe(original_url, recipe_payload, require_existing=True, **image_args)
+            history_workspaces.recipe_saved(original_url, prior, result)
     except RecipePreviewError as exc:
         code = "invalid_pdf_settings" if "pdf_settings" in data else "invalid_preview_image"
         return jsonify(ok=False, success=False, error=code, message=str(exc)), exc.status
@@ -5228,9 +5231,17 @@ def api_recipe_favorite_route():
             if "expected" in data and data["expected"] is not favorite:
                 return jsonify(ok=False, favorite=favorite, error="Favorite changed elsewhere. Refresh before retrying."), 409
             favorite_value = data.get("favorite")
+            previous = favorite
             favorite = not favorite if favorite_value is None else bool(favorite_value)
             recipe_data["favorite"] = favorite
             save_recipe_output(recipe_data.get("source_url") or url, recipe_data)
+            card = request.headers.get("X-Edit-Receipt")
+            if previous != favorite and card in ("library", "home"):
+                from PushShoppingList.services import workspace_history
+                title = "Home · Recent recipes" if card == "home" else "Recipes · Favorites"
+                label = "Favorite " if favorite else "Unfavorite "
+                workspace_history.record("favorites", card, title, label + str(recipe_data.get("recipe_title") or "recipe"),
+                                         dict(url=url, recipe_id=recipe_data.get("recipe_id"), favorite=favorite))
 
     return jsonify({
         "ok": True,
@@ -5279,7 +5290,12 @@ def api_recipe_preview_shopping_list_route():
     from PushShoppingList.services.recipe_preview_shopping_service import add_preview_to_shopping_list
 
     try:
-        return jsonify(add_preview_to_shopping_list(request.get_json(silent=True) or {}))
+        result = add_preview_to_shopping_list(request.get_json(silent=True) or {})
+        if result.get("operation_id") and request.headers.get("X-Edit-Receipt"):
+            from PushShoppingList.services import workspace_history
+            workspace_history.record("shopping", "current", "Current shopping list",
+                                     "Add recipe ingredients to shopping list", {"operation": result["operation_id"]})
+        return jsonify(result)
     except RecipePreviewError as error:
         return jsonify({"ok": False, "error": str(error), **error.details}), error.status
     except ValueError as error:

@@ -50,7 +50,12 @@
         cart.classList.add('le-active');
         const list=state.lists.find(l=>l.id===state.active);
         let rows=state.rows, loaded=state.cartLoaded;
-        const undo=[];
+        const undo=[], redo=[];
+        const release = window.workspaceHistory?.register('shopping',()=>({
+            active:root.isConnected && !cart.hidden, exclusive:true,
+            title:list.name+' · Draft', key:list.id, busy:pending || stale || screen!=='edit' || !!find('.le-inline'),
+            undo:undo.slice().reverse(), redo:redo.slice().reverse(), move:stepHistory,
+        }));
         let draft=blank(), screen=quick?'add':'edit', search='', top=0, pending=false, stale=false;
         let changedField=false, index=-1, original=null, batch=[], reviewText='', editingBatch=-1;
         let requestId=0, timer, previous, discard, waitingRow;
@@ -60,15 +65,26 @@
         const unload = e=>{if(dirty()){e.preventDefault();e.returnValue='';}};
         window.addEventListener('beforeunload',unload);
         function destroy() {
+            release?.();
             clearTimeout(timer);
             requestId++;
             window.removeEventListener('beforeunload',unload);
             root.remove();
             cart.classList.remove('le-active');
         }
-        function snapshot() {
-            undo.push(structuredClone(draft));
-            if(undo.length>25) undo.shift();
+        function snapshot(label,bulk=false) {
+            undo.push({draft:structuredClone(draft), label, time:Date.now(), bulk});
+            if (undo.length>50) undo.shift();
+            redo.length=0;
+        }
+        function stepHistory(direction) {
+            const source=direction==='undo'?undo:redo;
+            if (pending || stale || !source.length || screen!=='edit') return false;
+            const entry=source.pop();
+            (direction==='undo'?redo:undo).push({...entry,draft});
+            draft=entry.draft;
+            edit();
+            return true;
         }
         const rowChange = (row,kind,props={})=> {
             draft.changes[id(row)]={id:id(row),version:row.quantity_version,kind,...props};
@@ -78,6 +94,7 @@
             return new Set([...values,...draft.additions].map(r=>r.match||key(r.name)));
         }
         function frame(title,content,footer,menu='') {
+            window.workspaceHistory?.update();
             changedField=false;
             waitingRow=null;
             root.innerHTML=`<div class="shop-heading">${back}<h2 tabindex="-1">${title}</h2>${menu}</div>
@@ -140,6 +157,7 @@
                 <input type="search" aria-label="Search all items" placeholder="Search all items" value="${esc(search)}">`;
             frame('Edit shopping list',`${draft.clear?'':controls}
                 ${undo.length?button('undo','↶ Undo last change','shop-link'):''}
+                ${redo.length?button('redo','↷ Redo','shop-link'):''}
                 <div data-le-items></div>`,cancel+button('save','Save changes','shop-primary'),menu);
             updateSave();
             renderRows(true);
@@ -243,7 +261,7 @@
             }
             if(!data.mode) data.mode=original?'combine':draft.additions[index]?.mode;
             if(quick) return save({...draft,additions:[data]});
-            snapshot();
+            snapshot((original?'Edit ':'Add ')+data.name);
             removeEntry();
             draft.additions.push(data);
             search='';
@@ -291,11 +309,11 @@
                 if(!form.reportValidity()) return;
                 const qty=form.elements.amount.value.trim(),unit=form.elements.unit?.value.trim();
                 if(!qty || (row.id && (!/^\d+$/.test(qty) || Number(qty)<1))) return status('Enter a positive quantity.');
-                snapshot();
+                snapshot('Change quantity · '+row.name);
                 if(row.id) rowChange(row,'package',{quantity:Number(qty)});
                 else rowChange(row,'total',{entry:[qty,unit||'each'].join(' ')});
             } else if(action==='remove'||action==='restore') {
-                snapshot();
+                snapshot((action==='restore'?'Restore ':'Remove ')+row.name);
                 if(action==='restore' && !row.calculated) delete draft.changes[id(row)];
                 else rowChange(row,action);
             }
@@ -384,7 +402,7 @@
         }
         function include() {
             const {removed,additions}=review();
-            snapshot();
+            snapshot('Edit multiple items',true);
             for(const row of removed.values()) rowChange(row,'remove');
             draft.additions.push(...additions.map(({name,amount,unit,section,notes,mode,match})=>({name,amount,unit,section,notes,mode,match})));
             reviewText='';
@@ -417,9 +435,9 @@
             if(action==='clear') {
                 find('details').open=false;
                 return confirm('Clear this list?',`Remove everything from ${list.name}? You can undo this before saving. Your recipes and meal plans will stay intact.`,
-                    ()=>{snapshot();draft={...blank(),clear:true};edit();},'Clear this list');
+                    ()=>{snapshot('Clear list',true);draft={...blank(),clear:true};edit();},'Clear this list');
             }
-            if(action==='undo'){draft=undo.pop();edit();return;}
+            if(action==='undo'||action==='redo') return stepHistory(action);
             if(action==='save') {
                 if(changedField) return status('Choose Done for the open item before saving.');
                 return save(draft);
@@ -432,7 +450,7 @@
                 return add(action==='draft'?Number(control.closest('[data-le-row]').dataset.leRow):-1);
             }
             if(action==='insert') return insert();
-            if(action==='drop-entry'){snapshot();removeEntry();return edit();}
+            if(action==='drop-entry'){snapshot('Remove item');removeEntry();return edit();}
             if(action==='row') {
                 const node=control.closest('[data-le-row]');
                 return expand(node,Number(node.dataset.leRow));

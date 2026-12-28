@@ -115,6 +115,26 @@
         </button>
     </div>
     <div class="app-toolbar-actions" aria-label="Quick actions">
+        {% if search_viewer_user_id or is_guest_demo|default(false) %}
+        <div class="edit-history" data-edit-history data-viewer="{{ search_viewer_user_id }}"
+             {% if has_saved_history is defined and not has_saved_history() %}data-history-empty{% endif %}
+             data-token="{{ session.get('admin_csrf', '') }}" data-page="{{ app_active_nav_item|default('') }}" hidden>
+            {% for direction in ['undo', 'redo'] %}
+            <button type="button" data-history-step="{{ direction }}" disabled aria-label="{{ direction|capitalize }}"
+                    aria-keyshortcuts="{{ 'Control+Z Meta+Z' if direction == 'undo' else 'Control+Y Control+Shift+Z Meta+Shift+Z' }}">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M9 4 4 9l5 5M4 9h10a6 6 0 0 1 0 12h-3"/>
+                </svg>
+            </button>
+            {% endfor %}
+            <button type="button" data-history-toggle aria-expanded="false" aria-controls="editHistoryPanel" aria-label="Edit history" title="Edit history">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 4v6h6M3.7 9a9 9 0 1 1 .7 8M12 7v5l3 2"/>
+                </svg>
+                <span>History</span>{{ shell.svg_icon("chevron-down") }}
+            </button>
+        </div>
+        {% endif %}
         {% if plan_tester %}
         <button type="button" class="pt-badge" popovertarget="ptQuick" aria-label="Administrator testing mode"
                 data-pt-badge hidden>{{ shell.svg_icon("shield-check") }}<span></span></button>

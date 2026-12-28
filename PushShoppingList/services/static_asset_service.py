@@ -17,7 +17,11 @@ MAX_COMPRESS_SIZE = 4 * 1024 * 1024
 # Fixed, public resources only. Keep relative URLs in the original directory
 # and preserve the order of classic scripts and the stylesheet cascade.
 RECIPE_BUNDLES = {
-    "js/shopping.bundle.js": ("notifications", "shopping-totals", "shopping-estimates", "shopping-editor", "shopping-workspace"),
+    "css/workspace.bundle.css": ("shopping-workspace", "workspace-history"),
+    "js/shopping.bundle.js": (
+        "notifications", "shopping-totals", "shopping-estimates", "shopping-editor", "shopping-workspace",
+        "edit-history", "workspace-history", "field-history",
+    ),
     "js/app-catalogs.bundle.js": (
         "store-sections/StoreSectionColorMap", "store-sections/StoreSectionBadge",
         "store-sections/StoreSectionDisplay", "store-sections/StoreSectionEditor",
@@ -140,7 +144,7 @@ def warm_startup_resources(app):
         # Avoid compressing the flag sprite on the first recipe that uses it.
         for name in (
             "css/app.css", "js/app.js", "vendor/flag-icons/flags-4x3.svg",
-            "css/recipe-reading.css", "css/shopping-workspace.css", "js/recipe-discovery.js",
+            "css/recipe-reading.css", "js/recipe-discovery.js",
             "css/mobile-cookbooks.css", "css/mobile-recipes.css", "js/mobile-cookbooks.js", "js/mobile-recipes.js",
             "js/cookbook-collection.js", "js/menu-library.js", "css/menu-library.css", "css/recipe-library.css", "js/recipe-library.js", "css/recipe-pdfs.css", "js/recipe-pdfs.js",
             "js/recipe-preview-review.js", "js/food-rule-workspace.js", "js/package-scanner.js",

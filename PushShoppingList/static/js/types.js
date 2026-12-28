@@ -832,6 +832,7 @@
                 }
                 saved = true;
                 draft.saving = false;
+                row.dispatchEvent(new Event('editor-history-reset', {bubbles:true}));
                 updateRegistry(data.registry, { resetTypeIds: [item.id] });
                 setStatus(data.message || "Type saved.");
             } catch (error) {

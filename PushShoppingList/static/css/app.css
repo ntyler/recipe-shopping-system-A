@@ -72378,7 +72378,7 @@ body.is-resizing-store-section-master-column * {
     .type-master-page .type-master-table [data-type-master-row].is-mobile-expanded > .type-master-row-name-field { display: grid; grid-area: 1 / 2 / auto / 4; }
     .type-master-page .type-master-table [data-type-master-row].is-mobile-expanded > .unit-master-source-badge { display: inline-flex; grid-area: 2 / 1 / auto / 3; justify-self: start; }
     .type-master-page .type-master-table [data-type-master-row].is-mobile-expanded > .unit-master-usage { grid-area: 2 / 3 / auto / -1; }
-    .type-master-page .type-master-table [data-type-master-row].is-mobile-expanded > .type-master-row-actions { display: grid; grid-area: 5 / 1 / auto / -1; gap: 8px; }
+    .type-master-page .type-master-table [data-type-master-row].is-mobile-expanded > .type-master-row-actions { display: grid; grid-area: 5 / 1 / auto / -1; align-items: start; gap: 8px; }
     .type-master-page .type-master-table .type-master-row-actions > .type-master-row-cancel { display: block; }
     .type-master-page .type-master-table .type-master-row-actions > button { min-height: 44px; }
     .type-master-page .type-master-table .type-master-row-actions > .type-master-row-delete { grid-column: 1 / -1; }

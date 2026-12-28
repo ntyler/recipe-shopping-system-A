@@ -169,6 +169,7 @@ globalThis.recipeEditHistory = (() => {
     const modalOpen = () => [...document.querySelectorAll('dialog[open],#recipeSummaryEditor,[aria-modal=true]:not(.recipe-edit-dialog)')]
         .some(element => element.getClientRects().length && !element.closest('[hidden]'));
     function update() {
+        window.workspaceHistory?.update();
         const busy = !!blocked();
         for (const button of buttons) {
             const direction = button.dataset.recipeHistory;
@@ -180,6 +181,10 @@ globalThis.recipeEditHistory = (() => {
         }
     }
     function attach(anchor,signal) {
+        if (document.querySelector('[data-edit-history]') && !form.closest('dialog[open]')) {
+            update();
+            return;
+        }
         if (!anchor || anchor.parentElement.querySelector('[data-recipe-history]')) return;
         const controls = [];
         for (const [direction,name] of Object.entries(names)) {
@@ -331,7 +336,7 @@ globalThis.recipeEditHistory = (() => {
     }
     function openPreview(state) {
         flush();
-        // Independent reading actions (scale, checklists, shopping) can be
+        // Independent reading actions (scale, checklists) can be
         // undone before editing. reset() transfers them to the first draft.
         if (form.pendingRecipeRows) history = createEditHistory({});
         state.historyController = new AbortController();
@@ -344,8 +349,7 @@ globalThis.recipeEditHistory = (() => {
         },{once:true});
     }
     function end(saved) {
-        // Save/Cancel closes the draft. Independent Preview actions such as
-        // adding to the shopping list still happened and remain reversible.
+        // Save/Cancel closes the draft while independent reading actions remain reversible.
         dismiss();
         const session = history;
         quick = null;
@@ -406,6 +410,7 @@ globalThis.recipeEditHistory = (() => {
                 view.page.querySelector(`[data-quick-kind="${kind}"][data-quick-index="${index}"] [aria-label="${CSS.escape(name)}"]`)?.focus({preventScroll:true});
             }
             notify(direction === 'undo' ? 'redo' : 'undo',entry,feedback(entry,direction === 'undo'));
+            return true;
         } catch (error) {
             if (view !== preview() || session !== quick) return;
             if (entry.action) {
@@ -431,6 +436,7 @@ globalThis.recipeEditHistory = (() => {
         if (event.target.matches('input:not([type=checkbox],[type=radio],[type=file]),textarea,[contenteditable=true]')) typing = {};
     },true);
     document.addEventListener('keydown',event => {
+        if (window.workspaceHistory) return;
         if (event.defaultPrevented || event.isComposing || event.altKey || !(event.metaKey || event.ctrlKey)
             || event.target.closest('input:not([type=checkbox],[type=radio]),textarea,select,[contenteditable=true],[role=textbox]') || blocked() || modalOpen()) return;
         const key = event.key.toLowerCase();
@@ -438,6 +444,31 @@ globalThis.recipeEditHistory = (() => {
         event.preventDefault();
         move(key === 'y' || event.shiftKey ? 'redo' : 'undo');
     });
-    return {attach,openPreview,begin,end,reset,observe,record,recordAction,confirmChoice,update,flush,savedRating,acceptRating,
+    function workspace() {
+        const view = preview();
+        const key = view?.url || document.getElementById('recipeEditOriginalUrl')?.value;
+        const title = view?.draft?.recipe_title || document.getElementById('recipeEditDisplayName')?.value || document.getElementById('recipeEditBreadcrumbName')?.textContent || 'Untitled';
+        return {
+            active:!!view || !!form.getClientRects().length,
+            key, title:'Recipe · '+title, busy:!!blocked(),
+            exclusive:!!quick || !key || form.dataset.recipeEditDirty==='true' || form.dataset.staleRecipe==='true',
+            undo:history?.entries('undo') || [], redo:history?.entries('redo') || [],
+            hint:quick ? 'No changes in Quick Edit. Finish editing to see saved changes.' : '',
+            move, notifies:true,
+        };
+    }
+    async function applySaved(key,recipe) {
+        invalidateRecipeEditorCache(key);
+        if (workspace().key!==key || quick || recipeEditorHasUnsavedChanges(form)) return;
+        const view = preview();
+        globalThis.recipeEditGuard?.accepted(form,recipe);
+        populateRecipeEditor(recipe,key);
+        reset(true);
+        if (view) {
+            view.url = key;
+            await renderDraft(view,null);
+        }
+    }
+    return {attach,openPreview,begin,end,reset,observe,record,recordAction,confirmChoice,update,flush,savedRating,acceptRating,workspace,applySaved,
         get busy() {return restoring;}};
 })();

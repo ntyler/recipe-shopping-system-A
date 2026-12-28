@@ -2326,7 +2326,7 @@ async function addRecipePreviewToShoppingList(state, button, payload) {
         if (integratedRecipePreview !== state) return;
         const message = data.message || 'Ingredients added to your shopping list.';
         shoppingPreviewStatus(message,data.list_count);
-        if (data.operation_id) globalThis.recipeEditHistory?.recordAction({
+        if (data.operation_id && !window.workspaceHistory) globalThis.recipeEditHistory?.recordAction({
             kind:'shopping',id:data.operation_id,label:'Add to Shopping List',message,
         });
         return true;

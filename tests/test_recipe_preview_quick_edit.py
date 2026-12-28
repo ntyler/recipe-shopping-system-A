@@ -523,7 +523,7 @@ def test_direct_preview_loads_rows_only_when_editing(monkeypatch, tmp_path):
         assert.equal(await count(), 0);
         await render('2x');
         assert.equal(await count(), 0);
-        const undo = preview.locator('[data-recipe-history=undo]');
+        const undo = page.locator('[data-history-step=undo]');
         await Promise.all([page.waitForResponse(r => r.url() === base + '/api/recipe_preview'), undo.click()]);
         await ready();
         assert.deepEqual(await recipe(), initial);
@@ -1526,7 +1526,8 @@ def test_preview_sticky_toolbar_and_options_in_both_modes(monkeypatch, tmp_path)
                 assert.equal(await preview.locator('.reading-scale-label svg').isVisible(), editing);
                 assert(await preview.locator('[data-preview-size=normal]').isVisible());
                 assert(await heading.evaluate(el => el.scrollWidth <= el.clientWidth+1),'Toolbar overflow at '+width);
-                const actions = ['AI Tools', 'Undo','Redo', 'Back to Editor',
+                assert(await page.locator('[data-history-toggle]').isVisible());
+                const actions = ['AI Tools', 'Back to Editor',
                     ...(editing ? ['Cancel', 'Save Changes'] : ['Quick Edit']),
                     'Preview Options', 'Preview PDF', 'PDF actions', 'Print'];
                 for (const name of actions) {
@@ -1536,9 +1537,9 @@ def test_preview_sticky_toolbar_and_options_in_both_modes(monkeypatch, tmp_path)
                     assert(box.x >= 0 && box.x+box.width <= width+1, name+' at '+width);
                     if (mobile) assert(box.height >= 40 && box.width >= 32, name+' tap target at '+width);
                 }
-                assert.equal(await heading.locator('[data-recipe-history=undo]').getAttribute('title'),
+                assert.equal(await page.locator('[data-history-step=undo]').getAttribute('title'),
                     editing ? 'Nothing to undo' : 'Undo Change to 24 servings');
-                assert.equal(await heading.locator('[data-recipe-history=redo]').getAttribute('title'),'Nothing to redo');
+                assert.equal(await page.locator('[data-history-step=redo]').getAttribute('title'),'Nothing to redo');
                 assert(await heading.locator('[data-pdf-state=missing]').isVisible());
                 await click('Preview Options',heading);
                 assert(await options.locator('[data-preview-option=show_image]').isVisible());
@@ -2126,8 +2127,8 @@ def test_standard_preview_history_round_trip(monkeypatch, tmp_path):
         page.setDefaultTimeout(5000);
         await page.route(/\/api\/recipe(?:_favorite|_preview\/(?:rating|shopping-list(?:\/history)?))$/,r=>r.continue());
         const heading = preview.locator('.recipe-preview-heading');
-        const undo = heading.locator('[data-recipe-history=undo]');
-        const redo = heading.locator('[data-recipe-history=redo]');
+        const undo = page.locator('[data-history-step=undo]');
+        const redo = page.locator('[data-history-step=redo]');
         const idle = () => page.waitForFunction(()=> !integratedRecipePreview.historyBusy && !recipeEditHistory.busy &&
             !integratedRecipePreview.page.querySelector('.recipe-preview-card[aria-busy=true]'));
         const act = async selector => { await selector.click(); await idle(); };
@@ -2146,17 +2147,20 @@ def test_standard_preview_history_round_trip(monkeypatch, tmp_path):
         await act(rating);
         assert.equal(await rating.getAttribute('aria-checked'),'true');
         await act(shopping);
-        assert.equal(await undo.getAttribute('title'),'Undo Add to Shopping List');
         assert.match(await status.innerText(),/12 items/);
-        const notice = page.locator('#recipeQuantityUpdateOverlay.is-history');
-        await page.route(base + '/api/recipe_preview/shopping-list/history', route =>
+        // Adding to a list must leave rating at the top of the recipe history.
+        assert.match(await undo.getAttribute('title'),/Rate 4/i);
+        await page.route(base + '/api/edit-history?area=shopping', route => route.continue());
+        await page.route(base + '/api/edit-history?area=shopping', route =>
             route.fulfill({status:503,json:{ok:false,error:'Please retry.'}}), {times:1});
-        await act(notice.getByRole('button',{name:'Undo'}));
-        assert.match(await status.innerText(),/Please retry/);
-        assert.equal(await undo.getAttribute('title'),'Undo Add to Shopping List');
+        await page.locator('.eh-notice button').click();
+        await page.locator('.eh-notice').filter({hasText:'Please retry'}).waitFor();
+        await page.locator('.eh-notice button').click();
+        await status.filter({hasText:/\b0 items/}).waitFor();
+        await page.locator('.eh-notice button').click();
+        await status.filter({hasText:/12 items/}).waitFor();
+        assert.match(await undo.getAttribute('title'),/Rate 4/i);
         assert(await redo.isDisabled());
-        await act(undo);
-        assert.match(await status.innerText(),/\b0 items/);
         await act(undo);
         assert.equal(await rating.getAttribute('aria-checked'),'false');
         await act(undo);
@@ -2169,19 +2173,18 @@ def test_standard_preview_history_round_trip(monkeypatch, tmp_path):
         await act(undo);
         assert(await undo.isDisabled());
         assert.equal(await page.locator('#recipeEditDescription').inputValue(),'Original');
-        for (let i = 0; i < 6; i++) await act(redo);
+        for (let i = 0; i < 5; i++) await act(redo);
         assert(await redo.isDisabled());
         assert.equal(await value(),'24');
         assert(await check.isChecked());
         assert.equal(await favorite.getAttribute('aria-pressed'),'true');
         assert.equal(await rating.getAttribute('aria-checked'),'true');
         assert.equal(await page.locator('#recipeEditDescription').inputValue(),'Earlier editor draft');
-        assert.match(await status.innerText(),/12 items/);
         assert.equal(saves,0);
 
         await click('Back to Editor',heading);
         const editor = page.locator('.recipe-edit-header');
-        assert.equal(await editor.locator('[data-recipe-history=undo]').getAttribute('title'),'Undo Edit Description');
+        assert.equal(await page.locator('[data-history-step=undo]').getAttribute('title'),'Undo Edit Description');
         await click('Undo',editor);
         assert.equal(await page.locator('#recipeEditForm').getAttribute('data-recipe-edit-dirty'),'false');
         await page.goto(base + '/test-quick-edit#recipe-preview');
@@ -2198,8 +2201,8 @@ def test_standard_preview_history_checklists_and_choices(monkeypatch, tmp_path):
         page.setDefaultTimeout(5000);
         await page.route(/\/api\/recipe(?:_favorite|_preview\/(?:rating|shopping-list(?:\/history)?))$/,r=>r.continue());
         const heading = preview.locator('.recipe-preview-heading');
-        const undo = heading.locator('[data-recipe-history=undo]');
-        const redo = heading.locator('[data-recipe-history=redo]');
+        const undo = page.locator('[data-history-step=undo]');
+        const redo = page.locator('[data-history-step=redo]');
         const idle = () => page.waitForFunction(()=> !integratedRecipePreview.historyBusy && !recipeEditHistory.busy &&
             !integratedRecipePreview.page.querySelector('.recipe-preview-card[aria-busy=true]'));
         const act = async selector => { await selector.click(); await idle(); };
@@ -2250,8 +2253,8 @@ def test_standard_preview_history_checklists_and_choices(monkeypatch, tmp_path):
 def test_recipe_history_manual_and_ai_draft_round_trip(monkeypatch, tmp_path):
     run_quick_edit(monkeypatch, tmp_path, r"""
         const heading = preview.locator('.recipe-preview-heading');
-        const undo = heading.getByRole('button',{name:'Undo',exact:true});
-        const redo = heading.getByRole('button',{name:'Redo',exact:true});
+        const undo = page.locator('[data-history-step=undo]');
+        const redo = page.locator('[data-history-step=redo]');
         const snapshots = [draft];
         assert(await undo.isDisabled() && await redo.isDisabled());
         await click('Edit Description');
@@ -2331,7 +2334,7 @@ def test_recipe_history_manual_and_ai_draft_round_trip(monkeypatch, tmp_path):
         assert(await redo.isDisabled());
         await render('Cancel',heading);
         assert.equal(await snapshot(),draft);
-        assert.equal(await heading.locator('[data-recipe-history]').count(),2);
+        assert.equal(await page.locator('[data-history-step]').count(),2);
         await click('Back to Editor',heading);
         const editor = page.locator('.recipe-edit-header');
         await click('Undo',editor);
@@ -2355,8 +2358,8 @@ def test_recipe_history_mobile_recovery_and_cancelled_save(monkeypatch, tmp_path
         const heading = preview.locator('.recipe-preview-heading');
         const toast = page.locator('#recipeQuantityUpdateOverlay.is-history.visible');
         const content = page.locator('#appContent');
-        const undo = heading.getByRole('button',{name:'Undo',exact:true});
-        const redo = heading.getByRole('button',{name:'Redo',exact:true});
+        const undo = page.locator('[data-history-step=undo]');
+        const redo = page.locator('[data-history-step=redo]');
         await click('Add equipment');
         await dialog.locator('[name=value]').fill('baking dish');
         await render('Done',dialog);
@@ -2424,10 +2427,11 @@ def test_recipe_history_choices_images_and_save(monkeypatch, tmp_path):
         await ready();
         assert.equal(saves,1);
         await render('Quick Edit',heading);
-        assert.equal(await heading.locator('[data-recipe-history]:disabled').count(),2);
+        assert.equal(await page.locator('[data-history-step]:disabled').count(),2);
         await render('Cancel',heading);
         await click('Back to Editor',heading);
-        assert.equal(await page.locator('.recipe-edit-header [data-recipe-history]:disabled').count(),2);
+        assert.equal(await page.locator('.recipe-edit-header [data-recipe-history]').count(),0);
+        assert.equal(await page.locator('[data-history-step]').count(),2);
     """)
 
 
@@ -3939,7 +3943,15 @@ const assert = require('node:assert/strict');
         const preview = page.locator('#recipePreviewPage');
         const dialog = page.locator('dialog.preview-edit-dialog[open]');
         const row = (kind, n = 0) => preview.locator('[data-quick-kind="' + kind + '"]').nth(n);
-        const click = (name, root = preview) => root.getByRole('button', {name, exact: true}).click();
+        const click = async (name, root = preview) => {
+            if (['Undo','Redo'].includes(name) && !await root.getByRole('button',{name,exact:true}).count()) {
+                const step = page.locator('[data-history-step='+name.toLowerCase()+']');
+                if (await step.isVisible()) return step.click();
+                await page.locator('[data-history-toggle]').click();
+                return page.locator('.eh-list > div').filter({hasText:name+' ·'}).locator('button').first().click();
+            }
+            return root.getByRole('button', {name, exact: true}).click();
+        };
         const generatePreview = async root => {
             await page.route(base+'/api/recipe_preview/generate-image', route => route.fulfill({json:{
                 ok:true, proof:'test', image:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',

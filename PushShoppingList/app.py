@@ -365,6 +365,8 @@ def create_app(config=None):
     app.register_blueprint(recipe_bp)
     app.register_blueprint(store_bp)
     app.register_blueprint(product_bp)
+    from PushShoppingList.services import workspace_history
+    workspace_history.install(app)
     app.url_defaults(version_asset_url)
     app.teardown_request(close_request_requirement_connection)
 
@@ -487,6 +489,7 @@ def create_app(config=None):
             csrf_token()
         return {
             "current_user": viewer,
+            "has_saved_history": workspace_history.has_saved_history,
             "plan_tester": plan_tester,
             "assessments_js_version": static_asset_version("js/ingredient-assessments.js"),
             "food_workspace_version": static_asset_version("css/food-rule-workspace.css"),
@@ -511,7 +514,6 @@ def create_app(config=None):
             "workspace_js_version": static_asset_version("js/shopping-workspace.js"),
             "totals_js_version": static_asset_version("js/shopping-totals.js"),
             "estimates_js_version": static_asset_version("js/shopping-estimates.js"),
-            "workspace_css_version": static_asset_version("css/shopping-workspace.css"),
             "notification_js_version": static_asset_version("js/notifications.js"),
             "notification_css_version": static_asset_version("css/notifications.css"),
             "recipe_edit_page_url": recipe_edit_page_url,

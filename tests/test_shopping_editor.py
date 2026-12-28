@@ -24,6 +24,31 @@ def change(row, kind, **kwargs):
     return dict(id=row["quantity_id"], version=row["quantity_version"], kind=kind, **kwargs)
 
 
+def test_list_history_keeps_other_list_edits_and_selection(shop):
+    client = shop.client
+    with client.session_transaction() as auth:
+        auth.update(user_id="user-a", admin_csrf="test")
+    headers = {"X-Viewer-User-Id": "user-a", "X-CSRF-Token": "test"}
+    endpoint = "/api/edit-history?area=shopping"
+    state = client.get(CART).json
+    current = post(client, state, additions=[dict(name="oranges")])
+    second = post(client, current, action="preferences", list="second")
+    post(client, second, additions=[dict(name="coffee")])
+    for direction in ("undo", "redo"):
+        history = client.get(endpoint+"&record=current", headers=headers).json
+        entry = history[direction][0]
+        assert entry["label"] == "Add oranges"
+        result = client.post(endpoint, headers=headers,
+                             json=dict(record="current", id=entry["id"], direction=direction))
+        assert result.status_code == 200, result.data
+        other = client.get(CART).json
+        assert other["active"] == "second"
+        assert [row["name"] for row in other["rows"]] == ["coffee"]
+        with shop.app.test_request_context("/"):
+            session["user_id"] = "user-a"
+            assert ("oranges" in shopping.load_items()) == (direction == "redo")
+
+
 def test_preview_and_commit(shop):
     c = shop.client
     before = c.get(CART).json
