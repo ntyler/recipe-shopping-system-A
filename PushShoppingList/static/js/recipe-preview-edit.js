@@ -661,6 +661,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         page.inert = true;
         saveLabel.textContent = 'Saving…';
         let saved = false;
+        let submitting = false;
         let message = '';
         try {
             // Resolve accepted images by row at commit time. The server writes
@@ -697,14 +698,17 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
                 state.pdfFailed = true;
                 message += ' ' + result.pdfError + ' Open PDF actions to retry.';
             } else if (result.publishPdf) {
-                report('Checking the shared PDF…');
-                try {
-                    await publishRecipePreviewSettings(state);
-                    message += ' Shared PDF ready.';
-                } catch (error) {
+                // Release the edit transaction immediately. Even slow queue submission
+                // must not hold the draft's leave guard or block another recipe.
+                submitting = true;
+                void publishRecipePreviewSettings(state).catch(error => {
+                    if (integratedRecipePreview !== state) return;
                     state.pdfFailed = true;
-                    message += ' Could not update the shared PDF. ' + error.message + ' Open PDF actions to retry.';
-                }
+                    recipePreviewStatus('Recipe saved. ' + error.message + ' Open PDF actions to retry.', true);
+                }).finally(() => {
+                    state.pdfUpdating = false;
+                    syncPdfSettingsButton(state);
+                });
             }
         } catch (error) {
             if (saved) message = 'Recipe saved. Image update failed. ' + error.message;
@@ -712,7 +716,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         } finally {
             page.inert = false;
             saving = false;
-            state.pdfUpdating = false;
+            if (!submitting) state.pdfUpdating = false;
             syncPdfSettingsButton(state);
             if (saved) await finish(true, message);
             else {

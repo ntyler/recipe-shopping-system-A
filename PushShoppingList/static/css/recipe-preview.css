@@ -40,7 +40,8 @@ body.recipe-preview-active { overflow: auto; }
 .recipe-pdf-indicator[data-pdf-state="current"]::before { content:"✓"; width:auto; height:auto; background:none; }
 .recipe-pdf-indicator[data-pdf-state="missing"]::before { background:none; border:1px solid currentColor; border-radius:2px; height:10px; }
 .recipe-pdf-indicator[data-pdf-state="outdated"] { color:var(--app-warning, #ca861a); }
-.recipe-pdf-indicator[data-pdf-state="failed"] { color:var(--app-danger, #d13838); }
+.recipe-pdf-indicator[data-pdf-state="failed"] { color:var(--app-warning, #ca861a); }
+.recipe-pdf-indicator[data-pdf-state="queued"] { color:var(--app-muted); }
 .recipe-pdf-indicator[data-pdf-state="failed"]::before { content:"⚠"; width:auto; height:auto; background:none; }
 .recipe-pdf-indicator[data-pdf-state="updating"]::before {
     background:none; border:2px solid currentColor; border-right-color:transparent; animation:recipe-pdf-spin 1s linear infinite;
@@ -91,9 +92,9 @@ body.recipe-preview-active { overflow: auto; }
     .recipe-preview-actions [data-preview-action="print"] > svg { display: none; }
 }
 .recipe-pdf-control { display: flex; grid-column: span 2; --pdf-icon-size: 19px; }
-/* Reserve the same space for Open PDF, Preview PDF, Updating… and PDF error. */
+/* Reserve the longest PDF label across queued, updating and retry states. */
 .recipe-pdf-control .recipe-preview-action-label::after {
-    content: "Preview PDF"; display: block; visibility: hidden; height: 0;
+    content: "Retry update"; display: block; visibility: hidden; height: 0;
 }
 .recipe-history-exports .recipe-pdf-control .recipe-preview-action-label { display: block; }
 .recipe-pdf-control .recipe-preview-action-label { text-align: center; }
@@ -107,10 +108,10 @@ body.recipe-preview-active { overflow: auto; }
 .recipe-pdf-control [data-pdf-menu-toggle] svg { width: 15px; height: 15px; transform: rotate(180deg); }
 .recipe-pdf-control [aria-expanded="true"] svg { transform: none; }
 .recipe-pdf-control[data-pdf-status="outdated"] {
-    --pdf-accent: var(--app-warning); --pdf-tint: var(--app-warning-soft);
+    --pdf-accent: color-mix(in srgb, var(--app-primary) 55%, var(--app-border-strong)); --pdf-tint: var(--app-surface);
 }
 .recipe-pdf-control[data-pdf-status="failed"] {
-    --pdf-accent: var(--app-danger); --pdf-tint: var(--app-danger-soft);
+    --pdf-accent: var(--app-warning); --pdf-tint: var(--app-warning-soft);
 }
 .recipe-pdf-control:is([data-pdf-status="outdated"],[data-pdf-status="failed"]) button {
     border-color: var(--pdf-accent);
@@ -125,6 +126,13 @@ body.recipe-preview-active { overflow: auto; }
     color: color-mix(in srgb, var(--pdf-accent) 85%, var(--app-text-strong));
 }
 .recipe-pdf-control .recipe-edit-inline-icon-warning svg { width: 100%; height: 100%; }
+.recipe-pdf-control[data-pdf-status="current"] [data-preview-action="pdf"] { color: var(--app-primary-hover); }
+.recipe-pdf-control[data-pdf-status="queued"] [aria-busy]::before {
+    border-color: currentColor;
+    background: linear-gradient(currentColor,currentColor) center 25% / 1.5px 34% no-repeat,
+                linear-gradient(currentColor,currentColor) 70% center / 29% 1.5px no-repeat;
+    animation: none;
+}
 .recipe-pdf-control button { transition: background-color .14s, border-color .14s; }
 @media (prefers-reduced-motion: reduce) {
     .recipe-pdf-control button, .recipe-pdf-menu button { transition: none; }

@@ -5211,6 +5211,7 @@ function jobTypeLabel(jobType) {
         "doc-photo-import": "Doc / Photo Import",
         "estimate-per-serving": "Estimate Per Serving",
         "create-recipe-pdf": "Create Recipe PDF",
+        "publish-recipe-pdf": "Update shared PDF",
         "product-matching": "Product Matching",
         "recipe-category-decision": "ChatGPT Categories",
         "upload-source-pdf": "Upload Source PDF",
@@ -62166,9 +62167,7 @@ async function saveRecipeEditor(event, previewImages = [], previewSave = null) {
             }
             if (settings) {
                 payload.pdf_settings = settings;
-                // Uploaded recipes still need the creation job's nutrition preflight.
-                publishAfterSave = !payload.recipe.regenerate_pdf
-                    && !(isUploadedRecipeSourceUrl(payload.original_url) && !recipeHasGeneratedCloudflarePdf(payload.recipe));
+                publishAfterSave = true;
             }
         }
         // Quick Edit finishes pending cover changes after the recipe write. Publish
@@ -62246,6 +62245,12 @@ async function saveRecipeEditor(event, previewImages = [], previewSave = null) {
             throw error;
         }
         coreSaveSucceeded = true;
+        if (publishAfterSave) {
+            previewSave.state.publishRevision = {
+                edit_revision: data.recipe?.edit_revision, settings_revision: data.pdf_settings_revision,
+                regenerate: !!payload.recipe.regenerate_pdf,
+            };
+        }
         markRecipeIngredientRowsPersisted();
         const responseRecipe = data.recipe && typeof data.recipe === "object" ? data.recipe : {};
         globalThis.recipeEditGuard?.accepted(form, responseRecipe);
@@ -62290,7 +62295,8 @@ async function saveRecipeEditor(event, previewImages = [], previewSave = null) {
         let createdPdfPublicUrl = "";
         let createdPdfUploadError = "";
 
-        if (shouldCreatePdf && isUploadedRecipeSourceUrl(sourceUrl || "") && !recipeHasPerServingEstimate(payload.recipe || {})) {
+        if ((shouldCreatePdf || (publishAfterSave && (payload.recipe.regenerate_pdf || !recipeHasGeneratedCloudflarePdf(payload.recipe))))
+                && isUploadedRecipeSourceUrl(sourceUrl || "") && !recipeHasPerServingEstimate(payload.recipe || {})) {
             throw new Error("Estimate per serving basis is required before creating the recipe PDF.");
         }
 

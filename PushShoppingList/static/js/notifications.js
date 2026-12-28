@@ -88,27 +88,37 @@
         link.href = (page ? "" : home) + "#" + target;
         if (event.category && event.category!=="support") {
             row.dataset.kind = event.category;
-            const symbol = {meal:"meal", price:"price", scan:"camera"}[event.category];
+            const symbol = {meal:"meal", price:"price", scan:"camera", pdf:"document"}[event.category];
             const svg = icons?.querySelector('[data-icon="'+symbol+'"] svg');
             if (svg) row.querySelector(".notice-symbol").replaceChildren(svg.cloneNode(true));
             row.querySelector("[data-notice-source]").textContent = event.reference;
             row.querySelector(".notice-subject").textContent = event.subject;
-            link.href = event.category === 'meal' ? home+'#mealPlannerPage' : '#';
-            link.addEventListener('click', async e => {
-                e.preventDefault();
-                if (event.category !== 'scan') {
-                    try {
-                        const current = await (await fetch(endpoint,{cache:'no-store'})).json();
-                        if (current.viewer !== viewer || !current.drawer?.some(r=>r.id===event.id)) throw Error();
-                    } catch {
-                        showError("This update is no longer available. Refresh your inbox.");
-                        return;
+            if (event.category === 'pdf') {
+                link.href = window.recipePublication.recipePage(event.url);
+                link.addEventListener('click', e => {
+                    e.preventDefault();
+                    close();
+                    if (event.unread) void acknowledge([event.id]);
+                    window.recipePublication.follow(event.url, event.ready);
+                });
+            } else {
+                link.href = event.category === 'meal' ? home+'#mealPlannerPage' : '#';
+                link.addEventListener('click', async e => {
+                    e.preventDefault();
+                    if (event.category !== 'scan') {
+                        try {
+                            const current = await (await fetch(endpoint,{cache:'no-store'})).json();
+                            if (current.viewer !== viewer || !current.drawer?.some(r=>r.id===event.id)) throw Error();
+                        } catch {
+                            showError("This update is no longer available. Refresh your inbox.");
+                            return;
+                        }
                     }
-                }
-                if (event.unread) await acknowledge([event.id]);
-                close();
-                window.shoppingWorkspace?.follow(event);
-            });
+                    if (event.unread) await acknowledge([event.id]);
+                    close();
+                    window.shoppingWorkspace?.follow(event);
+                });
+            }
         } else if (page && window.feedbackTickets) {
             link.addEventListener("click", e => {
                 if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.defaultPrevented) return;

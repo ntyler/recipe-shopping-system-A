@@ -39,6 +39,7 @@ def run_discovery_job(job_id, payload):
 def run_job_task(job_id):
     from .ingredient_assessment_jobs import run_assessment
     from .food_question_jobs import run_question
+    from . import pdf_publication_jobs
     job = get_job(job_id)
     if not job:
         return {"ok": False, "error": "Job not found."}
@@ -56,6 +57,7 @@ def run_job_task(job_id):
         "food-question": run_question,
         "doc-photo-import": run_doc_photo_import_job,
         "estimate-per-serving": run_estimate_per_serving_job,
+        pdf_publication_jobs.TYPE: pdf_publication_jobs.run,
         "create-recipe-pdf": run_create_recipe_pdf_job,
         "product-matching": run_product_matching_job,
         "recipe-category-decision": run_recipe_category_decision_job,

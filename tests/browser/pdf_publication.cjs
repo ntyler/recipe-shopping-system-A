@@ -1,6 +1,6 @@
 const {chromium} = require(process.argv[1]);
 const assert = require("node:assert/strict");
-const {cookie, recipe, title, publicUrl} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const {cookie, recipe, other, title, publicUrl} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
 const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
 
 (async () => {
@@ -73,7 +73,7 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         await preview.locator('.recipe-preview-card[aria-busy="false"]').waitFor();
         assert.equal(new URL(editor.url()).searchParams.get("url"),recipe);
         assert.ok((await preview.innerText()).includes(title));
-        const error = preview.getByRole("button",{name:"PDF error",exact:true});
+        const error = preview.getByRole("button",{name:"Retry update",exact:true});
         await error.waitFor();
         await shot(editor,"publication-preview");
         const open = preview.getByRole("button",{name:"Open PDF",exact:true});
@@ -87,13 +87,103 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
             }
             let popup, response;
             if (!cached) {
-                await error.click();
+                await toggle.click();
                 assert(await copy.isDisabled());
                 await preview.getByRole("menuitem",{name:"Retry PDF update", exact:true}).click();
                 const updated = editor.waitForResponse(base + "/pdfs/publication/settings",{timeout:60000});
-                await editor.getByRole("button",{name:"Save and publish"}).click();
-                response = await updated;
+                const confirm = editor.getByRole("button",{name:"Save and publish"});
+                await confirm.evaluate(button => {
+                    const primary = document.querySelector('[data-preview-action=pdf]');
+                    button.addEventListener("click", () => {
+                        const now = performance.now();
+                        const observer = new MutationObserver(() => {
+                            if (primary.disabled) {
+                                window.feedbackMs = performance.now()-now;
+                                observer.disconnect();
+                            }
+                        });
+                        observer.observe(primary,{attributes:true});
+                    }, {once:true});
+                });
+                const metrics = {};
+                await confirm.click();
+                const submitted = await updated;
+                assert.equal(submitted.status(),202,await submitted.text());
+                const submittedJob = (await submitted.json()).job;
+                assert(submittedJob.id);
+                metrics.feedbackMs = await editor.evaluate(()=>window.feedbackMs);
+                metrics.submissionMs = submitted.request().timing().responseEnd;
+                const notice = editor.locator('.pdf-job-toasts > div').first();
+                try {
+                    assert(submittedJob.notify);
+                    await notice.waitFor({timeout:2500});
+                    assert(await notice.evaluate(el => el.offsetHeight < 120 && el.scrollWidth <= el.clientWidth+1));
+                    await shot(editor,"publication-notice");
+                    assert(Number.isFinite(metrics.feedbackMs));
+                    assert.equal(await (await context.request.get(base+"/test-upload-wait", {timeout:50000})).text(),"uploading");
+                    await preview.locator('[data-pdf-state=updating]').waitFor();
+                    assert.equal(await preview.evaluate(el=>el.inert),false);
+                    assert(await preview.locator('[data-preview-action=pdf]').isDisabled());
+                    await preview.getByRole("button",{name:"Quick Edit",exact:true}).click({trial:true,timeout:1500});
+                    const cartTime = Date.now();
+                    await editor.locator('.shop-cart').click();
+                    await editor.locator('[data-dock] #shopCart').waitFor();
+                    metrics.cartMs = Date.now()-cartTime;
+                    await editor.keyboard.press('Escape');
+                    await editor.locator('#appContent').evaluate(el=>el.scrollTop=300);
+                    assert(await editor.locator('#appContent').evaluate(el=>el.scrollTop>0));
+                    await editor.locator('#appContent').evaluate(el=>el.scrollTop=0);
+                    await editor.setViewportSize({width:820,height:1000});
+                    await editor.evaluate(()=>window.aiPantryTheme.setPreference("light"));
+                    assert(await preview.evaluate(el=>el.scrollWidth<=el.clientWidth+2));
+                    if (await notice.isVisible()) assert(await notice.evaluate(el=>el.offsetHeight < 120));
+                    await shot(editor,"publication-tablet");
+                    await editor.setViewportSize({width:1600,height:940});
+                    await preview.getByRole("button",{name:"2x",exact:true}).click();
+                    await preview.getByRole("button",{name:"1x",exact:true}).click();
+                    await preview.locator('.recipe-preview-card[aria-busy="false"]').waitFor();
+                    const original = editor.url();
+                    const here = new URL(original);
+                    here.searchParams.set("url",other);
+                    async function navigate(url) {
+                        const start = Date.now();
+                        await editor.goto(url,{waitUntil:"domcontentloaded"});
+                        await preview.locator('.recipe-preview-card[aria-busy=false]').waitFor();
+                        return Date.now()-start;
+                    }
+                    metrics.switchMs = await navigate(here.href);
+                    assert(!await preview.locator('[data-preview-action=pdf]').isDisabled());
+                    assert.equal(await preview.locator("[data-pdf-state=updating]").count(),0);
+                    metrics.returnMs = await navigate(original);
+                    if (screens) require("node:fs").writeFileSync(screens+"/delayed-metrics.json",JSON.stringify(metrics));
+                    await shot(editor,"publication-running");
+                    await preview.getByRole("button",{name:"Quick Edit",exact:true}).click();
+                    await preview.locator('[data-quick-kind="ingredient"]').first().waitFor();
+                    await preview.getByRole("button",{name:"Cancel",exact:true}).first().click();
+                    await preview.locator('.recipe-preview-card[aria-busy=false]').waitFor();
+                    await preview.locator('[data-pdf-state=updating]').waitFor();
+                    await preview.getByRole("button",{name:"Back to Editor"}).click({trial:true,timeout:1500});
+                } finally {
+                    await context.request.post(base+"/test-upload-release");
+                }
+                const settled = await editor.waitForResponse(async r => r.url()===base+"/pdfs/publication/jobs" &&
+                    (await r.json()).jobs?.some(job=>job.id===submittedJob.id && job.status==="completed"),{timeout:60000});
+                const job = (await settled.json()).jobs.find(row=>row.id===submittedJob.id);
+                assert.equal(job.publication.public_url,publicUrl);
+                assert.equal(job.reused,false);
+                response = submitted;
                 await preview.locator('[data-pdf-state=current]').waitFor();
+                await editor.locator('#notificationBell').click();
+                const ready = editor.locator('#notificationPopover [data-kind=pdf]').filter({hasText:"Shared PDF ready"});
+                await ready.waitFor();
+                assert((await ready.innerText()).includes(title));
+                assert.equal(await ready.count(),1);
+                const [fromInbox] = await Promise.all([
+                    editor.waitForEvent("popup"), ready.locator("a").click()
+                ]);
+                await fromInbox.waitForURL(publicUrl,{waitUntil:"commit"});
+                await fromInbox.close();
+                await editor.locator('#notificationPopover').waitFor({state:"hidden"});
             } else {
                 [popup,response] = await Promise.all([
                     editor.waitForEvent("popup"), editor.waitForResponse(base + "/pdfs/publication/link"),
@@ -102,8 +192,10 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
             }
             const result = await response.json();
             assert.ok(response.ok(), JSON.stringify(result));
-            assert.equal(result.public_url,publicUrl);
-            assert.equal(result.reused,cached);
+            if (cached) {
+                assert.equal(result.public_url,publicUrl);
+                assert.equal(result.reused,true);
+            } else assert.equal(result.public_url,undefined);
             if (popup) {
                 await popup.waitForURL(publicUrl,{waitUntil:"commit"});
                 await popup.close();

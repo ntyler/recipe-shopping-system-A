@@ -267,7 +267,7 @@ def save_preferences(client, **patch):
 def test_preferences_are_role_scoped_and_protected(desk):
     client, _ = desk
     settings = inbox(client)["preferences"]
-    assert {p["key"] for p in settings} == {"support_replies", "ticket_status", "resolutions"}
+    assert {p["key"] for p in settings} == {"support_replies", "ticket_status", "resolutions", "recipe_pdfs"}
     assert all(p["enabled"] and p["view"] == "mine" for p in settings)
     assert client.post(API + "/preferences", json={"preferences": {"ticket_status": False}}).status_code == 403
     assert save_preferences(client, assignments=False, ticket_status=False).status_code == 400
@@ -279,7 +279,7 @@ def test_preferences_are_role_scoped_and_protected(desk):
     sign_in(client, "user-2")
     assert inbox(client)["preferences"] == settings
     sign_in(client, "admin-1")
-    assert len(inbox(client)["preferences"]) == 7
+    assert len(inbox(client)["preferences"]) == 8
     with client.session_transaction() as session:
         session.clear()
     assert client.post(API + "/preferences").status_code == 401

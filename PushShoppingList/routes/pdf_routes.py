@@ -7,6 +7,7 @@ from flask import current_app, g, session, stream_with_context
 from PushShoppingList.services import pdf_duplicate_service as duplicates
 from PushShoppingList.services import pdf_management_service as library
 from PushShoppingList.services import pdf_publication_service as publication
+from PushShoppingList.services import pdf_publication_jobs as pdf_jobs
 from PushShoppingList.services.file_lock_service import workspace_write_lock
 from PushShoppingList.services import pdf_trash_service as trash
 from PushShoppingList.services import pdf_health_service as health
@@ -378,6 +379,23 @@ def publication_session():
     return jsonify(csrf=management.csrf_token(), viewer_user_id=user["user_id"]), 200, {"Cache-Control": "private, no-store"}
 
 
+@pdf_bp.post("/pdfs/publication/jobs")
+def publication_status():
+    from PushShoppingList.routes.account_routes import same_origin
+    user = require_pdf_account(wants_json=True)
+    if not isinstance(user, dict):
+        return user
+    if (not same_origin() or not management.valid_token(request.headers.get("X-CSRF-Token"))
+            or request.headers.get("X-Viewer-User-Id") != user["user_id"]):
+        return jsonify(error="Refresh your recipe to continue."), 403
+    ids = request.get_json(silent=True)
+    if (not isinstance(ids, list) or not 0 < len(ids) <= 20
+            or not all(isinstance(value, str) and 0 < len(value) <= 64 for value in ids)):
+        return jsonify(error="Select PDF jobs to check."), 400
+    return jsonify(ok=True, viewer=user["user_id"], jobs=pdf_jobs.inspect(user, set(ids))), 200, {
+        "Cache-Control": "private, no-store"}
+
+
 @pdf_bp.post("/pdfs/publication/link", defaults={"lookup": True})
 @pdf_bp.post("/pdfs/publication/settings", defaults={"save_settings": True})
 @pdf_bp.post("/pdfs/publication")
@@ -418,11 +436,26 @@ def publish_pdf(lookup=False, save_settings=False):
     if "plan" in payload and (not is_admin_user(user) or payload["plan"] not in ("missing", "outdated")):
         return jsonify(error="This library operation is unavailable."), 403
     owner = user["user_id"]
-    with _job_lock:
-        if owner in _jobs:
-            return jsonify(error="A PDF operation is already running. Please retry shortly."), 409
-        _jobs[owner] = ("", Event(), "publication")
+    background = request.headers.get("Prefer") == "respond-async"
+    if background:
+        if request.headers.get("X-Viewer-User-Id") != owner:
+            return jsonify(error="Account changed. Reload the recipe."), 403
+        if set(payload) != {"url"} or not payload["url"]:
+            return jsonify(error="Select one saved recipe."), 400
+    else:
+        with _job_lock:
+            if owner in _jobs:
+                return jsonify(error="A PDF operation is already running. Please retry shortly."), 409
+            _jobs[owner] = ("", Event(), "publication")
     try:
+        if background:
+            from PushShoppingList.services import recipe_pdf_settings
+            job, saved = pdf_jobs.submit(user, payload["url"], settings, request.headers.get("X-Recipe-Revision"),
+                                        request.headers.get("X-PDF-Settings-Revision"),
+                                        force=request.headers.get("X-PDF-Regenerate") == "1")
+            return jsonify(ok=True, viewer=owner, job=job, settings=recipe_pdf_settings.saved_settings(saved),
+                           settings_revision=recipe_pdf_settings.revision(saved)), 202, {
+                               "Cache-Control": "private, no-store"}
         if "plan" in payload:
             return jsonify(publication.plan(user, payload["plan"]))
         if "preference" in payload:
@@ -447,8 +480,9 @@ def publish_pdf(lookup=False, save_settings=False):
         current_app.logger.exception("Generated recipe publication failed")
         return jsonify(error="Could not verify publication. Check Recipe PDFs and retry."), 500
     finally:
-        with _job_lock:
-            _jobs.pop(owner, None)
+        if not background:
+            with _job_lock:
+                _jobs.pop(owner, None)
 
 
 @pdf_bp.cli.command("cleanup-trash")

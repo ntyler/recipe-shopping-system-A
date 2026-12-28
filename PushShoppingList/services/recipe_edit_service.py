@@ -8152,6 +8152,8 @@ def save_editable_recipe(original_url, payload, require_existing=False, *, previ
         LOGGER.exception("The saved recipe could not be refreshed for the response.")
         warnings.append("The saved recipe could not be refreshed in the response.")
         result = {"recipe": {**recipe_data, "edit_revision": recipe_edit_revision(recipe_data)}}
+    if pdf_settings is not None:
+        result["pdf_settings_revision"] = recipe_pdf_settings.revision(recipe_data)
     result.update({
         "ok": True,
         "success": True,

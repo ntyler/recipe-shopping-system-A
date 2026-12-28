@@ -10,6 +10,7 @@ from PushShoppingList.services.storage_service import scoped_package_path
 
 
 CUSTOMER_TOPICS = {
+    "recipe_pdfs": ("Recipe PDFs", "When a shared recipe PDF is ready or needs attention."),
     "support_replies": ("Support replies", "When the support team replies to your ticket."),
     "ticket_status": ("Status changes", "When support changes the status or closes your ticket."),
     "resolutions": ("Resolutions", "When support resolves your ticket or adds a resolution."),
@@ -148,10 +149,30 @@ def _shopping_events(uid):
                             "Compare prices")
 
 
+def _pdf_events(uid):
+    from . import pdf_publication_jobs as pdf, storage_service
+    if storage_service.active_user_id() != uid:
+        return
+    read = _read_positions()
+    for job in pdf.recent(uid):
+        data = job["input_payload"]
+        if (not data["notify"] or job["status"] not in ("completed", "failed")
+                or job["result_payload"].get("pdf_deleted_with_recipe")):
+            continue
+        ready = job["status"] == "completed"
+        key = uuid.uuid5(uuid.NAMESPACE_URL, f'pdf/{uid}/{job["id"]}').hex
+        yield (dict(id=key, category="pdf", view="mine", topic="recipe_pdfs", job=job["id"],
+                    url=data["url"], subject=data["title"], ready=ready,
+                    title="Shared PDF ready" if ready else "PDF update failed",
+                    reference="Open PDF" if ready else "Review and retry",
+                    created_at=job["completed_at"], unread=key not in read), None, key)
+
+
 def _events(payload, user):
     """Yield a public event and its private read target, scoped to this viewer."""
     uid = user["user_id"]
     yield from _shopping_events(uid)
+    yield from _pdf_events(uid)
     staff = tickets.is_feedback_admin(user)
     for item in payload["feedback"]:
         if item["user"]["user_id"] == uid:

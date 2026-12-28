@@ -6,6 +6,17 @@ import base64
 from pathlib import Path
 
 import pytest
+from threading import Event
+from PushShoppingList.services import job_service, job_queue_service
+
+
+@pytest.fixture(autouse=True)
+def local_pdf_queue(tmp_path, monkeypatch, rules_app):
+    monkeypatch.setattr("PushShoppingList.services.feedback_service.FEEDBACK_FILE", tmp_path / "feedback.json")
+    monkeypatch.setattr("PushShoppingList.services.notification_service.SHOPPING_READS", tmp_path / "read.json")
+    monkeypatch.setattr(job_service, "JOBS_DB_PATH", tmp_path / "jobs.sqlite3")
+    monkeypatch.setattr(job_queue_service, "redis_url_configured", lambda: False)
+    monkeypatch.setattr("PushShoppingList.app.create_app", lambda: rules_app)
 
 from flask import Response, session
 
@@ -155,6 +166,25 @@ def test_preview_replaces_error_in_existing_library_tab(library, rules_app, monk
 
     checks.public_stub(monkeypatch, 200, read_public)
 
+    started, release = Event(), Event()
+    upload = publication.repairs.upload
+
+    def slow_upload(*args, **kwargs):
+        started.set()
+        assert release.wait(45)
+        return upload(*args, **kwargs)
+
+    monkeypatch.setattr(publication.repairs, "upload", slow_upload)
+
+    @rules_app.get("/test-upload-wait")
+    def wait_for_upload():
+        return "uploading" if started.wait(45) else "not started"
+
+    @rules_app.post("/test-upload-release")
+    def release_upload():
+        release.set()
+        return "ok"
+
     @rules_app.get("/test-public-pdf")
     def public_pdf():
         return Response(cloud["data"], mimetype="application/pdf")
@@ -183,7 +213,7 @@ def test_preview_replaces_error_in_existing_library_tab(library, rules_app, monk
     scenario = Path(__file__).with_name("browser") / "pdf_publication.cjs"
     result = run_browser(rules_app, scenario.read_text(encoding="utf-8"), {
         "cookie": {"name": cookie.key, "value": cookie.value}, "recipe": URL,
-        "title": TITLE, "publicUrl": before[target]["public_url"],
+        "title": TITLE, "other": OTHER, "publicUrl": before[target]["public_url"],
     })
     assert result["errors"] == []
     assert renders == [URL] and cloud["uploads"] == 1

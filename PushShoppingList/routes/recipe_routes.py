@@ -119,6 +119,7 @@ from PushShoppingList.services.food_review_alternative_service import suggest_fo
 from PushShoppingList.services import recipe_source_edits
 from PushShoppingList.services.recipe_edit_service import create_new_recipe
 from PushShoppingList.services.recipe_edit_service import create_editable_recipe_pdf
+from PushShoppingList.services.recipe_edit_service import recipe_edit_revision
 from PushShoppingList.services.recipe_edit_service import delete_editable_recipe_pdf
 from PushShoppingList.services.recipe_edit_service import delete_generated_recipe_pdf_for_recipe_deletion
 from PushShoppingList.services.recipe_edit_service import decide_recipe_categories_with_chatgpt
@@ -5182,10 +5183,13 @@ def _recipe_preview_result(payload, *, saved=None):
         from PushShoppingList.services.user_management_service import csrf_token
         from PushShoppingList.services.pdf_publication_service import preview_status
         from PushShoppingList.services import recipe_pdf_settings
+        from PushShoppingList.services import pdf_publication_jobs
         result["pdf_publication"] = {"csrf": csrf_token(), "viewer_user_id": user["user_id"]}
         if saved.get("source_url") == url and not (saved.get("generated_pdf_private") or saved.get("generated_pdf_detached")):
             result["pdf_publication"].update(settings=recipe_pdf_settings.saved_settings(saved),
-                                             settings_revision=recipe_pdf_settings.revision(saved))
+                                             settings_revision=recipe_pdf_settings.revision(saved),
+                                             edit_revision=recipe_edit_revision(saved),
+                                             job=pdf_publication_jobs.active_for(user["user_id"], url))
         result["pdf_publication"].update(preview_status(user, url, saved))
     return result
 

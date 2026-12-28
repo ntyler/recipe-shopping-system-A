@@ -264,3 +264,49 @@
     #noticePreferences button { font-size: 13px; min-height: 40px; }
     #noticePreferences [data-notice-defaults] { flex-basis: 100%; }
 }
+
+.pdf-job-toasts {
+    position: fixed;
+    inset: auto auto calc(20px + env(safe-area-inset-bottom)) 50%;
+    transform: translateX(-50%);
+    width: min(440px, calc(100vw - 28px));
+    z-index: 1100;
+    display: grid;
+    gap: 8px;
+    pointer-events: none;
+}
+.pdf-job-toasts > div {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: var(--app-surface);
+    color: var(--app-text-strong);
+    box-shadow: 0 6px 22px #0003;
+    padding: 8px 10px 8px 14px;
+    border: 1px solid var(--app-border-strong);
+    border-inline-start: 3px solid var(--app-primary);
+    border-radius: 10px;
+    font-size: 14px;
+    pointer-events: auto;
+}
+.pdf-job-toasts > :is([data-state="failed"], [data-state="outdated"]) {
+    border-inline-start-color: var(--app-warning);
+}
+.pdf-job-toasts span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.pdf-job-toasts button {
+    width: auto;
+    flex: 0 0 auto;
+    white-space: nowrap;
+    color: var(--app-primary-hover);
+    background: transparent;
+    border: 0;
+    font-weight: 650;
+    min-height: 36px;
+    padding: 4px 6px;
+    cursor: pointer;
+}
+.pdf-job-toasts button:last-child { font-size: 20px; color: var(--app-text); min-width: 36px; }
+@media (max-width: 900px) {
+    .pdf-job-toasts { bottom: calc(86px + env(safe-area-inset-bottom)); }
+}
+@media print { .pdf-job-toasts { display: none; } }

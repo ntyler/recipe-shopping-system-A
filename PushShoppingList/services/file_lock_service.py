@@ -35,6 +35,24 @@ def _lock_root():
 
 
 @contextlib.contextmanager
+def process_lock(path, timeout_seconds=2):
+    """An OS-owned lock releases immediately if a local writer is interrupted."""
+    from .user_account_service import _try_lock_file, _unlock_file
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + timeout_seconds
+    with path.open("a+b") as handle:
+        while not _try_lock_file(handle):
+            if time.monotonic() >= deadline:
+                raise WorkspaceLockTimeout("Another worker is still processing this request.")
+            time.sleep(0.05)
+        try:
+            yield
+        finally:
+            _unlock_file(handle)
+
+
+@contextlib.contextmanager
 def workspace_write_lock(name="imports", timeout_seconds=None, *, lock_root=None):
     lock_name = "".join(ch if ch.isalnum() or ch in {"-", "_"} else "-" for ch in str(name or "imports"))
     root = _lock_root() if lock_root is None else Path(lock_root)
@@ -42,6 +60,10 @@ def workspace_write_lock(name="imports", timeout_seconds=None, *, lock_root=None
     lock_dir = root / f"{lock_name}.lock"
     owner_path = lock_dir / "owner.txt"
     timeout = _lock_timeout_seconds() if timeout_seconds is None else max(1, int(timeout_seconds))
+    if lock_name == "pdf-publication":
+        with process_lock(root / "pdf-publication.guard", timeout):
+            yield root
+        return
     stale_after = _stale_lock_seconds()
     owner = f"pid={os.getpid()} time={time.time():.3f}"
     started = time.monotonic()

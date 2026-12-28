@@ -110,7 +110,14 @@ if __name__ == "__main__":
     from PushShoppingList.services.health_reference_monitor import start_monitor
     from PushShoppingList.services.static_asset_service import warm_startup_resources
 
+    import sqlite3
+    from PushShoppingList.services.pdf_publication_jobs import resume_local
+
     warm_startup_resources(app)
+    try:
+        resume_local()
+    except (OSError, sqlite3.Error):
+        app.logger.exception("Could not resume local PDF jobs")
     start_monitor()
     server = os.getenv("SHOPPING_APP_SERVER", "waitress").strip().lower()
 

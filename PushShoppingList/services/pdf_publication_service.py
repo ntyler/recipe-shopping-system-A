@@ -337,7 +337,7 @@ def record_verified(user, pdf, result, *, expected=None):
     })
 
 
-def publish(user, pdf, saved, path, *, force=False):
+def publish(user, pdf, saved, path, *, force=False, guard=None):
     entry = record(user, pdf)
     registered = bool(pdf["r2_object_key"])
     target = pdf["r2_object_key"] or repairs.publication_key(user, pdf)
@@ -375,6 +375,8 @@ def publish(user, pdf, saved, path, *, force=False):
         if not registered and cloud["status"] != "missing" and not cached:
             raise Conflict("A different cloud file already exists at this destination. Review it first.")
         _fresh(user, pdf, saved)
+        if guard:
+            guard(saved)
         if cached:
             repairs.verify_public(remote, saved, local["sha256"])
             meta = edit.normalize_recipe_pdf_storage_metadata(saved, GENERATED)
@@ -415,6 +417,10 @@ def publish(user, pdf, saved, path, *, force=False):
         checks = health.check(user, fresh, {"checks": {"cloud": cloud,
                               "public": dict(local, message="Public PDF verified.")}}, reuse=True)
         health.remember(health.history(user), user, fresh, checks)
+        latest = edit.load_recipe_output_metadata(pdf["recipe_url"]) or {}
+        if (latest.get("generated_pdf_private") or latest.get("generated_pdf_detached")
+                or edit.recipe_pdf_revision(latest) != edit.recipe_pdf_revision(saved)):
+            raise Conflict("Recipe changed during publication. Review the recipe and retry.")
         record_verified(user, fresh, checks, expected=local["sha256"])
         return edit.recipe_pdf_cloudflare_result(pdf["recipe_url"], fresh["info"], cached,
                                                  pdf_path=path, pdf_kind=GENERATED)
@@ -438,9 +444,11 @@ def save_settings(user, url, settings):
 
 
 def execute(user, *, url="", key="", approval="", review=False, interactive=False, force=False, verify=False,
-            settings=None):
+            settings=None, guard=None):
     """Perform an explicit publication, creation, or library operation."""
-    with workspace_write_lock("pdf-publication", timeout_seconds=2):
+    with workspace_write_lock("pdf-publication", timeout_seconds=300 if guard else 2):
+        if guard:
+            guard(edit.load_recipe_output_metadata(url) or {})
         if settings is not None:
             save_settings(user, url, settings)
         # A save, worker or another tab may have finished since the initial lookup.
@@ -458,6 +466,8 @@ def execute(user, *, url="", key="", approval="", review=False, interactive=Fals
                 if cached:
                     return {**cached, "reused": True}
         pdf, saved, path = source(user, url, state, items, allow_archive=interactive)
+        if guard:
+            guard(saved)
         if key and health.identity(user, pdf) != key:
             raise Conflict("The generated document changed. Refresh your library.")
         if review:
@@ -470,7 +480,7 @@ def execute(user, *, url="", key="", approval="", review=False, interactive=Fals
                     raise BadSignature("Changed")
             except BadSignature:
                 raise Conflict("The publication preview expired or changed. Review it again.")
-        return publish(user, pdf, saved, path, force=force)
+        return publish(user, pdf, saved, path, force=force, guard=guard)
 
 
 def background(url, *, force=False):

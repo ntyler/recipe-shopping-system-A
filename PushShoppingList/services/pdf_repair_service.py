@@ -218,16 +218,20 @@ def backup(user, pdf, name, blob):
         stream.write(blob)
 
 
+def _check_saved_recipe(pdf, expected_recipe):
+    latest = edit.load_recipe_output_metadata(pdf["recipe_url"]) or {}
+    kind = health.kind(pdf)
+    if (edit.recipe_pdf_revision(latest) != edit.recipe_pdf_revision(expected_recipe)
+            or latest.get("generated_pdf_detached") or latest.get("generated_pdf_private")
+            or edit.normalize_recipe_pdf_storage_metadata(latest, kind)
+            != edit.normalize_recipe_pdf_storage_metadata(expected_recipe, kind)):
+        raise RepairStopped("The saved recipe changed during publication. Check it before retrying.")
+
+
 def save_remote(pdf, path, metadata, *, expected_recipe=None):
     with edit._RECIPE_OUTPUT_WRITE_LOCK:
         if expected_recipe is not None:
-            latest = edit.load_recipe_output_metadata(pdf["recipe_url"]) or {}
-            kind = health.kind(pdf)
-            if (edit.recipe_pdf_revision(latest) != edit.recipe_pdf_revision(expected_recipe)
-                    or latest.get("generated_pdf_detached") or latest.get("generated_pdf_private")
-                    or edit.normalize_recipe_pdf_storage_metadata(latest, kind)
-                    != edit.normalize_recipe_pdf_storage_metadata(expected_recipe, kind)):
-                raise RepairStopped("The saved recipe changed during publication. Check it before retrying.")
+            _check_saved_recipe(pdf, expected_recipe)
         result = edit.save_recipe_pdf_storage_metadata(
             pdf["recipe_url"], metadata, path, health.kind(pdf),
         )
@@ -250,6 +254,10 @@ def upload(user, pdf, original, stage, data, path):
     if overwrite:
         previous = b"" if original.get("size") == 0 else read_cloud(key, original)
         backup(user, pdf, "cloud.pdf", previous)
+    # Reading and backing up the old object can take seconds. Recheck before
+    # writing, then check again in save_remote without locking out recipe edits.
+    if health.kind(pdf) == health.GENERATED:
+        _check_saved_recipe(pdf, data)
     result = r2.upload_pdf(stage, object_key=key, overwrite=overwrite, expected_etag=original.get("etag"),
                            validated=True, validation=validation)
     if not result.get("ok") or not result.get("verified") or not result.get("etag"):

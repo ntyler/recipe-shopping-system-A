@@ -54,6 +54,7 @@ RECIPE_RESULT_URL_LIST_KEYS = (
     "successful_urls",
 )
 RECIPE_PDF_JOB_TYPES = {
+    "publish-recipe-pdf",
     "create-recipe-pdf",
     "upload-generated-pdf",
 }
@@ -937,7 +938,7 @@ def job_for_client(job, include_input=False, existing_recipe_urls=None):
     if not job:
         return None
 
-    if job.get("job_type") in ("recipe-discovery", "ingredient-assessment", "food-question"):
+    if job.get("job_type") in ("recipe-discovery", "ingredient-assessment", "food-question", "publish-recipe-pdf"):
         # Prompts, optional pantry context and unsaved drafts belong only on the owner endpoint.
         job = {**job, "input_payload": {}, "result_payload": {}}
 
@@ -1131,7 +1132,12 @@ def update_job(job_id, **fields):
     values = list(updates.values()) + [job_id]
 
     with jobs_connection() as connection:
-        connection.execute(f"UPDATE jobs SET {assignments} WHERE id = ?", values)
+        # A late worker must not resurrect a PDF job after a timeout or cancellation.
+        condition = ""
+        if updates.get("status") in ("completed", "failed"):
+            condition = (" AND (job_type <> 'publish-recipe-pdf' "
+                         "OR status IN ('queued', 'running'))")
+        connection.execute(f"UPDATE jobs SET {assignments} WHERE id = ?{condition}", values)
 
     return get_job(job_id)
 
