@@ -58499,6 +58499,7 @@ function positionRecipeEditPopupMenu(menu, button) {
     const equipment = menu.classList.contains("quick-equipment-menu");
     const picker = menu.classList.contains("quick-picker-menu");
     if (button.recipeIngredientDraft || equipment || picker) {
+        const cookbook = menu.classList.contains("quick-cookbook-menu");
         const viewport = window.visualViewport;
         const boundsLimit = picker && dialog ? dialog.getBoundingClientRect() : null;
         // Assignment fields sit near the footer. Let long lists use the viewport
@@ -58524,7 +58525,9 @@ function positionRecipeEditPopupMenu(menu, button) {
             if (room >= 105 || above >= 165) below = Math.min(below, room);
         }
         // Keep Save ingredient and Cancel reachable in the inline correction.
-        const up = (correction && above >= 210) || (below < (equipment ? 165 : 200) && above > below);
+        // The top cookbook field needs only one result and its Create action below it.
+        const preferredHeight = cookbook ? 105 : equipment ? 165 : 200;
+        const up = (correction && above >= 210) || (below < preferredHeight && above > below);
         if (equipment) menu.classList.toggle("opens-up", up);
         menu.style.maxHeight = Math.max(0, Math.min(430, up ? above : below)) + "px";
         const lookup = button.closest(picker ? ".quick-unit-lookup, .quick-picker-lookup" : ".quick-ingredient-lookup") || button;
@@ -58533,7 +58536,7 @@ function positionRecipeEditPopupMenu(menu, button) {
         const right = Math.min(document.documentElement.clientWidth - margin,
             (boundsLimit?.right ?? Infinity) - margin,
             viewportLeft + (viewport?.width || window.innerWidth) - margin);
-        const width = picker ? Math.max(330, lookup.clientWidth) : lookup.clientWidth;
+        const width = cookbook ? buttonRect.width : picker ? Math.max(330, lookup.clientWidth) : lookup.clientWidth;
         menu.style.width = Math.min(width, right - left) + "px";
         menu.classList.toggle("is-short-viewport", (up ? above : below) < 165);
         menu.style.minWidth = "0";

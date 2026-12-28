@@ -9,7 +9,7 @@ function sectionLabel(name) {
         ? word : word[0] + word.slice(1).toLowerCase());
 }
 
-function countText(count) {
+export function countText(count) {
     return count == null ? '' : count + (Number(count) === 1 ? ' recipe' : ' recipes');
 }
 
@@ -22,7 +22,7 @@ function button(label, onClick, className = '') {
     return node;
 }
 
-export function bindMobileAssignment(form, books, choices, stageSection) {
+export function bindMobileAssignment(form, cookbookChoices, choices, stageSection, openBook) {
     const box = form.closest('dialog');
     const {book, section, currency} = form.elements;
     const titleId = box.getAttribute('aria-labelledby');
@@ -32,7 +32,6 @@ export function bindMobileAssignment(form, books, choices, stageSection) {
     let trigger;
     let creating = false;
     box.classList.add('mobile-assignment');
-    form.querySelector('[data-new-book]').hidden = true;
 
     // Keep the original form controls as the only source of submitted values.
     function pickerField(control, title, value, open) {
@@ -115,7 +114,7 @@ export function bindMobileAssignment(form, books, choices, stageSection) {
             list.replaceChildren(...(rows.length ? rows : [empty]));
             list.scrollTop = 0;
         }
-        if (options.length > 6) {
+        if (config.control === book || options.length > 6) {
             const search = document.createElement('div');
             search.className = 'assignment-search';
             search.innerHTML = recipeEditSvgIcon('search')
@@ -145,9 +144,10 @@ export function bindMobileAssignment(form, books, choices, stageSection) {
             }));
             footer.append(button('+ Create New Section', createSection, 'assignment-create'));
         } else if (config.control === book) {
-            footer.append(button('+ New Cookbook', () => {
+            footer.append(button('+ Create New Cookbook', () => {
+                const query = panel.querySelector('input').value.trim();
                 dismiss();
-                form.querySelector('[data-new-book]').click();
+                openBook(query);
             }, 'assignment-create'));
         } else footer.hidden = true;
 
@@ -200,11 +200,7 @@ export function bindMobileAssignment(form, books, choices, stageSection) {
     }
 
     pickerField(book,'Cookbook', () => book.selectedOptions[0]?.text, source => showChoices(source, {
-        control:book, title:'Choose Cookbook', plural:'cookbooks',
-        items: query => [...book.options].filter(option => key(option.text).includes(key(query))).map(option => ({
-            value:option.value, label:option.text,
-            detail:countText(books.find(b => b.cookbookId === option.value)?.recipeCount),
-        })),
+        control:book, title:'Choose Cookbook', plural:'cookbooks', items:cookbookChoices,
     })).autofocus = true;
     pickerField(section,'Menu section', () => sectionLabel(section.value),showSections);
     pickerField(currency,'Currency', () => currency.value,source => showChoices(source, {

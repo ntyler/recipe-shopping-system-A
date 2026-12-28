@@ -12,7 +12,12 @@ COOKBOOK = r"""
             return (await response.json()).recipe.cookbook_name;
         };
         const open = () => click('Edit cookbook assignment');
-        const expand = () => click('New Cookbook', dialog);
+        const cookbook = dialog.getByRole('combobox',{name:'Cookbook',exact:true});
+        const cookbooks = dialog.getByRole('listbox',{name:'Cookbooks'});
+        const expand = async () => {
+            await cookbook.click();
+            await click('+ Create New Cookbook',dialog);
+        };
         const book = dialog.locator('select[name=book]');
         const name = dialog.locator('input[name=newBook]');
         const selected = () => book.locator('option:checked').textContent();
@@ -75,7 +80,9 @@ def test_assignment_picker_filtering_and_keyboard(monkeypatch, tmp_path):
         await section.press('Tab');
         assert(await price.evaluate(e=>e===document.activeElement));
         assert(!await sections.isVisible());
-        await book.selectOption({label:'Morning Meals'});
+        await cookbook.click();
+        await cookbooks.getByRole('option',{name:/Morning Meals/}).click();
+        assert.equal(await cookbook.inputValue(),'Morning Meals');
         await section.click();
         assert.equal(await sections.getByRole('option').count(),1);
         assert.match(await sections.innerText(),/Breakfast/);
@@ -106,6 +113,47 @@ def test_assignment_picker_filtering_and_keyboard(monkeypatch, tmp_path):
         "Weeknight Dinners": ["Miscellaneous", "Miscellaneous", "Desserts", "desserts", " Desserts ", "Soup"],
         "Morning Meals": ["Breakfast"],
     })
+
+
+def test_cookbook_search_selection_and_create_draft(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, PICKERS + r"""
+        assert.equal(await cookbook.inputValue(),'Weeknight Dinners');
+        assert(!await cookbooks.isVisible());
+        await cookbook.click();
+        assert.match(await cookbooks.locator('[aria-selected=true]').innerText(),/Weeknight Dinners/);
+        const field = await cookbook.boundingBox();
+        const menu = await dialog.locator('.quick-cookbook-menu').boundingBox();
+        assert(Math.abs(menu.width-field.width)<3 && Math.abs(menu.x-field.x)<3);
+        assert(menu.y >= field.y + field.height);
+        await cookbook.fill('  morning   MEA');
+        assert.equal(await cookbooks.getByRole('option').count(),1);
+        assert.match(await cookbooks.innerText(),/1 recipe\b/);
+        await cookbook.press('Escape');
+        assert.equal(await cookbook.inputValue(),'Weeknight Dinners');
+        await click('Clear cookbook search',dialog);
+        assert.equal(await cookbook.inputValue(),'');
+        assert(await cookbooks.getByRole('option').count()>=2);
+        assert.equal(await selected(),'Weeknight Dinners');
+        await cookbook.fill('morning');
+        await cookbook.press('Enter');
+        assert.equal(await selected(),'Morning Meals');
+        assert.equal(await cookbook.inputValue(),'Morning Meals');
+        await cookbook.fill('My new cookbook');
+        assert.match(await cookbooks.innerText(),/No matching cookbooks/);
+        await cookbook.press('ArrowDown');
+        await page.keyboard.press('Enter');
+        assert.equal(await name.inputValue(),'My new cookbook');
+        await name.press('Escape');
+        assert.equal(await cookbook.inputValue(),'Morning Meals');
+        await cookbook.fill('Weeknight');
+        await cookbook.press('Tab');
+        assert.equal(await cookbook.inputValue(),'Morning Meals');
+        await cancel();
+        assert.equal(await savedBook(),'Weeknight Dinners');
+        assert.equal(await snapshot(),draft);
+        assert.equal(saves,0);
+        assert.deepEqual(calls,[]);
+    """, initial_cookbook="Weeknight Dinners", cookbook_sections={"Morning Meals":["Breakfast"]})
 
 
 def test_assignment_create_section_draft_cancel_and_save(monkeypatch, tmp_path):
@@ -349,7 +397,9 @@ def test_quick_cookbook_created_now_assigned_on_save(monkeypatch, tmp_path):
         await search.fill('EUR');
         await choose('EUR');
         await field('book').click();
-        await click('+ New Cookbook',picker);
+        await search.fill('Family Favorites');
+        await click('+ Create New Cookbook',picker);
+        assert.equal(await name.inputValue(),'Family Favorites');
         assert(await name.evaluate(el => document.activeElement === el));
         // Simulate the smaller viewport available above a phone keyboard.
         await page.setViewportSize({width:393, height:365});
@@ -433,6 +483,10 @@ def test_quick_cookbook_cancel_duplicate_and_retry(monkeypatch, tmp_path):
         }
         await dialog.locator('[data-create-book]').evaluate(button => { button.click(); button.click(); });
         await created();
+        assert.equal(await cookbook.inputValue(), 'Sunday Lunch');
+        await cookbook.click();
+        assert.match(await cookbooks.locator('[aria-selected=true]').innerText(), /Sunday Lunch\s+0 recipes/);
+        await cookbook.press('Escape');
         assert.deepEqual(calls, ['/api/cookbooks']);
         await click('Cancel', dialog.locator('footer'));
         await open();

@@ -1,6 +1,6 @@
 import {action, dialog, fitDialog, input, select, setInput} from './recipe-preview-edit-controls.js';
 import {createPreviewPicker} from './recipe-preview-picker.js';
-import {bindMobileAssignment} from './recipe-preview-assignment.js';
+import {bindMobileAssignment, countText} from './recipe-preview-assignment.js';
 
 const byId = id => document.getElementById(id);
 
@@ -31,9 +31,7 @@ function registerCookbook(cookbook) {
 
 function cookbookFields(book, options) {
     return '<div class="quick-cookbook">'
-        + '<div class="quick-cookbook-row">' + select('Cookbook','book',book.cookbook_id,options)
-        + '<button type="button" data-new-book aria-expanded="false" aria-controls="quick-new-book" aria-label="New Cookbook">'
-        + recipeEditSvgIcon('plus') + '<span>New<span class="quick-cookbook-long"> Cookbook</span></span></button></div>'
+        + '<div class="quick-cookbook-row">' + select('Cookbook','book',book.cookbook_id,options) + '</div>'
         + '<div class="quick-cookbook-panel" id="quick-new-book" inert><div><div class="quick-cookbook-fields">'
         + input('New cookbook name','newBook','','autocomplete="off" enterkeyhint="done" aria-describedby="quick-book-message"')
         + '<div id="quick-book-message" role="status"></div>'
@@ -47,7 +45,6 @@ function setupCookbookCreation(form, books) {
     box.classList.add('quick-assignment');
     const fields = form.querySelector('.quick-fields');
     const {book, newBook} = form.elements;
-    const toggle = form.querySelector('[data-new-book]');
     const panel = form.querySelector('.quick-cookbook-panel');
     const cancel = panel.querySelector('[data-cancel-book]');
     const create = panel.querySelector('[data-create-book]');
@@ -64,26 +61,30 @@ function setupCookbookCreation(form, books) {
         create.textContent = 'Create';
     }
 
-    function setOpen(open, focus = toggle) {
+    function setOpen(open, suggestion = '') {
         clearMessage();
         success.textContent = '';
-        newBook.value = '';
+        newBook.value = suggestion;
         panel.inert = !open;
-        toggle.setAttribute('aria-expanded', String(open));
         book.disabled = done.disabled = open;
+        const search = form.elements.bookSearch;
+        if (search) {
+            search.disabled = open;
+            form.querySelector('[data-clear-book]').disabled = open;
+        }
         if (!open) fields.scrollTop = 0;
         const trigger = form.querySelector('[data-assignment-field="book"]');
         if (trigger) {
             form.classList.toggle('creating-book', open);
             form.querySelector('h2').textContent = open ? 'New Cookbook' : 'Cookbook assignment';
         }
-        (open ? newBook : trigger || focus).focus({preventScroll:true});
+        (open ? newBook : trigger || search).focus({preventScroll:true});
     }
 
     function selectBook(id, text) {
         book.value = id;
         book.dispatchEvent(new Event('change'));
-        setOpen(false, book);
+        setOpen(false);
         success.textContent = text;
     }
 
@@ -124,7 +125,7 @@ function setupCookbookCreation(form, books) {
             if (!cookbook?.id || !cookbook.name) throw new Error();
             registerCookbook(cookbook);
             if (!box.open) return;
-            books.push({cookbookId: cookbook.id, cookbookName: cookbook.name, recipeCount: '0'});
+            books.set(cookbook.id, {cookbookName: cookbook.name, recipeCount: '0'});
             book.add(new Option(cookbook.name, cookbook.id));
             selectBook(cookbook.id, reuse ? 'Selected “' + cookbook.name + '”.' : 'Cookbook “' + cookbook.name + '” created.');
         } catch (error) {
@@ -140,10 +141,9 @@ function setupCookbookCreation(form, books) {
     function setBusy(value) {
         busy = value;
         newBook.readOnly = value;
-        for (const button of [toggle, cancel, create]) button.disabled = value;
+        cancel.disabled = create.disabled = value;
     }
 
-    toggle.onclick = () => setOpen(panel.inert);
     cancel.onclick = () => setOpen(false);
     create.onclick = submit;
     newBook.oninput = clearMessage;
@@ -179,13 +179,60 @@ function setupCookbookCreation(form, books) {
     box.addEventListener('close', () => observer.disconnect(), {once:true});
 
     fitDialog(box);
+    return suggestion => setOpen(true, suggestion);
 }
 
 const esc = recipePreviewEscapeHtml;
 
+function bindCookbookPicker(book, cookbookChoices, openBook) {
+    // The select owns the draft ID. Search text can never reassign a recipe.
+    const label = book.closest('label');
+    label.hidden = true;
+    label.insertAdjacentHTML('afterend',
+        input('Cookbook','bookSearch','','autofocus placeholder="Search cookbooks" spellcheck="false"')
+        + '<button type="button" data-clear-book data-quick-picker="cookbook" aria-label="Clear cookbook search">×</button>');
+    const field = book.form.elements.bookSearch;
+    const clear = book.form.querySelector('[data-clear-book]');
+    const selectedName = () => book.selectedOptions[0]?.text || '';
+    function sync() {
+        field.value = selectedName();
+        clear.hidden = !field.value;
+    }
+    const create = action('+ Create New Cookbook', () => {
+        const query = field.value.trim();
+        closeRecipeEditRowMenus();
+        openBook(query === selectedName() ? '' : query);
+    });
+    create.tabIndex = -1;
+    const picker = createPreviewPicker(book.closest('dialog'), {
+        kind:'cookbook', title:'Cookbooks', footer:create, chevron:false, openOnFocus:false,
+        empty:'No matching cookbooks.',
+        options(value, filter) {
+            clear.hidden = !value;
+            const matches = cookbookChoices(filter ? value : '');
+            return {matches,status:matches.length + (matches.length === 1 ? ' cookbook' : ' cookbooks')};
+        },
+        optionHtml({value, label, detail}, id) {
+            return `<button type="button" id="${id}" role="option" tabindex="-1" aria-selected="${value === book.value}"
+                class="recipe-edit-restaurant-selector-option"><strong>${esc(label)}</strong>${detail ? '<small>' + esc(detail) + '</small>' : ''}</button>`;
+        },
+        onClose:sync,
+        onSelect:(_,option) => setInput(book, option.value),
+    });
+    picker.bind(field);
+    clear.onmousedown = event => event.preventDefault();
+    clear.onclick = () => {
+        field.value = '';
+        field.focus({preventScroll:true});
+        picker.show(field);
+    };
+    book.addEventListener('change', sync);
+    sync();
+}
+
 function assignmentOption(item, id) {
     const {name, selected, count, code, symbol} = item;
-    const usage = count == null ? '' : count + (count === 1 ? ' recipe' : ' recipes');
+    const usage = countText(count);
     return `<button type="button" id="${id}" role="option" tabindex="-1" aria-selected="${selected}"
         class="recipe-edit-ingredient-master-option${selected ? ' is-selected' : ''}">
         ${code ? '<strong>' + esc(code) + '</strong>' : recipeEditSvgIcon('folder')}
@@ -194,9 +241,14 @@ function assignmentOption(item, id) {
     </button>`;
 }
 
-function bindAssignmentPickers(form, books) {
+function bindAssignmentPickers(form, books, openBook) {
     const box = form.closest('dialog');
     const {book, section, currency} = form.elements;
+    function cookbookChoices(value) {
+        const query = normalizeImportCookbookName(value);
+        return [...book.options].filter(option => normalizeImportCookbookName(option.text).includes(query))
+            .map(option => ({value:option.value, label:option.text, detail:countText(books.get(option.value)?.recipeCount)}));
+    }
 
     // The editor renders these rows in two menus. Keep the cookbook's order and
     // use its original spelling even when the same name is typed differently.
@@ -224,9 +276,10 @@ function bindAssignmentPickers(form, books) {
     }
     // Keep the same interaction model until dismissal, even if the keyboard resizes the viewport.
     if (matchMedia('(max-width: 1099px)').matches) {
-        bindMobileAssignment(form, books, choices, stageSection);
+        bindMobileAssignment(form, cookbookChoices, choices, stageSection, openBook);
         return;
     }
+    bindCookbookPicker(book, cookbookChoices, openBook);
     for (const field of [section,currency]) field.closest('label').classList.add('quick-picker-lookup');
     const create = action('Create New Section', () => {
         const name = section.value.trim();
@@ -284,10 +337,10 @@ function bindAssignmentPickers(form, books) {
 
 export function editAssignment(original, refresh) {
     const book = assignment();
-    const books = recipeEditorCookbookMenuButtons(byId('recipeEditCookbookField'), '[data-recipe-edit-cookbook-option]')
-        .filter(button => !button.disabled).map(button => button.dataset);
-    const options = books.map(b => [b.cookbookId,b.cookbookName]);
-    if (!options.some(([id]) => id === book.cookbook_id)) options.unshift([book.cookbook_id,book.cookbook_name || 'Unassigned']);
+    const buttons = recipeEditorCookbookMenuButtons(byId('recipeEditCookbookField'), '[data-recipe-edit-cookbook-option]');
+    const books = new Map(buttons.filter(button => !button.disabled).map(button => [button.dataset.cookbookId,button.dataset]));
+    const options = Array.from(books, ([id,b]) => [id,b.cookbookName]);
+    if (!books.has(book.cookbook_id)) options.unshift([book.cookbook_id,book.cookbook_name || 'Unassigned']);
     const currency = byId('recipeEditMenuPriceCurrency');
     const price = byId('recipeEditMenuPrice');
     dialog('Cookbook assignment', cookbookFields(book, options)
@@ -297,7 +350,7 @@ export function editAssignment(original, refresh) {
         + input('Currency','currency',currency.value || DEFAULT_RECIPE_EDIT_MENU_PRICE_CURRENCY,
             'spellcheck="false" autocapitalize="characters"') + '</div>',
     data => {
-        const target = books.find(b => b.cookbookId === data.book);
+        const target = books.get(data.book);
         if (data.currency !== currency.value && !RECIPE_EDIT_MENU_PRICE_CURRENCIES.some(c => c.code === data.currency)) {
             return 'Select a supported currency.';
         }
@@ -316,7 +369,7 @@ export function editAssignment(original, refresh) {
         setInput(price, data.price.trim());
         refresh();
     }, form => {
-        setupCookbookCreation(form, books);
-        bindAssignmentPickers(form, books);
+        const openBook = setupCookbookCreation(form, books);
+        bindAssignmentPickers(form, books, openBook);
     });
 }

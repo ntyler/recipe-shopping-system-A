@@ -4,7 +4,8 @@ let nextId = 0;
 
 // Keep the popup inside the native dialog and outside its scrolling form.
 // A single list can serve all of a dialog's inputs of the same kind.
-export function createPreviewPicker(box, {kind,title,options,optionHtml,empty,footer,onClose,onSelect}) {
+export function createPreviewPicker(box, {kind,title,options,optionHtml,empty,footer,onClose,onSelect,
+    chevron = true, openOnFocus = true}) {
     const menu = document.createElement('div');
     menu.className = 'recipe-edit-row-menu recipe-edit-ingredient-master-menu quick-picker-menu quick-' + kind + '-menu';
     menu.hidden = true;
@@ -109,7 +110,7 @@ export function createPreviewPicker(box, {kind,title,options,optionHtml,empty,fo
 
     function bind(field) {
         field.dataset.quickPicker = kind;
-        if (!unit || field.closest('.quick-unit-lookup')) {
+        if (chevron && (!unit || field.closest('.quick-unit-lookup'))) {
             field.closest('label').insertAdjacentHTML('beforeend', recipeEditSvgIcon('chevron-down'));
         }
         field.setAttribute('aria-haspopup','listbox');
@@ -125,7 +126,7 @@ export function createPreviewPicker(box, {kind,title,options,optionHtml,empty,fo
                 return;
             }
             if (field.hasAttribute('data-unit-amount')) return;
-            show(field);
+            if (openOnFocus) show(field);
             field.select();
         });
         field.addEventListener('click', () => {
@@ -158,5 +159,5 @@ export function createPreviewPicker(box, {kind,title,options,optionHtml,empty,fo
     function refresh() {
         if (!menu.hidden && menu.recipeEditAnchorButton?.isConnected) show(menu.recipeEditAnchorButton, filtering);
     }
-    return {bind,refresh,signal};
+    return {bind,refresh,show,signal};
 }
