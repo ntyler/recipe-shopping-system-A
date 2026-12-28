@@ -889,8 +889,8 @@ async function openIntegratedRecipePreview({history = true, quick = false, prefe
                     <label><input type="checkbox" data-preview-option="print_notes">Print Notes</label>
                     <label><input type="checkbox" data-preview-option="show_favorites_rating" checked>Favorites &amp; Rating</label>
                 </div>
-                <div class="reading-adjustments"><div class="recipe-preview-control"><label for="recipePreviewServings">Servings</label><div class="recipe-preview-segment"><button type="button" data-preview-action="less" aria-label="Decrease servings">${recipePreviewIcon('minus')}</button><input id="recipePreviewServings" type="number" min="0.01" step="any" aria-label="Servings" disabled><button type="button" data-preview-action="more" aria-label="Increase servings">${recipePreviewIcon('plus')}</button></div></div>
-                <div class="recipe-preview-control"><span class="reading-scale-label">Scale <label for="recipePreviewScale">Custom</label></span><div class="recipe-preview-segment" role="group" aria-label="Recipe scale">${[1,2,3].map(scale => `<button type="button" data-preview-scale="${scale}" aria-label="${scale}x" aria-pressed="false">${scale}×</button>`).join('')}<input type="number" id="recipePreviewScale" aria-label="Custom scale multiplier" title="Custom multiplier · 1× restores original quantities" min="0" max="1000" step="any" inputmode="decimal"></div></div>
+                <div class="reading-adjustments"><div class="recipe-preview-control"><label for="recipePreviewServings">Servings</label><div class="recipe-preview-segment"><button type="button" data-preview-action="less" aria-label="Decrease servings">${recipePreviewIcon('minus')}</button><input id="recipePreviewServings" type="number" min="0.01" step="any" inputmode="decimal" disabled><button type="button" data-preview-action="more" aria-label="Increase servings">${recipePreviewIcon('plus')}</button></div></div>
+                <div class="recipe-preview-control"><span class="reading-scale-label"><span>Scale ${recipeEditSvgIcon('lock')}</span> <label for="recipePreviewScale">Custom</label></span><div class="recipe-preview-segment" role="group" aria-label="Recipe scale">${[1,2,3].map(scale => `<button type="button" data-preview-scale="${scale}" aria-label="${scale}x" aria-pressed="false">${scale}×</button>`).join('')}<input type="number" id="recipePreviewScale" aria-label="Custom scale multiplier" min="0" max="1000" step="any" inputmode="decimal"></div></div>
                 <div class="recipe-preview-control"><span>Text size</span><div class="recipe-preview-segment" role="group" aria-label="Recipe text size">${['smaller','normal','larger'].map((size,index) => `<button type="button" data-preview-size="${size}" aria-label="${size[0].toUpperCase()+size.slice(1)} text" aria-pressed="${size === 'normal'}">${['A−','A','A+'][index]}</button>`).join('')}</div></div></div>
             </div>
         </div>
@@ -942,6 +942,11 @@ async function openIntegratedRecipePreview({history = true, quick = false, prefe
         if (event.target.matches('[data-preview-note-field]')) syncRecipePreviewNotesDraft();
     });
     page.addEventListener('keydown', event => {
+        if (state.quick && event.target.id === 'recipePreviewServings' && event.key === 'Enter' && !event.isComposing) {
+            event.preventDefault();
+            event.target.blur();
+            return;
+        }
         const rating = event.target.closest('[data-preview-rating]');
         if (rating && ['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) {
             event.preventDefault();
@@ -1110,7 +1115,10 @@ async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''
     try {
         // Keep the displayed mode and print options consistent until this request wins.
         const payload = recipePreviewRequest(state);
-        if (!state.pdfInitialized) payload.use_saved_pdf_settings = true;
+        if (!state.pdfInitialized) {
+            payload.use_saved_pdf_settings = true;
+            if (state.quick) payload.edit_original_quantities = true;
+        }
         if (state.foodReview && !updateNutrition) {
             state.foodReview.beforeProjection();
             payload.include_food_review = true;
@@ -1155,7 +1163,11 @@ async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''
             window.recipePublication.watch(job.id);
         }
         if (state.publication?.settings) {
-            if (!state.pdfInitialized) Object.assign(state.options, data.options);
+            if (!state.pdfInitialized) {
+                Object.assign(state.options, data.options);
+                // Direct Quick Edit has no preceding preview to remember the saved multiplier.
+                if (state.quick) state.quick.previousScale = state.publication.settings.options.scale;
+            }
             state.pdfPreferences?.dispose();
             state.pdfPreferences = null;
         }
@@ -1240,6 +1252,9 @@ function renderIntegratedRecipePreview(state) {
         refreshIntegratedRecipePreview();
     }
     const r = state.model;
+    // The same panel is reattached to the new card. Keep keyboard users on
+    // their current control when a step or manual entry refreshes the draft.
+    const adjustmentFocus = document.activeElement?.closest('.reading-adjustments') && document.activeElement;
     const notesOpen = state.page.querySelector('[data-preview-notes]')?.open;
     // Browser Save as PDF uses the document title as its suggested filename.
     document.title = `${r.title.replace(/[<>:"/\\|?*]/g, '') || 'Recipe'} - AI Pantry`;
@@ -1260,11 +1275,22 @@ function renderIntegratedRecipePreview(state) {
     }
     state.reading.layout();
     const input = state.page.querySelector('#recipePreviewServings');
-    const servings = recipeEditServingsParts(r.servings).number;
+    const editing = Boolean(state.quick);
+    const base = recipeEditServingsParts(r.base_servings).number;
+    const servings = editing ? base : recipeEditServingsParts(r.servings).number;
+    input.labels[0].textContent = editing ? 'Base Servings' : 'Servings';
+    input.min = editing ? '1' : '0.01';
     input.value = Number.isFinite(servings) ? servings : '';
-    input.disabled = !(recipeEditServingsParts(r.base_servings).number > 0);
+    input.disabled = !editing && !(base > 0);
     input.title = input.disabled ? 'Set the base servings in Recipe Information to adjust servings.' : '';
-    state.page.querySelectorAll('[data-preview-action="less"], [data-preview-action="more"]').forEach(button => { button.disabled = input.disabled; });
+    state.page.querySelector('[data-preview-action="less"]').disabled = input.disabled || (editing && !(base > 1));
+    state.page.querySelector('[data-preview-action="more"]').disabled = input.disabled;
+    const customScale = state.page.querySelector('#recipePreviewScale');
+    const scaleGroup = customScale.closest('[role="group"]');
+    customScale.title = editing ? 'Scale is locked at 1× during Quick Edit.' : 'Custom multiplier · 1× restores original quantities';
+    if (editing) scaleGroup.setAttribute('aria-describedby', 'recipePreviewScaleHelp');
+    else scaleGroup.removeAttribute('aria-describedby');
+    scaleGroup.querySelectorAll('button, input').forEach(control => { control.disabled = editing; });
     let image = state.page.querySelector('[data-preview-image] img');
     if (image) {
         // Keep the predecoded image when the projection confirms the same
@@ -1291,6 +1317,7 @@ function renderIntegratedRecipePreview(state) {
     else state.foodReview?.decorate(state.page.querySelector('.recipe-preview-ingredients'));
     globalThis.recipePreviewSources?.decorate(state);
     state.reading.finish();
+    adjustmentFocus?.focus({preventScroll:true});
     bindRecipePreviewChecklist(state.page, state);
     return revealChoice;
 }
@@ -1672,6 +1699,7 @@ async function applyRecipePreviewHistory(state, action, direction) {
             syncRecipePreviewTotalChecks(state.page);
             break;
         case 'scale':
+            if (state.quick) return;
             state.options.scale = value;
             await refreshIntegratedRecipePreview();
             if (!state.projectionReady) {
@@ -1701,6 +1729,7 @@ async function changeRecipePreviewValue(state, action) {
 }
 
 function changeRecipePreviewScale(state, scale) {
+    if (state.quick) return;
     const base = recipeEditServingsParts(state.model?.base_servings).number;
     const servings = Number((base * scale).toFixed(2));
     const target = base ? servings + (servings === 1 ? ' serving' : ' servings') : scale + '×';
@@ -1789,11 +1818,16 @@ async function handleRecipePreviewChange(event) {
         else if (!state.publication?.settings) saveRecipePreviewPreferences(state.options);
         syncRecipePreviewOptions();
     } else if (event.target.id === 'recipePreviewScale') {
+        if (state.quick) {
+            event.target.value = '1';
+            return;
+        }
         const scale = event.target.valueAsNumber;
         if (scale > 0 && scale <= 1000) return changeRecipePreviewScale(state, scale);
         event.target.value = state.options.scale;
         recipePreviewStatus('Enter a multiplier greater than zero and at most 1000.', true);
     } else if (event.target.id === 'recipePreviewServings') {
+        if (state.quick) return state.quick.setBaseServings(event.target);
         const servings = Number(event.target.value), base = recipeEditServingsParts(state.model?.base_servings).number;
         if (servings > 0 && base > 0 && servings / base <= 1000) {
             return changeRecipePreviewScale(state,servings / base);
@@ -1892,7 +1926,7 @@ async function handleRecipePreviewClick(event) {
         }
         case 'less': case 'more': {
             const input = state.page.querySelector('#recipePreviewServings');
-            input.value = Math.max(0.01, Number(input.value) + (button.dataset.previewAction === 'more' ? 1 : -1));
+            input.value = Math.max(Number(input.min), Number(input.value) + (button.dataset.previewAction === 'more' ? 1 : -1));
             input.dispatchEvent(new Event('change', {bubbles: true}));
             break;
         }

@@ -570,6 +570,106 @@ def test_direct_preview_recovers_from_interrupted_food_checks(monkeypatch, tmp_p
     """, direct_preview=True)
 
 
+def test_direct_quick_edit_starts_at_base_with_saved_pdf_scale(monkeypatch, tmp_path):
+    from PushShoppingList.services import recipe_pdf_settings, recipe_preview_service
+
+    def saved_settings(recipe):
+        return {"options": recipe_preview_service.preview_options({"scale": 3}),
+                "ingredient_option_selections": {}}
+
+    monkeypatch.setattr(recipe_pdf_settings, "saved_settings", saved_settings)
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        await page.goto(base + '/test-quick-edit#recipe-editor');
+        await page.locator('#recipeEditIngredientCount').filter({hasText: /\(10\)/}).waitFor();
+        await page.evaluate(() => openIntegratedRecipePreview({quick:true}));
+        await ready();
+        const servings = preview.locator('#recipePreviewServings');
+        const scale = preview.locator('#recipePreviewScale');
+        assert.equal(await servings.inputValue(), '12');
+        assert.equal(await scale.inputValue(), '1');
+        assert.match(await row('ingredient').innerText(), /3\/4/);
+        assert.match(await preview.locator('.quick-banner').innerText(), /PDF at 3×/);
+        await render('Cancel');
+        assert.equal(await scale.inputValue(), '3');
+        assert.equal(await servings.inputValue(), '36');
+        assert.equal(saves, 0);
+    """, direct_preview=True)
+
+
+def test_quick_base_servings_history_save_cancel_and_scale(monkeypatch, tmp_path):
+    saved = run_quick_edit(monkeypatch, tmp_path, r"""
+        const heading = preview.locator('.recipe-preview-heading');
+        const servings = preview.locator('#recipePreviewServings');
+        const scale = preview.locator('#recipePreviewScale');
+        const setNumber = async (field, value) => {
+            await field.fill(value);
+            await Promise.all([page.waitForResponse(base+'/api/recipe_preview'), field.press('Tab')]);
+            await ready();
+        };
+        assert.equal(await servings.inputValue(), '12');
+        assert.equal(await scale.inputValue(), '1');
+        assert(await scale.isDisabled());
+        assert.equal(await preview.locator('[data-preview-scale="1"]').getAttribute('aria-pressed'), 'true');
+        assert.equal(await preview.locator('[data-preview-metric=servings]:visible').count(), 0);
+        assert(await preview.locator('[data-preview-metric=level]').isVisible());
+        await scale.evaluate(el => {
+            el.value = '3';
+            el.dispatchEvent(new Event('change', {bubbles:true}));
+            changeRecipePreviewScale(integratedRecipePreview, 3);
+        });
+        assert.equal(await scale.inputValue(), '1');
+        assert.equal(await snapshot(), draft);
+        const more = preview.locator('[data-preview-action=more]');
+        await more.focus();
+        await Promise.all([page.waitForResponse(base+'/api/recipe_preview'), more.press('Space')]);
+        await ready();
+        assert(await more.evaluate(el => document.activeElement === el));
+        assert.equal(await servings.inputValue(), '13');
+        assert.equal(await page.locator('#recipeEditServings').inputValue(), '13 servings');
+        await render('Undo', heading);
+        assert.equal(await servings.inputValue(), '12');
+        await render('Redo', heading);
+        assert.equal(await servings.inputValue(), '13');
+        await render('Decrease servings');
+        await setNumber(servings, '1');
+        assert(await preview.locator('[data-preview-action=less]').isDisabled());
+        for (const invalid of ['', '0', '-1']) {
+            await servings.fill(invalid);
+            await servings.press('Enter');
+            assert.equal(await servings.inputValue(), '1');
+        }
+        assert.match(await row('ingredient').innerText(), /3\/4/);
+        await render('Cancel');
+        assert.equal(await snapshot(), draft);
+        assert.equal(saves, 0);
+        assert.equal(await scale.inputValue(), '2');
+        assert.equal(await servings.inputValue(), '24');
+        await setNumber(scale, '1.5');
+        assert.equal(await servings.inputValue(), '18');
+        await render('Quick Edit');
+        await setNumber(servings, '8');
+        assert.match(await row('ingredient').innerText(), /3\/4/);
+        await preview.locator('[data-preview-size=larger]').click();
+        assert.equal(await preview.locator('[data-preview-size=larger]').getAttribute('aria-pressed'), 'true');
+        await page.emulateMedia({media:'print'});
+        assert(await preview.locator('[data-preview-metric=servings]').isVisible());
+        assert(await preview.locator('.reading-adjustments').isHidden());
+        await page.emulateMedia({media:'screen'});
+        await click('Save Changes');
+        await click('Save Without PDF', page);
+        await preview.locator('[data-preview-action=edit]:visible').waitFor();
+        await ready();
+        assert.equal(saves, 1);
+        assert(await scale.isEnabled());
+        assert.equal(await scale.inputValue(), '1.5');
+        assert.equal(await servings.inputValue(), '12');
+        await render('1x');
+        assert.equal(await servings.inputValue(), '8');
+        assert.match(await preview.locator('.recipe-preview-ingredients li').first().innerText(), /3\/4/);
+    """)
+    assert saved["servings"] == "8 servings"
+
+
 def test_preview_quick_edit_cancel_and_save(monkeypatch, tmp_path):
     saved = run_quick_edit(monkeypatch, tmp_path, SCENARIO)
     assert saved["description"] == "Earlier editor draft"
@@ -941,8 +1041,10 @@ def test_preview_pdf_options_sync_before_open_and_after_reconnection(monkeypatch
         await phone.locator('.recipe-preview-card[aria-busy="false"]').waitFor();
         assert(await option(phone, 'print_bundle_info').isChecked());
         assert(await option(phone, 'show_favorites_rating').isChecked());
+        await click('Preview Options');
         await Promise.all([saved(page), option(page, 'show_favorites_rating').uncheck()]);
         await Promise.all([saved(page), option(page, 'print_bundle_info').uncheck()]);
+        await click('Collapse preview options');
         await Promise.all([saved(page), click('Combined')]);
 
         // The open phone tab must re-read the account before building the export payload.
@@ -1106,7 +1208,9 @@ def test_pdf_popup_keeps_quick_edit_and_releases_the_viewer(monkeypatch, tmp_pat
         }));
         const before = await position();
         assert(before.top > 0);
-        const [pdf] = await Promise.all([page.waitForEvent('popup'),button.click()]);
+        // Only section navigation sticks. Activate the offscreen toolbar button
+        // without Playwright scrolling it into view before the PDF code runs.
+        const [pdf] = await Promise.all([page.waitForEvent('popup'),button.evaluate(el => el.click())]);
         await started.promise;
         assert.equal(await pdf.evaluate(()=>window.opener), null);
         assert.match(await pdf.locator('body').innerText(), /Preparing PDF/);
@@ -1119,7 +1223,7 @@ def test_pdf_popup_keeps_quick_edit_and_releases_the_viewer(monkeypatch, tmp_pat
         assert.equal(requests.length, 1);
         assert.equal(requests[0].recipe.ingredients[0].quantity, '3');
         assert.equal(requests[0].options.scale, 2, 'Quick Edit retains the selected PDF scale');
-        assert.match(await preview.innerText(), /Original quantities \(1×\) · PDF at 2×/);
+        assert.match(await preview.innerText(), /Editing original quantities\. Scaling resumes after editing\. · PDF at 2×/);
         assert(Object.keys(requests[0].ingredient_option_selections).length);
         const url = pdf.url();
         assert(!await page.evaluate(url => revoked.includes(url), url));
@@ -1415,8 +1519,11 @@ def test_preview_sticky_toolbar_and_options_in_both_modes(monkeypatch, tmp_path)
                 assert.equal(await heading.locator('nav').isVisible(), !mobile);
                 assert(await options.isHidden());
                 assert(await heading.locator('[data-preview-action=options]').isVisible());
-                assert.equal(await preview.locator('#recipePreviewServings').isVisible(), !editing);
-                assert.equal(await preview.locator('#recipePreviewScale').isVisible(), !editing);
+                assert(await preview.locator('.reading-adjustments').getByRole('spinbutton', {name:editing ? 'Base Servings' : 'Servings',exact:true}).isVisible());
+                assert(await preview.locator('#recipePreviewScale').isVisible());
+                assert.equal(await preview.locator('#recipePreviewScale').isDisabled(), editing);
+                assert.equal(await preview.locator('[data-preview-scale]:disabled').count(), editing ? 3 : 0);
+                assert.equal(await preview.locator('.reading-scale-label svg').isVisible(), editing);
                 assert(await preview.locator('[data-preview-size=normal]').isVisible());
                 assert(await heading.evaluate(el => el.scrollWidth <= el.clientWidth+1),'Toolbar overflow at '+width);
                 const actions = ['AI Tools', 'Undo','Redo', 'Back to Editor',
@@ -4131,9 +4238,10 @@ NUTRITION = NUTRITION_CONTROLS + r"""
         await setAmount('Protein','4.75');
         await render('Whole recipe');
         assert.equal(await value('Protein'), '57 g');
-        await click('Edit Servings');
-        await preview.locator('[data-summary-input="recipeEditServingsCount"]').fill('6');
-        await render('Done');
+        const servings = preview.getByRole('spinbutton', {name:'Base Servings'});
+        await servings.fill('6');
+        await Promise.all([page.waitForResponse('**/api/recipe_preview'),servings.press('Enter')]);
+        await ready();
         assert.equal(await value('Protein'), '28.5 g');
         await render('Cancel');
         assert.equal(await snapshot(), draft);

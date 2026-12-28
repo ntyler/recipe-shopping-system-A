@@ -467,7 +467,13 @@ def prepare_recipe_preview(payload, *, saved=None, publishing=False, printing=Fa
         normalize_recipe_unit_fields(recipe, log_unrecognized=False)
     if payload.get("use_saved_pdf_settings") is True:
         from PushShoppingList.services.recipe_pdf_settings import saved_settings
-        payload = {**payload, **(saved_settings(saved) or {})}
+        settings = saved_settings(saved)
+        if settings:
+            # A shopping-list edit can be the first view of a recipe. Keep PDF
+            # preferences and choices while projecting the original quantities.
+            if payload.get("edit_original_quantities") is True and not (printing or publishing):
+                settings["options"]["scale"] = 1
+            payload = {**payload, **settings}
     return project_recipe_preview(payload, url, saved, recipe)
 
 

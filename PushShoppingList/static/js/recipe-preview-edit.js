@@ -513,6 +513,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
     const status = byId('recipePreviewStatus');
     const banner = document.createElement('div');
     banner.className = 'quick-banner';
+    banner.id = 'recipePreviewScaleHelp';
     const controller = new AbortController();
     const {signal} = controller;
     let saving = false;
@@ -528,7 +529,6 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
     const save = action('Save Changes', commit, 'check', saveLabel);
     save.classList.add('is-primary');
     state.options.scale = 1;
-    const scaleControls = [...page.querySelectorAll('[data-preview-scale], #recipePreviewServings')].map(el => el.closest('.recipe-preview-control'));
 
     // Switch the toolbar, banner and row styles in the same paint as the card.
     // Removing the editing styles from the old card first can reflow every row.
@@ -539,13 +539,11 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
             trigger.after(cancel,save);
             status.before(banner);
             page.classList.add('is-quick-editing');
-            scaleControls.forEach(el => el.hidden = true);
         } else if (!state.quick) {
             delete state.beginQuickRender;
             page.classList.remove('is-quick-editing');
             for (const node of [save,cancel,banner]) node.remove();
             trigger.hidden = false;
-            scaleControls.forEach(el => el.hidden = false);
             page.inert = false;
         }
         return restore;
@@ -582,6 +580,22 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
             sync(label, createdChoice);
             return refreshIntegratedRecipePreview();
         }
+    }
+    function setBaseServings(input) {
+        if (saving) return;
+        const count = byId('recipeEditServingsCount');
+        const value = input.valueAsNumber;
+        if (!Number.isFinite(value) || value < 1) {
+            input.value = count.value;
+            report('Enter at least one serving.', true);
+            return;
+        }
+        input.value = String(Number(value.toFixed(2)));
+        if (input.value === count.value) return;
+        // Use the editor's original yield and preserve any surrounding text.
+        count.value = input.value;
+        updateRecipeEditServingsFromStepper(count);
+        return refresh('Edit Servings');
     }
     // The server assigns the requirement ID for new and legacy rows. Resolve it
     // from the newly authored option ID only once, on the winning preview request.
@@ -620,10 +634,10 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         controller.abort();
         document.querySelectorAll('dialog.preview-edit-dialog[open]').forEach(box => box.close());
         byId('recipeSummaryEditor')?.querySelector('[data-summary-cancel]')?.click();
+        state.options.scale = state.quick.previousScale;
         delete state.quick;
         finishBundleChecks(bundleChecks, saved);
         if (!saved && !replacing) baseline.restore();
-        state.options.scale = previousScale;
         if (!replacing) sync();
         globalThis.recipeEditHistory?.end(saved);
         if (!saved) state.selections = previousSelection;
@@ -927,8 +941,8 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
     function decorate() {
         const card = page.querySelector('.recipe-preview-card');
         const one = selector => card.querySelector(selector);
-        banner.textContent = 'Original quantities (1×)'
-            + (previousScale === 1 ? '' : ' · PDF at ' + Number(previousScale.toPrecision(5)) + '×')
+        banner.textContent = 'Editing original quantities. Scaling resumes after editing.'
+            + (state.quick.previousScale === 1 ? '' : ' · PDF at ' + Number(state.quick.previousScale.toPrecision(5)) + '×')
             + (earlierEdits ? ' · Save Changes includes your earlier editor draft.' : '')
             + (images.size ? ` · ${images.size} pending image change${images.size > 1 ? 's' : ''}` : '');
         const title = one('h1');
@@ -982,8 +996,10 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         difficulty.innerHTML = recipeEditSvgIcon('chart') + `<span><span>Difficulty</span><strong>${esc(level.selectedOptions[0]?.text || 'Not set')}</strong></span>`;
         metrics.append(difficulty);
         [...metrics.children].forEach(node => {
+            // Keep the static yield for print. The panel edits it on screen.
+            if (node.dataset.previewMetric === 'servings') return;
             const [key,label,id] = node.dataset.previewMetric === 'level' ? ['difficulty','Difficulty','recipeEditLevel'] :
-                node.dataset.previewMetric === 'servings' ? ['servings','Base servings','recipeEditServingsCount'] : ['time','Recipe times','recipeEditTotalTime'];
+                ['time','Recipe times','recipeEditTotalTime'];
             const pencil = action('Edit ' + node.querySelector('span > span').textContent, () => {},'edit');
             node.append(pencil);
             node.classList.add('quick-target');
@@ -1011,7 +1027,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         notes.after(reflection);
         decorateRows('reflection',reflection,':scope > div');
     }
-    state.quick = {commit, dirty, previousScale, foodReview, prepareChoiceReveal, decorate, decorateIngredients, decorateNutritionValues: nutrition.decorateValues, leave, editableIngredient, refresh, images,
+    state.quick = {commit, dirty, previousScale, setBaseServings, foodReview, prepareChoiceReveal, decorate, decorateIngredients, decorateNutritionValues: nutrition.decorateValues, leave, editableIngredient, refresh, images,
         hasPendingImage: kind => [...images.values()].some(change => change.kind === kind)};
     globalThis.recipeEditHistory?.begin({
         refresh,

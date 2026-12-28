@@ -363,6 +363,11 @@ def test_saved_print_settings_match_preview_projection(recipe, monkeypatch, tmp_
     assert "butter" in evidence["ingredients"] and "source butter" not in evidence["ingredients"]
     expected = preview.build_recipe_preview({"url":URL, **payload})
     assert preview.build_recipe_preview({"url":URL, "use_saved_pdf_settings":True}) == expected
+    editing = preview.build_recipe_preview({"url":URL, "use_saved_pdf_settings":True, "edit_original_quantities":True})
+    assert editing["options"] == {**options, "scale":1}
+    assert editing["ingredient_option_selections"] == expected["ingredient_option_selections"]
+    assert editing["recipe"]["servings"] == editing["recipe"]["base_servings"]
+    assert settings.saved_settings(recipe)["options"]["scale"] == 3
     def render(url, response, resolved):
         assert response["options"] == expected["options"]
         assert response["ingredient_option_selections"] == expected["ingredient_option_selections"]
