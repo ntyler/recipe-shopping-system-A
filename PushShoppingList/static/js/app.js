@@ -42713,10 +42713,8 @@ let recipeRestaurantEditTrigger = null;
 let recipeRestaurantDisplaySource = null;
 let recipeRestaurantModalInertElements = [];
 let recipeRestaurantModalScrollState = null;
-let recipeRestaurantUsageRecipes = [];
+let recipeRestaurantUsageRun = null;
 let recipeRestaurantUsageRestaurantId = "";
-let recipeRestaurantUsagePage = 1;
-let recipeRestaurantUsageHasMore = false;
 let recipeRestaurantUsageQuery = "";
 let recipeRestaurantUsageTotal = 0;
 let recipeRestaurantUsageReviewOnly = false;
@@ -42724,7 +42722,6 @@ let recipeRestaurantUsageReviewCount = 0;
 let recipeRestaurantUsageRestaurantName = "";
 let recipeRestaurantUsageMigrationStatus = {};
 let recipeRestaurantUsageSearchDebounce = null;
-let recipeRestaurantUsageRequest = 0;
 let recipeRestaurantDuplicateReviewData = null;
 let recipeRestaurantDuplicateReviewTrigger = null;
 let recipeRestaurantDuplicatePendingPreview = null;
@@ -43546,10 +43543,8 @@ function populateRecipeRestaurantEditForm(record, options = {}) {
 }
 
 function setRecipeRestaurantUsageEmpty() {
-    recipeRestaurantUsageRecipes = [];
+    stopRecipeRestaurantUsage();
     recipeRestaurantUsageRestaurantId = "";
-    recipeRestaurantUsagePage = 1;
-    recipeRestaurantUsageHasMore = false;
     recipeRestaurantUsageQuery = "";
     recipeRestaurantUsageTotal = 0;
     recipeRestaurantUsageReviewOnly = false;
@@ -43562,7 +43557,6 @@ function setRecipeRestaurantUsageEmpty() {
     const view = document.querySelector("[data-restaurant-usage-view]");
     const repair = document.querySelector("[data-restaurant-usage-repair]");
     const backfill = document.querySelector("[data-restaurant-usage-backfill]");
-    const loadMore = document.querySelector("[data-restaurant-usage-load-more]");
     const reviewToggle = document.querySelector("[data-restaurant-usage-review-only]");
     const reviewLabel = document.querySelector("[data-restaurant-usage-review-label]");
     if (count) count.textContent = "Not currently used by any recipes.";
@@ -43571,7 +43565,6 @@ function setRecipeRestaurantUsageEmpty() {
     if (view) view.hidden = true;
     if (repair) repair.hidden = true;
     if (backfill) backfill.hidden = true;
-    if (loadMore) loadMore.hidden = true;
     if (reviewToggle) {
         reviewToggle.checked = false;
         reviewToggle.setAttribute("aria-checked", "false");
@@ -43742,20 +43735,24 @@ function handleRecipeRestaurantUsageThumbnailError(image) {
     thumbnail?.classList.add("is-fallback");
 }
 
-function renderRecipeRestaurantUsageList(recipes = recipeRestaurantUsageRecipes) {
+function renderRecipeRestaurantUsageList(recipes = [], append = false) {
     const list = document.querySelector("[data-restaurant-usage-list]");
-    if (!list) return;
+    if (!list) return [];
+    if (!append) list.replaceChildren();
     if (!recipes.length) {
         if (recipeRestaurantUsageReviewOnly && recipeRestaurantUsageQuery) {
             list.innerHTML = '<div class="recipe-edit-restaurant-usage-empty"><strong>No review items match your search</strong></div>';
         } else if (recipeRestaurantUsageReviewOnly) {
             list.innerHTML = '<div class="recipe-edit-restaurant-usage-empty"><strong>No recipes need review</strong><span>All recipes using this restaurant currently pass the available review checks.</span></div>';
+        } else if (recipeRestaurantUsageQuery) {
+            list.innerHTML = '<div class="recipe-edit-restaurant-usage-empty"><strong>No recipes match your search</strong></div>';
         } else {
             list.innerHTML = '<div class="recipe-edit-restaurant-usage-empty"><strong>No recipes currently reference this restaurant.</strong></div>';
         }
-        return;
+        return [];
     }
-    list.innerHTML = recipes.map(recipe => {
+    const batch = document.createElement("template");
+    batch.innerHTML = recipes.map(recipe => {
         const url = String(recipe.url || "").trim();
         const editUrl = recipeEditPageUrl(url);
         const title = String(recipe.title || "Untitled Recipe").trim();
@@ -43778,44 +43775,37 @@ function renderRecipeRestaurantUsageList(recipes = recipeRestaurantUsageRecipes)
         return `<article>
             <span class="recipe-edit-restaurant-usage-thumbnail${thumbnailUrl ? "" : " is-fallback"}" aria-hidden="true">
                 <span class="recipe-edit-restaurant-usage-thumbnail-placeholder"></span>
-                ${thumbnailUrl ? `<img src="${escapeAttribute(thumbnailUrl)}" alt="" loading="lazy" decoding="async" onerror="handleRecipeRestaurantUsageThumbnailError(this)">` : ""}
+                ${thumbnailUrl ? `<img data-usage-src="${escapeAttribute(thumbnailUrl)}" alt="" decoding="async">` : ""}
             </span>
             <div class="recipe-edit-restaurant-usage-summary">
                 <span class="recipe-edit-restaurant-usage-title-row">
                     <a class="recipe-edit-restaurant-usage-name" href="${escapeAttribute(editUrl)}" aria-label="Open ${escapeAttribute(title)}" title="${escapeAttribute(title)}">${escapeHtml(title)}</a>
-                    ${duplicateBadge ? `<button type="button" class="recipe-edit-restaurant-duplicate-badge" data-restaurant-duplicate-group="${escapeAttribute(duplicateGroupId)}" aria-label="Review ${escapeAttribute(duplicateBadge)} recipes named ${escapeAttribute(title)}" title="Compare these recipes" onclick="return openRecipeRestaurantDuplicateReview(this)">${escapeHtml(duplicateBadge)}</button>` : ""}
                 </span>
                 ${metadata.length ? `<span>${escapeHtml(metadata.join(" · "))}</span>` : ""}
                 ${category ? `<small class="recipe-edit-restaurant-usage-category">${escapeHtml(category)}</small>` : ""}
-                ${visibleReviewLabels.length ? `<span class="recipe-edit-restaurant-review-reasons">${visibleReviewLabels.map(label => `<small>${escapeHtml(label)}</small>`).join("")}</span>` : ""}
-                ${relationship}
+                ${duplicateBadge || visibleReviewLabels.length || relationship ? `<span class="recipe-edit-restaurant-review-reasons">
+                    ${duplicateBadge ? `<button type="button" class="recipe-edit-restaurant-duplicate-badge" data-restaurant-duplicate-group="${escapeAttribute(duplicateGroupId)}" aria-label="Review ${escapeAttribute(duplicateBadge)} recipes named ${escapeAttribute(title)}" title="Compare these recipes" onclick="return openRecipeRestaurantDuplicateReview(this)">${escapeHtml(duplicateBadge)}</button>` : ""}
+                    ${visibleReviewLabels.map(label => `<small>${escapeHtml(label)}</small>`).join("")}
+                    ${relationship}
+                </span>` : ""}
             </div>
         </article>`;
     }).join("");
+    const images = batch.content.querySelectorAll("img[data-usage-src]");
+    list.append(batch.content);
+    return images;
 }
 
-function applyRecipeRestaurantUsageResponse(data, options = {}) {
+function applyRecipeRestaurantUsageResponse(data) {
     const count = document.querySelector("[data-restaurant-usage-recipes]");
     const cookbooks = document.querySelector("[data-restaurant-usage-cookbooks]");
     const note = document.querySelector("[data-restaurant-usage-note]");
     const view = document.querySelector("[data-restaurant-usage-view]");
     const repair = document.querySelector("[data-restaurant-usage-repair]");
     const backfill = document.querySelector("[data-restaurant-usage-backfill]");
-    const loadMore = document.querySelector("[data-restaurant-usage-load-more]");
     const reviewToggle = document.querySelector("[data-restaurant-usage-review-only]");
     const reviewLabel = document.querySelector("[data-restaurant-usage-review-label]");
     const panelTitle = document.querySelector("[data-restaurant-usage-panel-title]");
-    const rows = Array.isArray(data.recipes) ? data.recipes : [];
-    if (options.append) {
-        const renderedGroups = new Set(recipeRestaurantUsageRecipes.map(recipe => recipe.duplicate_group_id).filter(Boolean));
-        rows.forEach(recipe => {
-            if (renderedGroups.has(recipe.duplicate_group_id)) delete recipe.duplicate_badge;
-            else if (recipe.duplicate_group_id) renderedGroups.add(recipe.duplicate_group_id);
-        });
-    }
-    recipeRestaurantUsageRecipes = options.append ? [...recipeRestaurantUsageRecipes, ...rows] : rows;
-    recipeRestaurantUsagePage = Number(data.page) || 1;
-    recipeRestaurantUsageHasMore = Boolean(data.has_more);
     recipeRestaurantUsageTotal = Number(data.recipe_count) || 0;
     recipeRestaurantUsageReviewOnly = Boolean(data.review_only);
     recipeRestaurantUsageReviewCount = Number(data.review_recipe_count) || 0;
@@ -43845,7 +43835,7 @@ function applyRecipeRestaurantUsageResponse(data, options = {}) {
     }
     if (view) {
         view.hidden = false;
-        view.disabled = recipeRestaurantUsageTotal <= 0;
+        view.disabled = false;
         view.textContent = "View Recipes";
         view.dataset.restaurantUsageMode = "view";
         view.dataset.restaurantId = recipeRestaurantUsageRestaurantId;
@@ -43859,86 +43849,189 @@ function applyRecipeRestaurantUsageResponse(data, options = {}) {
         backfill.dataset.restaurantId = recipeRestaurantUsageRestaurantId;
         backfill.textContent = `Link ${legacyCount} Clear Match${legacyCount === 1 ? "" : "es"}`;
     }
-    if (loadMore) loadMore.hidden = !recipeRestaurantUsageHasMore;
     if (reviewToggle) {
         reviewToggle.checked = recipeRestaurantUsageReviewOnly;
         reviewToggle.setAttribute("aria-checked", String(recipeRestaurantUsageReviewOnly));
     }
     if (reviewLabel) reviewLabel.textContent = `Review Items Only (${recipeRestaurantUsageReviewCount})`;
-    if (panelTitle) panelTitle.textContent = `Recipes Using ${recipeRestaurantUsageRestaurantName} — ${recipeRestaurantUsageTotal}`;
-    const searchWrap = document.querySelector("[data-restaurant-usage-search-wrap]");
-    if (searchWrap) searchWrap.hidden = recipeRestaurantUsageTotal <= 20;
-    renderRecipeRestaurantUsageList();
+    const total = data.filtered_recipe_count !== recipeRestaurantUsageTotal
+        ? `${data.filtered_recipe_count} of ${recipeRestaurantUsageTotal}`
+        : recipeRestaurantUsageTotal;
+    if (panelTitle) panelTitle.textContent = `Recipes Using ${recipeRestaurantUsageRestaurantName} — ${total}`;
 }
 
-async function loadRecipeRestaurantUsage(restaurantId, options = {}) {
-    const count = document.querySelector("[data-restaurant-usage-recipes]");
-    const cookbooks = document.querySelector("[data-restaurant-usage-cookbooks]");
-    const note = document.querySelector("[data-restaurant-usage-note]");
-    const view = document.querySelector("[data-restaurant-usage-view]");
-    const repair = document.querySelector("[data-restaurant-usage-repair]");
-    const loadMore = document.querySelector("[data-restaurant-usage-load-more]");
-    const page = Math.max(1, Number(options.page) || 1);
-    const append = Boolean(options.append);
-    const query = String(options.query ?? recipeRestaurantUsageQuery ?? "").trim();
-    const reviewOnly = options.reviewOnly === undefined
-        ? recipeRestaurantUsageReviewOnly
-        : Boolean(options.reviewOnly);
-    const requestId = ++recipeRestaurantUsageRequest;
-    recipeRestaurantUsageRestaurantId = String(restaurantId || recipeRestaurantUsageRestaurantId || "").trim();
-    recipeRestaurantUsageQuery = query;
-    recipeRestaurantUsageReviewOnly = reviewOnly;
-    if (!append) recipeRestaurantUsageRecipes = [];
-    if (page === 1 && !query) {
-        if (count) count.textContent = "Loading usage…";
-        if (cookbooks) cookbooks.hidden = true;
-        if (note) note.hidden = true;
-        if (repair) repair.hidden = true;
+// A run owns a single restaurant + filter selection. Closing, switching or
+// typing invalidates queued work as well as any response already in flight.
+function stopRecipeRestaurantUsage() {
+    window.clearTimeout(recipeRestaurantUsageSearchDebounce);
+    const run = recipeRestaurantUsageRun;
+    recipeRestaurantUsageRun = null;
+    if (!run) return;
+    run.controller.abort();
+    window.clearTimeout(run.timer);
+    run.observer?.disconnect();
+    for (const image of run.active) {
+        image.onload = image.onerror = null;
+        image.removeAttribute("src");
     }
+}
+
+function pumpRecipeRestaurantThumbnails(run) {
+    if (run !== recipeRestaurantUsageRun || run.panel.hidden || document.hidden) return;
+    // Keep a slot available for a row that just scrolled into view. The
+    // remaining slots drain the whole queue even on a stationary screen.
+    while (run.pending.size && run.active.size < (run.near.size ? 4 : 3)) {
+        const urgent = run.near.size > 0;
+        const image = (urgent ? run.near : run.pending).values().next().value;
+        run.pending.delete(image);
+        run.near.delete(image);
+        run.observer?.unobserve(image.closest("article"));
+        run.active.add(image);
+        image.fetchPriority = urgent ? "high" : "low";
+        image.onload = image.onerror = event => {
+            image.onload = image.onerror = null;
+            run.active.delete(image);
+            if (event.type === "error") handleRecipeRestaurantUsageThumbnailError(image);
+            pumpRecipeRestaurantThumbnails(run);
+        };
+        image.src = image.dataset.usageSrc;
+    }
+}
+
+function showRecipeRestaurantUsageProgress(run, text, retry = false) {
+    const status = run.panel.querySelector("[data-restaurant-usage-progress]");
+    const label = status.querySelector("[role=status]");
+    if (label.textContent !== text) label.textContent = text;
+    status.querySelector("button").hidden = !retry;
+    status.hidden = !text;
+    run.list.setAttribute("aria-busy", String(Boolean(text) && !retry));
+}
+
+function continueRecipeRestaurantUsage(run) {
+    if (run !== recipeRestaurantUsageRun || run.panel.hidden || document.hidden) return;
+    pumpRecipeRestaurantThumbnails(run);
+    if (!run.more || run.loading || run.failed || run.timer) return;
+    // Yield to paint and input between batches. Scrolling is never required.
+    run.timer = window.setTimeout(() => {
+        run.timer = null;
+        if (!run.panel.hidden && !document.hidden) fetchRecipeRestaurantUsagePage(run);
+    }, 32);
+}
+
+async function fetchRecipeRestaurantUsagePage(run) {
+    if (run !== recipeRestaurantUsageRun || run.loading) return;
+    run.loading = true;
+    run.failed = false;
+    showRecipeRestaurantUsageProgress(run, run.loaded ? `Loaded ${run.loaded} of ${run.total}` : "Loading recipes…");
+    const params = new URLSearchParams({
+        restaurant_id: recipeRestaurantUsageRestaurantId,
+        progressive: "1",
+        page: String(run.page),
+        per_page: "50",
+        current_recipe_url: recipeEditorSourceUrlForOpen() || "",
+    });
+    if (recipeRestaurantUsageQuery) params.set("q", recipeRestaurantUsageQuery);
+    if (recipeRestaurantUsageReviewOnly) params.set("review_only", "1");
     try {
-        if (view && page === 1 && !query) {
-            view.hidden = false;
-            view.disabled = true;
-            view.textContent = "View Recipes";
-            view.dataset.restaurantUsageMode = "loading";
-            view.dataset.restaurantId = recipeRestaurantUsageRestaurantId;
-        }
-        if (loadMore) {
-            loadMore.disabled = true;
-            loadMore.textContent = "Loading…";
-        }
-        const params = new URLSearchParams({
-            restaurant_id: recipeRestaurantUsageRestaurantId,
-            page: String(page),
-            per_page: "50",
-            current_recipe_url: recipeEditorSourceUrlForOpen() || "",
-        });
-        if (query) params.set("q", query);
-        if (reviewOnly) params.set("review_only", "1");
-        const response = await fetch(`/api/recipe/restaurant-usage?${params.toString()}`);
+        const response = await fetch(`/api/recipe/restaurant-usage?${params.toString()}`, { signal: run.controller.signal });
         const data = await response.json();
-        if (!response.ok || !data.ok) throw new Error(data.error || "Unable to load restaurant usage.");
-        if (requestId !== recipeRestaurantUsageRequest) return;
-        applyRecipeRestaurantUsageResponse(data, { append });
+        if (run !== recipeRestaurantUsageRun) return;
+        if (!response.ok || !data.ok || !Array.isArray(data.recipes) || data.page !== run.page
+            || data.restaurant_id !== recipeRestaurantUsageRestaurantId || (data.has_more && !data.recipes.length)) {
+            throw new Error("Invalid restaurant usage response.");
+        }
+        if (run.page > 1 && run.revision !== data.revision) {
+            // A recipe was changed mid-load. Never mix offsets from two inventories.
+            if (run.restarted) throw new Error("Restaurant usage changed again.");
+            return loadRecipeRestaurantUsage(recipeRestaurantUsageRestaurantId, { restarted: true });
+        }
+        run.revision = data.revision;
+        run.total = data.filtered_recipe_count;
+        run.more = data.has_more;
+        if (run.page === 1) applyRecipeRestaurantUsageResponse(data);
+        const images = renderRecipeRestaurantUsageList(data.recipes, run.page > 1);
+        for (const image of images) {
+            run.pending.add(image);
+            run.observer?.observe(image.closest("article"));
+        }
+        run.loaded += data.recipes.length;
+        run.page++;
+        showRecipeRestaurantUsageProgress(run, run.more ? `Loaded ${run.loaded} of ${run.total}` : "");
     } catch (err) {
-        if (requestId !== recipeRestaurantUsageRequest) return;
-        if (page === 1 && !query && count) count.textContent = "Usage data unavailable.";
-        if (page === 1 && !query && cookbooks) cookbooks.hidden = true;
-        if (page === 1 && !query && note) note.hidden = true;
-        if (view) {
-            view.hidden = false;
-            view.disabled = false;
-            view.textContent = "Retry";
-            view.dataset.restaurantUsageMode = "retry";
+        if (run !== recipeRestaurantUsageRun) return;
+        run.failed = true;
+        if (!run.loaded) {
+            run.list.replaceChildren();
+            const count = document.querySelector("[data-restaurant-usage-recipes]");
+            if (count && !recipeRestaurantUsageQuery) count.textContent = "Usage data unavailable.";
+            const view = document.querySelector("[data-restaurant-usage-view]");
+            if (view && run.panel.hidden) {
+                view.textContent = "Retry";
+                view.dataset.restaurantUsageMode = "retry";
+            }
         }
+        showRecipeRestaurantUsageProgress(run, run.loaded
+            ? `Loaded ${run.loaded} of ${run.total}. Couldn’t load the rest.`
+            : "Couldn’t load recipes.", true);
     } finally {
-        if (requestId !== recipeRestaurantUsageRequest) return;
-        if (loadMore) {
-            loadMore.disabled = false;
-            loadMore.textContent = "Load More";
-            loadMore.hidden = !recipeRestaurantUsageHasMore;
-        }
+        run.loading = false;
+        continueRecipeRestaurantUsage(run);
     }
+}
+
+function retryRecipeRestaurantUsage() {
+    const run = recipeRestaurantUsageRun;
+    if (!run?.failed) return;
+    if (run.restarted) loadRecipeRestaurantUsage(recipeRestaurantUsageRestaurantId);
+    else fetchRecipeRestaurantUsagePage(run);
+}
+
+function loadRecipeRestaurantUsage(restaurantId, options = {}) {
+    stopRecipeRestaurantUsage();
+    const panel = document.querySelector("[data-restaurant-usage-panel]");
+    const list = panel?.querySelector("[data-restaurant-usage-list]");
+    if (!restaurantId || !list) return setRecipeRestaurantUsageEmpty();
+    recipeRestaurantUsageRestaurantId = String(restaurantId).trim();
+    recipeRestaurantUsageQuery = String(options.query ?? recipeRestaurantUsageQuery).trim();
+    recipeRestaurantUsageReviewOnly = options.reviewOnly ?? recipeRestaurantUsageReviewOnly;
+    const run = {
+        panel, list, controller: new AbortController(), page: 1, loaded: 0,
+        restarted: options.restarted, pending: new Set(), active: new Set(), near: new Set(),
+    };
+    recipeRestaurantUsageRun = run;
+    if (window.IntersectionObserver) {
+        run.observer = new IntersectionObserver(entries => {
+            for (const { target, isIntersecting } of entries) {
+                const image = target.querySelector("img");
+                if (isIntersecting && run.pending.has(image)) run.near.add(image);
+                else run.near.delete(image);
+            }
+            pumpRecipeRestaurantThumbnails(run);
+        }, { root: list, rootMargin: "160px 0px" });
+    }
+    document.addEventListener("visibilitychange", () => continueRecipeRestaurantUsage(run),
+        { signal: run.controller.signal });
+    list.scrollTop = 0;
+    list.innerHTML = '<div class="recipe-edit-restaurant-usage-skeleton" aria-hidden="true"></div>'.repeat(5);
+    if (panel.hidden) {
+        const title = panel.querySelector("[data-restaurant-usage-panel-title]");
+        title.textContent = `Recipes Using ${recipeRestaurantRecordName(recipeRestaurantEditSelection) || "This Restaurant"}`;
+        const review = panel.querySelector("[data-restaurant-usage-review-only]");
+        review.checked = recipeRestaurantUsageReviewOnly;
+        review.setAttribute("aria-checked", String(review.checked));
+        panel.querySelector("[data-restaurant-usage-review-label]").textContent = "Review Items Only";
+        document.querySelector("[data-restaurant-usage-recipes]").textContent = "Loading usage…";
+        for (const key of ["cookbooks", "note", "repair", "backfill"]) {
+            document.querySelector(`[data-restaurant-usage-${key}]`).hidden = true;
+        }
+        const view = document.querySelector("[data-restaurant-usage-view]");
+        view.disabled = false;
+        view.hidden = false;
+        view.textContent = "View Recipes";
+        view.dataset.restaurantUsageMode = "view";
+        view.dataset.restaurantId = recipeRestaurantUsageRestaurantId;
+    }
+    return fetchRecipeRestaurantUsagePage(run);
 }
 
 function handleRecipeRestaurantUsageAction(button) {
@@ -43954,9 +44047,11 @@ function openRecipeRestaurantUsagePanel(button) {
     const panel = document.querySelector("[data-restaurant-usage-panel]");
     if (!panel) return false;
     panel.hidden = false;
-    renderRecipeRestaurantUsageList();
-    const search = panel.querySelector("[data-restaurant-usage-search]");
-    (search && !search.closest("[hidden]") ? search : panel.querySelector("button"))?.focus();
+    if (recipeRestaurantUsageRun) continueRecipeRestaurantUsage(recipeRestaurantUsageRun);
+    else loadRecipeRestaurantUsage(recipeRestaurantUsageRestaurantId);
+    // Keep the keyboard from covering the results when opening on a phone.
+    const target = window.matchMedia("(pointer: coarse)").matches ? "button" : "[data-restaurant-usage-search]";
+    panel.querySelector(target)?.focus({ preventScroll: true });
     return false;
 }
 
@@ -43999,18 +44094,10 @@ async function backfillUnlinkedRecipeRestaurants(button) {
     return false;
 }
 
-function loadMoreRecipeRestaurantUsage(button) {
-    if (button?.disabled || !recipeRestaurantUsageHasMore) return false;
-    loadRecipeRestaurantUsage(recipeRestaurantUsageRestaurantId, {
-        page: recipeRestaurantUsagePage + 1,
-        append: true,
-        query: recipeRestaurantUsageQuery,
-        reviewOnly: recipeRestaurantUsageReviewOnly,
-    });
-    return false;
-}
-
 function closeRecipeRestaurantUsagePanel() {
+    const count = document.querySelector("[data-restaurant-usage-recipes]");
+    if (count?.textContent === "Loading usage…") count.textContent = "Open recipes to check usage.";
+    stopRecipeRestaurantUsage();
     const panel = document.querySelector("[data-restaurant-usage-panel]");
     if (panel) panel.hidden = true;
     document.querySelector("[data-restaurant-usage-view]")?.focus({ preventScroll: true });
@@ -44020,14 +44107,14 @@ function closeRecipeRestaurantUsagePanel() {
 function filterRecipeRestaurantUsage(value) {
     const query = String(value || "").trim();
     recipeRestaurantUsageQuery = query;
-    window.clearTimeout(recipeRestaurantUsageSearchDebounce);
+    stopRecipeRestaurantUsage();
     recipeRestaurantUsageSearchDebounce = window.setTimeout(() => {
         loadRecipeRestaurantUsage(recipeRestaurantUsageRestaurantId, {
             page: 1,
             query,
             reviewOnly: recipeRestaurantUsageReviewOnly,
         });
-    }, 250);
+    }, 160);
 }
 
 function toggleRecipeRestaurantUsageReviewOnly(input) {
@@ -44130,15 +44217,19 @@ function renderRecipeRestaurantDuplicateReview(data) {
 async function openRecipeRestaurantDuplicateReview(button) {
     const groupId = String(button?.dataset.restaurantDuplicateGroup || "").trim();
     if (!groupId) return false;
+    const run = recipeRestaurantUsageRun;
     recipeRestaurantDuplicateReviewTrigger = button;
     button.disabled = true;
     try {
         const response = await fetch(`/api/recipe/restaurant-duplicates/${encodeURIComponent(groupId)}?restaurant_id=${encodeURIComponent(recipeRestaurantUsageRestaurantId)}`);
         const data = await response.json();
+        if (run !== recipeRestaurantUsageRun || button !== recipeRestaurantDuplicateReviewTrigger) return false;
         if (!response.ok || !data.ok) throw new Error(data.error || "Unable to load duplicate comparison.");
         renderRecipeRestaurantDuplicateReview(data);
     } catch (err) {
-        setRecipeRestaurantFetchError(err.message || "Unable to load duplicate comparison.");
+        if (run === recipeRestaurantUsageRun && button === recipeRestaurantDuplicateReviewTrigger) {
+            setRecipeRestaurantFetchError(err.message || "Unable to load duplicate comparison.");
+        }
     } finally {
         button.disabled = false;
     }
@@ -45223,7 +45314,9 @@ function editRecipeRestaurantSource(button, event = null) {
     closeRecipeRestaurantUsagePanel();
     closeRecipeRestaurantFetchReview({ restoreFocus: false });
     closeRecipeRestaurantDuplicateReview({ restoreFocus: false });
-    if (hasNormalizedRestaurant) loadRecipeRestaurantUsage(recipeRestaurantRecordId(selected));
+    const usageSearch = form.querySelector("[data-restaurant-usage-search]");
+    if (usageSearch) usageSearch.value = "";
+    if (hasNormalizedRestaurant) loadRecipeRestaurantUsage(recipeRestaurantRecordId(selected), { query: "", reviewOnly: false });
     else setRecipeRestaurantUsageEmpty();
     recipeRestaurantEditSnapshot = JSON.stringify(recipeRestaurantEditComparableState(form));
     recipeRestaurantEditTrigger = button;
@@ -45260,6 +45353,7 @@ function closeRecipeRestaurantSourceModal(options = {}) {
         && !window.confirm("Discard unsaved restaurant changes?")) {
         return false;
     }
+    stopRecipeRestaurantUsage();
     document.querySelector("[data-restaurant-usage-panel]")?.setAttribute("hidden", "");
     const fetchReview = recipeRestaurantFetchReviewPanel();
     if (fetchReview) fetchReview.hidden = true;

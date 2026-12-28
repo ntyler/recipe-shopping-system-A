@@ -2537,8 +2537,12 @@
                                     <h3 id="recipeEditRestaurantUsageTitle" data-restaurant-usage-panel-title>Recipes Using This Restaurant</h3>
                                     <button type="button" aria-label="Close restaurant usage" onclick="return closeRecipeRestaurantUsagePanel()">{{ shell.svg_icon("x") }}</button>
                                 </header>
-                                <label data-restaurant-usage-search-wrap hidden><span>Search recipes</span><input type="search" data-restaurant-usage-search oninput="filterRecipeRestaurantUsage(this.value)"></label>
-                                <div class="recipe-edit-restaurant-usage-list" data-restaurant-usage-list></div>
+                                <label data-restaurant-usage-search-wrap><span>Search recipes</span><input type="search" data-restaurant-usage-search oninput="filterRecipeRestaurantUsage(this.value)"></label>
+                                <div class="recipe-edit-restaurant-usage-list" data-restaurant-usage-list tabindex="0" role="region" aria-label="Restaurant recipes"></div>
+                                <div class="recipe-edit-restaurant-usage-progress" data-restaurant-usage-progress hidden>
+                                    <span role="status"></span>
+                                    <button type="button" onclick="retryRecipeRestaurantUsage()" hidden>Retry</button>
+                                </div>
                                 <footer class="recipe-edit-restaurant-usage-panel-actions">
                                     <label class="recipe-edit-restaurant-review-toggle">
                                         <input type="checkbox"
@@ -2550,7 +2554,6 @@
                                         <span data-restaurant-usage-review-label>Review Items Only</span>
                                     </label>
                                     <button type="button" data-restaurant-usage-backfill onclick="return backfillUnlinkedRecipeRestaurants(this)" hidden>Link Clear Matches</button>
-                                    <button type="button" data-restaurant-usage-load-more onclick="return loadMoreRecipeRestaurantUsage(this)" hidden>Load More</button>
                                 </footer>
                             </aside>
                             <aside class="recipe-edit-restaurant-duplicate-review"

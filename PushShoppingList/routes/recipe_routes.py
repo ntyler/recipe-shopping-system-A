@@ -3987,6 +3987,15 @@ def recipe_restaurants_backfill_route():
 @recipe_bp.route("/api/recipe/restaurant-usage", methods=["GET"])
 def recipe_restaurant_usage_route():
     restaurant_id = request.args.get("restaurant_id")
+    if request.args.get("progressive") == "1":
+        from PushShoppingList.services import restaurant_usage_service
+        result = restaurant_usage_service.page(
+            restaurant_id, page=request.args.get("page", 1, type=int),
+            per_page=request.args.get("per_page", 50, type=int), query=request.args.get("q", ""),
+            current_recipe_url=request.args.get("current_recipe_url", ""),
+            review_only=request.args.get("review_only", "").strip().casefold() in {"1", "true", "yes", "on"},
+        )
+        return jsonify(result), 200 if result.get("ok") else 404, {"Cache-Control": "private, no-store"}
     duplicate_index = restaurant_recipe_duplicate_index(restaurant_id)
     result = editable_restaurant_usage(
         restaurant_id,

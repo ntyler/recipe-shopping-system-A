@@ -2142,20 +2142,29 @@ def test_restaurant_source_edit_uses_accessible_modal_and_save_wiring():
     assert "width: 20px;" in css
     assert "background: #1a201e;" in css
     assert "syncRecipeRestaurantHoursRow(row)" in script
+
+
+def test_restaurant_usage_panel_loads_continuously():
+    template = read_text("PushShoppingList/templates/sections/current_recipe_url_log.html")
+    script = read_text("PushShoppingList/static/js/app.js")
+    css = read_text("PushShoppingList/static/css/app.css")
+    route = read_text("PushShoppingList/routes/recipe_routes.py")
+
     assert "Restaurant Usage" in template
     assert "data-restaurant-usage-view" in template
     assert "data-restaurant-usage-panel" in template
     assert "function loadRecipeRestaurantUsage(restaurantId, options = {})" in script
     assert "function handleRecipeRestaurantUsageAction(button)" in script
-    assert 'fetch(`/api/recipe/restaurant-usage?${params.toString()}`)' in script
+    assert 'fetch(`/api/recipe/restaurant-usage?${params.toString()}`, { signal: run.controller.signal })' in script
     assert 'per_page: "50"' in script
-    assert "recipeRestaurantUsageTotal <= 20" in script
+    assert 'data-restaurant-usage-progress' in template
     assert "Review Unlinked Recipes" in template
     assert "Link Clear Matches" in template
-    assert "function loadMoreRecipeRestaurantUsage(button)" in script
+    assert 'data-restaurant-usage-load-more' not in template
+    assert 'retryRecipeRestaurantUsage()' in template
     assert "function backfillUnlinkedRecipeRestaurants(button)" in script
     assert "migration_status" in script
-    assert 'loading="lazy"' in script
+    assert 'data-usage-src=' in script
     assert 'decoding="async"' in script
     assert "handleRecipeRestaurantUsageThumbnailError" in script
     assert "recipe.total_time" in script
@@ -2287,7 +2296,7 @@ def test_infer_missing_details_uses_filled_three_sparkle_mockup_icon():
     assert ".app-infer-sparkle-fill" in css
 
 
-def test_restaurant_usage_review_toggle_is_accessible_server_filtered_and_paginated():
+def test_restaurant_usage_review_toggle_is_accessible_server_filtered_and_continuous():
     template = read_text("PushShoppingList/templates/sections/current_recipe_url_log.html")
     script = read_text("PushShoppingList/static/js/app.js")
     css = read_text("PushShoppingList/static/css/app.css")
@@ -2300,7 +2309,7 @@ def test_restaurant_usage_review_toggle_is_accessible_server_filtered_and_pagina
     assert 'role="switch"' in toolbar
     assert 'data-restaurant-usage-review-only' in toolbar
     assert 'aria-label="Show review items only"' in toolbar
-    assert toolbar.index("Review Items Only") < toolbar.index("Load More")
+    assert "Review Items Only" in toolbar and "Load More" not in toolbar
     assert "function toggleRecipeRestaurantUsageReviewOnly(input)" in script
     assert 'params.set("review_only", "1")' in script
     assert "query: recipeRestaurantUsageQuery" in script

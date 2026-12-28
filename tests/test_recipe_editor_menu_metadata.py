@@ -1156,7 +1156,7 @@ def test_restaurant_usage_counts_complete_normalized_and_clear_legacy_dataset(mo
         "cookbook_name": "Book A" if url in urls[:5] else "Book B",
     })
     thumbnail_calls = []
-    monkeypatch.setattr(recipe_edit_service, "editable_restaurant_usage_thumbnail", lambda url, data, meta=None: (
+    monkeypatch.setattr(recipe_edit_service, "editable_restaurant_usage_thumbnail", lambda url, data, meta=None, **kwargs: (
         thumbnail_calls.append(url) or {}
     ))
 

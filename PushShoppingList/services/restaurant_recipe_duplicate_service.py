@@ -187,6 +187,10 @@ def _similar_name_components(name_groups):
     for bucket_keys in buckets.values():
         for index, left in enumerate(bucket_keys):
             for right in bucket_keys[index + 1:]:
+                # These keys are distinct. For two equally short names even
+                # one unmatched character puts the ratio below 0.94.
+                if len(left) == len(right) and len(left) <= 16:
+                    continue
                 if abs(len(left) - len(right)) <= 3 and SequenceMatcher(None, left, right).ratio() >= 0.94:
                     union(left, right)
     components = {}

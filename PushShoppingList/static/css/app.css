@@ -42308,6 +42308,8 @@ body.recipe-edit-standalone-page .recipe-edit-ingredient-column-view-empty > but
 }
 
 .recipe-edit-restaurant-usage-panel h3 {
+    min-width: 0;
+    overflow-wrap: anywhere;
     margin: 0;
     color: var(--app-text-strong);
     font-size: 16px;
@@ -42348,19 +42350,61 @@ body.recipe-edit-standalone-page .recipe-edit-ingredient-column-view-empty > but
 }
 
 .recipe-edit-restaurant-usage-list {
-    display: grid;
+    display: block;
+    flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+}
+
+.recipe-edit-restaurant-usage-skeleton {
+    margin: 16px;
+    height: 64px;
+    background:
+        linear-gradient(var(--app-border) 0 0) 0 0 / 64px 64px,
+        linear-gradient(var(--app-border) 0 0) 76px 10px / 48% 14px,
+        linear-gradient(var(--app-border) 0 0) 76px 36px / 32% 10px;
+    background-repeat: no-repeat;
+    opacity: .55;
+}
+
+.recipe-edit-restaurant-usage-progress:not([hidden]) {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 16px;
+    color: var(--app-muted);
+    font-size: 13px;
+}
+
+.recipe-edit-restaurant-usage-progress button {
+    width: auto;
+    min-height: 36px;
+    padding: 4px 12px;
+    color: var(--app-primary-hover);
+    background: var(--app-bg-soft);
+    border: 1px solid var(--app-border);
+    border-radius: 7px;
 }
 
 .recipe-edit-restaurant-usage-list article {
     display: grid;
     grid-template-columns: 64px minmax(0, 1fr);
     min-height: 80px;
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 76px;
     gap: 11px;
     align-items: center;
     padding: 8px 14px;
     border-bottom: 1px solid var(--app-border);
+}
+
+.recipe-edit-restaurant-usage-list article:focus-within {
+    content-visibility: visible;
 }
 
 .recipe-edit-restaurant-usage-list article:hover {
@@ -42406,7 +42450,9 @@ body.recipe-edit-standalone-page .recipe-edit-ingredient-column-view-empty > but
 .recipe-edit-restaurant-usage-summary {
     display: grid;
     min-width: 0;
-    gap: 3px;
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
+    gap: 4px;
     align-content: center;
     color: inherit;
     text-decoration: none;
@@ -42423,14 +42469,12 @@ body.recipe-edit-standalone-page .recipe-edit-ingredient-column-view-empty > but
     display: block;
     flex: 1 1 auto;
     min-width: 0;
-    overflow: hidden;
     color: var(--app-primary-hover);
     font-size: 14px;
     font-weight: 750;
     line-height: 1.25;
     text-decoration: none;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
 }
 
 .recipe-edit-restaurant-usage-name:hover,
@@ -42447,8 +42491,17 @@ body.recipe-edit-standalone-page .recipe-edit-ingredient-column-view-empty > but
     outline-offset: 3px;
 }
 
-.recipe-edit-restaurant-duplicate-badge {
-    flex: 0 0 auto;
+.recipe-edit-restaurant-usage-list .recipe-edit-restaurant-usage-title-row a {
+    display: block;
+    min-height: 0;
+    padding: 0;
+}
+
+.recipe-edit-restaurant-usage-panel .recipe-edit-restaurant-duplicate-badge {
+    margin: 0;
+    flex: none;
+    width: auto;
+    max-width: 100%;
     min-height: 24px;
     padding: 2px 7px;
     border: 1px solid rgba(245, 158, 11, .48);
@@ -42498,14 +42551,15 @@ body.recipe-edit-standalone-page .recipe-edit-ingredient-column-view-empty > but
 
 .recipe-edit-restaurant-review-reasons {
     display: flex;
+    flex-wrap: wrap;
+    align-items: center;
     min-width: 0;
     gap: 5px;
-    overflow: hidden;
 }
 
 .recipe-edit-restaurant-review-reasons small {
     min-width: 0;
-    overflow: hidden;
+    max-width: 100%;
     padding: 2px 6px;
     border: 1px solid rgba(245, 158, 11, .36);
     border-radius: 999px;
@@ -42513,8 +42567,7 @@ body.recipe-edit-standalone-page .recipe-edit-ingredient-column-view-empty > but
     font-size: 10px;
     font-weight: 750;
     line-height: 1.1;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
 }
 
 .recipe-edit-restaurant-usage-panel-actions {
@@ -42546,15 +42599,24 @@ body.recipe-edit-standalone-page .recipe-edit-ingredient-column-view-empty > but
     color: var(--app-primary-hover);
 }
 
-.recipe-edit-restaurant-usage-panel-actions [data-restaurant-usage-load-more] {
-    margin-left: auto;
+@media (max-width: 600px) {
+    .recipe-edit-restaurant-usage-panel {
+        width: 100%;
+    }
+
+    .recipe-edit-restaurant-usage-panel > header,
+    .recipe-edit-restaurant-usage-panel > label,
+    .recipe-edit-restaurant-usage-panel-actions {
+        padding: 8px 12px;
+    }
 }
 
-.recipe-edit-restaurant-review-toggle {
+.recipe-edit-restaurant-form .recipe-edit-restaurant-usage-panel .recipe-edit-restaurant-review-toggle {
     position: relative;
     display: inline-flex;
     min-height: 32px;
     flex: 0 1 auto;
+    margin-right: auto;
     align-items: center;
     gap: 8px;
     padding: 2px 0;

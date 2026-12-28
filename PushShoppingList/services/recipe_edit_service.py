@@ -3536,9 +3536,18 @@ def editable_restaurant_usage_recipe_records():
     """Load every distinct recipe output in the active account without UI/page limits."""
     records = []
     seen = set()
-    for output_path in OUTPUT_FOLDER.glob("*.json"):
-        if output_path.name == "sorted_ingredients.json":
+    # DirEntry already has the modification time on Windows. Resolve the
+    # directory once and keep a deterministic order for equally named dishes.
+    try:
+        with os.scandir(OUTPUT_FOLDER) as files:
+            outputs = sorted((entry for entry in files if entry.name.lower().endswith(".json")),
+                             key=lambda entry: entry.name)
+    except FileNotFoundError:
+        return []
+    for entry in outputs:
+        if entry.name == "sorted_ingredients.json":
             continue
+        output_path = Path(entry)
         recipe_data = _read_recipe_output_json(output_path)
         if not isinstance(recipe_data, dict):
             continue
@@ -3564,9 +3573,14 @@ def editable_restaurant_usage_recipe_records():
         )
         if identity in seen:
             continue
+        try:
+            modified = entry.stat().st_mtime
+        except FileNotFoundError:
+            continue
         seen.add(identity)
         records.append({
             "identity": identity,
+            "last_modified": datetime.fromtimestamp(modified, timezone.utc).isoformat(),
             "path": output_path,
             "data": recipe_data,
             "url": recipe_url,
@@ -3681,6 +3695,7 @@ def editable_restaurant_usage_inventory(restaurant_id):
         if duplicate_id
     ]
     cookbook_ids = set()
+    assignments = recipe_cookbook_assignments() if active_user_id() or active_guest_session_id() else None
     for record in editable_restaurant_usage_recipe_records():
         recipe_data = record["data"]
         match_kind, reasons = editable_restaurant_usage_match(recipe_data, restaurant, menu=menu)
@@ -3701,17 +3716,18 @@ def editable_restaurant_usage_inventory(restaurant_id):
         if match_kind not in buckets:
             continue
         recipe_url = record["url"]
-        assignment = cookbook_recipe_assignment_for_url(recipe_url) if recipe_url else {}
+        if assignments is not None:
+            assignment = assignments.get(normalize_recipe_url_key(recipe_url), {})
+        else:
+            assignment = cookbook_recipe_assignment_for_url(recipe_url) if recipe_url else {}
         cookbook_id = clean_recipe_menu_text(assignment.get("cookbook_id"))
         if match_kind in {"normalized", "legacy_clear"} and cookbook_id:
             cookbook_ids.add(cookbook_id)
-        output_path = record["path"]
         buckets[match_kind].append({
             **record,
             "match_reasons": reasons,
             "cookbook_id": cookbook_id,
             "cookbook_name": clean_recipe_menu_text(assignment.get("cookbook_name")),
-            "last_modified": datetime.fromtimestamp(output_path.stat().st_mtime, timezone.utc).isoformat(),
         })
 
     result = {
@@ -3785,8 +3801,8 @@ def editable_restaurant_usage_category(recipe_data):
     return clean_recipe_menu_text(value)
 
 
-def editable_restaurant_usage_thumbnail(recipe_url, recipe_data, recipe_meta=None):
-    """Build a lazy thumbnail URL without reading or generating image variants."""
+def editable_restaurant_usage_thumbnail(recipe_url, recipe_data, recipe_meta=None, *, previews=None):
+    """The continuous list uses existing previews only, never a remote full-size image."""
     recipe_data = recipe_data if isinstance(recipe_data, dict) else {}
     recipe_meta = recipe_meta if isinstance(recipe_meta, dict) else {}
     cover_image = recipe_data.get("cover_image")
@@ -3803,12 +3819,23 @@ def editable_restaurant_usage_thumbnail(recipe_url, recipe_data, recipe_meta=Non
         return {}
     if normalized.get("path") and recipe_url:
         src = recipe_cover_image_url(recipe_url, variant="thumb")
+    elif previews is None:
+        src = first_recipe_menu_text(cover_image.get("thumb_url"), cover_image.get("card_url"), normalized.get("url"))
     else:
-        src = first_recipe_menu_text(
-            cover_image.get("thumb_url"),
-            cover_image.get("card_url"),
-            normalized.get("url"),
-        )
+        src = first_recipe_menu_text(cover_image.get("thumb_url"), cover_image.get("card_url"))
+        source = normalized.get("url") or ""
+        if not src and source.startswith("https://") and recipe_url:
+            from .image_variant_service import remote_cover_card_path, image_cache_version
+            if source not in previews:
+                cached = remote_cover_card_path(source)
+                previews[source] = image_cache_version(cached) if cached.is_file() else None
+            if previews[source]:
+                src = recipe_cover_image_url(recipe_url, variant="card", version=previews[source])
+        if not src and source.startswith("/static/"):
+            from .image_variant_service import local_static_image_path, ready_webp_variant, static_url_for_path
+            path = local_static_image_path(source)
+            small = ready_webp_variant(path, "thumb") if path else None
+            src = static_url_for_path(small) if small else ""
     return {
         "src": src,
         "alt": first_recipe_menu_text(normalized.get("alt"), cover_image.get("alt")),
@@ -3967,10 +3994,10 @@ def editable_restaurant_usage_review_reasons(record, recipe_meta=None, duplicate
     return reasons
 
 
-def editable_restaurant_usage_row(record, recipe_meta=None):
+def editable_restaurant_usage_row(record, recipe_meta=None, *, previews=None):
     recipe_data = record.get("data") if isinstance(record, dict) else {}
     recipe_url = clean_recipe_menu_text(record.get("url"))
-    thumbnail = editable_restaurant_usage_thumbnail(recipe_url, recipe_data, recipe_meta)
+    thumbnail = editable_restaurant_usage_thumbnail(recipe_url, recipe_data, recipe_meta, previews=previews)
     return {
         "title": first_recipe_menu_text(
             recipe_data.get("recipe_title"),
@@ -4002,6 +4029,7 @@ def editable_restaurant_usage(
     current_recipe_url="",
     review_only=False,
     duplicate_review_index=None,
+    project_all=False,
 ):
     inventory = editable_restaurant_usage_inventory(restaurant_id)
     if not inventory.get("ok"):
@@ -4047,7 +4075,8 @@ def editable_restaurant_usage(
             clean_recipe_menu_text(record.get("cookbook_name")),
         )).casefold()]
     start = (page - 1) * per_page
-    page_records = filtered[start:start + per_page]
+    previews = {} if project_all else None
+    page_records = filtered if project_all else filtered[start:start + per_page]
     current_key = normalize_recipe_url_key(current_recipe_url)
     included_current_recipe = bool(current_key) and any(
         normalize_recipe_url_key(record.get("url")) == current_key for record in matched_records
@@ -4092,6 +4121,7 @@ def editable_restaurant_usage(
             editable_restaurant_usage_row(
                 record,
                 recipe_meta_index.get(normalize_recipe_url_key(record.get("url")), {}),
+                previews=previews,
             )
             for record in page_records
         ],
