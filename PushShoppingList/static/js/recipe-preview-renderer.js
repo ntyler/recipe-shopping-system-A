@@ -196,7 +196,7 @@ function recipePreviewMeasure(item) {
         seen.add(key);
         return true;
     });
-    return {amount, name, notes:notes.join(' · ')};
+    return {amount, name, notes:notes.join(' · '), noteParts:notes};
 }
 
 function recipePreviewAlternative(option, selected) {
@@ -231,7 +231,7 @@ function recipePreviewTotalsHtml(recipe, ingredientRow, choices) {
         origins.set(group.requirement_id, `${name} bundle`);
     }
     // A substitute for one contribution must never appear to replace the
-    // entire combined quantity. Print its own amount once under the total.
+    // entire combined quantity. Qualify it with its own amount.
     const printed = new Set();
     return recipe.combined_ingredients.map(summary => {
         const first = summary.sources[0].index;
@@ -262,25 +262,29 @@ function recipePreviewTotalsHtml(recipe, ingredientRow, choices) {
         const split = total.optional_amount
             ? `<small class="recipe-total-split">${esc(part(total.required_amount))} required + ${esc(part(total.optional_amount))} optional</small>` : '';
         const optional = total.optional ? '<span class="recipe-preview-ingredient-type">Optional</span>' : '';
-        const sourceLabels = new Set();
-        const labelKey = label => label.trim().toLowerCase().replace(/\s+/g, ' ');
+        // Source rows are interactive on screen only. Carry their cooking guidance
+        // onto the printed total once, without repeating amounts or source names.
+        const guidance = new Map();
         const sources = total.sources.map(source => {
             const sourceRow = recipe.ingredients[source.index];
             const item = {...sourceRow, ...source};
             if (recipePreviewUnitRule(item).each) item.ingredient = sourceRow.ingredient;
-            if (item.buy_as_label) sourceLabels.add(labelKey(item.buy_as_label));
+            for (const part of recipePreviewMeasure(item).noteParts) {
+                const key = part.toLowerCase().replace(/\s+/g, ' ').replace(/\.$/, '');
+                if (!guidance.has(key)) guidance.set(key, part);
+            }
             return ingredientRow(item, source.index, true, origins.get(item.requirement_id) || 'Standard ingredient');
         }).join('');
-        // A total can carry its own guidance. Only suppress an exact recap when printing its sources.
-        const repeated = total.buy_as_label && labelKey(total.buy_as_label) === [...sourceLabels].join(' / ');
+        const notes = guidance.size
+            ? `<small class="recipe-ingredient-note" data-print-only>${esc([...guidance.values()].join(' · '))}</small>` : '';
         const buyAs = total.buy_as_label
-            ? `<small class="recipe-preview-buy-as"${repeated ? ' data-repeated-in-sources' : ''}>Buy as: ${esc(total.buy_as_label)}</small>` : '';
+            ? `<small class="recipe-preview-buy-as">Buy as: ${esc(total.buy_as_label)}</small>` : '';
         return `<li class="recipe-preview-choice-group recipe-preview-total">
             <input type="checkbox" data-preview-choice-check aria-label="Mark all ${recipePreviewEscapeAttribute(amount)} as prepared">
             <details data-preview-total>
-                <summary><span class="recipe-preview-choice-title">${quantity}${esc(measure.name)}${optional}${split}${buyAs}${substitutes}</span>
+                <summary><span class="recipe-preview-choice-title">${quantity}${esc(measure.name)}${optional}${split}${buyAs}${substitutes}${notes}</span>
                     <span class="recipe-preview-choice-chevron" aria-hidden="true">›</span></summary>
-                <ul>${sources}</ul>
+                <ul data-screen-only>${sources}</ul>
             </details></li>`;
     }).join('') || '<li>No ingredients specified.</li>';
 }
@@ -335,7 +339,7 @@ function recipePreviewIngredientsHtml(model, url, expandedChoices = new Set(), c
             if (!optional || !screen || !print) typeBadge += `<small class="recipe-optional-note"${only}> (Optional)</small>`;
         }
         const buyAs = item.buy_as_label ? `<small class="recipe-preview-buy-as">(Buy as: ${recipePreviewEscapeHtml(item.buy_as_label)})</small>` : '';
-        const source = origin ? `<small class="recipe-total-source">${recipePreviewEscapeHtml(origin)}</small>` : '';
+        const source = origin ? `<small class="recipe-total-source" data-screen-only>${recipePreviewEscapeHtml(origin)}</small>` : '';
         const sourceIndex = combined ? ` data-preview-source-index="${index}"` : '';
         const note = notes ? `<small class="recipe-ingredient-note">${recipePreviewEscapeHtml(notes)}</small>` : '';
         const description = recipePreviewEscapeHtml(name) + buyAs + typeBadge + substitutes + note;
@@ -506,13 +510,17 @@ function recipePreviewCardHtml(r, context = {}) {
         <section class="recipe-preview-print-notes" data-preview-print-notes><h2>Recipe Notes</h2>${recipePreviewSavedNotesHtml(r.saved_recipe_notes || [])}</section>`;
 }
 
+function recipePreviewPrintBundleInfo(options) {
+    return !options.combine_ingredients && options.print_bundle_info !== false;
+}
+
 function recipePreviewApplyPrintOptions(page, options, model) {
     page.querySelector('[data-preview-image]')?.toggleAttribute('hidden', !options.show_image);
     page.querySelector('[data-preview-nutrition]')?.toggleAttribute('hidden', !options.show_nutrition);
     page.querySelector('.recipe-preview-summary')?.classList.toggle('without-image', !options.show_image);
     const card = page.querySelector('.recipe-preview-card');
     card.dataset.textSize = options.text_size;
-    card.dataset.printBundleInfo = options.print_bundle_info !== false;
+    card.dataset.printBundleInfo = recipePreviewPrintBundleInfo(options);
     card.dataset.printSubstitutes = options.print_substitutes === true;
     card.dataset.printFavoritesRating = options.show_favorites_rating !== false;
     page.querySelector('[data-preview-print-notes]')?.toggleAttribute('hidden', !options.print_notes || !model?.saved_recipe_notes?.length);

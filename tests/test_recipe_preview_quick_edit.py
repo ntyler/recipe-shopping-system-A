@@ -15,7 +15,7 @@ from test_recipe_save_backend import RECIPE_SAVE_TEST_USER_ID, configure_recipe_
 def run_quick_edit(monkeypatch, tmp_path, scenario, nutrition=None, url="https://example.test/quick-edit",
                    instructions=None, equipment=None, ingredients=None, initial_cookbook=None, master_ingredients=None,
                    cover_image=None, master_equipment=None, cookbook_sections=None, direct_preview=False, setup_masters=None,
-                   recipe_title="Corn Spoon Bread"):
+                   recipe_title="Corn Spoon Bread", servings="12 servings", has_touch=False):
     configure_recipe_save_storage(monkeypatch, tmp_path)
     if master_equipment:
         recipe_master_data_service.sync_recipe_master_records(
@@ -45,7 +45,7 @@ def run_quick_edit(monkeypatch, tmp_path, scenario, nutrition=None, url="https:/
     fixture = Path(__file__).parent / "fixtures" / "corn_spoon_bread_requirements.json"
     if ingredients is None:
         ingredients = json.loads(fixture.read_text(encoding="utf-8"))["ingredients"]
-    seed_recipe(url, recipe_title=recipe_title, description="Original", servings="12 servings",
+    seed_recipe(url, recipe_title=recipe_title, description="Original", servings=servings,
                 ingredients=ingredients, nutrition=nutrition or {}, cover_image=cover_image or {},
                 equipment=equipment or [{"equipment": "oven"}, {"equipment": "whisk"}],
                 instructions=instructions or [{"instruction": "Preheat oven.", "time": "5 min", "equipment_used": ["oven"]},
@@ -58,7 +58,7 @@ def run_quick_edit(monkeypatch, tmp_path, scenario, nutrition=None, url="https:/
         return redirect("/recipe/edit?" + urlencode({"viewer_user_id": RECIPE_SAVE_TEST_USER_ID, "url": url}))
 
     start = BROWSER_SETUP if direct_preview else START
-    assert run_browser(app, start + scenario + END, {}) == []
+    assert run_browser(app, start + scenario + END, {"hasTouch": has_touch}) == []
     return recipe_edit_service.load_recipe_output(url)
 
 
@@ -573,7 +573,7 @@ def test_direct_preview_recovers_from_interrupted_food_checks(monkeypatch, tmp_p
     """, direct_preview=True)
 
 
-def test_direct_quick_edit_starts_at_base_with_saved_pdf_scale(monkeypatch, tmp_path):
+def test_direct_quick_edit_keeps_saved_pdf_scale(monkeypatch, tmp_path):
     from PushShoppingList.services import recipe_pdf_settings, recipe_preview_service
 
     def saved_settings(recipe):
@@ -588,15 +588,201 @@ def test_direct_quick_edit_starts_at_base_with_saved_pdf_scale(monkeypatch, tmp_
         await ready();
         const servings = preview.locator('#recipePreviewServings');
         const scale = preview.locator('#recipePreviewScale');
-        assert.equal(await servings.inputValue(), '12');
-        assert.equal(await scale.inputValue(), '1');
-        assert.match(await row('ingredient').innerText(), /3\/4/);
-        assert.match(await preview.locator('.quick-banner').innerText(), /PDF at 3×/);
+        assert.equal(await servings.inputValue(), '36');
+        assert.equal(await scale.inputValue(), '3');
+        assert(await scale.isEnabled());
+        assert.match(await row('ingredient').innerText(), /2 1\/4/);
         await render('Cancel');
         assert.equal(await scale.inputValue(), '3');
         assert.equal(await servings.inputValue(), '36');
         assert.equal(saves, 0);
     """, direct_preview=True)
+
+
+def test_quick_edit_actions_fit_viewport(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(7000);
+        await page.emulateMedia({reducedMotion:'reduce'});
+        await page.route('**/static/js/firebase-auth.js', route => route.fulfill({body:''}));
+        page.on('console', msg => {
+            if (['warning','error'].includes(msg.type())) errors.push(msg.text());
+        });
+        await page.goto(base + '/test-quick-edit#recipe-preview');
+        await ready();
+        assert.match(await page.title(), /Papas a la Huanca/);
+        assert.equal(new URL(page.url()).pathname, '/recipe/edit');
+        assert.equal(await page.locator('vite-error-overlay, nextjs-portal').count(), 0);
+        const menu = preview.locator('.reading-shortcuts');
+        const toggle = menu.locator('button[aria-controls="reading-shortcut-actions"]');
+        const panel = menu.locator('#reading-shortcut-actions');
+        const folder = process.env.AI_PANTRY_SHORTCUT_SCREENSHOTS;
+        const assertClosed = async () => {
+            assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+            assert(await panel.evaluate(el => getComputedStyle(el).display === 'none' && !el.getClientRects().length));
+            assert.equal(await panel.getByRole('button').count(), 0);
+        };
+        await render('Quick Edit');
+        await render('Cancel');
+        for (const [width,height] of [[390,844],[320,568],[360,740],[375,812],[430,932],[768,1024],[1024,768],[1440,950],[1920,1080],
+                                     [844,390],[667,375],[568,320]]) {
+            await page.setViewportSize({width,height});
+            await page.evaluate(theme => window.aiPantryTheme.setPreference(theme), width===430?'light':'dark');
+            await page.locator('#appContent').evaluate(el => el.scrollTop = 0);
+            const activate = () => width < 1100 ? toggle.tap() : toggle.click();
+            const capture = async label => {
+                if (folder && width === 390) await page.screenshot({path:folder+'/quick-'+label+'.png',
+                    animations:'disabled',clip:{x:0,y:0,width,height:504}});
+            };
+            await assertClosed();
+            await capture('before');
+            const target = await toggle.boundingBox();
+            if (width < 1100) assert(target.width >= 44 && target.height >= 44);
+            await activate();
+            await panel.waitFor();
+            assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+            await capture('open');
+            if (folder) await page.screenshot({path:folder+'/shortcuts-'+width+'.png', animations:'disabled'});
+            const bounds = await panel.boundingBox();
+            assert(bounds.x >= 0 && bounds.x + bounds.width <= width, width + ': ' + JSON.stringify(bounds));
+            const buttons = panel.locator('button:visible');
+            assert.deepEqual(await buttons.allInnerTexts(), ['Add Ingredient','Add Equipment','Add Step','Edit Nutrition']);
+            for (const button of await buttons.all()) {
+                assert(await button.evaluate(el => {
+                    const box = el.getBoundingClientRect();
+                    const visible = [box.top+2, box.bottom-2].every(y =>
+                        el.contains(document.elementFromPoint(box.x + box.width/2, y)));
+                    return visible && el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight;
+                }), width + ': ' + await button.innerText());
+            }
+            await activate();
+            await assertClosed();
+            await capture('after');
+            assert(await panel.evaluate((el,box) => !el.contains(document.elementFromPoint(
+                box.x + box.width/2, box.y + box.height/2)), bounds));
+        }
+        await page.setViewportSize({width:390,height:844});
+        const {x,y,width,height} = await toggle.boundingBox();
+        for (let i=0; i<10; i++) {
+            await page.touchscreen.tap(x+width/2,y+height/2);
+            assert.equal(await toggle.getAttribute('aria-expanded'),String(i%2 === 0));
+            assert.equal(await panel.isVisible(),i%2 === 0);
+        }
+        await toggle.press('Enter');
+        await page.keyboard.press('Tab');
+        assert(await panel.locator('button').first().evaluate(el => el === document.activeElement));
+        await page.keyboard.press('Escape');
+        await assertClosed();
+        assert(await toggle.evaluate(el => el === document.activeElement));
+        await toggle.tap();
+        await preview.locator('h1').tap();
+        await assertClosed();
+        for (const selector of ['[data-pdf-menu-toggle]', '#recipeEditAiToolsButton', '[data-preview-action=options]']) {
+            await toggle.tap();
+            const other = preview.locator(selector);
+            await other.tap();
+            await assertClosed();
+            assert.equal(await other.getAttribute('aria-expanded'),'true');
+            await page.keyboard.press('Escape');
+        }
+        await toggle.tap();
+        await page.setViewportSize({width:844,height:390});
+        await panel.waitFor({state:'hidden'});
+        await assertClosed();
+        await page.setViewportSize({width:390,height:844});
+        // An activation without pointer or focus events must also reset the menu.
+        await toggle.tap();
+        await Promise.all([
+            page.waitForResponse(base + '/api/recipe_preview'),
+            preview.locator('[data-preview-action=edit]').evaluate(button => button.click()),
+        ]);
+        await ready();
+        await assertClosed();
+        const heading = preview.locator('.recipe-preview-heading');
+        await render('Cancel',heading);
+        for (const [name,field] of [['Add Ingredient','[name=ingredient]'],['Add Equipment','[name=value]'],
+                                    ['Add Step','[name=instruction]'],['Edit Nutrition','.quick-grid [name=value]']]) {
+            await toggle.tap();
+            await panel.getByRole('button', {name,exact:true}).tap();
+            await dialog.locator(field).first().waitFor();
+            await assertClosed();
+            await click('Cancel',dialog);
+            await render('Cancel',heading);
+            await assertClosed();
+        }
+        await toggle.press('Space');
+        await panel.waitFor();
+        await click('Back to Editor',heading);
+        await page.waitForURL(u => u.hash === '#recipe-editor');
+        await render('Preview Recipe',page);
+        await assertClosed();
+        assert.equal(saves, 0);
+    """, direct_preview=True, recipe_title="Papas a la Huancaína", servings="4 servings", has_touch=True,
+        nutrition={"serving_basis": "per serving", "calories": "240 kcal"})
+
+
+def test_servings_and_scale_stay_available_during_quick_edit(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(7000);
+        await page.emulateMedia({reducedMotion:'reduce'});
+        await page.route('**/static/js/firebase-auth.js', route => route.fulfill({body:''}));
+        page.on('console', msg => {
+            if (['warning','error'].includes(msg.type())) errors.push(msg.text());
+        });
+        await page.goto(base + '/test-quick-edit#recipe-preview');
+        await ready();
+        assert.match(await page.title(), /Aguadito de Pollo/);
+        assert.equal(new URL(page.url()).pathname, '/recipe/edit');
+        assert.equal(await page.locator('vite-error-overlay, nextjs-portal').count(), 0);
+        const panel = preview.locator('.reading-adjustments');
+        const servings = panel.getByRole('spinbutton', {name:'Servings', exact:true});
+        const scale = panel.getByRole('spinbutton', {name:'Custom scale multiplier', exact:true});
+        assert.equal(await panel.locator('.reading-scale-label').innerText(), 'Scale');
+        assert.equal(await servings.inputValue(), '4');
+        await render('2x');
+        assert.equal(await servings.inputValue(), '8');
+        await render('Quick Edit');
+        assert.equal(await servings.inputValue(), '8');
+        assert.equal(await scale.inputValue(), '2');
+        assert.equal(await panel.getByRole('button', {name:'About Servings'}).count(), 0);
+        const original = await snapshot();
+        await render('3x');
+        assert.equal(await servings.inputValue(), '12');
+        assert.match(await row('ingredient').innerText(), /3 cups? rice/);
+        await render('Undo');
+        assert.equal(await servings.inputValue(), '8');
+        await render('Redo');
+        assert.equal(await servings.inputValue(), '12');
+        await scale.fill('1.5');
+        await Promise.all([page.waitForResponse(base + '/api/recipe_preview'), scale.press('Enter')]);
+        await ready();
+        assert.equal(await servings.inputValue(), '6');
+        await render('Increase servings');
+        assert.equal(await servings.inputValue(), '7');
+        assert.equal(await scale.inputValue(), '1.75');
+        await render('1x');
+        assert.equal(await servings.inputValue(), '4');
+        for (const [width,height] of [[1920,1080],[1440,950],[1024,768],[768,1024],[430,932],[390,844],[360,740]]) {
+            await page.setViewportSize({width,height});
+            await page.evaluate(theme=>window.aiPantryTheme.setPreference(theme),width===430?'light':'dark');
+            await panel.evaluate(el => el.scrollIntoView({block:'center', behavior:'instant'}));
+            assert(await scale.isEnabled());
+            assert.equal(await panel.locator('.reading-scale-label').innerText(), 'Scale');
+            assert.equal(await panel.locator('[data-preview-scale]:enabled').count(),3);
+            assert(await panel.evaluate(el => el.scrollWidth <= el.clientWidth));
+            const folder = process.env.AI_PANTRY_SERVINGS_SCREENSHOTS;
+            if (folder) await panel.screenshot({path:folder+'/scale-'+width+'.png', animations:'disabled'});
+        }
+        await Promise.all([page.waitForResponse(base + '/api/recipe_preview'), panel.getByRole('button',{name:'2x'}).tap()]);
+        await ready();
+        assert.equal(await servings.inputValue(), '8');
+        assert.equal(await snapshot(), original);
+        await render('Cancel');
+        assert.equal(await servings.inputValue(), '8');
+        assert.equal(await scale.inputValue(), '2');
+        assert.equal(saves, 0);
+    """, direct_preview=True, recipe_title="Aguadito de Pollo", servings="4 servings", has_touch=True,
+        ingredients=[{"ingredient": "rice", "quantity": "1", "unit": "cup"}],
+        equipment=[{"equipment": "large pot"}], instructions=[{"instruction": "Add the rice."}])
 
 
 def test_quick_base_servings_history_save_cancel_and_scale(monkeypatch, tmp_path):
@@ -609,18 +795,14 @@ def test_quick_base_servings_history_save_cancel_and_scale(monkeypatch, tmp_path
             await Promise.all([page.waitForResponse(base+'/api/recipe_preview'), field.press('Tab')]);
             await ready();
         };
+        assert.equal(await servings.inputValue(), '24');
+        await render('1x');
         assert.equal(await servings.inputValue(), '12');
         assert.equal(await scale.inputValue(), '1');
-        assert(await scale.isDisabled());
+        assert(await scale.isEnabled());
         assert.equal(await preview.locator('[data-preview-scale="1"]').getAttribute('aria-pressed'), 'true');
         assert.equal(await preview.locator('[data-preview-metric=servings]:visible').count(), 0);
         assert(await preview.locator('[data-preview-metric=level]').isVisible());
-        await scale.evaluate(el => {
-            el.value = '3';
-            el.dispatchEvent(new Event('change', {bubbles:true}));
-            changeRecipePreviewScale(integratedRecipePreview, 3);
-        });
-        assert.equal(await scale.inputValue(), '1');
         assert.equal(await snapshot(), draft);
         const more = preview.locator('[data-preview-action=more]');
         await more.focus();
@@ -642,6 +824,7 @@ def test_quick_base_servings_history_save_cancel_and_scale(monkeypatch, tmp_path
             assert.equal(await servings.inputValue(), '1');
         }
         assert.match(await row('ingredient').innerText(), /3\/4/);
+        await render('2x');
         await render('Cancel');
         assert.equal(await snapshot(), draft);
         assert.equal(saves, 0);
@@ -650,8 +833,12 @@ def test_quick_base_servings_history_save_cancel_and_scale(monkeypatch, tmp_path
         await setNumber(scale, '1.5');
         assert.equal(await servings.inputValue(), '18');
         await render('Quick Edit');
+        assert.equal(await servings.inputValue(), '18');
+        await render('1x');
         await setNumber(servings, '8');
         assert.match(await row('ingredient').innerText(), /3\/4/);
+        await setNumber(scale, '1.5');
+        assert.equal(await servings.inputValue(), '12');
         await preview.locator('[data-preview-size=larger]').click();
         assert.equal(await preview.locator('[data-preview-size=larger]').getAttribute('aria-pressed'), 'true');
         await page.emulateMedia({media:'print'});
@@ -897,7 +1084,7 @@ def test_quick_unit_picker_aliases_master_and_save(monkeypatch, tmp_path):
         await tab.close();
         assert.equal(await dialog.locator('[name=notes]').inputValue(), 'Keep the draft');
         await render('Done', dialog);
-        assert.match(await powder.innerText(), /2 tablespoons?/);
+        assert.match(await powder.innerText(), /4 tablespoons?/);
         assert.equal(saves, 0);
         await render('Cancel', preview.locator('.recipe-preview-heading'));
         assert.equal(await snapshot(), draft);
@@ -1122,6 +1309,7 @@ def test_legacy_desktop_bundle_flag_is_not_an_account_opt_out(monkeypatch, tmp_p
         await page.evaluate(() => window.dispatchEvent(new Event('online')));
         await notice.waitFor({state:'hidden'});
         assert(await bundle.isChecked());
+        if (!await bundle.isVisible()) await click('Preview Options',preview.locator('.recipe-preview-heading'));
         const saved = page.waitForResponse(r => r.url().includes('/recipe-pdf-preferences?')
             && r.request().method() === 'PATCH' && r.ok());
         await bundle.uncheck();
@@ -1337,7 +1525,7 @@ def test_pdf_popup_keeps_quick_edit_and_releases_the_viewer(monkeypatch, tmp_pat
         assert.equal(requests.length, 1);
         assert.equal(requests[0].recipe.ingredients[0].quantity, '3');
         assert.equal(requests[0].options.scale, 2, 'Quick Edit retains the selected PDF scale');
-        assert.match(await preview.innerText(), /Editing original quantities\. Scaling resumes after editing\. · PDF at 2×/);
+        assert.equal(await preview.locator('#recipePreviewScale').inputValue(), '2');
         assert(Object.keys(requests[0].ingredient_option_selections).length);
         const url = pdf.url();
         assert(!await page.evaluate(url => revoked.includes(url), url));
@@ -1345,7 +1533,7 @@ def test_pdf_popup_keeps_quick_edit_and_releases_the_viewer(monkeypatch, tmp_pat
         await page.waitForFunction(url => revoked.includes(url), url);
         assert.deepEqual(await position(), before);
         assert(await preview.getByRole('button', {name:'Save Changes', exact:true}).isVisible());
-        assert.match(await row('ingredient').innerText(), /3 cup/);
+        assert.match(await row('ingredient').innerText(), /6 cup/);
         assert(await button.isEnabled());
         assert.equal(downloads.length, 0);
         assert.equal(saves, 0);
@@ -1487,9 +1675,11 @@ def test_preview_native_print_and_mobile_pdf_handoff(monkeypatch, tmp_path):
         assert.equal(requests.length, 0);
 
         await click('Combined');
+        await click('Preview Options', preview.locator('.recipe-preview-heading'));
         await preview.getByLabel('Print Notes').check();
         await preview.getByLabel('Favorites & Rating').uncheck();
         await preview.getByLabel('Recipe image').uncheck();
+        await page.keyboard.press('Escape');
         await click('Larger text');
         await page.setViewportSize({width:390, height:844});
         await page.evaluate(() => {
@@ -1633,11 +1823,11 @@ def test_preview_sticky_toolbar_and_options_in_both_modes(monkeypatch, tmp_path)
                 assert.equal(await heading.locator('nav').isVisible(), !mobile);
                 assert(await options.isHidden());
                 assert(await heading.locator('[data-preview-action=options]').isVisible());
-                assert(await preview.locator('.reading-adjustments').getByRole('spinbutton', {name:editing ? 'Base Servings' : 'Servings',exact:true}).isVisible());
+                assert(await preview.locator('.reading-adjustments').getByRole('spinbutton', {name:'Servings',exact:true}).isVisible());
                 assert(await preview.locator('#recipePreviewScale').isVisible());
-                assert.equal(await preview.locator('#recipePreviewScale').isDisabled(), editing);
-                assert.equal(await preview.locator('[data-preview-scale]:disabled').count(), editing ? 3 : 0);
-                assert.equal(await preview.locator('.reading-scale-label svg').isVisible(), editing);
+                assert(await preview.locator('#recipePreviewScale').isEnabled());
+                assert.equal(await preview.locator('[data-preview-scale]:enabled').count(), 3);
+                assert.equal(await preview.locator('.reading-scale-label svg').count(), 0);
                 assert(await preview.locator('[data-preview-size=normal]').isVisible());
                 assert(await heading.evaluate(el => el.scrollWidth <= el.clientWidth+1),'Toolbar overflow at '+width);
                 assert(await page.locator('[data-history-toggle]').isVisible());
@@ -1966,8 +2156,8 @@ def test_preview_ai_report_and_generation_share_explicit_save(monkeypatch, tmp_p
         await report.locator('#recipeEditAiAnalysisActionStatus').filter({hasText:'applied to your draft'}).waitFor();
         await click('Close', report);
         assert.match(await preview.locator('h1').innerText(), /Corn Bake/);
-        assert.match(await row('ingredient').innerText(), /^7 tablespoon/);
-        assert.match(await row('ingredient', 1).innerText(), /^3\/4 cup/);
+        assert.match(await row('ingredient').innerText(), /^14 tablespoon/);
+        assert.match(await row('ingredient', 1).innerText(), /^1 1\/2 cup/);
         await render('Cancel', heading);
         assert.equal(await snapshot(), draft);
 
@@ -1991,14 +2181,18 @@ def test_preview_ai_report_and_generation_share_explicit_save(monkeypatch, tmp_p
         });
         const content = page.locator('#appContent');
         await click('Larger text');
-        await content.evaluate(el => el.scrollTop = 225);
+        // Keep the non-sticky toolbar on screen. Clicking by coordinates avoids
+        // Playwright scrolling the toolbar into view before the app handles the click.
+        await content.evaluate(el => el.scrollTop = 16);
         const top = await content.evaluate(el => el.scrollTop);
-        assert.equal(top, 225);
-        // A locator click can scroll the sticky trigger into view before the
-        // app sees the click. Use the mouse at its actual on-screen position.
+        assert.equal(top, 16);
         const button = await heading.locator('#recipeEditAiToolsButton').boundingBox();
         await page.mouse.click(button.x + button.width / 2, button.y + button.height / 2);
-        await page.locator('#recipeEditAiToolsMenu [data-ai-tool=infer]').click();
+        const infer = page.locator('#recipeEditAiToolsMenu [data-ai-tool=infer]');
+        await infer.waitFor();
+        const item = await infer.boundingBox();
+        await page.mouse.click(item.x + item.width / 2, item.y + item.height / 2);
+        await row('equipment').filter({hasText:'spatula'}).waitFor();
         await heading.locator('#recipeEditAiToolsButton[aria-busy=false]').waitFor();
         assert.equal(await content.evaluate(el => el.scrollTop), top);
         assert.equal(await preview.locator('[data-preview-size=larger]').getAttribute('aria-pressed'), 'true');
@@ -3061,6 +3255,145 @@ def test_ingredient_impact_tracks_sources_across_views(monkeypatch, tmp_path):
     """, ingredients=ingredients)
 
 
+def test_combined_checklist_and_print_hide_bundle_titles_but_keep_notes(monkeypatch, tmp_path):
+    from test_rules_editor import data_dir
+
+    folder = data_dir(tmp_path, RECIPE_SAVE_TEST_USER_ID)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "food_rules.json").write_text(json.dumps({
+        "avoid": [{"label": "No crema", "terms": ["crema"]}], "prefer": [], "require": [], "review": [],
+    }), encoding="utf-8")
+    ingredients = [
+        dict(ingredient="potatoes", quantity="8", unit="each", size="medium",
+             notes="Waxy potatoes are recommended for creaminess."),
+        dict(ingredient="crema", quantity="2", unit="cup"),
+        dict(ingredient="chicken broth", recipe_ingredient_id="broth", default_option_id="stock", substitutions=[
+            dict(ingredient=name, quantity=amount, unit="cup", alternative_id="stock",
+                 alternative_label="chicken broth + Bouillon cubes", option_type="original",
+                 alternative_component_order=i)
+            for i, (name, amount) in enumerate([("chicken broth", "4"), ("Bouillon cubes", "2")])
+        ] + [dict(ingredient="vegetable broth", quantity="4", unit="cup",
+                  alternative_id="veg", option_type="recipe_choice")]),
+        dict(ingredient="yellow onions", quantity="2", unit="each", size="medium", preparation="chopped"),
+        dict(ingredient="Inca pepper", preparation="to taste", notes="Adjust according to heat preference."),
+        dict(ingredient="olive oil", quantity="4", unit="tablespoon", purchasable_item="extra virgin olive oil"),
+    ]
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(8000);
+        await page.emulateMedia({reducedMotion:'reduce'});
+        await page.route('**/static/js/firebase-auth.js', route => route.fulfill({body:''}));
+        page.on('console', msg => {
+            if (['warning','error'].includes(msg.type())) errors.push(msg.text());
+        });
+        await page.goto(base + '/test-quick-edit#recipe-preview');
+        await ready();
+        assert.match(await page.title(), /Papas a la Huanca/);
+        assert.equal(new URL(page.url()).pathname, '/recipe/edit');
+        assert.equal(await page.locator('vite-error-overlay, nextjs-portal').count(), 0);
+        const section = preview.locator('.recipe-preview-ingredients');
+        const list = section.locator(':scope > ul');
+        const title = 'chicken broth + Bouillon cubes';
+        const origins = list.locator('.recipe-total-source');
+        const selected = list.locator('.recipe-preview-selection');
+        const broth = list.getByRole('checkbox', {name:'Mark chicken broth as prepared'});
+        const warning = list.locator('[data-food-status=conflict] .fra-row-action').first();
+        await warning.waitFor();
+        assert.equal(await selected.innerText(), title);
+        await click('Combined', section);
+        const folder = process.env.AI_PANTRY_BUNDLE_SCREENSHOTS;
+        const checkScreen = async (width, height, mode) => {
+            await page.setViewportSize({width,height});
+            await page.evaluate(theme => window.aiPantryTheme.setPreference(theme), width===430?'light':'dark');
+            const jump = preview.locator('.reading-nav button[aria-controls=reading-links]');
+            if (await jump.isVisible() && await jump.getAttribute('aria-expanded')==='false') await jump.click();
+            await preview.locator('a[data-jump=ingredients]').click();
+            if (folder && [390,430,1440].includes(width)) {
+                await page.mouse.move(0,0);
+                await page.screenshot({path:folder+'/bundle-'+mode+'-'+width+'.png', animations:'disabled'});
+            }
+            assert.equal(await origins.count(), 2);
+            assert.equal(await list.locator('.recipe-total-source:visible').count(), 0);
+            const text = await list.innerText();
+            assert(!text.includes(title) && !text.includes('vegetable broth'), text);
+            assert.match(text, /4 cups\s+chicken broth/i);
+            assert.match(text, /2 cups\s+Bouillon cubes/i);
+            assert.match(text, /Waxy potatoes are recommended/);
+            assert.match(text, /chopped/);
+            assert.match(text, /Adjust according to heat preference/);
+            assert.match(text, /Buy as: extra virgin olive oil/);
+            assert(await warning.isVisible());
+            assert(await list.evaluate(el => el.scrollWidth <= el.clientWidth+1), 'Overflow at '+width);
+        };
+        for (const [width,height] of [[390,844],[320,568],[375,812],[430,932],[768,1024],[1024,768],[1440,950],[1920,1080]]) {
+            await checkScreen(width, height, 'combined');
+        }
+        await broth.check();
+        await click('Detailed', section);
+        assert.equal(await selected.innerText(), title);
+        assert(await broth.isChecked());
+        await click('Combined', section);
+        await render('Quick Edit');
+        await checkScreen(1440,950,'edit');
+        await checkScreen(390,844,'edit');
+        assert(await broth.isChecked());
+        const checked = list.locator('.recipe-task-text.checked-item-text');
+        assert.equal(await checked.evaluate(el => getComputedStyle(el).textDecorationLine), 'none');
+        assert.equal(await checked.locator('.recipe-preview-amount').evaluate(el =>
+            getComputedStyle(el).textDecorationLine), 'line-through');
+        assert.deepEqual(await list.locator('.quick-bundle-link').allInnerTexts(), ['Edit choices','Edit choices']);
+        await render('Cancel', preview.locator('.recipe-preview-heading'));
+        const bundle = preview.locator('[data-preview-option=print_bundle_info]');
+        const help = preview.locator('#recipePreviewBundleHelp');
+        const display = preview.locator('[data-preview-action=options]');
+        const options = async () => {
+            await page.locator('#appContent').evaluate(el => el.scrollTop = 0);
+            if (!await bundle.isVisible()) await display.click();
+            await bundle.waitFor();
+        };
+        const closeOptions = async () => {
+            if (await display.isVisible()) await click('Collapse preview options');
+        };
+        for (const [width,height,enabled] of [[390,844,true],[1920,1080,false]]) {
+            await page.setViewportSize({width,height});
+            await click('Detailed', section);
+            await options();
+            assert(await bundle.isEnabled());
+            await bundle.setChecked(enabled);
+            await closeOptions();
+            await click('Combined', section);
+            await options();
+            assert(await bundle.isDisabled());
+            assert(!await bundle.isChecked());
+            assert.equal(await bundle.getAttribute('aria-describedby'),'recipePreviewBundleHelp');
+            assert.equal(await help.innerText(),'Bundle details are available in Detailed view.');
+            assert(await help.isVisible());
+            assert(await preview.locator('[data-preview-option=print_notes]').isEnabled());
+            assert(await preview.locator('#recipePreviewOptions [data-preview-option=print_substitutes]').isEnabled());
+            if (folder) await page.screenshot({path:folder+'/combined-options-'+width+'.png',animations:'disabled'});
+            await closeOptions();
+            await page.emulateMedia({media:'print'});
+            assert.equal(await list.locator('.recipe-total-source:visible').count(), 0);
+            assert.equal(await origins.first().evaluate(el => getComputedStyle(el.parentElement).display), 'block');
+            assert.match(await list.innerText(), /Waxy potatoes/);
+            assert(!(await list.innerText()).includes(title));
+            await page.emulateMedia({media:'screen'});
+            await click('Detailed', section);
+            await options();
+            assert(await bundle.isEnabled());
+            assert.equal(await bundle.isChecked(),enabled);
+            assert(await help.isHidden());
+            await closeOptions();
+            await page.emulateMedia({media:'print'});
+            assert.equal(await selected.isVisible(),enabled);
+            await page.emulateMedia({media:'screen'});
+            await click('Combined', section);
+        }
+        assert.equal(saves, 0);
+    """, ingredients=ingredients, direct_preview=True, recipe_title="Papas a la Huancaína", servings="4 servings",
+        equipment=[{"equipment": "large pot"}, {"equipment": "blender"}],
+        instructions=[{"instruction": "Boil the potatoes until tender."}, {"instruction": "Blend the sauce."}])
+
+
 def test_combined_ingredients_reuse_checks_and_restore_after_quick_edit(monkeypatch, tmp_path):
     fixture = Path(__file__).parent / "fixtures" / "corn_spoon_bread_requirements.json"
     ingredients = json.loads(fixture.read_text(encoding="utf-8"))["ingredients"]
@@ -3119,16 +3452,11 @@ def test_combined_ingredients_reuse_checks_and_restore_after_quick_edit(monkeypa
         assert(await page.locator('#recipeAiToolHelp').isHidden());
         assert.equal(await marked.evaluate(el => getComputedStyle(el).boxShadow), 'none');
         assert.equal(await protectedEggs.evaluate(el => getComputedStyle(el,'::before').content), 'none');
-        const printed = await total.evaluate(group => {
-            const title = getComputedStyle(group.querySelector('.recipe-preview-choice-title'));
-            const child = getComputedStyle(group.querySelector('ul li'));
-            return {weight: title.fontWeight, bullet: child.listStyleType,
-                    ratio: parseFloat(child.fontSize) / parseFloat(title.fontSize)};
-        });
-        assert.equal(printed.weight, '700');
-        assert.equal(printed.bullet, 'circle');
-        assert(printed.ratio >= .9 && printed.ratio <= .95);
+        assert(await total.locator('details > ul').isHidden());
+        assert.match(await total.innerText(), /6 eggs\s*2 required \+ 4 optional/);
+        assert.doesNotMatch(await total.innerText(), /Standard ingredient|unsalted butter bundle/i);
         await page.emulateMedia({media:'screen'});
+        assert(await total.locator('details > ul').isVisible());
         await page.keyboard.press('Escape');
         await page.keyboard.press('Escape');
         assert.equal(await marked.count(), 0);
@@ -3147,7 +3475,7 @@ def test_combined_ingredients_reuse_checks_and_restore_after_quick_edit(monkeypa
         assert.match(await summary.innerText(), /12 eggs\s*4 required \+ 8 optional/);
         await render('Quick Edit');
         assert.equal(await ingredients.locator('[data-ingredient-view=combined]').getAttribute('aria-pressed'), 'true');
-        assert.match(await summary.innerText(), /6 eggs\s*2 required \+ 4 optional/);
+        assert.match(await summary.innerText(), /12 eggs\s*4 required \+ 8 optional/);
         assert.equal(await total.locator(':scope > .quick-row-tools').count(), 0);
         assert(await total.locator('details').evaluate(el => el.open));
         for (const width of [320, 390, 1440]) {
@@ -3163,13 +3491,13 @@ def test_combined_ingredients_reuse_checks_and_restore_after_quick_edit(monkeypa
         assert.equal(await dialog.locator('[name=quantity]').inputValue(), '4');
         await dialog.locator('[name=quantity]').fill('5');
         await render('Done', dialog);
-        assert.match(await summary.innerText(), /7 eggs\s*2 required \+ 5 optional/);
+        assert.match(await summary.innerText(), /14 eggs\s*4 required \+ 10 optional/);
         assert(await component.isVisible());
         assert(await check.evaluate(el => el.indeterminate));
         const edited = await snapshot();
         await mode('Detailed');
         assert(await detailCheck.isChecked());
-        assert.match(await butter.innerText(), /5\s*egg/);
+        assert.match(await butter.innerText(), /10\s*egg/);
         await mode('Combined');
         assert.equal(await snapshot(), edited);
         assert(await component.locator('.recipe-task-check').isChecked());
@@ -3177,7 +3505,7 @@ def test_combined_ingredients_reuse_checks_and_restore_after_quick_edit(monkeypa
         assert.equal(await dialog.locator('[name=quantity]').inputValue(), '2');
         await dialog.locator('[name=quantity]').fill('3');
         await render('Done', dialog);
-        assert.match(await summary.innerText(), /8 eggs\s*3 required \+ 5 optional/);
+        assert.match(await summary.innerText(), /16 eggs\s*6 required \+ 10 optional/);
         await render('Cancel', preview.locator('.recipe-preview-heading'));
         assert.equal(await snapshot(), draft);
         assert.match(await summary.innerText(), /12 eggs/);
@@ -3236,7 +3564,7 @@ def test_quick_combined_view_keeps_mobile_draft_and_edits_selected_bundle(monkey
         assert.equal(await snapshot(), edited);
         assert(await row('equipment').locator('.recipe-task-check').isChecked());
         assert.equal(await ingredients.locator('.recipe-task-row').filter({hasText:'sugar'})
-            .locator('.recipe-preview-amount').innerText(), '2/3 cup');
+            .locator('.recipe-preview-amount').innerText(), '1 1/3 cups');
         await click('Add ingredient', ingredients);
         await click('Cancel', dialog);
         await click('Add choice group', ingredients);
@@ -3260,7 +3588,9 @@ def test_quick_combined_view_keeps_mobile_draft_and_edits_selected_bundle(monkey
         await dialog.locator('[data-choice-default]').last().check();
         await render('Done', dialog);
         assert.equal(await cumin.count(), 0);
-        assert.match(await ingredients.innerText(), /frozen corn bundle/);
+        assert.doesNotMatch(await ingredients.innerText(), /frozen corn bundle/);
+        const frozen = ingredients.getByRole('button', {name:/Edit choices for frozen corn bundle/}).first();
+        assert.equal(await frozen.innerText(), 'Edit choices');
         let pdf;
         await page.route(base + '/api/recipe_preview/pdf', route => {
             pdf = route.request().postDataJSON();
@@ -3487,7 +3817,7 @@ def test_preview_selected_bundle_checklist_when_collapsed(monkeypatch, tmp_path)
         assert.equal(await summary.getAttribute('aria-expanded'), 'false');
         assert.equal(await collapsed.locator('li:visible').count(), 3);
         assert.equal(await checks.count(), 3);
-        assert.match(await collapsed.innerText(), /1\s*cup\s*corn.*fresh.*cumin.*onion/is);
+        assert.match(await collapsed.innerText(), /2\s*cups\s*corn.*fresh.*cumin.*onion/is);
         assert.doesNotMatch(await corn.innerText(), /frozen/);
         await checks.first().check();
         assert.deepEqual(await checked(), [true,false,false]);
@@ -3551,7 +3881,9 @@ def test_preview_selected_bundle_checklist_when_collapsed(monkeypatch, tmp_path)
         await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
         assert.equal(await collapsed.locator('.recipe-task-check').count(), 2);
         assert.deepEqual(await checked(), [true,false]);
+        await click('Preview Options', preview.locator('.recipe-preview-heading'));
         await preview.locator('[data-preview-option=print_bundle_info]').uncheck();
+        await click('Collapse preview options');
         assert(await selection.isVisible());
         await page.emulateMedia({media:'print'});
         assert.equal(await selection.isVisible(), false);
@@ -3636,7 +3968,7 @@ def test_quick_add_choice_group_saves_and_reopens_in_both_editors(monkeypatch, t
         assert.match(await list.locator('summary').innerText(),/^Plain\s+Swap$/);
         await list.locator('summary').click();
         assert(await selected.isHidden());
-        assert.match(await list.locator(':scope > ul').innerText(),/1\/2\s*cup\s*white cornmeal/);
+        assert.match(await list.locator(':scope > ul').innerText(),/1\s*cup\s*white cornmeal/);
         await click('Save Changes');
         await click('Save Without PDF',page);
         await preview.locator('[data-preview-action=edit]:visible').waitFor();
@@ -3648,10 +3980,10 @@ def test_quick_add_choice_group_saves_and_reopens_in_both_editors(monkeypatch, t
         assert.equal(await list.locator('summary').getAttribute('aria-label'),'Swap Plain');
         assert.equal(await selected.count(),0);
         assert.match(await list.locator(':scope > ul').innerText(),/white cornmeal/);
-        const choice = await page.evaluate(() => collectRecipeIngredientRows().at(-1));
-        assert.equal(choice.substitutions[0].ingredient_id,id);
         await click('Back to Editor');
         await page.locator('[data-recipe-edit-tab=ingredients]').click();
+        const choice = await page.evaluate(() => collectRecipeIngredientRows().at(-1));
+        assert.equal(choice.substitutions[0].ingredient_id,id);
         await page.evaluate(() => setRecipeEditIngredientView('choices',{persist:false}));
         const article = page.locator('#recipeEditIngredientViewChoices .recipe-choice-group').last();
         assert.match(await article.innerText(),/Cornmeal blend.*Plain.*white cornmeal.*Sweetened.*honey/s);
@@ -4031,7 +4363,8 @@ const assert = require('node:assert/strict');
 (async () => {
     const browser = await chromium.launch({channel: process.env.AI_PANTRY_BROWSER_CHANNEL || 'chrome'});
     try {
-        const page = await browser.newPage({viewport: {width: 1440, height: 950}});
+        const {hasTouch} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+        const page = await browser.newPage({viewport: {width: 1440, height: 950}, hasTouch});
         const base = process.argv[2], errors = [];
         let saves = 0;
         page.on('pageerror', error => errors.push(error.message));
@@ -4104,7 +4437,7 @@ START = BROWSER_SETUP + r"""
         await render('Preview Recipe', page);
         await render('2x');
         await render('Quick Edit');
-        assert.match(await row('ingredient').innerText(), /3\/4/);
+        assert.equal(await preview.locator('#recipePreviewScale').inputValue(), '2');
 """
 
 SCENARIO = r"""
@@ -4365,8 +4698,10 @@ NUTRITION = NUTRITION_CONTROLS + r"""
         assert.equal(await snapshot(), draft);
         await setAmount('Protein','4.75');
         await render('Whole recipe');
+        assert.equal(await value('Protein'), '114 g');
+        await render('1x');
         assert.equal(await value('Protein'), '57 g');
-        const servings = preview.getByRole('spinbutton', {name:'Base Servings'});
+        const servings = preview.locator('.reading-adjustments').getByRole('spinbutton', {name:'Servings',exact:true});
         await servings.fill('6');
         await Promise.all([page.waitForResponse('**/api/recipe_preview'),servings.press('Enter')]);
         await ready();
@@ -4378,7 +4713,8 @@ NUTRITION = NUTRITION_CONTROLS + r"""
         await render('Quick Edit');
         await render('Whole recipe');
         assert.equal(await value('Calories'), '2880 kcal');
-        await setAmount('Calories','3120');
+        await render('2x');
+        await setAmount('Calories','6240');
         await click('Edit My custom amount');
         await amount.press('Enter');
         await render('Per serving');
@@ -4464,8 +4800,13 @@ EMPTY_NUTRITION = NUTRITION_CONTROLS + r"""
         await dialog.locator('[name=amount]').fill('.05');
         await render('Done',dialog);
         await render('Whole recipe');
+        assert.match(await section.innerText(),/1.2 g/);
+        await render('1x');
         assert.match(await section.innerText(),/0.6 g/);
+        await render('2x');
+        await setAmount('Calories','6000');
         await render('Per serving');
+        assert.equal(await value('Calories'),'250 kcal');
         await click('Edit Calories');
         await amount.fill('250');
         await commit();
@@ -4547,7 +4888,7 @@ BUNDLES = r"""
         await done();
         assert(await checked(first));
         await render('Move bundle ingredient up', component(second,1));
-        assert.match(await component(second,0).innerText(), /4\s*egg/);
+        assert.match(await component(second,0).innerText(), /8\s*egg/);
         assert.equal(await second.locator('.recipe-task-check').count(), 0);
         await select(second);
         await render('Move bundle up', second);

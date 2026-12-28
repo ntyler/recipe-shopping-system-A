@@ -43,8 +43,10 @@ function unitOptions(unit) {
 function storageAmount(number, model, sourceMode) {
     // For whole-recipe nutrition multiply by the original count directly.
     // Dividing by the rounded decimal representation of 1/count loses precision.
-    const factor = sourceMode === 'per_weight' ? model.nutrition_display_factor : null;
-    if (!sourceMode || sourceMode === model.nutrition_mode) return number;
+    // The server's whole-recipe factor already includes the selected preview scale.
+    const factor = sourceMode === 'per_weight' || model.nutrition_mode === 'whole_recipe'
+        ? model.nutrition_display_factor : null;
+    if (!sourceMode || (sourceMode === model.nutrition_mode && (!factor || Number(factor) === 1))) return number;
     const count = factor || String(model.base_servings).match(/\d+(?:\.\d+)?/)?.[0];
     if (!count || !(Number(count) > 0) || (!factor && model.nutrition_modes.length !== 2)) return null;
     const decimal = value => {
@@ -53,7 +55,7 @@ function storageAmount(number, model, sourceMode) {
     };
     const [amount, scale] = decimal(number);
     const [servings, divisor] = decimal(count);
-    const multiply = sourceMode === 'whole_recipe';
+    const multiply = sourceMode === 'whole_recipe' && model.nutrition_mode === 'per_serving';
     const n = amount * (multiply ? servings : divisor);
     const d = scale * (multiply ? divisor : servings);
     // Keep small values significant even when the quotient starts with zeros.

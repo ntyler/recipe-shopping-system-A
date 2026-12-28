@@ -224,14 +224,14 @@ def test_buy_as_label_omits_blank_and_matching_names_without_replacing_ingredien
     assert recipe == original
 
 
-def test_combined_buy_as_marks_only_repeated_guidance_for_print(recipe):
+def test_combined_buy_as_prints_total_and_keeps_screen_contributions(recipe):
     recipe["ingredients"][0]["purchasable_item"] = "large egg"
     recipe["ingredients"][1]["substitutions"][1].update(quantity="4", purchasable_item="medium egg")
     view = preview.build_recipe_preview({"url": URL})["recipe"]
     group = shared_preview_card(view, combined=True).select_one(".recipe-preview-total")
     parent = group.select_one("summary .recipe-preview-buy-as")
     assert parent.get_text() == "Buy as: large egg / medium egg"
-    assert parent.has_attr("data-repeated-in-sources")
+    assert group.select_one("details > ul").has_attr("data-screen-only")
     assert [label.get_text() for label in group.select("details > ul .recipe-preview-buy-as")] == [
         "(Buy as: large egg)", "(Buy as: medium egg)",
     ]
@@ -239,7 +239,18 @@ def test_combined_buy_as_marks_only_repeated_guidance_for_print(recipe):
     card = shared_preview_card(view, combined=True)
     unique = card.select_one(".recipe-preview-total summary .recipe-preview-buy-as")
     assert unique.get_text() == "Buy as: mixed-size carton"
-    assert not unique.has_attr("data-repeated-in-sources")
+    assert not unique.has_attr("data-screen-only")
+
+
+def test_combined_guidance_deduplicates_preparation_and_escapes_notes(recipe):
+    recipe["ingredients"][0].update(preparation="lightly beaten")
+    recipe["ingredients"][1]["substitutions"][1].update(
+        quantity="1", preparation="Lightly beaten.", notes="Keep <covered> & cool.")
+    view = preview.build_recipe_preview({"url": URL})["recipe"]
+    group = shared_preview_card(view, combined=True).select_one(".recipe-preview-total")
+    note = group.select_one("summary .recipe-ingredient-note[data-print-only]")
+    assert note.get_text() == "lightly beaten · room temperature · Keep <covered> & cool."
+    assert not note.find("covered")
 
 
 def test_buy_as_labels_follow_selected_bundle_and_escape_pdf_text(recipe):
@@ -1044,32 +1055,18 @@ def test_print_bundle_and_nutrition_fit_one_letter_page(recipe, monkeypatch, tmp
         "combine_ingredients": combined, "print_bundle_info": details}})
     page, = PdfReader(stream).pages
     assert (page.mediabox.width, page.mediabox.height) == (612, 792)
-    # Check the actual printed tab stop across nested eggs and top-level items.
-    source_markers = []
-
-    def track_markers(fragment, cm, tm, _font, _size):
-        if fragment.strip() == "·":
-            source_markers.append(tm[4] * cm[0] + tm[5] * cm[2] + cm[4])
-
-    text = page.extract_text(visitor_text=track_markers)
+    text = page.extract_text()
     for label in ("3/5", "Ingredients", "Equipment", "Instructions", "Nutrition", "330 mg"):
         assert label in text
     # PDF extraction may join adjacent quantity, ingredient and preparation spans.
     ingredients = "".join(text.split("Ingredients", 1)[1].split("Equipment", 1)[0].split())
     assert ingredients.count("Buyas:largeegg") == 1
-    if combined and details:
-        assert len(source_markers) == 6
-        assert max(source_markers) - min(source_markers) < 0.5
-        assert ingredients.count("unsaltedbutterbundle") == 2
-        assert ingredients.count("cornbundle") == 3
-    else:
-        assert not source_markers
-        assert "bundle" not in ingredients
+    assert "bundle" not in ingredients
     if combined:
         assert "6eggs(2required+4optional)" in ingredients
-        assert ("2eggs(Buyas:largeegg)" in ingredients) == details
-        assert ("Standardingredient" in ingredients) == details
-        assert ("4eggs(Optional)" in ingredients) == details
+        assert "2eggs(Buyas:largeegg)" not in ingredients
+        assert "Standardingredient" not in ingredients
+        assert "4eggs(Optional)" not in ingredients
         assert "1/2cupbutter(melted)" not in ingredients
         assert "unsaltedbutter" in ingredients
     else:
@@ -1085,7 +1082,12 @@ def test_print_bundle_and_nutrition_fit_one_letter_page(recipe, monkeypatch, tmp
 
 
 @pytest.mark.skipif(os.getenv("AI_PANTRY_TEST_PDF") != "1", reason="Requires the Chrome PDF renderer")
-def test_print_selected_bundle_title_and_scaled_components_once(recipe, monkeypatch, tmp_path):
+@pytest.mark.parametrize("combined,scale,broth,cubes", [
+    (False, 2, "4cups", "2cups"), (True, 0.5, "1cup", "1/2cup"),
+    (True, 1, "2cups", "1cup"), (True, 2, "4cups", "2cups"), (True, 3, "6cups", "3cups"),
+])
+def test_print_selected_bundle_title_and_scaled_components_once(
+        recipe, monkeypatch, tmp_path, combined, scale, broth, cubes):
     from PyPDF2 import PdfReader
 
     monkeypatch.setenv("RECIPE_PDF_TEMP_DIR", str(tmp_path))
@@ -1098,13 +1100,17 @@ def test_print_selected_bundle_title_and_scaled_components_once(recipe, monkeypa
             for i, (name, amount) in enumerate([("chicken broth", "2"), ("Bouillon cubes", "1")])
         ] + [{"ingredient": "vegetable broth", "quantity": "2", "unit": "cup",
               "alternative_id": "veg", "option_type": "recipe_choice"}],
-    }]
+    }, {"ingredient": "egg", "quantity": "2", "unit": "each", "preparation": "lightly beaten"},
+       {"ingredient": "egg", "quantity": "2", "unit": "each", "preparation": "lightly beaten",
+        "notes": "Reserve for topping."}]
     stream, _ = preview.create_recipe_preview_pdf({"url": URL, "options": {
-        "scale": 2, "print_bundle_info": True, "print_substitutes": False}})
+        "scale": scale, "combine_ingredients": combined, "print_bundle_info": True, "print_substitutes": False}})
     page, = PdfReader(stream).pages
     text = "".join(page.extract_text().split())
-    assert text.count("chickenbroth+Bouilloncubes") == 1
-    assert text.count("4cupschickenbroth") == text.count("2cupsBouilloncubes") == 1
+    assert text.count("chickenbroth+Bouilloncubes") == int(not combined)
+    assert text.count(broth + "chickenbroth") == text.count(cubes + "Bouilloncubes") == 1
+    assert text.count("lightlybeaten") == (1 if combined else 2)
+    assert text.count("Reservefortopping.") == 1
     assert "Usetogether" not in text and "vegetablebroth" not in text
 
 

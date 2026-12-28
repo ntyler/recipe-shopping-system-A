@@ -64,12 +64,17 @@ function createRecipeReading(state, content) {
         }
         jump.setAttribute('aria-expanded',String(open));
     };
+    let shortcuts, shortcutToggle, shortcutPanel;
+    function setShortcuts(open) {
+        if (!shortcutPanel || shortcutPanel.hidden === !open) return;
+        shortcutPanel.hidden = !open;
+        shortcutToggle.setAttribute('aria-expanded',String(open));
+    }
     function closeMenus(event) {
         if (!nav.contains(event.target)) closeJump();
         else if (!more.contains(event.target) && !overflow.contains(event.target)) more.setAttribute('aria-expanded','false');
-        if (shortcuts && !shortcuts.contains(event.target)) shortcuts.open = false;
+        if (shortcuts && !shortcuts.contains(event.target)) setShortcuts(false);
     }
-    let shortcuts;
     document.addEventListener('pointerdown',closeMenus,{signal});
     document.addEventListener('focusin',closeMenus,{signal});
     page.addEventListener('keydown', event => {
@@ -82,10 +87,6 @@ function createRecipeReading(state, content) {
             event.preventDefault();
             closeJump();
             more.focus({preventScroll:true});
-        } else if (shortcuts?.open) {
-            event.preventDefault();
-            shortcuts.open = false;
-            shortcuts.querySelector('summary').focus();
         }
     },{signal});
     let selected, frame, active, scrolled = false;
@@ -162,13 +163,26 @@ function createRecipeReading(state, content) {
     if (edit) {
         const back = one('[data-preview-action="back"]');
         toolbar.prepend(back,edit);
-        shortcuts = make('details','reading-shortcuts');
-        shortcuts.innerHTML = `<summary aria-label="Quick Edit actions">${icon('chevronUp')}</summary><div></div>`;
+        shortcuts = make('div','reading-shortcuts');
+        shortcuts.innerHTML = `<button type="button" aria-label="Quick Edit actions" aria-expanded="false"
+            aria-controls="reading-shortcut-actions">${icon('chevronUp')}</button>
+            <div id="reading-shortcut-actions" role="group" aria-label="Quick Edit actions" hidden></div>`;
+        shortcutToggle = shortcuts.querySelector('button');
+        shortcutPanel = shortcuts.querySelector('div');
         for (const [,label,selector] of quickActions) {
-            const action = quickButton(label,selector);
-            action.onclick = () => { shortcuts.open = false; };
-            shortcuts.querySelector('div').append(action);
+            shortcutPanel.append(quickButton(label,selector));
         }
+        // Only the arrow toggles. Close before any other toolbar action runs.
+        toolbar.addEventListener('click', event => {
+            setShortcuts(shortcutToggle.contains(event.target) && shortcutPanel.hidden);
+        },{signal});
+        document.addEventListener('keydown', event => {
+            if (event.key !== 'Escape' || shortcutPanel.hidden) return;
+            event.preventDefault();
+            setShortcuts(false);
+            shortcutToggle.focus({preventScroll:true});
+        },{signal});
+        matchMedia('(orientation: portrait)').addEventListener('change',()=>setShortcuts(false),{signal});
         // Both modes share one flex item, so switching controls cannot reflow the toolbar.
         const editSlot = make('div','reading-edit-slot');
         edit.before(editSlot);
@@ -191,6 +205,7 @@ function createRecipeReading(state, content) {
     });
     function resize() {
         closeJump();
+        setShortcuts(false);
         for (const {slot,control} of moved) {
             if (phone.matches && !document.querySelector('[data-app-layout][data-product]')) mobileTools.append(control);
             else slot.after(control);
@@ -357,6 +372,7 @@ function createRecipeReading(state, content) {
         schedule();
     }
     function sync() {
+        if (state.quick) setShortcuts(false);
         adjustments.querySelector('#recipePreviewScale').value = state.options.scale;
         if (!state.model) return;
         const image = one('[data-preview-image]');
@@ -456,6 +472,7 @@ function createRecipeReading(state, content) {
         }
     }
     return {layout,finish,sync,counts,nutrients,loadRelated,plan,dispose() {
+        setShortcuts(false);
         controller.abort();
         observer.disconnect();
         cancelAnimationFrame(frame);

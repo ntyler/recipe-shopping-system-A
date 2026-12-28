@@ -662,7 +662,6 @@ def prepare_recipe_preview_pdf_document(driver, view, options, renderer_source):
         page.querySelector('.recipe-preview-card').innerHTML = recipePreviewCardHtml(model, {combined: options.combine_ingredients});
         recipePreviewApplyPrintOptions(page, options, model);
         page.querySelectorAll('details[data-preview-choice]').forEach(details => { details.open = true; });
-        page.querySelectorAll('details[data-preview-total]').forEach(details => { details.open = options.print_bundle_info; });
         page.querySelectorAll('img').forEach(image => {
             image.loading = 'eager';
             image.addEventListener('error', () => { image.hidden = true; }, {once: true});

@@ -154,7 +154,7 @@ function recipePreviewRequest(state = integratedRecipePreview) {
 }
 
 function previewPdfSettings(state) {
-    const options = {...state.options, scale:state.quick?.previousScale ?? state.options.scale};
+    const options = {...state.options};
     const selections = (state.model?.ingredient_groups || []).filter(group => group.is_choice)
         .map(group => [group.requirement_id, group.selected_option_id]);
     return {options, ingredient_option_selections:Object.fromEntries(selections)};
@@ -193,6 +193,7 @@ function pdfChangeReasons(state) {
         nutrition_mode:'Nutrition display', print_bundle_info:'Bundle details', print_substitutes:'Print substitutes', print_notes:'Print Notes',
         show_favorites_rating:'Favorites and rating visibility', text_size:'Text size', combine_ingredients:'Ingredient view'};
     for (const [key, label] of Object.entries(labels)) {
+        if (key === 'print_bundle_info' && options.combine_ingredients && published.options.combine_ingredients) continue;
         if (options[key] !== published.options[key]) reasons.add(label + ' changed');
     }
     const savedChoices = published.ingredient_option_selections;
@@ -884,13 +885,14 @@ async function openIntegratedRecipePreview({history = true, quick = false, prefe
                 <div class="recipe-preview-visibility">
                     <label><input type="checkbox" data-preview-option="show_image" checked>Recipe image</label>
                     <label><input type="checkbox" data-preview-option="show_nutrition" checked>Nutrition</label>
-                    <label title="Include bundle headings and the source breakdown for combined amounts"><input type="checkbox" data-preview-option="print_bundle_info" checked>Print Bundle Info</label>
+                    <label title="Include bundle headings in Detailed view"><input type="checkbox" data-preview-option="print_bundle_info" checked>Print Bundle Info</label>
                     ${RECIPE_PRINT_SUBSTITUTES_CONTROL}
                     <label><input type="checkbox" data-preview-option="print_notes">Print Notes</label>
                     <label><input type="checkbox" data-preview-option="show_favorites_rating" checked>Favorites &amp; Rating</label>
                 </div>
+                <small id="recipePreviewBundleHelp" hidden>Bundle details are available in Detailed view.</small>
                 <div class="reading-adjustments"><div class="recipe-preview-control"><label for="recipePreviewServings">Servings</label><div class="recipe-preview-segment"><button type="button" data-preview-action="less" aria-label="Decrease servings">${recipePreviewIcon('minus')}</button><input id="recipePreviewServings" type="number" min="0.01" step="any" inputmode="decimal" disabled><button type="button" data-preview-action="more" aria-label="Increase servings">${recipePreviewIcon('plus')}</button></div></div>
-                <div class="recipe-preview-control"><span class="reading-scale-label"><span>Scale ${recipeEditSvgIcon('lock')}</span> <label for="recipePreviewScale">Custom</label></span><div class="recipe-preview-segment" role="group" aria-label="Recipe scale">${[1,2,3].map(scale => `<button type="button" data-preview-scale="${scale}" aria-label="${scale}x" aria-pressed="false">${scale}×</button>`).join('')}<input type="number" id="recipePreviewScale" aria-label="Custom scale multiplier" min="0" max="1000" step="any" inputmode="decimal"></div></div>
+                <div class="recipe-preview-control"><label class="reading-scale-label" for="recipePreviewScale">Scale</label><div class="recipe-preview-segment" role="group" aria-label="Recipe scale">${[1,2,3].map(scale => `<button type="button" data-preview-scale="${scale}" aria-label="${scale}x" aria-pressed="false">${scale}×</button>`).join('')}<input type="number" id="recipePreviewScale" aria-label="Custom scale multiplier" title="Enter a multiplier · 1× restores original quantities" min="0" max="1000" step="any" inputmode="decimal"></div></div>
                 <div class="recipe-preview-control"><span>Text size</span><div class="recipe-preview-segment" role="group" aria-label="Recipe text size">${['smaller','normal','larger'].map((size,index) => `<button type="button" data-preview-size="${size}" aria-label="${size[0].toUpperCase()+size.slice(1)} text" aria-pressed="${size === 'normal'}">${['A−','A','A+'][index]}</button>`).join('')}</div></div></div>
             </div>
         </div>
@@ -942,7 +944,7 @@ async function openIntegratedRecipePreview({history = true, quick = false, prefe
         if (event.target.matches('[data-preview-note-field]')) syncRecipePreviewNotesDraft();
     });
     page.addEventListener('keydown', event => {
-        if (state.quick && event.target.id === 'recipePreviewServings' && event.key === 'Enter' && !event.isComposing) {
+        if (state.quick && event.target.matches('#recipePreviewServings, #recipePreviewScale') && event.key === 'Enter' && !event.isComposing) {
             event.preventDefault();
             event.target.blur();
             return;
@@ -975,7 +977,7 @@ async function openIntegratedRecipePreview({history = true, quick = false, prefe
         inputs.forEach(input => { input.disabled = true; });
         await state.pdfPreferences.sync();
         if (integratedRecipePreview !== state) return;
-        inputs.forEach(input => { input.disabled = false; });
+        syncRecipePreviewOptionControls(state);
     }
     const previewUrl = new URL(location.href);
     let reviewTarget;
@@ -999,7 +1001,7 @@ async function openIntegratedRecipePreview({history = true, quick = false, prefe
         state.foodReview = createFoodReview(state, state.reviewController.signal, prepared?.product_session);
     }
     if (quick && state.foodReview) {
-        // A shopping correction starts at base scale. Render that draft once.
+        // Render the shopping correction draft once, using the selected preview scale.
         const {startQuickEdit} = await editModule || await import('./recipe-preview-edit.js');
         if (integratedRecipePreview !== state) return;
         await startQuickEdit(state);
@@ -1115,10 +1117,7 @@ async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''
     try {
         // Keep the displayed mode and print options consistent until this request wins.
         const payload = recipePreviewRequest(state);
-        if (!state.pdfInitialized) {
-            payload.use_saved_pdf_settings = true;
-            if (state.quick) payload.edit_original_quantities = true;
-        }
+        if (!state.pdfInitialized) payload.use_saved_pdf_settings = true;
         if (state.foodReview && !updateNutrition) {
             state.foodReview.beforeProjection();
             payload.include_food_review = true;
@@ -1163,11 +1162,7 @@ async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''
             window.recipePublication.watch(job.id);
         }
         if (state.publication?.settings) {
-            if (!state.pdfInitialized) {
-                Object.assign(state.options, data.options);
-                // Direct Quick Edit has no preceding preview to remember the saved multiplier.
-                if (state.quick) state.quick.previousScale = state.publication.settings.options.scale;
-            }
+            if (!state.pdfInitialized) Object.assign(state.options, data.options);
             state.pdfPreferences?.dispose();
             state.pdfPreferences = null;
         }
@@ -1275,22 +1270,16 @@ function renderIntegratedRecipePreview(state) {
     }
     state.reading.layout();
     const input = state.page.querySelector('#recipePreviewServings');
-    const editing = Boolean(state.quick);
+    // Changing a scaled serving count adjusts the preview, never the saved yield.
+    const editingYield = state.quick && state.options.scale === 1;
     const base = recipeEditServingsParts(r.base_servings).number;
-    const servings = editing ? base : recipeEditServingsParts(r.servings).number;
-    input.labels[0].textContent = editing ? 'Base Servings' : 'Servings';
-    input.min = editing ? '1' : '0.01';
+    const servings = editingYield ? base : recipeEditServingsParts(r.servings).number;
+    input.min = editingYield ? '1' : '0.01';
     input.value = Number.isFinite(servings) ? servings : '';
-    input.disabled = !editing && !(base > 0);
+    input.disabled = !editingYield && !(base > 0);
     input.title = input.disabled ? 'Set the base servings in Recipe Information to adjust servings.' : '';
-    state.page.querySelector('[data-preview-action="less"]').disabled = input.disabled || (editing && !(base > 1));
+    state.page.querySelector('[data-preview-action="less"]').disabled = input.disabled || (editingYield && !(base > 1));
     state.page.querySelector('[data-preview-action="more"]').disabled = input.disabled;
-    const customScale = state.page.querySelector('#recipePreviewScale');
-    const scaleGroup = customScale.closest('[role="group"]');
-    customScale.title = editing ? 'Scale is locked at 1× during Quick Edit.' : 'Custom multiplier · 1× restores original quantities';
-    if (editing) scaleGroup.setAttribute('aria-describedby', 'recipePreviewScaleHelp');
-    else scaleGroup.removeAttribute('aria-describedby');
-    scaleGroup.querySelectorAll('button, input').forEach(control => { control.disabled = editing; });
     let image = state.page.querySelector('[data-preview-image] img');
     if (image) {
         // Keep the predecoded image when the projection confirms the same
@@ -1621,14 +1610,29 @@ function syncRecipePreviewTotalChecks(scope) {
     });
 }
 
+function syncRecipePreviewOptionControls(state) {
+    // Combined overrides the printed result, never the user's Detailed preference.
+    const combined = Boolean(state.options.combine_ingredients);
+    state.page.querySelectorAll('[data-preview-option]').forEach(input => {
+        const key = input.dataset.previewOption;
+        const bundle = key === 'print_bundle_info';
+        input.disabled = bundle && combined;
+        input.checked = bundle ? recipePreviewPrintBundleInfo(state.options) : state.options[key];
+        if (bundle) {
+            const help = state.page.querySelector('#recipePreviewBundleHelp');
+            help.hidden = !combined;
+            if (combined) input.setAttribute('aria-describedby',help.id);
+            else input.removeAttribute('aria-describedby');
+        }
+    });
+}
+
 function syncRecipePreviewOptions() {
     const state = integratedRecipePreview;
     if (!state) return;
     syncRecipePreviewIngredientView(state);
     syncPdfSettingsButton(state);
-    state.page.querySelectorAll('[data-preview-option]').forEach(input => {
-        input.checked = state.options[input.dataset.previewOption];
-    });
+    syncRecipePreviewOptionControls(state);
     recipePreviewApplyPrintOptions(state.page, state.options, state.model);
     state.reading?.sync();
     state.page.querySelectorAll('[data-preview-scale]').forEach(button => button.setAttribute('aria-pressed', Number(button.dataset.previewScale) === state.options.scale ? 'true' : 'false'));
@@ -1699,7 +1703,6 @@ async function applyRecipePreviewHistory(state, action, direction) {
             syncRecipePreviewTotalChecks(state.page);
             break;
         case 'scale':
-            if (state.quick) return;
             state.options.scale = value;
             await refreshIntegratedRecipePreview();
             if (!state.projectionReady) {
@@ -1729,7 +1732,6 @@ async function changeRecipePreviewValue(state, action) {
 }
 
 function changeRecipePreviewScale(state, scale) {
-    if (state.quick) return;
     const base = recipeEditServingsParts(state.model?.base_servings).number;
     const servings = Number((base * scale).toFixed(2));
     const target = base ? servings + (servings === 1 ? ' serving' : ' servings') : scale + '×';
@@ -1813,21 +1815,18 @@ async function handleRecipePreviewChange(event) {
         return;
     }
     if (event.target.dataset.previewOption) {
+        if (event.target.disabled) return;
         state.options[event.target.dataset.previewOption] = event.target.checked;
         if (state.pdfPreferences) state.pdfPreferences.change(event.target.dataset.previewOption);
         else if (!state.publication?.settings) saveRecipePreviewPreferences(state.options);
         syncRecipePreviewOptions();
     } else if (event.target.id === 'recipePreviewScale') {
-        if (state.quick) {
-            event.target.value = '1';
-            return;
-        }
         const scale = event.target.valueAsNumber;
         if (scale > 0 && scale <= 1000) return changeRecipePreviewScale(state, scale);
         event.target.value = state.options.scale;
         recipePreviewStatus('Enter a multiplier greater than zero and at most 1000.', true);
     } else if (event.target.id === 'recipePreviewServings') {
-        if (state.quick) return state.quick.setBaseServings(event.target);
+        if (state.quick && state.options.scale === 1) return state.quick.setBaseServings(event.target);
         const servings = Number(event.target.value), base = recipeEditServingsParts(state.model?.base_servings).number;
         if (servings > 0 && base > 0 && servings / base <= 1000) {
             return changeRecipePreviewScale(state,servings / base);
@@ -1856,8 +1855,7 @@ async function handleRecipePreviewClick(event) {
         state.foodReview?.resetView();
         const changed = combined !== state.options.combine_ingredients;
         state.options.combine_ingredients = combined;
-        syncRecipePreviewIngredientView(state);
-        syncPdfSettingsButton(state);
+        syncRecipePreviewOptions();
         if (!changed) return;
         if (state.pdfPreferences) state.pdfPreferences.change('combine_ingredients');
         else if (!state.publication?.settings) saveRecipePreviewPreferences(state.options);
@@ -2111,7 +2109,6 @@ async function requestRecipePreviewPdf(state, signal, inline = false) {
         if (integratedRecipePreview !== state || signal?.aborted) return;
     }
     const payload = recipePreviewRequest(state);
-    if (state.quick) payload.options.scale = state.quick.previousScale;
     const response = await fetch('/api/recipe_preview/pdf', {
         method: 'POST', headers: {'Content-Type':'application/json', ...(inline && {'X-Recipe-PDF-Disposition':'inline'}),
             ...(document.body.dataset.viewerUserId && {'X-Viewer-User-Id':document.body.dataset.viewerUserId})},
@@ -2368,7 +2365,7 @@ window.addEventListener('popstate', () => {
 window.addEventListener('beforeprint', () => {
     const state = integratedRecipePreview;
     if (!state || state.printChoices) return;
-    if (state.quick && state.model) {
+    if (state.model && (state.quick || state.options.combine_ingredients !== recipePreviewCombined(state))) {
         const list = state.page.querySelector('.recipe-preview-ingredients > ul');
         if (list) {
             const printList = list.cloneNode(false);
@@ -2384,10 +2381,6 @@ window.addEventListener('beforeprint', () => {
         node.open = true;
         syncRecipePreviewBundle(node); // Print can start before the toggle event fires.
     });
-    for (const node of state.page.querySelectorAll('details[data-preview-total]')) {
-        state.printChoices.push({node, open: node.open});
-        node.open = state.options.print_bundle_info;
-    }
 });
 window.addEventListener('afterprint', () => {
     const state = integratedRecipePreview;

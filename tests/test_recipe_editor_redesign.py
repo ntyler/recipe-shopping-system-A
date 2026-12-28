@@ -1707,9 +1707,11 @@ def test_recipe_metadata_fields_have_accessible_tooltips():
         "border-radius: 50%;",
     ):
         assert declaration in tooltip_trigger_rule
-    assert "position: fixed;" in css[css.index("body.recipe-edit-standalone-page .recipe-edit-metadata-tooltip {"):]
-    assert "max-width: calc(100vw - 24px);" in css
-    assert "pointer-events: auto;" in css[css.index("body.recipe-edit-standalone-page .recipe-edit-metadata-tooltip {"):]
+    # The editor and food questions dialog share the tooltip declaration block.
+    tooltip = css.split("body.recipe-edit-standalone-page .recipe-edit-metadata-tooltip,", 1)[1].split("}", 1)[0]
+    assert "position: fixed;" in tooltip
+    assert "max-width: calc(100vw - 24px);" in tooltip
+    assert "pointer-events: auto;" in tooltip
 
 
 def test_recipe_details_and_classification_controls_are_transparent_until_active():

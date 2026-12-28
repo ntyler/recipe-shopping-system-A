@@ -507,13 +507,11 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
     const bundleChecks = new Map();
     const earlierEdits = recipeEditorHasUnsavedChanges(form);
     const images = new Map();
-    const previousScale = state.options.scale;
     const previousSelection = state.selections;
     const trigger = page.querySelector('[data-preview-action="edit"]');
     const status = byId('recipePreviewStatus');
     const banner = document.createElement('div');
     banner.className = 'quick-banner';
-    banner.id = 'recipePreviewScaleHelp';
     const controller = new AbortController();
     const {signal} = controller;
     let saving = false;
@@ -528,7 +526,6 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
     const saveLabel = actionLabel('Save Changes');
     const save = action('Save Changes', commit, 'check', saveLabel);
     save.classList.add('is-primary');
-    state.options.scale = 1;
 
     // Switch the toolbar, banner and row styles in the same paint as the card.
     // Removing the editing styles from the old card first can reflow every row.
@@ -634,7 +631,6 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         controller.abort();
         document.querySelectorAll('dialog.preview-edit-dialog[open]').forEach(box => box.close());
         byId('recipeSummaryEditor')?.querySelector('[data-summary-cancel]')?.click();
-        state.options.scale = state.quick.previousScale;
         delete state.quick;
         finishBundleChecks(bundleChecks, saved);
         if (!saved && !replacing) baseline.restore();
@@ -834,10 +830,12 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
                 editor.bind(line, source.component_index);
                 const origin = line.querySelector('.recipe-total-source');
                 const name = origin?.textContent || source.ingredient;
-                const link = action('Edit ingredient choices for ' + name, event => {
+                // Only an expanded total needs the source name beside its contribution.
+                const caption = origin && line.closest('[data-preview-total]') ? name : 'Edit choices';
+                const link = action('Edit choices for ' + name, event => {
                     event.stopPropagation();
                     editChoices(row, refresh);
-                }, 'edit', origin?.textContent || 'Edit choices');
+                }, 'edit', caption);
                 link.classList.add('quick-bundle-link');
                 line.querySelector('.recipe-task-text').append(link);
                 return;
@@ -941,8 +939,8 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
     function decorate() {
         const card = page.querySelector('.recipe-preview-card');
         const one = selector => card.querySelector(selector);
-        banner.textContent = 'Editing original quantities. Scaling resumes after editing.'
-            + (state.quick.previousScale === 1 ? '' : ' · PDF at ' + Number(state.quick.previousScale.toPrecision(5)) + '×')
+        banner.textContent = (state.options.scale === 1 ? 'Editing original quantities.'
+            : 'Viewing ' + Number(state.options.scale.toPrecision(5)) + '× · Ingredient edits use original quantities.')
             + (earlierEdits ? ' · Save Changes includes your earlier editor draft.' : '')
             + (images.size ? ` · ${images.size} pending image change${images.size > 1 ? 's' : ''}` : '');
         const title = one('h1');
@@ -1034,7 +1032,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         notes.after(reflection);
         decorateRows('reflection',reflection,':scope > div');
     }
-    state.quick = {commit, dirty, previousScale, setBaseServings, foodReview, prepareChoiceReveal, decorate, decorateIngredients, decorateNutritionValues: nutrition.decorateValues, leave, editableIngredient, refresh, images,
+    state.quick = {commit, dirty, setBaseServings, foodReview, prepareChoiceReveal, decorate, decorateIngredients, decorateNutritionValues: nutrition.decorateValues, leave, editableIngredient, refresh, images,
         hasPendingImage: kind => [...images.values()].some(change => change.kind === kind)};
     globalThis.recipeEditHistory?.begin({
         refresh,

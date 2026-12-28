@@ -256,6 +256,56 @@ def test_outline_refresh_only_for_affected_publications(
     assert renders == ([URL] if needs_update else [])
 
 
+@pytest.mark.parametrize("combined,bundle", [(True, True), (True, False), (False, True), (False, False)])
+def test_combined_layout_refresh_preserves_link_and_reuses_new_copy(
+        damaged, library, rules_app, monkeypatch, combined, bundle):
+    from PushShoppingList.services import recipe_pdf_settings as settings
+    from PushShoppingList.services.recipe_preview_service import preview_options
+
+    cloud = mock_cloud(rules_app, damaged, monkeypatch, BAD)
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        saved = edit.load_recipe_output_metadata(URL)
+        saved[settings.FIELD] = settings.validate_save(saved, saved, {
+            "revision": settings.revision(saved), "ingredient_option_selections": {}, "approved": [],
+            "options": preview_options({"combine_ingredients": combined, "print_bundle_info": bundle,
+                                        "show_favorites_rating": False}),
+        })
+        edit.save_recipe_output(URL, saved)
+
+    def status():
+        with rules_app.test_request_context("/"):
+            session["user_id"] = "user-a"
+            return publication.preview_status(checks.USER, URL, edit.load_recipe_output_metadata(URL))
+
+    fields = settings.print_fields
+    with monkeypatch.context() as legacy:
+        legacy.setattr(settings, "print_fields", lambda value: {
+            key: digest for key, digest in fields(value).items() if key != "Combined ingredient layout"
+        })
+        link = post(library, url=URL).json["public_url"]
+        assert status()["status"] == "current"
+
+    affected = combined and bundle
+    assert status()["status"] == ("outdated" if affected else "current")
+    assert status()["reasons"] == (["Combined ingredient layout updated"] if affected else [])
+    assert row_for(library)["cloud_state"] == ("outdated" if affected else "synced")
+    assert cloud["uploads"] == 1
+    if affected:
+        updated = one_page_text_pdf("Lemon Parmesan Orzo. Fresh lemons. Boil water. Combined totals.")
+        monkeypatch.setattr(publication.repairs, "render", lambda pdf, saved, path: path.write_bytes(updated))
+        with monkeypatch.context() as denied:
+            denied.setattr(r2, "upload_pdf", lambda *a, **kw: {"ok": False, "code": "upload_denied"})
+            assert post(library, url=URL).status_code == 409
+        assert cloud["data"] == damaged.read_bytes() == GOOD
+        assert status()["public_url"] == link
+        assert post(library, url=URL).json["public_url"] == link
+        assert cloud["data"] == updated
+    assert status()["status"] == "current"
+    assert post(library, url=URL).json["reused"]
+    assert cloud["uploads"] == 1 + int(affected)
+
+
 def test_layout_update_renders_once_then_reuses(damaged, library, rules_app, monkeypatch):
     cloud = mock_cloud(rules_app, damaged, monkeypatch, BAD)
     link = post(library, url=URL).json["public_url"]

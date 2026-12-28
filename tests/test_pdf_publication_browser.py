@@ -3,6 +3,7 @@
 import json
 import os
 import base64
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -67,7 +68,14 @@ def test_published_pdf_matches_preview(library, rules_app, monkeypatch, tmp_path
                              {"quantity":"2", "unit":"cup", "ingredient":"vegetable broth",
                               "alternative_id":"vegetable", "option_type":"substitution"}]},
                         {"quantity":"1", "unit":"piece", "size":"medium", "ingredient":"yellow onion"},
-                        {"quantity":"2", "unit":"tablespoons", "ingredient":"olive oil"}],
+                        {"quantity":"2", "unit":"tablespoons", "ingredient":"olive oil"},
+                        {"ingredient":"seasoning", "recipe_ingredient_id":"spices", "default_option_id":"blend",
+                         "substitutions":[
+                             {"ingredient":name, "quantity":"1", "unit":"teaspoon", "alternative_id":"blend",
+                              "alternative_label":"cumin + salt", "option_type":"original", "alternative_component_order":i}
+                             for i, name in enumerate(["cumin", "salt"])
+                         ] + [{"ingredient":"spice mix", "quantity":"2", "unit":"teaspoon",
+                               "alternative_id":"mix", "option_type":"recipe_choice"}]}],
                     equipment=[{"equipment": "large pot"}, {"equipment": "blender"}],
                     instructions=[{"instruction": line} for line in (
                         "Boil the cubed potatoes until tender.", "Cook the onion in olive oil.",
@@ -98,7 +106,7 @@ def test_published_pdf_matches_preview(library, rules_app, monkeypatch, tmp_path
     assert path.read_bytes() == cloud["data"] == documents[-1]
     pages, texts = [], []
     for content in documents:
-        with pdfium.PdfDocument(content) as pdf:
+        with closing(pdfium.PdfDocument(content)) as pdf:
             texts.append(" ".join(" ".join(page.get_textpage().get_text_range().split()) for page in pdf))
             pages.append([page.render(scale=1.2).to_pil().convert("RGB") for page in pdf])
     if os.getenv("RECIPE_PDF_QA"):
@@ -118,6 +126,12 @@ def test_published_pdf_matches_preview(library, rules_app, monkeypatch, tmp_path
         assert "2cupscrema" in compact and "2mediumyellowonions" in compact
     assert "vegetable broth" not in texts[3] and "sweet potatoes" not in texts[3]
     assert "or vegetable broth" in texts[5] and "or sweet potatoes" in texts[5]
+    for index, text in enumerate(texts):
+        compact = "".join(text.split()).lower()
+        assert ("cumin+salt" in compact) == (index < 4)
+        if index >= 4:
+            assert "bundle" not in compact and "standardingredient" not in compact
+            assert "2teaspoonscumin" in compact and "2teaspoonssalt" in compact
     for index in (0, 2, 4):
         assert texts[index] == texts[index + 1]
         assert len(pages[index]) == len(pages[index + 1])

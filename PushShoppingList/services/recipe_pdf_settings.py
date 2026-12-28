@@ -119,6 +119,10 @@ def print_fields(recipe):
         groups["Ingredient labels"] = _digest(roles)
     if display:
         groups["Recipe display"] = _digest(display)
+    # Only Combined publications with bundle printing enabled could have
+    # printed source columns. Leave Detailed and already clean copies current.
+    if options["combine_ingredients"] and options["print_bundle_info"]:
+        groups["Combined ingredient layout"] = _digest("combined-totals-only-v1")
     if options["show_image"]:
         cover = recipe.get("cover_image")
         if isinstance(cover, dict):

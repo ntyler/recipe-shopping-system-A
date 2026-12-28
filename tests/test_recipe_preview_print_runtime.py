@@ -64,18 +64,19 @@ pdfButton.dataset.previewAction='pdf';
 (async()=>{
     assert.equal(ctx.loadRecipePreviewPreferences().print_notes,false);
     for (const size of ['smaller','normal','larger']) {
-        for (let mask=0;mask<64;mask++) {
+        for (let mask=0;mask<128;mask++) {
             const options={scale:2.5,text_size:size,nutrition_mode:'whole_recipe',
                 show_image:Boolean(mask&1),show_nutrition:Boolean(mask&2),
                 print_bundle_info:Boolean(mask&4),print_notes:Boolean(mask&8),show_favorites_rating:Boolean(mask&16),
-                print_substitutes:Boolean(mask&32)};
+                print_substitutes:Boolean(mask&32),combine_ingredients:Boolean(mask&64)};
             ctx.state.options=options;
             ctx.syncRecipePreviewOptions();
             assert.equal(element('[data-preview-image]').hidden,!options.show_image);
             assert.equal(element('[data-preview-nutrition]').hidden,!options.show_nutrition);
             assert.equal(element('[data-preview-print-notes]').hidden,!options.print_notes);
             assert.equal(element('.recipe-preview-card').dataset.textSize,size);
-            assert.equal(element('.recipe-preview-card').dataset.printBundleInfo,options.print_bundle_info);
+            assert.equal(element('.recipe-preview-card').dataset.printBundleInfo,
+                options.print_bundle_info && !options.combine_ingredients);
             assert.equal(element('.recipe-preview-card').dataset.printSubstitutes,options.print_substitutes);
             assert.equal(element('.recipe-preview-card').dataset.printFavoritesRating,options.show_favorites_rating);
             ctx.saveRecipePreviewPreferences(options);
@@ -100,13 +101,13 @@ pdfButton.dataset.previewAction='pdf';
             assert.equal(ctx.state.pdfBusy,false);
         }
     }
-    assert.equal(openCalls,192);
+    assert.equal(openCalls,384);
     assert.equal(printCalls,0,'Opening a PDF must not invoke Print');
     ctx.document.body.dataset.isGuestDemo='true';
     assert.equal(ctx.bindRecipePdfPreferences(ctx.state),null);
     pdfButton.hasAttribute = () => false;
     await ctx.handleRecipePreviewClick({target:{closest:()=>pdfButton}});
-    assert.equal(openCalls,193,'Guest Open PDF still opens a temporary preview');
+    assert.equal(openCalls,385,'Guest Open PDF still opens a temporary preview');
     assert.equal(request.url,'/api/recipe_preview/pdf');
     tab.closed = true;
     checkClosed();

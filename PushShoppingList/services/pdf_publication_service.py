@@ -160,7 +160,8 @@ def preview_status(user, url, saved):
         reasons.append("PDF layout updated")
     elif result["outdated"]:
         old = entry.get("fields", {})
-        reasons = [name + " changed" for name, digest in settings.print_fields(saved).items()
+        reasons = [name + (" updated" if name == "Combined ingredient layout" else " changed")
+                   for name, digest in settings.print_fields(saved).items()
                    if old.get(name) != digest] or ["Recipe changed"]
     return {"public_url": result["public_url"], "published_settings": entry.get("settings"),
             "status": "failed" if result["attempt"] == "failed" else "outdated" if reasons else "current",

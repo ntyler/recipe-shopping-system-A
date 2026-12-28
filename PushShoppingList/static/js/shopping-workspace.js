@@ -124,7 +124,7 @@
     layout();
     document.addEventListener('keydown',e=>{
         const nav = find('[data-app-mobile-nav-drawer]:not([hidden])');
-        if ((!drawer && !nav) || find('dialog[open], [data-profile-menu-panel]:not([hidden]), .reading-more[aria-expanded=true], .reading-shortcuts[open]')) return;
+        if ((!drawer && !nav) || find('dialog[open], [data-profile-menu-panel]:not([hidden]), .reading-more[aria-expanded=true], .reading-shortcuts > button[aria-expanded=true]')) return;
         if (e.key==='Escape' && drawer && drawer!==review) {
             if (editor && find('.quick-picker-menu:not([hidden])')) return;
             // Let the search combobox dismiss its own popup before closing the drawer.
