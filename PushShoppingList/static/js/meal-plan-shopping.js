@@ -220,8 +220,8 @@
             status(s.dialog, '[data-meal-shopping-lists-status]');
             if (s.list) {
                 const renderItem = (item,index,hasSummary=false) => `<div class="meal-shopping-source">
-                        <input type="checkbox" aria-label="${escape(item.name)}" data-shopping-checked="${index}" ${item.checked ? 'checked' : ''}>
-                        <span><strong>${window.IngredientLinks?.markup(item.name,item) || escape(item.name)}</strong>${hasSummary?'':`<small>${escape(item.quantity || 'As needed')}</small>`}
+                        <input type="checkbox" aria-label="${escape(item.display_name || item.name)}" data-shopping-checked="${index}" ${item.checked ? 'checked' : ''}>
+                        <span><strong>${window.IngredientLinks?.markup(item.display_name || item.name,item) || escape(item.display_name || item.name)}</strong>${window.ShoppingSections?.marker(item)||''}${hasSummary?'':`<small>${escape(item.quantity || 'As needed')}</small>`}
                         ${item.rule_warning?`<small class="pp-warning">${escape(item.rule_warning)}</small>`:""}</span>
                         </div>`;
                 const heading = `<button type="button" data-shopping-list-back>← All saved lists</button><h4>${escape(s.list.name)}</h4>

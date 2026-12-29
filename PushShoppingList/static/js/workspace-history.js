@@ -315,21 +315,21 @@
                 other, next && (()=>move(other,1,next)));
         }
     }
-    async function moveAddition(id, direction='undo') {
+    async function moveAddition(id, direction='undo',listId='current') {
         if (busy || visible(find('.le-panel'))) return;
         busy = true;
         render();
         const target = scope;
         const other = direction==='undo'?'redo':'undo';
         try {
-            const data = await reverse('shopping','current',{id},direction);
+            const data = await reverse('shopping',listId,{id},direction);
             await refresh({area:'shopping'},data.result);
             const text = direction==='undo'?'Shopping list change undone.':'Shopping list change restored.';
             if (target.area==='recipe' && current().record===target.record && typeof shoppingPreviewStatus==='function') {
                 shoppingPreviewStatus(text,data.result.list_count);
             }
-            toast(text,other,()=>moveAddition(id,other));
-        } catch (e) { toast(e.message,direction,()=>moveAddition(id,direction)); }
+            toast(text,other,()=>moveAddition(id,other,listId));
+        } catch (e) { toast(e.message,direction,()=>moveAddition(id,direction,listId)); }
         finally { busy = false; sync(); if (scope.area==='shopping') load(); }
     }
     // Read only first-party mutation receipts. Never inspect or clone request/response bodies.
@@ -376,7 +376,10 @@
         update();
         return ()=>{if (adapters.get(area)===adapter) adapters.delete(area);update();};
     }
-    window.workspaceHistory = {register,update,move,get busy(){return busy;}};
+    function organized(id,listId,n) {
+        toast(`Moved ${n} item${n===1?'':'s'} by store section.`,'undo',()=>moveAddition(id,'undo',listId));
+    }
+    window.workspaceHistory = {register,update,move,organized,get busy(){return busy;}};
     for (const btn of group.querySelectorAll('[data-history-step]')) btn.onclick = ()=>move(btn.dataset.historyStep);
     toggle.onclick = () => {
         if (!panel.hidden) return close();

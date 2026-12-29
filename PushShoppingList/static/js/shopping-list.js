@@ -293,6 +293,13 @@
         el.querySelector(".item-main-line").append(label);
     }
 
+    function markManual(node,item) {
+        if(!item.manual_added) return;
+        const paint=()=>node.insertAdjacentHTML("beforeend",window.ShoppingSections.marker(item));
+        // The standalone index may paint before the deferred shopping bundle loads.
+        if(window.ShoppingSections) paint();
+        else document.addEventListener("DOMContentLoaded",paint,{once:true});
+    }
     function member(name) {
         const meta = data.members[name];
         const row = node("div","row");
@@ -303,13 +310,14 @@
         box.type = "checkbox";
         box.checked = checked(meta.key);
         box.dataset.itemCheckStateBound = "1";
-        box.setAttribute("aria-label","Check "+name);
-        const label = node("span","item-text",name);
+        box.setAttribute("aria-label","Check "+(meta.display_name || name));
+        const label = node("span","item-text",meta.display_name || name);
         label.tabIndex=0;
         label.setAttribute("role","button");
         label.dataset.itemTextToggleBound = "1";
         syncItemCheckedState(row,box,label);
         line.append(box,label);
+        markManual(line,meta);
         item.append(line);
         if (meta.buy && normalizeFoodKey(meta.buy)!==meta.key) item.append(node("div","source-line item-buy-as-line","Buy as: "+meta.buy));
         item.append(node("div","sl-products"));
@@ -356,7 +364,9 @@
             const title = node("div","st-summary");
             const status = node("small");
             status.dataset.stStatus="";
-            title.append(node("strong","",entry.name),status,amount);
+            const titleName=node("strong","",entry.name);
+            markManual(titleName,entry);
+            title.append(titleName,status,amount);
             const members = node("div","st-members");
             members.append(...entry.members.map(member));
             members.hidden = true;
@@ -641,6 +651,10 @@
                 }
             }
             for (const row of result.groups) {
+                for(const n of row.members) {
+                    if(row.manual_added && (!row.manual_members || row.manual_members.includes(n)))
+                        Object.assign(data.members[n],{manual_added:true,display_name:row.display_name,extra_number:row.extra_number});
+                }
                 row.text = [row.name,row.section,...row.members,...row.members.map(n=>data.members[n].buy)].join(" ").toLowerCase();
             }
             for (const el of document.querySelectorAll("[data-shopping-count]")) el.textContent=result.groups.length;

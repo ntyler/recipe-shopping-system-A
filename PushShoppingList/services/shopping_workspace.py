@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from PushShoppingList.services import meal_plan_shopping_service as plans
 from PushShoppingList.services import product_selection_service as products
 from PushShoppingList.services import shopping_list_service as shopping
-from PushShoppingList.services import shopping_totals
+from PushShoppingList.services import shopping_totals, shopping_sections
 from PushShoppingList.services import home_address_service as addresses
 from PushShoppingList.services.home_store_location_service import load_nearest_store_results
 from PushShoppingList.services.store_settings_service import load_store_settings
@@ -308,6 +308,7 @@ def full_list_groups(items, item_state, *, amounts=False):
     record = next((r for r in document["lists"] if r["id"] == "current"), {})
     packages = {package_line(p) for p in record.get("packages", {}).values()}
     rows = shopping_totals.current_groups([item for item in items if item not in packages], item_state)
+    shopping_sections.decorate(rows, record)
     if amounts:
         include_current_amounts(rows, document=document)
     # The native package label already carries its purchased quantity.
@@ -345,7 +346,7 @@ def workspace(body=None, *, include_amounts=False):
                 if (not all(isinstance(x, str) for x in (active, location, method)) or active not in lists
                         or method not in ("pickup", "delivery") or location and location not in places):
                     raise ValueError("Select an existing list, store and shopping method.")
-            elif body.get("action") not in ("quantity", "edit") or body.get("list") != active or active not in lists:
+            elif body.get("action") not in ("quantity", "edit", "review_sections") or body.get("list") != active or active not in lists:
                 raise ValueError("Select a valid list.")
         if active not in lists:
             active = "current"
@@ -358,6 +359,8 @@ def workspace(body=None, *, include_amounts=False):
             offer["disabled"] = bool(wrong_home or mismatch or offer["available"] is False or offer[method] is False
                                      or (method == "pickup" and place.get("store") == offer["store"] and place.get("pickup") is False))
         record = lists[active]
+        if body and body["action"] == "review_sections":
+            return shopping_sections.review(record, items)
         if body is not None:
             if body["action"] == "edit":
                 from .shopping_editor import edit_list
@@ -388,6 +391,7 @@ def workspace(body=None, *, include_amounts=False):
             if include_amounts:
                 from .shopping_estimates import project
                 project(rows, active, doc)
+        shopping_sections.decorate(rows, record)
         for row in rows:
             if not row.get("id"):
                 match = shopping_totals.identity(row["name"])
@@ -395,4 +399,5 @@ def workspace(body=None, *, include_amounts=False):
                     row["match"] = match
         return dict(revision=revision(), lists=[dict(id=r["id"], name=r["name"]) for r in lists.values()],
                     active=active, home=home.get("label") or "Home", places=list(places.values()), location=place.get("id", ""), method=method,
-                    offers=list(offers.values()), rows=rows)
+                    offers=list(offers.values()), rows=rows,
+                    **({"sections": shopping_sections.catalog()} if include_amounts else {}))

@@ -835,6 +835,50 @@
     padding:6px; display:grid; min-width:218px; box-shadow:0 8px 22px #0003; z-index:2;
 }
 #shopCart .le-menu button { text-align:left; border:0; }
+#shopCart .le-menu > div { width:min(276px, 82vw); }
+.sl-manual {
+    display:inline-flex; flex:none; margin-inline-start:.35em; vertical-align:middle;
+    color:var(--app-muted); align-items:center; cursor:help;
+}
+.sl-manual svg { width:1em; height:1em; }
+.sl-manual-label { display:none; }
+#shopCart :is(.shop-line-name,.le-diff li,.le-preview) > .sl-manual .sl-manual-label,
+.item-main-line > .sl-manual .sl-manual-label {
+    display:inline; margin-inline-start:3px; font-size:.78rem; font-weight:500;
+}
+#shopCart .shop-line-name > .sl-manual, #shopCart .le-diff li > .sl-manual {
+    font-size:.88rem; background:var(--app-primary-soft); color:var(--shop-accent); padding:2px 6px; border-radius:6px;
+}
+@media(max-width:360px) {
+    #shopCart .shop-line-name > .sl-manual .sl-manual-label { display:none; }
+}
+#shopCart .shop-line-name > .sl-manual { margin-inline:0 auto; }
+#shopCart .le-headings .le-hand { font:inherit; position:relative; }
+#shopCart .le-hand::before {
+    content:""; position:absolute; inset-inline-start:-20px; top:.24em; width:14px; height:14px;
+    background:var(--app-muted); mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m4 16-1 5 5-1L21 7a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L4 16Zm10-10 4 4' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E") center/contain no-repeat;
+}
+#shopCart .le-placement { margin-top:6px; min-width:0; }
+#shopCart .le-destination {
+    display:flex; align-items:center; justify-content:space-between; gap:8px;
+    min-height:44px; padding:0 12px; border:var(--shop-line); border-radius:8px; position:relative;
+    color:var(--shop-accent); background:var(--shop-panel);
+}
+#shopCart .le-destination:hover, #shopCart .le-destination:focus-within { border-color:var(--shop-accent); }
+#shopCart .le-destination:focus-within { outline:1px solid var(--shop-accent); }
+#shopCart .le-panel .le-destination select {
+    position:absolute; inset:0; width:100%; height:100%; margin:0; opacity:0; cursor:pointer;
+}
+#shopCart .le-destination svg { width:18px; height:18px; flex:none; }
+#shopCart .le-destination .store-section-badge { display:inline-flex; align-items:center; gap:8px; white-space:normal; }
+#shopCart .le-move { padding-block:12px; border-top:var(--shop-line); }
+#shopCart .le-panel .le-move label { color:var(--app-text); font-size:1rem; display:flex; flex-direction:row; align-items:center; gap:10px; cursor:pointer; min-height:44px; }
+#shopCart .le-move input[type=checkbox] { flex:none; width:19px; height:19px; min-height:0; margin:0; accent-color:var(--shop-accent); }
+#shopCart .le-bulk { display:flex; gap:8px; margin:12px 0; }
+#shopCart .le-bulk button { flex:1; }
+#shopCart [data-move-count] { margin-bottom:8px; }
+#shopCart .le-move small, #shopCart .le-placement small { display:block; margin:5px 0; }
+
 #shopCart .le-panel .le-danger { color:color-mix(in srgb,var(--app-text) 38%,#ff344d); border-color:currentColor; }
 #shopCart .le-context { display:flex; gap:10px; justify-content:space-between; align-items:center; margin-bottom:16px; }
 #shopCart .le-context small { white-space:nowrap; }
@@ -924,11 +968,12 @@ body.app-shell-body .app-shell:not([data-dock]) #shopCart.le-active { bottom:var
     resize:none; outline:none; white-space:pre-wrap; overflow-wrap:anywhere; overflow:hidden;
     background:transparent; box-shadow:none; caret-color:var(--shop-accent);
 }
+#shopCart .le-paper .le-run textarea, #shopCart .le-paper .le-run .le-headings { padding-inline-start:20px; }
 #shopCart .le-panel .le-paper .le-run textarea:focus { outline:0; }
 #shopCart .le-run .le-headings {
     position:absolute; inset:0; pointer-events:none; user-select:none; color:transparent;
 }
-#shopCart .le-headings span { font:inherit; color:var(--shop-accent); -webkit-text-stroke:.3px; }
+#shopCart .le-headings .le-heading { font:inherit; color:var(--shop-accent); -webkit-text-stroke:.3px; }
 @media (forced-colors:active) { #shopCart .le-paper .le-headings { display:none; } }
 #shopCart .le-paper .le-section { color:var(--shop-accent); font-weight:700; }
 #shopCart .le-paper :is(.le-section,.le-run)+.le-section,

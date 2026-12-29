@@ -2,6 +2,7 @@
 (() => {
     'use strict';
     const esc = window.ShoppingTotals.esc;
+    const sections=window.ShoppingSections;
     const button = (action, text, css='', attrs='') =>
         `<button type="button" class="${css}" data-le="${action}" ${attrs}>${text}</button>`;
     const back = button('back','←','le-back','aria-label="Back"');
@@ -18,9 +19,10 @@
     const field = (label,name,value='',attrs='') =>
         `<label>${label}<input name="${name}" value="${esc(value)}" autocomplete="off" ${attrs}></label>`;
     const unit = value => field('Unit','unit',value,'data-unit-picker data-confirm-unit maxlength="30" placeholder="Optional"');
-    const fields = item => `${field('Item name','name',item.name,'required list="le-items" maxlength="140" placeholder="e.g. Paper towels"')}
+    const fields = item => `${field('Item name','name',sections.name(item),'required list="le-items" maxlength="140" placeholder="e.g. Paper towels"')}
         <div class="le-pair">${field('Quantity','amount',item.amount,'maxlength="30" placeholder="Optional"') }${unit(item.unit)}</div>
-        ${field('Section','section',item.section,'list="le-sections" maxlength="60" placeholder="Added by you"')}
+        <div data-assignment>${field('Store section','section',item.section,'list="le-sections" maxlength="60" placeholder="Automatic"')}
+        <small>${item.section?sections.hint(item):'Suggested from the item name'}</small></div>
         ${field('Notes','notes',item.notes,'maxlength="300" placeholder="Optional"')}`;
     const modeSelect = (mode,line,restricted=false) => `<select name="mode" aria-label="${line?'Duplicate on line '+line:'Duplicate action'}">
         ${line?'<option value="">Choose an action</option>':''}
@@ -44,13 +46,19 @@
         return Number.isFinite(next) && next>0 ? String(next) : raw;
     }
 
-    window.createShoppingEditor = ({cart, state, quick, freehand, checkedState, preview, commit, leave, observed}) => {
+    window.createShoppingEditor = ({cart, state, quick, freehand, checkedState, preview, reviewSections, commit, leave, observed}) => {
         const root=document.createElement('div');
         root.className='le-panel';
         cart.append(root);
         cart.classList.add('le-active');
         const list=state.lists.find(l=>l.id===state.active);
-        let rows=state.rows, loaded=state.cartLoaded;
+        let rows=state.rows, loaded=state.cartLoaded, catalog=state.sections||[];
+        sections.bindPickers(root,()=>catalog);
+        async function classify(text,name) {
+            const data=await preview(text,name);
+            if(data.sections) catalog=data.sections;
+            return data;
+        }
         const undo=[], redo=[];
         const release = window.workspaceHistory?.register('shopping',()=>({
             active:root.isConnected && !cart.hidden, exclusive:true,
@@ -118,7 +126,7 @@
             window.workspaceHistory?.update();
             changedField=false;
             waitingRow=null;
-            cart.classList.toggle('le-wide',screen==='freehand' || screen==='review');
+            cart.classList.toggle('le-wide',['freehand','review','organize'].includes(screen));
             root.dataset.screen=screen;
             root.innerHTML=`<div class="shop-heading">${back}<h2 tabindex="-1">${title}</h2>${menu}</div>
                 <div class="shop-scroll"><div class="le-context"><b>${esc(list.name)}</b><small>${rows.length} ${rows.length===1?'item':'items'}</small></div>${content}</div>
@@ -172,7 +180,7 @@
             if(pending) return;
             if(paper?.close()) return;
             if(discard) return discard(false);
-            if(screen==='review') return textView ? renderFreehand() : edit();
+            if(screen==='review'||screen==='organize') return textView ? renderFreehand() : edit();
             if(screen==='edit'||screen==='freehand'||quick) return exit();
             const backToList=()=>{
                 requestId++;
@@ -192,7 +200,29 @@
         }
         function moreActions() {
             return `<details class="le-menu"><summary aria-label="More list actions">&#8226;&#8226;&#8226;</summary><div>
+                ${button('organize','Reorganize by Store Section','',!loaded||!rows.length||draft.clear?'disabled':'')}
                 ${button('clear','Clear this list&hellip;','le-danger',!loaded||!rows.length||draft.clear?'disabled':'')}</div></details>`;
+        }
+        async function organize() {
+            find('.le-menu').open=false;
+            if(dirty()) return status('Save or discard your draft before reorganizing this list.');
+            if(stale || pending) return;
+            if(paper) cursor=paper.bookmark();
+            else top=find('.shop-scroll').scrollTop;
+            const ticket=++requestId;
+            status('Checking store sections...');
+            try {
+                const result=await reviewSections();
+                if(ticket!==requestId || !root.isConnected || dirty() || stale || discard || !find('.le-menu')) return;
+                catalog=result.sections;
+                screen='organize';
+                frame('Reorganize by Store Section','<div data-moves></div>',
+                    cancel+'<button class="shop-primary" type="button" data-apply-moves></button>');
+                find('.le-actions').insertAdjacentHTML('beforebegin','<small data-move-count role="status"></small>');
+                sections.organize(root,result,moves=>save({...blank(),section_moves:moves}),()=>pending || stale);
+            } catch(error) {
+                if(root.isConnected && ticket===requestId) status(error.message);
+            }
         }
         function edit() {
             screen='edit';
@@ -272,7 +302,7 @@
                 section=label;
                 const note=entry ? entry.notes : [row.variant,row.size,row.label].filter(Boolean).join(' · ');
                 return heading+`<div data-le-row="${i}" class="${change||entry?'le-edited':''}">
-                    ${button(entry?'draft':'row',`<span>${esc(entry?.name||row.name)}${note?'<small>'+esc(note)+'</small>':''}</span>
+                    ${button(entry?'draft':'row',`<span>${esc(sections.name(entry||row))}${sections.marker(entry||row,!!entry,true)}${note?'<small>'+esc(note)+'</small>':''}</span>
                     <b>${esc(shown)}</b><span aria-hidden="true">›</span>`,'le-line','aria-expanded="false"')}</div>`;
             },()=>{
                 if(restore) pane.scrollTop=top;
@@ -289,8 +319,8 @@
         }
         function datalists() {
             const options=values=>[...new Set(values.filter(Boolean))].map(v=>`<option value="${esc(v)}"></option>`).join('');
-            return `<datalist id="le-items">${options(rows.map(r=>r.name))}</datalist>
-                <datalist id="le-sections">${options(rows.map(r=>r.section))}</datalist>`;
+            return `<datalist id="le-items">${options(rows.map(sections.name))}</datalist>
+                <datalist id="le-sections">${options([...catalog.map(s=>s.key),...rows.map(r=>r.section)])}</datalist>`;
         }
         function add(i=-1,existing=null) {
             screen='add';
@@ -300,15 +330,60 @@
             frame(i<0&&!existing?'Add item':'Edit item',`<form class="le-form">${fields(item)}${datalists()}
                 <div data-duplicate></div><small>A number without a unit means each. Leave the quantity blank if unknown.</small></form>`,
                 cancel+button('insert',quick?'Add to list':i>=0||existing?'Done':'Add item','shop-primary'));
+            find('form').dataset.placement=item.placement || (item.section?'manual':'automatic');
             if(i>=0||existing) find('form').insertAdjacentHTML('beforeend',button('drop-entry','Remove item','le-danger'));
             find('[name=name]').focus({preventScroll:true});
             checkDuplicate();
+        }
+        // Keep support for custom headings in the editable datalist.
+        function suggest(form) {
+            const field=form.elements.section, input=form.elements.name;
+            const note=form.querySelector('[data-assignment] small');
+            if(form.dataset.override && field.value.trim()) return;
+            form.dataset.placement='automatic';
+            field.value='';
+            note.textContent='Suggested from the item name';
+            clearTimeout(timer);
+            if(!input.value.trim()) return;
+            const name=input.value, ticket=++requestId;
+            timer=setTimeout(async()=>{
+                try {
+                    const data=await classify('',name);
+                    if(ticket!==requestId || !form.isConnected || name!==input.value || form.dataset.placement!=='automatic') return;
+                    field.value=data.suggestion.section;
+                    note.textContent=sections.hint(data);
+                    const choices=find('#le-sections');
+                    if(choices) for(const s of catalog) {
+                        if(![...choices.options].some(o=>o.value===s.key)) choices.append(new Option(s.label,s.key));
+                    }
+                } catch(error) {
+                    if(ticket===requestId && form.isConnected && name===input.value) note.textContent=error.message;
+                }
+            },250);
+        }
+        async function resolveForm(form) {
+            clearTimeout(timer);
+            const data=Object.fromEntries(new FormData(form));
+            const initial=JSON.stringify(data);
+            const placement=form.dataset.placement;
+            const ticket=++requestId;
+            try {
+                const result=await classify('',data.name);
+                if(ticket!==requestId || !form.isConnected || initial!==JSON.stringify(Object.fromEntries(new FormData(form)))) return;
+                data.match=result.match;
+                data.suggestion=result.suggestion;
+                data.placement=placement || (data.section?'manual':'automatic');
+                if(data.placement==='automatic') data.section=result.suggestion.section;
+                return data;
+            } catch(error) {
+                if(ticket===requestId) status(error.message);
+            }
         }
         function checkDuplicate() {
             const box=find('[data-duplicate]');
             const name=key(find('[name=name]').value);
             const self=original?.entry||draft.additions[index];
-            const duplicate=name && key(self?.name||'')!==name && names().has(name);
+            const duplicate=name && key(self?sections.name(self):'')!==name && names().has(name);
             box.innerHTML=duplicate?'Already on your list. '+modeSelect('skip'):'';
         }
         function removeEntry() {
@@ -321,24 +396,22 @@
         async function insert() {
             const form=find('form');
             if(!form.reportValidity()) return;
-            const data=Object.fromEntries(new FormData(form));
-            if(!data.name.trim() || data.mode==='skip') return status('Enter a new name or choose how to handle the duplicate.');
+            if(!form.elements.name.value.trim() || form.elements.mode?.value==='skip') return status('Enter a new name or choose how to handle the duplicate.');
             if(pending || stale) return;
-            const initial=JSON.stringify(data);
-            const ticket=++requestId;
             const submit=find('[data-le=insert]');
             submit.disabled=true;
-            try {
-                data.match=(await preview('',data.name)).match;
-            } catch(error) {
-                if(ticket===requestId) status(error.message);
-                return;
-            } finally { submit.disabled=false; }
-            if(ticket!==requestId || !form.isConnected || initial!==JSON.stringify(Object.fromEntries(new FormData(form)))) return;
+            const data=await resolveForm(form);
+            submit.disabled=false;
+            if(!data) return;
             const self=original?.entry||draft.additions[index];
-            if(!data.mode && names().has(data.match) && key(self?.name||'')!==key(data.name)) {
+            if(!data.mode && names().has(data.match) && key(self?sections.name(self):'')!==key(data.name)) {
                 find('[data-duplicate]').innerHTML='Already on your list. '+modeSelect('skip');
                 return;
+            }
+            if(self?.display_name && data.name===self.display_name) {
+                data.display_name=self.display_name;
+                data.name=self.name;
+                data.match=key(self.name);
             }
             if(!data.mode) data.mode=original?'combine':draft.additions[index]?.mode;
             if(quick) return save({...draft,additions:[data]});
@@ -373,7 +446,7 @@
                 ${row.id?'':`<small>${linked.length && !entries.length && linked.every(s=>s.url)?'Recipes need':'Calculated'} ${esc(detail)}
                 · Changes apply to this list only.</small>`}
                 ${entries.map((entry,j)=>change?.sources?.includes(entry.source)?'':
-                    button('manual','Edit addition · '+esc(entryText(entry)||entry.name)+' '+esc(entry.notes),'shop-link','data-entry="'+j+'"')).join('')}
+                    button('manual','Edit addition · '+esc(entryText(entry)||sections.name(entry))+' '+esc(entry.notes),'shop-link','data-entry="'+j+'"')).join('')}
                 ${change?.kind==='remove_additions'?'':`<label for="le-buy">${row.id?'Packages':'Amount to buy'}</label>
                 <div class="le-step">${button('minus','−','','aria-label="Decrease"')}
                 <input id="le-buy" name="amount" value="${esc(n)}" maxlength="30" required>
@@ -409,8 +482,8 @@
             reviewText='';
             frame('Paste items',`<label>One item per line
                 <textarea maxlength="60000" rows="6" placeholder="2 avocados&#10;Dish soap"></textarea></label>
-                <small>New items go under Added by you. You can paste section headings like === PRODUCE ===.</small>
-                <div data-preview aria-live="polite"></div>`,
+                <small>Sections are suggested automatically. To choose your own, paste headings like === PRODUCE ===.</small>
+                ${datalists()}<div data-preview aria-live="polite"></div>`,
                 cancel+button('include','Add items','shop-primary','disabled'));
             find('textarea').focus();
         }
@@ -421,7 +494,7 @@
             find('[data-le=include]').disabled=true;
             host.textContent='Checking items…';
             try {
-                const entries=reviewText.trim()?(await preview(reviewText)).entries:[];
+                const entries=reviewText.trim()?(await classify(reviewText)).entries:[];
                 if(token!==requestId) return;
                 batch=entries;
                 editingBatch=-1;
@@ -449,14 +522,16 @@
             host.innerHTML=`<h3>Preview</h3>${batch.map((item,i)=>`<div class="le-preview" data-index="${i}">
                 ${editingBatch===i?`<form class="le-form">${fields(item)}${button('correct','Done','le-accent')}</form>`:
                 `${button('revise',esc([item.name||'Check item',entryText(item)].filter(Boolean).join(' · ')),'shop-link')}
-                <small>${esc(item.error|| (item.duplicate?'Already listed':item.section||'Added by you'))}</small>
+                ${item.error?'<small>'+esc(item.error)+'</small>':sections.marker(item,true)}
+                ${item.duplicate?'<small>Already listed</small>':''}
+                ${item.error || item.mode==='combine'?'':sectionField(item,i)}
                 ${item.duplicate && !item.error?modeSelect(item.mode):''}
                 ${item.error?button('skip','Skip'):''}`}</div>`).join('')}`;
         }
         function include() {
             const additions=review();
             snapshot('Edit multiple items',true);
-            draft.additions.push(...additions.map(({name,amount,unit,section,notes,mode,match})=>({name,amount,unit,section,notes,mode,match})));
+            draft.additions.push(...additions.map(({name,amount,unit,section,notes,mode,match,placement,suggestion})=>({name,amount,unit,section,notes,mode,match,placement,suggestion})));
             reviewText='';
             top=0;
             search='';
@@ -470,7 +545,7 @@
             top=find('.shop-scroll')?.scrollTop || 0;
             const projection=free.project(rows,draft,checkedState,hiddenBy);
             const restore=savedView && projection.initial===savedView.initial;
-            textView={...projection,raw:restore?savedView.raw:projection.initial,choices:new Map(),
+            textView={...projection,raw:restore?savedView.raw:projection.initial,choices:new Map(),overrides:new Map(),
                 insertions:restore?savedView.insertions:undefined};
             cursor=restore?savedView.cursor:null;
             renderFreehand();
@@ -509,7 +584,7 @@
             if(!composing && raw!==textView.initial) timer=setTimeout(()=>checkText(),300);
         }
         function reconcile() {
-            plan=textView.reconcile(textView.raw,textView.parsed,textView.choices);
+            plan=textView.reconcile(textView.raw,textView.parsed,textView.choices,textView.overrides);
         }
         function feedback() {
             const errors=plan.errors.length, duplicates=plan.duplicates.length;
@@ -531,7 +606,7 @@
             } else if(!textView.parsed) {
                 try {
                     if(action) find('#le-feedback').textContent='Checking items...';
-                    if(!textView.request && textView.raw.trim()) textView.request=preview(textView.raw);
+                    if(!textView.request && textView.raw.trim()) textView.request=classify(textView.raw);
                     const result=textView.request ? await textView.request : {entries:[]};
                     if(ticket!==requestId || !area.isConnected || discard) return;
                     textView.parsed=result.entries;
@@ -565,26 +640,37 @@
             plan={proposed:draft,errors:[],duplicates:[]};
             renderReview();
         }
+        function sectionField(item,i) {
+            const bulk=screen==='paste'?batch.length>30:plan.bulk;
+            return sections.picker(catalog,item,'data-assignment-index="'+i+'"',sections.hint(item),bulk);
+        }
         function renderReview(focusLine) {
             screen='review';
             const oldTop=focusLine?find('.shop-scroll').scrollTop:0;
             const {proposed,errors,duplicates}=plan;
             const removed=[], updated=[], added=[];
-            const describe=item=>esc(free.text(item))+`<small>${esc(item.section||'Added by you')}${item.notes?' &middot; '+esc(item.notes):''}</small>`;
+            plan.fields=[];
+            plan.bulk=count(proposed)>30;
+            const describe=(item,editable=false)=>{
+                const title=esc(free.text(item))+sections.marker(item,true);
+                const assignment=editable && item.mode!=='combine' ? sectionField(item,plan.fields.push(item)-1) :
+                    item.mode==='combine'?'':'<small>'+esc(item.section)+'</small>';
+                return title+assignment+(item.notes?'<small>'+esc(item.notes)+'</small>':'');
+            };
             for(const item of proposed.additions) {
-                added.push(describe(item)+(item.mode?`<small>${item.mode==='combine'?'Combine':'Keep separate'}</small>`:''));
+                added.push(describe(item,true)+(item.mode?`<small>${item.mode==='combine'?'Combine':'Keep separate'}</small>`:''));
             }
             for(const row of rows) {
                 const change=proposed.changes[id(row)];
                 if(!change) continue;
                 if(hiddenBy(row,change)) {
-                    removed.push(change.kind==='manual_remove'?describe(manual(row)[0]):esc(row.name+' · '+amount(row)));
+                    removed.push(change.kind==='manual_remove'?describe(manual(row)[0]):esc(sections.name(row)+' · '+amount(row)));
                 } else if(change.kind==='manual') {
-                    updated.push(`<s>${describe(manual(row)[0])}</s>${describe(change.item)}`);
+                    updated.push(`<s>${describe(manual(row)[0])}</s>${describe(change.item,true)}`);
                 } else {
                     const next=change.kind==='restore'?'Restore calculated':change.kind==='remove_additions'?'Remove manual addition':
                         change.kind==='package'?change.quantity+' pkg':change.entry;
-                    updated.push(esc(row.name)+`<small>${esc(amount(row))} &rarr; ${esc(next)}</small>`);
+                    updated.push(esc(sections.name(row))+`<small>${esc(amount(row))} &rarr; ${esc(next)}</small>`);
                 }
             }
             if(proposed.order?.length) updated.push('Reorder manual items within sections');
@@ -642,7 +728,7 @@
                 const freehand=data.freehand && changes.every(c=>['manual','manual_remove'].includes(c.kind)) &&
                     !data.additions.some(a=>a.notes);
                 const body={action:'edit',list:list.id,revision:state.revision,changes,
-                    additions:data.additions,freehand,manual_order:data.order,clear:data.clear,confirm:data.clear?list.id:undefined};
+                    additions:data.additions,section_moves:data.section_moves,freehand,manual_order:data.order,clear:data.clear,confirm:data.clear?list.id:undefined};
                 const response=await commit(body);
                 destroy();
                 leave(false,response,body);
@@ -654,7 +740,7 @@
                 updateSave();
             }
         }
-        function act(control) {
+        async function act(control) {
             const action=control.dataset.le;
             if(action==='back') return goBack();
             if(action==='keep'||action==='confirm') return discard(action==='confirm');
@@ -666,6 +752,7 @@
             if(action==='review') return checkText('review');
             if(action==='commit') return saveReviewed();
             if(action==='line') return renderFreehand(Number(control.dataset.line));
+            if(action==='organize') return organize();
             if(action==='clear') {
                 find('details').open=false;
                 return confirm('Clear this list?',`Remove everything from ${list.name}? You can undo this before saving. Your recipes and meal plans will stay intact.`,
@@ -684,7 +771,7 @@
                 if(action==='manual') {
                     const row=rows[index], change=draft.changes[id(row)];
                     const entry=manual(row)[Number(control.dataset.entry)];
-                    return add(-1,{row,entry:change?.item?{...entry,...change.item}:entry});
+                    return add(-1,{row,entry:{...entry,section:row.section||entry.section,...change?.item}});
                 }
                 return add(action==='draft'?Number(control.closest('[data-le-row]').dataset.leRow):-1);
             }
@@ -709,7 +796,9 @@
                 if(action==='correct'){
                     const form=slot.querySelector('form');
                     if(!form.reportValidity()) return;
-                    batch[i]=Object.fromEntries(new FormData(form));
+                    const data=await resolveForm(form);
+                    if(!data) return;
+                    batch[i]=data;
                     editingBatch=-1;
                 }
                 drawPreview();
@@ -729,7 +818,16 @@
         });
         root.addEventListener('input',event=>{
             const target=event.target;
-            if(screen==='review') return;
+            if(screen==='review' || screen==='organize' || target.hasAttribute('data-assignment-index')) return;
+            if(target.name==='name') suggest(target.form);
+            if(target.name==='section') {
+                requestId++;
+                const form=target.form;
+                form.dataset.override=target.value.trim()?'yes':'';
+                form.dataset.placement='manual';
+                form.querySelector('[data-assignment] small').textContent='Your selection';
+                if(!form.dataset.override) suggest(form);
+            }
             if(screen==='freehand') return;
             if(target.type==='search') {
                 if(changedField) {
@@ -754,6 +852,16 @@
         });
         root.addEventListener('change',event=>{
             const target=event.target;
+            if(target.hasAttribute('data-assignment-index')) {
+                const i=Number(target.dataset.assignmentIndex);
+                const item=screen==='review'?plan.fields[i]:batch[i];
+                item.section=target.value;
+                item.placement='manual';
+                if(textView && item.slot) textView.overrides.set(item.slot,target.value);
+                target.closest('.le-placement').outerHTML=sectionField(item,i);
+                find('[data-assignment-index="'+i+'"]').focus({preventScroll:true});
+                return;
+            }
             if(screen==='review' && target.name==='mode') {
                 const line=Number(target.closest('[data-line]').dataset.line);
                 textView.choices.set(line,target.value);
@@ -786,6 +894,7 @@
                     updateSave();
                     return;
                 }
+                if(data.sections) catalog=data.sections;
                 rows=payload;
                 loaded=true;
                 if(screen==='edit' && !discard) {
@@ -793,6 +902,7 @@
                     if(startFreehand) return beginFreehand();
                     find('[data-le=freehand]').disabled=false;
                     find('[data-le=clear]').disabled=!rows.length;
+                    find('[data-le=organize]').disabled=!rows.length;
                     status('');
                     renderRows(true);
                 }

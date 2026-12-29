@@ -102,12 +102,12 @@
             else pane.append(box);
             const area=box.firstElementChild;
             area.setAttribute('aria-label',label);
+            area.setAttribute('aria-description','Editable items are manually added.');
             area.placeholder=placeholder;
             area.value=value;
             area.addEventListener('focus',()=>{lastArea=area;});
-            area.addEventListener('input',()=>fit(area));
-            stops.push(highlight(area));
             fit(area);
+            stops.push(highlight(area,fit));
             return area;
         }
         function read() {
@@ -194,6 +194,7 @@
             lastArea=null;
             pane.replaceChildren();
             help.textContent=mode==='linked'?'Select a lock to see the contributing sources.':'Type or paste one item per line.';
+            if(mode!=='linked') help.insertAdjacentHTML('beforeend',window.ShoppingSections.marker({},true,true)+' Manual');
             const hint=root.querySelector('.le-protected');
             if(hint) {
                 hint.hidden=mode==='linked';
@@ -215,8 +216,8 @@
                             const lock=view.locked[i];
                             const row=document.createElement('div');
                             row.className='le-locked';
-                            row.innerHTML=`<span>${esc(lock.description)}</span>
-                                <button type="button" data-lock="${i}" aria-label="Details for ${esc(lock.item.name)}"
+                            row.innerHTML=`<span>${esc(lock.description)}${window.ShoppingSections.marker(lock.item,lock.index==null,true)}</span>
+                                <button type="button" data-lock="${i}" aria-label="Details for ${esc(window.ShoppingSections.name(lock.item))}"
                                 aria-haspopup="dialog" aria-expanded="false" aria-description="Read-only in Freehand"
                                 title="View sources and editing options">${icon('lock')}</button>`;
                             pane.append(row);

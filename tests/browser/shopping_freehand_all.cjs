@@ -140,7 +140,7 @@ const base=process.argv[2];
         assert.equal(await area.inputValue(),initial);
         await area.fill(initial+'\n2 Garlic\n2 pkg Chicken broth');
         await action('review').click();
-        const duplicate=cart.locator('.le-diff select');
+        const duplicate=cart.locator('.le-diff select[name=mode]');
         await duplicate.first().waitFor();
         assert.equal(await duplicate.count(),2);
         assert.equal(await duplicate.locator('[value=combine]').count(),0);

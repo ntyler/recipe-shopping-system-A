@@ -248,6 +248,10 @@
         }
         // Header refreshes intentionally omit recipe quantities.
         if (data.rows) data.cartLoaded = view==='cart';
+        if(body?.section_moves) {
+            const receipt=res.headers.get('X-Edit-History');
+            if(receipt?.startsWith('[')) data.moveReceipt=JSON.parse(receipt)[2];
+        }
         return data;
     }
     function preserve(container,html) {
@@ -422,14 +426,15 @@
                 header=`<h3 class="shop-category">${icon(symbol)}${escape(label)}</h3>`;
             }
             section=row.section;
+            const title=window.ShoppingSections.name(row);
             const product = v || (!row.id && ingredients.get(row.name.toLowerCase()));
             const image = v && Object.values(v.photos)[0];
             const metadata=[row.variant,row.size,row.label,status.checked?'Checked':status.mixed?'Partly checked':null].filter(Boolean);
             const summary = cartQuantity(row);
             return header+`<div class="shop-line st-group${row.id?' shop-package':''}">${image?'<img decoding="async" data-cart-photo="'+escape(image)+'" alt="" referrerpolicy="no-referrer">':''}<div>
-                <div class="shop-line-name">${product?btn('product',row.name,'class="shop-link" data-id="'+product.id+'"')+
-                    (row.id?'':window.IngredientLinks?.markup(row.name,row,'icon')||''):
-                    '<strong>'+(window.IngredientLinks?.markup(row.name,row)||escape(row.name))+'</strong>'}
+                <div class="shop-line-name">${product?btn('product',title,'class="shop-link" data-id="'+product.id+'"')+
+                    (row.id?'':window.IngredientLinks?.markup(title,row,'icon')||''):
+                    '<strong>'+(window.IngredientLinks?.markup(title,row)||escape(title))+'</strong>'}${window.ShoppingSections.marker(row)}
                 ${summary?.amount||''}</div>${summary?.details||''}
                 ${metadata.length?'<small>'+escape(metadata.join(' · '))+'</small>':''}
                 ${row.id?`<div class="shop-flex">${step(row.quantity,row.id,row.name)}
@@ -746,6 +751,7 @@
             await write({action:'preferences',list:requested});
         if(!state || (requested && requested!==state.active) || drawer!==cart || editor)
             return message('Check that the list has finished loading and try again.');
+        status.textContent='';
         const snapshot=state;
         let hydrated, editorChanged=false;
         if(opening && !state.cartLoaded) refresh();
@@ -755,6 +761,7 @@
                 editorChanged=data.revision!==snapshot.revision;
                 hydrated=!editorChanged && data.cartLoaded ? data : null;
             },
+            reviewSections:()=>api('',{action:'review_sections',list:snapshot.active,revision:snapshot.revision}),
             preview:(text,name)=>api('',{action:'preview_items',text,name,list:snapshot.active,revision:snapshot.revision}),
             async commit(body) {
                 generation++;
@@ -774,7 +781,9 @@
                     display(data,true);
                     channel?.postMessage('changed');
                     if(data.active==='current') refreshFullList();
-                    message(quick?'Item added':'Shopping list saved');
+                    if(body.section_moves && data.moveReceipt && window.workspaceHistory) {
+                        window.workspaceHistory.organized(data.moveReceipt,body.list,body.section_moves.length);
+                    } else message(body.section_moves?'Shopping list reorganized':quick?'Item added':'Shopping list saved');
                 } else if(hydrated) display(hydrated);
                 else if(!snapshot.cartLoaded || editorChanged) refresh();
                 if(closing) close();

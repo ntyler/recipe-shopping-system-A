@@ -76,16 +76,16 @@
         };
         const warning = '<span class="st-warning" aria-hidden="true">⚠</span>';
         const state = {partial:'Incomplete quantity', estimated:'Estimated quantity', accepted:'Accepted estimate',manual:'Manual total'}[status];
-        const label = [row.name,state,display,'quantity details'].filter(Boolean).join(', ');
+        const label = [row.display_name || row.name,state,display,'quantity details'].filter(Boolean).join(', ');
         const amounts = `<span class="st-lines">${status==='review'?warning:''}<b>${esc(display)}</b>${status==='partial'?warning:''}</span>`;
         if (!row.sources?.length && !totals.length && !explanation) return {amount:amounts, details:''};
         const approved = status==='accepted' || status==='manual';
         const edit = status==='review' && row.quantity_version;
-        const info = row.quantity_version && (approved || ['partial','review'].includes(status)) ? esc(JSON.stringify({name:row.name,id:row.quantity_id,
+        const info = row.quantity_version && (approved || ['partial','review'].includes(status)) ? esc(JSON.stringify({name:row.display_name || row.name,id:row.quantity_id,
             master_ids:row.master_ids,version:row.quantity_version,primary:row.primary,totals,combination:row.combination,
             missingDemand:row.missing_demand,sources:row.sources || []})) : '';
         const amount = `<span class="st-quantity" data-quantity-id="${esc(row.quantity_id)}" data-quantity-info="${info}">
-            ${edit?`<button type="button" class="st-set" data-estimate="edit" aria-controls="shoppingReview" aria-label="Set quantity for ${esc(row.name)}">${amounts}</button>`:''}
+            ${edit?`<button type="button" class="st-set" data-estimate="edit" aria-controls="shoppingReview" aria-label="Set quantity for ${esc(row.display_name || row.name)}">${amounts}</button>`:''}
             <button type="button" class="st-toggle" aria-expanded="${open}" data-st-id="${esc(id)}"
             aria-label="${esc(label)}">${edit?'':amounts}</button></span>`;
         // The combined cart already carries the complete source data for the
@@ -202,7 +202,7 @@
                 {...list.items[i],master_ids:row.master_ids} : list.items[i],i,true)).join('');
             if (members.length===1) return `<div class="st-group"><div class="st-summary">${controls}${amount}</div>${details}</div>`;
             const checked = members.filter(i=>list.items[i].checked).length;
-            return `<div class="st-group"><div class="st-summary"><strong>${window.IngredientLinks?.markup(row.name,row) || esc(row.name)}</strong>
+            return `<div class="st-group"><div class="st-summary"><strong>${window.IngredientLinks?.markup(row.display_name || row.name,row) || esc(row.display_name || row.name)}</strong>${window.ShoppingSections?.marker(row)||''}
                 <small data-st-status>${checked===members.length?'Checked':checked?'Partly checked':members.length+' entries'}</small>${amount}</div>
                 ${details}<div class="st-members">${controls}</div></div>`;
         }

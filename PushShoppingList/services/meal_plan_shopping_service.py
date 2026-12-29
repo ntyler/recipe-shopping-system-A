@@ -369,6 +369,9 @@ def shopping_plan_detail(list_id, *, include_groups=False):
                                         record.get("contributions", []))
         from .shopping_estimates import project
         project(detail["groups"], list_id, document)
+        from .shopping_sections import decorate
+        decorate(detail["groups"], record)
+        decorate(detail["items"], record)
     return detail
 
 

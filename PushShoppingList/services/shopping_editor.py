@@ -9,6 +9,7 @@ import uuid
 from . import shopping_estimates as estimates
 from . import shopping_totals as totals
 from . import shopping_workspace as workspace
+from . import shopping_sections as sections
 from .ingredient_unit_service import canonical_unit, normalize_fraction_text
 from .shopping_list_service import is_section_header
 
@@ -52,12 +53,13 @@ def _entry(data):
 def preview_items(body):
     """Parse without writing. Revalidate every field on save, including edited previews."""
     if "name" in body:
-        return dict(match=totals.identity(_text(body["name"], "item")))
+        name = _text(body["name"], "item")
+        return dict(match=totals.identity(name), suggestion=sections.classify([name])[name], sections=sections.catalog())
     lines = body.get("text")
     if not isinstance(lines, str) or len(lines) > 60000 or len(lines.splitlines()) > LIMIT:
         raise ValueError(f"Paste up to {LIMIT} lines at a time.")
-    entries, section = [], DEFAULT_SECTION
-    sections = {DEFAULT_SECTION.casefold(): DEFAULT_SECTION}
+    entries, section, heading = [], DEFAULT_SECTION, 0
+    headings = {DEFAULT_SECTION.casefold(): DEFAULT_SECTION}
     for number, original in enumerate(lines.splitlines(), 1):
         line = " ".join(original.split())
         if not line:
@@ -68,7 +70,8 @@ def preview_items(body):
             if not label or len(label) > 60 or not label.isprintable():
                 entries.append(dict(line=number, name=line, error="Use a section like === PRODUCE === (up to 60 characters)."))
             else:
-                section = sections.setdefault(label.casefold(), label)
+                section = headings.setdefault(label.casefold(), label)
+                heading = number
             continue
         name, unit, amount = line, "", ""
         normalized = normalize_fraction_text(line)
@@ -91,9 +94,18 @@ def preview_items(body):
             data = _entry(data)
         except ValueError as error:
             data["error"] = str(error)
-        data.update(match=totals.identity(name), line=number)
+        data.update(match=totals.identity(name), line=number, heading=heading)
         entries.append(data)
-    return dict(entries=entries)
+    suggestions = sections.classify(e["name"] for e in entries if not e.get("error"))
+    for entry in entries:
+        if entry.get("error"):
+            continue
+        entry["suggestion"] = suggestions[entry["name"]]
+        if entry["heading"]:
+            entry["placement"] = "manual"
+        else:
+            entry.update(section=entry["suggestion"]["section"], placement="automatic")
+    return dict(entries=entries, sections=sections.catalog())
 
 
 def _insert(items, row):
@@ -127,8 +139,9 @@ def _drop(record, items, row):
     record["contributions"] = [s for s in record["contributions"] if s["items"]]
 
 
-def _add(record, items, data, matches):
+def _add(record, items, data, matches, suggestions, existing_extras):
     entry = _entry(data)
+    sections.place(entry, data, suggestions.get(entry["name"]))
     name = entry["name"]
     duplicate = matches.get(totals.identity(name))
     if duplicate:
@@ -139,12 +152,18 @@ def _add(record, items, data, matches):
                 suffix = "extra" if i == 1 else f"extra {i}"
                 entry["name"] = f"{name} ({suffix})"
                 i += 1
+            entry.update(display_name=name, extra_number=i-1)
             duplicate = None
         elif mode == "combine":
             entry["name"] = duplicate["name"]
             entry["section"] = duplicate.get("section", entry["section"])
+            entry["section_source"] = "combined"
         else:
             raise ValueError(f"{name} is already on this list. Choose Combine or Keep separate.")
+    # By item can replace an existing contribution to edit its notes. Keep
+    # the display metadata only for identities already known to this list.
+    if entry["name"] in existing_extras and not entry.get("display_name"):
+        entry.update(existing_extras[entry["name"]])
     source_id = uuid.uuid4().hex
     entry["id"] = duplicate["ids"][0] if duplicate and duplicate.get("ids") else source_id
     if not duplicate:
@@ -183,7 +202,12 @@ def _edit_manual(record, items, row, change, sources):
     updated = _entry(change.get("item"))
     if updated["name"] != item["name"] or updated["notes"]:
         raise ValueError("Check the manual item name and notes.")
-    if record["id"] == "current" and updated["section"] != item["section"]:
+    placement = record.get("section_placements", {})
+    previous = placement.get(change["id"], item["section"])
+    if updated["section"] != previous:
+        updated["section_source"] = "manual"
+        placement.pop(change["id"], None)
+    if record["id"] == "current" and updated["section"] != previous:
         items.remove(item["name"])
         _insert(items, updated)
     item.update(updated)
@@ -242,11 +266,16 @@ def edit_list(doc, record, items, offers, body):
                 raise ValueError("Review the manual addition and its duplicate action.")
     list_id = record["id"]
     current = list_id == "current"
+    if "section_moves" in body:
+        if freehand or additions or changes or order or body.get("clear"):
+            raise ValueError("Apply section moves separately.")
+        return sections.apply(record, items, body["section_moves"])
     decisions = doc.setdefault("quantity_decisions", {}).setdefault(list_id, {})
     if body.get("clear") is True:
         if changes or additions or order or body.get("confirm") != list_id:
             raise ValueError("Confirm the selected list before clearing.")
         record.update(contributions=[], packages={}, checked={}, owned_item_keys=[])
+        record.pop("section_placements", None)
         decisions.clear()
         if current:
             items.clear()
@@ -264,6 +293,11 @@ def edit_list(doc, record, items, offers, body):
         rows = {estimates.quantity_key(row, list_id): row for row in groups if not row.get("id")}
     packages = set(record.get("packages", {}))
     source_by_id = {s["id"]: s for s in record["contributions"]}
+    existing_extras = {
+        item["name"]: dict(display_name=item["display_name"], extra_number=item["extra_number"])
+        for source in record["contributions"] if source.get("added_by_user")
+        for item in source["items"] if item.get("extra_number") and item.get("display_name")
+    } if additions and changes else {}
     seen = set()
     for change in changes:
         uid, action = change.get("id"), change.get("kind")
@@ -307,6 +341,8 @@ def edit_list(doc, record, items, offers, body):
             decisions.pop(uid, None)
         else:
             raise ValueError("Unknown shopping edit.")
+    for uid in seen - rows.keys():
+        record.get("section_placements", {}).pop(uid, None)
     matches = {totals.identity(row["name"]): row for row in rows.values()}
     if order:
         editable = {r["name"] for r in rows.values() if _standalone(record, r, source_by_id)}
@@ -319,6 +355,8 @@ def edit_list(doc, record, items, offers, body):
     protected = {totals.identity(r["name"]) for r in rows.values()
                  if not _standalone(record, r, source_by_id)} if combining else set()
     package_names = {totals.identity(p["name"]) for p in record.get("packages", {}).values()}
+    suggestions = sections.classify(_text(data.get("name"), "item") for data in additions
+                                    if isinstance(data, dict) and sections.automatic(data))
     for data in additions:
         if freehand:
             name = totals.identity(_text(data.get("name"), "item"))
@@ -326,7 +364,7 @@ def edit_list(doc, record, items, offers, body):
                 raise ValueError("Choose Keep separate to add a manual item beside a package.")
             if data.get("mode") == "combine" and name in protected:
                 raise ValueError("Use By item to change protected quantities.")
-        _add(record, items, data, matches)
+        _add(record, items, data, matches, suggestions, existing_extras)
         if not current and body.get("freehand"):
             record["contributions"][-1]["manual_order"] = True
     if order:

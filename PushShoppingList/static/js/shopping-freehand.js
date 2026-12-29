@@ -3,7 +3,9 @@
     'use strict';
     const key = value => value.trim().replace(/\s+/g,' ').toLowerCase();
     const identity = item => item.match || key(item.name);
-    const text = item => [item.amount, item.unit==='each'?'':item.unit, item.name].filter(Boolean).join(' ');
+    const display = window.ShoppingSections.name;
+    const shortUnit = unit => unit==='each'?'':unit==='tablespoon'?'tbsp':unit==='teaspoon'?'tsp':unit;
+    const text = item => [item.amount, shortUnit(item.unit), display(item)].filter(Boolean).join(' ');
     const paths = {
         items:'M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1',
         text:'M3 6h18M3 12h14M3 18h8',
@@ -13,9 +15,9 @@
     const same = (a,b) => ['name','amount','unit','section'].every(k=>(a[k]||'')===(b[k]||''));
     const section = item => item.section || 'Added by you';
 
-    // Tint only the headings. The textarea always paints its own text and owns
+    // Paint heading color and manual markers outside the editable text. The textarea always paints its own text and owns
     // selection, caret, IME, copy/paste and native undo, even without this layer.
-    function highlight(area) {
+    function highlight(area,fit) {
         const layer=area.nextElementSibling;
         function align() {
             // Mobile form controls can have a platform-specific type size.
@@ -34,23 +36,34 @@
         function paint() {
             const fragment=document.createDocumentFragment();
             const raw=area.value;
-            let start=0;
-            for(const m of raw.matchAll(/^[ \t]*===[^=\n]+===[ \t]*$/gm)) {
-                const heading=document.createElement('span');
-                heading.textContent=m[0];
-                fragment.append(raw.slice(start,m.index),heading);
-                start=m.index+m[0].length;
-            }
-            fragment.append(raw.slice(start)+'\u200b');
+            raw.split('\n').forEach((line,i)=>{
+                if(i) fragment.append('\n');
+                if(!line.trim()) return fragment.append(line);
+                const span=document.createElement('span');
+                span.className=/^\s*===[^=]+===\s*$/.test(line)?'le-heading':'le-hand';
+                span.textContent=line;
+                fragment.append(span);
+            });
+            fragment.append('\u200b');
             layer.replaceChildren(fragment);
             align();
         }
-        area.addEventListener('input',paint);
+        // Mobile paste and IME input can fire a separate event for each line.
+        // Measure and repaint only once per frame. The draft updates immediately.
+        let frame;
+        area.addEventListener('input',()=>{
+            if(frame) return;
+            frame=requestAnimationFrame(()=>{
+                frame=null;
+                fit(area);
+                paint();
+            });
+        });
         area.addEventListener('scroll',()=>{layer.scrollTop=area.scrollTop;});
         const resize=new ResizeObserver(align);
         resize.observe(area);
         paint();
-        return ()=>resize.disconnect();
+        return ()=>{cancelAnimationFrame(frame);resize.disconnect();};
     }
 
     function project(rows, draft, checkedState, hiddenBy) {
@@ -67,18 +80,19 @@
                 change?.kind==='restore' ? item.calculated?.display :
                 item.id ? (change?.quantity||item.quantity)+' pkg' :
                 item.primary?.display || item.amount || item.quantity;
-            const description=index==null ? text(item) : [amount==='Set quantity'?'':amount,item.name].filter(Boolean).join(' ');
+            const description=index==null ? text(item) : [amount==='Set quantity'?'':amount,display(item)].filter(Boolean).join(' ');
             locked.push({item,index,reason,linked,section:label,description});
             if(!item.id) remember(label);
             taken.add(identity(item));
             restricted.add(identity(item));
             lockedText.set(key(description),identity(item));
-            lockedText.set(key(item.name),identity(item));
+            lockedText.set(key(display(item)),identity(item));
         }
         rows.forEach((row,i)=>{
             const change=draft.changes[row.quantity_id || row.id];
             if(hiddenBy(row,change)) return;
-            const item=row.sources?.[0]?.addition;
+            const addition=row.sources?.[0]?.addition;
+            const item=addition && {...addition,section:row.section || addition.section};
             const status=checkedState(row);
             const reason=row.id?'Package':status.checked || status.mixed?'Checked':
                 row.calculated || (change && change.kind!=='manual')?'Adjusted':
@@ -114,31 +128,42 @@
         }).join('\n\n');
         const entries=groups.flat();
         const labels=new Map([...rows,...draft.additions,...entries.map(e=>e.item)].map(e=>[key(section(e)),section(e)]));
-        const originals=new Map(entries.map(e=>[text(e.item).trim().replace(/\s+/g,' '),e]));
-        const byName=new Map(entries.map(e=>[e.item.name,e]));
+        for(const lock of locked) labels.set(key(lock.section),lock.section);
+        const normalize=s=>s.trim().replace(/\s+/g,' ');
+        // Extra copies can have identical display names. Consume each raw identity once.
+        const originals=entries.map(e=>({e,line:normalize(text(e.item)),name:display(e.item)}));
 
-        function reconcile(raw, parsed, choices) {
+        function reconcile(raw, parsed, choices, overrides=new Map()) {
             const lines=raw.split('\n');
             const errors=[], duplicates=[], order=[], matched=new Map(), unused=new Set(entries);
             const proposed={...draft,changes:{...draft.changes},additions:[],freehand:true};
-            const clean=parsed.map(({line,name,amount,unit,section,match,error})=>{
+            const occurrences=new Map();
+            const clean=parsed.map(({line,name,amount,unit,section,match,error,heading,suggestion})=>{
                 const original=lines[line-1].trim().replace(/\s+/g,' ');
                 const label=labels.get(key(section||'Added by you'))||section;
-                return {line,original,error,item:{name,amount,unit,section:label,match,notes:''}};
+                const k=key(name);
+                occurrences.set(k,(occurrences.get(k)||0)+1);
+                const slot=JSON.stringify([k,occurrences.get(k)]);
+                // Existing headings also surround insertion points below locked rows.
+                // A new, deliberately typed heading remains a list-only override.
+                const explicit=heading && !labels.has(key(section));
+                return {line,original,error,slot,explicit,item:{name,amount,unit,section:label,match,notes:'',suggestion}};
             });
             // Match original lines first, then changed quantities. This also round-trips
             // ambiguous names like "12 grain bread" even when the parser sees a number.
             for(const exact of [true,false]) {
                 for(const line of clean) {
                     if(matched.has(line)) continue;
-                    const e=exact?originals.get(line.original):!line.error && byName.get(line.item.name);
-                    if(!e || !unused.has(e)) continue;
+                    const e=originals.find(o=>unused.has(o.e) && (exact?o.line===line.original:!line.error && o.name===line.item.name))?.e;
+                    if(!e) continue;
                     unused.delete(e);
                     matched.set(line,e);
-                    if(exact) {
-                        line.error='';
-                        line.item={...e.item,section:line.item.section};
-                    }
+                    const different=key(line.item.section)!==key(e.item.section);
+                    const section=different && (e.row || line.explicit) ? line.item.section : e.item.section;
+                    const quantity=exact?{}:{amount:line.item.amount,unit:line.item.unit};
+                    if(exact) line.error='';
+                    line.item={...e.item,...quantity,section};
+                    if(section!==e.item.section) line.item.placement='manual';
                 }
             }
             const used=new Set(taken);
@@ -153,6 +178,15 @@
                 if(line.error) {
                     errors.push(line);
                     continue;
+                }
+                item.slot=line.slot;
+                if(!e) {
+                    item.placement=line.explicit?'manual':'automatic';
+                    if(!line.explicit) item.section=item.suggestion.section;
+                }
+                if(overrides.has(line.slot)) {
+                    item.section=overrides.get(line.slot);
+                    item.placement='manual';
                 }
                 if(e?.row) {
                     const row=e.row;
