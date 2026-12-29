@@ -27,8 +27,6 @@ function explanation(issue, scope) {
     return checkAction(issue) + ' · ' + detail.filter(Boolean).join(' · ');
 }
 
-const warningIcon = '<svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 10v4m0 3v.2"/></svg>';
-
 function reviewEntries(groups, data) {
     if (!data?.scope || data.error || groups.length !== data.groups?.length) return null;
     const entries = [];
@@ -91,7 +89,7 @@ export function createFoodReview(state, signal, initialSession) {
         entry.context.focus = false;
     }
 
-    function show(focus, origin=shield, scanNow=false, reviewId=null) {
+    function show(focus, origin=shield, {scanNow=false, reviewId=null, sources}={}) {
         if (signal.aborted) return;
         if (dirty || pending || projecting) {
             // A shield click during a refresh should open the new projection.
@@ -119,7 +117,7 @@ export function createFoodReview(state, signal, initialSession) {
             return;
         }
         workspace = openAssessment({
-            actions, title:state.model.title, focus, origin, edit,
+            actions, title:state.model.title, focus, sources, origin, edit,
             productScan:{session:productSession, preview:()=>recipePreviewRequest(state), scanNow, reviewId},
             reminders:row=>entries.find(e=>e.assessed===row)?.row.checks.filter(c=>c.shopping) || [],
             question:row=>ask(row && entries.find(e=>e.assessed===row),
@@ -169,7 +167,7 @@ export function createFoodReview(state, signal, initialSession) {
         await recheck();
         const current = scanLinks().find(x=>x.key===link.key);
         const row = actions?.report.matrix?.rows.find(r=>r.id===current?.target);
-        if (row) show(row,details,false,current.id);
+        if (row) show(row,details,{reviewId:current.id});
         else if (fallback && !signal.aborted) show(null,details);
         return !!row;
     }
@@ -178,7 +176,7 @@ export function createFoodReview(state, signal, initialSession) {
     }
     signal.addEventListener('abort',notify,{once:true});
     details.setAttribute('aria-haspopup','dialog');
-    const bulk = button('Bulk scan', () => show(null,bulk,true));
+    const bulk = button('Bulk scan', () => show(null,bulk,{scanNow:true}));
     bulk.className = 'reading-quick reading-bulk';
     bulk.insertAdjacentHTML('afterbegin',packageCameraIcon);
     bulk.setAttribute('aria-haspopup','dialog');
@@ -385,13 +383,11 @@ export function createFoodReview(state, signal, initialSession) {
         }
     }, {capture:true, signal});
 
-    function addWarning(parent, findings) {
+    function addAlternativeWarning(parent, findings) {
         if (!parent || !findings.length) return;
         const conflict = findings.find(e=>e.assessed.checks.some(c=>c.status==='confirmed_conflict'));
         const first = conflict || findings[0];
-        const info = !first.selected;
-        const kind = info ? 'alternative' : conflict ? 'selected' : 'review';
-        const title = info ? 'Alternative needs review' : conflict ? 'Confirmed conflict' : 'Possible conflict';
+        const title = 'Alternative needs review';
         const description = [scope,...findings.map(e=>e.row.name+' · '+
             e.assessed.checks.filter(attention).map(c=>c.label).join(', '))].join('\n');
         const icon = button('', event=>{
@@ -400,8 +396,8 @@ export function createFoodReview(state, signal, initialSession) {
             show(first.assessed,icon);
         });
         icon.className = 'food-choice-warning';
-        icon.dataset.kind = kind;
-        icon.innerHTML = info ? recipeEditSvgIcon('info') : warningIcon;
+        icon.dataset.kind = 'alternative';
+        icon.innerHTML = recipeEditSvgIcon('info');
         icon.setAttribute('aria-label', 'Show ' + title + ' · ' + description);
         const showTip = () => {
             tip.replaceChildren(node('strong', title), node('div', description));
@@ -416,37 +412,35 @@ export function createFoodReview(state, signal, initialSession) {
         icon.onpointerenter = event => { if (event.pointerType === 'mouse') showTip(); };
         icon.onfocus = showTip;
         icon.onblur = icon.onpointerleave = dismiss;
-        const tools = parent.querySelector(':scope > .quick-row-tools, :scope > .quick-bundle-heading > .quick-row-tools');
-        if (tools && parent.matches('.recipe-preview-bundle')) {
-            // Keep review and Swap independent, in the same order as the visible controls.
-            parent.querySelector('details[data-preview-choice]').before(icon);
-        } else if (tools) {
-            icon.classList.add('quick-action');
-            tools.prepend(icon);
-        } else if (parent.matches('.recipe-preview-choice-option')) parent.prepend(icon);
-        else parent.append(icon);
+        // Keep review and Swap independent, in the same order as the visible controls.
+        parent.querySelector('details[data-preview-choice]').before(icon);
     }
 
     function decorateChoices(ul) {
         const byGroup = new Map(), totals = new Map();
         for (const entry of entries) {
-            if (!entry.line || !entry.assessed?.checks.some(attention)) continue;
+            if (!entry.line || !entry.assessed) continue;
             const total = entry.line.closest('.recipe-preview-total');
             if (total && entry.selected) {
-                if (!totals.has(total)) totals.set(total, []);
-                totals.get(total).push(entry);
+                if (!totals.has(total)) totals.set(total, new Map());
+                totals.get(total).set(entry.assessed.id ?? entry.assessed, entry.assessed);
             }
             // Selected components already have an assessment. Mark only
             // concerns hidden inside an unselected Swap choice.
-            if (entry.selected || !entry.group.is_choice) continue;
+            if (entry.selected || !entry.group.is_choice || !entry.assessed.checks.some(attention)) continue;
             const id = entry.group.requirement_id;
             if (!byGroup.has(id)) byGroup.set(id, []);
             byGroup.get(id).push(entry);
         }
         for (const details of ul.querySelectorAll('details[data-preview-choice]')) {
-            addWarning(details.parentElement,byGroup.get(details.dataset.previewChoice) || []);
+            addAlternativeWarning(details.parentElement,byGroup.get(details.dataset.previewChoice) || []);
         }
-        for (const [total, findings] of totals) addWarning(total, findings);
+        for (const [total, sources] of totals) {
+            const action = rowAction([...sources.values()],show);
+            if (!action?.classList.contains('actionable')) continue;
+            total.append(action);
+            total.dataset.foodStatus = action.dataset.severity;
+        }
     }
     function decorate(container, rows) {
         section = container;
@@ -484,25 +478,21 @@ export function createFoodReview(state, signal, initialSession) {
             const assessed = entry.assessed;
             if (!assessed) continue;
             const concern = assessed.checks.some(attention);
-            const action = rowAction(assessed,show);
+            const action = rowAction([assessed],show);
             if (action) {
-                if (state.quick) {
+                if (!state.quick && entry.selected) {
+                    // The ingredient is itself a keyboard-operated checklist
+                    // toggle. Keep the assessment button outside its hit area.
+                    line.append(action);
+                } else {
                     // Keep explanations aligned with the text, clear of the editing tools.
                     const text = line.querySelector('.recipe-task-text > span:nth-child(2), .recipe-preview-option-text > span:nth-child(2)');
-                    const note = text?.querySelector('.recipe-ingredient-note');
-                    if (note && !action.classList.contains('actionable')) note.before(action);
+                    const note = text?.querySelector(':scope > .recipe-ingredient-note');
+                    if (note) note.before(action);
                     else (text || line).append(action);
-                } else {
-                    // Keep confirmed conflicts explicit. Compact markers retain the
-                    // full accessible label and link to the same assessment.
-                    if (!assessed.checks.some(c=>c.status==='confirmed_conflict') &&
-                        action.lastChild?.nodeType === Node.TEXT_NODE) action.lastChild.remove();
-                    line.append(action);
                 }
                 entry.icon = action;
-                if (assessed.checks.some(c=>c.status==='confirmed_conflict')) line.dataset.foodStatus='conflict';
-                else if (concern || assessed.composition_state === 'failed' ||
-                    assessed.checks.some(c=>c.status==='preference_not_met')) line.dataset.foodStatus='review';
+                if (action.dataset.severity) line.dataset.foodStatus = action.dataset.severity;
             }
             if (row.has_answers || concern || assessed.checks.some(c=>c.status==='insufficient_information')) {
                 const question = ask(entry);

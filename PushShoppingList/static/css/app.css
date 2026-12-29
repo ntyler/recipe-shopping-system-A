@@ -82390,6 +82390,7 @@ body.recipe-edit-standalone-page .recipe-edit-custom-categories-field.is-open {
     z-index: var(--app-layer-floating);
 }
 
+body.recipe-edit-standalone-page .quick-recipe-classification .recipe-edit-multiselect-control,
 body.recipe-edit-standalone-page .recipe-edit-info-panel-organized .recipe-edit-multiselect-control {
     position: relative;
     display: inline-flex;
@@ -82573,6 +82574,8 @@ body.recipe-edit-standalone-page .recipe-edit-multiselect-search-wrap:focus-with
     outline-offset: 1px;
 }
 
+body.recipe-edit-standalone-page .quick-recipe-classification
+    .recipe-edit-multiselect-search-wrap > input.recipe-edit-multiselect-search,
 body.recipe-edit-standalone-page .recipe-edit-info-panel-organized
     .recipe-edit-multiselect-search-wrap > input.recipe-edit-multiselect-search {
     field-sizing: fixed;

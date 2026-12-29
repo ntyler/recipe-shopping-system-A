@@ -1,10 +1,10 @@
 const {chromium} = require(process.argv[1]);
 const assert = require('node:assert/strict');
 const base = process.argv[2];
-const {retry,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+const {retry,inlineWarnings,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
 (async () => {
     const browser = await chromium.launch({channel: process.env.AI_PANTRY_BROWSER_CHANNEL || 'chrome'});
-    const context = await browser.newContext({reducedMotion:'reduce'});
+    const context = await browser.newContext({reducedMotion:'reduce',hasTouch:!!inlineWarnings});
     const page = await context.newPage();
     const errors = [];
     let views=0, ai=0, reads=0;
@@ -44,6 +44,106 @@ const {retry,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
     const detail = modal.locator('.fra-detail');
     const summary = detail.locator('h3 + .fra-ingredient-summary');
     const cremaText = 'Possible conflicts with your citric acid and gluten restrictions. Check the product label to verify.';
+    async function checkInlineWarnings() {
+        await shield.locator('.food-review-count').waitFor({timeout:25000});
+        assert.equal(new URL(page.url()).pathname,'/recipe/edit');
+        assert.match(await page.title(),/Papas a la Huanca/);
+        assert.equal(await page.locator('vite-error-overlay,nextjs-portal').count(),0);
+        await page.evaluate(()=>document.fonts.ready);
+        const list = page.locator('.recipe-preview-ingredients');
+        const heading = page.locator('.recipe-preview-heading');
+        const crema = list.locator('li.recipe-task-row:has([aria-label="Mark crema as prepared"])');
+        const warning = crema.locator('.fra-row-action');
+        const checkbox = crema.locator('.recipe-task-check');
+        const total = list.locator('.recipe-preview-total');
+        const combined = total.locator(':scope > .fra-row-action');
+        const close = async () => {
+            await button(modal,'Close assessment').click();
+            await modal.waitFor({state:'detached'});
+        };
+        const prepared = list.getByRole('checkbox',{name:'Mark potatoes as prepared'});
+        await prepared.check();
+        for (const quick of [false,true]) {
+            if (quick) {
+                await button(heading,'Quick Edit').click();
+                await page.locator('.is-quick-editing .quick-ingredient-actions').waitFor();
+            }
+            for (const view of ['detailed','combined']) {
+                const toggle = list.locator('[data-ingredient-view='+view+']');
+                await toggle.click();
+                await warning.waitFor();
+                assert.equal(await warning.locator('.fra-warning-copy').innerText(),'Verify · wheat, citric acid');
+                assert.equal(await crema.locator('.fra-symbol').count(),1);
+                assert.equal(await list.locator('li.recipe-task-row').filter({hasText:/yellow onions/}).locator('.fra-row-action').count(),0);
+                if (view==='combined') {
+                    assert.deepEqual(await combined.locator('.fra-warning-copy > span').allTextContents(),
+                        ['Conflict · wheat','Verify · citric acid, msg']);
+                    assert.equal(await total.getAttribute('data-food-status'),'conflict');
+                    assert.equal(await total.locator('.fra-symbol:visible').count(),1);
+                    await combined.tap();
+                    const sources = detail.getByRole('combobox',{name:'Ingredient source'});
+                    assert.equal(await sources.evaluate(el=>el.selectedIndex),1);
+                    assert.match(await summary.innerText(),/Confirmed conflict/);
+                    await sources.selectOption({index:0});
+                    assert.match(await summary.innerText(),/Possible conflicts/);
+                    assert.doesNotMatch(await summary.innerText(),/Confirmed conflict/);
+                    await close();
+                    assert.equal(await total.locator('details[open]').count(),0);
+                } else {
+                    const broth = list.locator('li.recipe-task-row').filter({hasText:/chicken broth/});
+                    assert.deepEqual(await broth.locator('.fra-warning-copy > span').allTextContents(),
+                        ['Verify · wheat, citric acid','Conflict · wheat','Verify · citric acid, msg']);
+                }
+                const before = reads;
+                for (const width of [320,375,390,430,768,1440]) {
+                    await page.setViewportSize({width,height:width===320?640:width===1440?900:844});
+                    for (const theme of ['light','dark']) {
+                        await page.evaluate(value=>window.aiPantryTheme.setPreference(value),theme);
+                        await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+                        const fits = await list.locator('.fra-row-action.actionable:visible').evaluateAll(nodes=>nodes.every(n=>{
+                            const row=n.closest('li'), rect=n.getBoundingClientRect(), box=row.getBoundingClientRect();
+                            const control=row.querySelector(':scope > .fq-trigger,:scope > .quick-row-tools');
+                            const other=control?.getBoundingClientRect();
+                            return row.scrollWidth<=row.clientWidth+1 && n.scrollWidth<=n.clientWidth+1 &&
+                                rect.left>=box.left && rect.right<=box.right+1 && rect.height>=24 &&
+                                (!other || rect.right<=other.left+1 || rect.top>=other.bottom-1 || rect.bottom<=other.top+1);
+                        }));
+                        assert(fits,[quick,view,width,theme].join(' '));
+                        if ([390,1440].includes(width) && process.env.RECIPE_SCREENSHOTS) {
+                            await list.evaluate(n=>{n.scrollIntoView();document.querySelector('#appContent').scrollBy(0,-130);});
+                            await screenshot([quick?'quick':'preview',view,width,theme].join('-'));
+                        }
+                    }
+                }
+                await warning.evaluate(n=>n.scrollIntoView({block:'center'}));
+                const offset = () => page.locator('#appContent').evaluate(el=>el.scrollTop);
+                const position = await offset();
+                await warning.press(quick?'Space':'Enter');
+                assert.equal(await detail.locator('h3').innerText(),'Crema');
+                assert.equal(await detail.locator('select').count(),0);
+                await close();
+                assert(await warning.evaluate(n=>document.activeElement===n));
+                assert.equal(await offset(),position);
+                assert.equal(await toggle.getAttribute('aria-pressed'),'true');
+                assert(!await checkbox.isChecked());
+                assert(await prepared.isChecked());
+                assert.equal(await page.locator('dialog.quick-ingredient[open]').count(),0);
+                assert.equal(reads,before);
+            }
+        }
+        assert.equal(ai,0);
+        await button(heading,'Cancel').click();
+        await page.locator('.is-quick-editing').waitFor({state:'detached'});
+        await crema.locator('.fq-trigger').click();
+        await button(page.locator('.fq-dialog[open]'),'Close').click();
+        assert(!await checkbox.isChecked());
+        assert(await prepared.isChecked());
+        await page.reload();
+        await warning.waitFor();
+        assert.match(await warning.innerText(),/Verify · wheat, citric acid/);
+        assert(!await checkbox.isChecked());
+        assert(await prepared.isChecked());
+    }
     async function checkIngredientSummary() {
         const before = reads;
         await shield.click();
@@ -249,7 +349,20 @@ const {retry,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
     }
     try {
         await page.setViewportSize({width:1920,height:1080});
+        const assets = new Map();
+        if (inlineWarnings) page.on('response',r=>{
+            const path = new URL(r.url()).pathname;
+            if (/\/(recipe-preview-review\.js|food-rule-workspace\.js|recipe-preview-edit\.js|recipe-preview\.bundle\.css)$/.test(path))
+                assets.set(r.url(),r.headers()['cache-control']);
+        });
         await page.goto(base+path);
+        if (inlineWarnings) {
+            await checkInlineWarnings();
+            assert.equal(assets.size,4);
+            for (const [url,cache] of assets) assert.match(cache,/immutable/,url);
+            process.stdout.write(JSON.stringify({errors}));
+            return;
+        }
         if (retry) {
             await shield.waitFor({timeout:25000});
             await shield.click();
@@ -466,6 +579,7 @@ const {retry,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
             if (i===1) {started(); await release;}
             if (i===2) {
                 const m = review.assessment.matrix;
+                m.rows[1].checks.find(c=>c.potential?.includes('wheat')).potential=['barley'];
                 m.summary.states = {completed:167,retry_required:3};
                 for (const row of m.rows.slice(0,3)) row.checks[0].processing='retry_required';
                 m.rows[4].ingredient = longName;
@@ -485,6 +599,8 @@ const {retry,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
         await page.locator('.food-review-toggle[aria-label*="Temporary selection 2"]').waitFor();
         resolveFirst();
         await modal.waitFor();
+        const currentWarning = page.locator('.recipe-preview-ingredients .fra-warning-copy').first();
+        assert.match(await currentWarning.innerText(),/Verify · barley, citric acid/);
         assert.match(await modal.locator('.fra-info').innerText(),/167 of 170/);
         assert.match(await modal.locator('.fra-notice').innerText(),/3 checks require retry/);
         assert.equal(await shield.locator('.food-review-count').textContent(),String(badge));

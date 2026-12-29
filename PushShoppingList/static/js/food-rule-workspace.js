@@ -170,21 +170,61 @@ function previewWarning(row) {
     if (failure) return failure.processing;
     if (row.checks.some(c => c.status === 'preference_not_met')) return 'preference_not_met';
 }
-export function rowAction(row, open) {
-    const status = previewWarning(row);
+// Only the checklist copy is consolidated. Keep each matrix row intact for
+// product checks, edits and the evidence shown in the assessment dialog.
+function warningLines(rows) {
+    const lines = [];
+    const seenTerms = new Set(), seenRules = new Set();
+    for (const status of ['confirmed_conflict','possible_conflict']) {
+        const terms = [];
+        let source;
+        for (const row of rows) {
+            for (const check of row.checks) {
+                if (check.status !== status) continue;
+                const matches = status === 'confirmed_conflict' ? check.matched_terms : check.potential;
+                const names = Array.isArray(matches) ? matches.map(cleanName).filter(Boolean) : [];
+                // A rule can match different substances across products. Keep
+                // distinct matches but don't repeat a rule-only fallback.
+                if (!names.length && seenRules.has(check.rule_id)) continue;
+                if (check.rule_id) seenRules.add(check.rule_id);
+                if (!names.length) names.push(cleanName(check.label) || statuses[status][0]);
+                for (const term of names) {
+                    const key = term.toLowerCase();
+                    if (seenTerms.has(key)) continue;
+                    seenTerms.add(key);
+                    source ||= row;
+                    terms.push(term);
+                }
+            }
+        }
+        if (!terms.length) continue;
+        const lead = status === 'confirmed_conflict' ? 'Conflict' : 'Verify';
+        lines.push({status, source, text:lead+' · '+terms.join(', ')});
+    }
+    return lines;
+}
+
+export function rowAction(rows, open) {
+    const lines = warningLines(rows);
+    const row = lines[0]?.source || rows[0];
+    const status = lines[0]?.status || previewWarning(row);
     if (!status) return null;
-    const issues = row.checks.filter(attention);
-    const terms = unique(issues.map(concern));
-    const text = (status === 'confirmed_conflict' ? 'Conflict' : 'Verify') + ' · ' +
-        terms.slice(0,3).join(', ') + (terms.length>3 ? ' and '+(terms.length-3)+' more' : '');
     const b = btn('', event => {
         event.stopPropagation();
         event.preventDefault();
-        open(row,b);
-    }, 'fra-row-action' + (issues.length ? ' actionable' : ''));
+        open(row,b,{sources:rows});
+    }, 'fra-row-action' + (lines.length ? ' actionable' : ''));
     b.append(marker(status,false));
-    if (issues.length) b.append(text);
-    b.title = 'Food rule details for '+row.ingredient+' · '+(issues.length ? text : statuses[status][0]);
+    if (lines.length) {
+        const copy = el('span','fra-warning-copy');
+        for (const line of lines) copy.append(el('span',statuses[line.status][2],line.text));
+        b.append(copy);
+    }
+    if (status === 'confirmed_conflict') b.dataset.severity = 'conflict';
+    else if (lines.length || row.composition_state === 'failed' ||
+        row.checks.some(c=>c.status==='preference_not_met')) b.dataset.severity = 'review';
+    b.title = 'Food rule details for '+row.ingredient+' · '+(lines.map(line=>line.text).join(' · ') || statuses[status][0]);
+    b.setAttribute('aria-haspopup','dialog');
     b.setAttribute('aria-label',b.title);
     return b;
 }
@@ -353,7 +393,7 @@ function assessmentTooltips(box) {
 
 export const packageCameraIcon = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 6h4l2-3h6l2 3h4a1 1 0 0 1 1 1v12H2V7Z"/><circle cx="12" cy="12" r="4"/></svg>';
 
-export function openAssessment({actions, title, focus, recheck, origin, question, edit, reminders, productScan}) {
+export function openAssessment({actions, title, focus, sources, recheck, origin, question, edit, reminders, productScan}) {
     const {report,message} = actions;
     const {matrix,enabled,eligible,ingredients} = report;
     const alternatives = matrix.rows.filter(r=>r.alternative || r.nested);
@@ -493,6 +533,23 @@ export function openAssessment({actions, title, focus, recheck, origin, question
         detail.replaceChildren(back,heading,summary,el('div','fra-muted',
             [row.alternative && 'Alternative',row.nested && row.path,qty(row),
                 complete+' of '+row.checks.length+' checks completed'].filter(Boolean).join(' · ')));
+        if (sources?.length > 1 && sources.includes(row)) {
+            const label = el('label','fra-source','Ingredient source');
+            const select = el('select');
+            for (const [i,source] of sources.entries()) {
+                const status = previewWarning(source);
+                const option = el('option','',[i+1+' of '+sources.length,qty(source),name(source),
+                    status && statuses[status][0]].filter(Boolean).join(' · '));
+                option.selected = source === row;
+                select.append(option);
+            }
+            select.onchange = () => {
+                showDetail(sources[select.selectedIndex]);
+                detail.querySelector('.fra-source select').focus({preventScroll:true});
+            };
+            label.append(select);
+            detail.append(label);
+        }
         const tools = el('div','fra-detail-tools');
         if (scan && (row.position || row.package_parent)) tools.append(scanTools(row));
         if (row.position) {

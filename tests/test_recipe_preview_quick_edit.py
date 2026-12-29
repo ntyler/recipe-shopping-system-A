@@ -15,7 +15,7 @@ from test_recipe_save_backend import RECIPE_SAVE_TEST_USER_ID, configure_recipe_
 def run_quick_edit(monkeypatch, tmp_path, scenario, nutrition=None, url="https://example.test/quick-edit",
                    instructions=None, equipment=None, ingredients=None, initial_cookbook=None, master_ingredients=None,
                    cover_image=None, master_equipment=None, cookbook_sections=None, direct_preview=False, setup_masters=None,
-                   recipe_title="Corn Spoon Bread", servings="12 servings", has_touch=False):
+                   recipe_title="Corn Spoon Bread", servings="12 servings", has_touch=False, classifications=None):
     configure_recipe_save_storage(monkeypatch, tmp_path)
     if master_equipment:
         recipe_master_data_service.sync_recipe_master_records(
@@ -37,6 +37,8 @@ def run_quick_edit(monkeypatch, tmp_path, scenario, nutrition=None, url="https:/
                             cookbook_service.cookbook_recipe_assignment_for_url)
         book = cookbook_service.create_cookbook(initial_cookbook)
         cookbook_service.move_recipes_to_cookbook(book["id"], [url])
+        if classifications:
+            cookbook_service.update_cookbook_recipe_categories(book["id"], url, classifications)
         for name, sections in (cookbook_sections or {}).items():
             target = book if name == initial_cookbook else cookbook_service.create_cookbook(name)
             rows = [{"name": f"Recipe {i}", "url": f"https://example.test/{target['id']}/{i}",
@@ -49,7 +51,8 @@ def run_quick_edit(monkeypatch, tmp_path, scenario, nutrition=None, url="https:/
                 ingredients=ingredients, nutrition=nutrition or {}, cover_image=cover_image or {},
                 equipment=equipment or [{"equipment": "oven"}, {"equipment": "whisk"}],
                 instructions=instructions or [{"instruction": "Preheat oven.", "time": "5 min", "equipment_used": ["oven"]},
-                                              {"instruction": "Mix ingredients."}], prep_time="5 min", cook_time="40 min")
+                                              {"instruction": "Mix ingredients."}], prep_time="5 min", cook_time="40 min",
+                **(classifications or {}))
     app = create_app({"TESTING": True})
 
     @app.get("/test-quick-edit")
@@ -66,6 +69,240 @@ IMAGE_FIXTURE = r"""
         const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
         await page.route('**/static/test-*.png', route => route.fulfill({contentType:'image/png',body:png}));
 """
+
+
+CLASSIFICATIONS = dict(cuisine="Peruvian", cuisine_tags=["Peruvian"], dietary_preferences=["🍽️ Flexible"],
+                       meal_type="🥟 Appetizer", main_ingredient="🥔 Potatoes", cooking_method="🍲 Stovetop / Boiled",
+                       dietary_preference="🍽️ Flexible", custom_categories=["Creamy", "Spicy", "Potato Dish"])
+
+
+def test_quick_classification_layout(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(5000);
+        assert.match(page.url(), /\/recipe\/edit/);
+        assert(await page.title());
+        assert.equal(await page.locator('vite-error-overlay, nextjs-portal').count(), 0);
+        await click('Edit classification and tags');
+        const picker = dialog.locator('[data-tags=cuisine]');
+        const trigger = picker.getByRole('button',{name:'Add cuisine'});
+        const menu = picker.locator('[data-recipe-edit-multiselect-popover]');
+        const results = picker.getByRole('listbox');
+        assert.equal(await dialog.getByText('Add tag', {exact:true}).count(), 0);
+        assert.equal(await picker.locator('.recipe-edit-tag-chip .recipe-edit-cuisine-icon').count(), 1);
+        const shot = async name => {
+            if (process.env.CLASSIFICATION_SHOTS) await page.screenshot({animations:'disabled',
+                path:require('node:path').join(process.env.CLASSIFICATION_SHOTS, name + '.png')
+            });
+        };
+        const painted = () => page.evaluate(() => new Promise(done =>
+            requestAnimationFrame(() => requestAnimationFrame(done))));
+        for (const width of [320,375,390,430,768,1024,1440]) {
+            await page.setViewportSize({width, height:width===320 ? 568 : width<500 ? 844 : 900});
+            for (const theme of ['dark','light']) {
+                await page.evaluate(value => {
+                    window.aiPantryTheme.setPreference(value);
+                    document.getSelection()?.removeAllRanges();
+                }, theme);
+                await painted();
+                await shot(`closed-${width}-${theme}`);
+                assert(await dialog.evaluate(el => el.querySelector('form').clientWidth >= el.clientWidth - 1 &&
+                    [el,el.querySelector('.quick-fields')].every(box => box.scrollWidth <= box.clientWidth + 1)));
+                await trigger.tap();
+                await results.waitFor();
+                await painted();
+                await shot(`open-${width}-${theme}`);
+                assert(await menu.evaluate(el => {
+                    const rect = el.getBoundingClientRect();
+                    const footer = el.closest('form').querySelector('footer').getBoundingClientRect();
+                    const list = el.querySelector('[role=listbox]').getBoundingClientRect();
+                    return rect.top >= 0 && rect.left >= 0 && rect.right <= innerWidth + 1 &&
+                        rect.bottom <= footer.top + 1 && footer.bottom <= innerHeight + 1 &&
+                        list.height >= 36 && el.scrollWidth <= el.clientWidth + 1;
+                }), `Check dropdown bounds at ${width} ${theme}`);
+                assert.equal(await results.getByRole('option',{name:/Peruvian/,selected:true}).count(),1);
+                await trigger.tap();
+                assert(await menu.isHidden());
+            }
+        }
+        await page.setViewportSize({width:390,height:370});
+        await trigger.tap();
+        await painted();
+        await shot('keyboard');
+        assert(await picker.getByRole('combobox').isVisible());
+        await picker.getByRole('combobox').fill('mex');
+        await results.getByRole('option',{name:'Mexican'}).tap();
+        await picker.getByRole('button',{name:'Done'}).tap();
+        await click('Cancel',dialog);
+        assert.equal(await snapshot(),draft);
+        assert.equal(saves,0);
+    """, classifications=CLASSIFICATIONS, has_touch=True, initial_cookbook="Dinner")
+
+
+def test_quick_classification_draft_history_and_save(monkeypatch, tmp_path):
+    saved = run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(5500);
+        const open = () => click('Edit classification and tags');
+        const group = kind => dialog.locator('[data-tags=' + kind + ']');
+        const cuisine = group('cuisine'), dietary = group('dietary'), custom = group('custom');
+        const add = root => root.locator('[data-recipe-edit-multiselect-trigger]').click();
+        const chips = root => root.locator('.recipe-edit-tag-chip-label').allTextContents();
+        const search = root => root.getByRole('combobox');
+        const labels = preview.locator('.recipe-preview-tags');
+        const choose = async (root, name) => {
+            await search(root).fill(name);
+            await root.getByRole('option',{name:new RegExp(name,'i')}).first().click();
+        };
+        await open();
+        assert.deepEqual(await chips(custom), ['Creamy','Spicy','Potato Dish']);
+        await add(cuisine);
+        await search(cuisine).fill('unmatched cuisine');
+        assert(await cuisine.getByText('No matching cuisines').isVisible());
+        await search(cuisine).press('Escape');
+        assert(await dialog.isVisible() && await search(cuisine).isHidden());
+        assert(await cuisine.locator('[aria-expanded=false]:focus').count());
+        await add(cuisine);
+        await search(cuisine).fill('mex');
+        await search(cuisine).press('ArrowDown');
+        await page.keyboard.press('Enter');
+        assert.deepEqual(await chips(cuisine), ['Peruvian','Mexican']);
+        assert.equal(await cuisine.getByRole('option',{selected:true}).count(),2);
+        await search(cuisine).fill('  MEXICAN ');
+        await search(cuisine).press('Enter');
+        assert.deepEqual(await chips(cuisine), ['Peruvian','Mexican']);
+        await click('Remove cuisine category Mexican',cuisine);
+        await choose(cuisine,'Italian');
+        await dietary.getByText('Dietary preferences', {exact:true}).click();
+        assert(await search(cuisine).isHidden());
+        await add(custom);
+        await search(custom).fill('Dinner');
+        await custom.getByRole('option',{name:/Use .* in Meal Type/}).click();
+        assert.match(await dialog.locator('[name=meal_type]').inputValue(),/Dinner/);
+        await add(custom);
+        await search(custom).fill('Mexican');
+        await custom.getByRole('option',{name:/Use .* in Cuisine Categories/}).click();
+        assert.deepEqual(await chips(cuisine), ['Peruvian','Italian','Mexican']);
+        assert.equal(await dialog.getByRole('listbox').count(),1);
+        await click('Done',cuisine);
+        assert.equal(await snapshot(), draft);
+        await click('Close',dialog);
+        assert.equal(await snapshot(), draft);
+        await open();
+        assert.deepEqual(await chips(cuisine), ['Peruvian']);
+        assert.match(await dialog.locator('[name=meal_type]').inputValue(),/Appetizer/);
+        await add(cuisine);
+        await choose(cuisine,'Mexican');
+        await click('Done',cuisine);
+        await add(dietary);
+        await choose(dietary,'Vegetarian');
+        assert.equal(await dietary.getByRole('option',{selected:true}).count(),2);
+        await click('Done',dietary);
+        await add(custom);
+        await search(custom).fill('invalid;tag');
+        await search(custom).press('Enter');
+        assert.equal((await chips(custom)).length,3);
+        await search(custom).fill('comfort food');
+        await custom.getByRole('option',{name:/Create .*Comfort Food/}).click();
+        await search(custom).fill('COMFORT  FOOD');
+        await search(custom).press('Enter');
+        assert.deepEqual(await chips(custom),['Creamy','Spicy','Potato Dish','Comfort Food']);
+        await click('Remove custom tag Spicy', custom);
+        await click('Done',custom);
+        assert.equal(await snapshot(),draft);
+        await render('Done',dialog);
+        const updated = await snapshot();
+        assert.notEqual(updated,draft);
+        assert.equal(await labels.locator('.recipe-preview-cuisine').count(),2);
+        assert.match(await labels.innerText(),/Vegetarian/);
+        assert.match(await labels.innerText(),/Comfort Food/);
+        assert.equal(await page.locator('#recipeEditCategoryCuisine').inputValue(),'Peruvian');
+        await render('Undo');
+        assert.equal(await snapshot(),draft);
+        await render('Redo');
+        assert.equal(await snapshot(),updated);
+        assert.equal(saves,0);
+        // Cookbook metadata is a separate write, only permitted at explicit save.
+        let categoryWrites = 0;
+        await page.route('**/api/cookbooks/*/recipe_categories*', route => {
+            assert.equal(route.request().method(), 'POST');
+            categoryWrites++;
+            return route.continue();
+        });
+        page.on('dialog', prompt => prompt.accept());
+        await click('Save Changes');
+        await click('Save Without PDF', page);
+        await preview.locator('[data-preview-action=edit]:visible').waitFor();
+        await ready();
+        assert.equal(saves,1);
+        assert(categoryWrites > 0);
+        await page.reload();
+        await ready();
+        await render('Quick Edit');
+        await open();
+        assert.deepEqual(await chips(cuisine),['Peruvian','Mexican']);
+        assert.deepEqual(await chips(custom),['Creamy','Potato Dish','Comfort Food']);
+        assert.equal((await chips(dietary)).length,2);
+    """, classifications=CLASSIFICATIONS, initial_cookbook="Dinner")
+    assert saved["cuisine_tags"] == ["Peruvian", "Mexican"]
+    assert saved["description"] == "Earlier editor draft"
+
+
+def test_classification_editor_and_registry_refresh(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(8000);
+        const logs = [];
+        const quickEditScripts = [];
+        page.on('response', response => {
+            if (new URL(response.url()).pathname === '/static/js/recipe-preview-edit.js') {
+                quickEditScripts.push(response);
+            }
+        });
+        page.on('console', msg => {
+            if (['error','warning'].includes(msg.type())) logs.push(msg.text());
+        });
+        await page.goto(base + '/test-quick-edit#recipe-editor');
+        await page.locator('#recipeEditIngredientCount').filter({hasText:/\(10\)/}).waitFor();
+        await page.locator('[data-recipe-edit-tab=recipeinformation]').click();
+        const editor = page.locator('[data-recipe-edit-multiselect-field=cuisine]');
+        const editorValues = page.locator('#recipeEditCuisineTags');
+        await click('Add cuisine',editor);
+        await editor.getByRole('option',{name:'Italian'}).click();
+        assert.equal(await editorValues.inputValue(), 'Peruvian, Italian');
+        await click('Done',editor);
+        await render('Preview Recipe', page);
+        await render('Quick Edit');
+        // The server only marks the current content-versioned URL immutable.
+        assert.equal(quickEditScripts.length, 1);
+        assert.match(quickEditScripts[0].headers()['cache-control'], /immutable/);
+        const original = await snapshot();
+        await click('Edit classification and tags');
+        const picker = dialog.locator('[data-tags=cuisine]');
+        await click('Add cuisine',picker);
+        await picker.getByRole('option',{name:'Mexican'}).click();
+        const manage = picker.getByRole('link',{name:/Manage Cuisine Categories/});
+        assert.equal(await manage.getAttribute('href'),await editor.locator('a').getAttribute('href'));
+        assert.equal(await manage.getAttribute('target'),'_blank');
+        const [tab] = await Promise.all([page.waitForEvent('popup'),manage.click()]);
+        await tab.waitForURL('**/admin/master-data/cuisine-categories**');
+        await tab.close();
+        await page.bringToFront();
+        // Simulate a registry addition without modifying a workspace.
+        await page.route('**/api/master-data/cuisine-categories*', route => route.fulfill({
+            json:{categories:[{value:'Peruvian',icon:'flag:pe'},{value:'Italian',icon:'flag:it'},
+                {value:'Mexican',icon:'flag:mx'},{value:'New cuisine',icon:'flag:jp'}]}
+        }));
+        await page.evaluate(async () => {
+            await refreshRecipeEditCuisineCategoryRegistry();
+            window.dispatchEvent(new Event('focus'));
+        });
+        if (!await picker.getByRole('listbox').isVisible()) await click('Add cuisine',picker);
+        await picker.getByRole('option',{name:'New cuisine'}).waitFor();
+        assert.equal(await picker.getByRole('option',{selected:true}).count(),3);
+        assert.equal(await snapshot(),original);
+        await click('Cancel',dialog);
+        assert.equal(await snapshot(),original);
+        assert.equal(saves,0);
+        assert.deepEqual(logs,[]);
+    """, direct_preview=True, classifications=CLASSIFICATIONS, initial_cookbook="Dinner")
 
 
 def test_equipment_picker_floats_without_moving_the_dialog(monkeypatch, tmp_path):

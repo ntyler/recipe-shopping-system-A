@@ -28410,7 +28410,8 @@ function updateRecipeEditCuisineRegistryOptions(
         choices.map(value => [value, displayLabelFor(value), iconFor(value)]),
     );
     const optionsChanged = source.dataset.recipeEditCuisineRegistrySignature !== signature;
-    rebaseRecipeEditCuisineAliasBaselines(aliases);
+    const draft = document.querySelector?.("dialog.quick-recipe-classification[open]");
+    if (!draft) rebaseRecipeEditCuisineAliasBaselines(aliases);
     if (!optionsChanged && !selectionChanged) return false;
 
     if (optionsChanged) {
@@ -28424,7 +28425,11 @@ function updateRecipeEditCuisineRegistryOptions(
         source.replaceChildren(...options);
         source.dataset.recipeEditCuisineRegistrySignature = signature;
     }
-    if (selectionChanged) {
+    if (draft) {
+        // Refresh choices while managing categories without writing through
+        // the dialog into the underlying recipe or its saved snapshot.
+        draft.dispatchEvent(new CustomEvent("cuisine-options-changed", { detail: aliases }));
+    } else if (selectionChanged) {
         setRecipeEditCuisineCategories(canonicalSelected, { notify: false });
     } else {
         renderRecipeEditMultiselect("cuisine");
@@ -28660,615 +28665,648 @@ function recipeEditStructuredCategoryMatch(value) {
     return null;
 }
 
-function recipeEditMultiselectParts(kind) {
-    const field = recipeEditMultiselectField(kind);
-    if (!field) return null;
-    const control = field.querySelector("[data-recipe-edit-multiselect-control]");
-    const chips = field.querySelector("[data-recipe-edit-multiselect-chips]");
-    const trigger = field.querySelector("[data-recipe-edit-multiselect-trigger]");
-    const popover = field.querySelector("[data-recipe-edit-multiselect-popover]");
-    const search = field.querySelector("[data-recipe-edit-multiselect-search]");
-    const listbox = field.querySelector("[data-recipe-edit-multiselect-listbox]");
-    const status = field.querySelector("[data-recipe-edit-multiselect-status]");
-    const done = field.querySelector("[data-recipe-edit-multiselect-done]");
-    return control && chips && trigger && popover && search && listbox && status
-        ? { field, control, chips, trigger, popover, search, listbox, status, done }
-        : null;
-}
-
-function announceRecipeEditMultiselect(kind, message) {
-    const parts = recipeEditMultiselectParts(kind);
-    if (!parts) return;
-    parts.status.textContent = "";
-    window.requestAnimationFrame(() => {
-        const current = recipeEditMultiselectParts(kind);
-        if (current) current.status.textContent = message;
-    });
-}
-
-function positionRecipeEditMultiselectPopover(kind) {
-    const parts = recipeEditMultiselectParts(kind);
-    if (!parts || parts.popover.hidden) return;
-    parts.field.classList.remove("is-flipped");
-    parts.popover.style.removeProperty("--recipe-edit-multiselect-popover-max-height");
-    const controlRect = parts.control.getBoundingClientRect();
-    const viewportHeight = window.visualViewport?.height || window.innerHeight;
-    let safeTop = 8;
-    let safeBottom = viewportHeight - 8;
-    const topbar = document.querySelector(".app-topbar");
-    if (topbar) {
-        const topbarRect = topbar.getBoundingClientRect();
-        const topbarStyle = window.getComputedStyle(topbar);
-        if (
-            topbarStyle.display !== "none"
-            && topbarStyle.visibility !== "hidden"
-            && topbarRect.height > 0
-            && topbarRect.top <= safeTop
-            && topbarRect.bottom > safeTop
-        ) {
-            safeTop = topbarRect.bottom + 8;
-        }
-    }
-    const bottomNav = document.querySelector(".app-mobile-bottom-nav");
-    if (bottomNav) {
-        const navRect = bottomNav.getBoundingClientRect();
-        const navStyle = window.getComputedStyle(bottomNav);
-        if (
-            navStyle.display !== "none"
-            && navStyle.visibility !== "hidden"
-            && navRect.height > 0
-            && navRect.top < safeBottom
-        ) {
-            safeBottom = navRect.top - 8;
-        }
-    }
-    const availableBelow = Math.max(0, safeBottom - controlRect.bottom - 6);
-    const availableAbove = Math.max(0, controlRect.top - safeTop - 6);
-    const naturalHeight = parts.popover.scrollHeight;
-    const flip = naturalHeight > availableBelow && availableAbove > availableBelow;
-    parts.field.classList.toggle("is-flipped", flip);
-    const availableHeight = Math.floor(flip ? availableAbove : availableBelow);
-    parts.popover.style.setProperty(
-        "--recipe-edit-multiselect-popover-max-height",
-        `${availableHeight}px`,
-    );
-}
-
+// The form and Quick Edit use the same picker, with different value stores.
+// Only the open instance receives document-level dismissal and positioning events.
+let activeRecipeMultiselect = null;
 let recipeEditMultiselectPositionFrame = 0;
 
 function scheduleRecipeEditMultiselectPopoverPosition() {
-    if (recipeEditMultiselectPositionFrame) return;
+    if (!activeRecipeMultiselect || recipeEditMultiselectPositionFrame) return;
     recipeEditMultiselectPositionFrame = window.requestAnimationFrame(() => {
         recipeEditMultiselectPositionFrame = 0;
-        document.querySelectorAll("[data-recipe-edit-multiselect-field].is-open").forEach(field => {
-            positionRecipeEditMultiselectPopover(field.dataset.recipeEditMultiselectField);
-        });
+        activeRecipeMultiselect?.position();
     });
 }
 
-function openRecipeEditMultiselect(kind, options = {}) {
-    const parts = recipeEditMultiselectParts(kind);
-    if (!parts) return;
-    document.querySelectorAll("[data-recipe-edit-multiselect-field].is-open").forEach(openField => {
-        if (openField !== parts.field) {
-            closeRecipeEditMultiselect(openField.dataset.recipeEditMultiselectField);
-        }
-    });
-    parts.field.classList.add("is-open");
-    parts.popover.hidden = false;
-    parts.listbox.hidden = false;
-    parts.trigger.setAttribute("aria-expanded", "true");
-    parts.search.setAttribute("aria-expanded", "true");
-    renderRecipeEditMultiselectOptions(kind);
-    positionRecipeEditMultiselectPopover(kind);
-    if (options.focus !== false) {
-        window.requestAnimationFrame(() => {
-            const current = recipeEditMultiselectParts(kind);
-            current?.search.focus({ preventScroll: true });
-            current?.search.select?.();
-        });
+function dismissOutsideRecipeMultiselect(event) {
+    if (activeRecipeMultiselect && !activeRecipeMultiselect.field.contains(event.target)) {
+        activeRecipeMultiselect.close();
     }
 }
 
-function closeRecipeEditMultiselect(kind, options = {}) {
-    const parts = recipeEditMultiselectParts(kind);
-    if (!parts) return;
-    parts.field.classList.remove("is-open");
-    parts.popover.hidden = true;
-    parts.listbox.hidden = true;
-    parts.trigger.setAttribute("aria-expanded", "false");
-    parts.search.setAttribute("aria-expanded", "false");
-    parts.search.removeAttribute("aria-activedescendant");
-    parts.field.classList.remove("is-flipped");
-    parts.popover.style.removeProperty("--recipe-edit-multiselect-popover-max-height");
-    if (options.resetSearch !== false) parts.search.value = "";
-    if (options.focusTrigger || options.focus) {
-        parts.trigger.focus({ preventScroll: true });
-    }
-}
+document.addEventListener("pointerdown", dismissOutsideRecipeMultiselect);
+document.addEventListener("focusin", dismissOutsideRecipeMultiselect);
+document.addEventListener("scroll", scheduleRecipeEditMultiselectPopoverPosition, true);
+window.addEventListener("resize", scheduleRecipeEditMultiselectPopoverPosition);
+window.visualViewport?.addEventListener("resize", scheduleRecipeEditMultiselectPopoverPosition);
+window.visualViewport?.addEventListener("scroll", scheduleRecipeEditMultiselectPopoverPosition);
 
-function recipeEditCuisineIconVisual(icon) {
-    const token = normalizeRecipeEditTagText(icon);
-    const createVisual = window.CuisineIconVisuals?.create;
-    if (!token || typeof createVisual !== "function") return null;
-    const visual = createVisual(token);
-    if (!visual) return null;
-    visual.classList.add("recipe-edit-cuisine-icon");
-    return visual;
-}
-
-function recipeEditMultiselectOptionButton(
-    text,
-    className = "",
-    selected = false,
-    icon = "",
-) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = `recipe-edit-multiselect-option ${className}`.trim();
-    button.setAttribute("role", "option");
-    button.setAttribute("aria-selected", selected ? "true" : "false");
-    if (selected) {
-        button.classList.add("is-selected");
-        button.setAttribute("aria-label", `${text}, selected`);
-    }
-    button.tabIndex = -1;
-    const content = document.createElement("span");
-    content.className = "recipe-edit-multiselect-option-content";
-    const visual = recipeEditCuisineIconVisual(icon);
-    if (visual) content.appendChild(visual);
-    const label = document.createElement("span");
-    label.className = "recipe-edit-multiselect-option-label";
-    label.textContent = text;
-    content.appendChild(label);
-    button.appendChild(content);
-    return button;
-}
-
-function renderRecipeEditMultiselectOptions(kind) {
-    const parts = recipeEditMultiselectParts(kind);
-    if (!parts) return;
-    const query = normalizeRecipeEditTagText(parts.search.value);
-    const queryKey = recipeEditTagKey(query);
-    const queryText = query.toLocaleLowerCase();
-    const invalidCustomTag = kind === "custom"
-        && recipeEditCustomTagHasDelimiter(parts.search.value);
-    const selectedKeys = new Set(recipeEditMultiselectValues(kind).map(recipeEditTagKey));
-    const choices = uniqueRecipeEditMultiselectValues(
-        [...recipeEditMultiselectOptions(kind), ...recipeEditMultiselectValues(kind)],
-        kind,
-    ).filter(value => {
-        const key = recipeEditTagKey(value);
-        const label = recipeEditMultiselectDisplayLabel(kind, value);
-        const labelKey = recipeEditTagKey(label);
-        const icon = kind === "cuisine" ? recipeEditMultiselectIcon(kind, value) : "";
-        const iconKey = recipeEditTagKey(icon);
-        if (!queryText) return true;
-        return (
-            (queryKey && (
-                key.includes(queryKey)
-                || labelKey.includes(queryKey)
-                || iconKey.includes(queryKey)
-            ))
-            || value.toLocaleLowerCase().includes(queryText)
-            || label.toLocaleLowerCase().includes(queryText)
-            || icon.toLocaleLowerCase().includes(queryText)
-        );
-    });
-    const buttons = choices.map(value => {
-        const label = recipeEditMultiselectDisplayLabel(kind, value);
-        const icon = kind === "cuisine" ? recipeEditMultiselectIcon(kind, value) : "";
-        const button = recipeEditMultiselectOptionButton(
-            label,
-            "",
-            selectedKeys.has(recipeEditTagKey(value)),
-            icon,
-        );
-        button.dataset.recipeEditMultiselectValue = value;
-        return button;
-    });
-
-    if (kind === "custom" && query) {
-        const structured = recipeEditStructuredCategoryMatch(query);
-        const exactSaved = recipeEditMultiselectOptions("custom")
-            .some(value => recipeEditTagKey(value) === queryKey);
-        const alreadySelected = selectedKeys.has(queryKey);
-        if (structured) {
-            const button = recipeEditMultiselectOptionButton(
-                `Use “${structured.value}” in ${structured.label}`,
-                "is-structured-suggestion",
-            );
-            button.dataset.recipeEditStructuredField = structured.field;
-            button.dataset.recipeEditStructuredValue = structured.value;
-            if (structured.kind) button.dataset.recipeEditStructuredKind = structured.kind;
-            buttons.push(button);
-        }
-        if (!exactSaved && !alreadySelected && !invalidCustomTag) {
-            const normalized = normalizeRecipeEditCustomTag(query);
-            if (recipeEditTagKey(normalized)) {
-                const button = recipeEditMultiselectOptionButton(
-                    `Create “${normalized}”`,
-                    "is-create-action",
-                );
-                button.dataset.recipeEditCreateTag = normalized;
-                buttons.unshift(button);
-            }
-        }
+function createRecipeMultiselectPicker({
+    idPrefix,
+    field: recipeEditMultiselectField,
+    values: recipeEditMultiselectValues,
+    setValues: setRecipeEditMultiselectValues,
+    source: recipeEditMultiselectSource,
+    singleControl,
+    management,
+    position,
+}) {
+    function recipeEditMultiselectParts(kind) {
+        const field = recipeEditMultiselectField(kind);
+        if (!field) return null;
+        const control = field.querySelector("[data-recipe-edit-multiselect-control]");
+        const chips = field.querySelector("[data-recipe-edit-multiselect-chips]");
+        const trigger = field.querySelector("[data-recipe-edit-multiselect-trigger]");
+        const popover = field.querySelector("[data-recipe-edit-multiselect-popover]");
+        const search = field.querySelector("[data-recipe-edit-multiselect-search]");
+        const listbox = field.querySelector("[data-recipe-edit-multiselect-listbox]");
+        const status = field.querySelector("[data-recipe-edit-multiselect-status]");
+        const done = field.querySelector("[data-recipe-edit-multiselect-done]");
+        return control && chips && trigger && popover && search && listbox && status
+            ? { field, control, chips, trigger, popover, search, listbox, status, done }
+            : null;
     }
 
-    if (!buttons.length) {
-        const empty = document.createElement("div");
-        empty.className = "recipe-edit-multiselect-empty";
-        empty.textContent = invalidCustomTag
-            ? "Create one tag at a time; commas and semicolons separate tags."
-            : recipeEditMultiselectCopy(kind).empty;
-        parts.listbox.replaceChildren(empty);
-    } else {
-        parts.listbox.replaceChildren(...buttons);
-    }
-    if (parts.field.classList.contains("is-open")) {
-        scheduleRecipeEditMultiselectPopoverPosition();
-    }
-}
-
-function selectRecipeEditMultiselectValue(kind, value) {
-    const parts = recipeEditMultiselectParts(kind);
-    if (kind === "custom" && recipeEditCustomTagHasDelimiter(value)) {
-        announceRecipeEditMultiselect(
-            kind,
-            "Create one tag at a time. Commas and semicolons are not part of a tag.",
-        );
-        parts?.search.focus({ preventScroll: true });
-        return false;
-    }
-    const nextValue = kind === "custom"
-        ? normalizeRecipeEditCustomTag(value)
-        : canonicalRecipeEditMultiselectValue(kind, value);
-    const copy = recipeEditMultiselectCopy(kind);
-    const nextKey = recipeEditTagKey(nextValue);
-    const nextLabel = recipeEditMultiselectDisplayLabel(kind, nextValue);
-    if (!nextKey) return false;
-    if (recipeEditMultiselectValues(kind).some(item => recipeEditTagKey(item) === nextKey)) {
-        if (parts) {
-            parts.search.value = "";
-            renderRecipeEditMultiselectOptions(kind);
-            parts.search.focus({ preventScroll: true });
-        }
-        announceRecipeEditMultiselect(kind, `${nextLabel} is already selected.`);
-        return false;
-    }
-    setRecipeEditMultiselectValues(
-        kind,
-        [...recipeEditMultiselectValues(kind), nextValue],
-        { source: CATEGORY_SOURCE_USER_SELECTED },
-    );
-    if (parts) {
-        parts.search.value = "";
-        openRecipeEditMultiselect(kind, { focus: false });
-        parts.search.focus({ preventScroll: true });
-    }
-    announceRecipeEditMultiselect(kind, `Added ${copy.chipLabel} ${nextLabel}.`);
-    return true;
-}
-
-function createRecipeEditCustomTagFromSearch() {
-    const parts = recipeEditMultiselectParts("custom");
-    if (!parts) return false;
-    const value = normalizeRecipeEditCustomTag(parts.search.value);
-    const key = recipeEditTagKey(value);
-    if (!key) return false;
-    const savedMatch = recipeEditMultiselectOptions("custom")
-        .find(option => recipeEditTagKey(option) === key);
-    return selectRecipeEditMultiselectValue("custom", savedMatch || value);
-}
-
-function useRecipeEditStructuredCategorySuggestion(button) {
-    const kind = button.dataset.recipeEditStructuredKind;
-    const value = button.dataset.recipeEditStructuredValue || "";
-    if (kind) {
-        selectRecipeEditMultiselectValue(kind, value);
-    } else {
-        closeRecipeEditMultiselect("custom");
-        const control = document.querySelector(`[name="${button.dataset.recipeEditStructuredField}"]`);
-        if (control) {
-            control.value = value;
-            control.dispatchEvent(new Event("change", { bubbles: true }));
-            control.focus({ preventScroll: true });
-        }
-    }
-}
-
-function removeRecipeEditMultiselectValue(kind, index) {
-    const values = recipeEditMultiselectValues(kind);
-    const numericIndex = Number(index);
-    if (!Number.isInteger(numericIndex) || numericIndex < 0 || numericIndex >= values.length) return;
-    const [removed] = values.splice(numericIndex, 1);
-    const removedLabel = recipeEditMultiselectDisplayLabel(kind, removed);
-    const wasOpen = recipeEditMultiselectParts(kind)?.field.classList.contains("is-open");
-    setRecipeEditMultiselectValues(kind, values, { source: CATEGORY_SOURCE_USER_SELECTED });
-    announceRecipeEditMultiselect(
-        kind,
-        `Removed ${recipeEditMultiselectCopy(kind).chipLabel} ${removedLabel}.`,
-    );
-    if (wasOpen) {
-        recipeEditMultiselectParts(kind)?.search.focus({ preventScroll: true });
-        return;
-    }
-    window.requestAnimationFrame(() => {
+    function announceRecipeEditMultiselect(kind, message) {
         const parts = recipeEditMultiselectParts(kind);
         if (!parts) return;
-        const removeButtons = Array.from(
-            parts.chips.querySelectorAll("[data-recipe-edit-multiselect-remove]"),
-        );
-        (removeButtons[Math.min(numericIndex, removeButtons.length - 1)] || parts.trigger)
-            .focus({ preventScroll: true });
-    });
-}
-
-function renderRecipeEditMultiselect(kind) {
-    const parts = recipeEditMultiselectParts(kind);
-    if (!parts) return;
-    // The preview has its own inline flag. Loading the full picker sprite for
-    // a hidden chip also makes the browser parse all of its unused symbols.
-    const deferIcons = kind === "cuisine" && !!parts.chips.closest("#recipeEditModal.is-loading-preview, #recipeEditModal[hidden]");
-    parts.chips.toggleAttribute("data-icons-pending", deferIcons);
-    const values = recipeEditMultiselectValues(kind);
-    const copy = recipeEditMultiselectCopy(kind);
-    const aiInferred = recipeEditMultiselectSource(kind) === CATEGORY_SOURCE_AI_INFERRED;
-    const chips = values.map((value, index) => {
-        const label = recipeEditMultiselectDisplayLabel(kind, value);
-        const chip = document.createElement("span");
-        chip.className = "recipe-edit-tag-chip";
-        if (aiInferred) chip.classList.add("is-ai-inferred");
-        if (kind === "cuisine" && !deferIcons) {
-            const visual = recipeEditCuisineIconVisual(recipeEditMultiselectIcon(kind, value));
-            if (visual) chip.appendChild(visual);
-        }
-        const text = document.createElement("span");
-        text.className = "recipe-edit-tag-chip-label";
-        text.textContent = label;
-        chip.appendChild(text);
-        const remove = document.createElement("button");
-        remove.type = "button";
-        remove.dataset.recipeEditMultiselectRemove = String(index);
-        remove.setAttribute("aria-label", `Remove ${copy.chipLabel} ${label}`);
-        remove.innerHTML = document.querySelector('[data-recipe-metadata-icon="x"]')?.innerHTML || "&times;";
-        chip.appendChild(remove);
-        return chip;
-    });
-    parts.chips.replaceChildren(...chips);
-    if (parts.field.classList.contains("is-open")) renderRecipeEditMultiselectOptions(kind);
-}
-
-function moveRecipeEditMultiselectOptionFocus(parts, current, offset) {
-    const options = Array.from(parts.listbox.querySelectorAll("[role='option']"));
-    if (!options.length) return;
-    const index = Math.max(0, options.indexOf(current));
-    options[(index + offset + options.length) % options.length].focus({ preventScroll: true });
-}
-
-function handleRecipeEditMultiselectSearchKeydown(event, kind) {
-    const parts = recipeEditMultiselectParts(kind);
-    if (!parts) return;
-    const { search, listbox } = parts;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-        event.preventDefault();
-        openRecipeEditMultiselect(kind, { focus: false });
-        const options = Array.from(listbox.querySelectorAll("[role='option']"));
-        options[event.key === "ArrowDown" ? 0 : options.length - 1]?.focus({ preventScroll: true });
-    } else if (event.key === "Enter") {
-        event.preventDefault();
-        const queryKey = recipeEditTagKey(search.value);
-        if (!queryKey) return;
-        const options = Array.from(listbox.querySelectorAll("[role='option']"));
-        const exactOption = options.find(option => (
-            recipeEditTagKey(option.dataset.recipeEditMultiselectValue) === queryKey
-        ));
-        if (exactOption) {
-            exactOption.click();
-        } else if (kind === "custom" && queryKey) {
-            createRecipeEditCustomTagFromSearch();
-        } else {
-            options.find(option => !option.classList.contains("is-selected"))?.click();
-        }
-    } else if (event.key === "Escape") {
-        event.preventDefault();
-        closeRecipeEditMultiselect(kind, { focusTrigger: true });
-    } else if (event.key === "Backspace" && !search.value) {
-        const values = recipeEditMultiselectValues(kind);
-        if (values.length) removeRecipeEditMultiselectValue(kind, values.length - 1);
-    }
-}
-
-function initializeRecipeEditMultiselectField(field, kind) {
-    if (!field || field.dataset.recipeEditMultiselectInitialized === "true") return;
-    field.dataset.recipeEditMultiselectInitialized = "true";
-    field.classList.add("recipe-edit-multiselect-field");
-    const copy = recipeEditMultiselectCopy(kind);
-    const control = document.createElement("div");
-    control.className = "recipe-edit-multiselect-control recipe-edit-metadata-value";
-    control.dataset.recipeEditMultiselectControl = "";
-    const chips = document.createElement("div");
-    chips.className = "recipe-edit-multiselect-chips";
-    chips.dataset.recipeEditMultiselectChips = "";
-    const trigger = document.createElement("button");
-    trigger.type = "button";
-    trigger.id = `recipeEdit${kind.charAt(0).toUpperCase() + kind.slice(1)}Add`;
-    trigger.className = "recipe-edit-multiselect-trigger";
-    trigger.dataset.recipeEditMultiselectTrigger = "";
-    trigger.setAttribute("aria-label", copy.addLabel);
-    trigger.setAttribute("aria-haspopup", "listbox");
-    trigger.setAttribute("aria-expanded", "false");
-    trigger.title = copy.addLabel;
-    trigger.innerHTML = '<span aria-hidden="true">+</span>';
-    const popover = document.createElement("div");
-    popover.id = `${trigger.id}Popover`;
-    popover.className = "recipe-edit-multiselect-popover";
-    popover.dataset.recipeEditMultiselectPopover = "";
-    popover.hidden = true;
-    trigger.setAttribute("aria-controls", popover.id);
-    const searchWrap = document.createElement("div");
-    searchWrap.className = "recipe-edit-multiselect-search-wrap";
-    const search = document.createElement("input");
-    search.type = "search";
-    search.id = `recipeEdit${kind.charAt(0).toUpperCase() + kind.slice(1)}Search`;
-    search.className = "recipe-edit-multiselect-search";
-    search.dataset.recipeEditMultiselectSearch = "";
-    search.placeholder = copy.placeholder;
-    search.autocomplete = "off";
-    search.spellcheck = false;
-    search.setAttribute("role", "combobox");
-    search.setAttribute("aria-autocomplete", "list");
-    search.setAttribute("aria-expanded", "false");
-    search.setAttribute("aria-label", copy.inputLabel);
-    const listbox = document.createElement("div");
-    listbox.id = `${search.id}Options`;
-    listbox.className = "recipe-edit-multiselect-options";
-    listbox.dataset.recipeEditMultiselectListbox = "";
-    listbox.setAttribute("role", "listbox");
-    listbox.setAttribute("aria-label", `${copy.inputLabel} options`);
-    listbox.setAttribute("aria-multiselectable", "true");
-    listbox.tabIndex = -1;
-    listbox.hidden = true;
-    search.setAttribute("aria-controls", listbox.id);
-    const footer = document.createElement("div");
-    footer.className = "recipe-edit-multiselect-footer";
-    const done = document.createElement("button");
-    done.type = "button";
-    done.className = "recipe-edit-multiselect-done";
-    done.dataset.recipeEditMultiselectDone = "";
-    done.textContent = "Done";
-    footer.appendChild(done);
-    const manageUrl = String(field.dataset.recipeEditMultiselectManageUrl || "").trim();
-    let manageFooter = null;
-    if (manageUrl) {
-        manageFooter = document.createElement("div");
-        manageFooter.className = "recipe-edit-multiselect-footer recipe-edit-multiselect-manage-footer";
-        const manage = document.createElement("a");
-        manage.className = "recipe-edit-multiselect-done recipe-edit-multiselect-manage";
-        manage.dataset.recipeEditMultiselectManage = "";
-        manage.href = masterDataViewerUrl(manageUrl);
-        manage.target = "_blank";
-        manage.rel = "noopener";
-        manage.textContent = field.dataset.recipeEditMultiselectManageLabel || "Manage categories...";
-        manage.setAttribute(
-            "aria-label",
-            field.dataset.recipeEditMultiselectManageAriaLabel || "Manage categories in a new tab",
-        );
-        manageFooter.appendChild(manage);
-    }
-    const status = document.createElement("div");
-    status.className = "recipe-edit-multiselect-status";
-    status.dataset.recipeEditMultiselectStatus = "";
-    status.setAttribute("role", "status");
-    status.setAttribute("aria-live", "polite");
-    status.setAttribute("aria-atomic", "true");
-    searchWrap.appendChild(search);
-    popover.append(searchWrap, listbox, footer);
-    if (manageFooter) popover.appendChild(manageFooter);
-    control.append(chips, trigger, popover, status);
-    field.appendChild(control);
-
-    trigger.addEventListener("click", () => {
-        if (trigger.getAttribute("aria-expanded") === "true") {
-            closeRecipeEditMultiselect(kind);
-        } else {
-            openRecipeEditMultiselect(kind);
-        }
-    });
-    trigger.addEventListener("keydown", event => {
-        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-            event.preventDefault();
-            openRecipeEditMultiselect(kind);
-        } else if (event.key === "Escape") {
-            event.preventDefault();
-            closeRecipeEditMultiselect(kind, { focusTrigger: true });
-        }
-    });
-    search.addEventListener("input", () => {
-        renderRecipeEditMultiselectOptions(kind);
-    });
-    search.addEventListener("keydown", event => handleRecipeEditMultiselectSearchKeydown(event, kind));
-    listbox.addEventListener("click", event => {
-        const option = event.target.closest?.("[role='option']");
-        if (!option) return;
-        if (option.dataset.recipeEditStructuredField) {
-            useRecipeEditStructuredCategorySuggestion(option);
-        } else {
-            selectRecipeEditMultiselectValue(
-                kind,
-                option.dataset.recipeEditCreateTag || option.dataset.recipeEditMultiselectValue,
-            );
-        }
-    });
-    listbox.addEventListener("keydown", event => {
-        const option = event.target.closest?.("[role='option']");
-        if (!option) return;
-        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-            event.preventDefault();
-            moveRecipeEditMultiselectOptionFocus(
-                recipeEditMultiselectParts(kind),
-                option,
-                event.key === "ArrowDown" ? 1 : -1,
-            );
-        } else if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            option.click();
-        } else if (event.key === "Escape") {
-            event.preventDefault();
-            closeRecipeEditMultiselect(kind, { focusTrigger: true });
-        } else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
-            event.preventDefault();
+        parts.status.textContent = "";
+        window.requestAnimationFrame(() => {
             const current = recipeEditMultiselectParts(kind);
-            current?.search.focus({ preventScroll: true });
-            if (current) {
-                current.search.value += event.key;
-                renderRecipeEditMultiselectOptions(kind);
-            }
-        }
-    });
-    chips.addEventListener("click", event => {
-        const remove = event.target.closest?.("[data-recipe-edit-multiselect-remove]");
-        if (remove) removeRecipeEditMultiselectValue(kind, remove.dataset.recipeEditMultiselectRemove);
-    });
-    done.addEventListener("click", () => closeRecipeEditMultiselect(kind, { focusTrigger: true }));
-    field.addEventListener("keydown", event => {
-        if (event.key === "Escape" && field.classList.contains("is-open")) {
-            event.preventDefault();
-            event.stopPropagation();
-            closeRecipeEditMultiselect(kind, { focusTrigger: true });
-        }
-    });
-    field.addEventListener("focusout", () => {
-        window.setTimeout(() => {
-            if (!field.contains(document.activeElement)) closeRecipeEditMultiselect(kind);
-        }, 0);
-    });
-    if (!document.body.dataset.recipeEditMultiselectDismissBound) {
-        document.body.dataset.recipeEditMultiselectDismissBound = "true";
-        document.addEventListener("pointerdown", event => {
-            document.querySelectorAll("[data-recipe-edit-multiselect-field].is-open").forEach(openField => {
-                if (!openField.contains(event.target)) {
-                    closeRecipeEditMultiselect(openField.dataset.recipeEditMultiselectField);
-                }
-            });
+            if (current) current.status.textContent = message;
         });
     }
-    if (!document.body.dataset.recipeEditMultiselectPositionBound) {
-        document.body.dataset.recipeEditMultiselectPositionBound = "true";
-        window.addEventListener("resize", scheduleRecipeEditMultiselectPopoverPosition);
-        window.visualViewport?.addEventListener(
-            "resize",
-            scheduleRecipeEditMultiselectPopoverPosition,
-        );
-        document.addEventListener(
-            "scroll",
-            scheduleRecipeEditMultiselectPopoverPosition,
-            true,
+
+    function positionRecipeEditMultiselectPopover(kind) {
+        const parts = recipeEditMultiselectParts(kind);
+        if (!parts || parts.popover.hidden) return;
+        if (position) {
+            position(parts);
+            return;
+        }
+        parts.field.classList.remove("is-flipped");
+        parts.popover.style.removeProperty("--recipe-edit-multiselect-popover-max-height");
+        const controlRect = parts.control.getBoundingClientRect();
+        const viewportHeight = window.visualViewport?.height || window.innerHeight;
+        let safeTop = 8;
+        let safeBottom = viewportHeight - 8;
+        const topbar = document.querySelector(".app-topbar");
+        if (topbar) {
+            const topbarRect = topbar.getBoundingClientRect();
+            const topbarStyle = window.getComputedStyle(topbar);
+            if (
+                topbarStyle.display !== "none"
+                && topbarStyle.visibility !== "hidden"
+                && topbarRect.height > 0
+                && topbarRect.top <= safeTop
+                && topbarRect.bottom > safeTop
+            ) {
+                safeTop = topbarRect.bottom + 8;
+            }
+        }
+        const bottomNav = document.querySelector(".app-mobile-bottom-nav");
+        if (bottomNav) {
+            const navRect = bottomNav.getBoundingClientRect();
+            const navStyle = window.getComputedStyle(bottomNav);
+            if (
+                navStyle.display !== "none"
+                && navStyle.visibility !== "hidden"
+                && navRect.height > 0
+                && navRect.top < safeBottom
+            ) {
+                safeBottom = navRect.top - 8;
+            }
+        }
+        const availableBelow = Math.max(0, safeBottom - controlRect.bottom - 6);
+        const availableAbove = Math.max(0, controlRect.top - safeTop - 6);
+        const naturalHeight = parts.popover.scrollHeight;
+        const flip = naturalHeight > availableBelow && availableAbove > availableBelow;
+        parts.field.classList.toggle("is-flipped", flip);
+        const availableHeight = Math.floor(flip ? availableAbove : availableBelow);
+        parts.popover.style.setProperty(
+            "--recipe-edit-multiselect-popover-max-height",
+            `${availableHeight}px`,
         );
     }
-    renderRecipeEditMultiselect(kind);
+
+    function openRecipeEditMultiselect(kind, options = {}) {
+        const parts = recipeEditMultiselectParts(kind);
+        if (!parts) return;
+        if (activeRecipeMultiselect?.field !== parts.field) {
+            activeRecipeMultiselect?.close();
+            activeRecipeMultiselect = {
+                field: parts.field,
+                close: () => closeRecipeEditMultiselect(kind),
+                position: () => positionRecipeEditMultiselectPopover(kind),
+            };
+        }
+        parts.field.classList.add("is-open");
+        parts.popover.hidden = false;
+        parts.listbox.hidden = false;
+        parts.trigger.setAttribute("aria-expanded", "true");
+        parts.search.setAttribute("aria-expanded", "true");
+        renderRecipeEditMultiselectOptions(kind);
+        positionRecipeEditMultiselectPopover(kind);
+        if (options.focus !== false) {
+            // Focus in the user gesture so mobile keyboards can open.
+            parts.search.focus({ preventScroll: true });
+            parts.search.select();
+        }
+    }
+
+    function closeRecipeEditMultiselect(kind, options = {}) {
+        const parts = recipeEditMultiselectParts(kind);
+        if (!parts) return;
+        if (activeRecipeMultiselect?.field === parts.field) activeRecipeMultiselect = null;
+        parts.field.classList.remove("is-open");
+        parts.popover.hidden = true;
+        parts.listbox.hidden = true;
+        parts.trigger.setAttribute("aria-expanded", "false");
+        parts.search.setAttribute("aria-expanded", "false");
+        parts.search.removeAttribute("aria-activedescendant");
+        parts.field.classList.remove("is-flipped");
+        parts.popover.style.removeProperty("--recipe-edit-multiselect-popover-max-height");
+        if (options.resetSearch !== false) parts.search.value = "";
+        if (options.focusTrigger || options.focus) {
+            parts.trigger.focus({ preventScroll: true });
+        }
+    }
+
+    function recipeEditCuisineIconVisual(icon) {
+        const token = normalizeRecipeEditTagText(icon);
+        const createVisual = window.CuisineIconVisuals?.create;
+        if (!token || typeof createVisual !== "function") return null;
+        const visual = createVisual(token);
+        if (!visual) return null;
+        visual.classList.add("recipe-edit-cuisine-icon");
+        return visual;
+    }
+
+    function recipeEditMultiselectOptionButton(
+        text,
+        className = "",
+        selected = false,
+        icon = "",
+    ) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = `recipe-edit-multiselect-option ${className}`.trim();
+        button.setAttribute("role", "option");
+        button.setAttribute("aria-selected", selected ? "true" : "false");
+        if (selected) {
+            button.classList.add("is-selected");
+            button.setAttribute("aria-label", `${text}, selected`);
+        }
+        button.tabIndex = -1;
+        const content = document.createElement("span");
+        content.className = "recipe-edit-multiselect-option-content";
+        const visual = recipeEditCuisineIconVisual(icon);
+        if (visual) content.appendChild(visual);
+        const label = document.createElement("span");
+        label.className = "recipe-edit-multiselect-option-label";
+        label.textContent = text;
+        content.appendChild(label);
+        button.appendChild(content);
+        return button;
+    }
+
+    function renderRecipeEditMultiselectOptions(kind) {
+        const parts = recipeEditMultiselectParts(kind);
+        if (!parts) return;
+        const query = normalizeRecipeEditTagText(parts.search.value);
+        const queryKey = recipeEditTagKey(query);
+        const queryText = query.toLocaleLowerCase();
+        const invalidCustomTag = kind === "custom"
+            && recipeEditCustomTagHasDelimiter(parts.search.value);
+        const selectedKeys = new Set(recipeEditMultiselectValues(kind).map(recipeEditTagKey));
+        const choices = uniqueRecipeEditMultiselectValues(
+            [...recipeEditMultiselectOptions(kind), ...recipeEditMultiselectValues(kind)],
+            kind,
+        ).filter(value => {
+            const key = recipeEditTagKey(value);
+            const label = recipeEditMultiselectDisplayLabel(kind, value);
+            const labelKey = recipeEditTagKey(label);
+            const icon = kind === "cuisine" ? recipeEditMultiselectIcon(kind, value) : "";
+            const iconKey = recipeEditTagKey(icon);
+            if (!queryText) return true;
+            return (
+                (queryKey && (
+                    key.includes(queryKey)
+                    || labelKey.includes(queryKey)
+                    || iconKey.includes(queryKey)
+                ))
+                || value.toLocaleLowerCase().includes(queryText)
+                || label.toLocaleLowerCase().includes(queryText)
+                || icon.toLocaleLowerCase().includes(queryText)
+            );
+        });
+        const buttons = choices.map(value => {
+            const label = recipeEditMultiselectDisplayLabel(kind, value);
+            const icon = kind === "cuisine" ? recipeEditMultiselectIcon(kind, value) : "";
+            const button = recipeEditMultiselectOptionButton(
+                label,
+                "",
+                selectedKeys.has(recipeEditTagKey(value)),
+                icon,
+            );
+            button.dataset.recipeEditMultiselectValue = value;
+            return button;
+        });
+
+        if (kind === "custom" && query) {
+            const structured = recipeEditStructuredCategoryMatch(query);
+            const exactSaved = recipeEditMultiselectOptions("custom")
+                .some(value => recipeEditTagKey(value) === queryKey);
+            const alreadySelected = selectedKeys.has(queryKey);
+            if (structured) {
+                const button = recipeEditMultiselectOptionButton(
+                    `Use “${structured.value}” in ${structured.label}`,
+                    "is-structured-suggestion",
+                );
+                button.dataset.recipeEditStructuredField = structured.field;
+                button.dataset.recipeEditStructuredValue = structured.value;
+                if (structured.kind) button.dataset.recipeEditStructuredKind = structured.kind;
+                buttons.push(button);
+            }
+            if (!exactSaved && !alreadySelected && !invalidCustomTag) {
+                const normalized = normalizeRecipeEditCustomTag(query);
+                if (recipeEditTagKey(normalized)) {
+                    const button = recipeEditMultiselectOptionButton(
+                        `Create “${normalized}”`,
+                        "is-create-action",
+                    );
+                    button.dataset.recipeEditCreateTag = normalized;
+                    buttons.unshift(button);
+                }
+            }
+        }
+
+        if (!buttons.length) {
+            const empty = document.createElement("div");
+            empty.className = "recipe-edit-multiselect-empty";
+            empty.textContent = invalidCustomTag
+                ? "Create one tag at a time; commas and semicolons separate tags."
+                : recipeEditMultiselectCopy(kind).empty;
+            parts.listbox.replaceChildren(empty);
+        } else {
+            parts.listbox.replaceChildren(...buttons);
+        }
+        if (parts.field.classList.contains("is-open")) {
+            scheduleRecipeEditMultiselectPopoverPosition();
+        }
+    }
+
+    function selectRecipeEditMultiselectValue(kind, value) {
+        const parts = recipeEditMultiselectParts(kind);
+        if (kind === "custom" && recipeEditCustomTagHasDelimiter(value)) {
+            announceRecipeEditMultiselect(
+                kind,
+                "Create one tag at a time. Commas and semicolons are not part of a tag.",
+            );
+            parts?.search.focus({ preventScroll: true });
+            return false;
+        }
+        const nextValue = kind === "custom"
+            ? normalizeRecipeEditCustomTag(value)
+            : canonicalRecipeEditMultiselectValue(kind, value);
+        const copy = recipeEditMultiselectCopy(kind);
+        const nextKey = recipeEditTagKey(nextValue);
+        const nextLabel = recipeEditMultiselectDisplayLabel(kind, nextValue);
+        if (!nextKey) return false;
+        if (recipeEditMultiselectValues(kind).some(item => recipeEditTagKey(item) === nextKey)) {
+            if (parts) {
+                parts.search.value = "";
+                renderRecipeEditMultiselectOptions(kind);
+                parts.search.focus({ preventScroll: true });
+            }
+            announceRecipeEditMultiselect(kind, `${nextLabel} is already selected.`);
+            return false;
+        }
+        setRecipeEditMultiselectValues(
+            kind,
+            [...recipeEditMultiselectValues(kind), nextValue],
+            { source: CATEGORY_SOURCE_USER_SELECTED },
+        );
+        if (parts) {
+            parts.search.value = "";
+            openRecipeEditMultiselect(kind, { focus: false });
+            parts.search.focus({ preventScroll: true });
+        }
+        announceRecipeEditMultiselect(kind, `Added ${copy.chipLabel} ${nextLabel}.`);
+        return true;
+    }
+
+    function createRecipeEditCustomTagFromSearch() {
+        const parts = recipeEditMultiselectParts("custom");
+        if (!parts) return false;
+        const value = normalizeRecipeEditCustomTag(parts.search.value);
+        const key = recipeEditTagKey(value);
+        if (!key) return false;
+        const savedMatch = recipeEditMultiselectOptions("custom")
+            .find(option => recipeEditTagKey(option) === key);
+        return selectRecipeEditMultiselectValue("custom", savedMatch || value);
+    }
+
+    function useRecipeEditStructuredCategorySuggestion(button) {
+        const kind = button.dataset.recipeEditStructuredKind;
+        const value = button.dataset.recipeEditStructuredValue || "";
+        if (kind) {
+            selectRecipeEditMultiselectValue(kind, value);
+        } else {
+            closeRecipeEditMultiselect("custom");
+            const control = singleControl(button.dataset.recipeEditStructuredField);
+            if (control) {
+                control.value = value;
+                control.dispatchEvent(new Event("change", { bubbles: true }));
+                control.focus({ preventScroll: true });
+            }
+        }
+    }
+
+    function removeRecipeEditMultiselectValue(kind, index) {
+        const values = recipeEditMultiselectValues(kind);
+        const numericIndex = Number(index);
+        if (!Number.isInteger(numericIndex) || numericIndex < 0 || numericIndex >= values.length) return;
+        const [removed] = values.splice(numericIndex, 1);
+        const removedLabel = recipeEditMultiselectDisplayLabel(kind, removed);
+        const wasOpen = recipeEditMultiselectParts(kind)?.field.classList.contains("is-open");
+        setRecipeEditMultiselectValues(kind, values, { source: CATEGORY_SOURCE_USER_SELECTED });
+        announceRecipeEditMultiselect(
+            kind,
+            `Removed ${recipeEditMultiselectCopy(kind).chipLabel} ${removedLabel}.`,
+        );
+        if (wasOpen) {
+            recipeEditMultiselectParts(kind)?.search.focus({ preventScroll: true });
+            return;
+        }
+        window.requestAnimationFrame(() => {
+            const parts = recipeEditMultiselectParts(kind);
+            if (!parts) return;
+            const removeButtons = Array.from(
+                parts.chips.querySelectorAll("[data-recipe-edit-multiselect-remove]"),
+            );
+            (removeButtons[Math.min(numericIndex, removeButtons.length - 1)] || parts.trigger)
+                .focus({ preventScroll: true });
+        });
+    }
+
+    function renderRecipeEditMultiselect(kind) {
+        const parts = recipeEditMultiselectParts(kind);
+        if (!parts) return;
+        // The preview has its own inline flag. Loading the full picker sprite for
+        // a hidden chip also makes the browser parse all of its unused symbols.
+        const deferIcons = kind === "cuisine" && !!parts.chips.closest("#recipeEditModal.is-loading-preview, #recipeEditModal[hidden]");
+        parts.chips.toggleAttribute("data-icons-pending", deferIcons);
+        const values = recipeEditMultiselectValues(kind);
+        const copy = recipeEditMultiselectCopy(kind);
+        const aiInferred = recipeEditMultiselectSource(kind) === CATEGORY_SOURCE_AI_INFERRED;
+        const chips = values.map((value, index) => {
+            const label = recipeEditMultiselectDisplayLabel(kind, value);
+            const chip = document.createElement("span");
+            chip.className = "recipe-edit-tag-chip";
+            if (aiInferred) chip.classList.add("is-ai-inferred");
+            if (kind === "cuisine" && !deferIcons) {
+                const visual = recipeEditCuisineIconVisual(recipeEditMultiselectIcon(kind, value));
+                if (visual) chip.appendChild(visual);
+            }
+            const text = document.createElement("span");
+            text.className = "recipe-edit-tag-chip-label";
+            text.textContent = label;
+            chip.appendChild(text);
+            const remove = document.createElement("button");
+            remove.type = "button";
+            remove.dataset.recipeEditMultiselectRemove = String(index);
+            remove.setAttribute("aria-label", `Remove ${copy.chipLabel} ${label}`);
+            remove.innerHTML = document.querySelector('[data-recipe-metadata-icon="x"]')?.innerHTML || "&times;";
+            chip.appendChild(remove);
+            return chip;
+        });
+        parts.chips.replaceChildren(...chips);
+        if (parts.field.classList.contains("is-open")) renderRecipeEditMultiselectOptions(kind);
+    }
+
+    function moveRecipeEditMultiselectOptionFocus(parts, current, offset) {
+        const options = Array.from(parts.listbox.querySelectorAll("[role='option']"));
+        if (!options.length) return;
+        const index = Math.max(0, options.indexOf(current));
+        const next = options[(index + offset + options.length) % options.length];
+        next.focus({ preventScroll: true });
+        next.scrollIntoView({ block: "nearest" });
+    }
+
+    function handleRecipeEditMultiselectSearchKeydown(event, kind) {
+        const parts = recipeEditMultiselectParts(kind);
+        if (!parts) return;
+        const { search, listbox } = parts;
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            openRecipeEditMultiselect(kind, { focus: false });
+            const options = Array.from(listbox.querySelectorAll("[role='option']"));
+            const next = options[event.key === "ArrowDown" ? 0 : options.length - 1];
+            next?.focus({ preventScroll: true });
+            next?.scrollIntoView?.({ block: "nearest" });
+        } else if (event.key === "Enter") {
+            event.preventDefault();
+            const queryKey = recipeEditTagKey(search.value);
+            if (!queryKey) return;
+            const options = Array.from(listbox.querySelectorAll("[role='option']"));
+            const exactOption = options.find(option => (
+                recipeEditTagKey(option.dataset.recipeEditMultiselectValue) === queryKey
+            ));
+            if (exactOption) {
+                exactOption.click();
+            } else if (kind === "custom" && queryKey) {
+                createRecipeEditCustomTagFromSearch();
+            } else {
+                options.find(option => !option.classList.contains("is-selected"))?.click();
+            }
+        } else if (event.key === "Escape") {
+            event.preventDefault();
+            closeRecipeEditMultiselect(kind, { focusTrigger: true });
+        } else if (event.key === "Backspace" && !search.value) {
+            const values = recipeEditMultiselectValues(kind);
+            if (values.length) removeRecipeEditMultiselectValue(kind, values.length - 1);
+        }
+    }
+
+    function initializeRecipeEditMultiselectField(field, kind) {
+        if (!field || field.dataset.recipeEditMultiselectInitialized === "true") return;
+        field.dataset.recipeEditMultiselectInitialized = "true";
+        field.classList.add("recipe-edit-multiselect-field");
+        const copy = recipeEditMultiselectCopy(kind);
+        const control = document.createElement("div");
+        control.className = "recipe-edit-multiselect-control recipe-edit-metadata-value";
+        control.dataset.recipeEditMultiselectControl = "";
+        const chips = document.createElement("div");
+        chips.className = "recipe-edit-multiselect-chips";
+        chips.dataset.recipeEditMultiselectChips = "";
+        const trigger = document.createElement("button");
+        trigger.type = "button";
+        trigger.id = `${idPrefix}${kind.charAt(0).toUpperCase() + kind.slice(1)}Add`;
+        trigger.className = "recipe-edit-multiselect-trigger";
+        trigger.dataset.recipeEditMultiselectTrigger = "";
+        trigger.setAttribute("aria-label", copy.addLabel);
+        trigger.setAttribute("aria-haspopup", "listbox");
+        trigger.setAttribute("aria-expanded", "false");
+        trigger.title = copy.addLabel;
+        trigger.innerHTML = '<span aria-hidden="true">+</span>';
+        const popover = document.createElement("div");
+        popover.id = `${trigger.id}Popover`;
+        popover.className = "recipe-edit-multiselect-popover";
+        popover.dataset.recipeEditMultiselectPopover = "";
+        popover.hidden = true;
+        trigger.setAttribute("aria-controls", popover.id);
+        const searchWrap = document.createElement("div");
+        searchWrap.className = "recipe-edit-multiselect-search-wrap";
+        const search = document.createElement("input");
+        search.type = "search";
+        search.id = `${idPrefix}${kind.charAt(0).toUpperCase() + kind.slice(1)}Search`;
+        search.className = "recipe-edit-multiselect-search";
+        search.dataset.recipeEditMultiselectSearch = "";
+        search.placeholder = copy.placeholder;
+        search.autocomplete = "off";
+        search.spellcheck = false;
+        search.setAttribute("role", "combobox");
+        search.setAttribute("aria-autocomplete", "list");
+        search.setAttribute("aria-expanded", "false");
+        search.setAttribute("aria-label", copy.inputLabel);
+        const listbox = document.createElement("div");
+        listbox.id = `${search.id}Options`;
+        listbox.className = "recipe-edit-multiselect-options";
+        listbox.dataset.recipeEditMultiselectListbox = "";
+        listbox.setAttribute("role", "listbox");
+        listbox.setAttribute("aria-label", `${copy.inputLabel} options`);
+        listbox.setAttribute("aria-multiselectable", "true");
+        listbox.tabIndex = -1;
+        listbox.hidden = true;
+        search.setAttribute("aria-controls", listbox.id);
+        const footer = document.createElement("div");
+        footer.className = "recipe-edit-multiselect-footer";
+        const done = document.createElement("button");
+        done.type = "button";
+        done.className = "recipe-edit-multiselect-done";
+        done.dataset.recipeEditMultiselectDone = "";
+        done.textContent = "Done";
+        footer.appendChild(done);
+        const metadata = management(kind)?.dataset || {};
+        const manageUrl = String(metadata.recipeEditMultiselectManageUrl || "").trim();
+        let manageFooter = null;
+        if (manageUrl) {
+            manageFooter = document.createElement("div");
+            manageFooter.className = "recipe-edit-multiselect-footer recipe-edit-multiselect-manage-footer";
+            const manage = document.createElement("a");
+            manage.className = "recipe-edit-multiselect-done recipe-edit-multiselect-manage";
+            manage.dataset.recipeEditMultiselectManage = "";
+            manage.href = masterDataViewerUrl(manageUrl);
+            manage.target = "_blank";
+            manage.rel = "noopener";
+            manage.textContent = metadata.recipeEditMultiselectManageLabel || "Manage categories...";
+            manage.setAttribute(
+                "aria-label",
+                metadata.recipeEditMultiselectManageAriaLabel || "Manage categories in a new tab",
+            );
+            manageFooter.appendChild(manage);
+        }
+        const status = document.createElement("div");
+        status.className = "recipe-edit-multiselect-status";
+        status.dataset.recipeEditMultiselectStatus = "";
+        status.setAttribute("role", "status");
+        status.setAttribute("aria-live", "polite");
+        status.setAttribute("aria-atomic", "true");
+        searchWrap.appendChild(search);
+        popover.append(searchWrap, listbox, footer);
+        if (manageFooter) popover.appendChild(manageFooter);
+        control.append(chips, trigger, popover, status);
+        field.appendChild(control);
+
+        trigger.addEventListener("click", () => {
+            if (trigger.getAttribute("aria-expanded") === "true") {
+                closeRecipeEditMultiselect(kind);
+            } else {
+                openRecipeEditMultiselect(kind);
+            }
+        });
+        trigger.addEventListener("keydown", event => {
+            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                openRecipeEditMultiselect(kind);
+            } else if (event.key === "Escape") {
+                event.preventDefault();
+                closeRecipeEditMultiselect(kind, { focusTrigger: true });
+            }
+        });
+        search.addEventListener("input", () => {
+            renderRecipeEditMultiselectOptions(kind);
+        });
+        search.addEventListener("keydown", event => handleRecipeEditMultiselectSearchKeydown(event, kind));
+        listbox.addEventListener("click", event => {
+            const option = event.target.closest?.("[role='option']");
+            if (!option) return;
+            if (option.dataset.recipeEditStructuredField) {
+                useRecipeEditStructuredCategorySuggestion(option);
+            } else {
+                selectRecipeEditMultiselectValue(
+                    kind,
+                    option.dataset.recipeEditCreateTag || option.dataset.recipeEditMultiselectValue,
+                );
+            }
+        });
+        listbox.addEventListener("keydown", event => {
+            const option = event.target.closest?.("[role='option']");
+            if (!option) return;
+            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                moveRecipeEditMultiselectOptionFocus(
+                    recipeEditMultiselectParts(kind),
+                    option,
+                    event.key === "ArrowDown" ? 1 : -1,
+                );
+            } else if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                option.click();
+            } else if (event.key === "Escape") {
+                event.preventDefault();
+                closeRecipeEditMultiselect(kind, { focusTrigger: true });
+            } else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+                event.preventDefault();
+                const current = recipeEditMultiselectParts(kind);
+                current?.search.focus({ preventScroll: true });
+                if (current) {
+                    current.search.value += event.key;
+                    renderRecipeEditMultiselectOptions(kind);
+                }
+            }
+        });
+        chips.addEventListener("click", event => {
+            const remove = event.target.closest?.("[data-recipe-edit-multiselect-remove]");
+            if (remove) removeRecipeEditMultiselectValue(kind, remove.dataset.recipeEditMultiselectRemove);
+        });
+        done.addEventListener("click", () => closeRecipeEditMultiselect(kind, { focusTrigger: true }));
+        field.addEventListener("keydown", event => {
+            if (event.key === "Escape" && field.classList.contains("is-open")) {
+                event.preventDefault();
+                event.stopPropagation();
+                closeRecipeEditMultiselect(kind, { focusTrigger: true });
+            }
+        });
+        renderRecipeEditMultiselect(kind);
+    }
+
+    return {
+        initializeRecipeEditMultiselectField,
+        recipeEditMultiselectParts,
+        openRecipeEditMultiselect,
+        closeRecipeEditMultiselect,
+        renderRecipeEditMultiselect,
+        removeRecipeEditMultiselectValue,
+    };
 }
+
+const {
+    initializeRecipeEditMultiselectField,
+    recipeEditMultiselectParts,
+    openRecipeEditMultiselect,
+    renderRecipeEditMultiselect,
+    removeRecipeEditMultiselectValue,
+} = createRecipeMultiselectPicker({
+    idPrefix: "recipeEdit",
+    field: recipeEditMultiselectField,
+    values: recipeEditMultiselectValues,
+    setValues: setRecipeEditMultiselectValues,
+    source: recipeEditMultiselectSource,
+    singleControl: name => document.getElementById("recipeEditForm")?.elements[name],
+    management: recipeEditMultiselectField,
+});
 
 function clearRecipeEditCuisineTag(index) {
     removeRecipeEditMultiselectValue("cuisine", index);

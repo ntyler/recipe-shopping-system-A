@@ -291,10 +291,45 @@ def test_ingredient_summary_from_assessed_rows():
     // A reviewed label can replace the original assessment in either direction.
     assert.equal(summarize([{...clear,original_status:'possible_conflict'}]).status,'no_evident_conflict');
     assert.equal(summarize([{...possible('No wheat'),original_status:'confirmed_conflict'}]).status,'possible_conflict');
+
+    const sources = [
+        {checks:[{...possible('No gluten'),rule_id:'grain',potential:['wheat','barley']},
+                 {...possible('No milk'),rule_id:'milk'}]},
+        {checks:[{...confirmed('No gluten'),rule_id:'grain',matched_terms:[' Wheat ']},
+                 {...possible('Avoid dairy'),rule_id:'milk'}, {...possible('Review barley'),potential:['BARLEY']}]}
+    ];
+    const warnings = warningLines(sources);
+    assert.deepEqual(warnings.map(line=>line.text),['Conflict · Wheat','Verify · barley, No milk']);
+    assert.equal(warnings[0].source,sources[1]);
+    assert.deepEqual(warningLines([{checks:[clear,unknown,preference]}]),[]);
+    assert.deepEqual(warningLines([{checks:[{...clear,original_status:'confirmed_conflict'}]}]),[]);
     """
     result = subprocess.run([node, "--input-type=module"], input=module.read_text(encoding="utf8") + "\n" + assertions,
                             capture_output=True, encoding="utf8", timeout=10)
     assert result.returncode == 0, result.stderr
+
+
+def test_inline_warnings_browser(reference, rules_app):
+    # One combined quantity, two different formulations and overlapping evidence.
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        recipe = edit.load_recipe_output(URL)
+        recipe["ingredients"][2].update(quantity="2", ingredient_statement="Water, salt",
+                                         may_contain="Wheat, citric acid")
+        recipe["ingredients"].append(dict(ingredient="chicken broth", quantity="2", unit="cups",
+                                          ingredient_statement="Water, wheat",
+                                          may_contain="Monosodium glutamate, citric acid"))
+        edit.save_recipe_output(URL, recipe)
+        before = edit.load_recipe_output(URL)
+
+    cookie = reference.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).with_name("browser") / "food_rule_workspace.cjs"
+    result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})",
+                         {"name": cookie.key, "value": cookie.value, "inlineWarnings": True})
+    assert not result["errors"]
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert edit.load_recipe_output(URL) == before
 
 
 def test_workspace_browser(reference, rules_app):

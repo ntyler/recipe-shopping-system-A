@@ -2,7 +2,7 @@ import {ingredientDialog} from './recipe-preview-ingredient.js';
 import {editImage} from './recipe-preview-image.js';
 import {equipmentDialog} from './recipe-preview-equipment.js';
 import {choiceDialog} from './recipe-preview-choices.js';
-import {action, setInput, dialog, input, area, select, suggestions} from './recipe-preview-edit-controls.js';
+import {action, setInput, dialog, fitDialog, input, area, select} from './recipe-preview-edit-controls.js';
 import {setupNutritionEditing} from './recipe-preview-nutrition.js';
 import {assignment, editAssignment} from './recipe-preview-cookbook.js';
 import {captureReadingPosition, quickRowSources, revealRecipeChoice} from './recipe-preview-position.js';
@@ -148,6 +148,31 @@ function inlineText(element, control, label, changed, multi = false) {
     show();
 }
 
+// Keep the picker in the modal's top layer, outside the scrolling fields'
+// clipping area. Reserve room for the form's own Cancel and Done buttons.
+function positionClassificationPicker({field, control, popover}) {
+    const viewport = window.visualViewport;
+    const viewportTop = (viewport?.offsetTop || 0) + 8;
+    const body = field.closest('.quick-fields').getBoundingClientRect();
+    const bottom = Math.min(viewportTop + (viewport?.height || window.innerHeight) - 16, body.bottom - 5);
+    const rect = control.getBoundingClientRect();
+    // Prefer keeping the title visible. On short screens the visual viewport
+    // can shrink to less than the height of the search and action rows.
+    const endAbove = Math.min(field.getBoundingClientRect().top - 6, bottom);
+    const top = endAbove - body.top >= 240 ? Math.max(viewportTop, body.top + 4) : viewportTop;
+    const startBelow = Math.max(rect.bottom + 6, top);
+    const above = endAbove - top;
+    const below = bottom - startBelow;
+    const compact = Math.max(above, below) < 195;
+    const flip = !compact && above > below;
+    const height = compact ? bottom - top : Math.max(above, below);
+    Object.assign(popover.style, {
+        left: rect.left + 'px', width: rect.width + 'px', maxHeight: Math.max(0, height) + 'px',
+        top: (compact ? top : flip ? endAbove : startBelow) + 'px',
+        transform: flip ? 'translateY(-100%)' : '',
+    });
+}
+
 function classifications(refresh) {
     const form = byId('recipeEditForm');
     const singles = {meal_type: 'Meal type', main_ingredient: 'Main ingredient', cooking_method: 'Cooking method', occasion: 'Occasion'};
@@ -156,36 +181,43 @@ function classifications(refresh) {
         const control = form.elements[name];
         return select(label, name, control.value, [...control.options].map(o => [o.value, o.text]));
     }).join('');
-    const tags = Object.entries(multiple).map(([kind,label]) =>
-        `<fieldset data-tags="${kind}"><legend>${label}</legend><div></div>
-        ${input('Add tag',kind,'',`list="suggest-${kind}" autocomplete="off"`)}
-        ${suggestions('suggest-' + kind, recipeEditMultiselectOptions(kind))}
-        <button type="button">Add</button></fieldset>`).join('');
-    const pending = {};
+    const kinds = Object.keys(multiple);
+    const tags = kinds.map(kind =>
+        `<div data-tags="${kind}" role="group" aria-label="${multiple[kind]}"><span>${multiple[kind]}</span></div>`).join('');
+    const pending = Object.fromEntries(kinds.map(kind => [kind, recipeEditMultiselectValues(kind)]));
+    const changed = kind => JSON.stringify(pending[kind]) !== JSON.stringify(recipeEditMultiselectValues(kind));
     dialog('Classification', `<div class="quick-grid">${fields}</div>${tags}`, data => {
         for (const key of Object.keys(singles)) setInput(form.elements[key], data[key]);
-        for (const kind of Object.keys(multiple)) {
-            const values = uniqueRecipeEditMultiselectValues([...pending[kind], ...data[kind].split(/[,;\n]/)], kind);
-            if (values.join() !== recipeEditMultiselectValues(kind).join()) setRecipeEditMultiselectValues(kind, values);
+        for (const kind of kinds) {
+            if (changed(kind)) setRecipeEditMultiselectValues(kind, pending[kind]);
         }
-        refresh();
+        refresh('Edit Recipe Classifications');
     }, editor => {
-        editor.querySelectorAll('[data-tags]').forEach(group => {
-            const kind = group.dataset.tags;
-            pending[kind] = [...recipeEditMultiselectValues(kind)];
-            const control = group.querySelector('input');
-            const paint = () => group.querySelector('div').replaceChildren(...pending[kind].map((tag,i) =>
-                action('Remove ' + tag, () => {pending[kind].splice(i, 1); paint();}, '', tag + ' ×')));
-            const add = () => {
-                pending[kind] = uniqueRecipeEditMultiselectValues([...pending[kind], ...control.value.split(/[,;\n]/)], kind);
-                control.value = '';
-                paint();
-                control.focus();
-            };
-            group.querySelector(':scope > button').onclick = add;
-            control.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
-            paint();
+        const box = editor.closest('dialog');
+        box.classList.add('quick-recipe-classification');
+        fitDialog(box);
+        const field = kind => editor.querySelector(`[data-tags="${kind}"]`);
+        const picker = createRecipeMultiselectPicker({
+            idPrefix: 'quickClassification',
+            field,
+            values: kind => pending[kind].slice(),
+            setValues(kind, values) {
+                pending[kind] = uniqueRecipeEditMultiselectValues(values, kind);
+                picker.renderRecipeEditMultiselect(kind);
+            },
+            source: kind => changed(kind) ? CATEGORY_SOURCE_USER_SELECTED : recipeEditMultiselectSource(kind),
+            singleControl: name => editor.elements[name],
+            management: recipeEditMultiselectField,
+            position: positionClassificationPicker,
         });
+        for (const kind of kinds) picker.initializeRecipeEditMultiselectField(field(kind), kind);
+        box.addEventListener('cuisine-options-changed', event => {
+            pending.cuisine = recipeEditCanonicalCuisineAliasValues(pending.cuisine, event.detail);
+            picker.renderRecipeEditMultiselect('cuisine');
+        });
+        box.addEventListener('close', () => {
+            for (const kind of kinds) picker.closeRecipeEditMultiselect(kind);
+        }, {once: true});
     });
 }
 
@@ -366,7 +398,9 @@ function bundleComponentEditor(group, kind, prefix, orders, update, addOption) {
     };
     const edit = (component, node) => {
         const adding = component === values.length;
-        const item = canonicalRecipeIngredientAmountForSave({...values[component]});
+        // An omitted optional flag defaults to true in the substitution editor.
+        // Preserve the unchecked default shown for a new bundle ingredient.
+        const item = canonicalRecipeIngredientAmountForSave(adding ? {optional:false} : {...values[component]});
         ingredientDialog(adding ? 'Add ingredient to ' + kind : `Edit ${kind} ingredient`, item, data => {
             if (data.keepOriginal && !adding) {
                 // Replace just this component in a new option. Keep the other
@@ -448,7 +482,7 @@ function decorateBundles(line, row, refresh, url, orders) {
     });
 
     options.after(action('Add ' + kind, () => {
-        const item = {};
+        const item = {optional:false};
         ingredientDialog('Add ' + kind, item, data => {
             item.alternative_label = data.bundle.trim();
             groups.push({id:nextRecipeIngredientAlternativeId(), values:[item]});

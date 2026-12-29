@@ -73,13 +73,25 @@
 </script>
 <link rel="preload" as="style" href="{{ url_for('static', filename='css/app.css') }}">
 <link rel="preload" as="script" href="{{ url_for('static', filename='js/app.js', v=app_js_version) }}">
+{# Relative imports must resolve to the same versions as the page's module hints. #}
+{% set quick_edit_url = url_for('static', filename='js/recipe-preview-edit.js') %}
+{% set review_url = url_for('static', filename='js/recipe-preview-review.js') %}
+{% set workspace_url = url_for('static', filename='js/food-rule-workspace.js') %}
+<script type="importmap">
+    {{ {'imports': {
+        quick_edit_url.split('?')[0]: quick_edit_url,
+        review_url.split('?')[0]: review_url,
+        workspace_url.split('?')[0]: workspace_url
+    }} | tojson }}
+</script>
+<link rel="modulepreload" href="{{ workspace_url }}">
 {# Match the relative ES import, which has no bundle version query. #}
-{% for module in ('food-rule-workspace', 'package-scanner', 'recipe-preview-unit', 'recipe-preview-picker', 'recipe-preview-edit-controls') %}
+{% for module in ('package-scanner', 'recipe-preview-unit', 'recipe-preview-picker', 'recipe-preview-edit-controls') %}
 <link rel="modulepreload" href="{{ url_for('static', filename='js/' ~ module ~ '.js').split('?')[0] }}">
 {% endfor %}
 {# Evaluate after the classic food questions script, before DOMContentLoaded. #}
 <script type="module">
-    import {createFoodReview} from {{ url_for('static', filename='js/recipe-preview-review.js').split('?')[0] | tojson }};
+    import {createFoodReview} from {{ review_url | tojson }};
     window.createRecipePreviewFoodReview = createFoodReview;
 </script>
 {% endblock %}

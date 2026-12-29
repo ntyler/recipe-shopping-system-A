@@ -553,11 +553,14 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await group.locator('[data-selected=true]').getByRole('button',{name:/Add ingredient to (option|bundle)/}).click();
             await panel.locator('[name=ingredient]').fill('Wheat');
             await panel.locator('[name=quantity]').fill('1');
+            assert.equal(await panel.locator('[name=optional]').isChecked(),false);
             await button(panel,'Done').click();
             await status('conflict',1);
+            assert.match(await row.locator('.fra-warning-copy').innerText(), /Conflict · wheat/i);
             const request = page.waitForRequest(req => req.url().endsWith('/api/recipe_preview'));
             await recheck();
-            assert.match(JSON.stringify((await request).postDataJSON().recipe.ingredients),/Wheat/);
+            const added = (await request).postDataJSON().recipe.ingredients[0].substitutions.find(item=>item.ingredient==='Wheat');
+            assert.equal(added.optional,false);
             await close();
             await status('conflict',1);
             await page.evaluate(() => window.aiPantryTheme.setPreference('light'));
@@ -759,10 +762,20 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await mode('combined');
             await status('conflict',2);
             assert.match(await total.locator('summary').innerText(), /1 pint gluten/i);
-            await total.locator(':scope > .food-choice-warning').click();
+            const combinedWarning = total.locator(':scope > .fra-row-action');
+            assert.equal(await total.locator('.food-choice-warning').count(),0);
+            assert.equal(await combinedWarning.locator('.fra-warning-copy').innerText(),'Conflict · gluten');
+            await combinedWarning.click();
             assert.match(await bar.locator('.fra-detail').innerText(),/gluten/i);
+            const sources = bar.getByRole('combobox',{name:'Ingredient source'});
+            assert.equal(await sources.locator('option').count(),2);
+            await sources.selectOption({index:1});
+            assert.equal(await sources.evaluate(n=>n.selectedIndex),1);
             await close();
+            assert(await combinedWarning.evaluate(n=>document.activeElement===n));
+            assert.equal(await total.locator('details[open]').count(),0);
             await total.locator('summary').first().click();
+            assert(await combinedWarning.isHidden());
             assert.equal(await total.locator('.fra-row-action.actionable:visible').count(),2);
             await mode('detailed');
             await status('conflict',2);
@@ -1015,7 +1028,12 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             const groupName = () => group.locator('[role=radiogroup]').getAttribute('aria-label');
             const head = page.locator('.recipe-preview-heading');
             const open = async () => {
-                await editFromAssessment(warning);
+                // These variants remove the organic requirement. Unresolved
+                // choice wording alone is not a dietary warning.
+                await choiceRow.waitFor();
+                assert.equal(await warning.count(),0);
+                await shield.click();
+                await editFromAssessment(bar.locator('.fra-overview-row').filter({hasText:/fish broth OR water/i}));
                 await button(panel,'Split into ingredient choices').waitFor();
                 assert.equal(await panel.locator('[name=choices]:visible').count(),0);
             };
@@ -1032,7 +1050,8 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 await shot('expanded-broth');
                 await undoButton.click();
                 await group.waitFor({state:'detached'});
-                await warning.waitFor();
+                await choiceRow.waitFor();
+                assert.equal(await warning.count(),0);
                 console.log(JSON.stringify({errors}));
                 return;
             }
@@ -1069,7 +1088,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 await choices.waitFor();
                 assert.equal(await choices.locator('.bundle-item').count(),3);
                 await button(choices,'Cancel').click();
-                await warning.waitFor();
+                await choiceRow.waitFor();
                 assert.equal(await group.count(),0);
                 await open();
                 await panel.locator('[name=ingredient]').fill('1 tablespoon citric acid or 1 teaspoon lemon juice');
@@ -1124,7 +1143,8 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 assert(await group.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
                 await shot('expanded-mobile');
                 await button(toast,'Undo').click();
-                await warning.waitFor();
+                await choiceRow.waitFor();
+                assert.equal(await warning.count(),0);
                 assert.equal(await group.count(),0);
                 await page.setViewportSize({width:1440,height:900});
                 await redoButton.click();
