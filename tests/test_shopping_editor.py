@@ -140,6 +140,104 @@ def test_shopping_editor_browser(shop):
     assert result == {"ok": True}
 
 
+def test_freehand_browser(shop):
+    c = shop.client
+    state = c.get(CART).json
+    seed = post(c, state, action="preview_items",
+                text="=== Produce ===\n1 cup fresh lemon juice\n5 lemons\n2 avocados\n4 tomatoes\n"
+                     "=== Dairy ===\n1 gallon buttermilk\n12 eggs\nGreek yogurt\n"
+                     "=== Household ===\nDish soap\nPaper towels")
+    post(c, state, additions=seed["entries"]+[dict(name="Coffee", notes="Decaf")])
+    cookie = c.get_cookie(shop.app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).parent / "browser" / "shopping_freehand.cjs"
+    result = run_browser(shop.app, f"require({json.dumps(str(script.resolve()))})",
+                         dict(cookie=dict(name=cookie.key, value=cookie.value), url=URL))
+    assert result == {"ok": True}
+
+
+def test_freehand_parser(shop):
+    c = shop.client
+    state = c.get(CART).json
+    entries = post(c, state, action="preview_items",
+                   text="\n=== Produce ===\n  1½ cups  juice\n.5 kg potatoes\n5 lemons\n7UP\n2% milk\n"
+                        "=== produce ===\nGreek yogurt\n=== bad\n0 apples\n1/0 pears\n")["entries"]
+    assert [e["line"] for e in entries] == [3, 4, 5, 6, 7, 9, 10, 11, 12]
+    assert [e["amount"] for e in entries[:3]] == ["1 1/2", ".5", "5"]
+    assert [e["name"] for e in entries[3:6]] == ["7UP", "2% milk", "Greek yogurt"]
+    assert all(e.get("error") for e in entries[6:])
+    assert all(e["section"] == "Produce" and "error" not in e for e in entries[:6])
+    assert c.get(CART).json["revision"] == state["revision"]
+
+
+@pytest.mark.parametrize("list_id", ["current", "second"])
+def test_freehand_transaction(shop, list_id):
+    c = shop.client
+    with c.session_transaction() as auth:
+        auth.update(user_id="user-a", admin_csrf="test")
+    state = post(c, c.get(CART).json, action="preferences", list=list_id)
+    state = post(c, state, additions=[dict(name=n, section="Produce", amount="1") for n in
+                                     ("Lemons", "Pink garlic", "Tomatoes", "Pears", "Apples")] +
+                 [dict(name="Oat beverage", notes="Organic")])
+    rows = {r["name"]: r for r in state["rows"]}
+    def source(name):
+        return rows[name]["sources"][0]["addition"]["source"]
+
+    post(c, state, 400, changes=[change(rows["Oat beverage"], "manual_remove", source=source("Oat beverage"))])
+    post(c, state, 400, changes=[change(rows["Pink garlic"], "manual_remove", source=source("Lemons"))])
+    post(c, state, 400, manual_order=["Oat beverage"])
+    edits = [
+        change(rows["Lemons"], "manual", source=source("Lemons"),
+               item=dict(name="Lemons", amount="5", section="Produce")),
+        change(rows["Tomatoes"], "manual", source=source("Tomatoes"),
+               item=dict(name="Tomatoes", amount="2", section="Pantry")),
+        change(rows["Pears"], "manual_remove", source=source("Pears"))]
+    post(c, state, 400, changes=edits, additions=[dict(name="Lemons")])
+    assert c.get(CART).json["rows"] == state["rows"]
+    result = post(c, state, changes=edits, additions=[dict(name="Soap")], freehand=True,
+                  manual_order=["Pink garlic", "Apples", "Lemons"])
+    updated = {r["name"]: r for r in result["rows"]}
+    assert [n for n in updated if n in {"Pink garlic", "Apples", "Lemons"}] == ["Pink garlic", "Apples", "Lemons"]
+    assert updated["Oat beverage"] == rows["Oat beverage"] and "Pears" not in updated and "Soap" in updated
+    assert updated["Tomatoes"]["section"] == "Pantry"
+    assert updated["Lemons"]["quantity_id"] == rows["Lemons"]["quantity_id"]
+    assert updated["Lemons"]["sources"][0]["addition"]["source"] == source("Lemons")
+    assert updated["Lemons"]["sources"][0]["addition"]["amount"] == "5"
+    post(c, state, 409, changes=edits)
+    endpoint = "/api/edit-history?area=shopping"
+    headers = {"X-Viewer-User-Id": "user-a", "X-CSRF-Token": "test"}
+    for direction, expected in (("undo", state), ("redo", result)):
+        history = c.get(endpoint+"&record="+list_id, headers=headers).json
+        entry = history[direction][0]
+        assert entry["label"] == "Edit shopping list — 5 changes"
+        assert c.post(endpoint, headers=headers, json=dict(record=list_id, id=entry["id"],
+                                                          direction=direction)).status_code == 200
+        assert c.get(CART).json["rows"] == expected["rows"]
+
+
+def test_freehand_rejects_protected_changes(shop):
+    c = shop.client
+    state = post(c, c.get(CART).json, action="preferences", list="second")
+    state = post(c, state, additions=[dict(name="Lemons", amount="2")])
+    fruit = state["rows"][0]
+    source = fruit["sources"][0]["addition"]["source"]
+    post(c, state, 400, freehand=True, changes=[change(fruit, "manual_remove", source=source)])
+    state = post(c, state, changes=[change(fruit, "total", entry="4 each")])
+    post(c, state, 400, freehand=True, changes=[change(state["rows"][0], "manual_remove", source=source)])
+    post(c, state, 400, freehand=True, additions=[dict(name="Lemon", amount="1", mode="combine")])
+    state = post(c, state, changes=[change(state["rows"][0], "restore")])
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        plans.set_shopping_plan_item_checked("second", fruit["ids"][0], True)
+    state = c.get(CART).json
+    assert state["rows"][0]["checked"]
+    post(c, state, 400, freehand=True, changes=[change(state["rows"][0], "manual_remove", source=source)])
+    post(c, state, 400, freehand=True, additions=[dict(name="Lemons", amount="1", mode="combine")])
+    assert c.get(CART).json["rows"] == state["rows"]
+    linked = post(c, state, action="preferences", list="large")
+    post(c, linked, 400, freehand=True, changes=[change(linked["rows"][0], "manual_remove", source=source)])
+    assert c.get(CART).json["rows"] == linked["rows"]
+
+
 def test_packages_and_manual_demand_stay_separate(shop):
     c = shop.client
     initial = c.get(CART).json

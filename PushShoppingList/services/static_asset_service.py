@@ -19,7 +19,7 @@ MAX_COMPRESS_SIZE = 4 * 1024 * 1024
 RECIPE_BUNDLES = {
     "css/workspace.bundle.css": ("shopping-workspace", "workspace-history"),
     "js/shopping.bundle.js": (
-        "notifications", "shopping-totals", "shopping-estimates", "shopping-editor", "shopping-workspace",
+        "notifications", "shopping-totals", "shopping-estimates", "shopping-freehand", "shopping-editor", "shopping-workspace",
         "edit-history", "workspace-history", "field-history",
     ),
     "js/app-catalogs.bundle.js": (

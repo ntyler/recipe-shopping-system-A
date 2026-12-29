@@ -12,7 +12,7 @@
     const cartButton = find('.shop-cart');
     const notice = find('#notificationPopover');
     const review = find('#shoppingReview');
-    let parkedCorrection, editor;
+    let parkedCorrection, editor, cart;
     const storeButton = find('.shop-location');
     let drawer, opener, origin, picked, activeImage, amount = 1;
     let state, busy, generation = 0, timer, scans = [], associations = [], alternatives;
@@ -87,6 +87,7 @@
     }
     function close(restore=true) {
         if (editor) return editor.exit(true);
+        editOptions(false);
         if (!drawer) return;
         if (drawer === review && review.hasAttribute('open')) return;
         drawer.hidden = true;
@@ -122,7 +123,42 @@
     window.addEventListener('resize',layout);
     document.addEventListener('DOMContentLoaded',layout);
     layout();
+    function editOptions(open, focus) {
+        const toggle=cart?.querySelector('[data-shop=edit-options]');
+        const options=cart?.querySelector('#shopEditOptions');
+        if(!toggle || !options) return;
+        toggle.setAttribute('aria-expanded',String(open));
+        options.hidden=!open;
+        if(focus) (open ? options.querySelector(focus==='last'?'button:last-child':'button') : toggle).focus();
+    }
+    document.addEventListener('focusin',e=>{
+        if(!e.target.closest('.le-split')) editOptions(false);
+    });
+    document.addEventListener('pointerdown',e=>{
+        if(!e.target.closest('.le-split')) editOptions(false);
+    },true);
     document.addEventListener('keydown',e=>{
+        if (cart && drawer===cart) {
+            const options=cart.querySelector('#shopEditOptions:not([hidden])');
+            if(e.key==='Escape' && options) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                return editOptions(false,true);
+            }
+            if(e.key==='Escape' && editor && find('#shopCart .le-menu[open]')) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                const menu=find('#shopCart .le-menu[open]');
+                menu.open=false;
+                return menu.querySelector('summary').focus();
+            }
+            if(e.target.closest('.le-split') && ['ArrowUp','ArrowDown','Home','End'].includes(e.key)) {
+                e.preventDefault();
+                const last=e.key==='End' || (e.key!=='Home' && (options?.contains(e.target)
+                    ? e.target===options.firstElementChild : e.key==='ArrowUp'));
+                return editOptions(true,last?'last':'first');
+            }
+        }
         const nav = find('[data-app-mobile-nav-drawer]:not([hidden])');
         if ((!drawer && !nav) || find('dialog[open], [data-profile-menu-panel]:not([hidden]), .reading-more[aria-expanded=true], .reading-shortcuts > button[aria-expanded=true]')) return;
         if (e.key==='Escape' && drawer && drawer!==review) {
@@ -146,7 +182,7 @@
     if (!bell || !cartButton || !product) return;
     shell.append(notice);
     notice.classList.add('shop-drawer');
-    const cart = element('aside','shop-ui shop-drawer',shell);
+    cart = element('aside','shop-ui shop-drawer',shell);
     cart.id = 'shopCart';
     cart.hidden = true;
     cart.setAttribute('aria-label','Shopping list');
@@ -205,7 +241,11 @@
         }
         const data = await res.json().catch(()=>null);
         if (!data) throw Error('Could not read the shopping response. Reopen the list before retrying.');
-        if (!res.ok || !data.ok || data.viewer!==viewer) throw Error(data.error || 'Unable to open shopping data.');
+        if (!res.ok || !data.ok || data.viewer!==viewer) {
+            const error=Error(data.error || 'Unable to open shopping data.');
+            error.status=res.status;
+            throw error;
+        }
         // Header refreshes intentionally omit recipe quantities.
         if (data.rows) data.cartLoaded = view==='cart';
         return data;
@@ -405,7 +445,14 @@
             : state.rows.some(row=>row.sources?.length) ? window.ShoppingTotals?.switcher(state.active,state.rows,true)
             : '<button type="button" class="st-fix-units" data-estimate="units" aria-controls="shoppingReview">Fix missing units</button>';
         const restore = preserve(cart,heading('Shopping list','shopping-cart',
-            '<button type="button" data-shop="edit-list" class="le-accent">'+icon('edit')+'Edit</button>')+`<div class="shop-scroll" data-st-list="${escape(state.active)}"><div class="shop-controls">
+            `<div class="le-split">
+                <button type="button" data-shop="edit-list" class="le-accent">${icon('edit')}Edit</button>
+                <button type="button" data-shop="edit-options" class="le-accent" aria-controls="shopEditOptions" aria-expanded="false" aria-label="Choose editing mode"></button>
+                <div id="shopEditOptions" role="group" aria-label="Edit shopping list" hidden>
+                    <button type="button" data-shop="by-item">${window.ShoppingFreehand.icon('items')}By item</button>
+                    <button type="button" data-shop="freehand">${window.ShoppingFreehand.icon('text')}Freehand</button>
+                </div>
+            </div>`)+`<div class="shop-scroll" data-st-list="${escape(state.active)}"><div class="shop-controls">
             <select data-shop="list" aria-label="Active shopping list">${state.lists.map(l=>`<option value="${escape(l.id)}" ${l.id===state.active?'selected':''}>${escape(l.name)}</option>`).join('')}</select>
             ${controls||''}
             <button type="button" data-shop="location" class="shop-link shop-place" aria-haspopup="dialog">
@@ -703,7 +750,7 @@
         let hydrated, editorChanged=false;
         if(opening && !state.cartLoaded) refresh();
         editor=window.createShoppingEditor({
-            cart,state,quick,
+            cart,state,quick,checkedState,freehand:trigger.dataset.shop==='freehand',
             observed(data) {
                 editorChanged=data.revision!==snapshot.revision;
                 hydrated=!editorChanged && data.cartLoaded ? data : null;
@@ -719,7 +766,7 @@
                 editor=null;
                 if(data) {
                     if(data.active==='current') {
-                        const removed=new Set(body.changes.filter(c=>c.kind==='remove').map(c=>c.id));
+                        const removed=new Set(body.changes.filter(c=>['remove','manual_remove'].includes(c.kind)).map(c=>c.id));
                         for(const row of snapshot.rows) if(body.clear || removed.has(row.quantity_id)) {
                             for(const n of row.members||[row.name]) localStorage.removeItem('item-checked:'+n.trim().toLowerCase().replace(/\s+/g,' '));
                         }
@@ -742,7 +789,11 @@
 
     async function act(el) {
         const {shop,id,itemKey,storeKey,candidate}=el.dataset;
-        if (shop==='edit-list'||shop==='quick-add') return openEditor(el,shop==='quick-add');
+        if (shop==='edit-options') return editOptions(el.getAttribute('aria-expanded')!=='true',true);
+        if (['edit-list','quick-add','by-item','freehand'].includes(shop)) {
+            editOptions(false);
+            return openEditor(el,shop==='quick-add');
+        }
         if (editor && shop!=='cart' && shop!=='close') return editor.exit(true);
         if (shop==='close') return modal.open ? modal.close() : close();
         if (shop==='account') return find('[data-profile-menu-trigger]').click();

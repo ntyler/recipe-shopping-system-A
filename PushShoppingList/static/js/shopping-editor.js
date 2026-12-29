@@ -11,10 +11,10 @@
     const amount = row => row.id ? row.quantity+' pkg' : row.primary?.display || 'Set quantity';
     const entryText = item => [item.amount,item.unit].filter(Boolean).join(' ');
     const manual = row => (row.sources || []).map(s=>s.addition).filter(Boolean);
-    const hiddenBy = (row,change) => change?.kind==='remove' ||
+    const hiddenBy = (row,change) => change?.kind==='remove' || change?.kind==='manual_remove' ||
         (change?.kind==='remove_additions' && change.sources.length===row.sources.length);
     const blank = () => ({changes:{}, additions:[], clear:false});
-    const count = draft => Number(draft.clear)+draft.additions.length+Object.keys(draft.changes).length;
+    const count = draft => Number(Boolean(draft.order?.length))+Number(draft.clear)+draft.additions.length+Object.keys(draft.changes).length;
     const field = (label,name,value='',attrs='') =>
         `<label>${label}<input name="${name}" value="${esc(value)}" autocomplete="off" ${attrs}></label>`;
     const unit = value => field('Unit','unit',value,'data-unit-picker data-confirm-unit maxlength="30" placeholder="Optional"');
@@ -22,8 +22,9 @@
         <div class="le-pair">${field('Quantity','amount',item.amount,'maxlength="30" placeholder="Optional"') }${unit(item.unit)}</div>
         ${field('Section','section',item.section,'list="le-sections" maxlength="60" placeholder="Added by you"')}
         ${field('Notes','notes',item.notes,'maxlength="300" placeholder="Optional"')}`;
-    const modeSelect = mode => `<select name="mode" aria-label="Duplicate action">
-        ${[['skip','Skip'],['combine','Combine'],['separate','Keep separate']].map(([v,l])=>
+    const modeSelect = (mode,line,restricted=false) => `<select name="mode" aria-label="${line?'Duplicate on line '+line:'Duplicate action'}">
+        ${line?'<option value="">Choose an action</option>':''}
+        ${[['skip','Skip'],['combine','Combine'],['separate','Keep separate']].filter(([v])=>v!=='combine'||!restricted).map(([v,l])=>
         `<option value="${v}" ${v===mode?'selected':''}>${l}</option>`).join('')}</select>`;
 
     function splitAmount(value) {
@@ -43,7 +44,7 @@
         return Number.isFinite(next) && next>0 ? String(next) : raw;
     }
 
-    window.createShoppingEditor = ({cart, state, quick, preview, commit, leave, observed}) => {
+    window.createShoppingEditor = ({cart, state, quick, freehand, checkedState, preview, commit, leave, observed}) => {
         const root=document.createElement('div');
         root.className='le-panel';
         cart.append(root);
@@ -58,21 +59,38 @@
         }));
         let draft=blank(), screen=quick?'add':'edit', search='', top=0, pending=false, stale=false;
         let changedField=false, index=-1, original=null, batch=[], reviewText='', editingBatch=-1;
+        const free=window.ShoppingFreehand;
+        let textView, plan, cursor, startFreehand=freehand, savedView, stopHighlight;
         let requestId=0, timer, previous, discard, waitingRow;
         const find = s=>root.querySelector(s);
         const status = text=>{find('[role=alert]').textContent=text;};
-        const dirty = ()=>Boolean(count(draft)||changedField||reviewText.trim());
+        const dirty = ()=>Boolean(count(draft)||changedField||reviewText.trim() ||
+            (textView && textView.raw!==textView.initial));
         const unload = e=>{if(dirty()){e.preventDefault();e.returnValue='';}};
         window.addEventListener('beforeunload',unload);
+        // Mobile keyboards can shrink the visual viewport without resizing the layout.
+        const viewport=window.visualViewport;
+        function fitKeyboard() {
+            const gap=viewport && viewport.scale===1 ? innerHeight-viewport.height-viewport.offsetTop : 0;
+            cart.style.setProperty('--le-keyboard',Math.max(0,gap)+'px');
+        }
+        viewport?.addEventListener('resize',fitKeyboard);
+        viewport?.addEventListener('scroll',fitKeyboard);
+        fitKeyboard();
         function destroy() {
+            stopHighlight?.();
             release?.();
             clearTimeout(timer);
             requestId++;
             window.removeEventListener('beforeunload',unload);
+            viewport?.removeEventListener('resize',fitKeyboard);
+            viewport?.removeEventListener('scroll',fitKeyboard);
+            cart.style.removeProperty('--le-keyboard');
             root.remove();
-            cart.classList.remove('le-active');
+            cart.classList.remove('le-active','le-wide');
         }
         function snapshot(label,bulk=false) {
+            savedView=null;
             undo.push({draft:structuredClone(draft), label, time:Date.now(), bulk});
             if (undo.length>50) undo.shift();
             redo.length=0;
@@ -82,6 +100,7 @@
             if (pending || stale || !source.length || screen!=='edit') return false;
             const entry=source.pop();
             (direction==='undo'?redo:undo).push({...entry,draft});
+            savedView=null;
             draft=entry.draft;
             edit();
             return true;
@@ -94,9 +113,13 @@
             return new Set([...values,...draft.additions].map(r=>r.match||key(r.name)));
         }
         function frame(title,content,footer,menu='') {
+            stopHighlight?.();
+            stopHighlight=null;
             window.workspaceHistory?.update();
             changedField=false;
             waitingRow=null;
+            cart.classList.toggle('le-wide',screen==='freehand' || screen==='review');
+            root.dataset.screen=screen;
             root.innerHTML=`<div class="shop-heading">${back}<h2 tabindex="-1">${title}</h2>${menu}</div>
                 <div class="shop-scroll"><div class="le-context"><b>${esc(list.name)}</b><small>${rows.length} ${rows.length===1?'item':'items'}</small></div>${content}</div>
                 <div class="shop-foot"><div role="alert"></div><div class="le-actions">${footer}</div></div>`;
@@ -105,9 +128,18 @@
         }
         function updateSave() {
             const save=find('[data-le=save]');
+            const confirmSave=find('[data-le=commit]');
+            if(confirmSave) {
+                confirmSave.disabled=!!plan.blocked || !count(plan.proposed) || stale || pending;
+                confirmSave.textContent=pending?'Saving...':'Save changes';
+            }
             if(!save) return;
             const n=count(draft);
             save.disabled=!n||stale||pending;
+            if(draft.freehand) {
+                save.textContent='Review changes';
+                return;
+            }
             save.textContent=pending?'Saving…':n?'Save changes ('+n+')':'Save changes';
         }
         function confirm(title,description,action,label) {
@@ -137,8 +169,10 @@
             return false;
         }
         function goBack() {
+            if(pending) return;
             if(discard) return discard(false);
-            if(screen==='edit'||quick) return exit();
+            if(screen==='review') return textView ? renderFreehand() : edit();
+            if(screen==='edit'||screen==='freehand'||quick) return exit();
             const backToList=()=>{
                 requestId++;
                 clearTimeout(timer);
@@ -148,17 +182,35 @@
             if(changedField||reviewText.trim()) confirm('Discard this entry?','Your other draft changes will be kept.',backToList,'Discard entry');
             else backToList();
         }
+        function modes() {
+            const writing=screen==='freehand';
+            return `<div class="le-modes" role="group" aria-label="Editing mode">
+                ${button('by-item',free.icon('items')+'By item','',`aria-pressed="${!writing}"`)}
+                ${button('freehand',free.icon('text')+'Freehand','',`aria-pressed="${writing}" ${loaded?'':'disabled'}`)}
+            </div>`;
+        }
+        function moreActions() {
+            return `<details class="le-menu"><summary aria-label="More list actions">&#8226;&#8226;&#8226;</summary><div>
+                ${button('clear','Clear this list&hellip;','le-danger',!loaded||!rows.length||draft.clear?'disabled':'')}</div></details>`;
+        }
         function edit() {
             screen='edit';
-            const menu=`<details class="le-menu"><summary aria-label="More list actions">•••</summary><div>
-                ${button('advanced','Edit manual items as text','',count(draft)||!loaded?'disabled':'')}
-                ${button('clear','Clear this list…','le-danger',!loaded||!rows.length||draft.clear?'disabled':'')}</div></details>`;
+            textView=null;
+            plan=null;
+            if(draft.order) {
+                const names=new Set(draft.additions.filter(e=>!e.mode && !e.notes).map(e=>e.name));
+                for(const row of rows) {
+                    const change=draft.changes[id(row)];
+                    if(!change || change.kind==='manual') names.add(row.name);
+                }
+                draft.order=draft.order.filter(name=>names.has(name));
+            }
             const controls=`<div class="le-pair">${button('add','＋ Add item','le-accent') }${button('paste','Paste items','le-accent')}</div>
                 <input type="search" aria-label="Search all items" placeholder="Search all items" value="${esc(search)}">`;
-            frame('Edit shopping list',`${draft.clear?'':controls}
+            frame('Edit shopping list',`${draft.clear?'':modes()+controls}
                 ${undo.length?button('undo','↶ Undo last change','shop-link'):''}
                 ${redo.length?button('redo','↷ Redo','shop-link'):''}
-                <div data-le-items></div>`,cancel+button('save','Save changes','shop-primary'),menu);
+                <div data-le-items></div>`,cancel+button('save','Save changes','shop-primary'),moreActions());
             updateSave();
             renderRows(true);
         }
@@ -177,6 +229,21 @@
             rows.forEach((row,i)=>{
                 if(!hiddenBy(row,draft.changes[id(row)]) && key(row.name).includes(key(search))) result.push({row,i});
             });
+            if(draft.freehand) {
+                // Keep original row and addition indexes as edit targets, even when
+                // a staged section move or reorder changes the display order.
+                const sections=new Map();
+                const rank=new Map((draft.order||[]).map((name,i)=>[name,i]));
+                for(const slot of result) {
+                    const {entry,row}=slot;
+                    const item=entry || draft.changes[id(row)]?.item || row;
+                    const group=key(item.section || (row?.id?'Products':'Shopping items'));
+                    if(!sections.has(group)) sections.set(group,sections.size);
+                    slot.group=sections.get(group);
+                    slot.rank=rank.get(item.name)??Infinity;
+                }
+                result.sort((a,b)=>a.group-b.group || a.rank-b.rank);
+            }
             if(!result.length) host.textContent=search?'No matching items.':'Your list is empty.';
             let section='';
             const pane=find('.shop-scroll');
@@ -184,10 +251,11 @@
             for(const e of ['pointerdown','wheel','keydown','touchstart']) pane.addEventListener(e,stop,{once:true,passive:true});
             window.ShoppingTotals.stream(host,result,({row,entry,i})=>{
                 const change=row && draft.changes[id(row)];
-                const shown=entry ? entryText(entry)||'No quantity' : change?.entry ||
+                const shown=change?.kind==='manual' ? entryText(change.item)||'No quantity' :
+                    entry ? entryText(entry)||'No quantity' : change?.entry ||
                     (change?.kind==='restore'?row.calculated?.display:null) ||
                     (change?.kind==='package'?change.quantity+' pkg':!loaded&&!row.id?'…':amount(row));
-                const label=entry?'New items':row.section || (row.id?'Products':'Shopping items');
+                const label=entry?(draft.freehand && entry.section || 'New items'):change?.item?.section || row.section || (row.id?'Products':'Shopping items');
                 const heading=section===label?'':`<h3>${esc(label)}</h3>`;
                 section=label;
                 const note=entry ? entry.notes : [row.variant,row.size,row.label].filter(Boolean).join(' · ');
@@ -281,10 +349,10 @@
             if(same) return;
             index=i;
             const row=rows[i], change=draft.changes[id(row)];
-            const entries=manual(row);
+            const entries=change?.kind==='manual'?[change.item]:manual(row);
             const linked=(row.sources||[]).filter(s=>!s.addition);
             const primary=row.calculated||row.primary;
-            const [n,u]=splitAmount(change?.entry || (row.id ? String(change?.quantity||row.quantity) :
+            const [n,u]=splitAmount(change?.item ? entryText(change.item) : change?.entry || (row.id ? String(change?.quantity||row.quantity) :
                 (change?.kind==='restore'?primary?.display:row.primary?.entry||amount(row))) || '');
             const detail=primary?.status==='review'?'Quantity needs attention':primary?.display;
             node.querySelector('button').setAttribute('aria-expanded','true');
@@ -311,7 +379,9 @@
                 if(!qty || (row.id && (!/^\d+$/.test(qty) || Number(qty)<1))) return status('Enter a positive quantity.');
                 snapshot('Change quantity · '+row.name);
                 if(row.id) rowChange(row,'package',{quantity:Number(qty)});
-                else rowChange(row,'total',{entry:[qty,unit||'each'].join(' ')});
+                else if(draft.changes[id(row)]?.kind==='manual') {
+                    Object.assign(draft.changes[id(row)].item,{amount:qty,unit:unit||'each'});
+                } else rowChange(row,'total',{entry:[qty,unit||'each'].join(' ')});
             } else if(action==='remove'||action==='restore') {
                 snapshot((action==='restore'?'Restore ':'Remove ')+row.name);
                 if(action==='restore' && !row.calculated) delete draft.changes[id(row)];
@@ -320,32 +390,16 @@
             top=find('.shop-scroll').scrollTop;
             edit();
         }
-        function paste(advanced) {
-            screen=advanced?'advanced':'paste';
+        function paste() {
+            screen='paste';
             batch=[];
-            // Only standalone manual lines can be edited as text. Leave contributions
-            // on mixed rows, checked items and lines with notes under structured editing.
-            const editable=rows.filter(r=>r.sources?.length===1 && manual(r).length===1 &&
-                !r.checked && !r.calculated && !manual(r)[0].notes);
-            const lines=[];
-            let section='';
-            if(advanced) for(const row of editable){
-                const entry=manual(row)[0];
-                if(section!==entry.section) {
-                    section=entry.section;
-                    lines.push('=== '+section+' ===');
-                }
-                lines.push([entryText(entry),entry.name].filter(Boolean).join(' '));
-            }
-            reviewText=lines.join('\n');
-            frame(advanced?'Edit manual items':'Paste items',`<label>One item per line
-                <textarea maxlength="60000" rows="6" placeholder="2 avocados&#10;Dish soap">${esc(reviewText)}</textarea></label>
-                <small>${advanced?'Only standalone manual items without notes or adjustments are shown. Removed lines will be listed below.':
-                'New items go under Added by you. You can paste section headings like === PRODUCE ===.'}</small>
+            reviewText='';
+            frame('Paste items',`<label>One item per line
+                <textarea maxlength="60000" rows="6" placeholder="2 avocados&#10;Dish soap"></textarea></label>
+                <small>New items go under Added by you. You can paste section headings like === PRODUCE ===.</small>
                 <div data-preview aria-live="polite"></div>`,
-                cancel+button('include',advanced?'Update draft':'Add items','shop-primary','disabled'));
+                cancel+button('include','Add items','shop-primary','disabled'));
             find('textarea').focus();
-            if(advanced) parse();
         }
         async function parse() {
             const token=++requestId;
@@ -365,66 +419,228 @@
         }
         function review() {
             const available=names();
-            const removed=new Map();
-            if(screen==='advanced') for(const row of rows) {
-                const item=manual(row)[0];
-                if(item && row.sources.length===1 && !item.notes && !row.checked && !row.calculated) {
-                    removed.set(key(row.name),row);
-                    available.delete(row.match||key(row.name));
-                }
-            }
-            const additions=[];
-            for(const item of batch) {
-                const k=item.match||key(item.name), saved=removed.get(key(item.name)), was=saved && manual(saved)[0];
-                item.unchanged=was && ['name','amount','unit','section','notes'].every(field=>item[field]===was[field]);
+            return batch.filter(item=>{
+                const k=item.match||key(item.name);
                 item.duplicate=available.has(k);
-                if(item.unchanged) {removed.delete(key(item.name));available.add(k);}
-                if(item.error||item.unchanged||(item.duplicate && (!item.mode||item.mode==='skip'))) continue;
+                if(item.error || (item.duplicate && (!item.mode||item.mode==='skip'))) return false;
                 available.add(k);
-                additions.push(item);
-            }
-            return {removed,additions};
+                return true;
+            });
         }
         function drawPreview() {
-            const {removed,additions}=review();
+            const additions=review();
             const host=find('[data-preview]');
-            const errors=batch.some(item=>item.error);
             const submit=find('[data-le=include]');
-            submit.disabled=editingBatch>=0 || (!additions.length&&!removed.size) || (screen==='advanced' && errors);
-            submit.textContent=screen==='advanced'?'Update draft':'Add items ('+additions.length+')';
+            submit.disabled=editingBatch>=0 || !additions.length;
+            submit.textContent='Add items ('+additions.length+')';
             host.innerHTML=`<h3>Preview</h3>${batch.map((item,i)=>`<div class="le-preview" data-index="${i}">
                 ${editingBatch===i?`<form class="le-form">${fields(item)}${button('correct','Done','le-accent')}</form>`:
                 `${button('revise',esc([item.name||'Check item',entryText(item)].filter(Boolean).join(' · ')),'shop-link')}
-                <small>${esc(item.error|| (item.unchanged?'Unchanged':item.duplicate?'Already listed':item.section||'Added by you'))}</small>
+                <small>${esc(item.error|| (item.duplicate?'Already listed':item.section||'Added by you'))}</small>
                 ${item.duplicate && !item.error?modeSelect(item.mode):''}
-                ${item.error?button('skip','Skip'):''}`}</div>`).join('')}
-                ${[...removed.values()].map(r=>`<p>Remove · ${esc(r.name)}</p>`).join('')}`;
+                ${item.error?button('skip','Skip'):''}`}</div>`).join('')}`;
         }
         function include() {
-            const {removed,additions}=review();
+            const additions=review();
             snapshot('Edit multiple items',true);
-            for(const row of removed.values()) rowChange(row,'remove');
             draft.additions.push(...additions.map(({name,amount,unit,section,notes,mode,match})=>({name,amount,unit,section,notes,mode,match})));
             reviewText='';
             top=0;
             search='';
             edit();
         }
+        function beginFreehand() {
+            if(changedField) return status('Choose Done or Cancel for the open item first.');
+            if(!loaded || draft.clear) return;
+            startFreehand=false;
+            top=find('.shop-scroll')?.scrollTop || 0;
+            const projection=free.project(rows,draft,checkedState,hiddenBy);
+            const restore=savedView && projection.initial===savedView.initial;
+            textView={...projection,raw:restore?savedView.raw:projection.initial,choices:new Map()};
+            cursor=restore?savedView.cursor:null;
+            renderFreehand();
+        }
+        function renderFreehand(line) {
+            screen='freehand';
+            const {locked,raw}=textView;
+            const protectedItems=locked.length ? `<details class="le-protected">
+                <summary>${free.icon('lock')}<span>Recipe and meal plan items stay linked.
+                    <small>${locked.length} protected &middot; Edit in By item</small></span></summary>
+                <ul>${locked.map(item=>`<li>${esc(item.name)} <small>${esc(item.reason)}</small></li>`).join('')}</ul>
+            </details>` : `<div class="le-protected">${free.icon('lock')}Recipe and meal plan items stay linked.</div>`;
+            frame('Edit shopping list',modes()+`
+                <label class="le-help" for="le-text">Type or paste one item per line.</label>
+                <div class="le-paper">
+                    <textarea id="le-text" rows="8" spellcheck="false" autocapitalize="off" aria-describedby="le-feedback"
+                    placeholder="=== PRODUCE ===&#10;5 lemons&#10;1 cup fresh lemon juice&#10;&#10;=== DAIRY ===&#10;Greek yogurt"></textarea>
+                    <div class="le-headings" aria-hidden="true"></div>
+                </div>
+                <small id="le-feedback" role="status"></small>${protectedItems}`,
+                cancel+button('review','Review changes','shop-primary'),moreActions());
+            const area=find('#le-text');
+            area.value=raw;
+            stopHighlight=free.highlight(area);
+            if(line) {
+                const lines=raw.split('\n');
+                const start=lines.slice(0,line-1).reduce((n,s)=>n+s.length+1,0);
+                area.focus();
+                area.setSelectionRange(start,start+lines[line-1].length);
+                area.scrollTop=Math.max(0,(line-2)*parseFloat(getComputedStyle(area).lineHeight));
+            } else if(cursor) {
+                area.focus({preventScroll:true});
+                area.setSelectionRange(cursor.start,cursor.end,cursor.direction);
+                area.scrollTop=cursor.top;
+            }
+            const submit=find('[data-le=review]');
+            submit.disabled=stale || (!count(draft) && raw===textView.initial);
+            if(plan) feedback();
+        }
+        function textChanged(area,composing) {
+            if(area.id!=='le-text') return;
+            clearTimeout(timer);
+            requestId++;
+            plan=null;
+            textView.raw=area.value;
+            textView.choices.clear();
+            delete textView.parsed;
+            delete textView.request;
+            find('[data-le=review]').disabled=stale || (!count(draft) && area.value===textView.initial);
+            find('#le-feedback').textContent='';
+            if(!composing && area.value!==textView.initial) timer=setTimeout(()=>checkText(),300);
+        }
+        root.addEventListener('compositionend',e=>{
+            if(screen==='freehand') textChanged(e.target,false);
+        });
+        function reconcile() {
+            plan=textView.reconcile(textView.raw,textView.parsed,textView.choices);
+        }
+        function feedback() {
+            const errors=plan.errors.length, duplicates=plan.duplicates.length;
+            find('#le-feedback').textContent=plan.empty?'Use Clear this list in the menu to remove everything.':
+                errors?`Line ${plan.errors[0].line} - ${plan.errors[0].error}`:
+                duplicates?`${duplicates} duplicate${duplicates===1?'':'s'} to review.`:
+                !count(plan.proposed)?'No changes to save.':'';
+            find('#le-text').setAttribute('aria-invalid',String(Boolean(errors || plan.empty)));
+        }
+        async function checkText(action) {
+            if(screen!=='freehand' || pending) return;
+            clearTimeout(timer);
+            const ticket=++requestId;
+            const area=find('#le-text');
+            if(action) cursor={start:area.selectionStart,end:area.selectionEnd,direction:area.selectionDirection,top:area.scrollTop};
+            if(textView.raw===textView.initial) {
+                if(action==='switch') return edit();
+                plan={proposed:draft,errors:[],duplicates:[]};
+            } else if(!textView.parsed) {
+                try {
+                    if(action) find('#le-feedback').textContent='Checking items...';
+                    if(!textView.request && textView.raw.trim()) textView.request=preview(textView.raw);
+                    const result=textView.request ? await textView.request : {entries:[]};
+                    if(ticket!==requestId || !area.isConnected || discard) return;
+                    textView.parsed=result.entries;
+                    reconcile();
+                } catch(error) {
+                    if(ticket===requestId && area.isConnected) {
+                        delete textView.request;
+                        find('#le-feedback').textContent=error.message;
+                    }
+                    return;
+                }
+            }
+            feedback();
+            if(!action || plan.empty || discard) return;
+            if(action==='switch' && !plan.blocked) {
+                if(!count(plan.proposed) && !count(draft)) return edit();
+                snapshot('Edit shopping list',true);
+                draft=plan.proposed;
+                if(!plan.duplicates.length) savedView={initial:free.project(rows,draft,checkedState,hiddenBy).initial,raw:textView.raw,cursor};
+                search='';
+                top=0;
+                return edit();
+            }
+            renderReview();
+        }
+        function reviewDraft() {
+            plan={proposed:draft,errors:[],duplicates:[]};
+            renderReview();
+        }
+        function renderReview(focusLine) {
+            screen='review';
+            const oldTop=focusLine?find('.shop-scroll').scrollTop:0;
+            const {proposed,errors,duplicates}=plan;
+            const removed=[], updated=[], added=[];
+            const describe=item=>esc(free.text(item))+`<small>${esc(item.section||'Added by you')}${item.notes?' &middot; '+esc(item.notes):''}</small>`;
+            for(const item of proposed.additions) {
+                added.push(describe(item)+(item.mode?`<small>${item.mode==='combine'?'Combine':'Keep separate'}</small>`:''));
+            }
+            for(const row of rows) {
+                const change=proposed.changes[id(row)];
+                if(!change) continue;
+                if(hiddenBy(row,change)) {
+                    removed.push(change.kind==='manual_remove'?describe(manual(row)[0]):esc(row.name+' · '+amount(row)));
+                } else if(change.kind==='manual') {
+                    updated.push(`<s>${describe(manual(row)[0])}</s>${describe(change.item)}`);
+                } else {
+                    const next=change.kind==='restore'?'Restore calculated':change.kind==='remove_additions'?'Remove manual addition':
+                        change.kind==='package'?change.quantity+' pkg':change.entry;
+                    updated.push(esc(row.name)+`<small>${esc(amount(row))} &rarr; ${esc(next)}</small>`);
+                }
+            }
+            if(proposed.order?.length) updated.push('Reorder manual items within sections');
+            const group=(label,items,cls='')=>items.length?`<section class="le-diff ${cls}"><h3>${label} (${items.length})</h3>
+                <ul>${items.map(s=>`<li>${s}</li>`).join('')}</ul></section>`:'';
+            const problems=errors.map(d=>button('line','Line '+d.line+' &middot; '+esc(d.original),'shop-link',`data-line="${d.line}"`)+
+                `<small>${esc(d.error)}</small>`);
+            const choices=duplicates.map(d=>`<div data-line="${d.line}">Line ${d.line} &middot; ${esc(d.original)}
+                ${d.restricted?'<small>Use By item to change a checked or adjusted quantity.</small>':''}
+                ${modeSelect(d.item.mode,d.line,d.restricted)}</div>`);
+            const summary=group('Check lines',problems,'le-warning')+group('Duplicates',choices)+
+                (errors.length?'':group('Additions',added)+group('Updates',updated)+group('Removals',removed,'le-warning'));
+            frame('Review changes',summary||'<p>No changes to save.</p>',
+                button('back','Back to editing')+button('commit','Save changes','shop-primary'));
+            if(focusLine) {
+                find('.shop-scroll').scrollTop=oldTop;
+                find(`[data-line="${focusLine}"] select`)?.focus({preventScroll:true});
+            }
+            plan.removals=removed.length;
+            updateSave();
+        }
+        function saveReviewed() {
+            if(stale || pending || plan.blocked || !count(plan.proposed)) return;
+            const n=plan.removals;
+            if(n && (n>=5 || n*2>=rows.length)) {
+                return confirm(`Remove ${n} item${n===1?'':'s'}?`,
+                    `This will remove ${n} of ${rows.length} items from ${list.name} and save the other changes.`,
+                    ()=>save(plan.proposed),'Remove and save');
+            }
+            return save(plan.proposed);
+        }
         async function save(data) {
             if(pending||stale) return;
+            if(data.freehand && rows.some(row=>{
+                const kind=data.changes[id(row)]?.kind;
+                if(kind!=='manual' && kind!=='manual_remove' && !data.order?.includes(row.name)) return false;
+                const status=checkedState(row);
+                return status.checked || status.mixed;
+            })) {
+                stale=true;
+                updateSave();
+                return status('An item was checked while editing. Reopen this list to see the current items.');
+            }
             pending=true;
             root.inert=true;
             updateSave();
             try {
                 const body={action:'edit',list:list.id,revision:state.revision,changes:Object.values(data.changes),
-                    additions:data.additions,clear:data.clear,confirm:data.clear?list.id:undefined};
+                    additions:data.additions,freehand:data.freehand,manual_order:data.order,clear:data.clear,confirm:data.clear?list.id:undefined};
                 const response=await commit(body);
                 destroy();
                 leave(false,response,body);
             } catch(error) {
                 pending=false;
                 root.inert=false;
-                status(error.message);
+                if(error.status===409) stale=true;
+                status(stale?'This list changed elsewhere. Copy your edits and reopen the list before saving.':error.message);
                 updateSave();
             }
         }
@@ -432,21 +648,31 @@
             const action=control.dataset.le;
             if(action==='back') return goBack();
             if(action==='keep'||action==='confirm') return discard(action==='confirm');
+            if(action==='freehand' && screen==='edit') return beginFreehand();
+            if(action==='by-item' && screen==='freehand') return checkText('switch');
+            if(action==='review') return checkText('review');
+            if(action==='commit') return saveReviewed();
+            if(action==='line') return renderFreehand(Number(control.dataset.line));
             if(action==='clear') {
                 find('details').open=false;
                 return confirm('Clear this list?',`Remove everything from ${list.name}? You can undo this before saving. Your recipes and meal plans will stay intact.`,
-                    ()=>{snapshot('Clear list',true);draft={...blank(),clear:true};edit();},'Clear this list');
+                    ()=>{clearTimeout(timer);requestId++;snapshot('Clear list',true);draft={...blank(),clear:true};edit();},'Clear this list');
             }
             if(action==='undo'||action==='redo') return stepHistory(action);
             if(action==='save') {
                 if(changedField) return status('Choose Done for the open item before saving.');
+                if(draft.freehand) return reviewDraft();
                 return save(draft);
             }
-            if(['paste','advanced','add','draft','manual'].includes(action)) {
+            if(['paste','add','draft','manual'].includes(action)) {
                 if(changedField) return status('Choose Done or Cancel for the open item first.');
                 top=find('.shop-scroll').scrollTop;
-                if(action==='paste'||action==='advanced') return paste(action==='advanced');
-                if(action==='manual') return add(-1,{row:rows[index],entry:manual(rows[index])[Number(control.dataset.entry)]});
+                if(action==='paste') return paste();
+                if(action==='manual') {
+                    const row=rows[index], change=draft.changes[id(row)];
+                    const entry=manual(row)[Number(control.dataset.entry)];
+                    return add(-1,{row,entry:change?.item?{...entry,...change.item}:entry});
+                }
                 return add(action==='draft'?Number(control.closest('[data-le-row]').dataset.leRow):-1);
             }
             if(action==='insert') return insert();
@@ -490,6 +716,8 @@
         });
         root.addEventListener('input',event=>{
             const target=event.target;
+            if(screen==='review') return;
+            if(screen==='freehand') return textChanged(target,event.isComposing);
             if(target.type==='search') {
                 if(changedField) {
                     target.value=search;
@@ -513,12 +741,23 @@
         });
         root.addEventListener('change',event=>{
             const target=event.target;
+            if(screen==='review' && target.name==='mode') {
+                const line=Number(target.closest('[data-line]').dataset.line);
+                textView.choices.set(line,target.value);
+                reconcile();
+                return renderReview(line);
+            }
             if(target.name==='mode' && screen!=='add') {
                 batch[Number(target.closest('[data-index]').dataset.index)].mode=target.value;
                 drawPreview();
             }
         });
-        if(quick) add(); else edit();
+        if(quick) add();
+        else if(startFreehand && loaded) beginFreehand();
+        else {
+            edit();
+            if(startFreehand) status('Loading item details...');
+        }
         return {exit,back:goBack,destroy,failed:status,check(data){
             observed(data);
             if(data.revision!==state.revision || data.active!==state.active) {
@@ -538,7 +777,8 @@
                 loaded=true;
                 if(screen==='edit' && !discard) {
                     top=find('.shop-scroll').scrollTop;
-                    find('[data-le=advanced]').disabled=!!count(draft);
+                    if(startFreehand) return beginFreehand();
+                    find('[data-le=freehand]').disabled=false;
                     find('[data-le=clear]').disabled=!rows.length;
                     status('');
                     renderRows(true);

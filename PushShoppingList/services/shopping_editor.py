@@ -57,15 +57,22 @@ def preview_items(body):
     if not isinstance(lines, str) or len(lines) > 60000 or len(lines.splitlines()) > LIMIT:
         raise ValueError(f"Paste up to {LIMIT} lines at a time.")
     entries, section = [], DEFAULT_SECTION
-    for original in lines.splitlines():
-        line = original.strip()
+    sections = {DEFAULT_SECTION.casefold(): DEFAULT_SECTION}
+    for number, original in enumerate(lines.splitlines(), 1):
+        line = " ".join(original.split())
         if not line:
             continue
-        if is_section_header(line) and line.strip("= ").strip():
-            section = line.strip("= ").strip()
+        if line.startswith("=") or line.endswith("==="):
+            header = re.fullmatch(r"===\s*([^=]+?)\s*===", line)
+            label = header.group(1).strip() if header else ""
+            if not label or len(label) > 60 or not label.isprintable():
+                entries.append(dict(line=number, name=line, error="Use a section like === PRODUCE === (up to 60 characters)."))
+            else:
+                section = sections.setdefault(label.casefold(), label)
             continue
         name, unit, amount = line, "", ""
-        match = NUMBER.match(normalize_fraction_text(line))
+        normalized = normalize_fraction_text(line)
+        match = NUMBER.match(normalized)
         if match:
             amount, name = match.groups()
             words = name.split()
@@ -74,14 +81,17 @@ def preview_items(body):
                 if matched:
                     unit, name = matched["name"], " ".join(words[length:])
                     break
+            # Keep product names like 7UP and 2% milk. Still accept 250ml milk.
+            if not unit and name and not normalized[len(amount)].isspace() and name[0] not in "/.":
+                name, amount, match = line, "", None
         data = dict(name=name, unit=unit, amount=amount, section=section)
         try:
-            if name.startswith(("-", "/", ".")) or (match and name and name[0].isdigit()):
+            if name.startswith(("-", "/", ".", "=")) or (match and re.match(r"\d+(?:\s|$)", name)):
                 raise ValueError("Check the amount and item name.")
             data = _entry(data)
         except ValueError as error:
             data["error"] = str(error)
-        data["match"] = totals.identity(name)
+        data.update(match=totals.identity(name), line=number)
         entries.append(data)
     return dict(entries=entries)
 
@@ -146,9 +156,74 @@ def _add(record, items, data, matches):
                                         recipe_url="", servings=1, items=[entry]))
 
 
+def _standalone(record, row, sources):
+    """Resolve only an unadjusted, single manual contribution in this locked list."""
+    parts = row.get("sources", [])
+    if len(parts) != 1 or row.get("calculated") or row.get("mixed") or row.get("checked"):
+        return None
+    addition = parts[0].get("addition") or {}
+    source = sources.get(addition.get("source"))
+    if not source or not source.get("added_by_user") or len(source["items"]) != 1:
+        return None
+    item = source["items"][0]
+    if (item.get("notes") or item["name"] != row["name"] or item["id"] != addition.get("id")
+            or record.get("checked", {}).get(item["id"]) or len(row.get("members", [])) > 1):
+        return None
+    return item
+
+
+def _edit_manual(record, items, row, change, sources):
+    item = _standalone(record, row, sources)
+    if not item or change.get("source") != row["sources"][0]["addition"]["source"]:
+        raise ValueError("Edit linked, checked or adjusted items individually.")
+    if change["kind"] == "manual_remove":
+        _drop(record, items, row)
+        return
+    updated = _entry(change.get("item"))
+    if updated["name"] != item["name"] or updated["notes"]:
+        raise ValueError("Check the manual item name and notes.")
+    if record["id"] == "current" and updated["section"] != item["section"]:
+        items.remove(item["name"])
+        _insert(items, updated)
+    item.update(updated)
+    row["section"] = updated["section"]
+
+
+def _reorder(record, items, order):
+    """Permute manual entries within their sections, leaving other slots alone."""
+    if not isinstance(order, list) or len(order) > LIMIT or not all(isinstance(s, str) for s in order):
+        raise ValueError("Check the item order.")
+    rank = {name: i for i, name in enumerate(order)}
+    if len(rank) != len(order):
+        raise ValueError("Resolve duplicates before reordering.")
+    positions = {}
+    if record["id"] == "current":
+        section = ""
+        for i, name in enumerate(items):
+            if is_section_header(name):
+                section = name.casefold()
+            elif name in rank:
+                positions.setdefault(section, []).append(i)
+        for indices in positions.values():
+            ordered = sorted((items[i] for i in indices), key=rank.get)
+            for i, name in zip(indices, ordered):
+                items[i] = name
+    else:
+        sources = record["contributions"]
+        for i, source in enumerate(sources):
+            if source.get("added_by_user") and source["items"][0]["name"] in rank:
+                source["manual_order"] = True
+                positions.setdefault(source["items"][0]["section"].casefold(), []).append(i)
+        for indices in positions.values():
+            ordered = sorted((sources[i] for i in indices), key=lambda s: rank[s["items"][0]["name"]])
+            for i, source in zip(indices, ordered):
+                sources[i] = source
+
+
 def edit_list(doc, record, items, offers, body):
     changes = body.get("changes", [])
     additions = body.get("additions", [])
+    order = body.get("manual_order")
     if (not isinstance(changes, list) or not isinstance(additions, list) or len(additions) > LIMIT
             or not all(isinstance(c, dict) for c in changes)):
         raise ValueError("Check your list changes.")
@@ -156,16 +231,17 @@ def edit_list(doc, record, items, offers, body):
     current = list_id == "current"
     decisions = doc.setdefault("quantity_decisions", {}).setdefault(list_id, {})
     if body.get("clear") is True:
-        if changes or additions or body.get("confirm") != list_id:
+        if changes or additions or order or body.get("confirm") != list_id:
             raise ValueError("Confirm the selected list before clearing.")
         record.update(contributions=[], packages={}, checked={}, owned_item_keys=[])
         decisions.clear()
         if current:
             items.clear()
         return
-    if not changes and not additions:
+    if not changes and not additions and not order:
         raise ValueError("No changes to save.")
-    if changes:
+    combining = body.get("freehand") and any(isinstance(a, dict) and a.get("mode") == "combine" for a in additions)
+    if changes or order or combining:
         rows = estimates._rows(list_id, doc)
     else:
         # Additions only need the group names, not a second projection of every recipe.
@@ -174,6 +250,7 @@ def edit_list(doc, record, items, offers, body):
                                       record["contributions"], include_amounts=False))
         rows = {estimates.quantity_key(row, list_id): row for row in groups if not row.get("id")}
     packages = set(record.get("packages", {}))
+    source_by_id = {s["id"]: s for s in record["contributions"]}
     seen = set()
     for change in changes:
         uid, action = change.get("id"), change.get("kind")
@@ -189,7 +266,12 @@ def edit_list(doc, record, items, offers, body):
         row = rows.get(uid)
         if not row or row["quantity_version"] != change.get("version"):
             raise workspace.Changed("Shopping quantities changed. Reopen the list to check the new totals.")
-        if action == "remove":
+        if action in ("manual", "manual_remove"):
+            _edit_manual(record, items, row, change, source_by_id)
+            if action == "manual_remove":
+                decisions.pop(uid, None)
+                del rows[uid]
+        elif action == "remove":
             _drop(record, items, row)
             decisions.pop(uid, None)
             del rows[uid]
@@ -213,8 +295,24 @@ def edit_list(doc, record, items, offers, body):
         else:
             raise ValueError("Unknown shopping edit.")
     matches = {totals.identity(row["name"]): row for row in rows.values()}
+    if order:
+        editable = {r["name"] for r in rows.values() if _standalone(record, r, source_by_id)}
+        editable.update(a.get("name") for a in additions if isinstance(a, dict) and
+                        isinstance(a.get("name"), str) and not a.get("notes") and not a.get("mode"))
+        if not isinstance(order, list) or any(not isinstance(n, str) or n not in editable for n in order):
+            raise ValueError("Only standalone manual items can be reordered.")
+    if body.get("freehand") and not (rows or additions or record.get("packages")):
+        raise ValueError("Use Clear this list to remove everything.")
     for data in additions:
+        if body.get("freehand") and isinstance(data, dict) and data.get("mode") == "combine":
+            match = matches.get(totals.identity(_text(data.get("name"), "item")), {})
+            if match.get("calculated") or any(record["checked"].get(i) for i in match.get("ids", [])):
+                raise ValueError("Use By item to change checked or adjusted quantities.")
         _add(record, items, data, matches)
+        if not current and body.get("freehand"):
+            record["contributions"][-1]["manual_order"] = True
+    if order:
+        _reorder(record, items, order)
     if current and changes:
         from .recipe_ingredient_service import remove_empty_sections
         items[:] = remove_empty_sections(items)

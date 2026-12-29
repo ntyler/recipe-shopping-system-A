@@ -404,6 +404,9 @@ def capture(area, label, before, after, args):
         title = after["plans"]["lists"]["rows"].get(key, {}).get("name") or title
         if body.get("clear"):
             label = "Clear shopping list"
+        elif body.get("freehand") is True:
+            count = len(body.get("changes", [])) + len(body.get("additions", [])) + int(bool(body.get("manual_order")))
+            label = f"Edit shopping list — {count} change{'s' if count != 1 else ''}"
         elif body.get("additions") and not body.get("changes"):
             additions = body["additions"]
             label = "Add " + (str(additions[0].get("name")) if len(additions)==1 else f"{len(additions)} items")

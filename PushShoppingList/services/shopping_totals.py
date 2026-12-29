@@ -337,6 +337,20 @@ def saved_groups(items, contributions, *, include_amounts=True):
                for source in contributions for row in source.get("items", [])} if include_amounts else {}
     additions = {c["id"]: dict(r, source=c["id"]) for c in contributions
                  if c.get("added_by_user") for r in c["items"]}
+    # The plan aggregate is alphabetical. Honor manual contribution order
+    # within a section without moving recipe or mixed rows out of their slots.
+    rank = {c["id"]: i for i, c in enumerate(contributions)
+            if c.get("added_by_user") and c.get("manual_order")}
+    positions = {}
+    items = list(items)
+    for i, item in enumerate(items):
+        sources = item.get("sources", [])
+        if len(sources) == 1 and sources[0]["id"] in rank:
+            positions.setdefault(item.get("section", "").casefold(), []).append(i)
+    for indices in positions.values():
+        ordered = sorted((items[i] for i in indices), key=lambda item: rank[item["sources"][0]["id"]])
+        for i, item in zip(indices, ordered):
+            items[i] = item
     for group in groups(items):
         members = group.pop("members")
         group["ids"] = [m["id"] for m in members]
