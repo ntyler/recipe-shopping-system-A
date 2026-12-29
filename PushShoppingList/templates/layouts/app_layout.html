@@ -31,6 +31,7 @@
     {% endif %}
     {% if not app_public_auth|default(false) %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-reading.css', v=recipe_reading_css_version|default(app_js_version)) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/image-viewer.css', v=app_css_version) }}">
     {% endif %}
     <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='images/ai-pantry-logo.svg') }}">
     {% if plan_tester %}
@@ -108,6 +109,7 @@
 <script src="{{ url_for('static', filename='js/ingredient-links.js', v=ingredient_links_js_version) }}"
         data-csrf="{{ session.get('admin_csrf', '') }}"></script>
 {% endif %}
+<script src="{{ url_for('static', filename='js/image-viewer.js', v=app_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/app.js', v=app_js_version) }}"></script>
 {% block workspace_start %}{% endblock %}
 {% if master_navigation %}

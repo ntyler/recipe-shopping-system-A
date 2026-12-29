@@ -19,8 +19,8 @@ function ingredientRow(item, index, count, bundleIndex, expanded) {
     const id = `choice-fields-${bundleIndex}-${index}`;
     return `<div class="bundle-item" data-choice-component="${index}">
         <div class="bundle-line">
+            ${recipeChoiceImage(item, true)}
             <button type="button" class="bundle-summary" aria-expanded="${expanded}" aria-controls="${id}">
-                ${recipeChoiceImage(item, true)}
                 <span class="bundle-description"><strong></strong><small></small></span>
                 <span class="bundle-optional" hidden>Optional</span>
                 ${icon('edit')}${icon('chevron-down')}
@@ -99,7 +99,7 @@ function bindIngredient(node, component) {
         pick(fields, match) {
             for (const [key, item] of Object.entries({...fields, ...match})) recipeChoiceSetField(component, key, item);
             field.value = fields.ingredient;
-            summary.querySelector('.recipe-choice-image').outerHTML = recipeChoiceImage(fields, true);
+            node.querySelector('.recipe-choice-image').outerHTML = recipeChoiceImage(fields, true);
             update();
             node.dispatchEvent(new Event('input', {bubbles:true}));
         },

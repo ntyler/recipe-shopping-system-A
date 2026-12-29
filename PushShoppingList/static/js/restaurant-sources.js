@@ -70,7 +70,7 @@ window.masterEditor.mount(function restaurantSources() {
         if (row.legacy) issues.push(row.legacy + " legacy links");
         return `<tr data-id="${esc(row.id)}">
             <td><div class="rs-identity">
-                <span class="rs-logo" aria-hidden="true">${esc(initials)}${logo ? '<img width="40" height="40" alt="" decoding="async" data-src="' + logo + '">' : ""}</span>
+                <span class="rs-logo"><span aria-hidden="true">${esc(initials)}</span>${logo ? '<img width="40" height="40" alt="' + esc(name(row)) + ' logo" decoding="async" data-src="' + logo + '">' : ""}</span>
                 <div><strong>${esc(name(row))}</strong><div class="rs-links">${links.join("")}</div></div>
             </div></td>
             <td>${place ? anchor(safe(map(row)), place) : "—"}</td>

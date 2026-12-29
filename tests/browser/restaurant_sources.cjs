@@ -12,6 +12,9 @@ const base = process.argv[2];
         await context.addCookies([{...cookie, url: base}]);
         await context.route("**/*", route => {
             const url = new URL(route.request().url());
+            if (url.pathname === "/restaurant_source_logo" && url.searchParams.get("restaurant_id") === "999") {
+                return route.fulfill({contentType:"image/svg+xml", body:'<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160"><circle cx="80" cy="80" r="80" fill="#006451"/><text x="80" y="98" text-anchor="middle" fill="white" font-size="56">DR</text></svg>'});
+            }
             if (url.origin !== base || url.pathname === "/static/js/firebase-auth.js")
                 return route.fulfill({body: "", contentType: "application/javascript"});
             return route.continue();
@@ -31,6 +34,13 @@ const base = process.argv[2];
         await search.fill("0999");
         await page.waitForFunction(() => document.querySelectorAll("#sourceRows tr").length === 1);
         assert.match(await rows.first().innerText(), /Dining Room 0999/);
+        const viewer = page.locator('#recipeImageLightbox.open');
+        const logo = rows.first().locator('.rs-logo img');
+        await logo.evaluate(img => img.decode());
+        await logo.click();
+        assert.equal(await viewer.locator('h2 span').innerText(), 'Dining Room 0999');
+        await page.keyboard.press('Escape');
+        assert(await logo.evaluate(img => img === document.activeElement));
         await click("edit");
         await name.waitFor();
         assert.equal(await name.inputValue(), "Dining Room 0999");
@@ -38,6 +48,21 @@ const base = process.argv[2];
         const tab = key => editor.locator('[data-r-tab="' + key + '"]');
         const field = key => editor.locator('[data-restaurant-edit-field="restaurant_' + key + '"]');
         const save = editor.locator("[data-restaurant-edit-save]");
+        const currentLogo = editor.locator('.rs-editor-logo img');
+        await currentLogo.evaluate(img => img.decode());
+        await currentLogo.press("Space");
+        await viewer.locator('[data-in]').click();
+        assert.equal(await viewer.locator('output').innerText(), '150%');
+        await page.keyboard.press("Escape");
+        assert(await currentLogo.evaluate(img => img === document.activeElement));
+        assert(await save.isDisabled());
+        const pencil = editor.getByRole('button', {name:"Change restaurant logo"});
+        await pencil.click();
+        await editor.locator('[data-restaurant-logo-chooser]').waitFor();
+        await page.keyboard.press("Escape");
+        assert(await pencil.evaluate(el => el === document.activeElement));
+        assert.equal(await field("logo_url").inputValue(), "");
+        assert.equal(await field("logo_action").inputValue(), "keep");
         const day = key => editor.locator('[data-restaurant-hours-day="' + key + '"]');
         const grouped = editor.locator("[data-restaurant-hours-day]:visible");
         const monday = day("Monday");

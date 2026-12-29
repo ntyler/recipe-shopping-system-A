@@ -250,7 +250,10 @@ window.masterEditor.mount(function () {
                 <button type="button" class="recipe-image-lightbox-close">Close</button>
                 <div class="recipe-image-lightbox-media">
                     <img id="recipeImageLightboxImage" alt="">
-                    <div class="master-data-lightbox-empty" role="status" hidden>No image</div>
+                    <div class="master-data-lightbox-empty" hidden>
+                        <span role="status">No image</span>
+                        <button type="button" data-retry-photo hidden>Retry image</button>
+                    </div>
                     <div class="recipe-image-lightbox-actions" data-master-image-actions hidden>
                         <p data-master-image-status role="status" aria-live="polite"></p>
                         <div class="master-data-lightbox-buttons" role="group" aria-label="Image actions">
@@ -264,18 +267,6 @@ window.masterEditor.mount(function () {
                 <input type="file" data-master-image-file accept="image/*" hidden>
             </div>
         `;
-        lightbox.addEventListener("click", (event) => {
-            if (
-                event.target === lightbox
-                || event.target.classList.contains("recipe-image-lightbox-content")
-            ) {
-                closeMasterDataImageLightbox();
-            }
-        });
-        const closeButton = lightbox.querySelector(".recipe-image-lightbox-close");
-        if (closeButton) {
-            closeButton.addEventListener("click", closeMasterDataImageLightbox);
-        }
         lightbox.querySelectorAll('[data-master-image-action]').forEach(button => {
             button.addEventListener('click', () => {
                 if (button.disabled) return;
@@ -300,10 +291,17 @@ window.masterEditor.mount(function () {
         lightbox.querySelector('[data-master-image-retry]').addEventListener('click', () => {
             if (lightbox.ingredientRow === ingredientEditingRow) void loadIngredientEditor(ingredientEditingRow, ++ingredientEditorToken);
         });
+        lightbox.querySelector('[data-retry-photo]').addEventListener('click', () => {
+            const image = lightbox.querySelector('img');
+            if (!image.dataset.failedSrc) return;
+            lightbox.querySelector('.recipe-image-lightbox-close').focus({preventScroll:true});
+            image.src = image.dataset.failedSrc;
+            delete image.dataset.failedSrc;
+            syncMasterDataLightboxImageState(lightbox);
+        });
         lightbox.querySelector('img').addEventListener('load', event => {
             const image = event.target;
             delete image.dataset.failedSrc;
-            lightbox.querySelector('.recipe-image-lightbox-media').style.setProperty('--image-ratio', image.naturalWidth / image.naturalHeight);
             syncMasterDataLightboxImageState(lightbox);
         });
         lightbox.querySelector('img').addEventListener('error', event => {
@@ -312,11 +310,6 @@ window.masterEditor.mount(function () {
             syncMasterDataLightboxImageState(lightbox);
         });
         document.body.appendChild(lightbox);
-        window.masterEditor.onLeave(() => {
-            lightbox.remove();
-            document.body.classList.remove("image-lightbox-open");
-        });
-
         return lightbox;
     }
 
@@ -343,7 +336,6 @@ window.masterEditor.mount(function () {
         lightbox.ingredientRow = row;
         lightbox.equipmentRow = equipmentRow;
         lightbox.querySelector('[role="dialog"]').setAttribute('aria-label', row || equipmentRow ? `Image for ${(row || equipmentRow).dataset.recordName}` : 'Enlarged recipe image');
-        lightbox.querySelector('.recipe-image-lightbox-media').style.setProperty('--image-ratio', media?.naturalWidth && media?.naturalHeight ? media.naturalWidth / media.naturalHeight : 1);
         if (src) lightboxImage.src = src;
         else lightboxImage.removeAttribute('src');
         lightboxImage.alt = media?.alt || "Recipe image";
@@ -353,10 +345,14 @@ window.masterEditor.mount(function () {
         document.body.classList.add("image-lightbox-open");
         syncMasterDataImageLightbox();
 
-        const closeButton = lightbox.querySelector(".recipe-image-lightbox-close");
-        if (closeButton) {
-            closeButton.focus({ preventScroll: true });
-        }
+        const current = row || equipmentRow;
+        const title = current?.dataset.recordName || media?.alt || "Recipe image";
+        lightbox.viewer = PantryImageViewer.mount(lightbox, {
+            title, context: row ? "Ingredient" : equipmentRow ? "Equipment" : "",
+            managed: true, onClose: closeMasterDataImageLightbox,
+        });
+        lightbox.viewer.refresh(lightbox.dataset.viewerName || title);
+        lightbox.querySelector(".recipe-image-lightbox-close").focus({ preventScroll: true });
     }
 
     function closeMasterDataImageLightbox() {
@@ -368,6 +364,7 @@ window.masterEditor.mount(function () {
         }
 
         const trigger = lightbox.returnFocus;
+        lightbox.viewer?.dispose();
         delete lightbox.returnFocus;
         delete lightbox.ingredientRow;
         delete lightbox.equipmentRow;
@@ -380,7 +377,7 @@ window.masterEditor.mount(function () {
             lightboxImage.alt = "";
             delete lightboxImage.dataset.failedSrc;
         }
-        if (lightbox.parentNode !== document.body) document.body.appendChild(lightbox);
+        lightbox.remove();
         if (trigger?.isConnected) trigger.focus({preventScroll: true});
     }
 
@@ -388,16 +385,24 @@ window.masterEditor.mount(function () {
         const image = lightbox.querySelector('img');
         const src = image.getAttribute('src');
         const unavailable = Boolean(src && image.dataset.failedSrc === src);
-        image.hidden = !src || unavailable;
+        image.hidden = !src || unavailable || !image.complete || !image.naturalWidth;
         lightbox.querySelector('.recipe-image-lightbox-media').classList.toggle('has-image-placeholder', image.hidden);
         const placeholder = lightbox.querySelector('.master-data-lightbox-empty');
         placeholder.hidden = !image.hidden;
-        placeholder.textContent = unavailable ? 'Image unavailable' : 'No image';
+        placeholder.querySelector('span').textContent = unavailable ? 'Image unavailable' : src ? 'Loading image…' : 'No image';
+        placeholder.querySelector('button').hidden = !unavailable;
+        // Avoid resetting zoom on unrelated changes to a draft's actions.
+        const last = lightbox.viewerState;
+        const name = lightbox.dataset.viewerName;
+        if (!last || last.src !== src || last.hidden !== image.hidden || last.name !== name) {
+            lightbox.viewerState = {src, hidden: image.hidden, name};
+            lightbox.viewer?.refresh(lightbox.dataset.viewerName);
+        }
     }
 
     // Image actions share the row draft; previews never save by themselves.
     function syncMasterDataImageLightbox() {
-        const lightbox = document.getElementById('recipeImageLightbox');
+        const lightbox = document.querySelector('#recipeImageLightbox.master-data-image-lightbox');
         if (!lightbox?.classList.contains('open')) return;
         const row = lightbox.ingredientRow;
         const equipment = lightbox.equipmentRow && window.EquipmentRegistry.imageEditor.state(lightbox.equipmentRow);
@@ -421,6 +426,7 @@ window.masterEditor.mount(function () {
         if (draft.url) {
             if (image.getAttribute('src') !== draft.url) image.src = draft.url;
         } else image.removeAttribute('src');
+        lightbox.dataset.viewerName = draft.name;
         image.alt = `${draft.name} image`;
         syncMasterDataLightboxImageState(lightbox);
         toolbar.querySelectorAll('[data-master-image-action]').forEach(button => {
@@ -442,6 +448,7 @@ window.masterEditor.mount(function () {
         const scope = root && typeof root.querySelectorAll === "function" ? root : document;
         scope.querySelectorAll(masterDataLightboxImageSelector()).forEach((image) => {
             const trigger = image.closest('[data-equipment-image-trigger]');
+            if (image.matches('img')) (trigger || image).title = 'View full-size image';
             if (trigger) return; // The native button is the only Equipment thumbnail focus target.
             image.tabIndex = 0;
             image.setAttribute("role", "button");
@@ -454,6 +461,9 @@ window.masterEditor.mount(function () {
     }
 
     function initMasterDataImageLightbox() {
+        window.masterEditor.onLeave(() => {
+            if (document.querySelector('#recipeImageLightbox.master-data-image-lightbox.open')) closeMasterDataImageLightbox();
+        });
         decorateMasterDataLightboxImages(document);
         window.masterEditor.listen(document, "click", (event) => {
             const image = masterDataImageTrigger(event);
@@ -465,7 +475,7 @@ window.masterEditor.mount(function () {
             openMasterDataImageLightbox(image);
         }, true); // Claim thumbnails before row click handlers can change or cancel the draft.
         window.masterEditor.listen(document, "keydown", (event) => {
-            const lightbox = document.getElementById('recipeImageLightbox');
+            const lightbox = document.querySelector('#recipeImageLightbox.master-data-image-lightbox');
             if (lightbox?.classList.contains('open') && event.key === "Escape") {
                 event.preventDefault();
                 event.stopImmediatePropagation();
@@ -492,7 +502,7 @@ window.masterEditor.mount(function () {
             openMasterDataImageLightbox(image);
         }, true);
         window.masterEditor.listen(document, 'focusin', event => {
-            const lightbox = document.getElementById('recipeImageLightbox');
+            const lightbox = document.querySelector('#recipeImageLightbox.master-data-image-lightbox');
             if (lightbox?.classList.contains('open') && !lightbox.contains(event.target)) {
                 lightbox.querySelector('.recipe-image-lightbox-close').focus({preventScroll: true});
             }
@@ -1464,7 +1474,7 @@ window.masterEditor.mount(function () {
     }
 
     function focusIngredientImageAction(action) {
-        const lightbox = document.getElementById('recipeImageLightbox');
+        const lightbox = document.querySelector('#recipeImageLightbox.master-data-image-lightbox');
         if (lightbox?.classList.contains('open') && lightbox.ingredientRow === ingredientEditingRow) {
             lightbox.querySelector(`[data-master-image-action="${action}"]`).focus({preventScroll: true});
 
@@ -1577,7 +1587,7 @@ window.masterEditor.mount(function () {
     async function prepareIngredientImage(file = null) {
         if (!ingredientEditingRow || ingredientMutationPending || ingredientImagePending || ingredientEditorLoading) return;
         const row = ingredientEditingRow, requestToken = ++ingredientEditorToken;
-        const lightbox = document.getElementById('recipeImageLightbox');
+        const lightbox = document.querySelector('#recipeImageLightbox.master-data-image-lightbox');
         const fromLightbox = lightbox?.classList.contains('open') && lightbox.ingredientRow === row;
         ingredientImagePending = true; delete ingredientEditorErrors.image; ingredientFieldError('image', '');
         ingredientImageStatus = file ? 'Preparing image preview…' : 'Generating an image preview…'; syncIngredientRowControls();

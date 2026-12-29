@@ -453,18 +453,12 @@ function createRecipeReading(state, content) {
         image.addEventListener('load', () => { button.hidden = false; });
         image.addEventListener('error', () => { button.hidden = true; });
         image.after(button);
-        button.onclick = async () => {
-            if (button.ariaBusy === 'true') return;
-            button.ariaBusy = 'true';
-            // Fall back to the standard lightbox if the optional module is offline.
-            const viewer = await import('./recipe-preview-zoom.js').catch(() => null);
-            button.removeAttribute('aria-busy');
+        button.onclick = () => {
             if (button !== coverButton || !button.isConnected || button.hidden || image.hidden
                 || image.closest('[hidden]') || document.querySelector('dialog:modal')) return;
             openRecipeImageLightbox(image, {
                 trigger: button,
                 title: state.draft.display_name || state.model.title,
-                setupViewer: viewer?.setupPhotoViewer,
             });
         };
     }

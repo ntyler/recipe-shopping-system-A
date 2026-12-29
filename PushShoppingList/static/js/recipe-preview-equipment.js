@@ -305,9 +305,11 @@ function bindEquipmentImages(form, {row, name, local, pending, initial, expanded
             details.hidden = !row && !record && !local;
             details.querySelector('strong').textContent = title || 'Equipment';
             find('[data-origin]').textContent = [record && category(record), label].filter(Boolean).join(' · ');
-            showPhoto(current, url, [title,label].filter(Boolean).join(' · '), local ? 'Image unavailable' : 'No image available');
+            showPhoto(current, url, [title,label].filter(Boolean).join(' · '), local ? 'Image unavailable' : 'No image available',
+                () => ({title:field.value.trim() || title,context:'Equipment'}));
             master.parentElement.hidden = !(local && inherited && local !== inherited);
-            if (!master.parentElement.hidden) showPhoto(master,inherited,'Master image for ' + title);
+            if (!master.parentElement.hidden) showPhoto(master,inherited,'Master image for ' + title, undefined,
+                () => ({title,context:'Master equipment'}));
             else master.replaceChildren();
             actions.setMaster(inherited);
         },

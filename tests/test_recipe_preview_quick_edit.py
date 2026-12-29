@@ -385,6 +385,50 @@ def test_equipment_added_in_step_saves_only_recipe_photo(monkeypatch, tmp_path):
     assert master["image_url"] == "/static/test-master.png"
 
 
+def test_editor_image_viewer_keeps_recipe_draft(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, IMAGE_FIXTURE + r"""
+        // Use a landscape image to catch stretching and cropping at the initial fit.
+        await page.route('**/static/test-bowl.png', route => route.fulfill({contentType:'image/svg+xml',
+            body:'<svg xmlns="http://www.w3.org/2000/svg" width="520" height="380">'
+                +'<rect width="520" height="380" fill="#e3f4f0"/>'
+                +'<text x="260" y="275" text-anchor="middle" font-size="240">🥣</text></svg>'}));
+        await page.goto(base + '/test-quick-edit#recipe-editor');
+        await page.locator('#recipeEditIngredientCount').filter({hasText:/\(1\)/}).waitFor();
+        await page.locator('[data-recipe-edit-tab=recipeinformation]').click();
+        await page.locator('#recipeEditDescription').fill('Pending description');
+        const before = await snapshot();
+        const viewer = page.locator('#recipeImageLightbox.open');
+        page.setDefaultTimeout(6500);
+        for (const [tab,selector,title] of [
+            ['equipment','.recipe-equipment-image',/mixing bowl/i],
+            ['instructions','[data-step-image-panel] .recipe-step-image',/^Step 1/],
+            ['ingredients','.recipe-ingredient-image',/lemon/i]
+        ]) {
+            await page.locator('[data-recipe-edit-tab='+tab+']').click();
+            const thumbnail = page.locator(selector+':visible').first();
+            await thumbnail.scrollIntoViewIfNeeded();
+            await page.locator(selector+'[aria-haspopup=dialog]:visible').first().waitFor();
+            await thumbnail.click();
+            assert.match(await viewer.locator('h2 span').innerText(),title);
+            if (tab === 'equipment') {
+                await viewer.locator('[data-in]').waitFor();
+                const rect = await viewer.locator('img').boundingBox();
+                assert(Math.abs(rect.width / rect.height - 520 / 380) < 0.01);
+                if (process.env.VIEWER_SHOTS) await page.screenshot({path:process.env.VIEWER_SHOTS+'/equipment-desktop.png'});
+            }
+            await viewer.locator('[data-in]').click();
+            assert.equal(await viewer.locator('output').innerText(),'150%');
+            await page.keyboard.press('Escape');
+            assert(await thumbnail.evaluate(img => img === document.activeElement));
+            assert.deepEqual(await snapshot(),before);
+        }
+        assert.equal(saves,0);
+    """, direct_preview=True,
+        ingredients=[dict(ingredient="lemon", quantity="1", unit="each", ingredient_image_url="/static/test-lemon.png")],
+        equipment=[dict(equipment="mixing bowl", equipment_image_url="/static/test-bowl.png")],
+        instructions=[dict(instruction="Stir.", step_image_url="/static/test-step.png")])
+
+
 def test_quick_equipment_source_and_pending_images(monkeypatch, tmp_path):
     saved = run_quick_edit(monkeypatch, tmp_path, IMAGE_FIXTURE + r"""
         page.setDefaultTimeout(5500);
@@ -399,7 +443,12 @@ def test_quick_equipment_source_and_pending_images(monkeypatch, tmp_path):
         assert.equal(await image.getAttribute('src'), '/static/test-master.png');
         assert.equal(await mode.locator('option[value=remove]').count(), 0);
         await image.click();
-        await page.locator('#recipeImageLightbox.open').waitFor();
+        const viewer = dialog.locator('#recipeImageLightbox.open');
+        await viewer.waitFor();
+        assert.equal(await viewer.locator('h2 span').innerText(), 'mixing bowl');
+        assert.equal(await viewer.locator('h2 small').textContent(), 'Equipment');
+        await viewer.locator('[data-in]').click();
+        assert.equal(await viewer.locator('output').innerText(), '150%');
         await page.keyboard.press('Escape');
         assert(await dialog.isVisible());
         assert(await dialog.locator('[data-current] button').evaluate(el => document.activeElement === el));
@@ -417,6 +466,12 @@ def test_quick_equipment_source_and_pending_images(monkeypatch, tmp_path):
         await dialog.locator('input[type=file]').setInputFiles({name:'bowl.png', mimeType:'image/png', buffer:png});
         await dialog.locator('[data-replacement] img').waitFor();
         assert(await image.isVisible());
+        await dialog.locator('[data-replacement] img').click();
+        assert.equal(await viewer.locator('h2 small').textContent(), 'Pending upload');
+        assert.equal(await viewer.locator('output').innerText(), '100%');
+        assert.match(await viewer.locator('img').getAttribute('src'), /^blob:/);
+        await viewer.getByRole('button', {name:'Close image'}).click();
+        assert.equal(await mode.inputValue(), 'upload');
         await render('Done', dialog);
         await open();
         await dialog.locator('[data-replacement] img').waitFor();
@@ -446,6 +501,9 @@ def test_quick_equipment_source_and_pending_images(monkeypatch, tmp_path):
         await click('Edit step image', row('step'));
         await image.waitFor();
         assert.match(await dialog.innerText(), /Step 1/);
+        await image.click();
+        assert.match(await viewer.locator('h2 span').innerText(), /^Step 1/);
+        await page.keyboard.press('Escape');
         await click('Cancel', dialog);
         await click('Edit recipe image');
         await image.waitFor();
@@ -3919,9 +3977,17 @@ def test_quick_add_choice_group_saves_and_reopens_in_both_editors(monkeypatch, t
         const id = await match.getAttribute('data-master-ingredient-id');
         await match.click();
         assert.equal(await field('ingredient',0).inputValue(),'white cornmeal');
-        const thumbnail = option(0).locator('.bundle-summary img');
+        const thumbnail = option(0).locator('.bundle-line .recipe-choice-image img');
         await thumbnail.waitFor();
         await thumbnail.evaluate(image => image.decode());
+        await thumbnail.press('Enter');
+        const enlarged = dialog.locator('#recipeImageLightbox.open');
+        assert.equal(await enlarged.locator('h2 span').innerText(), 'white cornmeal');
+        await enlarged.locator('[data-in]').click();
+        assert.equal(await enlarged.locator('output').innerText(), '150%');
+        await page.keyboard.press('Escape');
+        assert(await thumbnail.evaluate(el => el === document.activeElement));
+        assert.equal(await field('ingredient',0).inputValue(),'white cornmeal');
         assert(await option(0).getByRole('button',{name:'Open master ingredient'}).isVisible());
         await field('quantity',0).fill('1/2');
         await field('unit',0).fill('cup');

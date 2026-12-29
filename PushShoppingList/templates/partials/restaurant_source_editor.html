@@ -4,13 +4,13 @@
     <div class="recipe-edit-restaurant-form" data-restaurant-edit-form role="form" {% if source_master %}data-restaurant-master="1"{% endif %} aria-label="Edit Restaurant Source form">
         <header class="recipe-edit-restaurant-modal-header">
             <div class="rs-editor-identity">
-                <button type="button" class="rs-editor-logo" aria-label="Change restaurant logo" onclick="return toggleRecipeRestaurantLogoChooser(this)">
+                <div class="rs-editor-logo">
                     <span class="recipe-edit-restaurant-avatar" data-restaurant-edit-logo>
                         <img alt="" hidden>
                         <span data-restaurant-edit-logo-fallback>R</span>
                     </span>
-                    <span class="rs-pencil">{{ shell.svg_icon("edit") }}</span>
-                </button>
+                    <button type="button" class="rs-pencil" aria-label="Change restaurant logo" title="Change restaurant logo" onclick="return toggleRecipeRestaurantLogoChooser(this)">{{ shell.svg_icon("edit") }}</button>
+                </div>
                 <div class="rs-titles">
                     <h2 id="recipeEditRestaurantModalTitle">Edit Restaurant Source</h2>
                     <strong data-r-name></strong>

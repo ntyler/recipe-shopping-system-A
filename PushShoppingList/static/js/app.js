@@ -43576,6 +43576,7 @@ function populateRecipeRestaurantEditForm(record, options = {}) {
     if (!form) return;
     restaurantEditor.reset(form);
     const keepMenuItemUrl = String(options.menuItemUrl ?? recipeRestaurantOriginalMenuItemUrl ?? "").trim();
+    delete form.dataset.storedLogo;
     form.querySelectorAll("[data-restaurant-edit-field]").forEach(input => {
         const field = input.dataset.restaurantEditField;
         let savedValue = "";
@@ -43595,6 +43596,12 @@ function populateRecipeRestaurantEditForm(record, options = {}) {
             savedValue = providers.length ? JSON.stringify(providers, null, 2) : "";
         }
         else savedValue = recipeRestaurantRecordValue(record, field);
+        // An uploaded logo has a private preview path. The editable URL field
+        // accepts external links only. The existing "keep" action preserves the upload.
+        if (field === "restaurant_logo_url" && savedValue?.startsWith("/restaurant_source_logo?")) {
+            form.dataset.storedLogo = savedValue;
+            savedValue = "";
+        }
         if (options.clearShared && field === "restaurant_current_status") savedValue = "unknown";
         if (input.tagName === "SELECT" && savedValue && !Array.from(input.options).some(option => option.value === savedValue)) {
             input.querySelector("[data-restaurant-legacy-option]")?.remove();
@@ -45249,7 +45256,9 @@ function updateRecipeRestaurantEditLogo(form = recipeRestaurantEditForm()) {
     if (!form) return;
     const values = recipeRestaurantEditValues(form);
     const initials = (values.restaurant_name || "Restaurant").split(/\s+/).slice(0, 2).map(part => part[0] || "").join("").toUpperCase();
-    const previewUrl = values.restaurant_logo_data_url || (/^(https?:\/\/|\/[^/])/i.test(values.restaurant_logo_url) ? values.restaurant_logo_url : "");
+    const storedLogo = values.restaurant_logo_action === "keep" && form.dataset.storedLogo;
+    const previewUrl = values.restaurant_logo_data_url || storedLogo
+        || (/^(https?:\/\/|\/[^/])/i.test(values.restaurant_logo_url) ? values.restaurant_logo_url : "");
     const error = form.querySelector("[data-restaurant-logo-error]");
     for (const preview of form.querySelectorAll("[data-restaurant-edit-logo]")) {
         const image = preview.querySelector("img");
@@ -45512,7 +45521,7 @@ function recipeRestaurantModalFocusableElements() {
 
 document.addEventListener("keydown", event => {
     const modal = recipeRestaurantEditModal();
-    if (!modal || modal.hidden) return;
+    if (!modal || modal.hidden || event.target.closest?.("#recipeImageLightbox")) return;
     if (event.key === "Escape") {
         event.preventDefault();
         const selectorList = recipeRestaurantSelectorElements().list;
@@ -45539,7 +45548,7 @@ document.addEventListener("keydown", event => {
         const chooser = modal.querySelector("[data-restaurant-logo-chooser]:not([hidden])");
         if (chooser) {
             closeRecipeRestaurantLogoChooser(chooser);
-            modal.querySelector(".rs-editor-logo")?.focus();
+            modal.querySelector(".rs-pencil")?.focus();
             return;
         }
         closeRecipeRestaurantSourceModal({ force: false });
@@ -69588,28 +69597,15 @@ function replaceSectionFromPage(nextPage, selector) {
     return false;
 }
 
-function ensureRecipeImageLightbox(modal = false) {
-    let lightbox = document.getElementById("recipeImageLightbox");
-
-    // Inline ingredient viewers live inside an existing editor dialog. The
-    // standalone viewer needs its own top layer above the app navigation.
-    if (lightbox && modal) {
-        lightbox.remove();
-        lightbox = null;
-    }
-    if (lightbox) {
-        return lightbox;
-    }
-
-    lightbox = document.createElement(modal ? "dialog" : "div");
+function ensureRecipeImageLightbox() {
+    const lightbox = document.createElement("dialog");
     lightbox.id = "recipeImageLightbox";
     lightbox.className = "recipe-image-lightbox";
     lightbox.setAttribute("aria-hidden", "true");
     lightbox.innerHTML = `
         <div class="recipe-image-lightbox-content">
             <button type="button"
-                    class="recipe-image-lightbox-close"
-                    onclick="closeRecipeImageLightbox()">Close</button>
+                    class="recipe-image-lightbox-close">Close</button>
             <div class="recipe-image-lightbox-media">
                 <img id="recipeImageLightboxImage" alt="">
                 <div class="recipe-image-lightbox-actions"
@@ -69631,17 +69627,6 @@ function ensureRecipeImageLightbox(modal = false) {
             </div>
         </div>
     `;
-    if (!modal) {
-        const content = lightbox.querySelector(".recipe-image-lightbox-content");
-        content.setAttribute("role", "dialog");
-        content.setAttribute("aria-modal", "true");
-        content.setAttribute("aria-label", "Enlarged recipe image");
-        lightbox.addEventListener("click", event => {
-            if (event.target === lightbox || event.target === content) {
-                closeRecipeImageLightbox();
-            }
-        });
-    }
     document.body.appendChild(lightbox);
 
     return lightbox;
@@ -69694,89 +69679,80 @@ function runRecipeImageLightboxAction(button) {
     return false;
 }
 
-function openRecipeImageLightbox(image, {trigger, setupViewer, title} = {}) {
-    if (!image || !image.src) {
-        return;
+function recipeImageCaption(image) {
+    const row = image.closest(".recipe-edit-ingredient-row, .recipe-edit-equipment-row, .recipe-edit-instruction-row");
+    const choice = image.closest("[data-choice-component]");
+    const name = (choice || row)?.querySelector('[data-field="ingredient"], [data-field="text"], [data-choice-field="ingredient"]')?.value.trim();
+    if (image.closest(".recipe-choice-image")) {
+        return {title: name || image.alt, context: "Alternative ingredient"};
     }
-
-    if (document.querySelector("#recipeImageLightbox.open")) {
-        closeRecipeImageLightbox({restoreFocus: false});
+    if (image.matches(".recipe-ingredient-image")) return {title: name || image.alt, context: "Ingredient"};
+    if (image.matches(".recipe-equipment-image")) return {title: name || image.alt, context: "Equipment"};
+    if (row?.matches(".recipe-edit-instruction-row")) {
+        return {title: recipeInstructionImageTitle(row), context: "Instruction"};
     }
-    const lightbox = ensureRecipeImageLightbox(Boolean(setupViewer));
-    const lightboxImage = document.getElementById("recipeImageLightboxImage");
-
-    if (!lightboxImage) {
-        return;
+    if (image.closest("[data-restaurant-edit-logo], [data-restaurant-logo], .rs-logo")) {
+        return {title: image.alt.replace(/ logo( preview)?$/i, "") || "Restaurant", context: "Restaurant logo"};
     }
+    if (image.matches("#recipeEditCoverImage, #recipeEditCoverImageMobile")) {
+        return {title: document.getElementById("recipeEditDisplayName")?.value.trim() || image.alt};
+    }
+    return {title: image.alt || "Recipe image"};
+}
 
+function recipeInstructionImageTitle(row) {
+    const number = row.querySelector('[data-field="step_number"]')?.value;
+    const text = row.querySelector('[data-field="text"]')?.value.trim();
+    return [number ? "Step " + number : "Instruction", text].filter(Boolean).join(" — ");
+}
+
+function openRecipeImageLightbox(image, {trigger, title, context, onClose} = {}) {
+    if (!image?.src || image.hidden || !image.naturalWidth || image.src === DEFERRED_IMAGE_PLACEHOLDER) return;
+    if (document.querySelector("#recipeImageLightbox.open")) closeRecipeImageLightbox({restoreFocus: false});
+    const lightbox = ensureRecipeImageLightbox();
     const dialogHost = image.closest("dialog[open]");
     const lightboxHost = dialogHost || document.body;
-    if (lightbox.parentNode !== lightboxHost) {
-        lightboxHost.appendChild(lightbox);
-    }
+    if (lightbox.parentNode !== lightboxHost) lightboxHost.appendChild(lightbox);
 
     if (trigger) lightbox.recipeImageLightboxTrigger = trigger;
     else lightbox.recipeImageLightboxTrigger = image;
-    if (!setupViewer) lightboxImage.src = image.dataset.fullSrc || image.currentSrc || image.src;
-    lightboxImage.alt = image.alt || "Recipe image";
     syncRecipeImageLightboxActions(lightbox, image);
     lightbox.classList.add("open");
     lightbox.setAttribute("aria-hidden", "false");
     document.body.classList.add("image-lightbox-open");
-    if (setupViewer) {
-        lightbox.disposeViewer = setupViewer(lightbox, lightboxImage, image, title);
-        lightbox.showModal();
-    }
-
-    const closeButton = lightbox.querySelector(".recipe-image-lightbox-close");
-    if (closeButton) {
-        closeButton.focus({ preventScroll: true });
-    }
+    const caption = recipeImageCaption(image);
+    lightbox.viewer = PantryImageViewer.mount(lightbox, {
+        source: image, title: title || caption.title, context: context || caption.context,
+        onClose: closeRecipeImageLightbox,
+    });
+    lightbox.onViewerClose = onClose;
+    lightbox.showModal();
+    lightbox.querySelector(".recipe-image-lightbox-close").focus({preventScroll: true});
 }
 
 function closeRecipeImageLightbox(options = {}) {
     const lightbox = document.getElementById("recipeImageLightbox");
-    const lightboxImage = document.getElementById("recipeImageLightboxImage");
-
-    if (!lightbox) {
-        return;
-    }
-
+    if (!lightbox?.viewer || lightbox.classList.contains('master-data-image-lightbox')) return;
     const trigger = lightbox.recipeImageLightboxTrigger;
-    if (lightbox.disposeViewer) {
-        lightbox.disposeViewer();
-        delete lightbox.disposeViewer;
-        lightbox.close();
-        lightbox.remove();
-    }
-    delete lightbox.recipeImageLightboxTrigger;
-    delete lightbox.recipeImageLightboxActionTargets;
-    lightbox.classList.remove("open");
-    lightbox.classList.remove("has-image-actions");
-    lightbox.setAttribute("aria-hidden", "true");
+    lightbox.viewer.dispose();
+    lightbox.close();
+    lightbox.remove();
     document.body.classList.remove("image-lightbox-open");
-    const toolbar = lightbox.querySelector("[data-recipe-image-lightbox-actions]");
-    if (toolbar) {
-        toolbar.hidden = true;
-    }
-
-    if (lightboxImage) {
-        lightboxImage.removeAttribute("src");
-        lightboxImage.alt = "";
-    }
-    if (lightbox.isConnected && lightbox.parentNode !== document.body) {
-        document.body.appendChild(lightbox);
-    }
+    // The detached dialog's queued close event cannot reach the header's history listener.
+    window.workspaceHistory?.update();
     if (options.restoreFocus !== false && trigger && trigger.isConnected) {
         trigger.focus({ preventScroll: true });
     }
+    lightbox.onViewerClose?.();
 }
 
 function recipeLightboxImageSelector() {
-    return ".recipe-cover-image, .recipe-step-image[src]:not([hidden]), .ai-pantry-inventory-thumbnail-image[src]:not([hidden])";
+    return ".recipe-cover-image, .recipe-step-image[src]:not([hidden]), .ai-pantry-inventory-thumbnail-image[src]:not([hidden]), "
+        + ".recipe-choice-image img, [data-restaurant-edit-logo] img, [data-restaurant-logo] img, .rs-logo img";
 }
 
 function handleRecipeCoverImageClick(event) {
+    if (event.target.closest?.("#recipeImageLightbox")) return;
     const previewMedia = event.target.closest
         ? event.target.closest("[data-recipe-ingredient-modal-preview-media]")
         : null;
@@ -69790,8 +69766,7 @@ function handleRecipeCoverImageClick(event) {
             return;
         }
         const trigger = event.target.closest("[data-recipe-ingredient-image-options-trigger]");
-        const previewImage = event.target.closest(".recipe-ingredient-image");
-        if (trigger || (usesImageOptionsPopup && previewImage)) {
+        if (trigger && usesImageOptionsPopup) {
             event.preventDefault();
             event.stopPropagation();
             trigger?.focus({ preventScroll: true });
@@ -69833,12 +69808,27 @@ function closeRecipeImageLightboxOnEscape(event) {
     closeRecipeImageLightbox();
 }
 
+function decorateRecipeImageTrigger(image) {
+    if (!image.matches(recipeLightboxImageSelector())) return;
+    const button = image.closest("button");
+    if (button) return;
+    if (image.hidden || !image.naturalWidth || image.src === DEFERRED_IMAGE_PLACEHOLDER) {
+        image.removeAttribute("tabindex");
+        image.removeAttribute("role");
+        image.removeAttribute("title");
+        image.removeAttribute("aria-haspopup");
+        image.removeAttribute("aria-label");
+        return;
+    }
+    image.title = "View full-size image";
+    image.setAttribute("aria-haspopup", "dialog");
+    image.tabIndex = 0;
+    image.setAttribute("role", "button");
+    image.setAttribute("aria-label", "View full-size image — " + recipeImageCaption(image).title);
+}
+
 function decorateRecipeCoverImages() {
-    document.querySelectorAll(recipeLightboxImageSelector()).forEach(image => {
-        image.tabIndex = 0;
-        image.setAttribute("role", "button");
-        image.setAttribute("aria-label", `Enlarge ${image.alt || "recipe image"}`);
-    });
+    document.querySelectorAll(recipeLightboxImageSelector()).forEach(decorateRecipeImageTrigger);
 }
 
 function buildAddressSummaryFromForm(form) {
@@ -69964,6 +69954,11 @@ document.addEventListener("DOMContentLoaded", function () {
     document.addEventListener("keydown", handleRecipeCoverImageKeydown, true);
     document.addEventListener("keydown", closeRecipeIngredientModalImageOptionsOnEscape, true);
     document.addEventListener("keydown", closeAddStoreModalOnEscape);
+    for (const type of ["load", "error"]) {
+        document.addEventListener(type, event => {
+            if (event.target instanceof HTMLImageElement) decorateRecipeImageTrigger(event.target);
+        }, true);
+    }
     document.addEventListener("keydown", closeRecipeImageLightboxOnEscape);
 });
 

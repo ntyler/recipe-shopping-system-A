@@ -206,8 +206,16 @@ def test_generate_review_and_save_custom_equipment(monkeypatch, tmp_path):
         await click('Use Image',dialog);
         assert.equal(saves,0);
         await render('Done',dialog);
-        const pending = preview.locator('[data-quick-kind=equipment] .has-change img');
+        const pending = preview.locator('[data-quick-kind=equipment] .quick-candidate-view img');
         await pending.waitFor();
+        await pending.click();
+        const viewer = page.locator('#recipeImageLightbox.open');
+        assert.equal(await viewer.locator('h2 small').textContent(), 'AI-generated preview');
+        await viewer.locator('[data-in]').click();
+        assert.equal(await viewer.locator('output').innerText(), '150%');
+        await page.keyboard.press('Escape');
+        assert(await pending.evaluate(img => document.activeElement === img.closest('button')));
+        assert.equal(saves,0);
         await render('Undo',heading);
         assert.equal(await pending.count(),0);
         await render('Redo',heading);

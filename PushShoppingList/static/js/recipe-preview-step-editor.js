@@ -152,9 +152,9 @@ function bindThumbnail(box,button,kind,ref) {
     image.onerror = loadNext;
     image.onload = () => {
         button.disabled = false;
-        button.title = 'View full size';
+        button.title = 'View full-size image';
         button.setAttribute('aria-label', 'View full size — ' + name);
-        button.onclick = () => openPhoto(button,image);
+        button.onclick = () => openPhoto(button,image,{title:name,context:kind === 'ingredient' ? 'Ingredient' : 'Equipment'});
     };
     button.prepend(image);
     loadNext();

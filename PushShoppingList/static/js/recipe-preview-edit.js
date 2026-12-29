@@ -782,9 +782,18 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
             const candidate = images.get(row)?.candidate;
             if (candidate) {
                 const thumbnail = new Image();
-                thumbnail.alt = '';
+                const caption = () => kind === 'step' ? recipeInstructionImageTitle(row) : row.querySelector('[data-field=text]').value;
+                const view = action('View selected ' + kind + ' image', () => openRecipeImageLightbox(thumbnail, {
+                    trigger:view, title:caption(), context:'AI-generated preview',
+                }));
+                view.title = 'View full-size image';
+                view.classList.add('quick-candidate-view');
+                view.hidden = true;
+                thumbnail.onload = () => { view.hidden = false; };
+                thumbnail.alt = caption();
                 thumbnail.src = candidate.image;
-                image.replaceChildren(thumbnail);
+                view.replaceChildren(thumbnail);
+                strip.append(view);
                 image.title = 'Edit selected ' + kind + ' image';
             }
             strip.append(image);

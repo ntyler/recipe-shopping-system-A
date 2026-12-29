@@ -9006,8 +9006,10 @@ def test_recipe_editor_ingredient_image_lightbox_stays_above_the_modal_and_resto
     assert "const lightboxHost = dialogHost || document.body;" in lightbox
     assert "lightboxHost.appendChild(lightbox);" in lightbox
     assert "lightbox.recipeImageLightboxTrigger = image;" in lightbox
-    assert "lightbox.parentNode !== document.body" in lightbox
-    assert "document.body.appendChild(lightbox);" in lightbox
+    assert "lightbox.viewer = PantryImageViewer.mount(" in lightbox
+    assert "lightbox.showModal();" in lightbox
+    assert "lightbox.viewer.dispose();" in lightbox
+    assert "lightbox.remove();" in lightbox
     assert "trigger.focus({ preventScroll: true });" in lightbox
     assert "event.stopImmediatePropagation();" in lightbox
     assert 'data-recipe-image-lightbox-action="generate"' in lightbox

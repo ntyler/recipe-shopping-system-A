@@ -20,24 +20,17 @@ export function sourceName(source) {
 }
 
 export function bindViewer(box) {
-    // The shared viewer lives inside the active modal. Escape should dismiss
-    // it first, leaving the draft and the dialog's focus trap in place.
-    box.addEventListener('keydown', event => {
-        if (!box.querySelector('#recipeImageLightbox.open')) return;
-        if (event.key === 'Escape') closeRecipeImageLightboxOnEscape(event);
-        if (event.key === 'Tab') event.preventDefault();
-    }, true);
+    // The nested viewer owns its own keyboard navigation and Escape.
     box.addEventListener('close', () => {
         if (box.querySelector('#recipeImageLightbox.open')) closeRecipeImageLightbox({restoreFocus:false});
-    }, {once:true, capture:true});
+    }, {once:true});
 }
 
-export function openPhoto(button, image) {
-    openRecipeImageLightbox(image);
-    document.getElementById('recipeImageLightbox').recipeImageLightboxTrigger = button;
+export function openPhoto(button, image, caption = {}) {
+    openRecipeImageLightbox(image, {trigger:button, ...caption});
 }
 
-export function showPhoto(container, url, alt, empty = 'No image available') {
+export function showPhoto(container, url, alt, empty = 'No image available', captionForViewer) {
     const status = document.createElement('span');
     status.className = 'quick-photo-status';
     status.setAttribute('role', 'status');
@@ -48,6 +41,7 @@ export function showPhoto(container, url, alt, empty = 'No image available') {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'quick-photo-view';
+    button.title = 'View full-size image';
     button.setAttribute('aria-label', 'View full size — ' + alt);
     button.hidden = true;
     const image = new Image();
@@ -66,7 +60,7 @@ export function showPhoto(container, url, alt, empty = 'No image available') {
     const caption = document.createElement('span');
     caption.textContent = 'View full size';
     button.append(caption);
-    button.onclick = () => openPhoto(button, image);
+    button.onclick = () => openPhoto(button, image, captionForViewer?.());
     container.append(button);
     image.src = url;
 }
@@ -94,7 +88,11 @@ export function ingredientPhoto(container) {
         container.replaceChildren();
         container.hidden = !url;
         if (!url) return;
-        showPhoto(container, url, name + ' · ' + label);
+        const buy = container.classList.contains('quick-buy-photo');
+        showPhoto(container, url, name + ' · ' + label, undefined, () => ({
+            title: container.closest('form')?.elements[buy ? 'purchasable_item' : 'ingredient']?.value.trim() || name,
+            context: buy ? 'Buy As' : 'Ingredient',
+        }));
         const image = container.querySelector('img');
         image.addEventListener('error', () => {
             if (container.contains(image)) container.hidden = true;
@@ -167,7 +165,8 @@ export function bindGeneration(form, {kind, name, pending, target, onChange}) {
             : selected === candidate ? 'Click Done to apply it to your draft.' : 'Review this image before using it.');
         generate.lastElementChild.textContent = busy ? 'Generating…' : failure ? 'Retry' : candidate ? 'Regenerate' : 'Generate Image';
         if (candidate && photo.querySelector('img')?.getAttribute('src') !== candidate.image) {
-            showPhoto(photo,candidate.image,'Generated preview for ' + subject().name);
+            showPhoto(photo,candidate.image,'Generated preview for ' + subject().name, undefined,
+                () => ({title: subject().name, context:'AI-generated preview'}));
         } else if (!candidate) photo.replaceChildren();
         onChange?.('generate',Boolean(selected && candidate === selected));
     }
@@ -305,7 +304,8 @@ export function bindImageFields(form, {kind, name, local, pending, onChange, tar
         if (objectUrl) URL.revokeObjectURL(objectUrl);
         if (file) {
             objectUrl = URL.createObjectURL(file);
-            showPhoto(replacement, objectUrl, 'Replacement for ' + (name || kind));
+            showPhoto(replacement, objectUrl, 'Replacement for ' + (name || kind), undefined,
+                () => ({title: target?.().name || name, context:'Pending upload'}));
         }
         updateAction();
     }
@@ -375,7 +375,8 @@ export function editImage(images, row, kind, refresh) {
             },
         });
         form.querySelector('.quick-image-heading strong').textContent = name || title;
-        showPhoto(form.querySelector('[data-current]'), imageUrl(local), name, local ? 'Image unavailable' : 'No image available');
+        showPhoto(form.querySelector('[data-current]'), imageUrl(local), name, local ? 'Image unavailable' : 'No image available',
+            () => ({title: cover ? name : recipeInstructionImageTitle(row), context: cover ? 'Recipe' : 'Instruction'}));
         if (local) form.querySelector('[data-origin]').textContent = 'Source · ' + sourceName(source);
     });
 }

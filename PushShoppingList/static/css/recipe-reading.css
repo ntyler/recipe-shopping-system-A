@@ -556,70 +556,9 @@
     }
     #recipePreviewPage .reading-expand-photo:is(:hover,:focus-visible) svg { background:#00121d; color:#52efbb; }
     #recipePreviewPage .reading-expand-photo:focus-visible { outline:3px solid var(--app-primary); outline-offset:2px; }
-
-    dialog#recipeImageLightbox.reading-photo-viewer {
-        box-sizing:border-box; margin:0; border:0; border-radius:0; width:100%; max-width:none;
-        height:100vh; height:100dvh; max-height:none; overflow:hidden; overscroll-behavior:contain;
-        padding:max(6px,env(safe-area-inset-top)) max(4vw,env(safe-area-inset-right))
-            max(12px,env(safe-area-inset-bottom)) max(4vw,env(safe-area-inset-left));
-        background:transparent; color:#fff;
-    }
-    dialog.reading-photo-viewer::backdrop { background:rgba(0,8,14,.93); }
-    .reading-photo-viewer .recipe-image-lightbox-content {
-        grid-template:48px minmax(0,1fr) 54px / minmax(0,1fr); gap:6px;
-    }
-    #readingPhotoTitle {
-        box-sizing:border-box; margin:0; width:100%; padding-inline:52px; color:#fff;
-        font-size:18px; font-weight:600; line-height:1.4; text-align:center;
-        overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
-    }
-    .reading-photo-viewer .recipe-image-lightbox-media {
-        width:100%; height:100%; min-height:0; overflow:hidden; isolation:isolate;
-        touch-action:none; user-select:none; -webkit-user-select:none;
-    }
-    #recipeImageLightbox.reading-photo-viewer img {
-        position:absolute; inset:0; margin:auto; max-width:none; max-height:none; object-fit:contain;
-        border:0; border-radius:4px; box-shadow:none; background:transparent; cursor:zoom-in;
-    }
-    #recipeImageLightbox .zoomed img { cursor:grab; }
-    #recipeImageLightbox .zoomed:active img { cursor:grabbing; }
-    .reading-zoom-controls, .reading-photo-status {
-        display:flex; align-items:center; padding:3px; background:#091c29; border:1px solid #465c68;
-        border-radius:28px; color:white; font-size:14px;
-    }
-    .reading-photo-status { position:absolute; bottom:72px; padding-inline:14px; max-width:95%; font-size:13px; }
-    .reading-photo-status span { padding-block:6px; }
-    .reading-photo-status[hidden], .reading-photo-status button[hidden] { display:none !important; }
-    .reading-zoom-controls output { min-width:54px; color:inherit; text-align:center; font-variant-numeric:tabular-nums; }
-    #recipeImageLightbox.reading-photo-viewer button {
-        display:grid; place-items:center; width:44px; min-width:44px; height:44px; margin:0; padding:0;
-        border:0; border-radius:24px; color:white; background:transparent; box-shadow:none;
-        font-size:24px; font-weight:500; line-height:1; cursor:pointer;
-    }
-    #recipeImageLightbox.reading-photo-viewer .recipe-image-lightbox-close {
-        right:0; top:2px; background:#162b39; font-size:28px;
-    }
-    #recipeImageLightbox.reading-photo-viewer :is([data-fit],.reading-photo-status button) {
-        width:auto; padding-inline:14px; color:#52efbb; font-size:14px; font-weight:600;
-    }
-    #recipeImageLightbox.reading-photo-viewer button[aria-disabled=true] { color:#839aa7; cursor:default; }
-    #recipeImageLightbox.reading-photo-viewer button:focus-visible { outline:2px solid #52efbb; outline-offset:-2px; }
-    #recipeImageLightbox.reading-photo-viewer button:enabled:not([aria-disabled=true]):hover { background:#254557; }
-}
-@media screen and (max-width:767px), screen and (max-height:500px) {
-    dialog#recipeImageLightbox.reading-photo-viewer {
-        padding:max(2px,env(safe-area-inset-top)) max(6px,env(safe-area-inset-right))
-            max(6px,env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left));
-    }
-    #readingPhotoTitle { padding-left:10px; font-size:16px; text-align:left; }
-}
-@media screen and (prefers-reduced-motion:no-preference) {
-    .reading-photo-viewer[open] { animation:reading-photo-in .14s ease-out; }
-    @keyframes reading-photo-in { from {opacity:0;} to {opacity:1;} }
 }
 @media print {
-    #recipePreviewPage .reading-expand-photo, dialog.reading-photo-viewer { display:none !important; }
-    dialog.reading-photo-viewer::backdrop { background:transparent; }
+    #recipePreviewPage .reading-expand-photo { display:none !important; }
     #recipePreviewPage :is(.reading-nav,.reading-mobile-tools,.reading-adjustments,.reading-checks,.reading-related,.reading-notes,.reading-top,.reading-basis,meter) { display:none !important; }
 }
 

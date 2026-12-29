@@ -172,7 +172,7 @@ function recipeChoiceMoveButtons(kind, label, index, length) {
 function recipeChoiceImage(value, editing = false) {
     const url = recipeIngredientImageUrl(value);
     const image = url
-        ? `<img src="${escapeAttribute(recipeImageVariantUrl(url, 'thumb'))}" alt="" loading="lazy" onerror="this.hidden=true">`
+        ? `<img src="${escapeAttribute(recipeImageVariantUrl(url, 'thumb'))}" data-full-src="${escapeAttribute(url)}" alt="${escapeAttribute(value.ingredient || 'Alternative ingredient')}" loading="lazy" onerror="this.hidden=true">`
         : '';
     const placeholder = !url || editing ? recipeEditSvgIcon('ingredients') : '';
     return `<span class="recipe-choice-image">${image}${placeholder}</span>`;

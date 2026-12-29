@@ -158,6 +158,7 @@ def test_directory_in_browser(restaurant_app):
     for row in store["restaurants"][:2]:
         row["phone"] = "317-555-0112"
     store["restaurants"][-1]["hours_text"] = "Seasonal hours. Call ahead."
+    store["restaurants"][-1]["logo_url"] = "/restaurant_source_logo?restaurant_id=999"
     store_file().write_text(json.dumps(store))
     client = signed_in(restaurant_app, "user-a")
     cookie = client.get_cookie(restaurant_app.config["SESSION_COOKIE_NAME"])
@@ -166,3 +167,5 @@ def test_directory_in_browser(restaurant_app):
         "cookie": {"name": cookie.key, "value": cookie.value},
     })
     assert result["errors"] == []
+    edited = next(row for row in json.loads(store_file().read_text())["restaurants"] if row["id"] == "999")
+    assert edited["logo_url"] == "/restaurant_source_logo?restaurant_id=999"
