@@ -101,6 +101,30 @@ def place(entry, request, suggested):
         entry["section_source"] = "manual"
 
 
+def extra_labels(record, names):
+    """Recognize generated duplicate keys without renaming arbitrary parentheticals."""
+    names = set(names)
+    bases = {totals.identity(name) for name in names}
+    labels = {}
+    for source in record.get("contributions", []):
+        if not source.get("added_by_user"):
+            continue
+        for item in source["items"]:
+            if item.get("display_name") and item.get("extra_number"):
+                labels[item["name"]] = dict(display_name=item["display_name"], extra_number=item["extra_number"])
+                continue
+            # The old editor assigned a fresh UUID to both the contribution
+            # and its one standalone item. Modern literal names have a section_source.
+            if ("section_source" in item or source.get("recipe_name") != "Added by you"
+                    or source.get("recipe_url") or len(source["items"]) != 1
+                    or item.get("id") != source.get("id") or not re.fullmatch(r"[0-9a-f]{32}", item.get("id") or "")):
+                continue
+            match = re.fullmatch(r"(.+) \(extra(?: ([2-9]|[1-9]\d+))?\)", item["name"])
+            if match and totals.identity(match[1]) in bases:
+                labels[item["name"]] = dict(display_name=match[1], extra_number=int(match[2] or 1))
+    return labels
+
+
 def decorate(rows, record):
     """Attach display-only metadata by native identity, including quantity-free list views."""
     from .shopping_estimates import quantity_key
@@ -110,6 +134,7 @@ def decorate(rows, record):
             for item in contribution["items"]:
                 manual.setdefault(totals.key(item["name"]), []).append(item)
     overrides = record.get("section_placements", {})
+    labels = extra_labels(record, (r["name"] for r in rows if not r.get("id") or r.get("sources"))) if manual else {}
     for row in rows:
         if row.get("id") and not row.get("sources"):
             continue
@@ -121,9 +146,8 @@ def decorate(rows, record):
                 row["manual_members"] = [name for name in row["members"] if totals.key(name) in manual]
             if any(item.get("section_source") == "manual" for item in entries):
                 row["section_confirmed"] = True
-            extra = next((item for item in entries if item.get("display_name") and item["name"] == row["name"]), None)
-            if extra:
-                row.update(display_name=extra["display_name"], extra_number=extra["extra_number"])
+            if row["name"] in labels:
+                row.update(labels[row["name"]])
         if overrides and not row.get("id"):
             placement = overrides.get(quantity_key(row, record["id"]))
             if placement:

@@ -237,17 +237,19 @@ def update_package(record, items, offers, body):
         del lines[uid]
 
 
-def current_rows(items, packages):
+def current_rows(items, packages, item_state=None):
     """Keep packages first. Their appended lines don't belong to the final legacy section."""
     owned = {package_line(row) for row in packages}
     yield from packages
-    for row in shopping_totals.current_groups([name for name in items if name not in owned], products.load_item_state()):
+    if item_state is None:
+        item_state = products.load_item_state()
+    for row in shopping_totals.current_groups([name for name in items if name not in owned], item_state):
         if len(row["members"]) == 1:
             del row["members"]
         yield row
 
 
-def include_current_amounts(rows, *, document=None, editing=False, only=None):
+def include_current_amounts(rows, *, document=None, editing=False, only=None, inputs=None):
     """Assign each raw contribution once, even when distinct forms share a buy-as label."""
     from .shopping_estimates import project, quantity_key
     from .shopping_projection_cache import summaries
@@ -297,9 +299,13 @@ def include_current_amounts(rows, *, document=None, editing=False, only=None):
         if master_ids:
             row["master_ids"] = sorted(master_ids)
             sources = [{k: v for k, v in source.items() if k != "master_ids"} for source in sources]
+        if inputs is not None:
+            inputs[id(row)] = sources
         row.update(summaries.compute(scope, [row["name"], sources],
                                      lambda: shopping_totals.summarize(row["name"], sources)))
     project(rows, "current", document if document is not None else plans.load_shopping_plans(), editing=editing)
+    if not editing:
+        shopping_totals.format_additions(rows)
 
 
 def full_list_groups(items, item_state, *, amounts=False):
@@ -309,14 +315,32 @@ def full_list_groups(items, item_state, *, amounts=False):
     packages = {package_line(p) for p in record.get("packages", {}).values()}
     rows = shopping_totals.current_groups([item for item in items if item not in packages], item_state)
     shopping_sections.decorate(rows, record)
+    inputs = {} if amounts else None
     if amounts:
-        include_current_amounts(rows, document=document)
+        include_current_amounts(rows, document=document, inputs=inputs)
+    rows = shopping_totals.purchase_rows(rows, inputs, item_state)
     # The native package label already carries its purchased quantity.
     return [dict(name=name, members=[name]) for name in items if name in packages] + rows
 
 
 def full_list_rows(items, item_state):
     return full_list_groups(items, item_state, amounts=True)
+
+
+def current_item_count(items, item_state):
+    # Avoid opening planner storage on ordinary shell requests.
+    if any(" (extra" in item for item in items):
+        return len(full_list_groups(items, item_state))
+    return len(shopping_totals.current_groups(items, item_state))
+
+
+def hydrate_cart(data):
+    """Keep native rows for By item and Freehand. Purchase totals are display-only."""
+    inputs = {}
+    rows = data["rows"]
+    include_current_amounts(rows, inputs=inputs)
+    if any(r.get("extra_number") for r in rows):
+        data["purchases"] = shopping_totals.purchase_groups(rows, inputs, products.load_item_state())
 
 
 def workspace(body=None, *, include_amounts=False):
@@ -380,18 +404,23 @@ def workspace(body=None, *, include_amounts=False):
                 raise
         packages = record.get("packages", {})
         rows = [dict(row, checked=record.get("checked", {}).get(uid, False)) for uid, row in packages.items()]
+        inputs = {} if include_amounts else None
+        state = None
         if active == "current":
-            rows = list(current_rows(items, rows))
+            state = products.load_item_state()
+            rows = list(current_rows(items, rows, state))
         else:
             items_for_plan = plans._aggregate(record["contributions"])
             for item in items_for_plan:
                 item["checked"] = record.get("checked", {}).get(item["id"], False)
             rows.extend(shopping_totals.saved_groups(items_for_plan, record["contributions"],
-                                                     include_amounts=include_amounts))
+                                                     include_amounts=include_amounts, inputs=inputs))
             if include_amounts:
                 from .shopping_estimates import project
                 project(rows, active, doc)
+                shopping_totals.format_additions(rows)
         shopping_sections.decorate(rows, record)
+        purchases = [] if active == "current" and include_amounts else shopping_totals.purchase_groups(rows, inputs, state)
         for row in rows:
             if not row.get("id"):
                 match = shopping_totals.identity(row["name"])
@@ -400,4 +429,5 @@ def workspace(body=None, *, include_amounts=False):
         return dict(revision=revision(), lists=[dict(id=r["id"], name=r["name"]) for r in lists.values()],
                     active=active, home=home.get("label") or "Home", places=list(places.values()), location=place.get("id", ""), method=method,
                     offers=list(offers.values()), rows=rows,
+                    **({"purchases": purchases} if purchases else {}),
                     **({"sections": shopping_sections.catalog()} if include_amounts else {}))

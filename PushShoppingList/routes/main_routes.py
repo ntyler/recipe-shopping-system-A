@@ -765,10 +765,14 @@ def shopping_views_context(recipe_page=None, recipe_batch_only=False):
 
     from PushShoppingList.services.shopping_workspace import full_list_rows
     shopping_groups = full_list_rows(items, item_state) if items else []
+    shopping_labels = {name: label for row in shopping_groups for name, label in
+                       row.get("member_labels", {}).items()}
+    shopping_labels.update({row["name"]: row["display_name"] for row in shopping_groups if row.get("display_name")})
     return {
         **recipe_context,
         "items": items,
         "shopping_groups": shopping_groups,
+        "shopping_labels": shopping_labels,
         "shopping_section_counts": Counter(row.get("section") for row in shopping_groups),
         "shopping_items": shopping_items_only(items),
         "purchase_mappings": purchase_mappings,
@@ -1113,7 +1117,7 @@ def meal_workspace_route():
 
 def shell_context(active_public_user=None):
     from PushShoppingList.services import recipe_library_index
-    from PushShoppingList.services.shopping_totals import current_groups
+    from PushShoppingList.services.shopping_workspace import current_item_count
     items = load_items()
     recipe_urls = recipe_url_rows()
     recipe_ingredient_data = load_recipe_ingredients()
@@ -1199,7 +1203,7 @@ def shell_context(active_public_user=None):
     return {
         **shared_page_context(active_public_user),
         "items": items,
-        "shopping_count": len(current_groups(items, load_item_state())),
+        "shopping_count": current_item_count(items, load_item_state()),
         "recent_recipe_cards": recent_cards,
         "recipe_pdfs_css_version": static_asset_version("css/recipe-pdfs.css"),
         "recipe_pdfs_js_version": static_asset_version("js/recipe-pdfs.js"),

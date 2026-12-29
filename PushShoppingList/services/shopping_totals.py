@@ -224,7 +224,7 @@ def _combination_reason(totals):
     return "Different preparations"
 
 
-def summarize(name, sources):
+def summarize(name, sources, *, buckets=None):
     """Combine only compatible measurements and retain every contributing line."""
     details, parsed, seen = [], [], set()
     sources = list(sources)
@@ -298,6 +298,8 @@ def summarize(name, sources):
         bucket[0] += amount * ratio
         bucket[1].append(unit)
 
+    if buckets is not None:
+        buckets.extend(totals)
     lines = []
     for (attributes, family, prep), (amount, units) in totals.items():
         variant = ", ".join(filter(None, (*attributes, prep)))
@@ -330,7 +332,7 @@ def component_master_ids(components):
                    and (item.get("ingredient_id") or item.get("master_ingredient_id"))})
 
 
-def saved_groups(items, contributions, *, include_amounts=True):
+def saved_groups(items, contributions, *, include_amounts=True, inputs=None):
     """Project saved plan items without replacing their individual checkboxes."""
     rows = []
     entries = {(source["id"], row["id"]): row
@@ -373,9 +375,119 @@ def saved_groups(items, contributions, *, include_amounts=True):
                     sources[-1]["addition"] = additions[source["id"]]
         if master_ids:
             group["master_ids"] = sorted(master_ids)
+        if inputs is not None:
+            inputs[id(group)] = sources
         group.update(summarize(group["name"], sources))
         for detail in group["sources"]:
             detail.setdefault("kind", "meal_plan")
         rows.append(group)
     return rows
+
+
+def _purchase_sources(row, sources):
+    """Rebase only the generated manual key. Keep raw measurements and source IDs."""
+    for source in sources:
+        if row.get("extra_number") and source.get("addition"):
+            source = dict(source, ingredient=row["display_name"])
+            for field in ("purchasable_item", "purchase_group"):
+                if source.get(field) == row["name"]:
+                    source[field] = row["display_name"]
+        yield source
+
+
+def format_additions(rows):
+    """Format after versioning so abbreviations don't invalidate approvals."""
+    for row in rows:
+        for detail in row.get("sources", []):
+            item = detail.get("addition")
+            if item and item.get("amount") and item.get("unit"):
+                amount = _compact(str(item["amount"]))
+                unit = _SHORT.get(item["unit"]) or display_unit(item["unit"], item["amount"])
+                detail["display_quantity"] = f"{amount} {unit}".strip()
+
+
+def purchase_groups(rows, inputs=None, state=None):
+    """Sparse read-only summaries. Positions refer to the untouched editor rows.
+
+    The lightweight index can group known duplicates before measurements load.
+    On hydration use the same exact conversion buckets as ordinary totals.
+    """
+    targets = {identity(r["display_name"]) for r in rows if r.get("extra_number")}
+    if not targets:
+        return []
+    candidates = {}
+    state = state or {}
+    for i, row in enumerate(rows):
+        if row.get("id") or row.get("calculated"):
+            continue
+        name = row.get("display_name") or row["name"]
+        product = identity(name)
+        if product not in targets:
+            continue
+        native = state.get(key(row["name"])) or {}
+        mapping = purchase_mapping_for_item(name, {key(name): native})
+        purchase = identity(mapping["purchase_group"])
+        # Never pool a different store, product, package, or explicit shopping variant.
+        choices = tuple(key(native.get(k) or row.get(k)) for k in
+                        ("store", "brand", "variant", "size", "package_size", "sku"))
+        sources, buckets = [], []
+        if inputs is not None:
+            # Keep incomplete, estimated and approved rows on their native
+            # correction controls. A read-only sum has no editable quantity ID.
+            if row.get("primary", {}).get("status") != "exact":
+                continue
+            sources = list(_purchase_sources(row, inputs[id(row)]))
+            summarize(name, sources, buckets=buckets)
+            if len(buckets) != 1:
+                continue
+        group = (product, purchase, choices, tuple(buckets))
+        candidates.setdefault(group, []).append((i, row, sources))
+
+    result = []
+    for entries in candidates.values():
+        if len(entries) < 2 or not any(row.get("extra_number") for _, row, _ in entries):
+            continue
+        # Prefer the linked ingredient's spelling, section and product link.
+        entries.sort(key=lambda e: bool(e[1].get("extra_number")))
+        _, base, _ = entries[0]
+        section = base.get("section", "")
+        entries = [(i, r, src) for i, r, src in entries if r is base or not section
+                   or not r.get("section_confirmed") or key(r.get("section")) == key(section)]
+        if len(entries) < 2:
+            continue
+        name = base.get("display_name") or base["name"]
+        combined = dict(name=name, manual_added=True, positions=[i for i, _, _ in entries])
+        if any(not r.get("manual_added") for _, r, _ in entries):
+            combined["has_linked"] = True
+        if section or any(r.get("section") for _, r, _ in entries):
+            combined["section"] = section or next(r["section"] for _, r, _ in entries if r.get("section"))
+        if base.get("ids"):
+            combined["ids"] = [uid for _, r, _ in entries for uid in r["ids"]]
+            combined["checked"] = all(r.get("checked") for _, r, _ in entries)
+            combined["mixed"] = not combined["checked"] and any(
+                r.get("checked") or r.get("mixed") for _, r, _ in entries)
+        else:
+            combined["members"] = [n for _, r, _ in entries for n in r.get("members", [r["name"]])]
+            combined["member_labels"] = {r["name"]: r["display_name"] for _, r, _ in entries if r.get("extra_number")}
+            combined["manual_members"] = [n for _, r, _ in entries if r.get("manual_added")
+                                          for n in r.get("manual_members", [r["name"]])]
+        if inputs is not None:
+            sources = [s for _, _, src in entries for s in src]
+            combined.update(summarize(name, sources))
+            if base.get("ids"):
+                for detail in combined["sources"]:
+                    detail.setdefault("kind", "meal_plan")
+            if base.get("master_ids"):
+                combined["master_ids"] = base["master_ids"]
+        result.append(combined)
+    format_additions(result)
+    return result
+
+
+def purchase_rows(rows, inputs=None, state=None):
+    """Full-list projection. Each original checkbox occurs exactly once."""
+    merges = purchase_groups(rows, inputs, state)
+    by_position = {row["positions"][0]: row for row in merges}
+    hidden = {i for row in merges for i in row["positions"][1:]}
+    return [by_position.get(i, row) for i, row in enumerate(rows) if i not in hidden]
 

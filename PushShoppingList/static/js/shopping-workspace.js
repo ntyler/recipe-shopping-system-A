@@ -289,12 +289,24 @@
         const count = names.filter(name=>localStorage.getItem('item-checked:'+name.trim().toLowerCase().replace(/\s+/g,' '))==='1').length;
         return {checked:count===names.length, mixed:count>0 && count<names.length};
     }
+    // Never pass a purchase summary to the editor or quantity correction APIs.
+    function shoppingRows(data) {
+        if (!data.purchases?.length) return data.rows;
+        const merged = new Map();
+        for (const purchase of data.purchases) {
+            const [first,...others]=purchase.positions;
+            merged.set(first,purchase);
+            for (const i of others) merged.set(i,null);
+        }
+        return data.rows.map((r,i)=>merged.has(i)?merged.get(i):r).filter(Boolean);
+    }
     function display(data, force=false) {
         window.workspaceHistory?.update();
         if (editor) return editor.check(data);
         const changed = data.revision!==state?.revision;
         const rowsChanged = data.cartLoaded!==state?.cartLoaded || (drawer===cart && data!==state &&
-            JSON.stringify(data.rows)!==JSON.stringify(state?.rows));
+            (JSON.stringify(data.rows)!==JSON.stringify(state?.rows) ||
+             JSON.stringify(data.purchases)!==JSON.stringify(state?.purchases)));
         if (data!==state) {
             offers = new Map(data.offers.map(v=>[v.id,v]));
             ingredients = new Map();
@@ -302,7 +314,7 @@
             counts = new Map(data.rows.filter(r=>r.id).map(r=>[r.id,r.quantity]));
         }
         state=data;
-        const n = state.rows.filter(r=>!checkedState(r).checked).length;
+        const n = shoppingRows(state).filter(r=>!checkedState(r).checked).length;
         cartButton.querySelector('span').textContent=n>99?'99+':String(n);
         cartButton.setAttribute('aria-label','Shopping list, '+n+' active lines');
         storeButton.querySelector('span').textContent=data.home;
@@ -325,7 +337,7 @@
             && !state.rows.some(r=>r.id) && window.shoppingList?.takeInitialAmounts?.();
         if (initial) {
             const [header,groups]=await Promise.all([api(),initial]);
-            if (groups && header.revision===state?.revision && header.rows.length===groups.length &&
+            if (groups && !header.purchases?.length && header.revision===state?.revision && header.rows.length===groups.length &&
                 header.rows.every((r,i)=>r.name===groups[i].name && groups[i].quantity_id &&
                     JSON.stringify(r.members||[r.name])===JSON.stringify(groups[i].members))) {
                 return {...header,cartLoaded:true,rows:header.rows.map((row,i)=>({...row,...groups[i]}))};
@@ -407,7 +419,7 @@
         const totals = new Map();
         let excluded=0, section, needsHint=false;
         // Price the entire snapshot before yielding the first visible lines.
-        const lines = state.rows.map(row=>{
+        const lines = shoppingRows(state).map(row=>{
             const v = offerById(row.id);
             const known = v && !v.disabled && v.cents!=null;
             const status = checkedState(row);
@@ -757,6 +769,7 @@
         if(opening && !state.cartLoaded) refresh();
         editor=window.createShoppingEditor({
             cart,state,quick,checkedState,freehand:trigger.dataset.shop==='freehand',
+            editSource:trigger.dataset.source,
             observed(data) {
                 editorChanged=data.revision!==snapshot.revision;
                 hydrated=!editorChanged && data.cartLoaded ? data : null;
@@ -799,7 +812,7 @@
     async function act(el) {
         const {shop,id,itemKey,storeKey,candidate}=el.dataset;
         if (shop==='edit-options') return editOptions(el.getAttribute('aria-expanded')!=='true',true);
-        if (['edit-list','quick-add','by-item','freehand'].includes(shop)) {
+        if (['edit-list','quick-add','by-item','freehand','edit-addition'].includes(shop)) {
             editOptions(false);
             return openEditor(el,shop==='quick-add');
         }

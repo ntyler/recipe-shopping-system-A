@@ -6,9 +6,8 @@
     const pencil='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 16-1 5 5-1L21 7a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L4 16Zm10-10 4 4"/></svg>';
     function marker(row,pending=false,compact=false) {
         if(!pending && !row.manual_added && !row.sources?.some(s=>s.addition)) return '';
-        const mixed=row.sources?.some(s=>!s.addition) && row.sources.some(s=>s.addition);
-        const title=(mixed?'Includes a manual addition':'Manually added')+
-            (row.extra_number?' · Kept separate ('+row.extra_number+')':'');
+        const mixed=row.manual_added && row.has_linked || (row.sources?.some(s=>!s.addition) && row.sources.some(s=>s.addition));
+        const title=mixed?'Includes a manually added quantity.':'Manually added';
         return `<span class="sl-manual" role="img" title="${esc(title)}" aria-label="${esc(title)}">${pencil}${compact?'':`<span class="sl-manual-label">${mixed?'+ Manual':'Manual'}</span>`}</span>`;
     }
     function label(options,section) {

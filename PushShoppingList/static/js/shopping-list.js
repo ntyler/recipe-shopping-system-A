@@ -319,13 +319,13 @@
         line.append(box,label);
         markManual(line,meta);
         item.append(line);
-        if (meta.buy && normalizeFoodKey(meta.buy)!==meta.key) item.append(node("div","source-line item-buy-as-line","Buy as: "+meta.buy));
+        if (meta.buy && normalizeFoodKey(meta.buy)!==normalizeFoodKey(meta.display_name || name)) item.append(node("div","source-line item-buy-as-line","Buy as: "+meta.buy));
         item.append(node("div","sl-products"));
         const tools = node("div","item-row-tools");
         const wrap = node("div","item-row-menu-wrap recipe-edit-row-menu-wrap");
         const button = node("button","item-row-menu-btn recipe-edit-row-menu-btn");
         button.dataset.slAction="";
-        button.setAttribute("aria-label","Actions for "+name);
+        button.setAttribute("aria-label","Actions for "+(meta.display_name || name));
         button.setAttribute("aria-haspopup","true");
         button.setAttribute("aria-expanded","false");
         button.append(node("span","","Actions"));
@@ -345,6 +345,10 @@
         if (!amount) return;
         if (!entry.amount) {amount.textContent="…"; return;}
         const result = ShoppingTotals.breakdown(entry.amount,"current",true);
+        if (entry.manual_added) {
+            const marker=el.querySelector(".st-summary .sl-manual, :scope > .row .sl-manual");
+            if(marker) marker.outerHTML=ShoppingSections.marker(entry.amount);
+        }
         amount.innerHTML = result.amount;
         el.querySelector("[data-st-details]").innerHTML = result.details;
         const toggle = amount.querySelector("[data-st-id]");
@@ -365,6 +369,7 @@
             const status = node("small");
             status.dataset.stStatus="";
             const titleName=node("strong","",entry.name);
+            if(entry.positions && window.IngredientLinks) titleName.innerHTML=window.IngredientLinks.markup(entry.name,entry);
             markManual(titleName,entry);
             title.append(titleName,status,amount);
             const members = node("div","st-members");
@@ -573,11 +578,36 @@
         }
         run();
     }
+    function sectionEntries(groups) {
+        for (const row of groups) {
+            for(const n of row.members) {
+                if(row.manual_added && (!row.manual_members || row.manual_members.includes(n))) {
+                    const label=row.member_labels?.[n] || row.display_name;
+                    const meta=data.members[n];
+                    Object.assign(meta,{manual_added:true,display_name:label,extra_number:row.extra_number,
+                        has_linked:row.has_linked && !row.positions});
+                    if(label && meta.buy===n) meta.buy=label;
+                }
+            }
+            row.text = [row.name,row.section,...row.members,...row.members.map(n=>data.members[n].buy)].join(" ").toLowerCase();
+        }
+        for (const el of document.querySelectorAll("[data-shopping-count]")) el.textContent=groups.length;
+        list("section").rows=data.groups=groups;
+    }
     function showAmounts(groups) {
         const byMembers = new Map(groups.map(row=>[JSON.stringify(row.members),row]));
         if (data.groups.length!==groups.length || data.groups.some(row=>!byMembers.has(JSON.stringify(row.members)))) {
-            notice("amounts","List changed. Refresh to see current quantities.",refresh);
-            return;
+            // The lightweight index doesn't know about incompatible units or approvals.
+            // Only regroup if the underlying list is still exactly the same.
+            const names=rows=>JSON.stringify(rows.flatMap(row=>row.members).sort());
+            if(names(groups)!==names(data.groups)) {
+                notice("amounts","List changed. Refresh to see current quantities.",refresh);
+                return;
+            }
+            const previous=new Map(data.groups.map(row=>[JSON.stringify(row.members),row]));
+            sectionEntries(groups.map(row=>previous.get(JSON.stringify(row.members)) || {...row}));
+            list("section").mounted=null;
+            render(list("section"));
         }
         const changed = [];
         for (const entry of data.groups) {
@@ -640,7 +670,7 @@
             prices = null;
             markers = Object.create(null);
             list("section").el.shoppingRows = [];
-            list("section").rows = result.groups;
+            sectionEntries(result.groups);
             list("store").rows = [];
             if (force) {
                 list("recipe").el.replaceChildren();
@@ -650,14 +680,6 @@
                     view.collection.cancel();
                 }
             }
-            for (const row of result.groups) {
-                for(const n of row.members) {
-                    if(row.manual_added && (!row.manual_members || row.manual_members.includes(n)))
-                        Object.assign(data.members[n],{manual_added:true,display_name:row.display_name,extra_number:row.extra_number});
-                }
-                row.text = [row.name,row.section,...row.members,...row.members.map(n=>data.members[n].buy)].join(" ").toLowerCase();
-            }
-            for (const el of document.querySelectorAll("[data-shopping-count]")) el.textContent=result.groups.length;
             notice("index");
             find("[data-st-switch]").textContent="Loading quantities…";
             notice("food-rules","Checking food rules…");
@@ -701,6 +723,7 @@
             storeRows();
             list("store").mounted = null;
             if (active==="store") render(list(active));
+            if (affected.some(([,m])=>m.display_name) || data.groups.some(g=>g.positions)) await layer("amounts");
         } else {
             const meta = affected.find(([,m])=>m.key===key)?.[1];
             if (!meta || meta.buy!==override.buy) return refresh();

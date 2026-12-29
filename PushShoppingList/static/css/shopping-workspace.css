@@ -841,7 +841,21 @@
     color:var(--app-muted); align-items:center; cursor:help;
 }
 .sl-manual svg { width:1em; height:1em; }
+.le-separate-help { display:none; }
+select:has(option[value=separate]:checked) + .le-separate-help { display:block; margin-top:5px; }
+[data-st-list] .st-purchase-total {
+    display:flex; justify-content:space-between; gap:10px; border-top:var(--shop-line); padding:8px 0;
+}
+[data-st-list] .st-sources .st-edit-addition {
+    display:inline-flex; align-items:center; margin-inline-start:4px; padding:4px 8px;
+    color:var(--shop-accent); background:none; border:var(--shop-line); border-radius:6px;
+    min-height:32px; font:inherit; cursor:pointer;
+}
+.st-summary .sl-manual, .meal-shopping-source .sl-manual, .item-main-line > .sl-manual {
+    background:var(--app-primary-soft); color:var(--shop-accent); padding:2px 6px; border-radius:6px;
+}
 .sl-manual-label { display:none; }
+.st-summary .sl-manual .sl-manual-label, .meal-shopping-source .sl-manual .sl-manual-label,
 #shopCart :is(.shop-line-name,.le-diff li,.le-preview) > .sl-manual .sl-manual-label,
 .item-main-line > .sl-manual .sl-manual-label {
     display:inline; margin-inline-start:3px; font-size:.78rem; font-weight:500;

@@ -92,7 +92,7 @@
             const change=draft.changes[row.quantity_id || row.id];
             if(hiddenBy(row,change)) return;
             const addition=row.sources?.[0]?.addition;
-            const item=addition && {...addition,section:row.section || addition.section};
+            const item=addition && {...addition,display_name:row.display_name || addition.display_name,section:row.section || addition.section};
             const status=checkedState(row);
             const reason=row.id?'Package':status.checked || status.mixed?'Checked':
                 row.calculated || (change && change.kind!=='manual')?'Adjusted':

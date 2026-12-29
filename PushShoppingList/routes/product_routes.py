@@ -68,7 +68,7 @@ def shopping_workspace():
             # Only the open drawer needs recipe quantities. Resolve them outside
             # the workspace locks and keep routine header refreshes inexpensive.
             if cart and data.get("active") == "current":
-                shopping.include_current_amounts(data["rows"])
+                shopping.hydrate_cart(data)
     except shopping.Changed as error:
         return jsonify(ok=False, error=str(error)), 409
     except ValueError as error:

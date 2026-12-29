@@ -63,7 +63,7 @@
         if (!row.primary && !row.totals?.length && !row.qualification && !row.sources?.length && !row.amount) {
             return {amount:'', details:''};
         }
-        const id = JSON.stringify([row.section, row.name, row.ids]);
+        const id = JSON.stringify([row.section, row.name, row.ids || (row.positions && row.members)]);
         const open = exceptions.get(list)?.get(id) ?? (mode(list)==='detailed');
         // Older summaries have subtotals only. Don't promote the first one
         // to a complete shopping quantity when others are present.
@@ -98,13 +98,20 @@
             <button type="button" data-estimate="edit" aria-controls="shoppingReview">${approved?'Edit':'Set quantity'}</button>
             ${approved?'<button type="button" data-estimate="clear">Clear</button>':''}</div>` : '';
         const reason = explanation ? `<div class="st-basis">${esc(explanation)}${references(row.primary)}</div>` : '';
+        const hasManual = row.sources?.some(s=>s.addition);
+        const total = hasManual && row.sources.length>1 && status==='exact'
+            ? `<div class="st-purchase-total"><strong>Total</strong><strong>${esc(display)}</strong></div>` : '';
         const details = `<div class="st-sources" ${open?'':'hidden'}>${tools}${subtotals}${reason}<ul>${(row.sources||[]).map(source=>{
-            const link = sourceLink(source);
+            const prefix = source.kind==='meal_plan' && !/^Meal plan\b/i.test(source.label) ? 'Meal plan · ' : '';
+            const link = source.addition ? 'Manual addition' : prefix+sourceLink(source);
+            const editAddition = source.addition?.source ?
+                `<button type="button" class="st-edit-addition" data-shop="edit-addition" data-source="${esc(source.addition.source)}" data-list="${esc(list)}"
+                aria-label="Edit manual addition of ${esc(source.quantity)} ${esc(row.display_name || row.name)}">Edit</button>` : '';
             const original = source.ingredient && source.ingredient.toLowerCase()!==row.name.toLowerCase();
             const notes = sourceNotes(source);
-            return `<li><span>${link}${original?`<small>${esc(source.ingredient)}</small>`:''}</span>
-                <span>${esc(source.quantity)}${notes?`<small>${esc(notes)}</small>`:''}${source.note?`<em>${esc(source.note)}</em>`:''}</span></li>`;
-        }).join('')}</ul></div>`;
+            return `<li><span>${link}${editAddition}${original?`<small>${esc(source.ingredient)}</small>`:''}</span>
+                <span>${esc(source.display_quantity || source.quantity)}${notes?`<small>${esc(notes)}</small>`:''}${source.note?`<em>${esc(source.note)}</em>`:''}</span></li>`;
+        }).join('')}</ul>${total}</div>`;
         return {amount, details};
     }
     function expand(button, open) {
@@ -163,6 +170,12 @@
         document.querySelectorAll('[data-shopping-count]').forEach(el=>{el.textContent=groups.length;});
         groups.forEach(group=>{
             const row = JSON.parse(group.dataset.stGroup);
+            const target = group.querySelector('.st-summary strong, .item-main-line .item-text');
+            if(row.manual_added && target) {
+                const mark=()=>target.insertAdjacentHTML('afterend',window.ShoppingSections.marker(row));
+                if(window.ShoppingSections) mark();
+                else document.addEventListener('DOMContentLoaded',mark,{once:true});
+            }
             const {amount, details} = breakdown(row,'current');
             group.querySelector('[data-st-amount]').innerHTML = amount;
             group.querySelector('[data-st-details]').innerHTML = details;
@@ -198,8 +211,8 @@
             if (typeof row === 'number') return renderItem(list.items[row],row);
             const {amount,details} = breakdown(row,list.id,true);
             const members = row.ids.map(id=>byId.get(id));
-            const controls = members.map(i=>renderItem(members.length===1 && row.master_ids ?
-                {...list.items[i],master_ids:row.master_ids} : list.items[i],i,true)).join('');
+            const controls = members.map(i=>renderItem(members.length===1 ?
+                {...list.items[i],master_ids:row.master_ids,has_linked:row.sources?.some(s=>!s.addition)} : list.items[i],i,true)).join('');
             if (members.length===1) return `<div class="st-group"><div class="st-summary">${controls}${amount}</div>${details}</div>`;
             const checked = members.filter(i=>list.items[i].checked).length;
             return `<div class="st-group"><div class="st-summary"><strong>${window.IngredientLinks?.markup(row.display_name || row.name,row) || esc(row.display_name || row.name)}</strong>${window.ShoppingSections?.marker(row)||''}

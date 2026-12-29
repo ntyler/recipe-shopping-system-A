@@ -11,7 +11,8 @@
     const id = row => row.quantity_id || row.id;
     const amount = row => row.id ? row.quantity+' pkg' : row.primary?.display || 'Set quantity';
     const entryText = item => [item.amount,item.unit].filter(Boolean).join(' ');
-    const manual = row => (row.sources || []).map(s=>s.addition).filter(Boolean);
+    const manual = row => (row.sources || []).map(s=>s.addition).filter(Boolean)
+        .map(item=>row.display_name ? {...item,display_name:row.display_name} : item);
     const hiddenBy = (row,change) => change?.kind==='remove' || change?.kind==='manual_remove' ||
         (change?.kind==='remove_additions' && change.sources.length===row.sources.length);
     const blank = () => ({changes:{}, additions:[], clear:false});
@@ -27,7 +28,8 @@
     const modeSelect = (mode,line,restricted=false) => `<select name="mode" aria-label="${line?'Duplicate on line '+line:'Duplicate action'}">
         ${line?'<option value="">Choose an action</option>':''}
         ${[['skip','Skip'],['combine','Combine'],['separate','Keep separate']].filter(([v])=>v!=='combine'||!restricted).map(([v,l])=>
-        `<option value="${v}" ${v===mode?'selected':''}>${l}</option>`).join('')}</select>`;
+        `<option value="${v}" ${v===mode?'selected':''}>${l}</option>`).join('')}</select>
+        <small class="le-separate-help">Keep separate preserves the entry in Detailed. Combined totals compatible quantities.</small>`;
 
     function splitAmount(value) {
         const m = value.match(/^((?:\d+\s+)?\d+\/\d+|\d*[.]\d+|\d*[¼½¾⅓⅔⅛⅜⅝⅞]|\d+)\s*(.*)$/);
@@ -46,7 +48,7 @@
         return Number.isFinite(next) && next>0 ? String(next) : raw;
     }
 
-    window.createShoppingEditor = ({cart, state, quick, freehand, checkedState, preview, reviewSections, commit, leave, observed}) => {
+    window.createShoppingEditor = ({cart, state, quick, freehand, editSource, checkedState, preview, reviewSections, commit, leave, observed}) => {
         const root=document.createElement('div');
         root.className='le-panel';
         cart.append(root);
@@ -415,9 +417,17 @@
             }
             if(!data.mode) data.mode=original?'combine':draft.additions[index]?.mode;
             if(quick) return save({...draft,additions:[data]});
-            snapshot((original?'Edit ':'Add ')+data.name);
-            removeEntry();
-            draft.additions.push(data);
+            snapshot((original?'Edit ':'Add ')+sections.name(data));
+            const row=original?.row;
+            // Use the same versioned, in-place update as Freehand for eligible
+            // manual entries. A quantity change must not replace the source.
+            if(row && data.name===row.name && row.sources.length===1 && !self.notes && !data.notes &&
+                !row.calculated && !row.checked && !row.mixed && !(row.ids?.length>1 || row.members?.length>1)) {
+                rowChange(row,'manual',{source:self.source,item:{...self,...data}});
+            } else {
+                removeEntry();
+                draft.additions.push(data);
+            }
             search='';
             top=0;
             edit();
@@ -463,13 +473,13 @@
                 if(!form.reportValidity()) return;
                 const qty=form.elements.amount.value.trim(),unit=form.elements.unit?.value.trim();
                 if(!qty || (row.id && (!/^\d+$/.test(qty) || Number(qty)<1))) return status('Enter a positive quantity.');
-                snapshot('Change quantity · '+row.name);
+                snapshot('Change quantity · '+sections.name(row));
                 if(row.id) rowChange(row,'package',{quantity:Number(qty)});
                 else if(draft.changes[id(row)]?.kind==='manual') {
                     Object.assign(draft.changes[id(row)].item,{amount:qty,unit:unit||'each'});
                 } else rowChange(row,'total',{entry:[qty,unit||'each'].join(' ')});
             } else if(action==='remove'||action==='restore') {
-                snapshot((action==='restore'?'Restore ':'Remove ')+row.name);
+                snapshot((action==='restore'?'Restore ':'Remove ')+sections.name(row));
                 if(action==='restore' && !row.calculated) delete draft.changes[id(row)];
                 else rowChange(row,action);
             }
@@ -873,7 +883,16 @@
                 drawPreview();
             }
         });
-        if(quick) add();
+        function openAddition() {
+            for(const row of rows) {
+                const entry=manual(row).find(item=>item.source===editSource);
+                if(entry) return add(-1,{row,entry:{...entry,section:row.section||entry.section}});
+            }
+            edit();
+            status('This addition is no longer available. Check the latest list.');
+        }
+        if(editSource && loaded) openAddition();
+        else if(quick) add();
         else if(startFreehand && loaded) beginFreehand();
         else {
             edit();
@@ -898,6 +917,7 @@
                 rows=payload;
                 loaded=true;
                 if(screen==='edit' && !discard) {
+                    if(editSource) return openAddition();
                     top=find('.shop-scroll').scrollTop;
                     if(startFreehand) return beginFreehand();
                     find('[data-le=freehand]').disabled=false;

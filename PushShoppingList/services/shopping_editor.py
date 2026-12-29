@@ -293,11 +293,7 @@ def edit_list(doc, record, items, offers, body):
         rows = {estimates.quantity_key(row, list_id): row for row in groups if not row.get("id")}
     packages = set(record.get("packages", {}))
     source_by_id = {s["id"]: s for s in record["contributions"]}
-    existing_extras = {
-        item["name"]: dict(display_name=item["display_name"], extra_number=item["extra_number"])
-        for source in record["contributions"] if source.get("added_by_user")
-        for item in source["items"] if item.get("extra_number") and item.get("display_name")
-    } if additions and changes else {}
+    existing_extras = sections.extra_labels(record, (r["name"] for r in rows.values())) if changes else {}
     seen = set()
     for change in changes:
         uid, action = change.get("id"), change.get("kind")
@@ -343,6 +339,14 @@ def edit_list(doc, record, items, offers, body):
             raise ValueError("Unknown shopping edit.")
     for uid in seen - rows.keys():
         record.get("section_placements", {}).pop(uid, None)
+    # A removed recipe may have been the only remaining evidence for an
+    # old generated key. Retain its label on the surviving manual record.
+    if existing_extras:
+        for source in record["contributions"]:
+            if source.get("added_by_user"):
+                for item in source["items"]:
+                    if item["name"] in existing_extras:
+                        item.update(existing_extras[item["name"]])
     matches = {totals.identity(row["name"]): row for row in rows.values()}
     if order:
         editable = {r["name"] for r in rows.values() if _standalone(record, r, source_by_id)}

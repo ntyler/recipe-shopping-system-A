@@ -34,6 +34,7 @@
                 <div class="st-members">
                 {% endif %}
                 {% for item in group.members %}
+                {% set label = shopping_labels.get(item, item) %}
                 {% set item_key = normalize(item) %}
                 {% set purchase_mapping = purchase_mappings.get(item_key, {}) if purchase_mappings else {} %}
                 {% set purchasable_item = purchase_mapping.get('purchasable_item', item) %}
@@ -52,7 +53,7 @@
                                    class="item-check"
                                    {% if state.get('checked') %}checked{% endif %}>
                             <span class="item-text {% if state.get('checked') %}checked-item-text{% endif %}">
-                                <span data-im-name="{{ item }}" data-im-ids="{{ group.master_ids|default([])|join(',') if not multiple else '' }}">{{ item }}</span>
+                                <span data-im-name="{{ label }}" data-im-ids="{{ group.master_ids|default([])|join(',') if not multiple else '' }}">{{ label }}</span>
                             </span>
                             {% if food_status.needs_review %}
                                 <span class="food-rule-marker" title="{{ food_status.marker }}">Food Review</span>
@@ -69,9 +70,9 @@
                     <div class="item-row-tools">
                         {% set product_choice_key = purchase_key %}
                         {% set selected_store_key = purchase_state.get('store', '') %}
-                        {% set store_price_item_label = item %}
+                        {% set store_price_item_label = label %}
                         {% include "sections/item_store_price_grid.html" %}
-                        {% set item_menu_display_name = item %}
+                        {% set item_menu_display_name = label %}
                         {% set item_menu_store_search_name = purchase_group %}
                         {% set item_menu_current_qty = recipe_item_quantities.get(item_key, '') %}
                         {% set item_menu_qty_sources = recipe_item_quantity_sources.get(item_key, []) %}
@@ -108,6 +109,7 @@
                 </div>
 
                 {% for item in section["items"] %}
+                    {% set label = shopping_labels.get(item, item) %}
                     {% set item_key = normalize(item) %}
                     {% set purchase_mapping = purchase_mappings.get(item_key, {}) if purchase_mappings else {} %}
                     {% set purchasable_item = purchase_mapping.get('purchasable_item', item) %}
@@ -120,7 +122,7 @@
                         <div class="item">
                             <div class="item-main-line">
                                 <input type="checkbox" class="item-check">
-                                <span class="item-text" data-im-name="{{ item }}">{{ item }}</span>
+                                <span class="item-text" data-im-name="{{ label }}">{{ label }}</span>
                                 {% if food_status.needs_review %}
                                     <span class="food-rule-marker" title="{{ food_status.marker }}">Food Review</span>
                                 {% endif %}
@@ -138,9 +140,9 @@
                         <div class="item-row-tools">
                             {% set product_choice_key = purchase_key %}
                             {% set selected_store_key = purchase_state.get('store', '') %}
-                            {% set store_price_item_label = item %}
+                            {% set store_price_item_label = label %}
                             {% include "sections/item_store_price_grid.html" %}
-                            {% set item_menu_display_name = item %}
+                            {% set item_menu_display_name = label %}
                             {% set item_menu_store_search_name = purchase_group %}
                             {% set item_menu_current_qty = recipe_item_quantities.get(item_key, '') %}
                             {% set item_menu_qty_sources = recipe_item_quantity_sources.get(item_key, []) %}

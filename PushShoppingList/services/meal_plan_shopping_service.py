@@ -342,14 +342,23 @@ def _list_detail(record):
             item["rule_warning"] = marker
         item["checked"] = checked.get(item["id"]) is True
         item["pantry_matches"] = []
-    from .shopping_totals import groups
-    return {"id": record["id"], "name": record["name"], "items": items, "item_count": len(groups(items))}
+    from .shopping_totals import groups, purchase_rows
+    from .shopping_sections import decorate
+    index = groups(items)
+    for row in index:
+        row["ids"] = [m["id"] for m in row.pop("members")]
+    decorate(index, record)
+    return {"id": record["id"], "name": record["name"], "items": items, "item_count": len(purchase_rows(index))}
 
 
 def list_shopping_plans():
-    from .shopping_totals import current_groups
+    from .shopping_totals import current_groups, purchase_rows
+    from .shopping_sections import decorate
     records = load_shopping_plans()["lists"]
-    count = len(current_groups(shopping.load_items(), load_item_state()))
+    state = load_item_state()
+    rows = current_groups(shopping.load_items(), state)
+    decorate(rows, next((r for r in records if r["id"] == "current"), {}))
+    count = len(purchase_rows(rows, state=state))
     return [{"id": "current", "name": "Current shopping list", "item_count": count}] + [
         {key: value for key, value in _list_detail(record).items() if key != "items"}
         for record in records if record["id"] != "current"
@@ -364,14 +373,18 @@ def shopping_plan_detail(list_id, *, include_groups=False):
         raise ShoppingPlanError("That saved shopping list was not found.", 404)
     detail = _list_detail(record)
     if include_groups:
-        from .shopping_totals import saved_groups
+        from .shopping_totals import format_additions, saved_groups, purchase_rows
+        inputs = {}
         detail["groups"] = saved_groups([item for item in detail["items"] if item["sources"]],
-                                        record.get("contributions", []))
+                                        record.get("contributions", []), inputs=inputs)
         from .shopping_estimates import project
         project(detail["groups"], list_id, document)
+        format_additions(detail["groups"])
         from .shopping_sections import decorate
         decorate(detail["groups"], record)
         decorate(detail["items"], record)
+        detail["groups"] = purchase_rows(detail["groups"], inputs)
+        detail["item_count"] = len(detail["groups"]) + len(record.get("packages", {}))
     return detail
 
 
