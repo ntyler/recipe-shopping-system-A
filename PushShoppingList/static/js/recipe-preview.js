@@ -896,13 +896,15 @@ async function openIntegratedRecipePreview({history = true, quick = false, prefe
                 <div class="recipe-preview-control"><span>Text size</span><div class="recipe-preview-segment" role="group" aria-label="Recipe text size">${['smaller','normal','larger'].map((size,index) => `<button type="button" data-preview-size="${size}" aria-label="${size[0].toUpperCase()+size.slice(1)} text" aria-pressed="${size === 'normal'}">${['A−','A','A+'][index]}</button>`).join('')}</div></div></div>
             </div>
         </div>
-        <form id="recipePreviewMealPanel" class="recipe-preview-meal-panel" aria-label="Add to Meal Plan" hidden></form>
+        <dialog id="recipePreviewMealDialog" aria-label="Add to Meal Plan">
+            <form id="recipePreviewMealPanel" class="recipe-preview-meal-panel" hidden></form>
+        </dialog>
         <p data-pdf-sync-status class="recipe-preview-status" role="status"></p>
         <p id="recipePreviewStatus" class="recipe-preview-status" role="status" aria-live="polite">Loading recipe preview…</p>
         <article class="recipe-preview-card" aria-label="Recipe" aria-busy="true"></article>
         <section class="recipe-preview-meal-planning" aria-labelledby="recipePreviewMealHeading">
             <div class="recipe-preview-section-heading"><h2 id="recipePreviewMealHeading">Meal Planning</h2>
-                <button type="button" data-preview-action="meal-plan" aria-controls="recipePreviewMealPanel">Add to Meal Plan</button>
+                <button type="button" data-preview-action="meal-plan" aria-haspopup="dialog" aria-controls="recipePreviewMealDialog">${recipePreviewIcon('calendar')}Add to Meal Plan</button>
                 <button type="button" data-preview-action="refresh-meals">Refresh</button>
                 <a href="/#mealPlannerPage">View Meal Planner</a></div>
             <p class="recipe-preview-status" data-preview-plans-status role="status" aria-live="polite"></p>
@@ -1147,7 +1149,6 @@ async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''
         // Measure the current view only after the winning request arrives. The
         // reader may have kept scrolling during a save or preview request.
         restoreReading = state.beginQuickRender?.() || (state.model && state.captureReading?.());
-        if (!state.model) state.reading.loadRelated(data.recipe.tags);
         state.model = data.recipe;
         if (!data.pendingReview) state.foodReview?.receive(data.food_review);
         state.publication = data.pdf_publication;
@@ -1170,6 +1171,7 @@ async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''
         state.pdfDraftChanges = state.publication?.settings_revision ? pdfDraftDifferences(state) : [];
         setPreviewPdfLink(state, state.publication?.public_url);
         state.selections = data.ingredient_option_selections;
+        state.reading.loadRelated();
         state.projectionReady = true;
         if (data.pendingReview) void state.foodReview.recheck(false, data.pendingReview);
         const nutritionFocus = document.activeElement?.dataset.previewNutritionMode;
@@ -1537,21 +1539,53 @@ async function removeRecipePreviewBatch(button) {
 
 function openRecipePreviewMealPanel(selection) {
     const state = integratedRecipePreview;
-    if (!state?.projectionReady) return;
-    if (selection === false) return;
+    if (!state?.projectionReady || selection === false) return;
+    const dialog = state.page.querySelector('#recipePreviewMealDialog');
+    if (dialog.open) return;
     if (!state.mealPanel) {
-        state.mealPanel = new MealPlanPanel(state.page.querySelector('#recipePreviewMealPanel'), {
+        const form = dialog.querySelector('form');
+        const dismiss = () => form.querySelector('[data-schedule-action="cancel"]')?.click();
+        dialog.addEventListener('cancel', event => {
+            event.preventDefault();
+            dismiss();
+        });
+        dialog.addEventListener('click', event => {
+            if (event.target !== dialog) return;
+            const rect = dialog.getBoundingClientRect();
+            if (event.clientX < rect.left || event.clientX > rect.right ||
+                event.clientY < rect.top || event.clientY > rect.bottom) dismiss();
+        });
+        const thumbnail = new Image();
+        thumbnail.alt = '';
+        state.mealPanel = new MealPlanPanel(form, {
+            recipePreview: true,
             today: recipePreviewToday(),
             servings: selection?.servings || recipeEditServingsParts(state.model.servings).number || 1,
             title: state.model.title,
+            onRender: panel => {
+                const heading = form.querySelector('.meal-schedule-heading');
+                // Typing a portion updates totals without replacing the controls.
+                if (heading.querySelector('img, svg')) return;
+                const photo = state.page.querySelector('[data-preview-image]:not([hidden]) > img:not([hidden])');
+                if (photo?.naturalWidth) {
+                    if (thumbnail.src !== photo.src) thumbnail.src = photo.src;
+                    heading.prepend(thumbnail);
+                } else heading.insertAdjacentHTML('afterbegin',recipePreviewIcon('calendar'));
+                for (const [section, icon] of [['members','creator'], ['notes','note'], ['prep','list']]) {
+                    form.querySelector(`[data-schedule-section="${section}"] > summary`)
+                        .insertAdjacentHTML('afterbegin', recipePreviewIcon(icon));
+                }
+                if (panel.ui.error) form.scrollTop = form.scrollHeight;
+            },
             getContext: () => integratedRecipePreview === state && state.projectionReady
                 ? {recipe_url:state.url, ingredient_option_selections:state.selections} : null,
-            onCancel: () => state.page.querySelector('[data-preview-action="meal-plan"]')?.focus(),
+            onCancel: () => dialog.close(),
             onMembersChanged: async () => {
                 if (integratedRecipePreview === state) await refreshRecipePreviewMeals(state);
                 if (typeof refreshMealPlannerWorkspace === 'function') await refreshMealPlannerWorkspace();
             },
             onSaved: async (_result, date) => {
+                dialog.close();
                 state.mealSelection = null;
                 if (integratedRecipePreview === state) {
                     await refreshRecipePreviewMeals(state);
@@ -1559,11 +1593,17 @@ function openRecipePreviewMealPanel(selection) {
                     section.scrollIntoView({block:'start'});
                     section.querySelector('[data-preview-action="meal-plan"]').focus({preventScroll:true});
                 }
-                if (typeof refreshMealPlannerWorkspace === 'function') await refreshMealPlannerWorkspace({date});
+                if (typeof refreshMealPlannerWorkspace === 'function') {
+                    try { await refreshMealPlannerWorkspace({date}); }
+                    catch {
+                        if (integratedRecipePreview === state) recipePreviewStatus('Meal plan saved. Reload to see the updated schedule.', true);
+                    }
+                }
             },
         });
     }
     const panel = state.mealPanel;
+    panel.options.title = state.model.title;
     // Reopening the same schedule should retain any additional meals or family allocations.
     const previous = state.mealSelection;
     if (selection && panel.form.hidden && !panel.ui.busy &&
@@ -1575,6 +1615,7 @@ function openRecipePreviewMealPanel(selection) {
         MealPlanSchedule.setMeals(panel.draft, [selection.meal]);
         panel.render();
     }
+    dialog.showModal();
     return panel.open();
 }
 

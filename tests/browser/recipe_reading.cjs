@@ -35,7 +35,8 @@ module.exports = async function testReading({page, preview, render, click, base,
         const columns = selector => find(selector).evaluate(node =>
             getComputedStyle(node).gridTemplateColumns.split(' ').length);
         assert.equal(await columns('.recipe-preview-columns'),width >= 1280 ? 3 : width >= 768 ? 2 : 1);
-        assert.equal(await columns('.reading-lower'),width >= 1600 ? 4 : width >= 768 ? 2 : 1);
+        assert.equal(await columns('.reading-lower'),width >= 1600 ? 3 : width >= 768 ? 2 : 1);
+        assert(Math.abs((await find('.reading-related').boundingBox()).width-(await find('.reading-lower').boundingBox()).width)<1);
         assert.equal(await find('#recipePreviewScale').count(),1);
         assert(await checklist.isChecked());
         if (width < 768) {

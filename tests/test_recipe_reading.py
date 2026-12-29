@@ -32,3 +32,16 @@ def test_preview_reading_responsive_interactions(monkeypatch, tmp_path):
     scenario = f"await require({json.dumps(str(script))})({{page, preview, render, click, base, snapshot, draft}});"
     run_quick_edit(monkeypatch, tmp_path, scenario, nutrition={"protein": "6 g", "calories": "100 kcal"})
 
+
+def test_preview_meal_plan_dialog(monkeypatch, tmp_path):
+    script = Path(__file__).parent / "browser" / "recipe_meal_plan.cjs"
+    run_quick_edit(monkeypatch, tmp_path, script.read_text(encoding="utf-8"),
+                   recipe_title="Aguadito de Pollo", direct_preview=True, servings="4 servings",
+                   cover_image={"url": "/static/meal-preview.png", "source": "structured_data"})
+
+
+def test_related_recipe_cards(monkeypatch, tmp_path):
+    script = Path(__file__).parent / "browser" / "recipe_related.cjs"
+    run_quick_edit(monkeypatch, tmp_path, script.read_text(encoding="utf-8"),
+                   recipe_title="Aguadito de Pollo", direct_preview=True, has_touch=True)
+

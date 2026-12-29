@@ -1192,10 +1192,11 @@ def apply_recipe_menu_metadata(recipe):
     return recipe
 
 
-def recipe_category_metadata_for_editor(recipe_url, recipe_data=None, recipe_meta=None):
+def recipe_category_metadata_for_editor(recipe_url, recipe_data=None, recipe_meta=None, *, stored_record=None):
     recipe_data = recipe_data if isinstance(recipe_data, dict) else {}
     recipe_meta = recipe_meta if isinstance(recipe_meta, dict) else {}
-    stored_record = cookbook_recipe_record_for_url(recipe_url)
+    if stored_record is None:
+        stored_record = cookbook_recipe_record_for_url(recipe_url)
     stored_metadata = stored_category_metadata(stored_record)
     record = {
         **stored_record,

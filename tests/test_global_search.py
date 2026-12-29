@@ -831,7 +831,7 @@ const {cookie, url} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
             .some(entry => new URL(entry.name).pathname === '/api/recipe_preview')), false,
             'Opening a saved recipe should not send the draft back to the server');
         assert.deepEqual(await searchStyle(), baseline, 'Recipe Preview search');
-        assert(await preview.getByRole('button', {name:'Quick Edit'}).isVisible());
+        assert(await preview.getByRole('button', {name:'Quick Edit',exact:true}).isVisible());
         assert.equal(await page.locator('#appContent').evaluate(el => el.scrollTop), 0);
         // The recipe must already be usable while recommendations are pending.
         const recommendations = preview.locator('.reading-related');

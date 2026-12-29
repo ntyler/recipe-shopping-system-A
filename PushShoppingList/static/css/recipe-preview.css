@@ -474,8 +474,113 @@ body.recipe-preview-active { overflow: auto; }
 .recipe-preview-page .recipe-preview-notes textarea, .meal-schedule-panel textarea { min-height: 76px; height: auto; resize: vertical; }
 .recipe-preview-note-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 [data-preview-note-row] { border-bottom: 1px solid var(--app-border); padding: 14px 0; }
-.recipe-preview-meal-panel { border: 1px solid var(--app-border-strong); border-radius: 10px; padding: 18px; margin-bottom: 16px; background: var(--app-surface); }
-.recipe-preview-meal-panel h2 { margin: 0 0 16px; font-size: 18px; }
+/* Recipe Preview uses a dialog. Keep the standalone Meal Planner's layout independent. */
+#recipePreviewMealDialog::backdrop { background: rgba(0, 10, 18, .70); backdrop-filter: blur(3px); }
+html:not([data-public-auth-theme="light"]) #recipePreviewMealDialog { color-scheme: dark; }
+#recipePreviewMealDialog {
+    --gutter: 24px;
+    width: min(600px, 100% - 24px); max-width: none; max-height: none; margin: auto; padding: 0;
+    color: var(--app-text); background: var(--app-surface); border: 1px solid var(--app-border-strong);
+    border-radius: 16px; box-shadow: 0 20px 72px #0005; overflow: hidden;
+
+    & form {
+        max-height: calc(100dvh - 32px); padding-inline: var(--gutter); margin: 0;
+        overflow: auto; overscroll-behavior: contain; overflow-anchor: none; scroll-padding-block: 94px;
+    }
+    & .meal-schedule-heading, & .meal-schedule-footer {
+        position: sticky; z-index: 3; align-items: center; gap: 12px;
+        margin-inline: calc(-1 * var(--gutter)); padding: 16px var(--gutter); background: var(--app-surface);
+    }
+    & .meal-schedule-heading { top: 0; border-bottom: 1px solid var(--app-border); }
+    & .meal-schedule-heading > div { flex: 1; min-width: 0; }
+    & .meal-schedule-heading :is(img, svg) { width: 54px; height: 54px; object-fit: cover; border-radius: 10px; }
+    & .meal-schedule-heading svg { color: var(--app-primary-hover); background: var(--app-primary-soft); padding: 13px; }
+    & h2 { font-size: 20px; line-height: 1.25; color: var(--app-text-strong); }
+    & .meal-schedule-heading p { font-size: 14px; margin-top: 3px; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+    & .meal-schedule-heading button {
+        background: transparent; color: var(--app-muted); border: none; border-radius: 50%;
+        width: 40px; height: 40px; padding: 0; font-size: 24px; font-weight: 400;
+    }
+    & .meal-schedule-heading button:hover { background: var(--app-surface-soft); color: var(--app-text); }
+    & .meal-schedule-modes {
+        gap: 4px; padding: 4px; background: var(--app-bg); border: 1px solid var(--app-border); border-radius: 10px;
+    }
+    & .meal-schedule-modes button {
+        color: var(--app-muted); border: 1px solid transparent; border-radius: 7px; font-size: 14px;
+        padding: 7px 4px; line-height: 1.2; min-width: 0;
+    }
+    & .meal-schedule-modes button:hover { background: var(--app-surface-soft); color: var(--app-text-strong); }
+    & .meal-schedule-modes [aria-pressed=true], & .meal-schedule-check:has(:checked) {
+        background: var(--app-primary-soft); color: var(--app-primary-hover); border-color: var(--app-primary);
+    }
+    & .meal-schedule-modes [aria-pressed=true]:not(:focus-visible) { outline: none; }
+    & h3, & .meal-schedule-meals strong, & .meal-schedule-dates label { font-size: 14px; font-weight: 650; color: var(--app-text-strong); }
+    & h3 { margin-bottom: 9px; }
+    & .meal-schedule-dates label { gap: 9px; margin: 0; min-width: 0; }
+    & .meal-schedule-dates > label { grid-template-columns: 1fr minmax(175px, 50%); align-items: center; }
+    & input[type=date] { color-scheme: inherit; height: 44px; padding-inline: 12px; font-weight: 500; background: var(--app-surface-soft); }
+    & .meal-schedule-meals { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 9px; }
+    & .meal-schedule-meals strong { grid-column: 1/-1; }
+    & .meal-schedule-check {
+        justify-content: center; min-height: 42px; font-size: 14px; font-weight: 550;
+        border: 1px solid var(--app-border-strong); border-radius: 8px;
+    }
+    & .meal-schedule-check:hover { border-color: var(--app-primary); }
+    & .meal-schedule-check input { width: 16px; height: 16px; min-width: 16px; flex-basis: 16px; }
+    & .meal-schedule-columns { grid-template-columns: minmax(0,1fr); gap: 0; }
+    & .meal-schedule-columns > section + section { border: 0; padding: 0; }
+    & [data-schedule-servings-heading] { display: none; }
+    & .meal-schedule-household { grid-template-columns: minmax(0,1fr); gap: 10px; margin-bottom: 18px; }
+    & .meal-schedule-household label {
+        grid-template-columns: 1fr minmax(136px, 34%); align-items: center; font-size: 14px; font-weight: 600; margin: 0;
+    }
+    & .meal-schedule-household .meal-schedule-stepper button { min-width: 42px; min-height: 40px; font-size: 18px; }
+    & .meal-schedule-stepper input { font-size: 16px; background: var(--app-surface-soft); }
+    & :is(.meal-schedule-members,.meal-schedule-notes,.meal-schedule-prep) { margin: 0; border-top: 1px solid var(--app-border); }
+    & :is(.meal-schedule-members,.meal-schedule-notes,.meal-schedule-prep) > summary {
+        display: flex; align-items: center; gap: 10px; min-height: 46px;
+        color: var(--app-text); font-size: 14px; font-weight: 500; list-style: none;
+    }
+    & summary svg { width: 17px; height: 17px; color: var(--app-primary-hover); }
+    & summary:hover { color: var(--app-primary-hover); }
+    & summary::-webkit-details-marker { display: none; }
+    & :is(.meal-schedule-members,.meal-schedule-notes,.meal-schedule-prep) > summary::after {
+        content: ''; width: 7px; height: 7px; border: solid var(--app-muted); border-width: 0 1.5px 1.5px 0;
+        margin-left: auto; margin-right: 6px; transform: rotate(45deg);
+    }
+    & details[open] > summary::after { transform: rotate(225deg); }
+    & .meal-schedule-columns > section + section > h3 { margin-top: 16px; }
+    & .meal-schedule-days, & [data-schedule-action=add-prep], & [data-schedule-apply] { margin-bottom: 14px; }
+    & .meal-schedule-footer { bottom: 0; margin-top: 0; border-top: 1px solid var(--app-border-strong); background: var(--app-surface-soft); }
+    & .meal-schedule-footer button { padding: 10px 16px; min-height: 42px; font-size: 14px; }
+    & .meal-schedule-footer .is-primary:hover { background: var(--app-primary-hover); }
+    & .meal-schedule-summary { flex: 1; gap: 6px; margin: 0; padding: 0; border: 0; background: transparent; }
+    & .meal-schedule-summary strong { font-size: 14px; color: var(--app-text-strong); }
+    & .meal-schedule-summary p { max-height: 3em; overflow: auto; }
+    & [data-schedule-status]:empty { display: none; }
+}
+html[data-public-auth-theme="light"] #recipePreviewMealDialog .is-primary { color: white; }
+@media (max-width: 560px) {
+    #recipePreviewMealDialog {
+        --gutter: 16px;
+        & form { max-height: calc(100dvh - 20px); scroll-padding-bottom: 125px; }
+        & .meal-schedule-heading, & .meal-schedule-footer { padding-block: 12px; gap: 9px; }
+        & h2 { font-size: 18px; }
+        & .meal-schedule-modes button { min-height: 44px; font-size: 13px; }
+        & .meal-schedule-date-range { grid-template-columns: minmax(0,1fr); gap: 10px; }
+        & .meal-schedule-meals { grid-template-columns: 1fr 1fr; }
+        & .meal-schedule-check { justify-content: flex-start; padding-left: 12px; min-height: 44px; }
+        & .meal-schedule-household .meal-schedule-stepper button { min-height: 44px; }
+        & .meal-schedule-footer { flex-wrap: wrap; }
+        & .meal-schedule-summary { flex-basis: 100%; justify-content: center; text-align: center; }
+        & .meal-schedule-footer button { flex: 1; min-height: 44px; }
+        & input:not([type=checkbox]), & textarea { font-size: 16px; }
+    }
+}
+@media (max-height: 500px) {
+    #recipePreviewMealDialog .meal-schedule-heading { position: static; }
+    #recipePreviewMealDialog .meal-schedule-footer { position: static; }
+}
 .meal-schedule-panel { scroll-margin-top: 18px; }
 .meal-schedule-heading { display: flex; align-items: start; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
 .meal-schedule-heading h2 { margin: 0; }
@@ -2131,7 +2236,7 @@ body:has(.mobile-assignment[open]) { overflow: hidden; overscroll-behavior: none
     #recipePreviewPage :is(.quick-action,.quick-source-hint,.quick-ingredient-actions,.quick-row-tools,.quick-banner,.quick-empty,#recipeSummaryEditor),
     #recipePreviewPage.is-quick-editing .recipe-preview-metrics [data-preview-metric=level], .preview-edit-dialog { display: none !important; }
     #recipePreviewPage .quick-inline { padding: 0; border: none; outline: none; }
-    #recipePreviewPage :is(.recipe-preview-notes, .recipe-preview-meal-panel, .recipe-preview-meal-planning) { display: none !important; }
+    #recipePreviewPage :is(.recipe-preview-notes, #recipePreviewMealDialog, .recipe-preview-meal-planning) { display: none !important; }
     #recipePreviewPage .recipe-preview-print-notes:not([hidden]) { display: block; margin-top: 5mm; }
     #recipePreviewPage .recipe-preview-print-notes h3 { font-size: 1em; margin: 2mm 0 1mm; break-after: avoid; }
     #recipePreviewPage .recipe-preview-print-notes ul { margin: 0; padding-left: 5mm; }

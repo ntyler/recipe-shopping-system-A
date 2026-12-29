@@ -5003,6 +5003,7 @@ def recipe_food_review_route():
 @recipe_bp.post("/api/recipe_preview/related")
 def recipe_preview_related():
     """Rank only this viewer's library, after the recipe itself is readable."""
+    from PushShoppingList.services import related_recipes
     from PushShoppingList.services.recipe_preview_service import related_previews
 
     viewer = (current_public_user() or {}).get("user_id")
@@ -5011,11 +5012,32 @@ def recipe_preview_related():
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict) or not isinstance(payload.get("url"), str):
         abort(400)
+    private = {"Cache-Control": "private, no-store"}
+    if payload.get("recommendations") is True:
+        selections = payload.get("ingredient_option_selections", {})
+        if not isinstance(selections, dict) or not all(isinstance(v, str) for v in selections.values()):
+            abort(400)
+        return jsonify(related_recipes.recommendations(payload["url"], viewer, selections)), 200, private
+    # Older preview clients still send just the displayed tags.
     tags = payload.get("tags")
     if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
         abort(400)
     matches = related_previews(payload["url"], {"tags": tags}, viewer)
-    return jsonify(related=matches), 200, {"Cache-Control": "private, no-store"}
+    return jsonify(related=matches), 200, private
+
+
+@recipe_bp.post("/api/recipe_preview/related/reviews")
+def recipe_preview_related_reviews():
+    from PushShoppingList.services.related_recipes import review_cards
+
+    viewer = (current_public_user() or {}).get("user_id")
+    if not viewer or request.args.get("viewer_user_id") != viewer:
+        abort(403)
+    payload = request.get_json(silent=True)
+    links = payload.get("urls") if isinstance(payload, dict) else None
+    if not isinstance(links, list) or len(links) > 12 or not all(isinstance(link, str) for link in links):
+        abort(400)
+    return jsonify(reviews=review_cards(viewer, links)), 200, {"Cache-Control": "private, no-store"}
 
 
 def _initial_recipe_preview(url, recipe, saved, *, stream=False):

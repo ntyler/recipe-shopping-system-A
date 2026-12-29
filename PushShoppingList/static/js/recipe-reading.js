@@ -259,97 +259,7 @@ function createRecipeReading(state, content) {
         for (const input of planning.querySelectorAll('input')) if (!input.reportValidity()) return false;
         return {date:planning.querySelector('input').value,meal:planning.querySelector('select').value,servings:portions.valueAsNumber};
     }
-    // Checking tags against the entire library shouldn't gate the recipe.
-    // Observe once per preview, even when Quick Edit moves the section.
-    function loadRelated(tags) {
-        const viewer = document.body.dataset.viewerUserId;
-        if (!viewer || !tags?.length) return related([]);
-        related(undefined);
-        async function load() {
-            try {
-                const response = await fetch('/api/recipe_preview/related?viewer_user_id=' + encodeURIComponent(viewer), {
-                    method:'POST', signal, headers:{'Content-Type':'application/json'},
-                    body:JSON.stringify({url:state.url, tags}),
-                });
-                const data = response.ok && await response.json();
-                if (!signal.aborted) related(Array.isArray(data?.related) ? data.related : null);
-            } catch {
-                if (!signal.aborted) related(null);
-            }
-        }
-        if (!window.IntersectionObserver) return void load();
-        const nearby = new IntersectionObserver(entries => {
-            if (!entries.some(entry => entry.isIntersecting)) return;
-            nearby.disconnect();
-            if (!signal.aborted) void load();
-        }, {rootMargin:'160px'});
-        nearby.observe(recommendations);
-        signal.addEventListener('abort', () => nearby.disconnect(), {once:true});
-    }
-    function related(rows) {
-        recommendations.innerHTML = `<div class="recipe-preview-section-heading"><h2>${icon('servings')}Related Recipes</h2></div>`;
-        if (rows === undefined) {
-            recommendations.append(make('p','recipe-preview-empty','Finding related recipes…'));
-            return;
-        }
-        if (!rows?.length) {
-            recommendations.append(make('p','recipe-preview-empty',rows === null ? 'Could not load related recipes.' :
-                'No matching recipes in your library.'));
-            return;
-        }
-        const list = make('div','reading-matches');
-        function item(row) {
-            const link = make('a');
-            const url = new URL('/recipe/edit',location.origin);
-            const {viewerUserId} = document.body.dataset;
-            if (viewerUserId) url.searchParams.set('viewer_user_id',viewerUserId);
-            url.searchParams.set('url',row.url);
-            link.href = url.href + '#recipe-preview';
-            const photo = make('span','reading-thumb');
-            photo.innerHTML = icon('image');
-            if (row.image && (row.image.startsWith('/') || recipePreviewWebUrl(row.image))) {
-                const image = make('img');
-                image.loading = 'lazy';
-                image.alt = '';
-                image.onerror = () => image.remove();
-                image.src = row.image;
-                photo.append(image);
-            }
-            const info = make('span');
-            link.title = 'Shared tags · ' + row.matches.join(', ');
-            info.append(make('strong','',row.title));
-            const detail = make('small','',row.time || row.matches[0]);
-            if (row.time) detail.insertAdjacentHTML('afterbegin',icon('clock'));
-            info.append(detail);
-            link.append(photo,info);
-            const entry = make('div','reading-match');
-            const favorite = make('button','recipe-favorite-button');
-            favorite.type = 'button';
-            favorite.innerHTML = icon('heart');
-            favorite.dataset.recipeFavorite = '';
-            favorite.dataset.recipeUrl = row.url;
-            favorite.dataset.recipeName = row.title;
-            setRecipeFavoriteButtonState(favorite,row.favorite);
-            favorite.onclick = event => toggleRecipeFavorite(favorite,event);
-            entry.append(link,favorite);
-            return entry;
-        }
-        list.append(...rows.slice(0,4).map(item));
-        recommendations.append(list);
-        if (rows.length > 4) {
-            const all = make('button','','View All');
-            all.type = 'button';
-            all.setAttribute('aria-expanded','false');
-            all.onclick = () => {
-                const expanded = all.getAttribute('aria-expanded') === 'true';
-                if (list.childElementCount === 4) list.append(...rows.slice(4).map(item));
-                for (const node of [...list.children].slice(4)) node.hidden = expanded;
-                all.setAttribute('aria-expanded',String(!expanded));
-                all.textContent = expanded ? 'View All' : 'Show less';
-            };
-            recommendations.firstChild.append(all);
-        }
-    }
+    const loadRelated = createRelatedRecipes(state, recommendations, make, signal);
     let coverButton;
     const photoActions = createRecipePhotoActions(state, edit, signal);
     function detachCoverViewer() {
@@ -560,65 +470,8 @@ function createRecipePhotoActions(state, edit, signal) {
     const generate = item('Generate image with AI',recipeEditSvgIcon('sparkles'),'generate');
     const download = item('Download image',recipePreviewIcon('download'));
     const remove = item('Remove image',recipeEditSvgIcon('trash'),'remove');
-    const isOpen = () => menu.matches(':popover-open');
-    const close = () => { if (isOpen()) menu.hidePopover(); };
-    const items = () => [...menu.querySelectorAll('button:not([hidden]):enabled')];
-    let image, focusLast = false;
-
-    function position() {
-        if (!isOpen()) return;
-        const rect = trigger.getBoundingClientRect();
-        const viewport = window.visualViewport;
-        const left = viewport?.offsetLeft || 0;
-        const top = viewport?.offsetTop || 0;
-        const right = left + (viewport?.width || document.documentElement.clientWidth);
-        const bottom = top + (viewport?.height || innerHeight);
-        if (rect.bottom <= top || rect.top >= bottom) return close();
-        const width = Math.min(248,right-left-16);
-        menu.style.width = width + 'px';
-        menu.style.left = Math.max(left+8,Math.min(rect.right-width,right-width-8)) + 'px';
-        const below = bottom - rect.bottom - 14;
-        const above = rect.top - top - 14;
-        const up = below < menu.scrollHeight+2 && above > below;
-        menu.style.maxHeight = (up ? above : below) + 'px';
-        menu.style.top = (up ? rect.top-6-menu.offsetHeight : rect.bottom+6) + 'px';
-    }
-    // Use the native popover invoker for light dismissal and repeated taps.
-    // A second click must not reopen a menu dismissed by the same pointerdown.
-    menu.addEventListener('beforetoggle', event => {
-        trigger.setAttribute('aria-expanded',String(event.newState === 'open'));
-        if (event.newState === 'open') requestAnimationFrame(position);
-    });
-    menu.addEventListener('toggle', () => {
-        if (!isOpen()) return;
-        position();
-        items().at(focusLast ? -1 : 0)?.focus({preventScroll:true});
-        focusLast = false;
-    });
-    window.addEventListener('resize',position,{signal});
-    document.addEventListener('scroll',position,{capture:true,signal});
-    window.visualViewport?.addEventListener('resize',position,{signal});
-    window.visualViewport?.addEventListener('scroll',position,{signal});
-    trigger.onkeydown = event => {
-        if (!['ArrowDown','ArrowUp'].includes(event.key)) return;
-        event.preventDefault();
-        focusLast = event.key === 'ArrowUp';
-        trigger.click();
-    };
-    menu.onkeydown = event => {
-        const options = items();
-        const index = options.indexOf(document.activeElement);
-        const next = {ArrowDown:index+1,ArrowUp:index-1,Home:0,End:options.length-1}[event.key];
-        if (next !== undefined) {
-            event.preventDefault();
-            options[(next+options.length)%options.length].focus();
-        } else if (event.key === 'Escape' || event.key === 'Tab') {
-            if (event.key === 'Escape') event.preventDefault();
-            close();
-            trigger.focus({preventScroll:true});
-        } else return;
-        event.stopPropagation();
-    };
+    const {position, close} = bindReadingMenu(trigger, menu, signal);
+    let image;
     menu.onclick = async event => {
         const button = event.target.closest('button');
         if (!button) return;
@@ -697,4 +550,77 @@ async function downloadRecipePhoto(image, title, signal) {
         }
     }
     throw new Error('Image unavailable');
+}
+
+// The cover and recommendation cards use the same keyboard and viewport handling.
+function bindReadingMenu(trigger, menu, signal) {
+    const isOpen = () => menu.matches(':popover-open');
+    const close = () => { if (isOpen()) menu.hidePopover(); };
+    const items = () => [...menu.querySelectorAll('[role=menuitem]:not([hidden]):not(:disabled)')];
+    let focusLast = false;
+
+    function position() {
+        if (!isOpen()) return;
+        const rect = trigger.getBoundingClientRect();
+        const viewport = window.visualViewport;
+        const left = viewport?.offsetLeft || 0;
+        const top = viewport?.offsetTop || 0;
+        const right = left + (viewport?.width || document.documentElement.clientWidth);
+        const bottom = top + (viewport?.height || innerHeight);
+        if (rect.bottom <= top || rect.top >= bottom) return close();
+        const width = Math.min(248,right-left-16);
+        menu.style.width = width + 'px';
+        menu.style.left = Math.max(left+8,Math.min(rect.right-width,right-width-8)) + 'px';
+        const below = bottom - rect.bottom - 14;
+        const above = rect.top - top - 14;
+        const up = below < menu.scrollHeight+2 && above > below;
+        menu.style.maxHeight = (up ? above : below) + 'px';
+        menu.style.top = (up ? rect.top-6-menu.offsetHeight : rect.bottom+6) + 'px';
+    }
+    // Use the native popover invoker for light dismissal and repeated taps.
+    // A second click must not reopen a menu dismissed by the same pointerdown.
+    menu.addEventListener('beforetoggle', event => {
+        trigger.setAttribute('aria-expanded',String(event.newState === 'open'));
+        if (event.newState === 'open') requestAnimationFrame(position);
+    });
+    menu.addEventListener('toggle', () => {
+        if (!isOpen()) return;
+        position();
+        items().at(focusLast ? -1 : 0)?.focus({preventScroll:true});
+        focusLast = false;
+    });
+    // Even a long menu collection needs viewport listeners only for its open popover.
+    let tracking;
+    menu.addEventListener('beforetoggle', event => {
+        tracking?.abort();
+        if (event.newState !== 'open' || signal.aborted) return;
+        tracking = new AbortController();
+        const options = {signal:tracking.signal};
+        window.addEventListener('resize',position,options);
+        document.addEventListener('scroll',position,{...options,capture:true});
+        window.visualViewport?.addEventListener('resize',position,options);
+        window.visualViewport?.addEventListener('scroll',position,options);
+    });
+    signal.addEventListener('abort',() => tracking?.abort(),{once:true});
+    trigger.onkeydown = event => {
+        if (!['ArrowDown','ArrowUp'].includes(event.key)) return;
+        event.preventDefault();
+        focusLast = event.key === 'ArrowUp';
+        trigger.click();
+    };
+    menu.onkeydown = event => {
+        const options = items();
+        const index = options.indexOf(document.activeElement);
+        const next = {ArrowDown:index+1,ArrowUp:index-1,Home:0,End:options.length-1}[event.key];
+        if (next !== undefined) {
+            event.preventDefault();
+            options[(next+options.length)%options.length].focus();
+        } else if (event.key === 'Escape' || event.key === 'Tab') {
+            if (event.key === 'Escape') event.preventDefault();
+            close();
+            trigger.focus({preventScroll:true});
+        } else return;
+        event.stopPropagation();
+    };
+    return {position, close};
 }

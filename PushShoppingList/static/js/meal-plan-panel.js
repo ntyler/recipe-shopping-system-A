@@ -45,7 +45,8 @@
         async open() {
             this.ui.saved = false;
             this.form.hidden = false;
-            this.form.scrollIntoView({block:'start'});
+            if (this.options.recipePreview) this.form.scrollTop = 0;
+            else this.form.scrollIntoView({block:'start'});
             const focusTarget = this.form.querySelector(this.edit?.scope === 'meal' ? '[data-schedule-field="single-date"]'
                 : this.options.calendarOnly ? '[data-schedule-action="date"][aria-pressed="true"]'
                 : '[data-schedule-mode][aria-pressed="true"]')
@@ -264,17 +265,23 @@
                     <div class="meal-schedule-yield-legend" data-schedule-yield-legend hidden></div>
                     <p>Drag to select a range, or clear it if all its dates are already selected. Click to toggle one date.</p></div>`;
             }
-            const dayCards = totals.days.map(day => {
+            // In Preview a single date already has meal and portion controls.
+            // Keep access to overrides if the date was customized in a multi-day plan.
+            const simpleDay = options.recipePreview && draft.dateMode === 'single' && !totals.days.some(day => day.customized);
+            const dayNotes = date => `<label>Notes for this day (optional)<input type="text" data-schedule-field="day-notes" data-date="${date}" data-focus-key="day-notes-${date}" value="${esc(draft.days[date].notes)}"></label>`;
+            const dayCards = simpleDay ? '' : totals.days.map(day => {
                 const data = draft.days[day.date], meals = model.MEAL_TYPES.filter(meal => data.mealEnabled[meal]);
                 return `<details class="meal-schedule-day" data-schedule-day="${day.date}" ${ui.openDays.has(day.date) ? 'open' : ''}><summary><span><strong>${esc(dateLabel(day.date))}</strong><small data-day-summary="${day.date}">${day.meals.map(meal => sharedSplit ? title(meal.meal_type) : `${title(meal.meal_type)}: ${number(meal.planned_servings)}`).join(' · ') || 'No meals selected'}</small></span><span data-day-total="${day.date}">${sharedSplit ? 'Split per recipe' : `${number(day.totalServings)} servings`}</span></summary>
                     <div class="meal-schedule-day-body"><div class="meal-schedule-meals">${model.MEAL_TYPES.map(meal => MealPlanPanel.check(meal, data.mealEnabled[meal], 'day-meal', `data-date="${day.date}" data-focus-key="day-meal-${day.date}-${meal}"`)).join('')}</div>
-                    ${draft.edit ? meals.map(meal => `${MealPlanPanel.portionsTable({...draft,portionMode:model.mealPortionMode(draft,day.date,meal)}, [meal], day.date)}<label>${title(meal)} notes (optional)<input type="text" data-schedule-field="meal-notes" data-meal="${meal}" data-date="${day.date}" data-focus-key="meal-notes-${day.date}-${meal}" value="${esc(data.mealNotes[meal] ?? data.notes)}"></label>`).join('') : `${MealPlanPanel.portionsTable(draft, meals, day.date)}<label>Notes for this day (optional)<input type="text" data-schedule-field="day-notes" data-date="${day.date}" data-focus-key="day-notes-${day.date}" value="${esc(data.notes)}"></label>`}
+                    ${draft.edit ? meals.map(meal => `${MealPlanPanel.portionsTable({...draft,portionMode:model.mealPortionMode(draft,day.date,meal)}, [meal], day.date)}<label>${title(meal)} notes (optional)<input type="text" data-schedule-field="meal-notes" data-meal="${meal}" data-date="${day.date}" data-focus-key="meal-notes-${day.date}-${meal}" value="${esc(data.mealNotes[meal] ?? data.notes)}"></label>`).join('') : `${MealPlanPanel.portionsTable(draft, meals, day.date)}${dayNotes(day.date)}`}
                     <p data-day-default-status="${day.date}">${day.customized ? 'Adjusted for this day.' : 'Using default portions.'}</p></div></details>`;
             }).join('');
+            const schedule = simpleDay ? '' : `<h3>Scheduled meals</h3><p>Expand a day to adjust meals, people, and portions.</p><div class="meal-schedule-days">${dayCards || '<p>Select dates to build your schedule.</p>'}</div>`;
+            const summary = `<div class="meal-schedule-summary" data-schedule-summary aria-live="polite">${MealPlanPanel.summaryHtml(draft, totals, options)}</div>`;
             return `<div class="meal-schedule-heading"><div><h2>${singleEdit ? 'Edit scheduled meal' : draft.edit ? 'Edit prep plan' : 'Add to Meal Plan'}</h2><p>${esc(recipeTitle)}</p></div><button type="button" data-schedule-action="cancel" aria-label="Close meal planning" ${ui.busy || ui.memberBusy ? 'disabled' : ''}>×</button></div>
                 <fieldset ${disabled ? 'disabled' : ''}>${singleEdit ? '<p>Changes apply only to this scheduled meal.</p>' : calendarOnly ? '<p class="meal-schedule-calendar-label">Select days</p>' : `<div class="recipe-preview-segment meal-schedule-modes" role="group" aria-label="Date selection">${dateModes.map(([mode,label]) => `<button type="button" data-schedule-mode="${mode}" data-focus-key="mode-${mode}" aria-pressed="${draft.dateMode === mode}">${label}</button>`).join('')}</div>`}
                 <div class="meal-schedule-dates" ${options.distributionPreview ? 'data-distribution-preview' : ''}>${dates}</div>
-                <div class="meal-schedule-meals">${singleEdit ? `<label>Meal<select data-schedule-field="single-meal" data-focus-key="single-meal">${model.MEAL_TYPES.map(meal => `<option value="${meal}" ${draft.mealTypes[0] === meal ? 'selected' : ''}>${title(meal)}</option>`).join('')}</select></label>` : `<strong>Meals on selected days</strong>${model.MEAL_TYPES.map(meal => MealPlanPanel.check(meal, draft.mealTypes.includes(meal), 'meal', `data-focus-key="meal-${meal}"`)).join('')}`}</div>
+                <div class="meal-schedule-meals">${singleEdit ? `<label>Meal<select data-schedule-field="single-meal" data-focus-key="single-meal">${model.MEAL_TYPES.map(meal => `<option value="${meal}" ${draft.mealTypes[0] === meal ? 'selected' : ''}>${title(meal)}</option>`).join('')}</select></label>` : `<strong>${options.recipePreview ? 'Meals' : 'Meals on selected days'}</strong>${model.MEAL_TYPES.map(meal => MealPlanPanel.check(meal, draft.mealTypes.includes(meal), 'meal', `data-focus-key="meal-${meal}"`)).join('')}`}</div>
                 <div class="meal-schedule-columns"><section>${MealPlanPanel.portionModes(draft)}
                 ${MealPlanPanel.peopleSection(draft, ui, manageMembersUrl, options)}
                 <div data-schedule-apply ${totals.days.some(day => day.customized) ? '' : 'hidden'}><p class="meal-schedule-apply-help">Some days have individual changes. Apply these portions to replace those changes.</p><button type="button" data-schedule-action="apply" data-focus-key="apply">Apply to selected days</button></div>
@@ -283,13 +290,15 @@
                     ${draft.portionMode !== 'family' ? `<button type="button" data-schedule-action="retry-members" data-focus-key="refresh-members" ${ui.loading ? 'disabled' : ''}>${ui.membersLoaded ? 'Refresh members' : 'Retry loading members'}</button>` : ''}
                     ${draft.members.filter(member => !member.archived).map(member => `<div class="meal-schedule-member-row"><label>Name<input type="text" maxlength="100" data-member-name="${esc(member.id)}" data-focus-key="member-${esc(member.id)}" value="${esc(ui.names[member.id] ?? member.name)}"></label><button type="button" data-schedule-action="save-member" data-member="${esc(member.id)}" ${ui.loading ? 'disabled' : ''}>Save name</button></div>`).join('')}
                     <div class="meal-schedule-member-row"><label>New family member<input type="text" maxlength="100" data-new-member data-focus-key="new-member" value="${esc(ui.newName)}" placeholder="Name"></label><button type="button" data-schedule-action="add-member" ${!ui.membersLoaded || ui.loading ? 'disabled' : ''}>Add member</button></div>
-                </details><details class="meal-schedule-notes" data-schedule-section="notes" ${ui.openSections.has('notes') || draft.notes ? 'open' : ''}><summary>${singleEdit ? 'Notes for this meal' : 'Meal-prep notes'} (optional)</summary><label><span class="sr-only">Meal-prep notes</span><textarea rows="2" data-schedule-field="notes" data-focus-key="notes" placeholder="${singleEdit ? 'Notes for this scheduled meal' : 'Notes shared by this meal plan'}">${esc(draft.notes)}</textarea></label></details></section>
-                ${singleEdit ? '' : `<section><h3>Scheduled meals</h3><p>Expand a day to adjust meals, people, and portions.</p><div class="meal-schedule-days">${dayCards || '<p>Select dates to build your schedule.</p>'}</div>
+                </details><details class="meal-schedule-notes" data-schedule-section="notes" ${ui.openSections.has('notes') || draft.notes ? 'open' : ''}><summary>${singleEdit ? 'Notes for this meal' : 'Meal-prep notes'} (optional)</summary><label><span class="sr-only">Meal-prep notes</span><textarea rows="2" data-schedule-field="notes" data-focus-key="notes" placeholder="${singleEdit ? 'Notes for this scheduled meal' : 'Notes shared by this meal plan'}">${esc(draft.notes)}</textarea></label>
+                    ${simpleDay && totals.days.length ? dayNotes(draft.singleDate) : ''}
+                </details></section>
+                ${singleEdit ? '' : `<section>${schedule}
                 <details class="meal-schedule-prep" data-schedule-section="prep" ${ui.openSections.has('prep') ? 'open' : ''}><summary>Prep tasks (optional)</summary><p>Schedule preparation on its own dates.</p>${draft.prepSteps.map((step,index) => `<div class="meal-schedule-prep-row"><label>Prep date<input type="date" data-schedule-field="prep-date" data-step="${index}" data-focus-key="prep-date-${index}" value="${esc(step.date)}" required></label><label>Task<input type="text" maxlength="2000" data-schedule-field="prep-instruction" data-step="${index}" data-focus-key="prep-instruction-${index}" value="${esc(step.instruction)}" placeholder="e.g. Chop vegetables" required></label><button type="button" data-schedule-action="remove-prep" data-step="${index}" aria-label="Remove prep task ${index+1}">Remove</button></div>`).join('')}<button type="button" data-schedule-action="add-prep">Add prep task</button></details></section>`}</div>
-                <div class="meal-schedule-summary" data-schedule-summary aria-live="polite">${MealPlanPanel.summaryHtml(draft, totals, options)}</div>
+                ${options.recipePreview ? '' : summary}
                 ${MealPlanPanel.memberReviewHtml(ui)}
                 <p class="meal-schedule-errors" data-schedule-errors role="status">${esc(MealPlanPanel.validationMessage(draft, ui, totals))}</p>
-                <div class="meal-schedule-footer"><button type="button" data-schedule-action="cancel">Cancel</button><button type="submit" class="is-primary" data-schedule-submit ${!totals.valid || ui.loading || reviewRequired || ui.saved ? 'disabled' : ''}>${ui.busy ? 'Saving…' : draft.edit ? 'Save changes' : `Add ${totals.mealCount} ${totals.mealCount === 1 ? 'meal' : 'meals'}`}</button></div></fieldset>
+                <div class="meal-schedule-footer">${options.recipePreview ? summary : ''}<button type="button" data-schedule-action="cancel">Cancel</button><button type="submit" class="is-primary" data-schedule-submit ${!totals.valid || ui.loading || reviewRequired || ui.saved ? 'disabled' : ''}>${ui.busy ? 'Saving…' : draft.edit ? 'Save changes' : `Add ${totals.mealCount} ${totals.mealCount === 1 ? 'meal' : 'meals'}`}</button></div></fieldset>
                 <p class="recipe-preview-status ${ui.error ? 'is-error' : ''}" data-schedule-status role="${ui.error ? 'alert' : 'status'}">${esc(ui.message)}</p>`;
         }
 
@@ -313,7 +322,10 @@
                 : draft.edit?.scope === 'meal' ? 'Only this meal will change.'
                 : options.sharedPlan && options.multipleRecipes && !draft.edit ? 'Meal totals are divided between recipes. Custom recipes use their share first.'
                 : 'Prepare one batch for these meals.';
-            return `<div><strong>${totals.dayCount} ${totals.dayCount === 1 ? 'day' : 'days'} · ${totals.mealCount} ${totals.mealCount === 1 ? 'meal' : 'meals'}${sharedSplit ? ' per entry' : ` · ${number(totals.totalServings)} servings`}</strong><span>${detail}</span></div>${draft.portionMode === 'family' ? `<p>${draft.members.filter(member => totals.memberTotals[member.id]).map(member => `${esc(member.name)}: ${number(totals.memberTotals[member.id])} servings`).join(' · ')}</p>` : ''}`;
+            const {dayCount, mealCount, totalServings} = totals;
+            const servings = sharedSplit ? ' per entry' : ` · ${number(totalServings)} ${totalServings === 1 ? 'serving' : 'servings'}`;
+            const family = draft.portionMode === 'family' ? `<p>${draft.members.filter(member => totals.memberTotals[member.id]).map(member => `${esc(member.name)}: ${number(totals.memberTotals[member.id])} servings`).join(' · ')}</p>` : '';
+            return `<div><strong>${dayCount} ${dayCount === 1 ? 'day' : 'days'} · ${mealCount} ${mealCount === 1 ? 'meal' : 'meals'}${servings}</strong>${options.recipePreview && mealCount <= 1 ? '' : `<span>${detail}</span>`}</div>${family}`;
         }
 
         static validationMessage(draft, ui, totals) {

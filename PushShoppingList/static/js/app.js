@@ -1624,6 +1624,7 @@ function setRecipeFavoriteStateForUrl(recipeUrl, favorite) {
         .forEach(button => setRecipeFavoriteButtonState(button, favorite));
     window.recipeLibrary?.syncFavorite(recipeUrl, favorite);
     window.mobileCookbooks?.syncFavorite(recipeUrl, favorite);
+    document.dispatchEvent(new CustomEvent('recipe-favorite-change', {detail:{url:recipeUrl, favorite}}));
 }
 
 function recipeFavoriteSyncUrls(value) {
