@@ -60,8 +60,8 @@
         let draft=blank(), screen=quick?'add':'edit', search='', top=0, pending=false, stale=false;
         let changedField=false, index=-1, original=null, batch=[], reviewText='', editingBatch=-1;
         const free=window.ShoppingFreehand;
-        let textView, plan, cursor, startFreehand=freehand, savedView, stopHighlight;
-        let requestId=0, timer, previous, discard, waitingRow;
+        let textView, plan, cursor, startFreehand=freehand, savedView, paper;
+        let requestId=0, timer, previous, discard, waitingRow, jumpTo;
         const find = s=>root.querySelector(s);
         const status = text=>{find('[role=alert]').textContent=text;};
         const dirty = ()=>Boolean(count(draft)||changedField||reviewText.trim() ||
@@ -78,7 +78,7 @@
         viewport?.addEventListener('scroll',fitKeyboard);
         fitKeyboard();
         function destroy() {
-            stopHighlight?.();
+            paper?.destroy();
             release?.();
             clearTimeout(timer);
             requestId++;
@@ -113,8 +113,8 @@
             return new Set([...values,...draft.additions].map(r=>r.match||key(r.name)));
         }
         function frame(title,content,footer,menu='') {
-            stopHighlight?.();
-            stopHighlight=null;
+            paper?.destroy();
+            paper=null;
             window.workspaceHistory?.update();
             changedField=false;
             waitingRow=null;
@@ -170,6 +170,7 @@
         }
         function goBack() {
             if(pending) return;
+            if(paper?.close()) return;
             if(discard) return discard(false);
             if(screen==='review') return textView ? renderFreehand() : edit();
             if(screen==='edit'||screen==='freehand'||quick) return exit();
@@ -212,6 +213,17 @@
                 ${redo.length?button('redo','↷ Redo','shop-link'):''}
                 <div data-le-items></div>`,cancel+button('save','Save changes','shop-primary'),moreActions());
             updateSave();
+            if(jumpTo) {
+                const lock=jumpTo;
+                jumpTo=null;
+                search='';
+                top=0;
+                find('input[type=search]').value='';
+                if(lock.index==null) {
+                    const pos=draft.additions.indexOf(lock.item);
+                    if(pos>=0) return add(pos);
+                } else waitingRow=lock.index;
+            }
             renderRows(true);
         }
         function renderRows(restore=false) {
@@ -269,6 +281,7 @@
                     if(waiting) {
                         waitingRow=null;
                         restore=false;
+                        waiting.focus({preventScroll:true});
                         waiting.click();
                     }
                 }
@@ -453,64 +466,48 @@
             if(changedField) return status('Choose Done or Cancel for the open item first.');
             if(!loaded || draft.clear) return;
             startFreehand=false;
+            jumpTo=null;
             top=find('.shop-scroll')?.scrollTop || 0;
             const projection=free.project(rows,draft,checkedState,hiddenBy);
             const restore=savedView && projection.initial===savedView.initial;
-            textView={...projection,raw:restore?savedView.raw:projection.initial,choices:new Map()};
+            textView={...projection,raw:restore?savedView.raw:projection.initial,choices:new Map(),
+                insertions:restore?savedView.insertions:undefined};
             cursor=restore?savedView.cursor:null;
             renderFreehand();
         }
         function renderFreehand(line) {
             screen='freehand';
-            const {locked,raw}=textView;
-            const protectedItems=locked.length ? `<details class="le-protected">
-                <summary>${free.icon('lock')}<span>Recipe and meal plan items stay linked.
-                    <small>${locked.length} protected &middot; Edit in By item</small></span></summary>
-                <ul>${locked.map(item=>`<li>${esc(item.name)} <small>${esc(item.reason)}</small></li>`).join('')}</ul>
-            </details>` : `<div class="le-protected">${free.icon('lock')}Recipe and meal plan items stay linked.</div>`;
             frame('Edit shopping list',modes()+`
-                <label class="le-help" for="le-text">Type or paste one item per line.</label>
-                <div class="le-paper">
-                    <textarea id="le-text" rows="8" spellcheck="false" autocapitalize="off" aria-describedby="le-feedback"
-                    placeholder="=== PRODUCE ===&#10;5 lemons&#10;1 cup fresh lemon juice&#10;&#10;=== DAIRY ===&#10;Greek yogurt"></textarea>
-                    <div class="le-headings" aria-hidden="true"></div>
-                </div>
-                <small id="le-feedback" role="status"></small>${protectedItems}`,
+                <select id="le-filter" aria-label="Visible shopping items">
+                    <option value="all">All items</option>
+                    <option value="editable">Editable only</option>
+                    <option value="linked">Linked only</option>
+                </select>
+                <p class="le-help"></p>
+                <div class="le-paper" role="group" aria-label="Freehand shopping list"></div>
+                <small id="le-feedback" role="status"></small>
+                ${textView.locked.length?`<div class="le-protected">${free.icon('lock')}<span></span></div>`:''}`,
                 cancel+button('review','Review changes','shop-primary'),moreActions());
-            const area=find('#le-text');
-            area.value=raw;
-            stopHighlight=free.highlight(area);
-            if(line) {
-                const lines=raw.split('\n');
-                const start=lines.slice(0,line-1).reduce((n,s)=>n+s.length+1,0);
-                area.focus();
-                area.setSelectionRange(start,start+lines[line-1].length);
-                area.scrollTop=Math.max(0,(line-2)*parseFloat(getComputedStyle(area).lineHeight));
-            } else if(cursor) {
-                area.focus({preventScroll:true});
-                area.setSelectionRange(cursor.start,cursor.end,cursor.direction);
-                area.scrollTop=cursor.top;
-            }
-            const submit=find('[data-le=review]');
-            submit.disabled=stale || (!count(draft) && raw===textView.initial);
+            paper=free.mount({root,view:textView,input:textChanged,cursor,line,openItem(lock){
+                jumpTo=lock;
+                checkText('switch');
+            }});
+            find('[data-le=review]').disabled=stale || (!count(draft) && textView.raw===textView.initial);
             if(plan) feedback();
         }
-        function textChanged(area,composing) {
-            if(area.id!=='le-text') return;
+        function textChanged(raw,composing) {
             clearTimeout(timer);
             requestId++;
             plan=null;
-            textView.raw=area.value;
+            textView.raw=raw;
             textView.choices.clear();
             delete textView.parsed;
             delete textView.request;
-            find('[data-le=review]').disabled=stale || (!count(draft) && area.value===textView.initial);
+            find('[data-le=review]').disabled=stale || (!count(draft) && raw===textView.initial);
             find('#le-feedback').textContent='';
-            if(!composing && area.value!==textView.initial) timer=setTimeout(()=>checkText(),300);
+            find('.le-paper').removeAttribute('aria-invalid');
+            if(!composing && raw!==textView.initial) timer=setTimeout(()=>checkText(),300);
         }
-        root.addEventListener('compositionend',e=>{
-            if(screen==='freehand') textChanged(e.target,false);
-        });
         function reconcile() {
             plan=textView.reconcile(textView.raw,textView.parsed,textView.choices);
         }
@@ -520,14 +517,14 @@
                 errors?`Line ${plan.errors[0].line} - ${plan.errors[0].error}`:
                 duplicates?`${duplicates} duplicate${duplicates===1?'':'s'} to review.`:
                 !count(plan.proposed)?'No changes to save.':'';
-            find('#le-text').setAttribute('aria-invalid',String(Boolean(errors || plan.empty)));
+            find('.le-paper').setAttribute('aria-invalid',String(Boolean(errors || plan.empty)));
         }
         async function checkText(action) {
             if(screen!=='freehand' || pending) return;
             clearTimeout(timer);
             const ticket=++requestId;
-            const area=find('#le-text');
-            if(action) cursor={start:area.selectionStart,end:area.selectionEnd,direction:area.selectionDirection,top:area.scrollTop};
+            const area=find('.le-paper');
+            if(action) cursor=paper.bookmark();
             if(textView.raw===textView.initial) {
                 if(action==='switch') return edit();
                 plan={proposed:draft,errors:[],duplicates:[]};
@@ -553,11 +550,15 @@
                 if(!count(plan.proposed) && !count(draft)) return edit();
                 snapshot('Edit shopping list',true);
                 draft=plan.proposed;
-                if(!plan.duplicates.length) savedView={initial:free.project(rows,draft,checkedState,hiddenBy).initial,raw:textView.raw,cursor};
+                if(!plan.duplicates.length) savedView={
+                    initial:free.project(rows,draft,checkedState,hiddenBy).initial,
+                    raw:textView.raw,insertions:textView.insertions,cursor,
+                };
                 search='';
                 top=0;
                 return edit();
             }
+            jumpTo=null;
             renderReview();
         }
         function reviewDraft() {
@@ -592,11 +593,13 @@
             const problems=errors.map(d=>button('line','Line '+d.line+' &middot; '+esc(d.original),'shop-link',`data-line="${d.line}"`)+
                 `<small>${esc(d.error)}</small>`);
             const choices=duplicates.map(d=>`<div data-line="${d.line}">Line ${d.line} &middot; ${esc(d.original)}
-                ${d.restricted?'<small>Use By item to change a checked or adjusted quantity.</small>':''}
+                ${d.restricted?'<small>Use By item to change a protected item.</small>':''}
                 ${modeSelect(d.item.mode,d.line,d.restricted)}</div>`);
             const summary=group('Check lines',problems,'le-warning')+group('Duplicates',choices)+
                 (errors.length?'':group('Additions',added)+group('Updates',updated)+group('Removals',removed,'le-warning'));
-            frame('Review changes',summary||'<p>No changes to save.</p>',
+            const linked=(textView || free.project(rows,draft,checkedState,hiddenBy)).locked.filter(e=>e.linked).length;
+            const preserved=linked?`<div class="le-protected">${free.icon('lock')}${linked} linked item${linked===1?'':'s'} preserved</div>`:'';
+            frame('Review changes',(summary||'<p>No changes to save.</p>')+preserved,
                 button('back','Back to editing')+button('commit','Save changes','shop-primary'));
             if(focusLine) {
                 find('.shop-scroll').scrollTop=oldTop;
@@ -617,9 +620,11 @@
         }
         async function save(data) {
             if(pending||stale) return;
+            const combined=new Set(data.additions.filter(a=>a.mode==='combine').map(a=>a.match||key(a.name)));
             if(data.freehand && rows.some(row=>{
                 const kind=data.changes[id(row)]?.kind;
-                if(kind!=='manual' && kind!=='manual_remove' && !data.order?.includes(row.name)) return false;
+                if(kind!=='manual' && kind!=='manual_remove' && !data.order?.includes(row.name)
+                    && !combined.has(row.match||key(row.name))) return false;
                 const status=checkedState(row);
                 return status.checked || status.mixed;
             })) {
@@ -631,8 +636,13 @@
             root.inert=true;
             updateSave();
             try {
-                const body={action:'edit',list:list.id,revision:state.revision,changes:Object.values(data.changes),
-                    additions:data.additions,freehand:data.freehand,manual_order:data.order,clear:data.clear,confirm:data.clear?list.id:undefined};
+                const changes=Object.values(data.changes);
+                // A shared draft with explicit By item operations uses the structured
+                // transaction. Manual changes always have their own server-side checks.
+                const freehand=data.freehand && changes.every(c=>['manual','manual_remove'].includes(c.kind)) &&
+                    !data.additions.some(a=>a.notes);
+                const body={action:'edit',list:list.id,revision:state.revision,changes,
+                    additions:data.additions,freehand,manual_order:data.order,clear:data.clear,confirm:data.clear?list.id:undefined};
                 const response=await commit(body);
                 destroy();
                 leave(false,response,body);
@@ -649,7 +659,10 @@
             if(action==='back') return goBack();
             if(action==='keep'||action==='confirm') return discard(action==='confirm');
             if(action==='freehand' && screen==='edit') return beginFreehand();
-            if(action==='by-item' && screen==='freehand') return checkText('switch');
+            if(action==='by-item' && screen==='freehand') {
+                jumpTo=null;
+                return checkText('switch');
+            }
             if(action==='review') return checkText('review');
             if(action==='commit') return saveReviewed();
             if(action==='line') return renderFreehand(Number(control.dataset.line));
@@ -717,7 +730,7 @@
         root.addEventListener('input',event=>{
             const target=event.target;
             if(screen==='review') return;
-            if(screen==='freehand') return textChanged(target,event.isComposing);
+            if(screen==='freehand') return;
             if(target.type==='search') {
                 if(changedField) {
                     target.value=search;

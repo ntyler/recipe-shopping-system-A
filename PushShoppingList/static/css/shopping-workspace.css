@@ -904,42 +904,73 @@ body.app-shell-body .app-shell:not([data-dock]) #shopCart.le-active { bottom:var
 }
 #shopCart .le-panel .le-help { display:block; color:var(--app-text); font-size:1rem; font-weight:450; margin:0 0 12px; }
 #shopCart .le-context, #shopCart .le-help, #shopCart .le-protected { flex:none; }
-#shopCart .le-paper { position:relative; flex:1 0 160px; }
-#shopCart #le-text, #shopCart .le-paper .le-headings {
-    position:absolute; inset:0; height:100%; margin:0; padding:14px 16px; resize:none;
-    overflow-wrap:anywhere; white-space:pre-wrap; box-sizing:border-box; text-align:start;
-    font:400 max(16px,1.1rem)/1.55 var(--app-font-family); letter-spacing:normal;
+#shopCart .le-panel[data-screen=freehand] { position:relative; }
+#shopCart .le-panel #le-filter {
+    flex:none; cursor:pointer; margin:0 0 10px; padding:9px 12px; min-height:44px;
+    background-color:var(--shop-panel); color:var(--app-text); font-weight:600;
 }
-#shopCart #le-text {
-    background:var(--app-bg);
-    border:1px solid var(--shop-accent); border-radius:10px; caret-color:var(--shop-accent); scroll-padding:12px;
+#shopCart .le-paper {
+    position:relative; flex:1 0 160px; overflow:auto; overscroll-behavior:contain;
+    padding:12px 14px; background:var(--app-bg); border:1px solid var(--shop-accent);
+    border-radius:10px; scroll-padding-block:12px; overflow-anchor:none;
+    --le-font:400 max(16px,1.06rem)/1.65 var(--app-font-family);
+    font:var(--le-font);
 }
-#shopCart .le-paper .le-headings {
-    inset:1px; pointer-events:none; user-select:none; overflow:hidden; color:transparent; border-radius:10px;
+#shopCart .le-paper:focus-within { box-shadow:0 0 0 1px var(--shop-accent); }
+#shopCart .le-paper .le-run { position:relative; margin:0; }
+#shopCart .le-paper .le-run textarea, #shopCart .le-run .le-headings {
+    box-sizing:border-box; width:100%; min-height:0; display:block; margin:0; padding:0;
+    font:var(--le-font); letter-spacing:normal; text-align:start; border:none; border-radius:0;
+    resize:none; outline:none; white-space:pre-wrap; overflow-wrap:anywhere; overflow:hidden;
+    background:transparent; box-shadow:none; caret-color:var(--shop-accent);
+}
+#shopCart .le-panel .le-paper .le-run textarea:focus { outline:0; }
+#shopCart .le-run .le-headings {
+    position:absolute; inset:0; pointer-events:none; user-select:none; color:transparent;
 }
 #shopCart .le-headings span { font:inherit; color:var(--shop-accent); -webkit-text-stroke:.3px; }
-@media (forced-colors:active) { #shopCart .le-headings { display:none; } }
+@media (forced-colors:active) { #shopCart .le-paper .le-headings { display:none; } }
+#shopCart .le-paper .le-section { color:var(--shop-accent); font-weight:700; }
+#shopCart .le-paper :is(.le-section,.le-run)+.le-section,
+#shopCart .le-paper .le-locked+.le-section, #shopCart .le-paper .le-run+.le-run { margin-top:14px; }
+#shopCart .le-paper .le-locked {
+    display:flex; align-items:center; gap:8px; justify-content:space-between;
+    color:color-mix(in srgb,var(--app-text) 68%,var(--app-muted)); user-select:text;
+}
+#shopCart .le-paper button[data-lock] {
+    flex:none; display:grid; place-items:center; color:var(--app-muted);
+    width:36px; min-height:32px; border:none; padding:0; background:transparent;
+}
+#shopCart .le-paper button[data-lock]:is(:hover,:focus-visible,[aria-expanded=true]) {
+    color:var(--shop-accent); background:var(--app-primary-soft);
+}
+#shopCart .le-paper [data-lock] svg { width:17px; height:17px; }
 #shopCart #le-feedback:not(:empty) { margin-top:10px; }
-#shopCart #le-text[aria-invalid=true] { border-color:var(--shop-warning); }
+#shopCart .le-paper[aria-invalid=true] { border-color:var(--shop-warning); }
 #shopCart .le-protected {
-    padding:0; border:0; margin:12px 0 0; color:var(--app-muted); font-size:.95rem;
+    display:flex; gap:8px; align-items:center; margin:12px 0 0; color:var(--app-muted); font-size:.92rem;
 }
-#shopCart div.le-protected, #shopCart .le-protected summary {
-    display:flex; align-items:center; gap:9px; list-style:none; font-weight:500;
-}
-#shopCart .le-protected summary { cursor:pointer; min-height:44px; }
-#shopCart .le-protected summary::-webkit-details-marker { display:none; }
 #shopCart .le-protected svg { flex:none; }
-#shopCart .le-protected summary::after {
-    content:''; width:7px; height:7px; margin:0 6px 0 auto; flex:none;
-    border:solid currentColor; border-width:0 2px 2px 0; transform:rotate(45deg);
+#shopCart .le-source {
+    position:absolute; z-index:9; right:14px; width:min(340px,calc(100% - 28px)); box-sizing:border-box;
+    padding:12px 16px 16px; background:var(--shop-panel); border:var(--shop-line); border-radius:14px;
+    box-shadow:0 10px 40px #0005; overflow:auto; overscroll-behavior:contain;
 }
-#shopCart .le-protected[open] summary::after { transform:rotate(225deg); }
-#shopCart :is(.le-protected,.le-diff) ul { list-style:none; margin:0; padding:0; }
-#shopCart :is(.le-protected,.le-diff) li { padding-block:10px; border-bottom:var(--shop-line); }
-#shopCart .le-protected li { display:flex; align-items:center; justify-content:space-between; gap:10px; }
-#shopCart .le-protected small { font-weight:450; }
-#shopCart .le-protected li small { text-align:right; }
+#shopCart .le-source.le-sheet { width:calc(100% - 16px); right:8px; padding-bottom:max(14px,env(safe-area-inset-bottom)); }
+#shopCart .le-source header, #shopCart .le-source footer { display:flex; align-items:center; gap:8px; justify-content:space-between; }
+#shopCart .le-source footer { flex-wrap:wrap; margin-top:12px; }
+#shopCart .le-source footer button { flex:auto; font-size:.92rem; padding-inline:6px; }
+#shopCart .le-source header h3 { margin:0; color:var(--app-text); font-size:1.1rem; text-transform:none; }
+#shopCart .le-source header button { border:0; font-size:1.35rem; padding:0; flex:none; width:40px; }
+#shopCart .le-source p { margin:4px 0 10px; font-size:.95rem; color:var(--app-muted); }
+#shopCart .le-source li { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+#shopCart .le-source li strong { max-width:46%; text-align:right; font-size:.95rem; }
+#shopCart .le-source li a { display:inline; padding:0; border:none; color:var(--shop-accent); text-decoration:underline; }
+#shopCart :is(.le-source,.le-diff) ul { list-style:none; margin:0; padding:0; }
+#shopCart :is(.le-source,.le-diff) li { padding-block:10px; border-bottom:var(--shop-line); }
+@media (pointer:coarse) {
+    #shopCart .le-paper button[data-lock] { min-height:44px; width:44px; }
+}
 #shopCart .le-diff s { display:block; color:var(--app-muted); margin-bottom:6px; }
 #shopCart .le-warning h3, #shopCart .le-warning button { color:var(--shop-warning); }
 #shopCart .le-diff select { margin-top:6px; cursor:pointer; }

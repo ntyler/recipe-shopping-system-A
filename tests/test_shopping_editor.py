@@ -155,6 +155,65 @@ def test_freehand_browser(shop):
     assert result == {"ok": True}
 
 
+def test_freehand_all_items_browser(shop):
+    c = shop.client
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        produce = ["Fresh lemon juice", "Garlic", "Green onions", "Roma tomatoes"]
+        pantry = [f"Pantry staple {i}" for i in range(169)]
+        shopping.save_items(["=== Produce ===", *produce, "=== Dairy ===", "Whole milk", "Cheddar",
+                             "=== Pantry ===", "Chicken broth", *pantry, "Imported spice"])
+        lines = [dict(id=name, name=name, quantity=qty) for name, qty in zip(
+            produce+["Whole milk", "Cheddar"]+pantry,
+            ["1 cup", "1 bulb", "1 bunch", "4 each", "1 gallon", "8 oz"]+["1 oz"]*len(pantry))]
+        sources = [dict(id="meal:lunch", recipe_name="Roasted potatoes", recipe_url="https://example.com/roast",
+                        servings=4, items=lines),
+                   dict(id="meal:dinner", recipe_name="Garden soup", recipe_url="https://example.com/soup",
+                        servings=2, items=[dict(id="Garlic", name="Garlic", quantity="1 bulb")])]
+        doc = plans.load_shopping_plans()
+        doc["lists"].append(dict(id="current", name="Current shopping list", checked={}, contributions=sources))
+        plans._save(doc)
+    state = c.get(CART).json
+    offer = next(o for o in state["offers"] if not o["disabled"])
+    state = post(c, state, action="quantity", offer=offer["id"], quantity=2)
+    manual = [dict(name="Lemons", amount="5", section="Produce"), dict(name="Avocados", amount="2", section="Produce"),
+              dict(name="Greek yogurt", section="Dairy"), dict(name="Dish soap", section="Household"),
+              dict(name="Paper towels", section="Household")]
+    manual.extend(dict(name=f"Household supply {i}", section="Household") for i in range(39))
+    state = post(c, state, additions=manual+[
+        dict(name="Decaf coffee", notes="Whole beans", section="Pantry"),
+        dict(name="Sponges", section="Household"), dict(name="Cloths", amount="1", section="Household"),
+        dict(name="Napkins", amount="2", section="Household"),
+        dict(name="Napkins", amount="1", mode="combine")])
+    cloths = next(r for r in state["rows"] if r["name"] == "Cloths")
+    state = post(c, state, changes=[change(cloths, "total", entry="3 each")])
+    assert len(state["rows"]) == 226
+
+    def snapshot(rows):
+        return {row.get("id") or row["name"]: row for row in rows}
+
+    before = snapshot(state["rows"])
+    garlic = before["Garlic"]
+    for payload in (dict(changes=[change(garlic, "remove")]), dict(changes=[change(garlic, "total", entry="4 each")]),
+                    dict(changes=[change(garlic, "manual_remove", source="meal:lunch")]),
+                    dict(changes=[dict(id=offer["id"], kind="package", quantity=4)]),
+                    dict(clear=True, confirm="current"), dict(additions=[dict(name="Garlic", mode="combine")]),
+                    dict(manual_order=["Garlic"]), dict(additions=[dict(name="Decaf coffee", mode="combine")])):
+        post(c, state, 400, freehand=True, **payload)
+    assert c.get(CART).json["revision"] == state["revision"]
+    cookie = c.get_cookie(shop.app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).parent / "browser" / "shopping_freehand_all.cjs"
+    result = run_browser(shop.app, f"require({json.dumps(str(script.resolve()))})",
+                         dict(cookie=dict(name=cookie.key, value=cookie.value), url=URL,
+                             names=[row["name"] for row in state["rows"]]))
+    assert result == {"ok": True}
+    after = snapshot(c.get(CART).json["rows"])
+    assert after["Lemons"]["sources"][0]["addition"]["amount"] == "8"
+    assert after["Lemons"]["quantity_id"] == before["Lemons"]["quantity_id"]
+    assert "Fresh basil" in after and "Paper towels" not in after
+    assert all(after[name] == row for name, row in before.items() if name not in ("Lemons", "Paper towels"))
+
+
 def test_freehand_parser(shop):
     c = shop.client
     state = c.get(CART).json

@@ -55,29 +55,50 @@
 
     function project(rows, draft, checkedState, hiddenBy) {
         const locked=[], editable=[], retained=[], taken=new Set(), restricted=new Set();
-        function protect(item, reason) {
-            locked.push({name:item.name,reason});
-            if(!item.id) taken.add(identity(item));
-            if(reason==='Checked' || reason==='Adjusted') restricted.add(identity(item));
+        const sectionOrder=new Map(), lockedText=new Map();
+        function remember(label) {
+            if(!sectionOrder.has(key(label))) sectionOrder.set(key(label),sectionOrder.size);
         }
-        for(const row of rows) {
+        function protect(item, reason, index, change) {
+            const sources=item.sources || [];
+            const linked=sources.some(s=>!s.addition && (s.kind==='meal_plan' || s.url || s.editor || s.snapshot));
+            const label=item.section || (item.id?'Products':index==null?'Added by you':'Shopping items');
+            const amount=change?.kind==='total' ? change.entry :
+                change?.kind==='restore' ? item.calculated?.display :
+                item.id ? (change?.quantity||item.quantity)+' pkg' :
+                item.primary?.display || item.amount || item.quantity;
+            const description=index==null ? text(item) : [amount==='Set quantity'?'':amount,item.name].filter(Boolean).join(' ');
+            locked.push({item,index,reason,linked,section:label,description});
+            if(!item.id) remember(label);
+            taken.add(identity(item));
+            restricted.add(identity(item));
+            lockedText.set(key(description),identity(item));
+            lockedText.set(key(item.name),identity(item));
+        }
+        rows.forEach((row,i)=>{
             const change=draft.changes[row.quantity_id || row.id];
-            if(hiddenBy(row,change)) continue;
+            if(hiddenBy(row,change)) return;
             const item=row.sources?.[0]?.addition;
             const status=checkedState(row);
-            if(row.id) protect(row,'Package');
-            else if(status.checked || status.mixed) protect(row,'Checked');
-            else if(row.calculated || (change && change.kind!=='manual')) protect(row,'Adjusted');
-            else if(row.sources?.length!==1 || row.members?.length>1) protect(row,'Combined');
-            else if(!item || row.name!==item.name) protect(row,'Linked or imported');
-            else if(item.notes) protect(row,'Has notes');
-            else editable.push({row, saved:item, item:change?.item || item});
-        }
+            const reason=row.id?'Package':status.checked || status.mixed?'Checked':
+                row.calculated || (change && change.kind!=='manual')?'Adjusted':
+                row.sources?.length>1 || row.members?.length>1 || row.ids?.length>1?'Combined':
+                !item || !item.source || row.name!==item.name?'Source':
+                item.notes?'Has notes':'';
+            if(reason) protect(row,reason,i,change);
+            else {
+                remember(section(change?.item||item));
+                editable.push({row, saved:item, item:change?.item || item});
+            }
+        });
         for(const item of draft.additions) {
             if(item.notes || item.mode==='combine' || item.mode==='separate') {
                 retained.push(item);
                 protect(item,item.notes?'Has notes':'Duplicate choice');
-            } else editable.push({item});
+            } else {
+                remember(section(item));
+                editable.push({item});
+            }
         }
         const sections=new Map();
         const rank=new Map((draft.order||[]).map((n,i)=>[n,i]));
@@ -140,10 +161,13 @@
                         id:row.quantity_id,version:row.quantity_version,kind:'manual',source:e.saved.source,item
                     };
                 } else {
-                    const k=identity(item);
+                    // A pasted formatted total can contain an estimated quantity or
+                    // package label which the manual parser treats as part of the name.
+                    const k=lockedText.get(key(line.original)) || lockedText.get(key(item.name)) || identity(item);
                     if(!e && used.has(k)) {
                         line.restricted=restricted.has(k);
                         item.mode=choices.get(line.line);
+                        if(line.restricted && item.mode==='combine') item.mode='';
                         duplicates.push(line);
                         if(!item.mode || item.mode==='skip') continue;
                     }
@@ -170,7 +194,7 @@
             }
             return {proposed,errors,duplicates,empty,blocked:empty || errors.length || duplicates.some(d=>!d.item.mode)};
         }
-        return {initial,locked,reconcile};
+        return {initial,locked,sectionOrder,reconcile};
     }
     window.ShoppingFreehand={project,icon,text,highlight};
 })();

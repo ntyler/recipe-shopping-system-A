@@ -167,7 +167,8 @@ def _standalone(record, row, sources):
         return None
     item = source["items"][0]
     if (item.get("notes") or item["name"] != row["name"] or item["id"] != addition.get("id")
-            or record.get("checked", {}).get(item["id"]) or len(row.get("members", [])) > 1):
+            or record.get("checked", {}).get(item["id"]) or len(row.get("members", [])) > 1
+            or len(row.get("ids", [])) > 1):
         return None
     return item
 
@@ -227,6 +228,18 @@ def edit_list(doc, record, items, offers, body):
     if (not isinstance(changes, list) or not isinstance(additions, list) or len(additions) > LIMIT
             or not all(isinstance(c, dict) for c in changes)):
         raise ValueError("Check your list changes.")
+    freehand = body.get("freehand", False)
+    if not isinstance(freehand, bool):
+        raise ValueError("Choose a valid editing mode.")
+    if freehand:
+        # Structured operations such as clearing, setting a total or dropping a
+        # source never belong to a text edit, even with a valid row version.
+        if body.get("clear") or any(c.get("kind") not in ("manual", "manual_remove") for c in changes):
+            raise ValueError("Use By item to change protected items.")
+        for addition in additions:
+            if (not isinstance(addition, dict) or addition.get("notes")
+                    or addition.get("mode") not in (None, "combine", "separate")):
+                raise ValueError("Review the manual addition and its duplicate action.")
     list_id = record["id"]
     current = list_id == "current"
     decisions = doc.setdefault("quantity_decisions", {}).setdefault(list_id, {})
@@ -240,7 +253,7 @@ def edit_list(doc, record, items, offers, body):
         return
     if not changes and not additions and not order:
         raise ValueError("No changes to save.")
-    combining = body.get("freehand") and any(isinstance(a, dict) and a.get("mode") == "combine" for a in additions)
+    combining = freehand and any(isinstance(a, dict) and a.get("mode") == "combine" for a in additions)
     if changes or order or combining:
         rows = estimates._rows(list_id, doc)
     else:
@@ -301,13 +314,18 @@ def edit_list(doc, record, items, offers, body):
                         isinstance(a.get("name"), str) and not a.get("notes") and not a.get("mode"))
         if not isinstance(order, list) or any(not isinstance(n, str) or n not in editable for n in order):
             raise ValueError("Only standalone manual items can be reordered.")
-    if body.get("freehand") and not (rows or additions or record.get("packages")):
+    if freehand and not (rows or additions or record.get("packages")):
         raise ValueError("Use Clear this list to remove everything.")
+    protected = {totals.identity(r["name"]) for r in rows.values()
+                 if not _standalone(record, r, source_by_id)} if combining else set()
+    package_names = {totals.identity(p["name"]) for p in record.get("packages", {}).values()}
     for data in additions:
-        if body.get("freehand") and isinstance(data, dict) and data.get("mode") == "combine":
-            match = matches.get(totals.identity(_text(data.get("name"), "item")), {})
-            if match.get("calculated") or any(record["checked"].get(i) for i in match.get("ids", [])):
-                raise ValueError("Use By item to change checked or adjusted quantities.")
+        if freehand:
+            name = totals.identity(_text(data.get("name"), "item"))
+            if name in package_names and data.get("mode") != "separate":
+                raise ValueError("Choose Keep separate to add a manual item beside a package.")
+            if data.get("mode") == "combine" and name in protected:
+                raise ValueError("Use By item to change protected quantities.")
         _add(record, items, data, matches)
         if not current and body.get("freehand"):
             record["contributions"][-1]["manual_order"] = True
