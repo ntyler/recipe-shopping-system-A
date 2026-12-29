@@ -134,15 +134,29 @@
             const height = width < 768 ? 844 : 950;
             await page.setViewportSize({width,height});
             await page.evaluate(w => document.documentElement.dataset.publicAuthTheme = w === 1024 ? 'light' : 'dark', width);
-            const edit = cover.locator('.quick-photo'), heart = cover.locator('.recipe-preview-favorite');
-            for (const control of [open,edit,heart]) {
+            const heart = cover.locator('.recipe-preview-favorite');
+            for (const control of [open,coverOptions,heart]) {
                 await control.click({trial:true});
             }
             const icon = await open.locator('svg').boundingBox();
-            const pencil = await edit.boundingBox(), fav = await heart.boundingBox();
-            assert(icon.x >= pencil.x + pencil.width && icon.y >= fav.y + fav.height, JSON.stringify({width,icon,pencil,fav}));
+            const dots = await coverOptions.boundingBox(), fav = await heart.boundingBox();
+            assert(dots.x > fav.x + fav.width && dots.y === fav.y && icon.y >= dots.y + dots.height,
+                JSON.stringify({width,icon,dots,fav}));
+            await coverOptions.tap();
+            await coverMenu.waitFor();
+            const actions = coverMenu.getByRole('menuitem');
+            assert.deepEqual(await actions.allInnerTexts(),['View full-size image','Change image',
+                'Generate image with AI','Download image','Remove image']);
+            await page.waitForFunction(()=>document.getElementById('recipePhotoMenu').style.left !== '');
+            const popup = await coverMenu.boundingBox();
+            assert(popup.x>=0 && popup.y>=0 && popup.x+popup.width<=width && popup.y+popup.height<=height,
+                JSON.stringify({width,popup}));
             if (width === 1440) await shot('cover');
             if (width === 390) await shot('mobile-cover');
+            await coverOptions.tap();
+            await coverMenu.waitFor({state:'hidden'});
+            assert.equal(await coverOptions.getAttribute('aria-expanded'),'false');
+            assert(!await viewer.isVisible());
             await open.tap();
             await loaded();
             const rect = await photo.boundingBox();
@@ -176,38 +190,56 @@
             }
             await close.tap();
             await closed();
+            if (width === 390) {
+                await coverOptions.tap();
+                await coverMenu.waitFor();
+                await page.keyboard.press('End');
+                const last = await actions.last().boundingBox();
+                assert(last.y >= 0 && last.y + last.height <= 390);
+                await page.keyboard.press('Escape');
+                await coverMenu.waitFor({state:'hidden'});
+            }
         }
         assert.deepEqual(await snapshot(), before);
         assert.equal(await preview.locator('#recipePreviewScale').inputValue(), '2');
-        await click('Edit recipe image');
+        await coverAction('Change image');
         await dialog.locator('[data-current] img').waitFor();
         assert.equal(await viewer.count(), 0);
         await dialog.locator('.quick-photo-view').first().click();
         await page.locator('#recipeImageLightbox.open').waitFor();
         await page.keyboard.press('Escape');
         assert(await dialog.isVisible());
-        await dialog.locator('[name=mode]').selectOption('upload');
+        assert.equal(await dialog.locator('[name=mode]').inputValue(),'upload');
         const upload = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+        const downloadPending = async () => {
+            const [file] = await Promise.all([page.waitForEvent('download'),coverAction('Download image')]);
+            assert.equal(file.suggestedFilename(),'Aguadito de Pollo.png');
+            assert.deepEqual(require('node:fs').readFileSync(await file.path()),upload);
+        };
         await dialog.locator('input[type=file]').setInputFiles({name:'upload.png',mimeType:'image/png',buffer:upload});
         await dialog.locator('[data-replacement] img').waitFor();
         await render('Done',dialog);
+        await downloadPending();
         await open.click();
         await loaded();
         assert.match(await photo.getAttribute('src'),/^blob:/);
         await close.click();
         await closed();
-        await click('Edit recipe image');
-        await dialog.locator('[name=mode]').selectOption('generate');
+        await coverAction('Generate image with AI');
+        assert.equal(await dialog.locator('[name=mode]').inputValue(),'generate');
         await generatePreview(dialog);
         await render('Done',dialog);
+        await downloadPending();
         await open.click();
         await loaded();
         assert.match(await photo.getAttribute('src'),/^data:image\/png/);
         await close.click();
         await closed();
-        await click('Edit recipe image');
-        await dialog.locator('[name=mode]').selectOption('remove');
-        await render('Done',dialog);
+        await coverAction('Remove image');
+        await click('Cancel',dialog);
+        await open.waitFor();
+        await coverAction('Remove image');
+        await render('Remove Image',dialog);
         assert(!await open.isVisible());
         await render('Cancel');
         await open.waitFor();

@@ -505,7 +505,8 @@ def test_quick_equipment_source_and_pending_images(monkeypatch, tmp_path):
         assert.match(await viewer.locator('h2 span').innerText(), /^Step 1/);
         await page.keyboard.press('Escape');
         await click('Cancel', dialog);
-        await click('Edit recipe image');
+        await coverAction(/^(Change|Add) image$/);
+        assert.equal(await mode.inputValue(),'upload');
         await image.waitFor();
         assert.match(await dialog.innerText(), /Corn Spoon Bread/);
         await click('Cancel', dialog);
@@ -4467,6 +4468,12 @@ const assert = require('node:assert/strict');
             }
             return root.getByRole('button', {name, exact: true}).click();
         };
+        const coverOptions = preview.getByRole('button',{name:'Recipe image options'});
+        const coverMenu = preview.locator('#recipePhotoMenu');
+        const coverAction = async name => {
+            await coverOptions.click();
+            await coverMenu.getByRole('menuitem',{name,exact:true}).click();
+        };
         const generatePreview = async root => {
             await page.route(base+'/api/recipe_preview/generate-image', route => route.fulfill({json:{
                 ok:true, proof:'test', image:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
@@ -4519,8 +4526,8 @@ SCENARIO = r"""
         await dialog.locator('.bundle-summary').first().click();
         await dialog.locator('[data-choice-field=ingredient]').first().fill('alternate butter');
         await render('Done', dialog);
-        await click('Edit recipe image');
-        await dialog.locator('[name=mode]').selectOption('generate');
+        await coverAction('Generate image with AI');
+        assert.equal(await dialog.locator('[name=mode]').inputValue(),'generate');
         await generatePreview(dialog);
         await render('Done', dialog);
         await click('Edit Prep Time');

@@ -49021,6 +49021,10 @@ async function generateRecipeCoverImage(button) {
 }
 
 async function removeRecipeCoverImage(button) {
+    return applyRecipeCoverRemoval(button);
+}
+
+async function applyRecipeCoverRemoval(button, {confirmed = false, detachOnly = false} = {}) {
     const originalUrl = recipeEditorCurrentUrl();
     const currentCoverImage = collectRecipeEditorCoverImage();
     const hasCoverImage = Boolean(currentCoverImage.path || currentCoverImage.url);
@@ -49035,7 +49039,7 @@ async function removeRecipeCoverImage(button) {
         return false;
     }
 
-    if (!window.confirm("Remove this recipe title image?")) {
+    if (!confirmed && !window.confirm("Remove this recipe title image?")) {
         return false;
     }
 
@@ -49052,6 +49056,7 @@ async function removeRecipeCoverImage(button) {
             },
             body: JSON.stringify({
                 url: originalUrl,
+                detach_only: detachOnly,
             }),
         });
         let data = {};

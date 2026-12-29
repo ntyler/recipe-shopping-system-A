@@ -282,7 +282,8 @@ def test_generation_stays_local_to_recipe_and_supports_shared_dialogs(monkeypatc
         await accept();
         await click('Edit step image',row('step'));
         await accept();
-        await click('Edit recipe image');
+        await coverAction('Generate image with AI');
+        assert.equal(await dialog.locator('select[name=mode]').inputValue(),'generate');
         await accept();
         assert.match(await preview.locator('[data-preview-image] img').getAttribute('src'),/^data:image/);
         await click('Add equipment');

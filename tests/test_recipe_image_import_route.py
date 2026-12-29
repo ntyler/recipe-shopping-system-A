@@ -4,6 +4,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 from urllib.parse import urlsplit
 
+import pytest
 from flask import session
 from PIL import Image
 from werkzeug.datastructures import FileStorage
@@ -760,7 +761,8 @@ def test_generate_recipe_cover_image_payload_provider_can_choose_openai(monkeypa
     assert calls["saved"]["image_prompt"] == calls["openai_prompt"]
 
 
-def test_remove_recipe_cover_image_clears_saved_cover_and_summary(monkeypatch, tmp_path):
+@pytest.mark.parametrize("detach_only", [False, True])
+def test_remove_recipe_cover_image_clears_saved_cover_and_summary(monkeypatch, tmp_path, detach_only):
     url = "https://example.com/remove-title-image"
     cover_file = tmp_path / "title.png"
     cover_file.write_bytes(b"png")
@@ -802,11 +804,11 @@ def test_remove_recipe_cover_image_clears_saved_cover_and_summary(monkeypatch, t
     monkeypatch.setattr(recipe_edit_service, "save_recipe_ingredients", lambda data: saved_ingredients.update(data))
     monkeypatch.setattr(recipe_edit_service, "load_editable_recipe", lambda recipe_url: {"recipe": saved["data"]})
 
-    result = recipe_edit_service.remove_recipe_cover_image(url)
+    result = recipe_edit_service.remove_recipe_cover_image(url, detach_only=detach_only)
 
     assert result["ok"] is True
     assert result["cover_image"] == {}
-    assert result["deleted_file_count"] == 4
+    assert result["deleted_file_count"] == (0 if detach_only else 4)
     assert saved["url"] == url
     assert "cover_image" not in saved["data"]
     assert "cover_image_generated_at" not in saved["data"]
@@ -814,10 +816,9 @@ def test_remove_recipe_cover_image_clears_saved_cover_and_summary(monkeypatch, t
     assert "cover_image_fallback_used" not in saved["data"]
     assert "cover_image_prompt" not in saved["data"]
     assert "cover_image" not in saved_ingredients[recipe_key]
-    assert not cover_file.exists()
-    assert not cover_file.with_name("title__thumb.webp").exists()
-    assert not cover_file.with_name("title__card.webp").exists()
-    assert not cover_file.with_name("title__detail.webp").exists()
+    assert cover_file.exists() == detach_only
+    for variant in ("thumb", "card", "detail"):
+        assert cover_file.with_name(f"title__{variant}.webp").exists() == detach_only
 
 
 def test_generate_recipe_cover_image_comfyui_failure_does_not_fallback_without_opt_in(monkeypatch):

@@ -8820,7 +8820,7 @@ def remove_recipe_cover_image_files(cover_image):
     return deleted_files
 
 
-def remove_recipe_cover_image(original_url):
+def remove_recipe_cover_image(original_url, *, detach_only=False):
     original_url = str(original_url or "").strip()
 
     if not original_url:
@@ -8831,7 +8831,8 @@ def remove_recipe_cover_image(original_url):
         return {"ok": False, "error": "Recipe data was not found."}
 
     recipe_source_url = str(recipe_data.get("source_url") or original_url).strip() or original_url
-    deleted_files = remove_recipe_cover_image_files(recipe_data.get("cover_image"))
+    # Preview removes the association only. Other recipes may still use these pixels.
+    deleted_files = [] if detach_only else remove_recipe_cover_image_files(recipe_data.get("cover_image"))
 
     for field in (
         "cover_image",

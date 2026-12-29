@@ -269,11 +269,11 @@ export function bindGeneration(form, {kind, name, pending, target, onChange}) {
 
 // Image actions are staged until the containing dialog accepts its draft.
 // Replacement URLs belong to one dialog, even when the File survives reopening.
-export function imageFields(local, pending) {
+export function imageFields(local, pending, initialMode) {
     const choices = [['keep',local ? 'Keep current image' : 'No change'],['upload','Upload an image'],
         ['generate',local ? 'Regenerate image' : 'Generate image']];
     if (local) choices.push(['remove','Remove recipe image']);
-    return select('Image action','mode',pending?.mode || 'keep',choices)
+    return select('Image action','mode',initialMode || pending?.mode || 'keep',choices)
         + input('Image file','image','', 'type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif"')
         + '<small data-message role="status"></small>';
 }
@@ -343,20 +343,40 @@ export function bindImageFields(form, {kind, name, local, pending, onChange, tar
     };
 }
 
-export function editImage(images, row, kind, refresh) {
+export function confirmCoverRemoval() {
+    return new Promise(resolve => {
+        const box = dialog('Remove recipe image?', '<p>This will remove the image from this recipe.</p>',
+            () => { resolve(true); }, form => {
+                form.querySelector('footer [data-dismiss]').autofocus = true;
+                const remove = form.querySelector('[type=submit]');
+                remove.textContent = 'Remove Image';
+                remove.className = 'quick-remove-cover';
+            });
+        box.addEventListener('close', () => resolve(false), {once:true});
+    });
+}
+
+export function editImage(images, row, kind, refresh, initialMode) {
     const cover = kind === 'cover';
     const title = cover ? 'Recipe' : 'Step';
     const name = cover ? document.getElementById('recipeEditDisplayName').value
         : 'Step ' + row.querySelector('[data-field=step_number]').value;
     const coverImage = cover && document.getElementById('recipeEditCoverImage');
-    const local = cover ? coverImage.dataset.fullSrc || coverImage.getAttribute('src')
+    const saved = cover ? collectRecipeEditorCoverImage() : null;
+    const local = cover ? saved.url || coverImage.dataset.fullSrc || coverImage.getAttribute('src')
         : row.querySelector('[data-field=step_image_url]').value;
-    const source = cover ? collectRecipeEditorCoverImage()?.source : row.dataset.imageSource;
+    const source = cover ? saved.source : row.dataset.imageSource;
     const pending = images.get(row);
+    if (cover && initialMode === 'remove') {
+        // Removing a new, unsaved cover simply discards that pending addition.
+        if (saved.url || saved.path) images.set(null, {kind, mode:'remove', confirmed:true});
+        else images.delete(null);
+        return refresh('Remove recipe image');
+    }
     const html = '<div class="quick-image-heading"><strong></strong></div>'
         + '<div class="quick-photos"><figure><figcaption>Current image</figcaption><div data-current></div></figure>'
         + '<figure hidden><figcaption>Replacement</figcaption><div data-replacement></div></figure></div>'
-        + '<small data-origin role="status"></small>' + imageFields(local,pending);
+        + '<small data-origin role="status"></small>' + imageFields(local,pending,initialMode);
     let fields;
     dialog(title + ' image', html, () => {
         const {change,error} = fields.read();

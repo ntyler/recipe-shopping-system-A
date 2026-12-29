@@ -190,7 +190,7 @@ function classifications(refresh) {
 }
 
 // Existing upload/remove endpoints operate on the newly saved recipe.
-async function saveImage({kind, mode, file, index}) {
+async function saveImage({kind, mode, file, index, confirmed}) {
     const cover = kind === 'cover';
     const row = cover ? null : rows(kind)[index];
     const panel = row?.querySelector(`[data-${kind}-image-panel]`);
@@ -202,7 +202,7 @@ async function saveImage({kind, mode, file, index}) {
         control.files = transfer.files;
         return cover ? uploadRecipeCoverImage(control) : uploadRecipeDetailImage(control);
     }
-    if (mode === 'remove') return cover ? removeRecipeCoverImage(byId('recipeEditCoverRemove'))
+    if (mode === 'remove') return cover ? applyRecipeCoverRemoval(byId('recipeEditCoverRemove'), {confirmed,detachOnly:true})
         : removeRecipeDetailImage(recipeImagePanelRemoveButton(panel));
     return false;
 }
@@ -970,8 +970,6 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
             one('.recipe-preview-summary-text').append(description);
         }
         inlineText(description,byId('recipeEditDescription'),'Description',() => sync(),true);
-        const image = action('Edit recipe image', () => editImage(images,null,'cover',refresh),'image','Edit image');
-        image.classList.add('quick-photo');
         const cover = one('[data-preview-image]');
         releaseCover();
         const pending = images.get(null);
@@ -988,7 +986,6 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
             cover.querySelector('img')?.replaceWith(placeholder);
         }
         if (pending) state.reading.sync();
-        cover.append(image);
         const tags = one('.recipe-preview-tags');
         const assignmentLine = one('.recipe-preview-assignment');
         for (const [node,label,open] of [[tags,'Edit classification and tags',() => classifications(refresh)],
@@ -1057,6 +1054,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         decorateRows('reflection',reflection,':scope > div');
     }
     state.quick = {commit, dirty, setBaseServings, foodReview, prepareChoiceReveal, decorate, decorateIngredients, decorateNutritionValues: nutrition.decorateValues, leave, editableIngredient, refresh, images,
+        editCover: mode => editImage(images,null,'cover',refresh,mode),
         hasPendingImage: kind => [...images.values()].some(change => change.kind === kind)};
     globalThis.recipeEditHistory?.begin({
         refresh,

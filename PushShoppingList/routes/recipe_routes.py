@@ -4884,7 +4884,7 @@ def api_generate_recipe_cover_image_route():
 def api_remove_recipe_cover_image_route():
     data = request.get_json(silent=True) or {}
     url = str(data.get("url") or data.get("recipe_url") or "").strip()
-    result = remove_recipe_cover_image(url)
+    result = remove_recipe_cover_image(url, detach_only=data.get("detach_only") is True)
     status = 200 if result.get("ok") else 400
 
     return jsonify(result), status

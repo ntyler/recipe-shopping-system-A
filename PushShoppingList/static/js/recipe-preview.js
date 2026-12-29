@@ -1888,20 +1888,31 @@ async function handleRecipePreviewClick(event) {
         case 'back': return closeIntegratedRecipePreview();
         case 'edit':
         case 'quick-add':
-            if (state.quick || state.notesBusy || !state.projectionReady) return;
-            button.disabled = true;
+        case 'cover-action': {
+            const mode = button.dataset.coverMode;
+            if ((state.quick && !mode) || state.notesBusy || !state.projectionReady || state.startingQuickEdit) return;
+            if (mode && !state.page.querySelector('[data-preview-action="edit"]')) return;
+            state.startingQuickEdit = true;
             try {
-                const {startQuickEdit} = await import('./recipe-preview-edit.js');
-                if (integratedRecipePreview === state) {
-                    await startQuickEdit(state);
-                    if (state.quick && button.dataset.quickTarget) state.page.querySelector(button.dataset.quickTarget)?.click();
+                if (mode === 'remove') {
+                    const {confirmCoverRemoval} = await import('./recipe-preview-image.js');
+                    if (integratedRecipePreview !== state || !await confirmCoverRemoval()) return;
                 }
+                const {startQuickEdit} = await import('./recipe-preview-edit.js');
+                if (integratedRecipePreview !== state || !state.projectionReady) return;
+                if (!state.quick) await startQuickEdit(state);
+                if (integratedRecipePreview !== state || !state.quick) return;
+                if (mode) {
+                    state.page.querySelector('[data-cover-options]')?.focus({preventScroll:true});
+                    await state.quick.editCover(mode);
+                } else if (button.dataset.quickTarget) state.page.querySelector(button.dataset.quickTarget)?.click();
             } catch (error) {
                 recipePreviewStatus(error.message || 'Could not open Quick Edit.', true);
             } finally {
-                button.disabled = false;
+                state.startingQuickEdit = false;
             }
             return;
+        }
         case 'meal-plan': return openRecipePreviewMealPanel(state.reading.plan());
         case 'remove-batch': return removeRecipePreviewBatch(button);
         case 'refresh-meals': return refreshRecipePreviewMeals();

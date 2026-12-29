@@ -351,11 +351,14 @@ function createRecipeReading(state, content) {
         }
     }
     let coverButton;
+    const photoActions = createRecipePhotoActions(state, edit, signal);
     function detachCoverViewer() {
         const box = document.getElementById('recipeImageLightbox');
-        if (coverButton && box?.recipeImageLightboxTrigger === coverButton) {
+        if (box && (box.recipeImageLightboxTrigger === photoActions.trigger ||
+            (coverButton && box.recipeImageLightboxTrigger === coverButton))) {
             closeRecipeImageLightbox({restoreFocus:false});
         }
+        photoActions.close();
         coverButton = null;
     }
     function layout() {
@@ -376,8 +379,6 @@ function createRecipeReading(state, content) {
         }
         layoutAdjustments();
         if (!customPortions) portions.value = recipeEditServingsParts(state.model.servings).number || 1;
-        const img = one('[data-preview-image] img');
-        if (img) img.addEventListener('error',sync,{once:true});
         schedule();
     }
     function sync() {
@@ -386,9 +387,12 @@ function createRecipeReading(state, content) {
         if (!state.model) return;
         const image = one('[data-preview-image]');
         const favorite = one('.recipe-preview-favorite');
-        const show = !image.hidden && !!image.querySelector('img:not([hidden])');
-        if (show && !image.contains(favorite)) image.append(favorite);
-        else if (!show) one('.recipe-preview-rating').append(favorite);
+        if (image.hidden) {
+            photoActions.close();
+            one('.recipe-preview-rating').append(favorite);
+        } else if (!image.contains(favorite)) {
+            (image.querySelector('.reading-photo-actions') || image).prepend(favorite);
+        }
         links.find(link => link.dataset.jump === 'nutrition').hidden = !state.options.show_nutrition;
         if (shortcuts) shortcuts.querySelector('[data-quick-target*="nutrition"]').hidden = !state.options.show_nutrition;
         schedule();
@@ -440,16 +444,18 @@ function createRecipeReading(state, content) {
     // The editor may have replaced the saved cover with a pending image.
     // Bind the actual displayed photo, without altering the PDF template.
     function bindCoverViewer() {
-        const image = one('[data-preview-image] > img');
-        if (!image || image.hidden) return;
+        const cover = one('[data-preview-image]');
+        const image = cover.querySelector(':scope > img');
+        photoActions.bind(cover, image);
+        if (!image) return;
         const button = make('button','reading-expand-photo');
         coverButton = button;
         button.type = 'button';
         button.title = 'View full-size image';
         button.setAttribute('aria-label', button.title + ' — ' + image.alt);
         button.setAttribute('aria-haspopup','dialog');
-        button.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg>';
-        button.hidden = !image.naturalWidth;
+        button.innerHTML = icon('expand');
+        button.hidden = image.hidden || !image.naturalWidth;
         image.addEventListener('load', () => { button.hidden = false; });
         image.addEventListener('error', () => { button.hidden = true; });
         image.after(button);
@@ -516,3 +522,179 @@ function createRecipeReading(state, content) {
     }};
 }
 
+// Keep the image menu local to the reader. The recipe library has a different
+// set of actions, and the shared printable card must never include these.
+function createRecipePhotoActions(state, edit, signal) {
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.dataset.coverOptions = '';
+    trigger.title = 'Recipe image options';
+    trigger.setAttribute('aria-label', trigger.title);
+    trigger.setAttribute('aria-haspopup', 'menu');
+    trigger.setAttribute('aria-expanded', 'false');
+    trigger.innerHTML = recipePreviewIcon('more');
+
+    const menu = document.createElement('div');
+    menu.id = 'recipePhotoMenu';
+    menu.popover = 'auto';
+    menu.setAttribute('role','menu');
+    menu.setAttribute('aria-label',trigger.title);
+    trigger.popoverTargetElement = menu;
+    trigger.setAttribute('aria-controls',menu.id);
+    const item = (label, svg, mode = '') => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.tabIndex = -1;
+        button.setAttribute('role','menuitem');
+        button.innerHTML = svg;
+        button.append(label);
+        if (mode) {
+            button.dataset.previewAction = 'cover-action';
+            button.dataset.coverMode = mode;
+        }
+        menu.append(button);
+        return button;
+    };
+    const view = item('View full-size image',recipePreviewIcon('expand'));
+    const change = item('Change image',recipePreviewIcon('image'),'upload');
+    const generate = item('Generate image with AI',recipeEditSvgIcon('sparkles'),'generate');
+    const download = item('Download image',recipePreviewIcon('download'));
+    const remove = item('Remove image',recipeEditSvgIcon('trash'),'remove');
+    const isOpen = () => menu.matches(':popover-open');
+    const close = () => { if (isOpen()) menu.hidePopover(); };
+    const items = () => [...menu.querySelectorAll('button:not([hidden]):enabled')];
+    let image, focusLast = false;
+
+    function position() {
+        if (!isOpen()) return;
+        const rect = trigger.getBoundingClientRect();
+        const viewport = window.visualViewport;
+        const left = viewport?.offsetLeft || 0;
+        const top = viewport?.offsetTop || 0;
+        const right = left + (viewport?.width || document.documentElement.clientWidth);
+        const bottom = top + (viewport?.height || innerHeight);
+        if (rect.bottom <= top || rect.top >= bottom) return close();
+        const width = Math.min(248,right-left-16);
+        menu.style.width = width + 'px';
+        menu.style.left = Math.max(left+8,Math.min(rect.right-width,right-width-8)) + 'px';
+        const below = bottom - rect.bottom - 14;
+        const above = rect.top - top - 14;
+        const up = below < menu.scrollHeight+2 && above > below;
+        menu.style.maxHeight = (up ? above : below) + 'px';
+        menu.style.top = (up ? rect.top-6-menu.offsetHeight : rect.bottom+6) + 'px';
+    }
+    // Use the native popover invoker for light dismissal and repeated taps.
+    // A second click must not reopen a menu dismissed by the same pointerdown.
+    menu.addEventListener('beforetoggle', event => {
+        trigger.setAttribute('aria-expanded',String(event.newState === 'open'));
+        if (event.newState === 'open') requestAnimationFrame(position);
+    });
+    menu.addEventListener('toggle', () => {
+        if (!isOpen()) return;
+        position();
+        items().at(focusLast ? -1 : 0)?.focus({preventScroll:true});
+        focusLast = false;
+    });
+    window.addEventListener('resize',position,{signal});
+    document.addEventListener('scroll',position,{capture:true,signal});
+    window.visualViewport?.addEventListener('resize',position,{signal});
+    window.visualViewport?.addEventListener('scroll',position,{signal});
+    trigger.onkeydown = event => {
+        if (!['ArrowDown','ArrowUp'].includes(event.key)) return;
+        event.preventDefault();
+        focusLast = event.key === 'ArrowUp';
+        trigger.click();
+    };
+    menu.onkeydown = event => {
+        const options = items();
+        const index = options.indexOf(document.activeElement);
+        const next = {ArrowDown:index+1,ArrowUp:index-1,Home:0,End:options.length-1}[event.key];
+        if (next !== undefined) {
+            event.preventDefault();
+            options[(next+options.length)%options.length].focus();
+        } else if (event.key === 'Escape' || event.key === 'Tab') {
+            if (event.key === 'Escape') event.preventDefault();
+            close();
+            trigger.focus({preventScroll:true});
+        } else return;
+        event.stopPropagation();
+    };
+    menu.onclick = async event => {
+        const button = event.target.closest('button');
+        if (!button) return;
+        close();
+        trigger.focus({preventScroll:true});
+        const title = state.draft.display_name || state.model.title;
+        if (button === view) openRecipeImageLightbox(image,{trigger,title});
+        else if (button === download) {
+            download.disabled = true;
+            try {
+                await downloadRecipePhoto(image,title,signal);
+            } catch {
+                if (!signal.aborted) recipePreviewStatus('Could not download the recipe image. Please try again.',true);
+            } finally {
+                download.disabled = false;
+            }
+        }
+        // Editing actions bubble to the existing Preview Quick Edit handler.
+    };
+
+    function bind(cover, photo) {
+        image = photo;
+        const actions = document.createElement('div');
+        actions.className = 'reading-photo-actions';
+        const favorite = cover.querySelector('.recipe-preview-favorite');
+        if (favorite) actions.append(favorite);
+        actions.append(trigger,menu);
+        cover.append(actions);
+        function sync() {
+            if (photo !== image || !cover.isConnected) return;
+            const ready = !!photo?.naturalWidth && !photo.hidden;
+            view.hidden = download.hidden = !ready;
+            change.hidden = generate.hidden = !edit;
+            remove.hidden = !edit || !ready;
+            trigger.hidden = !edit && !ready;
+            change.lastChild.textContent = ready ? 'Change image' : 'Add image';
+            if (photo?.hidden && !cover.querySelector('.recipe-preview-no-image')) {
+                const empty = document.createElement('span');
+                empty.className = 'recipe-preview-no-image';
+                empty.textContent = 'Image unavailable';
+                cover.prepend(empty);
+            }
+            position();
+        }
+        photo?.addEventListener('load',sync);
+        photo?.addEventListener('error',sync);
+        sync();
+    }
+    return {bind,trigger,close};
+}
+
+async function downloadRecipePhoto(image, title, signal) {
+    const extensions = {'image/jpeg':'jpg','image/png':'png','image/gif':'gif','image/webp':'webp',
+        'image/bmp':'bmp','image/avif':'avif','image/svg+xml':'svg'};
+    const displayed = image.currentSrc || image.src;
+    const original = image.dataset.fullSrc || displayed;
+    const sources = new Set([new URL(original,document.baseURI).href,displayed]);
+    for (const url of sources) {
+        if (!/^(https?:|blob:|data:image\/)/i.test(url)) continue;
+        try {
+            const response = await fetch(url,{signal,credentials:'same-origin',referrerPolicy:'no-referrer'});
+            if (!response.ok) continue;
+            const blob = await response.blob();
+            const ext = extensions[blob.type.split(';')[0]];
+            if (!blob.size || !ext) continue;
+            const name = title.replace(/[<>:"/\\|?*\x00-\x1f]/g,'').trim().slice(0,120).replace(/[. ]+$/,'') || 'Recipe';
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = name + '.' + ext;
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(link.href),30000);
+            return;
+        } catch (error) {
+            if (signal.aborted) throw error;
+            // When the original is unavailable try the visible card image.
+        }
+    }
+    throw new Error('Image unavailable');
+}
