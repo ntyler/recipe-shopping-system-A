@@ -108,7 +108,9 @@
         const hasManual = row.sources?.some(s=>s.addition);
         const total = hasManual && row.sources.length>1 && status==='exact'
             ? `<div class="st-purchase-total"><strong>Total</strong><strong>${esc(display)}</strong></div>` : '';
-        const details = caption+`<div class="st-sources" ${open?'':'hidden'}>${tools}${subtotals}${reason}<ul>${(row.sources||[]).map(source=>{
+        const section = row.quantity_id ? `<button type="button" class="ic-action" data-classify-item="${esc(row.quantity_id)}"
+            data-classify-list="${esc(list)}">Store section</button>` : '';
+        const details = caption+`<div class="st-sources" ${open?'':'hidden'}>${section}${tools}${subtotals}${reason}<ul>${(row.sources||[]).map(source=>{
             const prefix = source.kind==='meal_plan' && !/^Meal plan\b/i.test(source.label) ? 'Meal plan · ' : '';
             const link = source.addition ? 'Manual addition' : prefix+sourceLink(source);
             const editAddition = source.addition?.source ?

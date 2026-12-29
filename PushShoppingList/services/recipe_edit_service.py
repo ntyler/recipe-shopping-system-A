@@ -12000,12 +12000,7 @@ def recipe_edit_store_section_for_ingredient(item, master_lookup, recipe_id=""):
             master_record.get("master_store_section_user_confirmed")
             or master_record.get("store_section_user_confirmed")
         )
-        master_source = clean_ingredient_store_section_source(
-            master_record.get("master_store_section_source")
-            or master_record.get("store_section_source"),
-            default="legacy",
-        )
-        trusted_master = master_confirmed or master_source in {"manual", "user_master_data"}
+        trusted_master = master_confirmed or bool(master_section and master_section != "MISC")
         classification = classify_ingredient_store_section_result(
             {
                 **item,
@@ -12016,6 +12011,7 @@ def recipe_edit_store_section_for_ingredient(item, master_lookup, recipe_id=""):
             user_master_data=(
                 {
                     "store_section": master_section,
+                    "store_section_user_confirmed": master_confirmed,
                     "store_section_confidence": master_record.get("master_store_section_confidence")
                     or master_record.get("store_section_confidence"),
                     "store_section_reason": master_record.get("master_store_section_reason")

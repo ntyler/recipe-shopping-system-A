@@ -429,6 +429,13 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
         {% endif %}
 
         {% if master_data.record_type == 'ingredients' and master_data.db_status.exists %}
+            <section class="ic-launch">
+                <div><strong>Ingredient names and store sections</strong>
+                    <p>Compare your ingredients with recipe text and shopping lists. Review changes before applying them.</p>
+                    <div role="status" data-classification-status></div>
+                </div>
+                <button type="button" data-classification-review>Review Ingredient Classifications</button>
+            </section>
             <section class="master-data-misc-reclassification"
                      data-master-misc-reclassification
                      data-reclassify-url="{{ url_for('main_bp.reclassify_misc_ingredient_master_data_route') }}"

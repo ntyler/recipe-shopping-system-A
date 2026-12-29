@@ -41,7 +41,7 @@
     function hint(item) {
         if(item.placement==='manual') return 'Your selection';
         if(!item.suggestion) return 'Current section';
-        if(item.suggestion.source==='master') return 'Confirmed in Master Data';
+        if(item.suggestion.source==='master') return item.suggestion.reason || 'Ingredient Master Data';
         return item.suggestion.confidence>=0.9?'Automatically classified':'Check section';
     }
     function organize(root,plan,save,blocked) {
@@ -66,7 +66,7 @@
             ${entries.map((move,i)=>`<div class="le-move">
                 <label><input type="checkbox" data-move="${i}" ${move.selected?'checked':''}>
                 <span>${esc(move.name)}${marker(move)}</span></label>
-                <small>${esc(from(move))} · ${esc(hint({suggestion:move}))}</small>
+                <small>${esc(from(move))} · ${esc(move.reason || hint({suggestion:move}))}</small>
                 ${field(move,i)}</div>`).join('')}`;
         const container=find('[data-moves]');
         container.onclick=event=>{
@@ -95,5 +95,5 @@
         };
         update();
     }
-    window.ShoppingSections={name,marker,picker,hint,organize,bindPickers};
+    window.ShoppingSections={name,label,marker,picker,hint,organize,bindPickers};
 })();

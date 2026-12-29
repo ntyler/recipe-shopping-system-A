@@ -1405,7 +1405,7 @@ def test_store_section_classifier_logs_source_confidence_version_and_rule(capsys
     assert '[StoreSectionClassifier] section="SPICES & SEASONINGS"' in output
     assert "source=global_master_data" in output
     assert "confidence=1.00" in output
-    assert "classifier_version=2.0" in output
+    assert "classifier_version=2.1" in output
     assert 'rule="global.ground_ginger"' in output
 
 

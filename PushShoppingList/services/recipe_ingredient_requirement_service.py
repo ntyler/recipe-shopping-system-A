@@ -1440,7 +1440,8 @@ def _read_requirement_groups(active_connection, user_id, recipe_ids):
     ).fetchall()
     item_rows = active_connection.execute(
         f"""
-        SELECT i.*, m.name AS master_name
+        SELECT i.*, m.name AS master_name, m.store_section AS live_section,
+               m.store_section_user_confirmed AS live_confirmed
           FROM recipe_ingredient_option_items i
           JOIN recipe_ingredient_options o ON o.id = i.option_id
           JOIN recipe_ingredient_requirements r ON r.id = o.requirement_id
@@ -1457,6 +1458,13 @@ def _read_requirement_groups(active_connection, user_id, recipe_ids):
     for row in item_rows:
         item = dict(row)
         option_row_id = int(item.pop("option_id"))
+        live_section, confirmed = item.pop("live_section"), item.pop("live_confirmed")
+        if (live_section and not item.get("store_section_user_confirmed")
+                and item.get("store_section_source") != "recipe_override"
+                and (confirmed or (live_section != "MISC" and item.get("store_section") in ("", "MISC")))):
+            item.update(store_section=live_section, store_section_source="user_master_data",
+                        store_section_reason="From Ingredient Master Data.", store_section_rule="master.user_exact",
+                        store_section_confidence=1 if confirmed else 0.9)
         item.pop("id", None)
         item.pop("created_at", None)
         item.pop("updated_at", None)

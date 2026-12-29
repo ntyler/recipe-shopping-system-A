@@ -178,7 +178,7 @@ INGREDIENT_STORE_SECTION_ALIASES = {
     "SPICES AND SEASONINGS": "SPICES & SEASONINGS",
     "OILS AND VINEGARS": "OILS & VINEGARS",
 }
-INGREDIENT_STORE_SECTION_CLASSIFIER_VERSION = "2.0"
+INGREDIENT_STORE_SECTION_CLASSIFIER_VERSION = "2.1"
 INGREDIENT_STORE_SECTION_SOURCES = {
     "recipe_override",
     "user_master_data",
@@ -3993,6 +3993,28 @@ def validated_ai_store_section_result(value):
     }
 
 
+_PRODUCT_SECTIONS = (
+    (r"baking soda", "BAKING"),
+    (r"(?:oil|vinegar)s?", "OILS & VINEGARS"),
+    (r"(?:lemon[ -]lime soda|orange soda|apple juice|sparkling water|soda water)", "BEVERAGES"),
+    (r"(?:chicken|beef|vegetable) (?:broth|stock)", "CANNED"),
+    (r"chicken (?:breast|thigh)s?", "MEAT & SEAFOOD"),
+    (r"tomato sauce", "SAUCES & CONDIMENTS"),
+    (r"(?:garlic|onion) powder", "SPICES & SEASONINGS"),
+    (r"(?:fresh )?strawberr(?:y|ies)|fresh garlic", "PRODUCE"),
+)
+
+
+def ingredient_product_section(value):
+    """Use the complete product ending before matching any constituent word."""
+    name = ingredient_store_section_match_text(value)
+    for pattern, section in _PRODUCT_SECTIONS:
+        match = re.search(rf"\b(?:{pattern})$", name)
+        if match:
+            return section, match.group()
+    return "", ""
+
+
 def ingredient_store_section_form_rule(context):
     context = context if isinstance(context, dict) else {}
     normalized_name = context.get("normalized_name") or ""
@@ -4078,7 +4100,7 @@ def classify_ingredient_store_section_result(
     def build_result(section, source, confidence, reason, rule=""):
         result = {
             **context,
-            "store_section": clean_ingredient_store_section(section, default=default),
+            "store_section": clean_ingredient_store_section(section, default=default, user_id=scoped_recipe_user_id(None)),
             "store_section_source": clean_ingredient_store_section_source(source),
             "store_section_confidence": ingredient_store_section_confidence(confidence),
             "store_section_user_confirmed": bool(
@@ -4092,7 +4114,7 @@ def classify_ingredient_store_section_result(
             log_ingredient_store_section_result(result)
         return result
 
-    override_section = ingredient_store_section_from_source(recipe_override)
+    override_section = ingredient_store_section_from_source(recipe_override, user_id=scoped_recipe_user_id(None))
     if override_section and recipe_override_confirmed:
         return build_result(
             override_section,
@@ -4103,8 +4125,8 @@ def classify_ingredient_store_section_result(
         )
 
     master = user_master_data if isinstance(user_master_data, dict) else {"store_section": user_master_data}
-    master_section = ingredient_store_section_from_source(master.get("store_section"))
-    if master_section:
+    master_section = ingredient_store_section_from_source(master.get("store_section"), user_id=scoped_recipe_user_id(None))
+    if master_section and (master_section != "MISC" or master.get("store_section_user_confirmed")):
         return build_result(
             master_section,
             "user_master_data",
@@ -4126,6 +4148,13 @@ def classify_ingredient_store_section_result(
                 candidate_section,
             )
         )
+
+    product_section, product = ingredient_product_section(normalized_name)
+    if product_section and context["form"] not in {"frozen", "canned"}:
+        if preserve_nonconflicting_legacy(product_section):
+            return build_result(legacy, "legacy", .6, "Preserved the saved section.", "legacy.valid_section")
+        return build_result(product_section, "deterministic_rule", 0.99,
+                            f"Matched the product “{product}”.", "product." + product.replace(" ", "_"))
 
     global_mapping = global_master_data if isinstance(global_master_data, dict) else GLOBAL_INGREDIENT_STORE_SECTION_MAPPINGS
     global_section = ingredient_store_section_from_source(global_mapping.get(normalized_name))
@@ -8018,6 +8047,10 @@ def ingredient_master_records_for_items(items, user_id=None):
             params,
         ).fetchall()
 
+        custom_sections = set()
+        if rows and recipe_master_table_exists(connection, "ingredient_store_sections"):
+            custom_sections = {r[0] for r in connection.execute(
+                "SELECT section_key FROM ingredient_store_sections WHERE user_id=?", (scoped_user_id,))}
         ingredient_row_ids = [int(row["id"]) for row in rows]
         alias_rows = []
         if ingredient_row_ids:
@@ -8036,7 +8069,8 @@ def ingredient_master_records_for_items(items, user_id=None):
     by_normalized_name = {}
     for row in rows:
         row_data = dict(row)
-        row_data["store_section"] = clean_ingredient_store_section(row_data.get("store_section"))
+        if row_data.get("store_section") not in custom_sections:
+            row_data["store_section"] = clean_ingredient_store_section(row_data.get("store_section"))
         by_id[int(row_data["id"])] = row_data
         by_normalized_name[row_data["normalized_name"]] = row_data
     for alias_row in alias_rows:
@@ -8044,7 +8078,7 @@ def ingredient_master_records_for_items(items, user_id=None):
         if ingredient:
             alias = clean_text(alias_row["normalized_alias"])
             ingredient.setdefault("aliases", []).append(alias)
-            by_normalized_name[alias] = ingredient
+            by_normalized_name.setdefault(alias, ingredient)
 
     return {"by_id": by_id, "by_normalized_name": by_normalized_name}
 

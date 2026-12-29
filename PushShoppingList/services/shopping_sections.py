@@ -39,11 +39,6 @@ def _local(name):
     result = master.classify_ingredient_store_section_result(text, log_result=False)
     if result["store_section_source"] == "fallback" and totals.identity(text) != text:
         result = master.classify_ingredient_store_section_result(totals.identity(text), log_result=False)
-    # The ingredient rules match produce and grains before oils. The final
-    # product in "avocado oil" or "rice vinegar" determines its aisle.
-    if re.search(r"\b(?:oil|vinegar)s?$", text):
-        return dict(section="OILS & VINEGARS", source="deterministic_rule", confidence=0.99,
-                    reason="Matched an oil or vinegar.")
     if result["store_section_source"] != "fallback":
         return dict(section=result["store_section"], source=result["store_section_source"],
                     confidence=result["store_section_confidence"], reason=result["store_section_reason"])
@@ -62,22 +57,106 @@ def _local(name):
                 reason="Check this section. No exact match was found.")
 
 
+def _masters(entries):
+    names, ids = {}, {}
+    for start in range(0, len(entries), 300):
+        data = master.ingredient_master_records_for_items(entries[start:start+300])
+        names.update(data["by_normalized_name"])
+        ids.update(data.get("by_id", {}))
+    return names, ids
+
+
+def _suggest(name, row):
+    section = row.get("store_section")
+    if section and row.get("store_section_user_confirmed"):
+        return dict(section=section, source="master", confidence=1,
+                    reason="Confirmed in Ingredient Master Data.")
+    if section and section != "MISC":
+        return dict(section=section, source="master", confidence=0.95,
+                    reason="Matched an existing section in Ingredient Master Data.")
+    return _local(name)
+
+
 def classify(names):
-    """Resolve one batch, with confirmed exact names/aliases ahead of local rules."""
+    """Resolve exact names and aliases in batches, with no write on lookup."""
     names = list(dict.fromkeys(names))
-    found = {}
-    for start in range(0, len(names), 350):
-        batch = [dict(name=name) for name in names[start:start+350]]
-        found.update(master.ingredient_master_records_for_items(batch)["by_normalized_name"])
-    result = {}
-    for name in names:
-        row = found.get(master.normalized_master_name(name), {})
-        if row.get("store_section_user_confirmed") and row.get("store_section"):
-            result[name] = dict(section=row["store_section"], source="master", confidence=1,
-                                reason="Confirmed in Ingredient Master Data")
+    found, _ = _masters([dict(name=n) for n in names])
+    return {n: _suggest(n, found.get(master.normalized_master_name(n), {})) for n in names}
+
+
+def _links(record):
+    """Only the recipes contributing to this list can override its placement."""
+    from collections import defaultdict
+    from .recipe_url_service import load_recipe_urls, normalize_recipe_url_key
+    links = defaultdict(lambda: (set(), set()))
+
+    def add(name, item):
+        ids, overrides = links[totals.key(name)]
+        uid = item.get("ingredient_id") or item.get("master_ingredient_id")
+        if uid and str(uid).isdigit():
+            ids.add(int(uid))
+        if item.get("store_section") and (item.get("store_section_user_confirmed")
+                                          or item.get("store_section_source") == "recipe_override"):
+            overrides.add(item["store_section"])
+
+    for source in record.get("contributions", []):
+        for entry in source.get("items", []):
+            for component in entry.get("components", []):
+                add(entry["name"], component)
+    if record.get("id", "current") == "current" and master.recipe_master_db_path().is_file():
+        urls = list({normalize_recipe_url_key(url) for url in load_recipe_urls()})
+        with master.existing_recipe_master_read_connection() as db:
+            if db is not None and master.recipe_master_table_exists(db, "recipe_ingredients"):
+                for start in range(0, len(urls), 400):
+                    batch = urls[start:start+400]
+                    for item in db.execute(f"""
+                        SELECT r.ingredient_id, r.store_section, r.store_section_source,
+                               r.store_section_user_confirmed, r.buy_as, r.raw_name, m.name
+                          FROM recipe_ingredients r JOIN ingredients m
+                            ON m.id=r.ingredient_id AND m.user_id=r.user_id
+                         WHERE r.user_id=? AND r.recipe_id IN ({','.join('?' for _ in batch)})
+                    """, (master.scoped_recipe_user_id(None), *batch)):
+                        add(item["buy_as"] or item["raw_name"] or item["name"], dict(item))
+    return links
+
+
+def resolve(rows, record, *, explain=False):
+    """Resolve each native row independently. Never coalesce its sources or totals."""
+    from .shopping_estimates import quantity_key
+    if not rows:
+        return
+    links = _links(record)
+    pending, entries = [], []
+    for row in rows:
+        if row.get("id") and not row.get("sources"):
             continue
-        result[name] = _local(name)
-    return result
+        name = row.get("display_name") or row["name"]
+        ids, overrides = links.get(totals.key(row["name"]), (set(), set()))
+        uid = next(iter(ids)) if len(ids) == 1 else None
+        entries.append(dict(name=name, ingredient_id=uid))
+        pending.append((row, name, uid, overrides))
+    names, masters = _masters(entries)
+    modes = record.get("section_modes", {})
+    for row, name, uid, overrides in pending:
+        found = masters.get(uid) or names.get(master.normalized_master_name(name), {})
+        target = dict(row, ids=[row["id"]]) if row.get("id") else row
+        key = quantity_key(target, record.get("id", "current"))
+        mode = modes.get(key)
+        if row.get("section_confirmed") and not mode:
+            result = dict(section=row.get("section") or "MISC", source="list", confidence=1, reason="Set for this shopping list.")
+        elif len(overrides) == 1:
+            result = dict(section=next(iter(overrides)), source="recipe", confidence=1,
+                          reason="Explicit section for this recipe.")
+        elif len(overrides) > 1 or len(row.get("members", [])) > 1:
+            result = dict(section=row.get("section") or "MISC", source="group", confidence=0,
+                          reason="Several sources need review. Check the individual recipes.")
+        elif mode == "automatic":
+            result = _local(name)
+        elif explain or found or mode or (not row.get("section") and record.get("id", "current") != "current"):
+            result = _suggest(name, found)
+        else:
+            continue
+        yield key, row, result, found
 
 
 def automatic(request):
@@ -125,7 +204,18 @@ def extra_labels(record, names):
     return labels
 
 
-def decorate(rows, record):
+def approved_labels(list_id):
+    """Old list identity -> confirmed master ID and current display name, for this list only."""
+    with master.existing_recipe_master_read_connection() as db:
+        if db is None or not master.recipe_master_table_exists(db, "ingredient_list_labels"):
+            return {}
+        return {r[0]: (str(r[1]), r[2]) for r in db.execute("""
+            SELECT l.item_key, m.id, m.name FROM ingredient_list_labels l JOIN ingredients m
+            ON l.ingredient_id=m.id AND m.user_id=l.user_id WHERE l.user_id=? AND l.list_id=?""",
+            (master.scoped_recipe_user_id(None), list_id))}
+
+
+def decorate(rows, record, *, project=True):
     """Attach display-only metadata by native identity, including quantity-free list views."""
     from .shopping_estimates import quantity_key
     manual = {}
@@ -134,6 +224,8 @@ def decorate(rows, record):
             for item in contribution["items"]:
                 manual.setdefault(totals.key(item["name"]), []).append(item)
     overrides = record.get("section_placements", {})
+    list_id = record.get("id", "current")
+    approved = approved_labels(list_id)
     labels = extra_labels(record, (r["name"] for r in rows if not r.get("id") or r.get("sources"))) if manual else {}
     for row in rows:
         if row.get("id") and not row.get("sources"):
@@ -148,20 +240,41 @@ def decorate(rows, record):
                 row["section_confirmed"] = True
             if row["name"] in labels:
                 row.update(labels[row["name"]])
-        if overrides and not row.get("id"):
-            placement = overrides.get(quantity_key(row, record["id"]))
+        if overrides or record.get("section_modes") or approved:
+            target = dict(row, ids=[row["id"]]) if row.get("id") else row
+            key = quantity_key(target, list_id)
+            if key in approved:
+                row["display_name"] = approved[key][1]
+                row["master_ids"] = [approved[key][0]]
+            placement = overrides.get(key)
             if placement:
                 row.update(section=placement, section_confirmed=True)
-    if (manual or overrides) and record.get("id") != "current" and any(not r.get("id") for r in rows):
+            elif record.get("section_modes", {}).get(key):
+                row.pop("section_confirmed", None)
+    regroup = False
+    if project:
+        for key, row, result, found in resolve(rows, record):
+            if result["source"] in ("list", "group"):
+                continue
+            # An unconfirmed legacy conflict requires review. Keep a specific
+            # saved heading until the user confirms the correction.
+            if (result["source"] == "recipe" or record.get("section_modes", {}).get(key)
+                    or not row.get("section") and result["confidence"] >= .9
+                    or result["source"] == "master" and (found.get("store_section_user_confirmed")
+                        or (row.get("section") or "").upper() in ("", "MISC", "ADDED BY YOU"))):
+                if row.get("section") != result["section"]:
+                    row["section"] = result["section"]
+                    regroup = True
+    if regroup or overrides or (manual and record.get("id") != "current" and any(not r.get("id") for r in rows)):
         order = {s["key"].casefold(): i for i, s in enumerate(catalog())}
         # Group saved-list rows too, keeping packages first and retaining the
         # original sequence within each section (including custom headings).
         for row in rows:
             order.setdefault(row.get("section", "").casefold(), len(order))
-        rows.sort(key=lambda row: -1 if row.get("id") else order[row.get("section", "").casefold()])
+        rows.sort(key=lambda row: -1 if row.get("id") and not row.get("sources") else order[row.get("section", "").casefold()])
 
 
-def _groups(record, items):
+def _groups(record, items, *, project=False):
     from . import shopping_workspace as workspace
     from .shopping_estimates import quantity_key
     if record["id"] == "current":
@@ -169,7 +282,7 @@ def _groups(record, items):
     else:
         sources = record["contributions"]
         rows = totals.saved_groups(workspace.plans._aggregate(sources), sources, include_amounts=False)
-    decorate(rows, record)
+    decorate(rows, record, project=project)
     return {quantity_key(row, record["id"]): row for row in rows if not row.get("id")}
 
 
@@ -178,16 +291,18 @@ def review(record, items):
     sections = catalog()
     labels = {s["key"].casefold(): s["key"] for s in sections}
     labels.update({s["label"].casefold(): s["key"] for s in sections})
-    suggestions = classify(r.get("display_name", r["name"]) for r in rows.values() if not r.get("section_confirmed"))
     moves = []
     skipped = len(record.get("packages", {}))
     confirmed = 0
-    for uid, row in rows.items():
-        if row.get("section_confirmed"):
+    for uid, row, result, found in resolve(rows.values(), record, explain=True):
+        if result["source"] in ("list", "recipe"):
             confirmed += 1
             continue
         name = row.get("display_name", row["name"])
-        result = suggestions[name]
+        if result["source"] == "master" and not found.get("store_section_user_confirmed"):
+            rule = _local(name)
+            if rule["confidence"] >= .99 and result["section"] != rule["section"]:
+                result = dict(rule, confidence=.75, reason=rule["reason"] + " Conflicts with unconfirmed master data.")
         old = row.get("section") or ""
         destination = result["section"]
         if destination == "MISC" and result["source"] == "fallback":
@@ -249,4 +364,6 @@ def apply(record, items, requested):
                 blocks.insert(index, (f"=== {dest} ===", lines))
         items[:] = [line for header, lines in blocks if lines for line in [header, *lines] if line]
     record.setdefault("section_placements", {}).update(targets)
+    for uid in targets:
+        record.get("section_modes", {}).pop(uid, None)
 

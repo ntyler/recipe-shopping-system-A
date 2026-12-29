@@ -14,7 +14,7 @@
     const mobile = matchMedia('(max-width:767px)');
     const directions = ['undo','redo'];
     const names = {undo:'Undo',redo:'Redo'};
-    const headings = {shopping:'Current shopping list',recipe:'Recipe',planner:'Meal Planner',
+    const headings = {classifications:'Ingredient Master Data',shopping:'Current shopping list',recipe:'Recipe',planner:'Meal Planner',
         pantry:'Pantry',stores:'Stores',cookbooks:'Cookbooks',menus:'Menus',
         restaurants:'Restaurant sources',preferences:'Settings',rules:'Food Rules',favorites:'Recipe favorites'};
     const pages = {mealPlannerPage:'planner',shoppingListsPage:'shopping',pantryPage:'pantry',
@@ -73,6 +73,7 @@
             if (view?.active && name!=='shopping' && name!=='checks') return {area:name,record:view.key,title:view.title};
         }
         if (location.pathname.includes('/master-data/restaurant-sources')) return {area:'restaurants'};
+        if (find('[data-classification-review]')) return {area:'classifications',record:'ingredients'};
         if (location.pathname.includes('/master-data/')) return {area:'',title:'Use this editor’s local history'};
         if (visible(find('#settingsLanguagePanel')) || visible(find('#settingsKeyboardShortcutsPanel'))) return {area:'preferences'};
         const active = find('[data-app-page-workspace]:not([hidden])');
@@ -227,7 +228,10 @@
     }
     async function refresh(target,result) {
         if (['pantry','planner'].includes(target.area)) window.dispatchEvent(new Event('pantry-updated'));
-        if (target.area === 'shopping') {
+        if (target.area === 'classifications') {
+            window.dispatchEvent(new Event('pantry-updated'));
+            await window.MasterDataRegistryRefresh?.();
+        } else if (target.area === 'shopping') {
             if (Number.isInteger(result.list_count)) document.querySelectorAll('[data-shopping-list-count]').forEach(el=>el.textContent=result.list_count);
             await Promise.all([window.shoppingList?.ready() && window.shoppingList.refresh(), window.shoppingWorkspace?.refresh()]);
         } else if (target.area==='preferences') {
@@ -351,6 +355,8 @@
         if (saving) {pending++;update();}
         try {
             const res = await original.call(this,input,init);
+            if (res.ok && /^\/(?:admin|api)\/master-data\/ingredients\/(?:\d+(?:\/store-section)?|reclassify-misc(?:\/undo)?)$/.test(dest.pathname))
+                window.dispatchEvent(new Event('pantry-updated'));
             const marker = res.headers?.get?.('X-Edit-History');
             if (marker==='unavailable') toast('Saved. This change can’t be undone.');
             else if (marker) {

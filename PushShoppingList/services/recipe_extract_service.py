@@ -3103,6 +3103,25 @@ def split_quantity_unit(text):
     )
 
 
+_LEADING_DESCRIPTORS = frozenset("""
+    boneless skinless bone-in skin-on fresh ripe firm raw lean organic unsalted
+    large medium small whole peeled seeded pitted dried frozen cooked uncooked
+    finely thinly sliced chopped diced minced grated shredded softened
+""".split())
+
+
+def split_ingredient_preparation(text):
+    """Keep coordinated adjectives together until we reach the grocery item."""
+    parts = [part.strip() for part in text.split(",")]
+    end = 0
+    while end + 1 < len(parts) and parts[end + 1]:
+        words = strip_leading_amount(parts[end]).lower().split()
+        if not words or not all(word in _LEADING_DESCRIPTORS for word in words):
+            break
+        end += 1
+    return ", ".join(parts[:end + 1]), ", ".join(parts[end + 1:])
+
+
 def remove_preparation_text(text, preparation):
     if not preparation:
         return text
@@ -3110,7 +3129,7 @@ def remove_preparation_text(text, preparation):
     text = re.sub(r"\([^)]*\)", " ", text)
 
     if "," in text:
-        text = text.split(",", 1)[0]
+        text, _ = split_ingredient_preparation(text)
 
     for phrase in str(preparation or "").split(","):
         phrase = phrase.strip()
@@ -3159,11 +3178,11 @@ def classify_store_section(ingredient):
     )
 
     for keyword, section in priority_keywords:
-        if keyword in normalized:
+        if re.search(rf"\b{re.escape(keyword)}s?\b", normalized):
             return section
 
     for keyword, section in INGREDIENT_STORE_SECTIONS.items():
-        if keyword in normalized:
+        if re.search(rf"\b{re.escape(keyword)}s?\b", normalized):
             return section
 
     produce_words = (
@@ -3178,7 +3197,7 @@ def classify_store_section(ingredient):
         "cilantro",
     )
 
-    if any(word in normalized for word in produce_words):
+    if any(re.search(rf"\b{word}s?\b", normalized) for word in produce_words):
         return "PRODUCE"
 
     return "MISC"
@@ -3199,7 +3218,8 @@ def extract_preparation(original_text):
         "diced",
         "minced",
     ]
-    lowered = text.lower()
+    ingredient, comma_tail = split_ingredient_preparation(text)
+    lowered = ingredient.lower()
     matched_modifiers = []
     for modifier in sorted(usage_modifiers, key=len, reverse=True):
         if not re.search(rf"\b{re.escape(modifier)}\b", lowered):
@@ -3220,11 +3240,8 @@ def extract_preparation(original_text):
     preparation_parts.extend(matched_modifiers)
     preparation_parts.extend(parenthetical_matches)
 
-    if "," in text:
-        comma_tail = text.split(",", 1)[1].strip()
-
-        if not comma_tail.lower().startswith("or "):
-            preparation_parts.append(comma_tail)
+    if comma_tail and not comma_tail.lower().startswith("or "):
+        preparation_parts.append(comma_tail)
 
     if preparation_parts:
         return clean_preparation_text(", ".join(preparation_parts))
@@ -17705,7 +17722,7 @@ def normalize_ingredient_for_shopping_list(text):
     if alternative_value:
         return alternative_value
 
-    value = value.split(",", 1)[0].strip()
+    value, _ = split_ingredient_preparation(value)
 
     alternative_value = normalize_alternative_shopping_ingredient(value)
     if alternative_value:

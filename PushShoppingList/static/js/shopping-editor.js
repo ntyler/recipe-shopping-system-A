@@ -459,6 +459,8 @@
             node.insertAdjacentHTML('beforeend',`<form class="le-inline le-form">
                 ${row.id?'':`<small>${linked.length && !entries.length && linked.every(s=>s.url)?'Recipes need':'Calculated'} ${esc(detail)}
                 · Changes apply to this list only.</small>`}
+                ${!row.quantity_id?'':`<button type="button" class="ic-action" data-classify-list="${esc(list.id)}"
+                    data-classify-item="${esc(row.quantity_id)}">Store section · ${esc(sections.label(catalog,row.section))}</button>`}
                 ${entries.map((entry,j)=>change?.sources?.includes(entry.source)?'':
                     button('manual','Edit addition · '+esc(entryText(entry)||sections.name(entry))+' '+esc(entry.notes),'shop-link','data-entry="'+j+'"')).join('')}
                 ${change?.kind==='remove_additions'?'':`<label for="le-buy">${row.id?'Packages':'Amount to buy'}</label>
@@ -470,6 +472,16 @@
                 <div class="le-actions">${button('collapse','Cancel') }${button('done','Done','shop-primary')}</div>
                 ${button('remove','Remove from list','le-danger')}</form>`);
             node.scrollIntoView({block:'nearest'});
+            const placement=node.querySelector('[data-classify-item]');
+            if(placement) {
+                placement.onclick=event=>{
+                    if(stale || changedField || count(draft)) {
+                        event.stopPropagation();
+                        status('Finish your list edits before changing store sections.');
+                    }
+                };
+                placement.addEventListener('section-saved',()=>exit());
+            }
         }
         function finishRow(action) {
             const form=find('.le-inline'), row=rows[index];

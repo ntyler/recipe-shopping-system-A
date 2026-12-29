@@ -13,7 +13,7 @@
         return valid(id) ? masterDataViewerUrl('/admin/master-data/ingredients', {edit_ingredient_id:id}) : '';
     }
     function markup(label, item = {}, mode = 'name') {
-        const name = item.ingredient || item.name || label;
+        const name = item.ingredient || (!item.extra_number && item.display_name) || item.name || label;
         const ids = Array.isArray(item.master_ids) && item.master_ids.length
             ? item.master_ids : [item.ingredient_id || item.master_ingredient_id].filter(Boolean);
         return `<span data-im-name="${esc(name)}" data-im-ids="${esc(ids.join(','))}" data-im-mode="${mode}">${mode==='name'?esc(label):''}</span>`;

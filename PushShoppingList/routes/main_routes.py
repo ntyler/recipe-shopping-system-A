@@ -3329,6 +3329,28 @@ def ingredient_master_options_route():
     })
 
 
+@main_bp.post("/api/master-data/ingredients/classifications")
+def ingredient_classification_route():
+    from PushShoppingList.services import ingredient_classifications, user_management_service as management
+    from PushShoppingList.services.shopping_workspace import Changed
+    viewer = active_user_id()
+    if not viewer or request.headers.get("X-Viewer-User-Id") != viewer or not management.valid_token(
+            request.headers.get("X-CSRF-Token")):
+        return jsonify(error="Refresh this page before reviewing ingredients."), 403
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify(error="Invalid classification request."), 400
+    try:
+        data = ingredient_classifications.run(body)
+        for issue in data.get("issues", []):
+            issue["recipes"] = [dict(name=url, href=recipe_edit_page_url(url)) for url in issue["recipes"]]
+        return jsonify(ok=True, **data), 200, {"Cache-Control": "private, no-store"}
+    except (Changed, TimeoutError) as exc:
+        return jsonify(error=str(exc)), 409
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
+
 @main_bp.route("/api/master-data/ingredients/reclassify-misc", methods=["POST"])
 def reclassify_misc_ingredient_master_data_route():
     payload = request.get_json(silent=True) or {}

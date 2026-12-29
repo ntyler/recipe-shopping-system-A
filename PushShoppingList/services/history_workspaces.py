@@ -52,7 +52,7 @@ ROUTES = {
     "preferences": {"account_bp.interface_preferences": "Change preferences"},
 }
 
-AREAS = set(ROUTES) | {"recipe", "favorites"}
+AREAS = set(ROUTES) | {"recipe", "favorites", "classifications"}
 
 # Only editor input fields are reversible. Never re-submit a PDF, generated
 # media, source ownership, timestamps or server paths from a previous save.
@@ -448,6 +448,9 @@ def capture(area, label, before, after, args):
 
 
 def restore(area, key, payload, direction):
+    if area == "classifications":
+        from . import ingredient_classifications
+        return ingredient_classifications.restore(payload, direction)
     if area == "favorites":
         from . import recipe_edit_service as editor
         with editor._RECIPE_OUTPUT_WRITE_LOCK:

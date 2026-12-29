@@ -371,7 +371,7 @@
             const title = node("div","st-summary");
             const status = node("small");
             status.dataset.stStatus="";
-            const titleName=node("strong","",entry.name);
+            const titleName=node("strong","",entry.display_name || entry.name);
             if(entry.positions && window.IngredientLinks) titleName.innerHTML=window.IngredientLinks.markup(entry.name,entry);
             markManual(titleName,entry);
             title.append(titleName,status,amount);
@@ -586,6 +586,11 @@
     function sectionEntries(groups) {
         for (const row of groups) {
             for(const n of row.members) {
+                if(row.display_name && !row.manual_added && row.members.length===1) {
+                    const meta=data.members[n];
+                    meta.display_name=row.display_name;
+                    if(meta.buy===n) meta.buy=row.display_name;
+                }
                 if(row.manual_added && (!row.manual_members || row.manual_members.includes(n))) {
                     const label=row.member_labels?.[n] || row.display_name;
                     const meta=data.members[n];
@@ -594,7 +599,7 @@
                     if(label && meta.buy===n) meta.buy=label;
                 }
             }
-            row.text = [row.name,row.section,...row.members,...row.members.map(n=>data.members[n].buy)].join(" ").toLowerCase();
+            row.text = [row.name,row.display_name,row.section,...row.members,...row.members.map(n=>data.members[n].buy)].join(" ").toLowerCase();
         }
         for (const el of document.querySelectorAll("[data-shopping-count]")) el.textContent=groups.length;
         list("section").rows=data.groups=groups;

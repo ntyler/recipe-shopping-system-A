@@ -208,9 +208,10 @@ def _edit_manual(record, items, row, change, sources):
     if updated["name"] != item["name"] or updated["notes"]:
         raise ValueError("Check the manual item name and notes.")
     placement = record.get("section_placements", {})
-    previous = placement.get(change["id"], item["section"])
+    previous = row.get("section") or placement.get(change["id"], item["section"])
     if updated["section"] != previous:
         updated["section_source"] = "manual"
+        record.get("section_modes", {}).pop(change["id"], None)
         placement.pop(change["id"], None)
     if record["id"] == "current" and updated["section"] != previous:
         items.remove(item["name"])
@@ -281,6 +282,7 @@ def edit_list(doc, record, items, offers, body):
             raise ValueError("Confirm the selected list before clearing.")
         record.update(contributions=[], packages={}, checked={}, owned_item_keys=[])
         record.pop("section_placements", None)
+        record.pop("section_modes", None)
         decisions.clear()
         if current:
             items.clear()
@@ -290,6 +292,8 @@ def edit_list(doc, record, items, offers, body):
     combining = freehand and any(isinstance(a, dict) and a.get("mode") == "combine" for a in additions)
     if changes or order or combining:
         rows = estimates._rows(list_id, doc)
+        if any(c.get("kind") == "manual" for c in changes):
+            sections.decorate(list(rows.values()), record)
     else:
         # Additions only need the group names, not a second projection of every recipe.
         groups = (workspace.current_rows(items, list(record.get("packages", {}).values())) if current else
@@ -344,6 +348,7 @@ def edit_list(doc, record, items, offers, body):
             raise ValueError("Unknown shopping edit.")
     for uid in seen - rows.keys():
         record.get("section_placements", {}).pop(uid, None)
+        record.get("section_modes", {}).pop(uid, None)
     # A removed recipe may have been the only remaining evidence for an
     # old generated key. Retain its label on the surviving manual record.
     if existing_extras:

@@ -27,7 +27,7 @@
             {% set multiple = group.members|length > 1 %}
             <div class="st-group" data-st-group="{{ group|tojson|forceescape }}">
                 {% if multiple %}
-                <div class="st-summary"><strong data-im-name="{{ group.name }}" data-im-ids="{{ group.master_ids|default([])|join(',') }}">{{ group.name }}</strong>
+                <div class="st-summary"><strong data-im-name="{{ group.display_name or group.name }}" data-im-ids="{{ group.master_ids|default([])|join(',') }}">{{ group.display_name or group.name }}</strong>
                     <small data-st-status></small><div data-st-amount></div>
                 </div>
                 <div data-st-details></div>

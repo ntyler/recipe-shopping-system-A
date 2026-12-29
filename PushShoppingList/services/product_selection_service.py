@@ -396,7 +396,17 @@ def load_item_quantity_context(items=None, *, for_shopping=False):
         from .shopping_projection_cache import recipe_projections
         from .shopping_totals import identity
         requested = {identity(item) for item in items or []}
-        scope = recipe_projections.scope(item_state, sorted(item_keys), sorted(requested), unit_registry_payload())
+        from .shopping_sections import approved_labels
+        from .shopping_estimates import quantity_key
+        labels = approved_labels("current")
+        native_names = {}
+        if labels:
+            for item in items or []:
+                label = labels.get(quantity_key({"name": item}, "current"))
+                if label:
+                    native_names["id:" + label[0]] = item
+                    native_names["name:" + normalize_item_key(label[1])] = item
+        scope = recipe_projections.scope(item_state, sorted(item_keys), sorted(requested), unit_registry_payload(), native_names)
         # The cart and the correction queue need the whole list. Read the
         # recipe directory and shopping choices once per calculation.
         live_keys = {normalize_recipe_url_key(row.get("url", "")) for row in recipes}
@@ -454,6 +464,14 @@ def load_item_quantity_context(items=None, *, for_shopping=False):
                 continue
 
             name = clean_text(ingredient.get("ingredient"))
+            if for_shopping and native_names:
+                # Match a reviewed rename to its existing demand without changing
+                # the shopping quantity key, saved decision or recipe itself.
+                master_id = ingredient.get("ingredient_id") or ingredient.get("master_ingredient_id")
+                native = native_names.get("id:" + str(master_id) if master_id else "name:" + normalize_item_key(name))
+                if native and normalize_item_key(name) not in item_keys:
+                    ingredient = dict(ingredient, ingredient=native, buy_as=native, purchasable_item=native)
+                    name = native
             if not name:
                 continue
 

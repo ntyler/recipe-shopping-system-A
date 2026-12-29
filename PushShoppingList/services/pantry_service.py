@@ -415,6 +415,8 @@ def normalize_pantry_item(item):
         "quantity": parse_quantity(item.get("quantity"), default=1),
         "unit": str(item.get("unit") or "").strip(),
         "category": category,
+        **({"section_automatic": True} if item.get("section_automatic") or not (
+            item.get("store_section") or item.get("store_type") or category) else {}),
         "store_section": clean_pantry_store_section(
             item.get("store_section") or item.get("store_type") or category,
             fallback_text=" ".join(part for part in (ingredient_name, product_name, category) if part),
@@ -685,8 +687,11 @@ def clean_pantry_store_section(value, fallback_text=""):
         return section
 
     normalized_fallback = re.sub(r"\s+", " ", str(fallback_text or "").strip().lower())
+    from .recipe_master_data_service import ingredient_product_section
+    if ingredient_product_section(normalized_fallback)[0]:
+        return classify_store_section(normalized_fallback)
     for keyword, keyword_section in PANTRY_STORE_SECTION_KEYWORDS:
-        if keyword in normalized_fallback:
+        if re.search(rf"\b{re.escape(keyword)}s?\b", normalized_fallback):
             return keyword_section
 
     inferred = classify_store_section(fallback_text)
@@ -1093,6 +1098,7 @@ def update_pantry_item(item_id, updates, user_id=None, guest_session_id=None, su
                 item[field] = parse_quantity(updates[field]) if field == "quantity" else str(updates[field] or "").strip()
 
         if "store_section" in updates:
+            item.pop("section_automatic", None)
             item["store_section"] = clean_pantry_store_section(
                 updates.get("store_section"),
                 fallback_text=" ".join(
@@ -1990,10 +1996,15 @@ def pantry_card_images(items):
 
 
 def pantry_items_for_view(reference_date=None, *, include_receipts=True, inventory=None, summary=False):
-    items = sorted(
-        (inventory if inventory is not None else load_pantry_inventory())["items"],
-        key=pantry_store_section_sort_key,
-    )
+    from .shopping_sections import classify
+    items = [dict(item) for item in (inventory if inventory is not None else load_pantry_inventory())["items"]]
+    eligible = [item for item in items if item.get("section_automatic") or item.get("store_section") in ("", "MISC")]
+    suggestions = classify(item["ingredient_name"] for item in eligible if item.get("ingredient_name"))
+    for item in eligible:
+        suggestion = suggestions.get(item.get("ingredient_name"))
+        if suggestion and suggestion["source"] == "master":
+            item["store_section"] = suggestion["section"]
+    items.sort(key=pantry_store_section_sort_key)
 
     recovered, variants = pantry_card_images(items) if summary else (None, {})
     for item in items:

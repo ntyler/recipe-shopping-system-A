@@ -1108,7 +1108,7 @@ def test_ingredient_master_options_are_scoped_for_recipe_editor(monkeypatch, tmp
         "store_section_source": "deterministic_rule",
         "store_section_confidence": 0.95,
         "store_section_user_confirmed": False,
-        "classifier_version": "2.0",
+        "classifier_version": "2.1",
         "store_section_reason": "Matched a deterministic ingredient keyword rule.",
         "store_section_rule": "keyword.6",
         "image_url": "/static/generated/tomato.png",
