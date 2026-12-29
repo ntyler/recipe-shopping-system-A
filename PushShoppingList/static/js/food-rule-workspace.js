@@ -16,7 +16,7 @@ const words = value => String(value).replaceAll('_',' ');
 const qty = r => [r.quantity, Number(r.quantity)>1 && /^(piece|cup|tablespoon|teaspoon|pound|ounce)$/i.test(r.unit)
     ? r.unit+'s' : r.unit].filter(Boolean).join(' ');
 const count = (rows, status) => rows.filter(c => c.status === status).length;
-const concern = c => c.potential[0] || c.matched_terms[0] || c.label;
+const concern = c => c.potential?.[0] || c.matched_terms?.[0] || c.label;
 const name = r => r.ingredient.charAt(0).toUpperCase() + r.ingredient.slice(1);
 function el(tag, cls='', text='') {
     const n = document.createElement(tag);
@@ -31,7 +31,7 @@ function btn(label, fn, cls='') {
     return b;
 }
 function marker(status, label=true) {
-    const [text, symbol, tone] = statuses[status];
+    const [text, symbol, tone] = Object.hasOwn(statuses,status) ? statuses[status] : statuses.insufficient_information;
     const wrap = el('span','fra-mark '+tone);
     wrap.title = text;
     const icon = el('span','fra-symbol',symbol);
@@ -45,6 +45,98 @@ function worst(cells) {
     return ['confirmed_conflict','possible_conflict','insufficient_information'].find(s => count(checks,s)) ||
         checks.find(incomplete)?.processing || (count(checks,'no_evident_conflict') ? 'no_evident_conflict' : 'not_applicable');
 }
+
+const ruleList = new Intl.ListFormat('en');
+const cleanName = value => typeof value === 'string' ? value.trim().replace(/\s+/g,' ') : '';
+function summaryRule(check) {
+    // The label describes the rule even when a scan or a requirement changes
+    // the verdict. A match alone is not proof of what the ingredient contains.
+    const terms = check.status === 'possible_conflict' ? check.potential : check.matched_terms;
+    const label = cleanName(check.label) || (Array.isArray(terms) && terms.map(cleanName).find(Boolean));
+    if (!label) return {};
+    const restriction = check.category === 'avoid' && label.match(/^(?:no|avoid) ([\p{L}\p{N} -]+)$/iu);
+    if (restriction && !/\b(?:or|and|if|unless|except|when|with|without|than)\b/i.test(restriction[1])) {
+        return {name:restriction[1].replace(/^[A-Z](?=[a-z])/,s=>s.toLowerCase()), restriction:true};
+    }
+    return {name:'“'+label+'”'};
+}
+
+function summarySubject(rules, limit, kind='rule') {
+    const n = rules.length;
+    const names = rules.map(r=>r.name).filter(Boolean).sort((a,b)=>a.localeCompare(b,'en')).slice(0,limit);
+    if (!names.length) return (n===1?'one':n)+' food '+kind+(n===1?'':'s');
+    const more = n-names.length;
+    if (more) {
+        names.push(more+' additional food '+kind+(more===1?'':'s'));
+        return ruleList.format(names);
+    }
+    if (rules.every(r=>r.restriction)) kind = 'restriction';
+    return 'your '+ruleList.format(names)+' '+kind+(n===1?'':'s');
+}
+
+function summaryProgress(row, checks, matrix) {
+    const hasState = states => states.includes(row?.composition_state) ||
+        checks.some(c=>states.includes(c?.processing) || states.includes(c?.status));
+    if (hasState(['failed','retry_required','unavailable','stale']))
+        return {status:'failed',text:'Some checks could not be completed.'};
+    if (hasState(['pending','processing']))
+        return {status:'pending',text:'Some checks are still pending.'};
+    if (!checks.length || checks.length !== matrix?.rules || row.composition_state==='missing' ||
+        checks.some(c=>!c || incomplete(c) || !Object.hasOwn(statuses,c.status)))
+        return {status:'insufficient_information',text:'The assessment is incomplete.'};
+}
+
+// Summarize the current row on every detail render, never by ingredient name.
+// Processing state is separate from the local findings shown in the cards.
+export function ingredientSummary(row, matrix) {
+    const checks = Array.isArray(row?.checks) ? row.checks : [];
+    const result = (status,text) => ({status,text});
+    if (!checks.length && matrix?.rules === 0) return result('not_applicable','No active food rules for this selection.');
+    const groups = {};
+    const seen = new Set();
+    for (const status of ['confirmed_conflict','possible_conflict','insufficient_information',
+        'preference_not_met','preference_unverified']) {
+        const group = [];
+        checks.forEach((c,i)=>{
+            if (c?.status !== status) return;
+            const rule = summaryRule(c);
+            // The matrix key identifies equivalent rules by category and terms.
+            const key = matrix?.columns?.[i]?.key || (rule.name && c.category+'|'+rule.name.toLowerCase()) || i;
+            if (seen.has(key)) return;
+            seen.add(key);
+            group.push(rule);
+        });
+        groups[status] = group;
+    }
+    const problem = summaryProgress(row,checks,matrix);
+    const {confirmed_conflict:confirmed, possible_conflict:possible} = groups;
+    const conflict = (lead,rules,limit) => lead+' conflict'+(rules.length===1?'':'s')+' with '+summarySubject(rules,limit)+'.';
+    if (confirmed.length) {
+        const first = conflict('Confirmed',confirmed,possible.length ? 2 : 3);
+        const next = possible.length ? conflict('Possible',possible,3-Math.min(2,confirmed.length)) : problem?.text;
+        return result('confirmed_conflict',next ? first+' '+next : first);
+    }
+    if (possible.length) {
+        const next = problem?.text || (possible.every(r=>r.restriction) && possible.length<=3
+            ? 'Check the product label to verify.' : 'Review the findings below.');
+        return result('possible_conflict',conflict('Possible',possible,3)+' '+next);
+    }
+    if (groups.insufficient_information.length) {
+        const text = 'More information is needed to check '+summarySubject(groups.insufficient_information,3)+'.';
+        return result('insufficient_information',problem ? text+' '+problem.text : text);
+    }
+    if (problem) return problem;
+    if (matrix.configuration_conflicts?.length)
+        return result('insufficient_information','Your food rules conflict with each other. Review your active rules.');
+    if (groups.preference_not_met.length)
+        return result('preference_not_met','This ingredient does not meet '+summarySubject(groups.preference_not_met,3,'preference')+'.');
+    if (groups.preference_unverified.length)
+        return result('preference_unverified','Unable to verify '+summarySubject(groups.preference_unverified,3,'preference')+'.');
+    if (checks.every(c=>c.status==='not_applicable'))
+        return result('not_applicable','No food rules apply to this ingredient.');
+    return result('no_evident_conflict','No conflicts identified with your active food rules.');
+}
+
 export function assessShield(shield, hint, matrix) {
     const {summary:{statuses:s,states,affected,ingredients,total}} = matrix;
     const failed = (states.failed||0)+(states.retry_required||0);
@@ -392,7 +484,13 @@ export function openAssessment({actions, title, focus, recheck, origin, question
         detail.hidden = false;
         back = btn('‹  Back to '+(active || 'overview'), goBack,'fra-link');
         const complete = row.checks.filter(c=>!incomplete(c)).length;
-        detail.replaceChildren(back,el('h3','',name(row)),el('div','fra-muted',
+        const heading = el('h3','',name(row));
+        const {status,text} = ingredientSummary(row,matrix);
+        const summary = el('p','fra-ingredient-summary');
+        summary.id = 'fra-ingredient-summary';
+        heading.setAttribute('aria-describedby',summary.id);
+        summary.append(marker(status,false),el('span','',text));
+        detail.replaceChildren(back,heading,summary,el('div','fra-muted',
             [row.alternative && 'Alternative',row.nested && row.path,qty(row),
                 complete+' of '+row.checks.length+' checks completed'].filter(Boolean).join(' · ')));
         const tools = el('div','fra-detail-tools');

@@ -936,6 +936,12 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         section.append(actions);
     }
 
+    let coverObjectUrl;
+    function releaseCover() {
+        if (coverObjectUrl) URL.revokeObjectURL(coverObjectUrl);
+        coverObjectUrl = null;
+    }
+    signal.addEventListener('abort', releaseCover, {once:true});
     function decorate() {
         const card = page.querySelector('.recipe-preview-card');
         const one = selector => card.querySelector(selector);
@@ -958,12 +964,21 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         const image = action('Edit recipe image', () => editImage(images,null,'cover',refresh),'image','Edit image');
         image.classList.add('quick-photo');
         const cover = one('[data-preview-image]');
-        if (images.get(null)?.candidate) {
+        releaseCover();
+        const pending = images.get(null);
+        if (pending?.file || pending?.candidate) {
             const photo = new Image();
             photo.alt = state.draft.display_name || 'Recipe';
-            photo.src = images.get(null).candidate.image;
+            if (pending.file) coverObjectUrl = URL.createObjectURL(pending.file);
+            photo.src = coverObjectUrl || pending.candidate.image;
             cover.querySelector('img, .recipe-preview-no-image')?.replaceWith(photo);
+        } else if (pending?.mode === 'remove') {
+            const placeholder = document.createElement('span');
+            placeholder.className = 'recipe-preview-no-image';
+            placeholder.textContent = 'Image removed';
+            cover.querySelector('img')?.replaceWith(placeholder);
         }
+        if (pending) state.reading.sync();
         cover.append(image);
         const tags = one('.recipe-preview-tags');
         const assignmentLine = one('.recipe-preview-assignment');

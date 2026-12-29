@@ -41,6 +41,40 @@ const {retry,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
     page.on('console',m=>{ if (m.type()==='warning') errors.push(m.text().slice(0,120)); });
     const modal = page.locator('dialog.fra[open]');
     const button = (root,n)=>root.getByRole('button',{name:n,exact:true});
+    const detail = modal.locator('.fra-detail');
+    const summary = detail.locator('h3 + .fra-ingredient-summary');
+    const cremaText = 'Possible conflicts with your citric acid and gluten restrictions. Check the product label to verify.';
+    async function checkIngredientSummary() {
+        const before = reads;
+        await shield.click();
+        await modal.locator('.fra-overview-row').nth(1).click();
+        assert.equal(await detail.locator('h3').innerText(),'Crema');
+        assert.equal(await summary.locator('span').last().textContent(),cremaText);
+        assert.equal(await summary.locator('.fra-mark.amber [aria-hidden=true]').count(),1);
+        assert.equal(await detail.locator('.fra-ingredient-summary + .fra-muted').innerText(),'2 cups · 17 of 17 checks completed');
+        assert.deepEqual(await detail.locator('.fra-metrics strong').allTextContents(),['0','2','14','1']);
+        await page.evaluate(()=>document.fonts.ready);
+        for (const [width,height] of [[320,640],[375,812],[390,844],[430,932],[768,1024],[1024,768],[1440,900],[1920,1080]]) {
+            await page.setViewportSize({width,height});
+            for (const theme of ['light','dark']) {
+                await page.evaluate(mode=>window.aiPantryTheme.setPreference(mode),theme);
+                assert(await detail.evaluate(el=>{
+                    const p=el.querySelector('.fra-ingredient-summary');
+                    return [el,p,el.closest('dialog')].every(n=>n.scrollWidth<=n.clientWidth+1) &&
+                        p.getBoundingClientRect().top >= p.previousElementSibling.getBoundingClientRect().bottom &&
+                        p.getBoundingClientRect().bottom <= p.nextElementSibling.getBoundingClientRect().top;
+                }),theme+' '+width);
+                if ([390,1440].includes(width)) await screenshot('crema-'+width+'-'+theme);
+            }
+        }
+        await page.keyboard.press('Escape');
+        await modal.locator('.fra-overview-row').first().click();
+        assert.match(await summary.innerText(),/Unable to verify.*organic/);
+        assert.doesNotMatch(await summary.innerText(),/citric acid|gluten/);
+        await button(modal,'Close assessment').click();
+        assert.equal(reads,before);
+        assert.equal(ai,0);
+    }
     const matrix = button(modal,'Comparison Matrix');
     const path = '/recipe/edit?viewer_user_id=user-a&url='+encodeURIComponent('https://example.com/dish0')+'#recipe-preview';
     async function checkAssessmentEntry(fromEditor=false) {
@@ -183,7 +217,12 @@ const {retry,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
             const toolbar = dialog.locator('.fra-actions');
             const primary = await toolbar.locator('.fra-recheck').boundingBox();
             const more = await toolbar.locator('.fra-more-actions > summary').boundingBox();
-            assert(Math.abs(primary.y-more.y)<2,'Assessment actions should fit on one row');
+            // The optional scanner adds a fourth action. Keep the last two
+            // controls together when the toolbar wraps on a phone.
+            const analyze = await toolbar.locator('.fra-analyze').boundingBox();
+            const hasScanner = await toolbar.locator('.pkg-launch').isVisible();
+            assert(Math.abs(analyze.y-more.y)<2 && more.y-primary.y <= (hasScanner ? primary.height+8 : 2),
+                'Assessment actions should fit in the mobile toolbar');
             for (const [i,[label,usage]] of actions.entries()) {
                 if (i===2) await dialog.locator('.fra-more-actions > summary').tap();
                 const info = button(dialog,'About '+label.replace(/^↻ /,''));
@@ -262,6 +301,9 @@ const {retry,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
             await button(modal,'Retry incomplete checks').click();
             await modal.locator('.fra-info').filter({hasText:'9 of 9'}).waitFor({timeout:16000});
             await page.locator('.food-review-toggle[aria-label*="9 of 9"]').waitFor();
+            await modal.locator('.fra-overview-row').first().click();
+            assert.match(await summary.innerText(),/Possible conflict.*citric acid/);
+            assert.doesNotMatch(await summary.innerText(),/pending|incomplete|could not be completed/);
             assert.equal(ai,4);
             process.stdout.write(JSON.stringify({errors,confirmed}));
             return;
@@ -271,6 +313,7 @@ const {retry,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
         assert.match(await page.title(),/Recipe Preview|Papas a la Huanca/);
         await clean();
         assert.equal(await page.locator('vite-error-overlay,nextjs-portal').count(),0);
+        await checkIngredientSummary();
         await checkAssessmentEntry();
         await button(page.locator('.recipe-preview-heading'),'Back to Editor').click();
         await page.locator('#recipeEditForm #recipeEditAiToolsButton').waitFor();
@@ -327,6 +370,7 @@ const {retry,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
                 await cell.focus();
                 await cell.press('Enter');
                 assert(await modal.locator('.fra-detail').isVisible());
+                assert(await summary.isVisible());
                 await page.keyboard.press('Escape');
                 await matrix.waitFor();
                 assert(await grid.evaluate(n=>n.scrollLeft>0));
@@ -380,6 +424,8 @@ const {retry,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
         await shield.click();
         await modal.getByText('↻  Recheck').click();
         await modal.locator('.fra-overview-row').first().waitFor();
+        await modal.locator('.fra-overview-row').nth(1).click();
+        assert.equal(await summary.locator('span').last().textContent(),cremaText);
         await button(modal,'Close assessment').click();
         await page.locator('#recipeEditAiToolsButton').click();
         await page.locator('#recipeEditAiToolsMenu').getByRole('menuitem',{name:'Food Rule Assessment',exact:true}).click();
@@ -409,6 +455,8 @@ const {retry,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
         let resolveFirst, started, sequence=0;
         const first = new Promise(resolve=>{started=resolve;});
         const release = new Promise(resolve=>{resolveFirst=resolve;});
+        const longName = 'Ingredient-'+ 'a'.repeat(120);
+        const customRule = '<em data-rule>Custom & personal</em> '+ 'b'.repeat(160);
         await page.route('**/api/recipe_preview',async route=>{
             const i = ++sequence;
             const response = await route.fetch();
@@ -420,6 +468,8 @@ const {retry,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
                 const m = review.assessment.matrix;
                 m.summary.states = {completed:167,retry_required:3};
                 for (const row of m.rows.slice(0,3)) row.checks[0].processing='retry_required';
+                m.rows[4].ingredient = longName;
+                m.rows[4].checks.find(c=>c.status==='preference_unverified').label=customRule;
             }
             await route.fulfill({response,json:data});
         });
@@ -438,6 +488,19 @@ const {retry,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
         assert.match(await modal.locator('.fra-info').innerText(),/167 of 170/);
         assert.match(await modal.locator('.fra-notice').innerText(),/3 checks require retry/);
         assert.equal(await shield.locator('.food-review-count').textContent(),String(badge));
+        await modal.locator('.fra-overview-row').nth(1).click();
+        assert.match(await summary.innerText(),/Possible conflicts.*citric acid and gluten.*could not be completed/);
+        await page.keyboard.press('Escape');
+        await modal.locator('.fra-overview-row').nth(4).click();
+        assert.equal(await detail.locator('h3').innerText(),longName);
+        assert((await summary.textContent()).includes(customRule));
+        assert.equal(await detail.locator('[data-rule]').count(),0);
+        await page.setViewportSize({width:320,height:640});
+        assert(await detail.evaluate(n=>n.scrollWidth<=n.clientWidth+1 && n.scrollHeight>n.clientHeight));
+        await detail.locator('details').last().scrollIntoViewIfNeeded();
+        assert(await detail.evaluate(n=>n.scrollTop>0));
+        await page.setViewportSize({width:1920,height:1080});
+        await page.keyboard.press('Escape');
         await matrix.click();
         await modal.getByLabel('Assessment status',{exact:true}).selectOption('retry_required');
         assert.equal(await modal.locator('.fra-cell').count(),3);

@@ -112,6 +112,13 @@ const {cookie,files,large,previous,retrySetup,unclear} = JSON.parse(fs.readFileS
             return;
         }
         if (large || previous || retrySetup) {
+            const summary = assessment.locator('.fra-ingredient-summary');
+            if (large) {
+                await page.locator('.food-review-toggle').first().click();
+                await assessment.locator('.fra-overview-row').first().click();
+                assert.doesNotMatch(await summary.innerText(),/Confirmed conflict.*wheat/);
+                await btn(assessment,'Close assessment').click();
+            }
             if (retrySetup) {
                 let first=true;
                 await page.route('**/api/food_rules/questions',route=>{
@@ -171,6 +178,10 @@ const {cookie,files,large,previous,retrySetup,unclear} = JSON.parse(fs.readFileS
             await applyAndReturn('conflict');
             await assessment.locator('.pkg-count').first().waitFor();
             assert.equal(await assessment.locator('.pkg-count').count(),1);
+            if (large) {
+                await assessment.locator('.fra-overview-row').first().click();
+                assert.match(await summary.innerText(),/Confirmed conflict.*wheat/);
+            }
             if (previous) {
                 assert.equal(submissions.length,2);
                 for (const [product] of submissions)

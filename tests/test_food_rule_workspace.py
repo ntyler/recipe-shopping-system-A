@@ -1,6 +1,8 @@
 """Synthetic preview regression. All persistence uses the temporary rules_app."""
 import json
 from pathlib import Path
+import shutil
+import subprocess
 import time
 
 import pytest
@@ -48,6 +50,7 @@ def reference(tmp_path, reviewed, rules_app):
         (data_dir(tmp_path) / "food_rules.json").write_text(json.dumps(rules), encoding="utf-8")
         items = [dict(ingredient=n, quantity=q, unit=u) for q, u, n in INGREDIENTS]
         items[0]["notes"] = "Waxy potatoes are recommended for creaminess."
+        items[1].update(ingredient_statement="Cream", may_contain="Citric acid, wheat")
         items[5]["preparation"] = items[8]["preparation"] = "to taste"
         edit.save_recipe_output(URL, dict(source_url=URL, recipe_title="Papas a la Huancaína",
             ingredients=items, cuisine="Peruvian", equipment=["Blender", "Large pot", "Medium saucepan"],
@@ -89,6 +92,9 @@ def test_reference_matrix(reference):
     assert matrix["summary"]["statuses"]["preference_unverified"] == 10
     assert matrix["summary"]["affected"] < matrix["summary"]["statuses"]["possible_conflict"]
     assert matrix["rows"][0]["checks"][0]["status"] == "no_evident_conflict"
+    crema = matrix["rows"][1]["checks"]
+    assert {c["label"] for c in crema if c["status"] == "possible_conflict"} == {"No citric acid", "No gluten"}
+    assert sum(c["status"] == "no_evident_conflict" for c in crema) == 14
     assert matrix["rows"][3]["checks"][7]["status"] == "possible_conflict"
     assert matrix["rows"][9]["checks"][0]["status"] == "possible_conflict"
     print("Synthetic summary", matrix["summary"])
@@ -215,6 +221,80 @@ def test_changed_assignments_and_active_terms(reference, tmp_path):
     a, b = duplicate["columns"][:2]
     assert a["id"] != b["id"] and a["key"] == b["key"]
     assert duplicate["rows"][0]["checks"][1]["status"] == "confirmed_conflict"
+
+
+def test_ingredient_summary_from_assessed_rows():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is needed to run the assessment summary helper")
+    module = Path(__file__).resolve().parents[1] / "PushShoppingList/static/js/food-rule-workspace.js"
+    assertions = r"""
+    import assert from 'node:assert/strict';
+    const cell = (status,label,category='avoid') => ({status,label,category,processing:'completed'});
+    const confirmed = label => cell('confirmed_conflict',label);
+    const possible = label => cell('possible_conflict',label);
+    const clear = cell('no_evident_conflict','No milk');
+    const unknown = cell('insufficient_information','No soy');
+    const preference = cell('preference_unverified','Organic','prefer');
+    const summarize = (checks,extra={},options={}) => ingredientSummary({checks,...extra},{rules:checks.length,...options});
+
+    assert.deepEqual(summarize([confirmed('No Milk')]),
+        {status:'confirmed_conflict',text:'Confirmed conflict with your milk restriction.'});
+    assert.match(summarize([confirmed('No milk'),confirmed('No MSG')]).text,/Confirmed conflicts.*milk and MSG restrictions/);
+    assert.match(summarize([possible('no Gluten')]).text,/Possible conflict with your gluten restriction/);
+    assert.deepEqual(summarize([preference,possible('no Gluten'),possible('No citric acid'),clear]),{
+        status:'possible_conflict',
+        text:'Possible conflicts with your citric acid and gluten restrictions. Check the product label to verify.'
+    });
+    assert.equal(summarize([possible('No gluten'),unknown,confirmed('Avoid dairy')]).text,
+        'Confirmed conflict with your dairy restriction. Possible conflict with your gluten restriction.');
+    assert.match(summarize([unknown,preference]).text,/More information.*soy/);
+    assert.match(summarize([preference]).text,/Unable to verify.*Organic/);
+    assert.match(summarize([{...preference,status:'preference_not_met'}]).text,/does not meet.*Organic/);
+    assert.match(summarize([clear]).text,/No conflicts identified/);
+    assert.equal(summarize([]).status,'not_applicable');
+    assert.equal(summarize([cell('not_applicable','Ignored')]).status,'not_applicable');
+    assert.equal(summarize([clear],{},{configuration_conflicts:['Different rules']}).status,'insufficient_information');
+
+    // Processing is independent of the locally assessed status.
+    for (const [processing, status] of [['pending','pending'],['processing','pending'],['failed','failed'],
+        ['retry_required','failed'],[undefined,'insufficient_information']]) {
+        assert.equal(summarize([{...clear,processing}]).status,status);
+        const warning = summarize([{...confirmed('No soy'),processing}]);
+        assert.equal(warning.status,'confirmed_conflict');
+        assert.match(warning.text,/soy.*(pending|completed|incomplete)/);
+    }
+    for (const state of ['failed','pending','unavailable','stale','missing'])
+        assert.notEqual(summarize([clear],{composition_state:state}).status,'no_evident_conflict');
+    for (const checks of [[clear],[],[null],[{}],[cell('old_status','legacy')],[cell('failed')]])
+        assert.notEqual(summarize(checks,{},{rules:2}).status,'no_evident_conflict');
+    assert.equal(ingredientSummary().status,'insufficient_information');
+    assert.equal(ingredientSummary({checks:42},{rules:1}).status,'insufficient_information');
+    assert.equal(summarize([cell('pending')]).status,'pending');
+    assert.equal(summarize([cell('failed')]).status,'failed');
+    assert.equal(summarize([cell('unknown')]).status,'insufficient_information');
+
+    // Preserve rule meaning, including missing requirements and custom labels.
+    const required = cell('confirmed_conflict','Certified organic only','require');
+    assert.equal(summarize([required]).text,'Confirmed conflict with your “Certified organic only” rule.');
+    assert.match(summarize([possible('No dairy unless fermented')]).text,/“No dairy unless fermented”/);
+    assert.match(summarize([{...possible(),potential:['gluten']}]).text,/gluten/);
+    assert.doesNotMatch(summarize([{...possible(),rule_id:'private-id',potential:42}]).text,/private-id|undefined/);
+    assert.equal(summarize([possible('no Gluten'),possible('  No   gluten ')]).text,
+                 summarize([possible('No gluten')]).text);
+    assert.equal(summarize([possible('Avoid milk'),confirmed('No dairy')],{},
+        {columns:[{key:'same'},{key:'same'}]}).text,'Confirmed conflict with your dairy restriction.');
+    const many = ['soy','milk','wheat','gluten','corn','eggs'].map(s=>possible('No '+s));
+    assert.match(summarize(many).text,/3 additional food rules\. Review the findings below\./);
+    const mixed = summarize([...many,confirmed('No peanuts'),confirmed('No MSG'),confirmed('No dairy')]);
+    assert.match(mixed.text,/^Confirmed conflicts.*1 additional food rule\. Possible conflicts.*5 additional food rules\.$/);
+    // A reviewed label can replace the original assessment in either direction.
+    assert.equal(summarize([{...clear,original_status:'possible_conflict'}]).status,'no_evident_conflict');
+    assert.equal(summarize([{...possible('No wheat'),original_status:'confirmed_conflict'}]).status,'possible_conflict');
+    """
+    result = subprocess.run([node, "--input-type=module"], input=module.read_text(encoding="utf8") + "\n" + assertions,
+                            capture_output=True, encoding="utf8", timeout=10)
+    assert result.returncode == 0, result.stderr
 
 
 def test_workspace_browser(reference, rules_app):

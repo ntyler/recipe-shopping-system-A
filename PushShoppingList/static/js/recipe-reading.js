@@ -350,7 +350,16 @@ function createRecipeReading(state, content) {
             recommendations.firstChild.append(all);
         }
     }
+    let coverButton;
+    function detachCoverViewer() {
+        const box = document.getElementById('recipeImageLightbox');
+        if (coverButton && box?.recipeImageLightboxTrigger === coverButton) {
+            closeRecipeImageLightbox({restoreFocus:false});
+        }
+        coverButton = null;
+    }
     function layout() {
+        detachCoverViewer();
         const lower = make('div','reading-lower');
         const notes = make('section','reading-notes');
         notes.append(one('[data-preview-notes]'));
@@ -428,7 +437,39 @@ function createRecipeReading(state, content) {
         };
         host.append(more);
     }
+    // The editor may have replaced the saved cover with a pending image.
+    // Bind the actual displayed photo, without altering the PDF template.
+    function bindCoverViewer() {
+        const image = one('[data-preview-image] > img');
+        if (!image || image.hidden) return;
+        const button = make('button','reading-expand-photo');
+        coverButton = button;
+        button.type = 'button';
+        button.title = 'View full-size image';
+        button.setAttribute('aria-label', button.title + ' — ' + image.alt);
+        button.setAttribute('aria-haspopup','dialog');
+        button.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg>';
+        button.hidden = !image.naturalWidth;
+        image.addEventListener('load', () => { button.hidden = false; });
+        image.addEventListener('error', () => { button.hidden = true; });
+        image.after(button);
+        button.onclick = async () => {
+            if (button.ariaBusy === 'true') return;
+            button.ariaBusy = 'true';
+            // Fall back to the standard lightbox if the optional module is offline.
+            const viewer = await import('./recipe-preview-zoom.js').catch(() => null);
+            button.removeAttribute('aria-busy');
+            if (button !== coverButton || !button.isConnected || button.hidden || image.hidden
+                || image.closest('[hidden]') || document.querySelector('dialog:modal')) return;
+            openRecipeImageLightbox(image, {
+                trigger: button,
+                title: state.draft.display_name || state.model.title,
+                setupViewer: viewer?.setupPhotoViewer,
+            });
+        };
+    }
     function finish() {
+        bindCoverViewer();
         counts();
         nutrients();
         const notes = one('[data-preview-notes]');
@@ -472,6 +513,7 @@ function createRecipeReading(state, content) {
         }
     }
     return {layout,finish,sync,counts,nutrients,loadRelated,plan,dispose() {
+        detachCoverViewer();
         setShortcuts(false);
         controller.abort();
         observer.disconnect();

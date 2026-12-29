@@ -133,6 +133,13 @@
     .fra-nav button { border: none; padding: 11px 2px; border-radius: 0; color: var(--app-muted); border-bottom: 3px solid transparent; }
     .fra-nav button[aria-pressed=true] { color: var(--fra-green); border-color: currentColor; }
     .fra-main, .fra-detail { min-height: 0; padding: 18px var(--pad) 24px; overflow: auto; overscroll-behavior: contain; }
+    .fra-detail { overflow-wrap: anywhere; }
+    .fra-detail h3 { margin-bottom: 5px; }
+    .fra .fra-ingredient-summary {
+        display: flex; align-items: flex-start; gap: 8px; margin-bottom: 6px;
+        font-weight: 500; line-height: 1.5;
+    }
+    .fra-ingredient-summary .fra-mark { flex: none; }
     .fra-mark { display: inline-flex; gap: 7px; align-items: center; font-weight: 600; font-size: 13px; }
     .fra-mark.red { color: var(--fra-red); }
     .fra-mark.amber { color: var(--fra-amber); }

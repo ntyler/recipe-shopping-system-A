@@ -69588,22 +69588,25 @@ function replaceSectionFromPage(nextPage, selector) {
     return false;
 }
 
-function ensureRecipeImageLightbox() {
+function ensureRecipeImageLightbox(modal = false) {
     let lightbox = document.getElementById("recipeImageLightbox");
 
+    // Inline ingredient viewers live inside an existing editor dialog. The
+    // standalone viewer needs its own top layer above the app navigation.
+    if (lightbox && modal) {
+        lightbox.remove();
+        lightbox = null;
+    }
     if (lightbox) {
         return lightbox;
     }
 
-    lightbox = document.createElement("div");
+    lightbox = document.createElement(modal ? "dialog" : "div");
     lightbox.id = "recipeImageLightbox";
     lightbox.className = "recipe-image-lightbox";
     lightbox.setAttribute("aria-hidden", "true");
     lightbox.innerHTML = `
-        <div class="recipe-image-lightbox-content"
-             role="dialog"
-             aria-modal="true"
-             aria-label="Enlarged recipe image">
+        <div class="recipe-image-lightbox-content">
             <button type="button"
                     class="recipe-image-lightbox-close"
                     onclick="closeRecipeImageLightbox()">Close</button>
@@ -69628,14 +69631,17 @@ function ensureRecipeImageLightbox() {
             </div>
         </div>
     `;
-    lightbox.addEventListener("click", event => {
-        if (
-            event.target === lightbox ||
-            event.target.classList.contains("recipe-image-lightbox-content")
-        ) {
-            closeRecipeImageLightbox();
-        }
-    });
+    if (!modal) {
+        const content = lightbox.querySelector(".recipe-image-lightbox-content");
+        content.setAttribute("role", "dialog");
+        content.setAttribute("aria-modal", "true");
+        content.setAttribute("aria-label", "Enlarged recipe image");
+        lightbox.addEventListener("click", event => {
+            if (event.target === lightbox || event.target === content) {
+                closeRecipeImageLightbox();
+            }
+        });
+    }
     document.body.appendChild(lightbox);
 
     return lightbox;
@@ -69688,12 +69694,15 @@ function runRecipeImageLightboxAction(button) {
     return false;
 }
 
-function openRecipeImageLightbox(image) {
+function openRecipeImageLightbox(image, {trigger, setupViewer, title} = {}) {
     if (!image || !image.src) {
         return;
     }
 
-    const lightbox = ensureRecipeImageLightbox();
+    if (document.querySelector("#recipeImageLightbox.open")) {
+        closeRecipeImageLightbox({restoreFocus: false});
+    }
+    const lightbox = ensureRecipeImageLightbox(Boolean(setupViewer));
     const lightboxImage = document.getElementById("recipeImageLightboxImage");
 
     if (!lightboxImage) {
@@ -69706,13 +69715,18 @@ function openRecipeImageLightbox(image) {
         lightboxHost.appendChild(lightbox);
     }
 
-    lightbox.recipeImageLightboxTrigger = image;
-    lightboxImage.src = image.dataset.fullSrc || image.currentSrc || image.src;
+    if (trigger) lightbox.recipeImageLightboxTrigger = trigger;
+    else lightbox.recipeImageLightboxTrigger = image;
+    if (!setupViewer) lightboxImage.src = image.dataset.fullSrc || image.currentSrc || image.src;
     lightboxImage.alt = image.alt || "Recipe image";
     syncRecipeImageLightboxActions(lightbox, image);
     lightbox.classList.add("open");
     lightbox.setAttribute("aria-hidden", "false");
     document.body.classList.add("image-lightbox-open");
+    if (setupViewer) {
+        lightbox.disposeViewer = setupViewer(lightbox, lightboxImage, image, title);
+        lightbox.showModal();
+    }
 
     const closeButton = lightbox.querySelector(".recipe-image-lightbox-close");
     if (closeButton) {
@@ -69729,6 +69743,12 @@ function closeRecipeImageLightbox(options = {}) {
     }
 
     const trigger = lightbox.recipeImageLightboxTrigger;
+    if (lightbox.disposeViewer) {
+        lightbox.disposeViewer();
+        delete lightbox.disposeViewer;
+        lightbox.close();
+        lightbox.remove();
+    }
     delete lightbox.recipeImageLightboxTrigger;
     delete lightbox.recipeImageLightboxActionTargets;
     lightbox.classList.remove("open");
@@ -69744,7 +69764,7 @@ function closeRecipeImageLightbox(options = {}) {
         lightboxImage.removeAttribute("src");
         lightboxImage.alt = "";
     }
-    if (lightbox.parentNode !== document.body) {
+    if (lightbox.isConnected && lightbox.parentNode !== document.body) {
         document.body.appendChild(lightbox);
     }
     if (options.restoreFocus !== false && trigger && trigger.isConnected) {
