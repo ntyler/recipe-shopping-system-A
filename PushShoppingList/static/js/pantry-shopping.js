@@ -6,6 +6,16 @@
     const esc = value => String(value ?? '').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
     const choices = {all:'All items',buy:'Need to buy',in:'In pantry',missing:'Missing',enough:'Have enough',check:'Check amount'};
     const pref = id => 'pantry-filter:'+JSON.stringify([viewer,id]);
+    const amountsKey = 'pantry-show-amounts:'+viewer;
+    let showAmounts = true;
+    try { showAmounts = localStorage.getItem(amountsKey)!=='0'; } catch { /* Use the default. */ }
+    function syncAmounts(show) {
+        showAmounts=show;
+        for (const box of document.querySelectorAll('[data-pb-amounts]')) box.checked=show;
+    }
+    window.addEventListener('storage',event=>{
+        if (event.key===amountsKey) syncAmounts(event.newValue!=='0');
+    });
     function selected(id) {
         const value=localStorage.getItem(pref(id));
         return Object.hasOwn(choices,value)?value:'all';
@@ -21,15 +31,19 @@
         const val=selected(list);
         return `<div class="pb-options"><label>Pantry<select data-pb-filter aria-label="Pantry filter">
             ${Object.entries(choices).map(([k,v])=>option(k,v+' ('+counts[k]+')',k===val)).join('')}</select></label>
-            ${counts.check?action('verify','Check pantry matches ('+counts.check+')','','pb-link'):''}
+            <div class="pb-display">
+                <label><input type="checkbox" data-pb-amounts ${showAmounts?'checked':''}>Show Have / Need</label>
+                ${counts.check?action('verify','Check pantry matches ('+counts.check+')','','pb-link'):''}
+            </div>
             ${drawer?'':action('finish','Finish shopping')}</div>`;
     }
     function caption(p) {
         if (!p) return '';
-        const text=p.filters.includes('check')?'Check amount'+(p.lots.length?' · Pantry match':''):
+        const check=p.filters.includes('check');
+        const text=check?'Check amount'+(p.lots.length?' · Pantry match':''):
             `Have ${p.have} · Need ${p.need}${p.reserved?' · '+p.reserved+' reserved':''}${p.packages!=null?' · Buy '+p.packages+' pkg':''}`;
-        return `<div class="pb-caption">${action('adjust',text,`data-key="${esc(p.key)}" aria-label="${esc(p.name+' · '+text+' · Review pantry')}"`,
-            p.filters.includes('check')?'pb-check':p.amount==='0'?'pb-good':'')}</div>`;
+        return `<div class="pb-caption${check?'':' pb-comparison'}">${action('adjust',text,`data-key="${esc(p.key)}" aria-label="${esc(p.name+' · '+text+' · Review pantry')}"`,
+            check?'pb-check':p.amount==='0'?'pb-good':'')}</div>`;
     }
     function details(p) {
         if (!p) return '';
@@ -39,6 +53,11 @@
             ${action('adjust','Review pantry',`data-key="${esc(p.key)}"`)}</div>`;
     }
     document.addEventListener('change',event=>{
+        if(event.target.matches('[data-pb-amounts]')) {
+            syncAmounts(event.target.checked);
+            try { localStorage.setItem(amountsKey,showAmounts?'1':'0'); } catch { /* Retain this page's choice. */ }
+            return;
+        }
         if(!event.target.matches('[data-pb-filter]')) return;
         const list=event.target.closest('[data-st-list]').dataset.stList;
         localStorage.setItem(pref(list),event.target.value);

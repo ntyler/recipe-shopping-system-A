@@ -2,6 +2,9 @@
 @media screen {
     [data-st-list] .pb-options { display:grid; gap:5px; min-width:0; }
     [data-st-list] .pb-options label { display:flex; align-items:center; gap:9px; color:var(--shop-accent); font-weight:650; font-size:.94rem; margin:0; }
+    [data-st-list] .pb-display {display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:0 12px;}
+    [data-st-list] .pb-display label {gap:7px; color:var(--app-text); font-size:.87rem; font-weight:500; min-height:26px; cursor:pointer;}
+    [data-st-list] .pb-display input[type=checkbox] {flex:none; width:16px; height:16px; margin:0; accent-color:var(--shop-fill); cursor:pointer;}
     [data-st-list] .pb-options select, #pantryReconcile :is(input:not([type=checkbox]),select) {
         font:inherit; min-width:0; max-width:100%; margin:0; flex:1; background:var(--app-surface);
         border:1px solid var(--app-border); border-radius:8px; color:var(--app-text); padding:7px 9px;
@@ -14,6 +17,7 @@
     [data-st-list] .pb-break div, #pantryReconcile .pb-result {display:flex;justify-content:space-between;gap:8px;}
     [data-st-list] .pb-break b {text-align:right;}
     [data-st-list] .pb-caption {display:flex; min-width:0; width:100%;}
+    [data-st-list]:has([data-pb-amounts]:not(:checked)) .pb-comparison {display:none;}
     [data-st-list] .pb-options button, [data-st-list] .pb-break button, #pantryReconcile button {
         cursor:pointer; box-sizing:border-box; color:var(--shop-accent); border:1px solid var(--app-border); border-radius:8px;
         background:transparent; font-weight:600; min-height:32px; padding:6px 10px; width:auto; height:auto;
@@ -69,7 +73,7 @@
     /* Keep the first screenful of quantities painted during asynchronous hydration. */
     #sectionView .sl-results .sl-block:nth-child(-n+12):has(.pb-caption) {content-visibility:visible;}
     #shoppingViewsSection [data-st-switch] .st-actions .pb-options {display:flex;gap:8px 14px;align-items:center;flex-wrap:wrap;order:5;flex:1 0 100%;}
-    #shoppingViewsSection .pb-options label {flex:1 0 220px;max-width:100%;}
+    #shoppingViewsSection .pb-options > label {flex:1 0 220px;max-width:100%;}
     #shoppingViewsSection .pb-options button {font-size:.87rem;}
     #pantryReconcile header h2 {text-align:left;}
     #pantryReconcile .pb-body .pb-pick[hidden] {display:none;}
@@ -82,4 +86,5 @@
 @media screen and (pointer:coarse) {
     #pantryReconcile :is(button,select,input:not([type=checkbox]),.pb-pick),[data-st-list] .pb-options select {min-height:44px;font-size:16px;}
     [data-st-list] .pb-caption button, #shopCart .pb-caption button {min-height:34px;}
+    [data-st-list] .pb-display label {min-height:40px;}
 }
