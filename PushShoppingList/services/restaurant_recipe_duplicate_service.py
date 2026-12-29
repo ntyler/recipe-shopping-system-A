@@ -731,6 +731,9 @@ def commit_restaurant_recipe_merge(restaurant_id, group_id, primary_record_key, 
         snapshot = _snapshot_paths(_transaction_paths(selected))
         try:
             merged = _merge_recipe_payload(primary, secondaries, field_choices or {})
+            from . import recipe_relationships as links
+            removed = [record["data"] for record in secondaries]
+            links.prepare_merge(active_user_id(), merged, removed)
             primary["path"].write_text(json.dumps(merged, indent=2, ensure_ascii=False), encoding="utf-8")
             secondary_urls = [_record_url(record) for record in secondaries]
             _reassign_cookbooks(_record_url(primary), secondary_urls, merged.get("recipe_title"))
@@ -754,6 +757,7 @@ def commit_restaurant_recipe_merge(restaurant_id, group_id, primary_record_key, 
                     "removed_recipe_urls": secondary_urls,
                 },
             )
+            links.reassign(active_user_id(), removed, merged)
         except Exception as exc:
             _restore_paths(snapshot)
             return {"ok": False, "error": f"Merge failed and was rolled back: {exc}"}
@@ -809,6 +813,8 @@ def commit_restaurant_recipe_delete(restaurant_id, group_id, recipe_record_key):
                     "shared_source_record_count": shared_source_record_count,
                 },
             )
+            from . import recipe_relationships as links
+            links.reassign(active_user_id(), [record["data"]])
         except Exception as exc:
             _restore_paths(snapshot)
             return {"ok": False, "error": f"Delete failed and was rolled back: {exc}"}

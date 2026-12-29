@@ -40,7 +40,7 @@ RECIPE_BUNDLES = {
     ),
     "js/recipe-preview.bundle.js": (
         "ingredient-choices", "meal-plan-schedule", "meal-plan-panel", "meal-plan-shopping",
-        "planner-recipes", "planner-stream", "planner-views", "recipe-preview-renderer", "recipe-related", "recipe-reading", "recipe-preview", "recipe-edit-guard",
+        "planner-recipes", "planner-stream", "planner-views", "recipe-preview-renderer", "recipe-relationships", "recipe-related", "recipe-reading", "recipe-preview", "recipe-edit-guard",
         "restaurant-editor",
     ),
     "js/recipe-editor.bundle.js": (

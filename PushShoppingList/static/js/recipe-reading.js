@@ -259,7 +259,7 @@ function createRecipeReading(state, content) {
         for (const input of planning.querySelectorAll('input')) if (!input.reportValidity()) return false;
         return {date:planning.querySelector('input').value,meal:planning.querySelector('select').value,servings:portions.valueAsNumber};
     }
-    const loadRelated = createRelatedRecipes(state, recommendations, make, signal);
+    const related = createRelatedRecipes(state, recommendations, make, signal);
     let coverButton;
     const photoActions = createRecipePhotoActions(state, edit, signal);
     function detachCoverViewer() {
@@ -422,7 +422,7 @@ function createRecipeReading(state, content) {
             }
         }
     }
-    return {layout,finish,sync,counts,nutrients,loadRelated,plan,dispose() {
+    return {layout,finish,sync,counts,nutrients,loadRelated:related.load,restoreLink:related.restore,plan,dispose() {
         detachCoverViewer();
         setShortcuts(false);
         controller.abort();

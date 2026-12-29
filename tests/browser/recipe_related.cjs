@@ -99,7 +99,7 @@
         await tabs.first().press('ArrowRight');
         assert.equal(await results.count(),2);
         assert.equal(await related.locator('.related-score').count(),0);
-        await tabs.last().click();
+        await tabs.nth(2).click();
         await related.locator('select').selectOption('Entrees');
         assert.equal(await results.count(),2);
         await first.getByText(/18.80 USD/).waitFor();
@@ -140,6 +140,6 @@
         mode='empty';
         await related.getByText('Retry').click();
         await related.getByText('No matching recipes in your library.').waitFor();
-        await tabs.last().click();
+        await tabs.nth(2).click();
         await related.getByText(/Link this recipe/).waitFor();
         assert.equal(saves,0);

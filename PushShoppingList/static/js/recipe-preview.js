@@ -1717,6 +1717,9 @@ async function applyRecipePreviewHistory(state, action, direction) {
     const value = undo ? action.before : action.after;
     const url = state.url;
     switch (action.kind) {
+        case 'relationship':
+            if (!state.reading) throw new Error('Open Recipe Preview to change this relationship.');
+            return state.reading.restoreLink(action,value);
         case 'shopping': {
             const data = await postRecipePreviewAction('/api/recipe_preview/shopping-list/history',
                 {operation_id:action.id, direction});

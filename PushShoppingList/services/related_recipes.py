@@ -230,7 +230,7 @@ class Dish:
         return ["main"] if courses & {"lunch", "dinner"} else []
 
 
-def dish(link, raw, stored, book, items, catalog, restaurants, user_id):
+def recipe_card(link, raw, stored, book, user_id):
     cover = raw.get("cover_image") or stored.get("cover_image")
     cover = cover if isinstance(cover, dict) else {}
     image = (urls.recipe_cover_image_url(link, variant="card", viewer_user_id=user_id)
@@ -252,6 +252,11 @@ def dish(link, raw, stored, book, items, catalog, restaurants, user_id):
                 rating=recipe_edit_service.normalize_recipe_rating(get("rating")),
                 image=image, cookbook=book or get("cookbook_name"), price=price,
                 section=section if key(section) not in IGNORE else "Other")
+    return card, prep, total
+
+
+def dish(link, raw, stored, book, items, catalog, restaurants, user_id):
+    card, prep, total = recipe_card(link, raw, stored, book, user_id)
     return Dish(card, classifications(link, raw, stored), ingredient_set(items, catalog),
                 prep, total, *restaurant(raw, stored, restaurants))
 
@@ -380,7 +385,23 @@ def cookbook_rows(keys):
     return rows
 
 
-def recommendations(url, user_id, selections=None):
+def unique_keys(records, target):
+    """Prefer the current record when multiple library entries identify the same recipe."""
+    seen = set()
+    for k in [target, *sorted(records.keys() - {target})]:
+        raw = records[k][1]
+        ids = {("id", text(raw[f])) for f in ("recipe_uuid", "recipe_id", "canonical_recipe_id", "id")
+               if text(raw.get(f))}
+        ids.add(("url", k))
+        canonical = urls.normalize_recipe_url_key(text(raw.get("canonical_url")))
+        if canonical:
+            ids.add(("url", canonical))
+        if not seen & ids:
+            seen.update(ids)
+            yield k
+
+
+def recommendations(url, user_id, selections=None, *, include_links=False):
     records = library_records(user_id)
     target = urls.normalize_recipe_url_key(url)
     if target not in records:
@@ -396,23 +417,20 @@ def recommendations(url, user_id, selections=None):
 
     current = build(target)
     others = []
-    seen = set()
-    for k in [target, *sorted(records.keys() - {target})]:
-        raw = records[k][1]
-        ids = {("id", text(raw[f])) for f in ("recipe_uuid", "recipe_id", "canonical_recipe_id", "id")
-               if text(raw.get(f))}
-        ids.add(("url", k))
-        canonical = urls.normalize_recipe_url_key(text(raw.get("canonical_url")))
-        if canonical:
-            ids.add(("url", canonical))
-        if seen & ids:
-            continue
-        seen.update(ids)
+    for k in unique_keys(records, target):
         if k != target:
             row = build(k)
             if row.card["title"] and row.card["title"] != row.card["url"]:
                 others.append(row)
-    return rank(current, others)
+    result = rank(current, others)
+    if include_links:
+        from .recipe_relationships import projection
+        try:
+            result["links"] = projection(user_id, target, records, cookbook)
+        except (sqlite3.Error, OSError):
+            # Keep the three recommendation tabs usable if private storage is offline.
+            result["links"] = dict(unavailable=True, error="Could not load linked recipes.")
+    return result
 
 
 def review_cards(user_id, links):

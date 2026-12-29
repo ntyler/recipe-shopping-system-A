@@ -11655,6 +11655,7 @@ def save_recipe_output_to_path(
     url="",
     previous_url="",
     new_artifact_paths=(),
+    identity_only=False,
 ):
     json_path = Path(os.fspath(json_path))
 
@@ -11671,7 +11672,7 @@ def save_recipe_output_to_path(
         return json_path
 
     previous_assessment_source = None
-    if has_request_context() and not g.get("reapplying_food_rules"):
+    if not identity_only and has_request_context() and not g.get("reapplying_food_rules"):
         from . import ingredient_assessments
         if ingredient_assessments.snapshot().get("enabled") and (previous_url or url):
             try:
@@ -11702,7 +11703,7 @@ def save_recipe_output_to_path(
     if has_request_context():
         # Rebuild on the next lookup so collision detection remains correct.
         g._recipe_edit_output_index = None
-        if isinstance(recipe_data, dict) and recipe_data.get("ingredients") and not g.get("reapplying_food_rules"):
+        if not identity_only and isinstance(recipe_data, dict) and recipe_data.get("ingredients") and not g.get("reapplying_food_rules"):
             from .ingredient_assessment_jobs import on_import
             on_import(recipe_data, previous_assessment_source)
     return json_path

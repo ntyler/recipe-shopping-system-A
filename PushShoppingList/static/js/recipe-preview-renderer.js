@@ -34,6 +34,8 @@ function recipePreviewIcon(name) {
         cookbook: '<path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/>',
         store: '<path d="M2 4h3l3 12h11l3-9H6"/><circle cx="9" cy="20" r="1"/><circle cx="18" cy="20" r="1"/>',
         plus: '<path d="M12 5v14M5 12h14"/>',
+        chain: '<path d="m10 14 4-4m-6 2-2 2a4 4 0 0 0 6 6l3-3m1-5 2-2a4 4 0 0 0-6-6L9 7"/>',
+        unlink: '<path d="m8 12-2 2a4 4 0 0 0 6 6l3-3m1-5 2-2a4 4 0 0 0-6-6L9 7M3 3l18 18"/>',
         minus: '<path d="M5 12h14"/>',
         clock: '<circle cx="12" cy="13" r="8"/><path d="M12 9v5l3 2M9 2h6M12 2v3"/>',
         cook: '<path d="M5 10h14v10H5zM3 10h18M8 6h8M12 3v3M2 13h3M19 13h3"/>',

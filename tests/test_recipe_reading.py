@@ -45,3 +45,30 @@ def test_related_recipe_cards(monkeypatch, tmp_path):
     run_quick_edit(monkeypatch, tmp_path, script.read_text(encoding="utf-8"),
                    recipe_title="Aguadito de Pollo", direct_preview=True, has_touch=True)
 
+
+def test_manual_recipe_links(monkeypatch, tmp_path):
+    import test_recipe_preview_quick_edit as quick
+    from test_recipe_save_backend import seed_recipe, RECIPE_SAVE_TEST_USER_ID
+
+    ingredients = [{"ingredient": "chicken thighs", "quantity": 2, "unit": "pieces"}]
+    monkeypatch.setattr(quick, "seed_recipe", lambda url, **data:
+                        seed_recipe(url, main_ingredient="Chicken", cuisine="Peruvian", **data))
+
+    def library():
+        saved = ["https://example.test/quick-edit"]
+        for i, name in enumerate(("Caldo de Gallina", "Pollo Saltado", "Parihuela", "Aji de Gallina")):
+            saved.append(f"https://example.test/link-{i}")
+            seed_recipe(saved[-1], recipe_id=f"stable-{i}", recipe_title=name, rating=4,
+                        meal_type="Dinner", cuisine="Peruvian", cookbook_name="Pisco Mar",
+                        ingredients=ingredients, main_ingredient="Chicken",
+                        prep_time="10 min", cook_time="20 min",
+                        cover_image={"url": f"/static/links-{i}.png"})
+        monkeypatch.setattr(recipe_url_service, "load_recipe_urls_for_owner",
+                            lambda user_id: saved if user_id == RECIPE_SAVE_TEST_USER_ID else [])
+
+    script = Path(__file__).parent / "browser" / "recipe_links.cjs"
+    run_quick_edit(monkeypatch, tmp_path, script.read_text(encoding="utf-8"),
+                   recipe_title="Aguadito de Pollo", direct_preview=True, has_touch=True,
+                   cover_image={"url": "/static/links-cover.png"}, setup_masters=library,
+                   ingredients=ingredients)
+

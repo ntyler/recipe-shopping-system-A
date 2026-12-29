@@ -176,6 +176,7 @@ from PushShoppingList.services.recipe_edit_service import load_recipe_output
 from PushShoppingList.services.recipe_edit_service import load_recipe_output_metadata, recipe_metadata_reader
 from PushShoppingList.services.recipe_edit_service import save_recipe_output
 from PushShoppingList.services.recipe_edit_service import delete_generated_recipe_pdf_for_recipe_deletion
+from PushShoppingList.services.recipe_relationships import discard_purged
 from PushShoppingList.services.product_selection_service import product_choices_by_item
 from PushShoppingList.services.product_selection_service import store_price_cells_for_item
 from PushShoppingList.services.rules_display_service import load_rules_display
@@ -7807,6 +7808,7 @@ def purge_cookbook_route(cookbook_id):
         for recipe_url in recipe_urls:
             remove_recipe_and_unused_ingredients(recipe_url)
             remove_recipe_url(recipe_url)
+        discard_purged(recipe_urls)
         cleanup_warnings = generated_pdf_cleanup_warnings(recipe_urls)
     except ValueError as err:
         status = 400 if "cannot be purged" in str(err).lower() else 404
@@ -7850,6 +7852,7 @@ def purge_cookbook_recipes_route(cookbook_id):
             for recipe_url in recipe_urls:
                 remove_recipe_and_unused_ingredients(recipe_url)
                 remove_recipe_url(recipe_url)
+            discard_purged(recipe_urls)
             cleanup_warnings = generated_pdf_cleanup_warnings(recipe_urls)
     except ValueError as err:
         status = 400 if "unclassified" in str(err).lower() else 404
@@ -7919,6 +7922,7 @@ def purge_selected_cookbook_recipes_route(cookbook_id):
         for recipe_url in recipe_urls:
             remove_recipe_and_unused_ingredients(recipe_url)
             remove_recipe_url(recipe_url)
+        discard_purged(recipe_urls)
         cleanup_warnings = generated_pdf_cleanup_warnings(recipe_urls)
     except ValueError as err:
         return jsonify({"ok": False, "error": str(err)}), 400

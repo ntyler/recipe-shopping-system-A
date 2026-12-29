@@ -5017,13 +5017,37 @@ def recipe_preview_related():
         selections = payload.get("ingredient_option_selections", {})
         if not isinstance(selections, dict) or not all(isinstance(v, str) for v in selections.values()):
             abort(400)
-        return jsonify(related_recipes.recommendations(payload["url"], viewer, selections)), 200, private
+        from PushShoppingList.services.user_management_service import csrf_token
+        result = related_recipes.recommendations(payload["url"], viewer, selections, include_links=True)
+        if "links" in result:
+            result["links"]["csrf"] = csrf_token()
+        return jsonify(result), 200, private
     # Older preview clients still send just the displayed tags.
     tags = payload.get("tags")
     if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
         abort(400)
     matches = related_previews(payload["url"], {"tags": tags}, viewer)
     return jsonify(related=matches), 200, private
+
+
+@recipe_bp.post("/api/recipe_preview/related/links")
+def recipe_preview_relationships():
+    from PushShoppingList.routes.account_routes import same_origin
+    from PushShoppingList.services import recipe_relationships as links
+    from PushShoppingList.services.user_management_service import valid_token
+
+    viewer = (current_public_user() or {}).get("user_id")
+    if (not viewer or request.args.get("viewer_user_id") != viewer or not same_origin()
+            or not valid_token(request.headers.get("X-CSRF-Token"))):
+        abort(403)
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        abort(400)
+    private = {"Cache-Control": "private, no-store"}
+    try:
+        return jsonify(links.handle(viewer, payload)), 200, private
+    except links.LinkError as exc:
+        return jsonify(error=str(exc)), exc.status, private
 
 
 @recipe_bp.post("/api/recipe_preview/related/reviews")
@@ -5639,6 +5663,8 @@ def purge_recipe_route():
         purge_recipe_from_all_cookbooks(url)
         remove_recipe_and_unused_ingredients(url)
         remove_recipe_url(url)
+        from PushShoppingList.services.recipe_relationships import discard_purged
+        discard_purged([url])
         pdf_cleanup = delete_generated_recipe_pdf_for_recipe_deletion(url)
     except Exception as exc:
         if wants_json:
