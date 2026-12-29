@@ -888,6 +888,12 @@
 
         async function bought() {
             const version = panel("Move Bought Items to Pantry");
+            if (window.PantryShopping && window.shoppingQuantityToken) {
+                body.append(node("p","Check off bought items on your list or select them when you finish shopping."),
+                    btn("Finish shopping",()=>{ close(); window.PantryShopping.finish("current"); },"pw-primary"),
+                    btn("Open shopping list",()=>{ close(); location.assign("/shopping-lists"); }));
+                return;
+            }
             const placeholder = lazySectionElement("recipe-view");
             if (placeholder && placeholder.dataset.lazyLoaded !== "1") {
                 body.append(node("p","Checking your shopping list…"));

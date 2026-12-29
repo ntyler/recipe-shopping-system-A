@@ -329,7 +329,11 @@
             index=i;
             original=existing;
             const item=existing?.entry||draft.additions[i]||{};
+            const extra=item.pantry_intent?item.pantry_intent==='extra':
+                item.buy_extra||item.extra_number||item.display_name||existing?.row?.sources?.length>1;
             frame(i<0&&!existing?'Add item':'Edit item',`<form class="le-form">${fields(item)}${datalists()}
+                ${existing?`<label>Pantry<select name="pantry_intent"><option value="stock">Use available pantry inventory</option>
+                    <option value="extra" ${extra?'selected':''}>Buy extra</option></select></label>`:''}
                 <div data-duplicate></div><small>A number without a unit means each. Leave the quantity blank if unknown.</small></form>`,
                 cancel+button('insert',quick?'Add to list':i>=0||existing?'Done':'Add item','shop-primary'));
             find('form').dataset.placement=item.placement || (item.section?'manual':'automatic');

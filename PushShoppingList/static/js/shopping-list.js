@@ -161,7 +161,10 @@
         document.addEventListener("click", event=>{
             if (event.target.closest("[data-st-mode]")) invalidateDetached();
         });
-        window.addEventListener("shopping-quantities-applied",invalidateDetached);
+        window.addEventListener("shopping-quantities-applied",event=>{
+            invalidateDetached();
+            if (data && event.detail==="current") void layer("amounts");
+        });
         root.addEventListener("keydown", event => {
             if (event.target.matches(".sl-block .item-text") && [" ","Enter"].includes(event.key)) {
                 event.preventDefault();
@@ -441,6 +444,7 @@
         const groups = new Map();
         view.counts = new Map();
         for (const row of view.rows) {
+            if (view.name==="section" && window.PantryShopping?.visible(row.amount?.pantry,"current")===false) continue;
             if (term && !row.text.includes(term)) continue;
             const id = JSON.stringify([row.store,row.section]);
             if (!groups.has(id)) groups.set(id,[]);
@@ -451,8 +455,9 @@
             if (view.order) group.sort((a,b)=>(view.order==="desc"?-1:1)*a.name.localeCompare(b.name));
         }
         const rows = [...groups.values()].flat();
-        count.textContent = !rows.length ? (term?"No matching items":"Your list is empty") :
-            (term?rows.length+" of ":"")+view.rows.length+" items";
+        const filtering=term || rows.length!==view.rows.length;
+        count.textContent = !rows.length ? (filtering?"No matching items":"Your list is empty") :
+            (filtering?rows.length+" of ":"")+view.rows.length+" items";
         view.mounted = data;
         view.summary = count.textContent;
         view.collection.render(rows,reset,false,null,(subset,nodes)=>groupPage(view,subset,nodes));
@@ -619,7 +624,12 @@
         section.shoppingRows = groups;
         section.querySelector("[data-st-switch]").innerHTML=ShoppingTotals.switcher("current",groups);
         chunks(changed,quantity);
+        const filter=section.querySelector("[data-pb-filter]");
+        if (filter && filter.value!=='all') render(list("section"),true);
     }
+    window.addEventListener("pantry-filter",e=>{
+        if(data && e.detail==="current" && active==="section") render(list("section"),true);
+    });
     async function layer(view) {
         const version = epoch;
         const serial = view==="amounts" ? ++amountRequest : null;

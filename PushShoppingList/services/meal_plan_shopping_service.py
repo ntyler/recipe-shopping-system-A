@@ -20,7 +20,7 @@ from PushShoppingList.services import shopping_list_service as shopping
 from PushShoppingList.services import food_rules_service as food
 from PushShoppingList.services.ingredient_option_service import ingredient_name, resolve_ingredient_requirements
 from PushShoppingList.services.item_state_service import load_item_state
-from PushShoppingList.services.pantry_service import load_pantry_inventory, normalize_ingredient_name, pantry_item_lifecycle_status
+from PushShoppingList.services.pantry_service import load_pantry_inventory, pantry_item_lifecycle_status
 from PushShoppingList.services.purchase_mapping_service import normalize_item_key, purchase_mapping_for_recipe_ingredient
 from PushShoppingList.services.recipe_quantity_service import (
     format_quantity_display, load_saved_recipe_output, recipe_base_servings, scale_quantity,
@@ -142,11 +142,18 @@ def _aggregate(contributions):
     return sorted(items.values(), key=lambda item: item["name"].casefold())
 
 
-def _source_requirements(kind, record, meals, state):
+def _source_requirements(kind, record, meals, state, *, recipes=None):
     from .ingredient_relationships import EVIDENCE_FIELDS
 
     url = record["recipe_url"]
-    recipe = load_saved_recipe_output(url)
+    if recipes is None:
+        recipe = load_saved_recipe_output(url)
+    elif all(m.get("ingredients") and m.get("ingredient_base_servings") for m in meals):
+        recipe = {"servings": meals[0]["ingredient_base_servings"]}
+    else:
+        if url not in recipes:
+            recipes[url] = load_saved_recipe_output(url)
+        recipe = recipes[url]
     if not recipe:
         raise ShoppingPlanError(f"Save or restore {record['recipe_name']} before shopping for it.")
     live_yield = plans.planned_servings_from_yield(recipe_base_servings(recipe))
@@ -273,7 +280,8 @@ def _review_people(contributions):
 
 
 def review_meal_plan_shopping(selection):
-    normalized, selected, week = _selection(selection, plans.load_meal_plan())
+    plan = plans.load_meal_plan()
+    normalized, selected, week = _selection(selection, plan)
     state = load_item_state()
     contributions, blockers, blocked_sources = [], [], []
     for kind, record, meals in selected:
@@ -289,16 +297,20 @@ def review_meal_plan_shopping(selection):
                 "date_from": min(meal["date"] for meal in meals), "date_to": max(meal["date"] for meal in meals),
                 "error": str(exc),
             })
-    pantry_items = load_pantry_inventory().get("items", [])
+    from . import pantry_balance, shopping_totals
     items = _aggregate(contributions)
+    rows = shopping_totals.saved_groups(items, contributions)
+    projected = pantry_balance.reconcile(rows, "plan-review", inventory=load_pantry_inventory(),
+                                         sources=pantry_balance.plan_sources(plan, state))
+    by_id = {uid: row["pantry"] for row in rows for uid in row["ids"]}
     for item in items:
-        name_key = normalize_ingredient_name(item["name"])
+        item["pantry"] = by_id[item["id"]]
+        matches = (projected.items[uid] for uid in item["pantry"]["lots"])
         item["pantry_matches"] = [{"id": row["id"], "name": row.get("ingredient_name") or row.get("product_name"),
                                   "quantity": row.get("quantity"), "unit": row.get("unit", ""), "status": row.get("status", "available"),
                                   "expiration_date": row.get("expiration_date", ""),
                                   "condition": pantry_item_lifecycle_status(row)["label"]}
-                                 for row in pantry_items if row.get("status") != "used" and _positive_stock(row.get("quantity"))
-                                 and normalize_ingredient_name(row.get("normalized_name") or row.get("ingredient_name") or row.get("product_name")) == name_key]
+                                 for row in matches]
         item["included"] = True
     warnings = []
     if week and any(source["kind"] == "batch" and (source["date_from"] < week.isoformat() or source["date_to"] > (week + timedelta(days=6)).isoformat()) for source in contributions):
@@ -384,6 +396,12 @@ def shopping_plan_detail(list_id, *, include_groups=False):
         decorate(detail["groups"], record)
         decorate(detail["items"], record)
         detail["groups"] = purchase_rows(detail["groups"], inputs)
+        from .pantry_balance import reconcile
+        packages = {uid: dict(p) for uid, p in record.get("packages", {}).items()}
+        reconcile([*packages.values(), *detail["groups"]], list_id)
+        for item in detail["items"]:
+            if item["id"] in packages:
+                item["pantry"] = packages[item["id"]]["pantry"]
         detail["item_count"] = len(detail["groups"]) + len(record.get("packages", {}))
     return detail
 

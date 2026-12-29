@@ -291,6 +291,7 @@
                 if (!row) return;
                 const group = el.closest('.st-group');
                 const {amount,details} = breakdown(row,list);
+                group.querySelector('.pb-caption')?.remove();
                 group.querySelector('.st-sources').outerHTML = details;
                 el.outerHTML = amount;
             });

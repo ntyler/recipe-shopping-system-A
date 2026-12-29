@@ -22850,6 +22850,10 @@ function checkedShoppingItemsForPantry() {
 }
 
 async function moveBoughtItemsToPantry(button) {
+    if (window.PantryShopping && window.shoppingQuantityToken) {
+        window.PantryShopping.finish('current');
+        return false;
+    }
     const items = checkedShoppingItemsForPantry();
 
     if (!items.length) {

@@ -22,6 +22,7 @@
         return `<div class="st-actions"><div class="st-switch" role="group" aria-label="Shopping quantities">
             ${['Combined','Detailed'].map(text => `<button type="button" data-st-mode="${text.toLowerCase()}"
             aria-pressed="${mode(list)===text.toLowerCase()}">${text}</button>`).join('')}</div>
+            ${window.PantryShopping?.filter(list,rows,drawer)||''}
             ${drawer?`<details class="le-tools" ${sessionStorage.getItem('shop-tools:'+viewer)==='open'?'open':''}>
                 <summary>${sparkle} Quantity tools</summary>`:''}
             <button type="button" class="st-estimate" data-estimate="bulk" aria-controls="shoppingReview" ${count?'':'hidden'}>
@@ -61,7 +62,7 @@
     function breakdown(row, list, deferDetails=false) {
         // Native retail package labels already contain the purchased count.
         if (!row.primary && !row.totals?.length && !row.qualification && !row.sources?.length && !row.amount) {
-            return {amount:'', details:''};
+            return {amount:'', details:window.PantryShopping?.caption(row.pantry)||''};
         }
         const id = JSON.stringify([row.section, row.name, row.ids || (row.positions && row.members)]);
         const open = exceptions.get(list)?.get(id) ?? (mode(list)==='detailed');
@@ -76,9 +77,13 @@
         };
         const warning = '<span class="st-warning" aria-hidden="true">⚠</span>';
         const state = {partial:'Incomplete quantity', estimated:'Estimated quantity', accepted:'Accepted estimate',manual:'Manual total'}[status];
-        const label = [row.display_name || row.name,state,display,'quantity details'].filter(Boolean).join(', ');
-        const amounts = `<span class="st-lines">${status==='review'?warning:''}<b>${esc(display)}</b>${status==='partial'?warning:''}</span>`;
-        if (!row.sources?.length && !totals.length && !explanation) return {amount:amounts, details:''};
+        const pantry=row.pantry;
+        const quantity=pantry?.buy ? (pantry.amount==='0'?'Enough in pantry':'Buy '+pantry.buy)+', need '+pantry.need : display;
+        const label = [row.display_name || row.name,state,quantity,'quantity details'].filter(Boolean).join(', ');
+        const indicator=pantry?.amount==='0'?'✓ Enough':pantry?.buy;
+        const amounts = `${pantry?.buy && pantry.amount!=='0'?'<small class="pb-buy">Buy</small>':''}<span class="st-lines">${status==='review'?warning:''}<b>${esc(indicator||display)}</b>${status==='partial'?warning:''}</span>`;
+        const caption=window.PantryShopping?.caption(pantry)||'';
+        if (!row.sources?.length && !totals.length && !explanation) return {amount:amounts, details:caption};
         const approved = status==='accepted' || status==='manual';
         const edit = status==='review' && row.quantity_version;
         const info = row.quantity_version && (approved || ['partial','review'].includes(status)) ? esc(JSON.stringify({name:row.display_name || row.name,id:row.quantity_id,
@@ -90,8 +95,10 @@
             aria-label="${esc(label)}">${edit?'':amounts}</button></span>`;
         // The combined cart already carries the complete source data for the
         // review. Build hidden links and controls only when first expanded.
-        if (deferDetails && !open && info && row.primary)
-            return {amount, details:'<div class="st-sources" data-pending-details hidden></div>'};
+        if (deferDetails && !open && info && row.primary) {
+            const stored=pantry?esc(JSON.stringify(pantry)):'';
+            return {amount, details:caption+`<div class="st-sources" data-pending-details="${stored}" hidden></div>`};
+        }
         const subtotals = totals.length > 1 || (approved && totals.length) ? `<div class="st-basis">${totals.map(esc).join(' + ')}</div>` : '';
         const tools = info ? `<div class="st-decision">
             ${approved?`<strong>${status==='manual'?'Manual total':'Accepted estimate'}</strong>`:''}
@@ -101,7 +108,7 @@
         const hasManual = row.sources?.some(s=>s.addition);
         const total = hasManual && row.sources.length>1 && status==='exact'
             ? `<div class="st-purchase-total"><strong>Total</strong><strong>${esc(display)}</strong></div>` : '';
-        const details = `<div class="st-sources" ${open?'':'hidden'}>${tools}${subtotals}${reason}<ul>${(row.sources||[]).map(source=>{
+        const details = caption+`<div class="st-sources" ${open?'':'hidden'}>${tools}${subtotals}${reason}<ul>${(row.sources||[]).map(source=>{
             const prefix = source.kind==='meal_plan' && !/^Meal plan\b/i.test(source.label) ? 'Meal plan · ' : '';
             const link = source.addition ? 'Manual addition' : prefix+sourceLink(source);
             const editAddition = source.addition?.source ?
@@ -111,7 +118,7 @@
             const notes = sourceNotes(source);
             return `<li><span>${link}${editAddition}${original?`<small>${esc(source.ingredient)}</small>`:''}</span>
                 <span>${esc(source.display_quantity || source.quantity)}${notes?`<small>${esc(notes)}</small>`:''}${source.note?`<em>${esc(source.note)}</em>`:''}</span></li>`;
-        }).join('')}</ul>${total}</div>`;
+        }).join('')}</ul>${total}${window.PantryShopping?.details(pantry)||''}</div>`;
         return {amount, details};
     }
     function expand(button, open) {
@@ -121,6 +128,10 @@
         if (open && details.hasAttribute('data-pending-details')) {
             const row = JSON.parse(button.closest('[data-quantity-info]').dataset.quantityInfo);
             const list = button.closest('[data-st-list]').dataset.stList;
+            if (details.dataset.pendingDetails) {
+                row.pantry=JSON.parse(details.dataset.pendingDetails);
+                group.querySelector('.pb-caption')?.remove();
+            }
             details.outerHTML = breakdown({...row,quantity_id:row.id,quantity_version:row.version},list).details;
             details = group.querySelector('.st-sources');
         }
@@ -170,6 +181,7 @@
         document.querySelectorAll('[data-shopping-count]').forEach(el=>{el.textContent=groups.length;});
         groups.forEach(group=>{
             const row = JSON.parse(group.dataset.stGroup);
+            group.hidden = window.PantryShopping?.visible(row.pantry,'current')===false;
             const target = group.querySelector('.st-summary strong, .item-main-line .item-text');
             if(row.manual_added && target) {
                 const mark=()=>target.insertAdjacentHTML('afterend',window.ShoppingSections.marker(row));
@@ -208,7 +220,7 @@
         const byId = new Map(list.items.map((item,i)=>[item.id,i]));
         const rows = list.items.flatMap((item,i)=>!list.groups || !item.sources?.length ? [i] : []).concat(groups);
         function html(row) {
-            if (typeof row === 'number') return renderItem(list.items[row],row);
+            if (typeof row === 'number') return renderItem(list.items[row],row)+(window.PantryShopping?.caption(list.items[row].pantry)||'');
             const {amount,details} = breakdown(row,list.id,true);
             const members = row.ids.map(id=>byId.get(id));
             const controls = members.map(i=>renderItem(members.length===1 ?
@@ -222,11 +234,20 @@
         const container = document.createElement('div');
         container.dataset.stList = list.id;
         container.shoppingRows = groups;
-        container.innerHTML = switcher(list.id,groups)+'<div class="meal-shopping-list-editor"></div>';
+        const projected=row=>typeof row==='number'?list.items[row]:row;
+        container.innerHTML = switcher(list.id,rows.map(projected))+'<div class="meal-shopping-list-editor"></div>';
         root.append(container);
         const host = container.lastElementChild;
-        if (rows.length) stream(host,rows,html);
-        else host.textContent = 'This list has no items.';
+        function render() {
+            const target=document.createElement('div');
+            target.className=host.className;
+            container.lastElementChild.replaceWith(target);
+            const filtered=rows.filter(row=>window.PantryShopping?.visible(projected(row).pantry,list.id)!==false);
+            if (filtered.length) stream(target,filtered,html);
+            else target.textContent = rows.length?'No items match this filter.':'This list has no items.';
+        }
+        container.renderPantryFilter=render;
+        render();
     }
     window.ShoppingTotals = {mountCurrent, switcher, breakdown, saved, stream, status, esc, references,
         recipeUrl, sourceLink, sourceNotes};

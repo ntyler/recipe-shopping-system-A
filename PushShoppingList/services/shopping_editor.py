@@ -46,7 +46,11 @@ def _entry(data):
                 raise ValueError("Choose a unit from the list.")
         else:
             unit = "each"
+    intent = data.get("pantry_intent")
+    if intent not in (None, "stock", "extra"):
+        raise ValueError("Choose a pantry preference.")
     return dict(name=name, section=section, amount=amount, unit=unit,
+                **({"pantry_intent": intent} if intent else {}),
                 quantity=" ".join(filter(None, (amount, unit))), notes=_text(data.get("notes", ""), "notes", 300))
 
 
@@ -146,6 +150,7 @@ def _add(record, items, data, matches, suggestions, existing_extras):
     duplicate = matches.get(totals.identity(name))
     if duplicate:
         mode = data.get("mode")
+        entry["buy_extra"] = True
         if mode == "separate":
             i = 1
             while totals.identity(entry["name"]) in matches:

@@ -905,6 +905,7 @@ async function openIntegratedRecipePreview({history = true, quick = false, prefe
         <section class="recipe-preview-meal-planning" aria-labelledby="recipePreviewMealHeading">
             <div class="recipe-preview-section-heading"><h2 id="recipePreviewMealHeading">Meal Planning</h2>
                 <button type="button" data-preview-action="meal-plan" aria-haspopup="dialog" aria-controls="recipePreviewMealDialog">${recipePreviewIcon('calendar')}Add to Meal Plan</button>
+                <button type="button" data-preview-action="cooked" aria-haspopup="dialog">I cooked this</button>
                 <button type="button" data-preview-action="refresh-meals">Refresh</button>
                 <a href="/#mealPlannerPage">View Meal Planner</a></div>
             <p class="recipe-preview-status" data-preview-plans-status role="status" aria-live="polite"></p>
@@ -1460,6 +1461,7 @@ function recipePreviewPlannedMealHtml(meal) {
     const esc = escapeHtml, mealName = meal.meal_type[0].toUpperCase() + meal.meal_type.slice(1);
     return `<li><div class="recipe-preview-planned-meal-summary"><strong><time datetime="${escapeAttribute(meal.date)}">${esc(recipePreviewPlanDate(meal.date))}</time> · ${esc(mealName)}</strong>
         <span>${meal.planned_servings ? `${esc(String(meal.planned_servings))} servings` : 'Servings not set'}</span>
+        ${meal.batch_id?'':`<button type="button" data-pb="cook" data-ref="meal:${escapeAttribute(meal.id)}">I cooked this</button>`}
         <a href="/?meal_week=${encodeURIComponent(meal.date)}#mealPlannerPage">View in Meal Planner</a></div>
         ${recipePreviewFamilyPortionsHtml(meal)}
         ${meal.prep_notes ? `<p class="recipe-preview-prep-notes"><strong>Meal-prep notes</strong>${esc(meal.prep_notes)}</p>` : ''}</li>`;
@@ -1480,6 +1482,7 @@ function recipePreviewMealPlansHtml(result) {
         const steps = [...(batch.prep_steps || [])].sort((a, b) => a.date.localeCompare(b.date));
         return `<section class="recipe-preview-batch" aria-label="Meal prep batch">
             <div class="recipe-preview-section-heading"><h3>Meal prep · ${esc(String(batch.batch_servings))} servings</h3>
+                <button type="button" data-pb="cook" data-ref="batch:${escapeAttribute(batch.id)}">I cooked this batch</button>
                 <button type="button" data-preview-action="remove-batch" data-batch-id="${escapeAttribute(batch.id)}">Remove plan</button></div>
             <p class="recipe-preview-batch-balance">${esc(String(batch.allocated_servings))} servings planned · ${esc(String(batch.remaining_servings))} unassigned</p>
             ${batch.member_totals?.length ? `<p class="recipe-preview-batch-balance">${batch.member_totals.map(member => `${esc(member.name || member.name_snapshot || 'Family member')}: ${esc(String(member.servings))} servings`).join(' · ')}</p>` : ''}
@@ -1958,6 +1961,8 @@ async function handleRecipePreviewClick(event) {
             return;
         }
         case 'meal-plan': return openRecipePreviewMealPanel(state.reading.plan());
+        case 'cooked': return window.PantryShopping.cook({recipe:state.url,selections:state.selections,
+            servings:state.reading.plan()?.servings || recipeEditServingsParts(state.model.servings).number || 1});
         case 'remove-batch': return removeRecipePreviewBatch(button);
         case 'refresh-meals': return refreshRecipePreviewMeals();
         case 'add-note':

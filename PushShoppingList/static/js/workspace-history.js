@@ -226,6 +226,7 @@
         if (!frame) frame = requestAnimationFrame(()=>{frame=0;sync();});
     }
     async function refresh(target,result) {
+        if (['pantry','planner'].includes(target.area)) window.dispatchEvent(new Event('pantry-updated'));
         if (target.area === 'shopping') {
             if (Number.isInteger(result.list_count)) document.querySelectorAll('[data-shopping-list-count]').forEach(el=>el.textContent=result.list_count);
             await Promise.all([window.shoppingList?.ready() && window.shoppingList.refresh(), window.shoppingWorkspace?.refresh()]);
@@ -356,6 +357,9 @@
                 const [area,key,id] = JSON.parse(marker);
                 mayHaveHistory = true;
                 channel?.postMessage(area);
+                // Changes made in the planner or pantry can change an open list's available stock.
+                if (['pantry','planner'].includes(area) && dest.pathname!=='/api/shopping/pantry')
+                    window.dispatchEvent(new Event('pantry-updated'));
                 if (area==='shopping' && addition) toast('Added ingredients to your shopping list','undo',()=>moveAddition(id));
                 if (area===scope.area) {
                     if (scope.record==null) selected.set(area,key);

@@ -332,6 +332,8 @@ def load_pantry_inventory(user_id=None, guest_session_id=None):
     })
     if "cleanup" in payload:
         inventory["cleanup"] = payload["cleanup"]
+    if isinstance(payload.get("reconciliation"), dict):
+        inventory["reconciliation"] = payload["reconciliation"]
     inventory.revision = inventory_revision(payload)
     return inventory
 
@@ -357,6 +359,8 @@ def save_pantry_inventory(
     }
     if "cleanup" in payload:
         normalized["cleanup"] = payload["cleanup"]
+    if "reconciliation" in payload:
+        normalized["reconciliation"] = payload["reconciliation"]
     # Even slow image generation and reminder writes must not resurrect a
     # removed batch or overwrite its recovery record.
     with workspace_write_lock("pantry", lock_root=inventory_path.parent / ".locks", timeout_seconds=8):
@@ -441,6 +445,8 @@ def normalize_pantry_item(item):
         "source_receipt_id": str(item.get("source_receipt_id") or item.get("receipt_id") or "").strip(),
         "source_receipt_line": str(item.get("source_receipt_line") or item.get("receipt_raw_line") or "").strip(),
         **{key: item[key] for key in (*PRODUCT_FIELDS, "brand", "batch_id", "purchase_price",
+                                      "master_ingredient_id", "ingredient_id", "package_size", "package_unit",
+                                      "receipt_line_key", "purchase_event", "stock_fraction", "sku",
                                       "purchase_quantity", "purchase_unit", "currency") if key in item},
     }
 
@@ -965,6 +971,13 @@ def prepare_pantry_item_for_add(item, reference_date=None):
 
 def add_or_increment_pantry_item(item, user_id=None, guest_session_id=None, reference_date=None, merge_existing=True):
     payload = load_pantry_inventory(user_id=user_id, guest_session_id=guest_session_id)
+    receipt_line = item.get("receipt_line_key")
+    if receipt_line:
+        receipts = payload.setdefault("reconciliation", {}).setdefault("receipts", {})
+        if receipt_line in receipts:
+            original = next((i for i in payload["items"] if i.get("receipt_line_key") == receipt_line), item)
+            return {"item": original, "created": False, "already_recorded": True}
+        receipts[receipt_line] = "imported"
     incoming = normalize_pantry_item({
         **prepare_pantry_item_for_add(item, reference_date=reference_date),
         "normalized_name": normalize_ingredient_name(

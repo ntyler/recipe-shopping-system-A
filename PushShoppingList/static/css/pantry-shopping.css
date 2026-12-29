@@ -1,0 +1,85 @@
+/* The list is a projection. Keep stock editing inside the confirmation dialog. */
+@media screen {
+    [data-st-list] .pb-options { display:grid; gap:5px; min-width:0; }
+    [data-st-list] .pb-options label { display:flex; align-items:center; gap:9px; color:var(--shop-accent); font-weight:650; font-size:.94rem; margin:0; }
+    [data-st-list] .pb-options select, #pantryReconcile :is(input:not([type=checkbox]),select) {
+        font:inherit; min-width:0; max-width:100%; margin:0; flex:1; background:var(--app-surface);
+        border:1px solid var(--app-border); border-radius:8px; color:var(--app-text); padding:7px 9px;
+        box-sizing:border-box; text-overflow:ellipsis; min-height:36px;
+    }
+    .pb-actions {display:flex; gap:8px; align-items:stretch; min-width:0;}
+    .pb-actions button {flex:1; min-width:0; line-height:1.25;}
+    #shopCart .shop-foot .pb-actions button {padding-inline:4px;}
+    [data-st-list] .pb-break {border-top:var(--shop-line);display:grid; gap:5px; padding-top:8px; margin-top:6px;}
+    [data-st-list] .pb-break div, #pantryReconcile .pb-result {display:flex;justify-content:space-between;gap:8px;}
+    [data-st-list] .pb-break b {text-align:right;}
+    [data-st-list] .pb-caption {display:flex; min-width:0; width:100%;}
+    [data-st-list] .pb-options button, [data-st-list] .pb-break button, #pantryReconcile button {
+        cursor:pointer; box-sizing:border-box; color:var(--shop-accent); border:1px solid var(--app-border); border-radius:8px;
+        background:transparent; font-weight:600; min-height:32px; padding:6px 10px; width:auto; height:auto;
+    }
+    [data-st-list] .pb-caption button, #shopCart .pb-caption button,
+    [data-st-list] .pb-options .pb-link, #shopCart .pb-options .pb-link, #pantryReconcile .pb-link {
+        border:0; background:transparent; margin:0; width:auto; min-height:23px; height:auto; padding:2px 0; display:block;
+        font:inherit; font-size:.87rem; text-align:left; color:var(--app-text-muted,var(--app-text)); cursor:pointer;
+        white-space:normal; overflow-wrap:anywhere; line-height:1.45;
+    }
+    [data-st-list] .pb-caption button:hover, #pantryReconcile .pb-link, [data-st-list] .pb-options .pb-link,
+    #shopCart .pb-options .pb-link, [data-st-list] .pb-caption button.pb-good {color:var(--shop-accent);}
+    [data-st-list] .pb-caption button.pb-check,#shopCart .pb-caption button.pb-check {color:var(--shop-warning);}
+    [data-st-list] .pb-buy {font-size:.88em;}
+    #shopCart .shop-line-name {flex-wrap:wrap;row-gap:0;}
+    #shopCart .shop-line-name .st-quantity {margin-left:auto;}
+    #pantryReconcile {color:var(--app-text); background:var(--shop-panel); border:var(--shop-line);
+        border-radius:15px; width:min(490px,calc(100vw - 20px)); max-width:none; margin:auto; padding:0;
+        max-height:calc(100dvh - 28px); box-sizing:border-box; overflow:hidden; box-shadow:0 18px 80px #0006;}
+    #pantryReconcile[open] {display:flex;flex-direction:column;}
+    #pantryReconcile::backdrop {background:#00111bc4;backdrop-filter:blur(3px);}
+    #pantryReconcile :is(header,footer) {display:flex; align-items:center; gap:10px; padding:13px 18px; flex:none; flex-wrap:wrap;}
+    #pantryReconcile header {justify-content:space-between; border-bottom:var(--shop-line);}
+    #pantryReconcile header div {min-width:0;flex:1;overflow-wrap:anywhere;}
+    #pantryReconcile h2 {margin:0; font-size:1.22rem; color:var(--app-text);}
+    #pantryReconcile header button {font-size:1.4rem;line-height:1;color:var(--app-text);}
+    #pantryReconcile small {display:block;font-size:.9rem;font-weight:400; margin-top:3px; color:var(--app-text-muted,var(--app-text));}
+    #pantryReconcile footer {justify-content:flex-end; border-top:var(--shop-line);}
+    #pantryReconcile .pb-body {overflow-y:auto;overscroll-behavior:contain; display:flex; flex-direction:column;gap:12px;padding:15px 18px;}
+    #pantryReconcile .pb-body>* {flex:none; min-width:0;overflow-wrap:anywhere;}
+    #pantryReconcile :is(.pb-edit,[data-batch-editor]) {display:grid; gap:10px; grid-template-columns:minmax(0,1fr);}
+    #pantryReconcile .pb-edit {margin:9px 0 2px;}
+    #pantryReconcile [hidden] {display:none;}
+    #pantryReconcile .pb-fields {display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);align-items:end;gap:10px;}
+    #pantryReconcile label {display:grid;gap:4px;min-width:0;margin:0; font-size:.91rem; font-weight:600;}
+    #pantryReconcile :is(input:not([type=checkbox]),select) {width:100%;font-weight:400;font-size:1rem;}
+    #pantryReconcile :is(button,select,summary) {cursor:pointer;}
+    #pantryReconcile p {margin:0;font-size:.96rem;line-height:1.45;}
+    #pantryReconcile .pb-line {border-top:var(--shop-line);padding:11px 0 0;}
+    #pantryReconcile .pb-pick {display:flex;align-items:center;gap:10px;font-size:1rem;cursor:pointer;}
+    #pantryReconcile .pb-pick input {width:18px;height:18px;margin:0;flex:none;accent-color:var(--shop-fill);}
+    #pantryReconcile summary {color:var(--shop-accent);font-size:.93rem;}
+    #pantryReconcile details[open]>*+* {margin-top:9px;}
+    #pantryReconcile :is(output,.pb-meta strong) {font-weight:600;color:var(--shop-accent);font-size:.95rem;display:block;}
+    #pantryReconcile button.pb-main {background:var(--shop-fill);color:#01231b;border-color:transparent;}
+    #pantryReconcile .pb-review {text-align:left;}
+    #pantryReconcile button:hover {border-color:var(--shop-accent);}
+    #pantryReconcile [role=alert] {padding:8px 18px; color:var(--shop-warning);}
+    #pantryReconcile[aria-busy=true] {opacity:.8;pointer-events:none;}
+    #pantryReconcile .pb-result {border-bottom:var(--shop-line);padding-bottom:8px;}
+    #pantryReconcile .pb-result span {text-align:right;}
+    #sectionView [data-st-switch]:has(.pb-options) {max-width:100%;flex:1 1 280px;}
+    /* Keep the first screenful of quantities painted during asynchronous hydration. */
+    #sectionView .sl-results .sl-block:nth-child(-n+12):has(.pb-caption) {content-visibility:visible;}
+    #shoppingViewsSection [data-st-switch] .st-actions .pb-options {display:flex;gap:8px 14px;align-items:center;flex-wrap:wrap;order:5;flex:1 0 100%;}
+    #shoppingViewsSection .pb-options label {flex:1 0 220px;max-width:100%;}
+    #shoppingViewsSection .pb-options button {font-size:.87rem;}
+    #pantryReconcile header h2 {text-align:left;}
+    #pantryReconcile .pb-body .pb-pick[hidden] {display:none;}
+    #pantryReconcile .pb-result {flex-wrap:wrap;}
+    #pantryReconcile .pb-result span {margin-left:auto;}
+    #pantryReconcile .pb-pick small {line-height:1.4;}
+    #pantryReconcile .pb-line .pb-pick[data-reserved] {color:var(--shop-warning);font-size:.92rem;}
+    #pantryReconcile :is(input,button,select,summary):focus-visible {outline:2px solid var(--shop-accent);outline-offset:1px;}
+}
+@media screen and (pointer:coarse) {
+    #pantryReconcile :is(button,select,input:not([type=checkbox]),.pb-pick),[data-st-list] .pb-options select {min-height:44px;font-size:16px;}
+    [data-st-list] .pb-caption button, #shopCart .pb-caption button {min-height:34px;}
+}

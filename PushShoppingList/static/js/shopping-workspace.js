@@ -248,6 +248,12 @@
         }
         // Header refreshes intentionally omit recipe quantities.
         if (data.rows) data.cartLoaded = view==='cart';
+        if (data.balances) {
+            const rows=shoppingRows(data);
+            if (data.balances.length===rows.length && rows.every((row,i)=>data.balances[i]?.name===(row.display_name||row.name)))
+                rows.forEach((row,i)=>row.pantry=data.balances[i]);
+            else delete data.balances;
+        }
         if(body?.section_moves) {
             const receipt=res.headers.get('X-Edit-History');
             if(receipt?.startsWith('[')) data.moveReceipt=JSON.parse(receipt)[2];
@@ -340,7 +346,7 @@
             if (groups && !header.purchases?.length && header.revision===state?.revision && header.rows.length===groups.length &&
                 header.rows.every((r,i)=>r.name===groups[i].name && groups[i].quantity_id &&
                     JSON.stringify(r.members||[r.name])===JSON.stringify(groups[i].members))) {
-                return {...header,cartLoaded:true,rows:header.rows.map((row,i)=>({...row,...groups[i]}))};
+                return {...header,cartLoaded:true,balances:groups.map(row=>row.pantry),rows:header.rows.map((row,i)=>({...row,...groups[i]}))};
             }
         }
         return api('cart');
@@ -423,8 +429,8 @@
             const v = offerById(row.id);
             const known = v && !v.disabled && v.cents!=null;
             const status = checkedState(row);
-            if (!status.checked) {
-                if (known) totals.set(v.currency,(totals.get(v.currency)||0)+v.cents*row.quantity);
+            if (!status.checked && !row.pantry?.filters.includes('enough')) {
+                if (known) totals.set(v.currency,(totals.get(v.currency)||0)+v.cents*(row.pantry?.packages ?? row.quantity));
                 else excluded++;
             }
             if (!row.id) needsHint=true;
@@ -447,19 +453,19 @@
                 <div class="shop-line-name">${product?btn('product',title,'class="shop-link" data-id="'+product.id+'"')+
                     (row.id?'':window.IngredientLinks?.markup(title,row,'icon')||''):
                     '<strong>'+(window.IngredientLinks?.markup(title,row)||escape(title))+'</strong>'}${window.ShoppingSections.marker(row)}
-                ${summary?.amount||''}</div>${summary?.details||''}
+                ${summary?.amount||''}</div>${summary?.details||window.PantryShopping?.caption(row.pantry)||''}
                 ${metadata.length?'<small>'+escape(metadata.join(' · '))+'</small>':''}
                 ${row.id?`<div class="shop-flex">${step(row.quantity,row.id,row.name)}
-                <b>${known?currency(v.cents*row.quantity,v.currency):!v||v.disabled?'Unavailable':'Price unknown'}</b></div>
+                <b>${known?currency(v.cents*(row.pantry?.packages ?? row.quantity),v.currency):!v||v.disabled?'Unavailable':'Price unknown'}</b></div>
                 ${btn('remove','Remove','data-id="'+row.id+'" class="shop-link"')}`:''}</div></div>`;
         };
         const total = [...totals].map(([code,n])=>currency(n,code)).join(' + ');
         const estimate = totals.size ? (excluded?'Partial estimate':'Estimated total') :
-            excluded?'No prices available yet':lines.length?'All items checked':'Your list is empty';
+            excluded?'No prices available yet':lines.some(l=>!l.status.checked)?'Covered by pantry':lines.length?'All items checked':'Your list is empty';
         const store=place();
         const controls = needsHint && !state.cartLoaded
             ? '<small role="status" data-quantity-status>Loading quantities…</small>'
-            : state.rows.some(row=>row.sources?.length) ? window.ShoppingTotals?.switcher(state.active,state.rows,true)
+            : state.balances || state.rows.some(row=>row.sources?.length) ? window.ShoppingTotals?.switcher(state.active,lines.map(l=>l.row),true)
             : '<button type="button" class="st-fix-units" data-estimate="units" aria-controls="shoppingReview">Fix missing units</button>';
         const restore = preserve(cart,heading('Shopping list','shopping-cart',
             `<div class="le-split">
@@ -479,7 +485,8 @@
             ${state.offers.length?'<div class="shop-controls">'+btn('browse','Browse saved products')+'</div>':''}</div>
             <div class="shop-foot"><div class="shop-total">${icon('price')}<span>${estimate}</span><strong>${escape(total)}</strong></div>
             ${excluded?'<small>'+excluded+' unpriced or unavailable '+(excluded===1?'item':'items')+' excluded</small>':''}
-            <button type="button" data-shop="quick-add" class="shop-primary">${icon('plus')} Add item</button>
+            <div class="pb-actions"><button type="button" data-shop="quick-add" class="shop-primary">${icon('plus')} Add item</button>
+            ${state.balances?.length?'<button type="button" data-pb="finish" data-list="'+escape(state.active)+'">Finish shopping</button>':''}</div>
             <button type="button" data-shop="full">Open full shopping list ${icon('chevron-right')}</button></div>`);
         const host = cart.querySelector('[data-shop-lines]');
         host.closest('[data-st-list]').shoppingRows = state.rows;
@@ -499,7 +506,9 @@
                 image.src = image.dataset.cartPhoto;
             }
         }
-        window.ShoppingTotals.stream(host,lines,line,()=>{
+        const visible=lines.filter(({row})=>window.PantryShopping?.visible(row.pantry,state.active)!==false);
+        if (!visible.length && lines.length) host.innerHTML='<p class="shop-controls">No items match this filter.</p>';
+        window.ShoppingTotals.stream(host,visible,line,()=>{
             for (let el=last?.nextElementSibling || host.firstElementChild; el; el=el.nextElementSibling) {
                 const photo = el.querySelector('[data-cart-photo]');
                 if (photo) queue.push(photo);
@@ -914,7 +923,7 @@
         const el=e.target.closest('[data-shop]');
         if (modal.contains(e.target) && e.target.closest('a')) modal.close();
         if (e.target.closest('[data-scan-recipe]')) sessionStorage.setItem('shop-scan:'+viewer,e.target.closest('a').href);
-        if (drawer && !editor && drawer!==review && !drawer.contains(e.target) && !modal.contains(e.target) && !e.target.closest('#notificationBell,.shop-cart,.shop-location')
+        if (drawer && !editor && drawer!==review && !drawer.contains(e.target) && !modal.contains(e.target) && !e.target.closest('#notificationBell,.shop-cart,.shop-location,#pantryReconcile')
             && !shell.hasAttribute('data-dock')) close(false);
         if (!product.hidden && e.target.closest('[data-app-nav-link],.app-sidebar a,.app-mobile-bottom-nav a,.app-global-search-dropdown a')) {
             alternatives=null;
@@ -937,6 +946,17 @@
     });
     if (channel) channel.onmessage=()=>{refresh();refreshFullList();};
     window.shoppingQuantityToken = async () => state?.csrf || (await api()).csrf;
+    window.addEventListener('pantry-filter',e=>{
+        if (drawer===cart && state?.active===e.detail && !editor) {
+            drawCart();
+            cart.querySelector('[data-pb-filter]')?.focus({preventScroll:true});
+        }
+    });
+    window.addEventListener('pantry-updated',()=>{
+        channel?.postMessage('changed');
+        refreshFullList();
+        refresh();
+    });
     window.addEventListener('shopping-quantities-applied',event=>{
         if (state?.active===event.detail && state.cartLoaded) {
             // The dock already received a fresh review. Fetch the full cart

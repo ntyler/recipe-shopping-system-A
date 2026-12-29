@@ -41,6 +41,25 @@ from PushShoppingList.services.user_account_service import current_user
 pantry_bp = Blueprint("pantry_bp", __name__)
 
 
+@pantry_bp.post("/api/shopping/pantry")
+def reconcile_pantry():
+    from PushShoppingList.services import pantry_transactions, user_management_service
+    from PushShoppingList.services.storage_service import active_user_id
+    uid = active_user_id()
+    if not uid or request.headers.get("X-Viewer-User-Id") != uid or not user_management_service.valid_token(
+            request.headers.get("X-CSRF-Token")):
+        return jsonify(ok=False, error="Refresh to verify your account."), 403
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify(ok=False, error="Choose a pantry operation."), 400
+    try:
+        return jsonify(ok=True, **pantry_transactions.execute(body)), 200, {"Cache-Control": "private, no-store"}
+    except InventoryConflict:
+        raise
+    except ValueError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
+
+
 @pantry_bp.errorhandler(InventoryConflict)
 def inventory_conflict(error):
     return jsonify(ok=False, error=str(error)), 409
@@ -491,9 +510,11 @@ def commit_receipt():
             if part
         )
 
+        from PushShoppingList.services.shopping_workspace import key
         result = add_or_increment_pantry_item({
             "ingredient_name": ingredient_name,
             "product_name": product_name,
+            "receipt_line_key": key(review["receipt_id"], index),
             "quantity": candidate.get("quantity") or 1,
             "source": "receipt",
             "purchase_price": candidate.get("line_total"),
@@ -508,7 +529,8 @@ def commit_receipt():
             "source_receipt_line": candidate.get("raw_line", ""),
             **lifecycle_dates,
         }, reference_date=pantry_local_day(), merge_existing=False)
-        added.append(result["item"].get("ingredient_name") or candidate.get("product_name", "Item"))
+        if not result.get("already_recorded"):
+            added.append(result["item"].get("ingredient_name") or candidate.get("product_name", "Item"))
 
     update_receipt_history_status(review["receipt_id"], "added", len(added), metadata)
     session.pop("pantry_receipt_review", None)

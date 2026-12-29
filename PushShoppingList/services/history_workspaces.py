@@ -8,6 +8,7 @@ from .file_lock_service import workspace_write_lock
 
 ROUTES = {
     "pantry": {
+        "pantry_bp.reconcile_pantry": "Reconcile pantry",
         "pantry_bp.add_pantry_item_route": "Add pantry item",
         "pantry_bp.update_pantry_item_route": "Edit pantry item",
         "pantry_bp.add_pantry_storage_location_route": "Add storage location",
@@ -203,6 +204,9 @@ TITLES = {"pantry": "Pantry", "planner": "Meal Planner", "cookbooks": "Cookbooks
 
 
 def eligible(area):
+    if request.endpoint == "pantry_bp.reconcile_pantry":
+        body = request.get_json(silent=True)
+        return isinstance(body, dict) and body.get("action") != "review"
     if area in ("restaurants", "shopping"):
         data = request.get_json(silent=True)
         action = data.get("action") if isinstance(data, dict) else None
@@ -393,6 +397,8 @@ def capture(area, label, before, after, args):
         return
     key, title = "", TITLES[area]
     body = request.get_json(silent=True) or {}
+    if area == "pantry" and request.endpoint == "pantry_bp.reconcile_pantry":
+        label = getattr(g, "pantry_change_label", label)
     changed = [(p[0], p[2]) for p, *_ in delta if len(p) >= 3 and p[1] == "rows"]
     rows = {uid: right[k]["rows"].get(uid) or left[k]["rows"][uid] for k, uid in changed}
     if area == "shopping":

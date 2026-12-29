@@ -69,6 +69,11 @@ def shopping_workspace():
             # the workspace locks and keep routine header refreshes inexpensive.
             if cart and data.get("active") == "current":
                 shopping.hydrate_cart(data)
+            if cart and data.get("rows"):
+                from PushShoppingList.services.pantry_balance import reconcile, cart_rows
+                display_rows = cart_rows(data)
+                reconcile(display_rows, data["active"])
+                data["balances"] = [row.pop("pantry") for row in display_rows]
     except shopping.Changed as error:
         return jsonify(ok=False, error=str(error)), 409
     except ValueError as error:

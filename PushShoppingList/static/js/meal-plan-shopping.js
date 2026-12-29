@@ -77,8 +77,9 @@
             ${(data.warnings || []).map(message => `<p class="meal-shopping-help">${escape(message)}</p>`).join('')}
             ${(data.blockers || []).map(message => `<p class="meal-shopping-help error">${escape(message)}</p>`).join('')}
             <p class="meal-shopping-help">Uncheck anything you already have. Pantry matches are suggestions; check you have enough before excluding them.</p>
-            ${data.items.some(item => item.pantry_matches?.length) ? '<button type="button" data-shopping-action="exclude-pantry">Exclude pantry matches</button>' : ''}
+            ${data.items.some(item => item.pantry?.filters.includes('enough') ?? item.pantry_matches?.length) ? '<button type="button" data-shopping-action="exclude-pantry">Exclude fully covered items</button>' : ''}
             <div class="meal-shopping-items">${data.items.map((item,index) => `<div class="meal-shopping-item"><label><input type="checkbox" data-shopping-item="${index}" ${item.included !== false ? 'checked' : ''}><span><strong>${escape(item.name)}</strong><small>${escape(item.quantity || 'As needed')}</small></span></label>
+                ${item.pantry ? `<p class="meal-shopping-help">${escape(item.pantry.amount==='0'?'Covered by pantry':item.pantry.buy?'Buy '+item.pantry.buy:'Check amount')}${item.pantry.reserved?' · '+escape(item.pantry.reserved)+' reserved':''}</p>` : ''}
                 ${item.pantry_matches?.length ? `<p class="meal-shopping-help">In pantry: ${item.pantry_matches.map(match => escape([match.name,match.quantity,match.unit,match.condition ? '(' + match.condition + ')' : ''].filter(value => value !== undefined && value !== '').join(' '))).join('; ')}</p>` : ''}
                 ${(item.sources || []).length ? `<details><summary>Used in ${item.sources.length} ${item.sources.length === 1 ? 'meal or batch' : 'meals / batches'}</summary><ul>${item.sources.map(source => `<li>${escape(source.recipe_name)} — ${escape(source.quantity || 'As needed')}</li>`).join('')}</ul></details>` : ''}</div>`).join('') || '<p class="meal-shopping-empty">No ingredients available. Resolve any ingredient choices in Meal Planner, then try again.</p>'}</div>
             <label class="meal-shopping-field">Add to<select data-shopping-destination><option value="current">Current shopping list</option>${(data.lists || []).filter(list => list.id !== 'current').map(list => `<option value="${escape(list.id)}">${escape(list.name)}</option>`).join('')}<option value="__new__">New shopping list…</option></select></label>
@@ -164,7 +165,13 @@
                 s.selectedIds = new Set(sources.map(source => `${source.kind}:${source.id}`));
                 void load(s, selectionFor(sources));
             }
-            if (action === 'exclude-pantry') {s.dialog.querySelectorAll('[data-shopping-item]').forEach(input => {if (s.review.items[Number(input.dataset.shoppingItem)].pantry_matches?.length) input.checked = false;}); syncIncluded(s);}
+            if (action === 'exclude-pantry') {
+                s.dialog.querySelectorAll('[data-shopping-item]').forEach(input => {
+                    const item=s.review.items[Number(input.dataset.shoppingItem)];
+                    if (item.pantry?.filters.includes('enough') ?? item.pantry_matches?.length) input.checked = false;
+                });
+                syncIncluded(s);
+            }
             if (action === 'save') void save(s);
             if (action === 'view') {
                 const id = s.savedList.id; close();
@@ -299,5 +306,8 @@
         } else void openLists(id,opener);
         return false;
     }
+    global.addEventListener?.('pantry-updated',()=>{
+        if(listsState?.dialog.open && listsState.id) void loadLists(listsState, listsState.id);
+    });
     global.MealPlanShopping = {open,close,openLists,closeLists,openList};
 })(window);

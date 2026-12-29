@@ -17,9 +17,9 @@ MAX_COMPRESS_SIZE = 4 * 1024 * 1024
 # Fixed, public resources only. Keep relative URLs in the original directory
 # and preserve the order of classic scripts and the stylesheet cascade.
 RECIPE_BUNDLES = {
-    "css/workspace.bundle.css": ("shopping-workspace", "workspace-history"),
+    "css/workspace.bundle.css": ("shopping-workspace", "workspace-history", "pantry-shopping"),
     "js/shopping.bundle.js": (
-        "notifications", "shopping-totals", "shopping-estimates", "shopping-sections", "shopping-freehand",
+        "notifications", "pantry-shopping", "shopping-totals", "shopping-estimates", "shopping-sections", "shopping-freehand",
         "shopping-freehand-view", "shopping-editor", "shopping-workspace",
         "edit-history", "workspace-history", "field-history",
     ),

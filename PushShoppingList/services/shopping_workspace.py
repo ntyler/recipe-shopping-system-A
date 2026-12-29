@@ -184,7 +184,11 @@ def history():
         if trip["status"] == "completed":
             records.append(dict(date=trip["date"], name=trip["list_name"], store=trip.get("store_label"),
                                 lines=trip.get("purchases", [])))
-    inventory = pantry.load_pantry_inventory()["items"]
+    document = pantry.load_pantry_inventory()
+    inventory = document["items"]
+    for event in document.get("reconciliation", {}).get("events", {}).values():
+        if event["kind"] == "purchase":
+            records.append(dict(date=event["timestamp"][:10], name=event["title"], lines=event["lines"]))
     for receipt in pantry.load_receipt_history()["receipts"]:
         if receipt.get("status") not in ("added", "completed", "committed", "saved") and not receipt.get("added_count"):
             continue
@@ -312,7 +316,7 @@ def full_list_groups(items, item_state, *, amounts=False):
     """The same projection in the full editor, with native lines retained for actions."""
     document = plans.load_shopping_plans()
     record = next((r for r in document["lists"] if r["id"] == "current"), {})
-    packages = {package_line(p) for p in record.get("packages", {}).values()}
+    packages = {package_line(p): p for p in record.get("packages", {}).values()}
     rows = shopping_totals.current_groups([item for item in items if item not in packages], item_state)
     shopping_sections.decorate(rows, record)
     inputs = {} if amounts else None
@@ -320,7 +324,14 @@ def full_list_groups(items, item_state, *, amounts=False):
         include_current_amounts(rows, document=document, inputs=inputs)
     rows = shopping_totals.purchase_rows(rows, inputs, item_state)
     # The native package label already carries its purchased quantity.
-    return [dict(name=name, members=[name]) for name in items if name in packages] + rows
+    native = [dict(name=name, members=[name]) for name in items if name in packages]
+    if amounts:
+        from .pantry_balance import reconcile
+        projected = [dict(packages[row["name"]]) for row in native]
+        reconcile(projected + rows, "current")
+        for row, package in zip(native, projected):
+            row["pantry"] = package["pantry"]
+    return native + rows
 
 
 def full_list_rows(items, item_state):
@@ -343,7 +354,7 @@ def hydrate_cart(data):
         data["purchases"] = shopping_totals.purchase_groups(rows, inputs, products.load_item_state())
 
 
-def workspace(body=None, *, include_amounts=False):
+def workspace(body=None, *, include_amounts=False, review_list=None):
     # Keep lock ordering identical to meal-plan additions and legacy edits.
     with shopping.SHOPPING_LIST_LOCK, plans.SHOPPING_PLAN_LOCK:
         doc = plans.load_shopping_plans()
@@ -359,6 +370,10 @@ def workspace(body=None, *, include_amounts=False):
             return key(doc, items, [(k, v["cents"], v["available"], v["pickup"], v["delivery"]) for k,v in offers.items()], places, home)
         method = opts.get("method", "pickup")
         active = opts.get("list", "current")
+        if review_list is not None:
+            if review_list not in lists or body is not None:
+                raise Changed("Reopen this shopping list.")
+            active = review_list
         location = opts.get("location", "")
         if body is not None:
             if body.get("revision") != revision():

@@ -393,6 +393,7 @@
                                              data-meal-card-menu data-trigger-id="mealActionsTrigger{{ meal.id }}"
                                              role="group" aria-label="Actions for {{ meal.recipe_name }}">
                                             <button type="button" data-meal-action-preview="meal" onclick="return runMealPlannerCardAction(this, 'meal')">{{ 'Edit this meal' if meal.batch_id else 'Edit meal' }}</button>
+                                            <button type="button" data-pb="cook" data-ref="{{ 'batch:' ~ meal.batch_id if meal.batch_id else 'meal:' ~ meal.id }}">{{ 'I cooked this batch' if meal.batch_id else 'I cooked this' }}</button>
                                             {% if meal.batch_id %}<button type="button" data-meal-action-preview="batch" onclick="return runMealPlannerCardAction(this, 'batch')">Edit entire prep plan</button>{% endif %}
                                             {% if meal.plan_id %}<button type="button" data-meal-action-preview="plan" onclick="return runMealPlannerCardAction(this, 'plan')">Edit entire meal plan</button>{% endif %}
                                             {% if meal.batch_id %}<button type="button" data-meal-action-preview="shop" data-plan-feature="grocery" onclick="return runMealPlannerCardAction(this, 'shop')">Shop this prep batch</button>{% endif %}

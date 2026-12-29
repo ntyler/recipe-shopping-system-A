@@ -242,6 +242,11 @@ def summarize(name, sources, *, buckets=None):
             raw = f"{source.get('value') or ''} {source.get('unit') or ''}".strip()
         detail = dict(label=source.get("label") or "Unknown source", quantity=raw,
                       ingredient=source.get("ingredient") or name, url=source.get("url") or "")
+        origin = source.get("meal_plan_source_id") or ref
+        if isinstance(origin, tuple):
+            origin = origin[0]
+        if isinstance(origin, str) and origin.startswith(("meal:", "batch:")):
+            detail["plan_ref"] = origin
         if source.get("addition"):
             detail.update(kind="manual", addition=source["addition"])
         elif source.get("manual"):
