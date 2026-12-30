@@ -1,7 +1,7 @@
 const {chromium} = require(process.argv[1]);
 const assert = require("node:assert/strict");
 const base = process.argv[2];
-const cookie = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const {adding,...cookie} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
 (async () => {
     const browser = await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
     const page = await browser.newPage({viewport:{width:390,height:844},hasTouch:true,reducedMotion:"reduce"});
@@ -9,13 +9,13 @@ const cookie = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
     const writes = [];
     page.setDefaultTimeout(9000);
     page.on("pageerror", e=>errors.push(e.stack));
-    page.on("console", m=>{ if(m.type()==="error") errors.push(m.text()); });
+    page.on("console", m=>{ if(["warning","error"].includes(m.type())) errors.push(m.text()); });
     page.on("dialog", d=>d.accept());
     await page.context().addCookies([{...cookie,url:base}]);
     await page.route("**/*", route => {
         const {origin,pathname} = new URL(route.request().url());
         if (route.request().method() !== "GET" &&
-            ["/api/recipe-library/cart/apply","/api/recipe_preview/shopping-list","/api/meal-plan/batches/bulk"].includes(pathname))
+            ["/api/recipe-library/cart/apply","/api/recipe_preview/shopping-list","/api/meal-plan/batches","/api/meal-plan/batches/bulk"].includes(pathname))
             writes.push(pathname);
         if (origin !== base || pathname === "/static/js/firebase-auth.js")
             return route.fulfill({contentType:"text/javascript",body:""});
@@ -48,17 +48,137 @@ const cookie = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
     const notice = page.locator(".eh-notice");
     const address = base + "/recipe/edit?viewer_user_id=user-a&url=" +
         encodeURIComponent("https://example.com/dish0") + "#recipe-preview";
+    const widths = [390,320,430,768,1366,1920];
+    async function pair(inPlan,inCart) {
+        const labels = [inPlan ? "In meal plan" : "Add to meal plan", inCart ? "In cart" : "Add to cart"];
+        await page.waitForFunction(labels=>{
+            const buttons=document.querySelectorAll("#recipePreviewPage .recipe-membership :is(.rl-scheduled,.rl-cart)");
+            return buttons.length===2 && [...buttons].every((el,i)=>el.getClientRects().length && !el.disabled &&
+                el.innerText.trim().startsWith(labels[i]) && el.getAttribute("aria-label")?.startsWith(labels[i]));
+        },labels);
+        assert.equal(await cart.getAttribute("aria-haspopup"),inCart ? "dialog" : null);
+    }
+    async function layout(name,inPlan,inCart) {
+        await pair(inPlan,inCart);
+        for (const width of widths) {
+            await page.setViewportSize({width,height:width===1920?1080:width===1366?768:844});
+            for (const theme of ["dark","light"]) {
+                await page.evaluate(t=>window.aiPantryTheme.setPreference(t),theme);
+                await group.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
+                await fits(plan);
+                await fits(cart);
+                const a = await plan.boundingBox(), b = await cart.boundingBox();
+                assert.ok(a.height>=44 && a.y===b.y && a.height===b.height && a.x+a.width<b.x);
+                if (width===390 && theme==="dark" || width===1366 && theme==="light") {
+                    await shot(name+"-"+theme+"-"+width);
+                    if (process.env.RECIPE_SCREENSHOTS && width===390) await group.screenshot({
+                        path:process.env.RECIPE_SCREENSHOTS+"/"+name+".png",animations:"disabled"
+                    });
+                }
+            }
+        }
+        await page.setViewportSize({width:390,height:844});
+        await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
+    }
+    async function addActions() {
+        const dialog = page.locator("#recipePreviewMealDialog");
+        const submit = dialog.locator("[data-schedule-submit]:enabled");
+        await root.locator('[data-preview-scale="2"]:visible').click();
+        await root.locator('[data-preview-scale="2"][aria-pressed=true]').first().waitFor({state:"attached"});
+        await layout("neither",false,false);
+        await plan.click();
+        await submit.waitFor();
+        assert.equal(await dialog.locator('[data-schedule-field="household"]').inputValue(),"8");
+        await page.keyboard.press("Escape");
+        await dialog.waitFor({state:"hidden"});
+        assert.ok(await plan.evaluate(el=>document.activeElement===el));
+        assert.deepEqual(writes,[]);
+        const position = (await plan.boundingBox()).y;
+        await page.route("**/api/meal-plan/batches",route=>
+            route.fulfill({json:{ok:false,error:"Test meal error"}}),{times:1});
+        await plan.click();
+        await submit.click();
+        await dialog.getByText("Test meal error",{exact:true}).waitFor();
+        await pair(false,false);
+        await submit.click();
+        await dialog.waitFor({state:"hidden"});
+        await pair(true,false);
+        assert.ok(Math.abs((await plan.boundingBox()).y-position)<3,"Adding a meal must not scroll away from the header");
+        assert.deepEqual(writes,["/api/meal-plan/batches"]);
+        assert.equal(await notice.getByText("View Meal Planner").getAttribute("target"),"_blank");
+        await notice.getByText("Undo").click();
+        await pair(false,false);
+        await notice.getByText("Redo").click();
+        await layout("plan-only",true,false);
+        await plan.click();
+        await schedule.locator("article .lp-delete").first().click();
+        await schedule.getByText("Remove this meal",{exact:true}).click();
+        await pair(false,false);
+        await page.route("**/api/recipe_preview/shopping-list",route=>
+            route.fulfill({json:{ok:false,error:"Test cart error"}}),{times:1});
+        await group.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
+        const originalY = (await cart.boundingBox()).y;
+        await cart.click();
+        await group.getByText("Test cart error",{exact:true}).waitFor();
+        await pair(false,false);
+        const pending = await cart.evaluate(el=>{
+            el.click();
+            el.click();
+            return [el.disabled,el.getAttribute("aria-busy"),el.innerText.trim()];
+        });
+        assert.deepEqual(pending,[true,"true","Adding…"]);
+        await pair(false,true);
+        assert.ok(Math.abs((await cart.boundingBox()).y-originalY)<3,"Cart confirmation should not move the buttons");
+        assert.ok(await group.getByText("Test cart error").isHidden());
+        await notice.getByText("Undo").click();
+        await pair(false,false);
+        await notice.getByText("Redo").click();
+        await layout("cart-only",false,true);
+        assert.equal(writes.filter(path=>path==="/api/recipe_preview/shopping-list").length,1);
+        await cart.tap();
+        await review.getByText(/Direct · 2× · 8 servings/).waitFor();
+        await page.keyboard.press("Escape");
+        await plan.tap();
+        await submit.click();
+        await dialog.waitFor({state:"hidden"});
+        await layout("both",true,true);
+        assert.equal(page.url(),address);
+        assert.equal(await page.locator("dialog[open]").count(),0);
+        await page.reload({waitUntil:"domcontentloaded",timeout:30000});
+        await pair(true,true);
+    }
     try {
         await page.clock.setFixedTime(new Date("2035-01-02T12:00:00"));
         await page.context().addCookies([{name:"ai_pantry_local_date",value:"2035-01-02",url:base}]);
+        let release;
+        if (adding) {
+            const gate = new Promise(resolve=>{release=resolve;});
+            await page.route("**/api/meal-plan?*",async route=>{
+                await gate;
+                await route.fulfill({json:{ok:true,meals:[]}});
+            },{times:1});
+        }
         await page.goto(address, {waitUntil:"domcontentloaded",timeout:30000});
-        await plan.waitFor();
+        if (adding) {
+            await group.getByText("Checking meal plan and cart…").waitFor();
+            assert.equal(await group.locator("button:visible").count(),0);
+            release();
+            await group.getByText("Retry").click();
+        }
+        await pair(!adding,!adding);
+        assert.match(await page.title(), /Papas a la Huancaína/);
         assert.match(await root.locator("h1").first().innerText(), /Papas a la Huancaína/);
+        assert.equal(await page.locator("vite-error-overlay, nextjs-portal").count(),0);
+        if (adding) {
+            await addActions();
+            console.log(JSON.stringify({errors}));
+            return;
+        }
         assert.match(await plan.innerText(),/In meal plan[\s\S]*Today · Dinner/);
         assert.equal(await cart.innerText(),"In cart");
         const pdf = root.locator("[data-preview-action=pdf]").first();
         const originalPDF = await pdf.innerText();
-        for (const width of [390,320,430,768,1366,1920]) {
+        for (const width of widths) {
             await page.setViewportSize({width,height:width===1920?1080:width===1366?768:844});
             for (const theme of ["dark","light"]) {
                 await page.evaluate(t=>window.aiPantryTheme.setPreference(t),theme);
@@ -139,26 +259,24 @@ const cookie = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
         await review.getByText(/Direct · 1.5× · 6 servings/).waitFor();
         await action.selectOption("remove");
         await apply.click();
-        await cart.waitFor({state:"hidden"});
-        assert.ok(await plan.isVisible());
+        await pair(true,false);
         await notice.getByText("Undo").click();
-        await cart.waitFor();
+        await pair(true,true);
         await notice.getByText("Redo").click();
-        await cart.waitFor({state:"hidden"});
+        await pair(true,false);
         await plan.click();
         await schedule.locator("article .lp-delete").first().click();
         await schedule.getByText("Remove this meal",{exact:true}).click();
-        await group.waitFor({state:"hidden"});
+        await pair(false,false);
         await notice.getByText("Undo").click();
-        await plan.waitFor();
+        await pair(true,false);
         await notice.getByText("Redo").click();
-        await group.waitFor({state:"hidden"});
+        await pair(false,false);
         assert.match(await root.locator("h1").first().innerText(),/Unsaved recipe title/);
         assert.equal(page.url(),address);
         assert.equal(await root.locator('[data-preview-scale="3"]').first().getAttribute("aria-pressed"),"true");
         await root.locator('[data-preview-action="shopping"]').click();
-        await cart.waitFor();
-        assert.ok(await plan.isHidden());
+        await pair(false,true);
         await cart.click();
         await review.getByText(/Direct · 3× · 12 servings/).waitFor();
         await page.keyboard.press("Escape");

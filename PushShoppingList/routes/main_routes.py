@@ -981,6 +981,17 @@ def library_planning_recipes():
     return {row["url"]: row for row in library_rows(recipe_url_rows())}
 
 
+def matching_planning_recipe(recipes, source_url):
+    """Resolve equivalent Preview links to a saved recipe in this viewer's library."""
+    try:
+        key = normalize_recipe_url_key(source_url)
+    except ValueError:
+        return None
+    if not key:
+        return None
+    return next((row for url, row in recipes.items() if normalize_recipe_url_key(url) == key), None)
+
+
 @main_bp.route("/api/meal-plan/recipes", methods=["GET", "POST"])
 def planner_recipes():
     if not (current_public_user() or is_guest_session()):
@@ -1000,8 +1011,9 @@ def planner_recipes():
         # Preview can arrive via an equivalent source link (e.g. a trailing slash).
         # Return the saved library URL so subsequent edits use its canonical record.
         if body.get("library") and len(urls) == 1 and not selected:
-            key = normalize_recipe_url_key(urls[0])
-            selected = [row for url, row in recipes.items() if normalize_recipe_url_key(url) == key][:1]
+            match = matching_planning_recipe(recipes, urls[0])
+            if match:
+                selected.append(match)
         rows = meal_plan_recipe_option_rows(selected) if selected else []
         if body.get("library"):
             from PushShoppingList.services.recipe_library_plan import attach_schedules
@@ -6912,13 +6924,18 @@ def update_meal_plan_group_route(group_id):
 def add_meal_prep_batch_route():
     if not current_public_user() and not is_guest_session():
         return jsonify({"ok": False, "error": "Sign in or start a guest workspace to plan meals."}), 403
+    validate_master_data_viewer_scope()
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
         return jsonify({"ok": False, "error": "Provide a meal-prep batch."}), 400
     recipe_url = str(payload.get("recipe_url") or "").strip()
-    available_recipes = planner_recipe_names()
-    if recipe_url not in available_recipes:
+    recipe = planner_recipe_names().get(recipe_url)
+    if not recipe and recipe_url:
+        # A cookbook can retain a recipe after it leaves the current URL list.
+        recipe = matching_planning_recipe(library_planning_recipes(), recipe_url)
+    if not recipe:
         return jsonify({"ok": False, "error": "Choose a recipe from your current recipe collection."}), 400
+    recipe_url = recipe["url"]
     try:
         recipe_data = load_recipe_output(recipe_url) or {}
         resolution = resolve_ingredient_requirements(
@@ -6927,7 +6944,7 @@ def add_meal_prep_batch_route():
         )
         batch, meals = add_meal_prep_batch({
             "recipe_url": recipe_url,
-            "recipe_name": available_recipes[recipe_url]["name"],
+            "recipe_name": recipe["name"],
             **({"batch_servings": payload["batch_servings"]} if "batch_servings" in payload else {}),
             "portion_mode": payload.get("portion_mode", "household"),
             "prep_notes": payload.get("prep_notes"),

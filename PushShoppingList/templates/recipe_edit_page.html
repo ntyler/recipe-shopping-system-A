@@ -144,8 +144,15 @@ if (["", "#recipe-preview"].includes(location.hash)) {
 
 {% block app_scripts %}
 <template id="recipeMembershipTemplate">
-    <div class="recipe-membership" role="group" aria-label="Shopping and meal plan" hidden>
+    <div class="recipe-membership" role="group" aria-label="Shopping and meal plan">
+        <div class="rl-membership-status" role="status">
+            <span>Checking meal plan and cart…</span>
+            <button type="button" data-retry-membership hidden>Retry</button>
+        </div>
+        {% with preview_actions=true %}
         {% include "includes/recipe_status_buttons.html" %}
+        {% endwith %}
+        <span role="alert" hidden></span>
     </div>
 </template>
 <div id="recipePreviewCart">

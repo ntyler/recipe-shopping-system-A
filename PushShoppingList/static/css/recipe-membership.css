@@ -69,9 +69,28 @@
 }
 
 #recipePreviewPage .recipe-membership {
-    display:flex; grid-column:1/-1; flex-wrap:wrap; gap:8px; margin:4px 0 12px;
-    & :is(.rl-cart,.rl-scheduled) { width:auto; margin:0; padding:6px 12px; }
-    & .rl-cart:hover { border-color:var(--green); }
+    --blue:color-mix(in srgb,#1eaeec 53%,var(--ink));
+    display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); grid-column:1/-1;
+    gap:8px; width:min(100%,328px); min-height:50px; margin:4px 0 12px;
+    & .rl-membership-status {
+        grid-column:1/-1; display:flex; align-items:center; justify-content:space-between;
+        gap:8px; font-size:13px; color:var(--muted);
+    }
+    & [role=alert] { grid-column:1/-1; color:var(--app-danger); font-size:13px; }
+    & :is(.rl-cart,.rl-scheduled) { min-width:0; margin:0; padding:5px 6px; text-align:center; }
+    & .rl-scheduled.in-plan .rl-add-plan,
+    & .rl-scheduled:not(.in-plan) > :not(.rl-add-plan),
+    & .rl-cart.in-cart svg + svg,
+    & .rl-cart:not(.in-cart) svg:first-child { display:none; }
+    & .rl-scheduled:not(.in-plan) {
+        background:color-mix(in srgb,#1eaeec 3%,var(--panel));
+        border-color:color-mix(in srgb,var(--blue) 60%,transparent);
+    }
+    & .rl-cart:not(.in-cart) { background:color-mix(in srgb,var(--green) 3%,var(--panel)); }
+    & .rl-scheduled:enabled:hover { background:color-mix(in srgb,#1eaeec 18%,var(--panel)); border-color:var(--blue); }
+    & .rl-cart:enabled:hover { background:var(--tint); border-color:var(--green); }
+    & button:enabled:active { box-shadow:inset 0 0 0 1px currentColor; }
+    & button[aria-busy=true] { cursor:progress; }
 }
 #recipePreviewCart {
     font-size:14px; line-height:1.4;
@@ -88,7 +107,7 @@
     & .rl-cart-fields :is(select,input) { min-width:0; }
 }
 @media (max-width:540px) {
-    #recipePreviewPage .recipe-membership :is(.rl-cart,.rl-scheduled) { flex:1 1 110px; padding:6px; }
+    #recipePreviewPage .recipe-membership { width:100%; }
     #recipePreviewCart dialog.rl-review[open] { margin:auto 0 0; width:100%; max-height:92dvh; border-radius:16px 16px 0 0; }
 }
 @media (max-width:410px) {

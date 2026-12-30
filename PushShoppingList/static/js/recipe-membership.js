@@ -6,7 +6,14 @@ window.RecipeMembership = (() => {
     function bind(card, row) {
         const schedule = card.querySelector(".rl-scheduled");
         const plan = row.meal_plan;
-        schedule.hidden = !plan;
+        schedule.hidden = !row.preview && !plan;
+        if (row.preview) {
+            schedule.classList.toggle("in-plan", !!plan);
+            if (!plan) {
+                schedule.querySelector("small").textContent = "";
+                schedule.setAttribute("aria-label", "Add to meal plan · " + row.name);
+            }
+        }
         if (plan) {
             const next = plan.next_occurrence;
             const today = new Date(), tomorrow = new Date();
@@ -29,9 +36,9 @@ window.RecipeMembership = (() => {
         action.setAttribute("aria-label", label + " · " + row.name);
         action.title = direct ? "Adjust or remove these ingredients" :
             planned ? "Review meal plan ingredients or add an extra batch" : "Review ingredients";
-        if (card.classList.contains("recipe-membership")) {
-            action.hidden = !(direct || planned);
-            card.hidden = action.hidden && schedule.hidden;
+        if (row.preview) {
+            action.ariaHasPopup = direct || planned ? "dialog" : null;
+            if (!direct && !planned) action.title = "Add the displayed ingredients to your shopping list";
         }
     }
 

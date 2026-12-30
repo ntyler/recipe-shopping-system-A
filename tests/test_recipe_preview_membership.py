@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 
+import pytest
 from flask import session
 
 from PushShoppingList.services import recipe_edit_service as editor, recipe_quantity_service as quantities
@@ -68,6 +69,7 @@ def test_private_membership(rules_app, library):
     for path in (CART, "/api/meal-plan"):
         assert guest.get(path, query_string=query).status_code in (401, 403)
         assert library.get(path, query_string=dict(query, viewer_user_id="user-b")).status_code == 403
+    assert library.post("/api/meal-plan/batches?viewer_user_id=user-b", json=dish()).status_code == 403
     guest.get("/guest/start")
     assert not guest.get(CART, query_string=query).json["lines"]
     assert not guest.get("/api/meal-plan", query_string=query).json["cart"]["direct"]
@@ -75,19 +77,37 @@ def test_private_membership(rules_app, library):
     assert "meal_plan" not in result and "cart" not in result
 
 
-def test_preview_membership_browser(rules_app, library):
+def test_preview_can_schedule_a_saved_cookbook_recipe_by_its_source_link(rules_app, library):
+    from PushShoppingList.services import recipe_url_service as urls
+
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        urls.remove_recipe_url(URL)
+    library.set_cookie("ai_pantry_local_date", "2035-01-02")
+    response = library.post("/api/meal-plan/batches", json=dish(URL + "/"))
+    assert response.status_code == 201, response.json
+    assert response.json["meals"][0]["recipe_url"] == URL
+    cart, plan = membership(library)
+    assert plan["occurrence_count"] == 1 and not cart["direct"] and not cart["planned"]
+    unknown = library.post("/api/meal-plan/batches", json=dish("https://example.com/unlisted"))
+    assert unknown.status_code == 400
+
+
+@pytest.mark.parametrize("adding", [True, False], ids=["add", "manage"])
+def test_preview_membership_browser(rules_app, library, adding):
     library.set_cookie("ai_pantry_local_date", "2035-01-02")
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"
         recipe = quantities.load_saved_recipe_output(URL)
         editor.save_recipe_output(URL, dict(recipe, cover_image={"url": "/fixture-cover/0"}))
-    change(library, dict(url=URL, action="add", quantity=2))
-    body = draft(dish(date="2035-01-02"), shop=False)
-    review(library, body)
-    save(library, body)
+    if not adding:
+        change(library, dict(url=URL, action="add", quantity=2))
+        body = draft(dish(date="2035-01-02"), shop=False)
+        review(library, body)
+        save(library, body)
     cookie = library.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).with_name("browser") / "recipe_preview_membership.cjs"
     result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {
-        "name": cookie.key, "value": cookie.value,
+        "name": cookie.key, "value": cookie.value, "adding": adding,
     })
     assert result["errors"] == []

@@ -650,6 +650,7 @@
                 const response = await fetch(url, {method, headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
                 result = await response.json();
                 if (!response.ok || !result.ok) throw new Error(result.error || 'Unable to save this meal plan.');
+                if (this.options.recipePreview) result.marker = response.headers.get('X-Edit-History');
             } catch (error) {
                 this.setMessage(error.message, true);
                 this.ui.busy = false;
