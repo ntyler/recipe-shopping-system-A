@@ -5334,6 +5334,17 @@ def recipe_library_cart_status():
     from PushShoppingList.routes.main_routes import request_local_calendar_date, validate_master_data_viewer_scope
     from PushShoppingList.services import recipe_library_cart, recipe_library_plan
     validate_master_data_viewer_scope()
+    if "recipe_url" in request.args:
+        if not current_public_user() and not is_guest_session():
+            abort(403)
+        url = request.args["recipe_url"].strip()
+        if not url:
+            return jsonify(ok=False, error="Choose a recipe."), 400
+        cart = recipe_library_cart.status([{"url": url}])[url]
+        details = recipe_library_cart.recipe_details(url) if cart["direct"] or cart["planned"] else {"lines": []}
+        response = jsonify(ok=True, cart=cart, **details)
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
     recipes = recipe_library_cart.status()
     response = jsonify(ok=True, recipes=recipes, meal_plans=recipe_library_plan.membership(
         recipes, request_local_calendar_date()))
@@ -5343,6 +5354,8 @@ def recipe_library_cart_status():
 
 @recipe_bp.post("/api/recipe-library/cart/<action>")
 def recipe_library_cart_action(action):
+    from PushShoppingList.routes.main_routes import validate_master_data_viewer_scope
+    validate_master_data_viewer_scope()
     from PushShoppingList.services import recipe_library_cart, workspace_history
     from PushShoppingList.services.recipe_preview_service import RecipePreviewError
     if action not in ("review", "apply"):

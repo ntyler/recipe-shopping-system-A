@@ -386,6 +386,7 @@
                 !data.rows.some(r=>r.totals || r.amount!=null)) data.cartLoaded=false;
             display(data);
             channel?.postMessage('changed');
+            if (body.action !== 'preferences') window.dispatchEvent(new Event('recipe-cart-changed'));
             if (body.action==='quantity' && data.active==='current')
                 window.refreshLazySection?.('recipe-view',{cacheBust:true});
             return true;
@@ -712,6 +713,11 @@
         } catch (error) { message(error.message); }
     }
     window.shoppingWorkspace={close,toggle,follow,refresh,
+        openCurrent() {
+            if (drawer !== cart) toggle(cart,cartButton);
+            if (state && state.active !== 'current') return write({action:'preferences',list:'current'});
+            return refresh();
+        },
         historyList:()=>state?.active || 'current',
         openList(id) {
             if (find('#mealPlanShoppingListsDialog')) window.MealPlanShopping.openList(id,cartButton);

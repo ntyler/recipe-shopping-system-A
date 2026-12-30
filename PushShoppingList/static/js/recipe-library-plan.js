@@ -109,7 +109,12 @@
             edit.onclick = () => plan(meal);
             const remove = append(actions,"button","Remove","lp-delete");
             remove.setAttribute("aria-label","Remove from meal plan · " + slot(meal));
-            append(actions,"a","View in Meal Planner").href = canonical("/meal-planner?meal_week=" + meal.date);
+            const planner = append(actions,"a","View in Meal Planner");
+            planner.href = canonical("/meal-planner?meal_week=" + meal.date);
+            if (row.preview) {
+                planner.target = "_blank";
+                planner.rel = "noopener";
+            }
             remove.onclick = () => {
                 cancelRemoval?.();
                 actions.hidden = true;
@@ -506,7 +511,7 @@
                 request("/api/meal-plan/members")]);
             if (!dialog.open) return;
             entries = chosen.map((row,i) => {
-                const recipe = data.recipes.find(r => r.url === row.url);
+                const recipe = row.preview ? data.recipes[0] : data.recipes.find(r => r.url === row.url);
                 if (!recipe) throw Error(row.name + " is no longer available. Refresh Recipes and try again.");
                 if (editing) {
                     const meal = recipe.scheduled.find(m => m.id === editing.id);

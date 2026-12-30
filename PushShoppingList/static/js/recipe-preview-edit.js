@@ -721,6 +721,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
             }
             saved = true;
             state.url = result.sourceUrl;
+            queuePreviewMembership(state);
             message = byId('recipeSaveProgressSummary')?.textContent || 'Recipe saved successfully.';
             if (form.dataset.pendingCookbookId) {
                 // A follow-up move failed after the recipe itself was saved.

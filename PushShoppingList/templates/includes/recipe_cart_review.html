@@ -1,0 +1,12 @@
+    <dialog class="rl-review" aria-labelledby="rl-review-title">
+        <header><h3 id="rl-review-title"></h3><button type="button" data-close aria-label="Close review">×</button></header>
+        <div class="rl-review-body"></div>
+        <p role="status"></p>
+        <footer>
+            <button type="button" data-close>Cancel</button>
+            <button type="button" class="rl-primary" data-apply></button>
+            {% if preview_cart | default(false) %}
+            <button type="button" class="rl-primary" data-open-list>Open shopping list</button>
+            {% endif %}
+        </footer>
+    </dialog>

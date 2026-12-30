@@ -409,6 +409,7 @@ async function savePreviewPdfSettings(state) {
             }
             if (!result) return recipePreviewStatus(document.getElementById('recipeEditStatus').textContent, true);
             state.url = result.sourceUrl;
+            queuePreviewMembership(state);
             state.draft = recipePreviewDraft();
             if (result.pdfError) throw new Error(result.pdfError);
             if (result.publishPdf) await publishRecipePreviewSettings(state);
@@ -830,6 +831,11 @@ async function openIntegratedRecipePreview({history = true, quick = false, prefe
     };
     hidden.forEach(({node}) => { node.hidden = true; node.inert = true; });
     content.appendChild(page);
+    if (window.RecipeMembership && document.getElementById('recipeMembershipTemplate')) {
+        state.membershipController = new AbortController();
+        window.RecipeMembership.watch(() => queuePreviewMembership(state),
+            () => integratedRecipePreview === state && !document.hidden, state.membershipController.signal);
+    }
     content.setAttribute('aria-label', 'Recipe preview');
     document.body.classList.add('recipe-preview-active');
     document.title = 'Recipe Preview · AI Pantry';
@@ -1061,6 +1067,10 @@ function closeIntegratedRecipePreview({history = true, replacing = false} = {}) 
     if (report && !report.hidden) closeRecipeEditAiAnalysis({restoreFocus: false});
     state.aiTools?.dispose();
     state.reviewController?.abort();
+    state.membershipController?.abort();
+    clearTimeout(state.membershipTimer);
+    document.querySelector('#recipePreviewCart dialog[open]')?.close();
+    document.querySelector('#libraryMealPlan .lp-close')?.click();
     state.historyController?.abort();
     state.pdfPreferences?.dispose();
     state.pdfAbort?.abort();
@@ -1308,6 +1318,7 @@ function renderIntegratedRecipePreview(state) {
     if (state.quick) state.quick.decorate();
     else state.foodReview?.decorate(state.page.querySelector('.recipe-preview-ingredients'));
     globalThis.recipePreviewSources?.decorate(state);
+    syncPreviewMembership(state);
     state.reading.finish();
     adjustmentFocus?.focus({preventScroll:true});
     bindRecipePreviewChecklist(state.page, state);
@@ -1622,21 +1633,78 @@ function openRecipePreviewMealPanel(selection) {
     return panel.open();
 }
 
-async function refreshRecipePreviewMeals(state = integratedRecipePreview) {
+// Membership belongs to the viewer and the saved recipe. Keep it out of the
+// editable projection, scaled ingredient quantities and shared PDF renderer.
+function previewMembershipRow(state) {
+    return {...state.membership, preview:true, name:state.model.title,
+        image:state.model.card_image_url || state.model.image_url,
+        quantity:state.membership.cart?.quantity || 1, ingredients:state.model.ingredient_groups};
+}
+
+function syncPreviewMembership(state) {
+    if (!state.membershipController || !state.model) return;
+    let group = state.page.querySelector('.recipe-membership');
+    if (state.accountChanged || state.membership?.url !== state.url) {
+        group?.remove();
+        if (state.membership && !state.accountChanged) queuePreviewMembership(state);
+        return;
+    }
+    if (!group) {
+        group = document.getElementById('recipeMembershipTemplate').content.firstElementChild.cloneNode(true);
+        state.page.querySelector('.recipe-preview-rating')?.after(group);
+    }
+    const focused = group.contains(document.activeElement) && document.activeElement;
+    window.RecipeMembership.bind(group, previewMembershipRow(state));
+    if (focused?.hidden) {
+        const target = group.querySelector('button:not([hidden])') || state.page.querySelector('[data-preview-action="edit"]');
+        target?.focus({preventScroll:true});
+    }
+}
+
+function queuePreviewMembership(state) {
+    if (!state?.membershipController || integratedRecipePreview !== state || state.accountChanged) return;
+    clearTimeout(state.membershipTimer);
+    state.membershipTimer = setTimeout(() => refreshRecipePreviewMeals(state, true), 75);
+}
+
+async function refreshRecipePreviewMeals(state = integratedRecipePreview, background = false) {
     if (!state) return;
+    clearTimeout(state.membershipTimer);
     state.mealsAbort?.abort();
     const abort = state.mealsAbort = new AbortController();
     const status = state.page.querySelector('[data-preview-plans-status]');
-    status.textContent = 'Loading planned meals…';
+    const url = state.url;
+    if (!background) status.textContent = 'Loading planned meals…';
     try {
-        const response = await fetch(`/api/meal-plan?recipe_url=${encodeURIComponent(state.url)}`, {signal: abort.signal});
+        const params = new URLSearchParams({recipe_url:url});
+        if (state.membershipController) {
+            window.syncAppLocalCalendarDate?.();
+            params.set('membership', '1');
+        }
+        const path = '/api/meal-plan?' + params;
+        const response = await fetch(window.withCanonicalViewerUserId?.(path) || path,
+            {signal: abort.signal, cache:'no-store'});
         const result = await response.json();
+        if (integratedRecipePreview !== state || abort.signal.aborted || state.url !== url) return;
         if (!response.ok || !result.ok) throw new Error(result.error || 'Unable to load planned meals. Use Refresh to try again.');
-        if (integratedRecipePreview !== state || abort.signal.aborted) return;
-        state.page.querySelector('[data-preview-planned-meals]').innerHTML = recipePreviewMealPlansHtml(result);
+        const html = recipePreviewMealPlansHtml(result);
+        const membership = {url, cart:result.cart, meal_plan:result.meal_plan};
+        if (background && !status.textContent && state.plannedHtml === html &&
+            JSON.stringify(state.membership) === JSON.stringify(membership)) return;
+        const restore = state.captureReading?.();
+        if (!background || state.plannedHtml !== html) {
+            state.page.querySelector('[data-preview-planned-meals]').innerHTML = html;
+            state.plannedHtml = html;
+        }
+        state.membership = membership;
+        syncPreviewMembership(state);
         status.textContent = '';
+        restore?.();
     } catch (error) {
-        if (integratedRecipePreview === state && !abort.signal.aborted) status.textContent = error.message;
+        if (integratedRecipePreview !== state || abort.signal.aborted || state.url !== url) return;
+        state.membership = null;
+        syncPreviewMembership(state);
+        status.textContent = error.message;
     }
 }
 
@@ -1705,6 +1773,7 @@ function displayRecipePreviewRating(state, rating) {
 }
 
 function shoppingPreviewStatus(message, count) {
+    queuePreviewMembership(integratedRecipePreview);
     if (Number.isInteger(count)) {
         document.querySelectorAll('[data-shopping-list-count]').forEach(node => { node.textContent = count; });
         message += ' ' + count + (count === 1 ? ' item' : ' items') + ' on your list.';
@@ -1895,6 +1964,13 @@ async function handleRecipePreviewClick(event) {
     }
     const button = event.target.closest('button');
     if (!state || !button) return;
+    if (state.membershipController && button.closest('.recipe-membership')) {
+        if (state.accountChanged || state.membership?.url !== state.url || document.querySelector('dialog[open]')) return;
+        const row = previewMembershipRow(state);
+        if (button.matches('.rl-scheduled')) return window.openRecipeSchedule(row, button);
+        return window.RecipeMembership.openCart(document.querySelector('#recipePreviewCart .rl-review'),
+            [row], 'choose', {preview:true, opener:button, onSaved:() => queuePreviewMembership(state)});
+    }
     if (button.dataset.ingredientView && state.projectionReady) {
         const combined = button.dataset.ingredientView === 'combined';
         if (combined === recipePreviewCombined(state)) return;

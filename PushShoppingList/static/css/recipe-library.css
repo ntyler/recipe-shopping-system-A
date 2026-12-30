@@ -79,53 +79,8 @@
     & .rl-view-note { margin:-4px 0 12px; }
     & .rl-body:has(.rl-cart) { display:flex; flex-direction:column; }
     & .rl-body:has(.rl-cart) .rl-labels { padding-bottom:10px; }
-    & .rl-cart { margin-top:auto; width:100%; color:var(--green); border-color:color-mix(in srgb,var(--green) 55%,transparent); font-size:13px; }
-    & .rl-cart.in-cart { background:var(--tint); border-color:transparent; }
-    & .rl-scheduled {
-        margin-top:auto;
-        flex-direction:column;
-        gap:2px;
-        width:100%;
-        padding:6px 4px;
-        min-height:44px;
-        font-size:13px;
-        color:color-mix(in srgb,#1eaeec 53%,var(--ink));
-        background:color-mix(in srgb,#1eaeec 10%,var(--panel));
-        border-color:color-mix(in srgb,#1eaeec 36%,transparent);
-    }
-    & .rl-scheduled:hover { background:color-mix(in srgb,#1eaeec 20%,var(--panel)); }
-    & .rl-scheduled span { display:flex; align-items:center; gap:5px; }
-    & .rl-scheduled small { color:var(--ink); font-size:12px; font-weight:500; text-wrap:balance; }
     & .rl-scheduled:not([hidden]) + .rl-cart { margin-top:6px; }
     &.rl-list :is(.rl-cart,.rl-scheduled) { width:fit-content; padding-inline:10px; }
-    & .rl-review {
-        margin:auto; padding:0; width:min(530px,calc(100vw - 24px)); max-width:none;
-        max-height:min(780px,calc(100dvh - 36px)); color:var(--ink); background:var(--panel);
-        border:var(--line); border-radius:16px; box-shadow:0 15px 70px #0005;
-    }
-    & .rl-review[open] { display:flex; flex-direction:column; }
-    & .rl-review::backdrop { background:#030b16aa; backdrop-filter:blur(3px); }
-    & .rl-review :is(header,footer) { display:flex; align-items:center; gap:10px; padding:12px 18px; flex:none; }
-    & .rl-review header { justify-content:space-between; border-bottom:var(--line); }
-    & .rl-review header button { font-size:20px; padding:0; width:40px; }
-    & .rl-review h3 { font-size:19px; }
-    & .rl-review footer { justify-content:flex-end; padding-top:6px; padding-bottom:max(14px,env(safe-area-inset-bottom)); }
-    & .rl-review footer button { min-height:44px; }
-    & .rl-review [role=status] { border-top:var(--line); padding:12px 18px 6px; font-weight:600; font-size:13px; }
-    & .rl-review-body { overflow:auto; padding:16px 18px; overscroll-behavior:contain; }
-    & .rl-review-body > label { display:grid; gap:8px; }
-    & .rl-review-recipes section { background:var(--soft); border:var(--line); padding:12px; border-radius:10px; margin-top:12px; overflow-wrap:anywhere; }
-    & .rl-review-recipes strong { font-size:16px; }
-    & .rl-review small { font-size:13px; color:var(--muted); display:block; margin-top:4px; }
-    & .rl-review small.rl-warning { color:var(--app-warning); }
-    & .rl-cart-fields { display:grid; grid-template-columns:minmax(0,1fr) 86px; gap:10px; align-items:end; margin-top:6px; }
-    & .rl-cart-fields label { margin:0; display:grid; gap:4px; color:var(--muted); font-size:13px; }
-    & .rl-cart-fields :is(select,input) { width:100%; min-height:44px; font-size:16px; padding:7px; background:var(--panel); border:var(--line); border-radius:8px; color:var(--ink); }
-    & .rl-cart-fields input { text-align:center; }
-    & .rl-review-lines h4 { margin:20px 0 6px; font-size:15px; }
-    & .rl-review-lines div { display:grid; grid-template-columns:1fr auto; border-top:var(--line); padding:10px 0; overflow-wrap:anywhere; }
-    & .rl-review-lines b { color:var(--green); }
-    & .rl-review-lines small { grid-column:1/-1; }
     @container library (max-width: 600px) {
         & .rl-collection { flex:1 1 100%; margin:0 0 6px; }
         & .rl-collection select { flex:1; font-size:16px; }

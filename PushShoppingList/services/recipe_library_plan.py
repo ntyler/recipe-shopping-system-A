@@ -36,11 +36,13 @@ def _order(meal):
     return meal["date"], planner.MEAL_TYPES.index(meal["meal_type"]), meal["id"]
 
 
-def membership(urls, today):
+def membership(urls, today, *, plan=None):
     """One workspace read per document. Keep personal details out of the card index."""
     if not urls:
         return {}
-    meals = _active(planner.load_meal_plan()["meals"], today)
+    if plan is None:
+        plan = planner.load_meal_plan()
+    meals = _active(plan["meals"], today)
     if not meals:
         return {}
     monday = planner.week_start(today.isoformat())

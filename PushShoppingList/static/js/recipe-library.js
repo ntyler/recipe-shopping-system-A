@@ -1042,34 +1042,9 @@ window.recipeLibrary = (() => {
     }
     if (tab) new MutationObserver(reviewImports).observe(tab, {attributes:true, attributeFilter:["hidden"]});
 
-    const nearDate = new Intl.DateTimeFormat(undefined, {month:"short", day:"numeric"});
-    const fullDate = new Intl.DateTimeFormat(undefined, {month:"short", day:"numeric", year:"numeric"});
     function bindMembership(card, row) {
-        const schedule = card.querySelector(".rl-scheduled");
-        const plan = row.meal_plan;
-        schedule.hidden = !plan;
-        if (plan) {
-            const next = plan.next_occurrence;
-            const today = new Date(), tomorrow = new Date();
-            tomorrow.setDate(today.getDate() + 1);
-            const date = new Date(next.date + "T12:00:00");
-            const day = date.toDateString() === today.toDateString() ? "Today" :
-                date.toDateString() === tomorrow.toDateString() ? "Tomorrow" :
-                (date.getFullYear() === today.getFullYear() ? nearDate : fullDate).format(date);
-            const when = day + " · " + next.meal_type[0].toUpperCase() + next.meal_type.slice(1) +
-                (plan.occurrence_count > 1 ? ` +${plan.occurrence_count - 1}\u00a0more` : "");
-            schedule.querySelector("small").textContent = when;
-            schedule.setAttribute("aria-label", "In meal plan · " + row.name + " · " + when);
-        }
-        const direct = row.cart?.direct;
-        const planned = row.cart?.planned;
-        const action = card.querySelector(".rl-cart");
-        const label = direct || planned ? "In cart" : "Add to cart";
-        action.querySelector("span").textContent = label;
-        action.classList.toggle("in-cart", !!(direct || planned));
-        action.setAttribute("aria-label", label + " · " + row.name);
-        action.title = direct ? "Adjust or remove these ingredients" :
-            planned ? "Review meal plan ingredients or add an extra batch" : "Review ingredients";
+        window.RecipeMembership.bind(card, row);
+        const {direct, planned} = row.cart || {};
         for (const item of card.querySelectorAll(".rl-menu [data-cart]")) {
             item.hidden = item.dataset.cart === "add" ? !!direct : !direct;
         }
@@ -1133,42 +1108,11 @@ window.recipeLibrary = (() => {
             get(".rl-view-note").textContent = "Couldn’t refresh the cart or meal plan. Reload to check.";
         }
     }
-    for (const name of ["recipe-cart-changed","pantry-updated","app-calendar-changed"])
-        window.addEventListener(name, queueRefresh);
-    window.addEventListener("focus", () => { if (!tab?.hidden) queueRefresh(); });
-    window.addEventListener("pageshow", e => { if (e.persisted) queueRefresh(); });
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) queueRefresh(); });
-
-    function dialogFor(title) {
-        const dialog = get(".rl-review");
-        const content = dialog.querySelector(".rl-review-body");
-        const status = dialog.querySelector('[role="status"]');
-        const apply = dialog.querySelector("[data-apply]");
-        dialog.querySelector("h3").textContent = title;
-        content.replaceChildren();
-        status.textContent = "";
-        apply.disabled = true;
-        const closeButtons = dialog.querySelectorAll("[data-close]");
-        for (const close of closeButtons) close.onclick = () => dialog.close();
-        function busy(value) {
-            dialog.oncancel = value ? event => event.preventDefault() : null;
-            for (const close of closeButtons) close.disabled = value;
-            content.inert = value;
-            apply.disabled = value;
-        }
-        const append = (parent, tag, text, cls) => {
-            const el = document.createElement(tag);
-            if (text) el.textContent = text;
-            if (cls) el.className = cls;
-            parent.append(el);
-            return el;
-        };
-        return {dialog, content, status, apply, busy, append};
-    }
+    window.RecipeMembership.watch(queueRefresh, () => !tab?.hidden);
 
     function moveSelection() {
         const urls = [...selected];
-        const {dialog,content,status,apply,busy,append} = dialogFor("Move to cookbook");
+        const {dialog,content,status,apply,busy,append} = window.RecipeMembership.dialogFor(get(".rl-review"), "Move to cookbook");
         const label = append(content, "label", "Destination for " + urls.length + " selected");
         const select = append(label, "select");
         for (const book of cardTemplate.querySelectorAll("[data-popup=book] button[data-cookbook-id]:not(.rl-danger)")) {
@@ -1194,133 +1138,12 @@ window.recipeLibrary = (() => {
     }
 
     function openCart(chosen, action = "add", bulk = false) {
-        if (!chosen.length) return;
-        const removing = action === "remove";
-        const {dialog,content,status,apply,busy,append} = dialogFor(
-            removing ? "Remove from cart" : action === "add" ? "Add to shopping cart" : "Review shopping cart");
-        const recipes = [];
-        append(content, "p", removing
-            ? "Only direct recipe quantities will be removed. Your recipes, manual items and meal plans stay saved."
-            : "Review quantities for your current shopping list. Original recipes stay unchanged.");
-        const list = append(content, "div", "", "rl-review-recipes");
-        const totals = append(content, "div", "", "rl-review-lines");
-        let timer, token, revision = 0;
-        const payload = () => recipes.filter(r => r.action !== "skip").map(({url,action,quantity}) => ({url,action,quantity}));
-        async function send(endpoint, body) {
-            const response = await fetch("/api/recipe-library/cart/" + endpoint, {
-                method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)
-            });
-            const result = await response.json();
-            if (!response.ok || !result.ok) throw new Error(result.error || "Unable to update cart.");
-            return result;
-        }
-        function review() {
-            const generation = ++revision;
-            clearTimeout(timer);
-            apply.disabled = true;
-            totals.replaceChildren();
-            const active = payload();
-            if (!active.length) {
-                status.textContent = removing ? "No direct quantities to remove." : "Choose a recipe to add or adjust.";
-                return;
-            }
-            if (active.some(r => !(r.quantity > 0 && r.quantity <= 1000))) {
-                status.textContent = "Choose a positive amount up to 1,000 batches.";
-                return;
-            }
-            status.textContent = "Checking cart and pantry…";
-            timer = setTimeout(async () => {
-                try {
-                    const result = await send("review",{recipes:active});
-                    if (!dialog.open || revision !== generation) return;
-                    token = result.token;
-                    if (result.lines.length) {
-                        append(totals, "h4", "Cart totals after changes");
-                        for (const line of result.lines) {
-                            const el = append(totals, "div");
-                            append(el, "strong", line.name);
-                            append(el, "b", line.buy ? "Buy " + line.buy : "Check amount");
-                            append(el, "small", "Have " + line.have + " · Need " + line.need + (line.reason ? " · " + line.reason : ""));
-                        }
-                    }
-                    status.textContent = active.length + (active.length === 1 ? " recipe" : " recipes") +
-                        " · " + result.added + (result.added === 1 ? " new item" : " new items") +
-                        " · " + result.removed + " removed";
-                    apply.disabled = false;
-                } catch (error) {
-                    if (revision === generation) status.textContent = error.message;
-                }
-            }, 180);
-        }
-        for (const row of chosen) {
-            const {direct, planned} = row.cart || {};
-            const item = append(list,"section");
-            append(item,"strong",row.name);
-            if (planned) append(item,"small","Meal plan quantities are kept separately.");
-            if (removing && !direct) {
-                append(item,"small","No direct quantity to remove.");
-                continue;
-            }
-            if (!removing && !Object.keys(row.ingredients).length && !direct) {
-                append(item,"small","No ingredients available. Complete this recipe first.");
-                continue;
-            }
-            if (row.review && !removing) append(item,"small","Food Review · " + row.review +
-                " to check" + (row.conflicts ? " · " + row.conflicts + " conflicts" : ""), "rl-warning");
-            const base = row.base_serving_count || 1;
-            const current = row.quantity || 1;
-            const entry = {url:row.url, quantity:current, action:removing ? "remove" :
-                direct ? (action === "add" ? "skip" : action === "another" ? "another" : "adjust") :
-                planned ? "skip" : "add"};
-            recipes.push(entry);
-            if (removing) {
-                append(item,"small","Remove " + formatRecipeScaledNumber(current) + "× from this list");
-                continue;
-            }
-            const fields = append(item,"div","","rl-cart-fields");
-            const select = append(fields,"select");
-            select.setAttribute("aria-label","Shopping action for " + row.name);
-            const choices = direct ? {skip:"Already in cart · Skip",adjust:"Adjust quantity",another:"Add another batch",remove:"Remove from cart"}
-                : {add:planned ? "Add extra quantity" : "Add to cart",skip:planned ? "Meal plan · Skip" : "Skip"};
-            for (const [value,title] of Object.entries(choices)) select.add(new Option(title,value));
-            select.value = entry.action;
-            const label = append(fields,"label",row.base_serving_count ? "Servings" : "Batches");
-            const field = append(label,"input");
-            field.type = "number";
-            field.inputMode = "decimal";
-            field.min = "0";
-            field.step = "any";
-            field.max = String(base*1000);
-            function display() {
-                entry.action = select.value;
-                entry.quantity = current + Number(entry.action === "another");
-                field.value = formatRecipeScaledNumber(entry.quantity * base);
-                field.disabled = !["add","adjust"].includes(entry.action);
-            }
-            display();
-            select.onchange = () => { display(); review(); };
-            field.oninput = () => { entry.quantity = field.valueAsNumber / base; review(); };
-        }
-        apply.textContent = removing ? "Remove from cart" : "Update cart";
-        apply.onclick = async () => {
-            busy(true);
-            try {
-                const result = await send("apply", {recipes:payload(), token});
-                dialog.close();
+        window.RecipeMembership.openCart(get(".rl-review"), chosen, action, {
+            onSaved() {
                 if (bulk) clearSelection();
-                for (const badge of document.querySelectorAll("[data-shopping-list-count]")) badge.textContent = result.list_count;
-                await Promise.allSettled([refreshCart(), window.shoppingWorkspace?.refresh(),
-                    window.shoppingList?.ready() && window.shoppingList.refresh()]);
-            } catch (error) {
-                status.textContent = error.message;
-            } finally {
-                busy(false);
-                if (dialog.open) apply.disabled = true;
+                return refreshCart();
             }
-        };
-        dialog.onclose = () => { clearTimeout(timer); revision++; };
-        dialog.showModal();
-        review();
+        });
     }
 
     function details(card, open) {

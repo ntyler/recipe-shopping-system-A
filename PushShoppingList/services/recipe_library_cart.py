@@ -10,6 +10,7 @@ from . import meal_plan_shopping_service as plans
 from . import pantry_balance
 from . import recipe_edit_service as editor
 from . import recipe_ingredient_service as ingredients
+from .recipe_nutrition_basis import serving_count
 from . import recipe_preview_history_service as history
 from . import recipe_quantity_service as quantities
 from . import recipe_url_service as urls
@@ -60,17 +61,44 @@ def status(rows=None):
         record = records.get(key, {})
         result[row["url"]] = dict(direct=_direct(record, items), planned=key in planned,
                                   uses=record.get("shopping_uses", 0),
-                                  quantity=row["quantity"])
+                                  quantity=row["quantity"] if "quantity" in row else urls.recipe_url_quantity(row["url"], records))
     return result
 
 
-def _lines(state, touched):
+def _purchase_rows(state):
     item_state = history.load_item_state()
     rows = shopping_totals.current_groups(state["items"], item_state)
     inputs = {}
     shopping_workspace.include_current_amounts(rows, inputs=inputs, projection=state)
     rows = shopping_totals.purchase_rows(rows, inputs, item_state)
     pantry_balance.reconcile(rows, "current")
+    return rows
+
+
+def recipe_details(url):
+    """Show this recipe's sources alongside the whole list's reconciled totals."""
+    key = key_for(url)
+    snapshot = history.load_shopping_state()
+    # Use the same recipe snapshot as _project, even if Quick Edit changed the draft yield.
+    record = snapshot["records"].get(key, {})
+    recipe = record.get("shopping_preview_recipe") or quantities.load_saved_recipe_output(url) or {}
+    count = serving_count(quantities.recipe_base_servings(recipe))
+    lines = []
+    for row in _purchase_rows(snapshot):
+        sources = []
+        for source in row.get("sources", []):
+            if source.get("kind") == "manual" or key_for(source.get("url")) != key:
+                continue
+            planned = bool(source.get("plan_ref") or source.get("kind") == "meal_plan")
+            sources.append(dict(planned=planned, quantity=source.get("quantity", "")))
+        if sources:
+            lines.append(dict(name=row["name"], sources=sources,
+                              **{field: row["pantry"][field] for field in ("need", "have", "buy", "reason")}))
+    return dict(base_serving_count=float(count) if count else None, lines=lines)
+
+
+def _lines(state, touched):
+    rows = _purchase_rows(state)
     return [dict(name=row["name"], **{field: row["pantry"][field] for field in ("need", "have", "buy", "reason")})
             for row in rows if touched.intersection(history._item_keys(row.get("members") or [row["name"]]))
             or any(key_for(s.get("url") or "") in state["selected"] for s in row.get("sources", []))]

@@ -107,6 +107,7 @@ data-is-guest-demo="{{ 'true' if is_guest_demo else 'false' }}"
 {% block app_content_attributes %}aria-label="Recipe editor"{% endblock %}
 
 {% block app_body_start %}
+{% include "sections/pantry_start.html" %}
 <script data-recipe-entry>
 // Keep the full form out of layout until the preview loading message is in place.
 if (["", "#recipe-preview"].includes(location.hash)) {
@@ -130,6 +131,7 @@ if (["", "#recipe-preview"].includes(location.hash)) {
 
 {% block app_styles %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-editor.bundle.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-membership.bundle.css') }}">
 {% endblock %}
 
 {% block app_content %}
@@ -141,6 +143,17 @@ if (["", "#recipe-preview"].includes(location.hash)) {
 {% endblock %}
 
 {% block app_scripts %}
+<template id="recipeMembershipTemplate">
+    <div class="recipe-membership" role="group" aria-label="Shopping and meal plan" hidden>
+        {% include "includes/recipe_status_buttons.html" %}
+    </div>
+</template>
+<div id="recipePreviewCart">
+    {% with preview_cart=true %}
+    {% include "includes/recipe_cart_review.html" %}
+    {% endwith %}
+</div>
+<script src="{{ url_for('static', filename='js/recipe-membership.bundle.js') }}"></script>
 <dialog id="recipePreviewSourceDrawer" aria-labelledby="recipePreviewSourceTitle">
     <header>
         <h2 id="recipePreviewSourceTitle">Links &amp; PDFs</h2>

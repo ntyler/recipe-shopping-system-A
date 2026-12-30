@@ -329,22 +329,23 @@
                 other, next && (()=>move(other,1,next)));
         }
     }
-    async function moveAddition(id, direction='undo',listId='current') {
+    async function moveAddition(id, direction='undo',record='current',area='shopping') {
         if (busy || visible(find('.le-panel'))) return;
         busy = true;
         render();
         const target = scope;
         const other = direction==='undo'?'redo':'undo';
         try {
-            const data = await reverse('shopping',listId,{id},direction);
-            await refresh({area:'shopping'},data.result);
-            const text = direction==='undo'?'Shopping list change undone.':'Shopping list change restored.';
-            if (target.area==='recipe' && current().record===target.record && typeof shoppingPreviewStatus==='function') {
+            const data = await reverse(area,record,{id},direction);
+            await refresh({area},data.result);
+            const text = (area==='planner' ? 'Meal plan' : 'Shopping list') +
+                (direction==='undo' ? ' change undone.' : ' change restored.');
+            if (area==='shopping' && target.area==='recipe' && current().record===target.record && typeof shoppingPreviewStatus==='function') {
                 shoppingPreviewStatus(text,data.result.list_count);
             }
-            toast(text,other,()=>moveAddition(id,other,listId));
-        } catch (e) { toast(e.message,direction,()=>moveAddition(id,direction,listId)); }
-        finally { busy = false; sync(); if (scope.area==='shopping') load(); }
+            toast(text,other,()=>moveAddition(id,other,record,area));
+        } catch (e) { toast(e.message,direction,()=>moveAddition(id,direction,record,area)); }
+        finally { busy = false; sync(); if (scope.area===area) load(); }
     }
     // Read only first-party mutation receipts. Never inspect or clone request/response bodies.
     const original = window.fetch;
@@ -406,15 +407,22 @@
         toast(`Moved ${n} item${n===1?'':'s'} by store section.`,'undo',()=>moveAddition(id,'undo',listId));
     }
     async function mealPlanned(text, href, marker) {
-        libraryPlanner = true;
-        sync();
-        await load();
-        const id = marker && marker !== 'unavailable' && JSON.parse(marker)[2];
-        const undo = id && scope.area === 'planner' && saved.undo[0]?.id === id;
-        toast(text + (marker === 'unavailable' ? ' Undo unavailable.' : ''), 'undo',
-            undo ? () => move('undo', 1, {id}) : null);
+        const preview = !!find('#recipePreviewPage');
+        const [,record,id] = marker && marker !== 'unavailable' ? JSON.parse(marker) : [];
+        let undo;
+        if (preview) {
+            // The toolbar continues to undo recipe edits. Target this planner receipt only.
+            if (id) undo = () => moveAddition(id, 'undo', record, 'planner');
+        } else {
+            libraryPlanner = true;
+            sync();
+            await load();
+            if (id && scope.area === 'planner' && saved.undo[0]?.id === id) undo = () => move('undo', 1, {id});
+        }
+        toast(text + (marker === 'unavailable' ? ' Undo unavailable.' : ''), 'undo', undo);
         const link = make('a','View Meal Planner');
         link.href = href;
+        if (preview) { link.target = '_blank'; link.rel = 'noopener'; }
         notice.append(link);
     }
     window.workspaceHistory = {register,update,move,organized,mealPlanned,get busy(){return busy;}};

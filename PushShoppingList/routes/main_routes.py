@@ -997,6 +997,11 @@ def planner_recipes():
         recipes = library_planning_recipes() if body.get("library") else {
             row["url"]: row for row in recipe_url_rows() if row.get("url")}
         selected = [recipes[url] for url in dict.fromkeys(urls) if url in recipes]
+        # Preview can arrive via an equivalent source link (e.g. a trailing slash).
+        # Return the saved library URL so subsequent edits use its canonical record.
+        if body.get("library") and len(urls) == 1 and not selected:
+            key = normalize_recipe_url_key(urls[0])
+            selected = [row for url, row in recipes.items() if normalize_recipe_url_key(url) == key][:1]
         rows = meal_plan_recipe_option_rows(selected) if selected else []
         if body.get("library"):
             from PushShoppingList.services.recipe_library_plan import attach_schedules
@@ -6780,7 +6785,9 @@ def meal_plan_shopping_list_item_route(list_id, item_id):
 def recipe_meal_plan_entries_route():
     if not current_public_user() and not is_guest_session():
         return jsonify({"ok": False, "error": "Sign in or start a guest workspace to view meal plans."}), 403
-    recipe_key = normalize_recipe_url_key(request.args.get("recipe_url", ""))
+    validate_master_data_viewer_scope()
+    url = request.args.get("recipe_url", "")
+    recipe_key = normalize_recipe_url_key(url)
     if not recipe_key:
         return jsonify({"ok": False, "error": "Choose a recipe to view its planned meals."}), 400
     # load_meal_plan already resolves the active user's or guest's workspace.
@@ -6797,7 +6804,15 @@ def recipe_meal_plan_entries_route():
         for batch in plan["batches"]
         if normalize_recipe_url_key(batch.get("recipe_url")) == recipe_key
     ]
-    return jsonify({"ok": True, "meals": meals, "batches": batches})
+    result = dict(ok=True, meals=meals, batches=batches)
+    if request.args.get("membership") == "1":
+        from PushShoppingList.services import recipe_library_cart, recipe_library_plan
+        result["cart"] = recipe_library_cart.status([{"url": url}])[url]
+        result["meal_plan"] = recipe_library_plan.membership(
+            [url], request_local_calendar_date(), plan=plan).get(url)
+    response = jsonify(result)
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @main_bp.route("/api/meal-plan/members", methods=["GET", "POST"])

@@ -98,7 +98,7 @@ def test_preview_reading_position_enter_cancel_and_save(monkeypatch, tmp_path):
         // The preview was at 2× before editing the original quantity.
         assert.match(await preview.locator(ingredient).innerText(), /10 cups?\s+sugar/);
         assert.equal(saves, 1);
-        assert(await header.getByRole('button',{name:'Quick Edit'}).evaluate(el => el === document.activeElement));
+        assert(await header.getByRole('button',{name:'Quick Edit',exact:true}).evaluate(el => el === document.activeElement));
         await panel.evaluate(el => { el.scrollTop = 0; });
         await frames();
         await transition('Quick Edit');

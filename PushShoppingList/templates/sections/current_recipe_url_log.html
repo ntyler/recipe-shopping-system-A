@@ -50,10 +50,7 @@
                     <a data-review onclick="return openRecipeEditPageFromMenu(this, event)"></a>
                 </div>
                 {% if not recent %}
-                <button type="button" class="rl-scheduled" data-action="schedule" hidden aria-haspopup="dialog">
-                    <span>{{ shell.svg_icon("meal") }}In meal plan</span><small></small>
-                </button>
-                <button class="rl-cart" type="button" data-cart="choose">{{ shell.svg_icon("shopping-cart") }}<span>Add to cart</span></button>
+                {% include "includes/recipe_status_buttons.html" %}
                 {% endif %}
             </div>
             <div class="rl-controls">
@@ -324,12 +321,7 @@
         <strong>Delete permanently</strong>
         <button type="button" data-selected class="rl-danger" data-action="purge" data-endpoint="{{ url_for('recipe_bp.purge_recipe_route') }}">Delete selected recipes from library and cookbooks</button>
     </div>
-    <dialog class="rl-review" aria-labelledby="rl-review-title">
-        <header><h3 id="rl-review-title"></h3><button type="button" data-close aria-label="Close review">×</button></header>
-        <div class="rl-review-body"></div>
-        <p role="status"></p>
-        <footer><button type="button" data-close>Cancel</button><button type="button" class="rl-primary" data-apply></button></footer>
-    </dialog>
+    {% include "includes/recipe_cart_review.html" %}
     {{ recipe_card_template() }}
 </section>
 {% else %}
