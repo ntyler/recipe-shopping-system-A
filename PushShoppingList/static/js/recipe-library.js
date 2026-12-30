@@ -201,6 +201,118 @@ window.recipeLibrary = (() => {
         container.addEventListener("beforetoggle", positionMenu, true);
     }
 
+    const mobileToolbar = matchMedia("(max-width:1099px)");
+    function layoutSelectionActions() {
+        if (!root) return;
+        const options = get("#rl-selection-options");
+        if (options.matches(":popover-open")) options.hidePopover();
+        options.classList.toggle("rl-menu", mobileToolbar.matches);
+        if (mobileToolbar.matches) options.setAttribute("popover", "auto");
+        else options.removeAttribute("popover");
+        get(".rl-more").hidden = !mobileToolbar.matches;
+    }
+    mobileToolbar.addEventListener("change", layoutSelectionActions);
+
+    // Only the photo, title and inert parts of a library card can select it.
+    // The recent-recipes strip and every embedded control keep their own actions.
+    const previewTargets = ".rl-photo, .rl-body h3 a";
+    function selectionCard(target) {
+        if (!(target instanceof Element)) return;
+        const card = target.closest("[data-current-recipe-row]");
+        if (!card || card.parentElement !== grid) return;
+        const control = target.closest("a, button, label, input, select, textarea, summary, [contenteditable], [popover], .rl-move, .rl-scale");
+        if (!control || control.matches(previewTargets)) return card;
+    }
+
+    function overlayOpen() {
+        return document.querySelector("dialog[open], :popover-open") ||
+            [...document.querySelectorAll('[aria-modal=true]')].some(el => el.getClientRects().length);
+    }
+
+    function toggleCard(card) {
+        const url = card.dataset.recipeUrl;
+        if (!selected.delete(url)) selected.add(url);
+        syncSelection();
+    }
+
+    let press, heldCard;
+    function cancelPress() {
+        if (press) clearTimeout(press.timer);
+        press = null;
+    }
+
+    if (tab) {
+        // Listen outside the card too, so a second finger anywhere cancels the hold.
+        document.addEventListener("pointerdown", event => {
+            cancelPress();
+            heldCard = null;
+            if (!root || selecting || reordering || purging || pendingOrder || event.pointerType !== "touch" ||
+                !event.isPrimary || event.button !== 0) return;
+            const card = selectionCard(event.target);
+            if (!card || overlayOpen()) return;
+            press = {card, id:event.pointerId, x:event.clientX, y:event.clientY};
+            press.timer = setTimeout(() => {
+                press = null;
+                if (selecting || reordering || purging || pendingOrder || document.hidden ||
+                    !card.isConnected || card.parentElement !== grid || card.closest("[hidden], [inert]") || overlayOpen()) return;
+                heldCard = card;
+                const top = card.getBoundingClientRect().top;
+                selecting = true;
+                toggleCard(card);
+                const delta = card.getBoundingClientRect().top - top;
+                if (delta) scroller.scrollBy({top:delta,behavior:"instant"});
+            }, 500);
+        }, true);
+        document.addEventListener("pointermove", event => {
+            if (press && event.pointerId === press.id &&
+                Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) cancelPress();
+        }, {capture:true, passive:true});
+        document.addEventListener("beforetoggle", event => {
+            if (event.newState === "open") cancelPress();
+        }, true);
+        for (const type of ["pointerup","pointercancel","lostpointercapture","visibilitychange"]) {
+            document.addEventListener(type, cancelPress, true);
+        }
+        for (const type of ["blur","pagehide","hashchange","popstate","resize","scroll"]) {
+            window.addEventListener(type, cancelPress, {capture:type === "scroll", passive:true});
+        }
+        tab.addEventListener("contextmenu", event => {
+            if (selectionCard(event.target) && (press || heldCard || (selecting && event.pointerType === "touch"))) {
+                event.preventDefault();
+            }
+        });
+        // Capture before the inline preview links. Lifting a held finger can
+        // synthesize a click, even if the selection checkbox now covers it.
+        tab.addEventListener("click", event => {
+            if (heldCard && (event.detail || event.pointerType === "touch")) {
+                heldCard = null;
+                event.preventDefault();
+                event.stopPropagation();
+                return;
+            }
+            if (!selecting || purging) return;
+            const card = selectionCard(event.target);
+            if (!card) return;
+            event.preventDefault();
+            event.stopPropagation();
+            toggleCard(card);
+        }, true);
+        document.addEventListener("keydown", event => {
+            if (event.key === "Escape") cancelPress();
+            if (!selecting || purging || event.defaultPrevented || tab.hidden || event.isComposing) return;
+            if (event.key === "Escape" && !overlayOpen()) {
+                event.preventDefault();
+                clearSelection();
+            } else if (event.key === " " && event.target.matches?.(previewTargets)) {
+                const card = selectionCard(event.target);
+                if (card) {
+                    event.preventDefault();
+                    if (!event.repeat) toggleCard(card);
+                }
+            }
+        });
+    }
+
     function prepareCard(row, position) {
         row.position = position;
         row.book = row.cookbook_is_unclassified || !row.cookbook_name ? "Unclassified" : row.cookbook_name;
@@ -234,6 +346,7 @@ window.recipeLibrary = (() => {
 
     function mount(section) {
         if (!section.matches(".rl")) return;
+        cancelPress();
         clearTimeout(timer);
         const position = !root ? restore() : {scroll:scroller?.scrollTop};
         const scroll = position?.scroll;
@@ -250,6 +363,7 @@ window.recipeLibrary = (() => {
         }
         const filtersOpen = root?.querySelector("#recipeBrowseFilters")?.hidden === false;
         root = section;
+        layoutSelectionActions();
         cardTemplate = get("[data-library-card]").content.firstElementChild;
         topButton = get(".rl-top");
         const index = get("[data-library-index]");
@@ -490,25 +604,55 @@ window.recipeLibrary = (() => {
             .map(row => row.url);
     }
 
+    function syncCardSelection(card, row) {
+        const checked = selected.has(row.url);
+        const box = card.querySelector("[data-recipe-batch-select]");
+        const pressed = selecting ? String(checked) : null;
+        if (box.checked === checked && card.querySelector(".rl-photo").getAttribute("aria-pressed") === pressed) return;
+        box.checked = checked;
+        for (const link of card.querySelectorAll(previewTargets)) {
+            if (selecting) {
+                link.setAttribute("role","button");
+                link.setAttribute("aria-pressed",pressed);
+                link.setAttribute("aria-label","Select " + row.name);
+            } else {
+                link.removeAttribute("role");
+                link.removeAttribute("aria-pressed");
+                if (link.matches(".rl-photo")) link.setAttribute("aria-label","View " + row.name);
+                else link.removeAttribute("aria-label");
+            }
+        }
+    }
+
     function syncSelection() {
         const count = selected.size;
         const offPage = count - visible.filter(r => selected.has(r.url)).length;
         const summary = count + " selected" + (offPage ? " · " + offPage + (pageSize ? " outside this page" : " outside these results") : "");
+        if (!selecting) get("#rl-selection-options:popover-open")?.hidePopover();
         get(".rl-bulk").hidden = !selecting;
         get(".rl-bulk strong").textContent = summary;
         get("[data-scope]").textContent = summary;
         get('[data-action="matches"]').textContent = "Select all matching (" + matching.length + ")";
-        get('[data-action="clear-selection"]').disabled = !count;
+        get('[data-action="clear-selection"]').disabled = !count || purging;
+        get('[data-action="matches"]').disabled = purging || !matching.length;
+        get('[data-action="visible"]').disabled = purging || !visible.length;
         root.classList.toggle("is-selecting", selecting);
         get('.rl-toolbar [data-action="select"]').setAttribute("aria-pressed", String(selecting));
         get('#rl-tools [data-action="select"]').hidden = selecting;
-        const eligible = {stub:batch({selectedOnly:true,stubsOnly:true}).length,menu:batch({selectedOnly:true,menuOnly:true}).length};
+        const chosen = [...selected].map(url => byUrl.get(url));
+        const eligible = {
+            stub: chosen.some(row => row.needs_ai_recipe),
+            menu: chosen.some(isMenu),
+            add: chosen.some(row => row.cart?.direct || Object.keys(row.ingredients).length),
+            remove: chosen.some(row => row.cart?.direct),
+        };
         for (const el of all("[data-selected]")) el.disabled = purging || !(eligible[el.dataset.selected] ?? count);
-        for (const box of all("[data-recipe-batch-select]")) box.checked = selected.has(box.dataset.recipeUrl);
+        for (const card of all(".rl-grid .rl-card")) syncCardSelection(card, byUrl.get(card.dataset.recipeUrl));
     }
 
     function render(anchor) {
         if (!root) return;
+        cancelPress();
         const entries = Object.entries(filters);
         matching = rows.filter(r => entries.every(([field,value]) => matches(r,field,value)));
         if (order !== "manual") matching.sort(compare);
@@ -582,16 +726,13 @@ window.recipeLibrary = (() => {
             el.dataset.recipeNumber = number;
             el.dataset.recipeName = row.name;
         });
-        const select = find("[data-recipe-batch-select]");
-        if (select) {
-            select.setAttribute("aria-label","Select " + row.name);
-            select.checked = selected.has(row.url);
-        }
+        if (!recentTemplate) find("[data-recipe-batch-select]").setAttribute("aria-label","Select " + row.name);
         setRecipeFavoriteButtonState(find("[data-recipe-favorite]"),row.favorite);
         find("h3 a").textContent = row.name;
         if (!recentTemplate) bindCart(card, row);
         const photo = find(".rl-photo");
         photo.setAttribute("aria-label","View " + row.name);
+        if (selecting && !recentTemplate) syncCardSelection(card, row);
         if (row.image) {
             const img = row.cover ??= new Image();
             img.alt = row.name;
@@ -928,6 +1069,7 @@ window.recipeLibrary = (() => {
             else {
                 updateCollection();
                 for (const card of all(".rl-card")) bindCart(card, byUrl.get(card.dataset.recipeUrl));
+                if (selecting) syncSelection();
             }
         } catch {
             get(".rl-view-note").hidden = false;
@@ -1148,6 +1290,9 @@ window.recipeLibrary = (() => {
         } else if (el.closest("#recipeBrowseFilters")) filter(el.name,el.value);
     }
 
+    // Recipe Tools has multiple launch buttons. Some browsers omit the
+    // source from beforetoggle, so remember the button that was used.
+    let toolsTrigger;
     function click(event) {
         const el = event.target.closest("button, a");
         if (!el) return;
@@ -1156,6 +1301,9 @@ window.recipeLibrary = (() => {
         const recent = event.currentTarget === home;
         const row = (recent ? recentByUrl : byUrl).get(card?.dataset.recipeUrl);
         const menu = el.closest("[popover]");
+        if (el.getAttribute("popovertarget") === "rl-tools") {
+            toolsTrigger = menu?.id === "rl-selection-options" ? get(".rl-more") : el;
+        }
         if (menu?.matches(":popover-open")) menu.hidePopover();
         if (d.star) return rate(row,Number(d.star));
         if (d.move) return move(row,row.position + Number(d.move));
@@ -1235,7 +1383,7 @@ window.recipeLibrary = (() => {
                 if (!reordering) {
                     filters = {};
                     order = "manual";
-                    if (!selected.size) selecting = false;
+                    clearSelection();
                 }
                 reordering = !reordering;
                 break;
@@ -1256,7 +1404,8 @@ window.recipeLibrary = (() => {
     function positionMenu(event) {
         const menu = event.target;
         if (event.newState !== "open" || !menu.matches(".rl-menu")) return;
-        const trigger = event.source || event.currentTarget.querySelector('[popovertarget="' + menu.id + '"]') || document.activeElement;
+        const trigger = (menu.id === "rl-tools" && toolsTrigger?.isConnected && toolsTrigger) ||
+            event.source || event.currentTarget.querySelector('[popovertarget="' + menu.id + '"]') || document.activeElement;
         const rect = trigger.getBoundingClientRect();
         const below = innerHeight - rect.bottom - 12;
         const above = rect.top - 12;

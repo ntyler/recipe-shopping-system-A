@@ -4,6 +4,10 @@
 .app-shell-body:has(#recipesPage:not([hidden])) .app-topbar {
     backdrop-filter: none;
 }
+/* During selection the action bar reserves the bottom navigation space. */
+@media (max-width:1099px) {
+    .app-content:has(#recipesPage:not([hidden]) .rl.is-selecting) { padding-bottom:0; }
+}
 #recipesPage .rl-loading:not([data-lazy-state=error]) .rl-retry { display:none; }
 #homeRecentRecipes[hidden], #homeRecentRecipes + .app-home-empty-state[hidden] { display:none !important; }
 #recipesPage #currentRecipeUrlLogCard.rl,
@@ -110,8 +114,6 @@
         & .rl-collection { flex:1 1 100%; margin:0 0 6px; }
         & .rl-collection select { flex:1; font-size:16px; }
         & .rl-cart { min-height:44px; padding-inline:5px; }
-        & .rl-bulk button { flex:1 1 125px; min-height:44px; font-size:13px; }
-        & .rl-bulk strong { flex:1 1 100%; }
     }
     & .rl-tabs button, & .rl-controls button, & aside button:not(.rl-primary) { color:var(--muted); background:transparent; border-color:transparent; }
     & .rl-tabs button[aria-pressed=true], & .rl-toolbar button[aria-pressed=true], & button[aria-expanded=true], & button:hover:enabled:not(.rl-primary,.rl-stars button) {
@@ -127,12 +129,43 @@
     & .rl-views button { padding-inline:10px; }
     & .rl-views button:first-child { border-radius:9px 0 0 9px; }
     & .rl-views button:last-child { border-radius:0 9px 9px 0; }
-    & .rl-filters, & .rl-bulk, & .rl-reorder { padding:12px; border-radius:10px; margin-top:12px; background:var(--panel); border:var(--line); }
+    & .rl-filters, & .rl-reorder { padding:12px; border-radius:10px; margin-top:12px; background:var(--panel); border:var(--line); }
     & .rl-filters { display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr)); }
     & .rl-filters label { display:grid; gap:4px; font-size:13px; color:var(--muted); }
     & .rl-filters select { background:var(--soft); width:100%; }
-    & .rl-bulk, & .rl-reorder { background:var(--tint); }
+    & .rl-reorder { background:var(--tint); }
     & .rl-bulk strong, & .rl-reorder span { margin-right:auto; }
+    & .rl-bulk {
+        position:sticky; top:calc(6px - var(--app-content-padding-block-start,0px)); z-index:5;
+        padding:10px 12px; margin-bottom:14px;
+        border:1px solid color-mix(in srgb,var(--green) 52%,var(--app-border));
+        border-radius:14px; background:var(--panel); box-shadow:0 5px 18px #0002;
+    }
+    & .rl-bulk strong { color:var(--green); font-variant-numeric:tabular-nums; }
+    & .rl-bulk button { padding-inline:10px; font-size:13px; }
+    & #rl-selection-options:not([popover]) { display:contents; }
+    @media (min-width:1100px) {
+        & .rl-bulk [data-action=cancel] { order:1; }
+        &.is-selecting .rl-card { scroll-margin-top:124px; }
+    }
+    @media (max-width:1099px) {
+        /* Use the same toolbar after the collection so its height is reserved
+           at the end, without moving the card under the finger. */
+        &.is-selecting {
+            display:flex; flex-direction:column;
+            --rl-nav-offset:calc(70px + max(6px,env(safe-area-inset-bottom,0px)));
+        }
+        & .rl-bulk {
+            order:1; top:auto; bottom:var(--rl-nav-offset); margin:12px auto var(--rl-nav-offset);
+            width:min(100%,560px); display:grid; grid-template-columns:minmax(0,1fr) auto;
+            padding:6px 10px 10px; gap:4px 10px; box-shadow:0 -4px 20px #0003;
+        }
+        & .rl-bulk button { min-height:44px; font-size:14px; }
+        & .rl-bulk [data-action=cancel] { border-color:transparent; color:var(--muted); }
+        & .rl-bulk .rl-more { min-width:94px; }
+        &.is-selecting button.rl-top { bottom:calc(var(--rl-nav-offset) + 138px); }
+        &.is-selecting .rl-card { scroll-margin-bottom:calc(var(--rl-nav-offset) + 138px); }
+    }
     & .rl-chips { margin-top:12px; }
     & .rl-chips button { min-height:30px; padding:4px 10px; font-size:13px; border-radius:18px; overflow-wrap:anywhere; }
     & .rl-display, & .rl-display label {
@@ -167,7 +200,22 @@
     &:not(.rl-list) .rl-slot::after { content:""; display:block; height:220px; }
     &.rl-list .rl-slot { min-height:180px; }
     & .rl-card:hover { border-color:var(--app-border-strong); }
-    & .rl-card:has([data-recipe-batch-select]:checked), & .rl-card.rl-drop { border-color:var(--app-primary); box-shadow:0 0 0 2px var(--app-primary); }
+    & .rl-card:has([data-recipe-batch-select]:checked), & .rl-card.rl-drop { border-color:var(--app-primary); box-shadow:0 0 0 2px var(--app-primary); background:var(--tint); }
+    & .rl-select:has(:checked) { border-color:var(--app-primary); }
+    & .rl-select:has(:focus-visible) { outline:2px solid var(--green); outline-offset:2px; }
+    &.is-selecting .rl-card {
+        cursor:pointer;
+        /* The selected tint and check mark provide tap feedback on touch screens. */
+        -webkit-tap-highlight-color:transparent;
+    }
+    @media (prefers-reduced-motion:no-preference) {
+        & .rl-card[data-current-recipe-row] { transition:background-color .14s,border-color .14s,box-shadow .14s; }
+    }
+    @media (any-pointer:coarse) {
+        &:not(.is-reordering) [data-current-recipe-row] :is(.rl-photo,.rl-photo img,h3,.rl-body h3 a,.rl-meta,.rl-energy,.rl-labels span) {
+            -webkit-touch-callout:none; -webkit-user-select:none; user-select:none;
+        }
+    }
     & .rl-photo { width:100%; aspect-ratio: 1.5; border-radius:12px 12px 0 0; display:grid; place-items:center; position:relative; background:var(--soft); overflow:hidden; }
     & .rl-photo svg { width:40px; height:40px; color:var(--green); }
     & .rl-photo img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }

@@ -77,7 +77,8 @@ def test_mobile_recipes_navigation_and_filters(rules_app, recipe_client):
     assert result["errors"] == []
 
 
-def test_recipe_library_management(rules_app, recipe_client, monkeypatch):
+@pytest.mark.parametrize("scenario", ["recipe_library", "recipe_selection"])
+def test_recipe_library_management(rules_app, recipe_client, monkeypatch, scenario):
     from PushShoppingList.services import user_account_service as accounts
     monkeypatch.setattr(accounts, "ADMIN_EMAIL", "user-a@example.com")
     names = ["Papas a la Huancaína", "Yuca a la Huancaína", "Papa Rellena",
@@ -109,7 +110,7 @@ def test_recipe_library_management(rules_app, recipe_client, monkeypatch):
     assert b"Private note" not in response.data
     assert b'id="recipeEditModal"' not in response.data
     cookie = recipe_client.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
-    script = Path(__file__).with_name("browser") / "recipe_library.cjs"
+    script = Path(__file__).with_name("browser") / f"{scenario}.cjs"
     result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {
         "name": cookie.key, "value": cookie.value,
     })
