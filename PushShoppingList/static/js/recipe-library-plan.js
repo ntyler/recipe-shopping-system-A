@@ -83,7 +83,7 @@
         }
         function plan(meal) {
             dismiss();
-            window.openLibraryMealPlan([row], {editing:meal});
+            window.openLibraryMealPlan([row], meal ? {editing:meal} : {cardButton:opener});
         }
         close.onclick = dismiss;
         again.onclick = () => plan();

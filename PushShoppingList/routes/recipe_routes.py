@@ -5345,7 +5345,12 @@ def recipe_library_cart_status():
         response = jsonify(ok=True, cart=cart, **details)
         response.headers["Cache-Control"] = "private, no-store"
         return response
-    recipes = recipe_library_cart.status()
+    # Before the library mounts, the dashboard only displays the first four recipes.
+    if request.args.get("view") == "recent":
+        from PushShoppingList.services.recipe_url_service import recipe_url_rows
+        recipes = recipe_library_cart.status(recipe_url_rows()[:4])
+    else:
+        recipes = recipe_library_cart.status()
     response = jsonify(ok=True, recipes=recipes, meal_plans=recipe_library_plan.membership(
         recipes, request_local_calendar_date()))
     response.headers["Cache-Control"] = "private, no-store"

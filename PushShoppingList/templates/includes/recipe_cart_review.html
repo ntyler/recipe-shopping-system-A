@@ -1,5 +1,6 @@
-    <dialog class="rl-review" aria-labelledby="rl-review-title">
-        <header><h3 id="rl-review-title"></h3><button type="button" data-close aria-label="Close review">×</button></header>
+{% set review_title_id = review_title_id|default("rl-review-title") %}
+    <dialog class="rl-review" aria-labelledby="{{ review_title_id }}">
+        <header><h3 id="{{ review_title_id }}"></h3><button type="button" data-close aria-label="Close review">×</button></header>
         <div class="rl-review-body"></div>
         <p role="status"></p>
         <footer>

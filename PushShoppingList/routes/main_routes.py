@@ -553,8 +553,22 @@ def recipe_workspace_context(image_variants=None, include_detail_images=True):
     }
 
 
+def _attach_recipe_membership(cards, recipe_urls, *, items=None, plan=None):
+    """Keep live cart and schedule state out of the cached display index."""
+    from PushShoppingList.services import recipe_library_cart, recipe_library_plan
+
+    today = request_local_calendar_date()
+    if cards:
+        membership = recipe_library_cart.status(recipe_urls, items=items)
+        schedules = recipe_library_plan.membership(membership, today, plan=plan)
+        for card in cards:
+            card["cart"] = membership.get(card["url"], {})
+            card["meal_plan"] = schedules.get(card["url"])
+    return today.isoformat()
+
+
 def current_recipes_context():
-    from PushShoppingList.services import recipe_library_cart, recipe_library_index, recipe_library_plan
+    from PushShoppingList.services import recipe_library_cart, recipe_library_index
 
     recipe_urls = recipe_library_cart.library_rows(recipe_url_rows())
     food_rules = load_food_rules()
@@ -562,14 +576,7 @@ def current_recipes_context():
         recipe_urls, food_rules,
         lambda projection: _build_recipe_library(recipe_urls, food_rules, projection),
     )
-    # Membership changes independently of the indexed card data (e.g. meal plans).
-    membership = recipe_library_cart.status(recipe_urls)
-    today = request_local_calendar_date()
-    schedules = recipe_library_plan.membership(membership, today)
-    context["library_today"] = today.isoformat()
-    for card in context["current_urls"]:
-        card["cart"] = membership.get(card["url"], {})
-        card["meal_plan"] = schedules.get(card["url"])
+    context["library_today"] = _attach_recipe_membership(context["current_urls"], recipe_urls)
     return context
 
 
@@ -1095,13 +1102,17 @@ def planner_calendar():
 
 
 def meal_workspace_context(local_calendar_date, requested_meal_week, *, include_planner,
-                           recipe_urls, recipe_ingredient_data, cookbook_assignments, recipe_preview_rows=()):
+                           recipe_urls, recipe_ingredient_data, cookbook_assignments, recipe_preview_rows=(),
+                           snapshot=None):
     """Home needs the preview. The recipe picker loads independently of both views."""
+    if snapshot is None:
+        snapshot = load_meal_plan()
     meal_plan = meal_plan_for_week(
         requested_meal_week,
         reference_date=local_calendar_date,
+        snapshot=snapshot,
     ) if include_planner else None
-    home_meal_plan = meal_plan_home_preview(reference_date=local_calendar_date)
+    home_meal_plan = meal_plan_home_preview(snapshot, reference_date=local_calendar_date)
     home_preview_meals = [
         meal
         for slot in home_meal_plan["slots"]
@@ -1199,9 +1210,12 @@ def shell_context(active_public_user=None):
     )
     recent_cards = [row.pop("library_card") for row in recipe_preview_rows]
     apply_cookbook_assignments_to_recipe_rows(recent_cards, cookbook_assignments)
+    # Recent Recipes and Upcoming Meal Plan should describe the same schedule.
+    plan = load_meal_plan()
+    recent_today = _attach_recipe_membership(recent_cards, recipe_urls[:4], items=items, plan=plan)
     # Home needs the same display fields, without the full ingredient search index.
     for card in recent_cards:
-        card.pop("ingredients", None)
+        card["has_ingredients"] = bool(card.pop("ingredients", None))
         card.pop("search_terms", None)
     # The shell only needs names and counts. Grouping every recipe by every
     # menu sort belongs to the full cookbook editor, not initial navigation.
@@ -1216,7 +1230,7 @@ def shell_context(active_public_user=None):
     meal_context = meal_workspace_context(
         request_local_calendar_date(), requested_meal_week, include_planner=bool(requested_meal_week),
         recipe_urls=recipe_urls, recipe_ingredient_data=recipe_ingredient_data,
-        cookbook_assignments=cookbook_assignments, recipe_preview_rows=recipe_preview_rows,
+        cookbook_assignments=cookbook_assignments, recipe_preview_rows=recipe_preview_rows, snapshot=plan,
     )
     pantry_running_low = [
         item
@@ -1264,6 +1278,7 @@ def shell_context(active_public_user=None):
         "items": items,
         "shopping_count": current_item_count(items, load_item_state()),
         "recent_recipe_cards": recent_cards,
+        "recent_today": recent_today,
         "recipe_pdfs_css_version": static_asset_version("css/recipe-pdfs.css"),
         "recipe_pdfs_js_version": static_asset_version("js/recipe-pdfs.js"),
         "mobile_recipes_css_version": static_asset_version("css/mobile-recipes.css"),

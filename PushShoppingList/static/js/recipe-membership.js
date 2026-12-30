@@ -1,4 +1,4 @@
-// Shared controls for the Recipes library and the standalone recipe preview.
+// Shared controls for Home, the Recipes library and the standalone recipe preview.
 window.RecipeMembership = (() => {
     "use strict";
     const nearDate = new Intl.DateTimeFormat(undefined, {month:"short", day:"numeric"});
@@ -252,7 +252,7 @@ window.RecipeMembership = (() => {
                 append(item,"small","No direct quantity to remove.");
                 continue;
             }
-            if (!removing && !Object.keys(row.ingredients || {}).length && !direct) {
+            if (!removing && !direct && !(row.has_ingredients ?? Object.keys(row.ingredients || {}).length)) {
                 append(item,"small","No ingredients available. Complete this recipe first.");
                 continue;
             }

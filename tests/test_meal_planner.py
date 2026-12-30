@@ -784,7 +784,7 @@ def test_meal_plan_styles_compact_multiple_items_and_keep_mobile_contained():
     assert "planned_recipe_rows = [" in route
     assert "planned_preview_rows = (" in route
     assert "recipe_url_log_rows(" in route
-    assert "home_meal_plan = meal_plan_home_preview(reference_date=local_calendar_date)" in route
+    assert "home_meal_plan = meal_plan_home_preview(snapshot, reference_date=local_calendar_date)" in route
     assert 'meals = [*meal_plan["meals"], *home_preview_meals] if meal_plan else home_preview_meals' in route
     assert '"home_meal_plan": home_meal_plan' in route
 

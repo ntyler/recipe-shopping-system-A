@@ -10,6 +10,13 @@
     {% endfor %}
 {% endif %}
 
+{% macro membership_error() %}
+    <div class="rl-membership-error" role="status" hidden>
+        <span>Couldn’t refresh meal plan and cart status.</span>
+        <button type="button" data-action="retry-membership">Retry</button>
+    </div>
+{% endmacro %}
+
 {% macro recipe_card_template(recent=false) %}
     <template {% if recent %}data-recent-card{% else %}data-library-card{% endif %}>
         <article class="rl-card" {% if recent %}data-recent-recipe-row{% else %}data-current-recipe-row{% endif %}>
@@ -49,11 +56,9 @@
                     <span class="menu-recipe-status-failed" data-failed></span>
                     <a data-review onclick="return openRecipeEditPageFromMenu(this, event)"></a>
                 </div>
-                {% if not recent %}
                 <div class="recipe-membership" role="group" aria-label="Shopping and meal plan">
                     {% include "includes/recipe_status_buttons.html" %}
                 </div>
-                {% endif %}
             </div>
             <div class="rl-controls">
                 <button type="button" data-menu="book">{{ shell.svg_icon("cookbooks") }}<span></span></button>
@@ -152,7 +157,11 @@
 {% endmacro %}
 
 {% if recent_cards_only %}
+    {{ membership_error() }}
     {{ recipe_card_template(recent=true) }}
+    {% with review_title_id="home-review-title" %}
+        {% include "includes/recipe_cart_review.html" %}
+    {% endwith %}
 {% elif not recipe_edit_only %}
 <section id="currentRecipeUrlLogCard" class="rl" aria-labelledby="rl-title">
     <script type="application/json" data-today="{{ library_today }}" data-library-index>{{ current_urls|tojson }}</script>
@@ -199,10 +208,7 @@
                 {% endif %}
             </nav>
             <p class="rl-view-note" hidden></p>
-            <div class="rl-membership-error" role="status" hidden>
-                <span>Couldn’t refresh meal plan and cart status.</span>
-                <button type="button" data-action="retry-membership">Retry</button>
-            </div>
+            {{ membership_error() }}
             <div class="rl-toolbar">
                 <label class="rl-search">{{ shell.svg_icon("search") }}
                     <input type="search" name="query" data-recipe-browse-search aria-label="Search recipes, ingredients, or cookbooks" placeholder="Search this collection" autocomplete="off">

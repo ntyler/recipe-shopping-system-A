@@ -51,9 +51,9 @@ def _stored_keys(items):
     return {ingredients.ingredient_key(item) for item in items if not ingredients.is_section_header(item)}
 
 
-def status(rows=None):
+def status(rows=None, *, items=None):
     records = urls.load_recipe_url_meta()
-    items = _stored_keys(shopping.load_items())
+    items = _stored_keys(shopping.load_items() if items is None else items)
     planned = _planned()
     result = {}
     for row in rows if rows is not None else library_rows(urls.recipe_url_rows()):

@@ -225,7 +225,7 @@ data-app-menus-path="{{ url_for('menu_bp.menus_page') }}"
                        data-app-nav-lazy-section="current-recipes">View all</a>
                 </div>
                 <div id="homeRecentRecipes" class="rl"{% if not recent_recipe_cards %} hidden{% endif %}>
-                    <script type="application/json" data-recent-index>{{ recent_recipe_cards|default([])|tojson }}</script>
+                    <script type="application/json" data-today="{{ recent_today }}" data-recent-index>{{ recent_recipe_cards|default([])|tojson }}</script>
                     {% with recent_cards_only=true %}
                         {% include "sections/current_recipe_url_log.html" %}
                     {% endwith %}

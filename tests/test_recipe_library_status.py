@@ -4,6 +4,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import Mock
 
+import pytest
 from flask import session
 
 from PushShoppingList.services import meal_plan_service as plans, pantry_service as pantry
@@ -135,7 +136,8 @@ def test_large_collection_reads_plan_and_inventory_once(monkeypatch):
     inventory.assert_called_once()
 
 
-def test_schedule_browser(rules_app, library):
+@pytest.fixture
+def scheduled_library(rules_app, library):
     today = date(2035, 1, 2)
     library.set_cookie("ai_pantry_local_date", today.isoformat())
     with rules_app.test_request_context("/"):
@@ -150,8 +152,39 @@ def test_schedule_browser(rules_app, library):
     review(library, body)
     save(library, body)
     change(library, dict(url="https://example.com/dish2", action="add"))
+    return library
+
+
+def test_home_status_is_batched_private_and_matches_library(scheduled_library, rules_app, monkeypatch):
+    from PushShoppingList.routes import main_routes
+
+    client = scheduled_library
+    full = client.get(CART).json
+    recent = client.get(CART + "?view=recent")
+    assert recent.cache_control.private and recent.cache_control.no_store
+    assert len(recent.json["recipes"]) == 4
+    assert recent.json["recipes"] == {f"https://example.com/dish{i}": full["recipes"][f"https://example.com/dish{i}"]
+                                     for i in range(4)}
+    read_plan = Mock(wraps=plans.load_meal_plan)
+    monkeypatch.setattr(main_routes, "load_meal_plan", read_plan)
+    monkeypatch.setattr(plans, "load_meal_plan", read_plan)
+    home = json.loads(client.get("/").text.split("data-recent-index>", 1)[1].split("</script>", 1)[0])
+    read_plan.assert_called_once()
+    for card in home:
+        assert card["cart"] == recent.json["recipes"][card["url"]]
+        assert card["meal_plan"] == recent.json["meal_plans"].get(card["url"])
+        assert "ingredients" not in card and card["has_ingredients"]
+    other = rules_app.test_client()
+    with other.session_transaction() as s:
+        s["user_id"] = "user-b"
+    assert other.get(CART + "?view=recent").json == dict(ok=True, recipes={}, meal_plans={})
+
+
+@pytest.mark.parametrize("scenario", ["recipe_library_status", "home_recipe_actions"])
+def test_schedule_browser(rules_app, scheduled_library, scenario):
+    library = scheduled_library
     cookie = library.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
-    script = Path(__file__).with_name("browser") / "recipe_library_status.cjs"
+    script = Path(__file__).with_name("browser") / (scenario + ".cjs")
     result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {
         "name": cookie.key, "value": cookie.value,
     })

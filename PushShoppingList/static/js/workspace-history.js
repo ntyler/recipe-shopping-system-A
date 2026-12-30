@@ -79,11 +79,14 @@
         if (location.pathname.includes('/master-data/')) return {area:'',title:'Use this editor’s local history'};
         if (visible(find('#settingsLanguagePanel')) || visible(find('#settingsKeyboardShortcutsPanel'))) return {area:'preferences'};
         const active = find('[data-app-page-workspace]:not([hidden])');
-        if (visible(find('#recipesPage')) && libraryPlanner) return {area:'planner',record:'',title:'Recipes · Meal Planner'};
-        if (visible(find('#recipesPage'))) return libraryShopping
-            ? {area:'shopping',record:'current',title:'Recipes · Current shopping list'}
-            : {area:'favorites',record:'library',title:'Recipes · Favorites'};
-        if (visible(find('[data-app-home-dashboard]'))) return {area:'favorites',record:'home',title:'Home · Recent recipes'};
+        const recipes = visible(find('#recipesPage'));
+        if (recipes || visible(find('[data-app-home-dashboard]'))) {
+            const page = recipes ? 'Recipes' : 'Home';
+            if (libraryPlanner) return {area:'planner',record:'',title:page + ' · Meal Planner'};
+            if (libraryShopping) return {area:'shopping',record:'current',title:page + ' · Current shopping list'};
+            return recipes ? {area:'favorites',record:'library',title:'Recipes · Favorites'}
+                : {area:'favorites',record:'home',title:'Home · Recent recipes'};
+        }
         const area = pages[active?.id] || pages[location.hash.slice(1)] ||
             ({'/meal-planner':'planner','/pantry':'pantry','/stores':'stores','/shopping-lists':'shopping',
                 '/cookbooks':'cookbooks','/menus':'menus'})[location.pathname] || (page==='menus' ? 'menus' : '');
@@ -469,6 +472,10 @@
     window.addEventListener('popstate',update);
     if (channel) channel.onmessage = ({data})=>{
         if (['shopping','planner','pantry'].includes(data)) window.dispatchEvent(new Event('recipe-cart-changed'));
+        if (visible(find('[data-app-home-dashboard]'))) {
+            if (data==='planner') window.refreshMealPlannerWorkspace?.();
+            if (data==='shopping') window.shoppingWorkspace?.refresh();
+        }
         mayHaveHistory = true;
         if (scope.area===data && !busy) load();
     };

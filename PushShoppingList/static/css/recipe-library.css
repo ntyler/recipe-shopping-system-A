@@ -78,14 +78,14 @@
     & .rl-collection select { color:var(--ink); background:var(--panel); min-height:44px; }
     & .rl-view-note { margin:-4px 0 12px; }
     & .rl-membership-error { display:flex; gap:8px; align-items:center; margin-bottom:12px; color:var(--app-warning); }
-    & [data-current-recipe-row] .rl-body {
+    & .rl-card .rl-body {
         display:flex; flex-direction:column; container:recipe-body / inline-size;
     }
     & .rl-body .recipe-membership { margin:auto 0 0; padding-top:10px; gap:6px; }
-    & .recipe-membership :is(.rl-cart,.rl-scheduled) { min-height:50px; }
+    & .recipe-membership button:is(.rl-cart,.rl-scheduled) { min-height:50px; }
     @container recipe-body (width < 292px) {
         & .rl-body .recipe-membership { grid-template-columns:minmax(0,1fr); }
-        & .recipe-membership .rl-cart { min-height:44px; }
+        & .recipe-membership button.rl-cart { min-height:44px; }
     }
     @container recipe-body (width < 186px) {
         /* Leave room for two lines of dates without moving the adjacent cards. */
@@ -395,7 +395,11 @@
         & .rl-tabs button { padding-inline:4px; }
     }
     /* Keep four cards beside the meal plan when space allows, and preserve the mobile strip. */
-    & .app-home-recipe-grid .rl-card { scroll-snap-align:start; }
+    & .app-home-recipe-grid .rl-card { scroll-snap-align:start; content-visibility:visible; }
+    @container recipe-body (width >= 292px) {
+        /* A second date line should not offset the actions on neighboring cards. */
+        & .app-home-recipe-grid .recipe-membership button { min-height:62px; }
+    }
     @media (min-width: 1100px) {
         @container library (width < 720px) {
             & .app-home-recipe-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); }

@@ -320,7 +320,14 @@
             counts = new Map(data.rows.filter(r=>r.id).map(r=>[r.id,r.quantity]));
         }
         state=data;
-        const n = shoppingRows(state).filter(r=>!checkedState(r).checked).length;
+        const rows = shoppingRows(state);
+        const n = rows.filter(r=>!checkedState(r).checked).length;
+        // The Home tile counts all combined lines on the current list, including checked ones.
+        const summary = find('[data-app-home-dashboard] [data-shopping-count]');
+        if (summary && state.active==='current') {
+            summary.textContent = rows.length;
+            summary.nextElementSibling.textContent = rows.length===1 ? 'item ready to review' : 'items ready to review';
+        }
         cartButton.querySelector('span').textContent=n>99?'99+':String(n);
         cartButton.setAttribute('aria-label','Shopping list, '+n+' active lines');
         storeButton.querySelector('span').textContent=data.home;

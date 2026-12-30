@@ -33,7 +33,7 @@ def test_mobile_home_layout_and_navigation(rules_app, tmp_path, monkeypatch):
         recipe_url_service.save_recipe_urls([recipe["url"] for recipe in recipes])
         cookbook_service.save_cookbooks({"cookbooks": [{"id": "test", "name": "pisco-mar", "recipes": recipes}]})
 
-    def home_preview(*, reference_date):
+    def home_preview(meal_plan=None, *, reference_date):
         today = main_routes.request_local_calendar_date()
         meals = [
             dict(date=(today + timedelta(days=i)).isoformat(), meal_type="dinner",
