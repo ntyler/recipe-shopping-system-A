@@ -355,6 +355,8 @@
     }
     @container related (max-width: 530px) {
         .reading-matches { grid-template-columns:minmax(0,1fr); }
+        /* Keep the same header height when only some tabs offer View All. */
+        .related-controls.can-expand { flex-basis:100%; min-height:44px; justify-content:flex-end; }
         .related-tabs { gap:0; }
         #recipePreviewPage .related-tabs button { flex:1; font-size:14px; padding:8px 2px; }
         #recipePreviewPage .related-source select { width:100%; min-height:44px; }

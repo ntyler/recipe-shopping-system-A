@@ -17,7 +17,7 @@
     [data-st-list] .pb-break div, #pantryReconcile .pb-result {display:flex;justify-content:space-between;gap:8px;}
     [data-st-list] .pb-break b {text-align:right;}
     [data-st-list] .pb-caption {display:flex; min-width:0; width:100%;}
-    [data-st-list]:has([data-pb-amounts]:not(:checked)) .pb-comparison {display:none;}
+    [data-st-list]:has([data-pb-amounts]:not(:checked)) .pb-caption {display:none;}
     [data-st-list] .pb-options button, [data-st-list] .pb-break button, #pantryReconcile button {
         cursor:pointer; box-sizing:border-box; color:var(--shop-accent); border:1px solid var(--app-border); border-radius:8px;
         background:transparent; font-weight:600; min-height:32px; padding:6px 10px; width:auto; height:auto;

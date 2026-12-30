@@ -39,7 +39,8 @@
         await page.route('**/api/recipe_preview/related?*', route => {
             requests++;
             assert.equal(route.request().postDataJSON().recommendations,true);
-            const data = {weights,related:cards,pairings:cards.slice(1,3),restaurant:{available:true,name:'Pisco Mar',recipes:cards}};
+            const data = {weights,related:cards,pairings:cards.slice(1,3),restaurant:{available:true,name:'Pisco Mar',recipes:cards},
+                links:{csrf:'fixture',recipes:[]}};
             return route.fulfill({json:mode==='ready'?data:mode==='empty'?{related:[]}:{}});
         });
         await page.route('**/api/recipe_preview/related/reviews?*', route => {
@@ -96,6 +97,32 @@
         await results.last().getByText('Confirmed conflict').waitFor();
         await related.getByText('Show less').click();
         const tabs = related.getByRole('tab');
+        const position = () => related.evaluate(async section => {
+            await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+            return {
+                scroll:document.getElementById('appContent').scrollTop,
+                tabs:section.querySelector('.related-tabs').getBoundingClientRect().top,
+                results:section.querySelector('.related-panel').getBoundingClientRect().top,
+            };
+        });
+        async function checkTabPosition(width) {
+            // Exercise changes in heading controls as well as the last, empty
+            // tab which would otherwise force the scroll container upward.
+            const initial = await position();
+            for (const index of [1,2,3,0]) {
+                const tab = tabs.nth(index);
+                if (width < 600) await tab.tap();
+                else await tab.click();
+                assert.equal(await tab.getAttribute('aria-selected'),'true');
+                assert.equal(await results.count(),[4,2,2,0][index]);
+                if (index===3) await related.getByText('No linked recipes yet').waitFor();
+                const current = await position();
+                for (const key of Object.keys(initial)) {
+                    assert(Math.abs(current[key]-initial[key])<=1,
+                        `${width}px tab ${index} moved ${key} from ${initial[key]} to ${current[key]}`);
+                }
+            }
+        }
         await tabs.first().press('ArrowRight');
         assert.equal(await results.count(),2);
         assert.equal(await related.locator('.related-score').count(),0);
@@ -112,6 +139,14 @@
                 await page.setViewportSize({width,height:width<600?844:900});
                 await scrollRelated();
                 await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+                if (theme==='dark' && [320,390,430,1440].includes(width)) {
+                    await checkTabPosition(width);
+                    if (width===390) {
+                        await page.locator('#appContent').evaluate(el=>{ el.scrollTop -= 195; });
+                        await checkTabPosition(width);
+                        await scrollRelated();
+                    }
+                }
                 assert(await related.evaluate(el=>el.scrollWidth<=el.clientWidth+1 &&
                     [...el.querySelectorAll('.related-card,button')].every(node=>node.getBoundingClientRect().right<=innerWidth+1)),theme+' '+width);
                 if (width===1440 || width===390) await shot('related-'+theme+'-'+width);

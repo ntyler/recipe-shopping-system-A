@@ -326,7 +326,25 @@ function createRelatedRecipes(state, root, make, signal) {
         void flush();
     }
 
+    function keepTabsInPlace() {
+        // This is the last section in the reader. If the next list is short,
+        // the browser can clamp scrollTop as soon as the old cards disappear.
+        // Reserve only what is needed to keep the current viewport filled.
+        const content = root.closest('#appContent');
+        if (!content || !panel.childElementCount) return;
+        const viewport = content.getBoundingClientRect();
+        const tabsRect = bar.getBoundingClientRect();
+        if (tabsRect.bottom < viewport.top || tabsRect.top > viewport.bottom) {
+            panel.style.minHeight = '';
+            return;
+        }
+        const remaining = content.scrollHeight - content.scrollTop - content.clientHeight;
+        const minimum = panel.offsetHeight - remaining;
+        panel.style.minHeight = minimum > 0 ? Math.ceil(minimum) + 'px' : '';
+    }
+
     function draw() {
+        keepTabsInPlace();
         render?.abort();
         render = new AbortController();
         panel.replaceChildren();
@@ -354,7 +372,9 @@ function createRelatedRecipes(state, root, make, signal) {
             status.textContent = 'Could not load related recipes.';
             return;
         }
-        let rows = [data.related,data.pairings,data.restaurant?.recipes,data.links?.recipes][active] || [];
+        const groups = [data.related,data.pairings,data.restaurant?.recipes,data.links?.recipes];
+        controls.classList.toggle('can-expand',groups.some(group => group?.length > 4));
+        let rows = groups[active] || [];
         if (active === 2 && data.restaurant?.available) {
             const header = make('div','related-source');
             header.append(make('strong','',data.restaurant.name || 'Restaurant'),make('span','',rows.length +
