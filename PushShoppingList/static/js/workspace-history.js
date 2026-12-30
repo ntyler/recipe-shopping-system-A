@@ -460,7 +460,7 @@
     window.addEventListener('hashchange',update);
     window.addEventListener('popstate',update);
     if (channel) channel.onmessage = ({data})=>{
-        if (data==='shopping' || data==='planner') window.dispatchEvent(new Event('recipe-cart-changed'));
+        if (['shopping','planner','pantry'].includes(data)) window.dispatchEvent(new Event('recipe-cart-changed'));
         mayHaveHistory = true;
         if (scope.area===data && !busy) load();
     };

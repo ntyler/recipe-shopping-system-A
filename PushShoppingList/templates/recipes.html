@@ -45,6 +45,8 @@
 {% endif %}
 {% endblock %}
 
+{% block app_body_start %}{% include "sections/pantry_start.html" %}{% endblock %}
+
 {% block app_body_attributes %}
 data-user-id="{{ current_user.user_id if current_user else '' }}"
 data-app-initial-page="recipesPage"

@@ -50,6 +50,9 @@
                     <a data-review onclick="return openRecipeEditPageFromMenu(this, event)"></a>
                 </div>
                 {% if not recent %}
+                <button type="button" class="rl-scheduled" data-action="schedule" hidden aria-haspopup="dialog">
+                    <span>{{ shell.svg_icon("meal") }}In meal plan</span><small></small>
+                </button>
                 <button class="rl-cart" type="button" data-cart="choose">{{ shell.svg_icon("shopping-cart") }}<span>Add to cart</span></button>
                 {% endif %}
             </div>
@@ -153,7 +156,7 @@
     {{ recipe_card_template(recent=true) }}
 {% elif not recipe_edit_only %}
 <section id="currentRecipeUrlLogCard" class="rl" aria-labelledby="rl-title">
-    <script type="application/json" data-library-index>{{ current_urls|tojson }}</script>
+    <script type="application/json" data-today="{{ library_today }}" data-library-index>{{ current_urls|tojson }}</script>
     <header class="rl-heading">
         <div>
             <h2 id="rl-title">Recipes <span class="rl-count">{{ current_urls|length }}</span></h2>
@@ -183,7 +186,9 @@
             <nav class="rl-tabs" aria-label="Recipe collection">
                 <label class="rl-collection">View
                     <select data-collection aria-label="Recipe collection view">
-                        {% for key, label in [("all","All Recipes"),("imported","Recently Imported"),("cart","In Shopping Cart"),("outside","Not in Shopping Cart"),("viewed","Recently Viewed"),("used","Most Used"),("favorites","Favorites")] %}
+                        {% for key, label in [("all","All Recipes"),("imported","Recently Imported"),("cart","In Shopping Cart"),("outside","Not in Shopping Cart"),
+                            ("planned","In Meal Plan"),("unplanned","Not in Meal Plan"),("this-week","Planned This Week"),("next-week","Planned Next Week"),
+                            ("viewed","Recently Viewed"),("used","Most Used"),("favorites","Favorites")] %}
                         <option value="{{ key }}" data-title="{{ label }}">{{ label }}</option>
                         {% endfor %}
                     </select>
@@ -260,7 +265,7 @@
             <div class="rl-empty" hidden>
                 {% if current_urls %}
                 <h3>No matching recipes</h3>
-                <button type="button" data-action="reset">Show all recipes</button>
+                <button type="button" data-action="reset">View All Recipes</button>
                 {% else %}
                 <h3>No recipes yet</h3>
                 <p>Add your first recipe or import one from a website or document.</p>

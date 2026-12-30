@@ -5331,8 +5331,12 @@ def api_recipe_preview_shopping_history():
 
 @recipe_bp.get("/api/recipe-library/cart")
 def recipe_library_cart_status():
-    from PushShoppingList.services import recipe_library_cart
-    response = jsonify(ok=True, recipes=recipe_library_cart.status())
+    from PushShoppingList.routes.main_routes import request_local_calendar_date, validate_master_data_viewer_scope
+    from PushShoppingList.services import recipe_library_cart, recipe_library_plan
+    validate_master_data_viewer_scope()
+    recipes = recipe_library_cart.status()
+    response = jsonify(ok=True, recipes=recipes, meal_plans=recipe_library_plan.membership(
+        recipes, request_local_calendar_date()))
     response.headers["Cache-Control"] = "private, no-store"
     return response
 

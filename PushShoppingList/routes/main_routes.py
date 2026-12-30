@@ -554,7 +554,7 @@ def recipe_workspace_context(image_variants=None, include_detail_images=True):
 
 
 def current_recipes_context():
-    from PushShoppingList.services import recipe_library_cart, recipe_library_index
+    from PushShoppingList.services import recipe_library_cart, recipe_library_index, recipe_library_plan
 
     recipe_urls = recipe_library_cart.library_rows(recipe_url_rows())
     food_rules = load_food_rules()
@@ -564,8 +564,12 @@ def current_recipes_context():
     )
     # Membership changes independently of the indexed card data (e.g. meal plans).
     membership = recipe_library_cart.status(recipe_urls)
+    today = request_local_calendar_date()
+    schedules = recipe_library_plan.membership(membership, today)
+    context["library_today"] = today.isoformat()
     for card in context["current_urls"]:
         card["cart"] = membership.get(card["url"], {})
+        card["meal_plan"] = schedules.get(card["url"])
     return context
 
 
@@ -996,7 +1000,7 @@ def planner_recipes():
         rows = meal_plan_recipe_option_rows(selected) if selected else []
         if body.get("library"):
             from PushShoppingList.services.recipe_library_plan import attach_schedules
-            attach_schedules(rows)
+            attach_schedules(rows, today=request_local_calendar_date() if body.get("active_only") else None)
         for row in rows:
             row["edit_url"] = recipe_edit_page_url(row["url"]) + "#recipe-preview"
     response = jsonify(recipes=rows)
@@ -6983,7 +6987,8 @@ def add_meal_prep_batches_route():
         if "library_action" in payload:
             from PushShoppingList.services import recipe_library_plan
             try:
-                return recipe_library_plan.submit(payload, prepare_meal_plan_entries, library_planning_recipes)
+                return recipe_library_plan.submit(payload, prepare_meal_plan_entries, library_planning_recipes,
+                                                  request_local_calendar_date())
             except recipe_library_plan.ShoppingPlanError as exc:
                 return jsonify(ok=False, error=str(exc)), exc.status
             except (OSError, TimeoutError):
@@ -7113,7 +7118,11 @@ def delete_meal_plan_entry_route(meal_id):
         if not detail:
             return jsonify({"ok": False, "error": "That planned meal was not found."}), 404
         return jsonify({"ok": True, **detail})
-    if not delete_meal(meal_id):
+    if "If-Match" in request.headers:
+        from PushShoppingList.services.recipe_library_plan import remove_scheduled_meal
+        if not remove_scheduled_meal(meal_id, request.if_match, request_local_calendar_date()):
+            return jsonify(ok=False, error="This meal changed. Reopen the schedule to review it."), 409
+    elif not delete_meal(meal_id):
         return jsonify({"ok": False, "error": "That planned meal was not found."}), 404
     return jsonify({"ok": True})
 

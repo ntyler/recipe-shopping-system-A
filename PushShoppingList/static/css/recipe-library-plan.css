@@ -36,6 +36,21 @@ body:has(#libraryMealPlan[open]) { overflow:hidden; }
     & .lp-hint { margin:10px 0 20px; }
     & .lp-layout { display:grid; grid-template-columns:1.05fr 1fr; gap:24px; }
     & .lp-single { display:block; }
+    &.lp-adjust { width:min(580px,96vw); }
+    &.lp-occurrences {
+        width:min(480px,96vw);
+        & .lp-head { margin-bottom:16px; font-size:16px; }
+        & article:last-child { margin:0; }
+        & .lp-meal-actions { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:10px; }
+        & a { display:inline-flex; align-items:center; min-height:44px; margin-left:auto; color:var(--lp-accent); }
+        & button { min-height:44px; }
+        & .lp-delete { color:color-mix(in srgb,#fa4949 62%,var(--app-text)); }
+        & .lp-apply { width:100%; }
+        @media (max-width:540px) {
+            width:100%; margin:auto 0 0; border-radius:18px 18px 0 0;
+            & .lp-meal-actions > * { justify-content:center; flex:auto; }
+        }
+    }
     & .lp-shared { border-right:1px solid var(--app-border); padding-right:24px; }
     & .meal-schedule-columns { display:block; }
     & .meal-schedule-columns > section + section { padding-left:0; border:0; }

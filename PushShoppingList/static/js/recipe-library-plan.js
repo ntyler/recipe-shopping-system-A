@@ -14,10 +14,20 @@
         parent.append(el);
         return el;
     }
-    async function request(url, body) {
-        const response = await fetch(canonical(url), body ? {
+    function thumbnail(head, row, image) {
+        const thumb = append(head, "div", row.name[0], "lp-thumb");
+        thumb.setAttribute("aria-hidden","true");
+        if (image || row.image) {
+            const img = append(thumb,"img");
+            img.alt = "";
+            img.onerror = () => img.remove();
+            img.src = image || row.image;
+        }
+    }
+    async function request(url, body, options) {
+        const response = await fetch(canonical(url), options || (body ? {
             method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)
-        } : {cache:"no-store"});
+        } : {cache:"no-store"}));
         const data = await response.json().catch(() => {
             throw Error("Meal Planner didn’t respond. Check your connection and retry.");
         });
@@ -25,9 +35,9 @@
         return {...data, marker:response.headers.get("X-Edit-History")};
     }
 
-    function saved(result, date, adjustments) {
+    function saved(result, date, adjustments, message) {
         const href = canonical("/meal-planner?meal_week=" + date);
-        const text = count(result.count, "recipe") + (adjustments ? " saved to your meal plan." : " added to your meal plan.");
+        const text = message || count(result.count, "recipe") + (adjustments ? " saved to your meal plan." : " added to your meal plan.");
         if (window.workspaceHistory?.mealPlanned) window.workspaceHistory.mealPlanned(text, href, result.marker);
         else {
             const notice = append(document.body, "div", text, "eh-notice");
@@ -43,7 +53,116 @@
             window.shoppingList?.ready() && window.shoppingList.refresh()]);
     }
 
-    window.openLibraryMealPlan = async function(chosen, clearSelection) {
+    window.openRecipeSchedule = async function(row, opener) {
+        if (document.getElementById("libraryMealPlan")) return;
+        const dialog = append(document.body,"dialog","","lp-occurrences");
+        dialog.id = "libraryMealPlan";
+        dialog.setAttribute("aria-labelledby","lp-title lp-recipe");
+        const header = append(dialog,"header");
+        append(header,"h2","In meal plan").id = "lp-title";
+        const close = append(header,"button","×","lp-close");
+        close.setAttribute("aria-label","Close");
+        const scroll = append(dialog,"div","","lp-scroll");
+        const head = append(scroll,"div","","lp-head");
+        thumbnail(head, row);
+        const title = append(head,"div");
+        append(title,"strong",row.name).id = "lp-recipe";
+        const status = append(title,"small","Loading schedule…");
+        status.setAttribute("role","status");
+        const footer = append(dialog,"footer");
+        const error = append(footer,"div");
+        error.setAttribute("role","alert");
+        error.hidden = true;
+        const again = append(footer,"button","Schedule again","lp-apply");
+        let busy = false, cancelRemoval;
+        function dismiss() {
+            if (busy) return;
+            dialog.close();
+            dialog.remove();
+            if (opener.isConnected) opener.focus({preventScroll:true});
+        }
+        function plan(meal) {
+            dismiss();
+            window.openLibraryMealPlan([row], () => {}, meal);
+        }
+        close.onclick = dismiss;
+        again.onclick = () => plan();
+        dialog.oncancel = e => {
+            e.preventDefault();
+            if (!busy) (cancelRemoval || dismiss)();
+        };
+        dialog.showModal();
+        function occurrence(meal) {
+            const item = append(scroll,"article");
+            append(item,"strong",slot(meal));
+            const portions = meal.member_portions || [];
+            const servings = meal.planned_servings ? count(meal.planned_servings,"serving") : "Servings not set";
+            append(item,"p",servings + " · " + (portions.length ? portions.map(p =>
+                (p.name || p.name_snapshot || "Member") + " × " + p.servings).join(" · ") : "Household"));
+            if (meal.batch_id) append(item,"small","Prep batch · " + count(meal.batch_servings,"serving") +
+                " · " + count(meal.batch_count,"meal"));
+            if (meal.batch_notes && meal.batch_notes !== meal.prep_notes) append(item,"p",meal.batch_notes);
+            if (meal.prep_notes) append(item,"p",meal.prep_notes);
+            const actions = append(item,"div","","lp-meal-actions");
+            const edit = append(actions,"button","Edit");
+            edit.setAttribute("aria-label","Edit scheduled meal · " + slot(meal));
+            edit.onclick = () => plan(meal);
+            const remove = append(actions,"button","Remove","lp-delete");
+            remove.setAttribute("aria-label","Remove from meal plan · " + slot(meal));
+            append(actions,"a","View in Meal Planner").href = canonical("/meal-planner?meal_week=" + meal.date);
+            remove.onclick = () => {
+                cancelRemoval?.();
+                actions.hidden = true;
+                const confirmation = append(item,"div");
+                append(confirmation,"p","Remove just this meal? Other dates, prep tasks and your shopping list will stay unchanged." +
+                    (meal.batch_id ? " Manage the entire batch in Meal Planner." : ""));
+                const buttons = append(confirmation,"div","","lp-meal-actions");
+                const cancel = append(buttons,"button","Cancel");
+                const confirm = append(buttons,"button","Remove this meal","lp-delete");
+                cancel.onclick = cancelRemoval = () => {
+                    confirmation.remove();
+                    actions.hidden = false;
+                    cancelRemoval = null;
+                    error.hidden = true;
+                    remove.focus({preventScroll:true});
+                };
+                cancel.focus();
+                confirm.onclick = async () => {
+                    if (busy) return;
+                    busy = scroll.inert = again.disabled = close.disabled = true;
+                    error.hidden = true;
+                    try {
+                        const result = await request("/api/meal-plan/" + encodeURIComponent(meal.id), null,
+                            {method:"DELETE",headers:{"If-Match":'"' + meal.revision + '"'}});
+                        busy = false;
+                        dismiss();
+                        saved(result, meal.date, false, "Scheduled meal removed.");
+                    } catch (e) {
+                        busy = scroll.inert = again.disabled = close.disabled = false;
+                        error.hidden = false;
+                        error.textContent = e.message;
+                        cancel.focus({preventScroll:true});
+                        window.dispatchEvent(new Event("recipe-cart-changed"));
+                    }
+                };
+            };
+        }
+        try {
+            const data = await request("/api/meal-plan/recipes",{urls:[row.url],library:true,active_only:true});
+            if (!dialog.open) return;
+            const meals = data.recipes[0]?.scheduled || [];
+            status.textContent = meals.length ? count(meals.length,"upcoming meal") : "No upcoming meals.";
+            meals.forEach(occurrence);
+            const next = row.meal_plan?.next_occurrence;
+            if (row.meal_plan?.occurrence_count !== meals.length ||
+                next?.date !== meals[0]?.date || next?.meal_type !== meals[0]?.meal_type)
+                window.dispatchEvent(new Event("recipe-cart-changed"));
+        } catch (e) {
+            status.textContent = e.message;
+        }
+    };
+
+    window.openLibraryMealPlan = async function(chosen, clearSelection, editing) {
         if (!chosen.length || document.getElementById("libraryMealPlan")) return;
         const opener = document.activeElement;
         const dialog = append(document.body, "dialog");
@@ -173,7 +292,7 @@
             if (entry.details.hidden) entry.when.textContent = "Skipped";
             entry.step.hidden = independent;
             entry.options.hidden = adjust || !entry.recipe.ingredient_requirements.length;
-            entry.target.hidden = !adjust || entry.recipe.scheduled.length === 1;
+            entry.target.hidden = !!editing || !adjust || entry.recipe.scheduled.length === 1;
             entry.custom.hidden = !independent;
             entry.custom.replaceChildren();
             entry.editor = null;
@@ -210,17 +329,12 @@
             const {recipe, row} = entry;
             const item = append(find(".lp-items"), "article");
             const head = append(item, "div", "", "lp-head");
-            const thumb = append(head, "div", recipe.name[0], "lp-thumb");
-            if (recipe.image_url || row.image) {
-                const img = append(thumb,"img");
-                img.alt = "";
-                img.onerror = () => img.remove();
-                img.src = recipe.image_url || row.image;
-            }
+            thumbnail(head, recipe, recipe.image_url || row.image);
             const title = append(head,"div");
             append(title,"strong",recipe.name);
             entry.when = append(title,"small");
             const remove = append(head,"button","×","lp-remove");
+            remove.hidden = !!editing;
             remove.setAttribute("aria-label","Remove " + recipe.name + " from plan");
             remove.onclick = () => {
                 entries.splice(entries.indexOf(entry),1);
@@ -230,7 +344,7 @@
             };
             if (row.review) append(item, "small", `Food Review · ${row.review} to check` +
                 (row.conflicts ? ` · ${row.conflicts} conflicts` : ""), "lp-warning");
-            if (recipe.scheduled.length) {
+            if (recipe.scheduled.length && !editing) {
                 const last = recipe.scheduled.find(m => m.date >= today) || recipe.scheduled.at(-1);
                 append(item,"small",`Already planned · ${slot(last)}` + (recipe.scheduled.length > 1 ?
                     ` + ${recipe.scheduled.length - 1} more` : ""), "lp-warning");
@@ -246,6 +360,10 @@
             entry.target.setAttribute("aria-label","Choose scheduled meal for " + recipe.name);
             for (const m of recipe.scheduled) entry.target.add(new Option(slot(m),m.id));
             entry.target.value = (recipe.scheduled.find(m => m.date >= today) || recipe.scheduled.at(-1))?.id || "";
+            if (editing) {
+                entry.action = "adjust";
+                entry.target.value = editing.id;
+            }
             entry.target.onchange = () => {mount(entry); update();};
             entry.step = append(entry.details,"div","","lp-servings");
             append(entry.step,"span","Servings per meal");
@@ -360,7 +478,7 @@
                     clearSelection();
                     saved(result, date, pending.batches.some(b => b.adjust_id));
                 } else {
-                    const body = {library_action:"review", batches:active().map(batch),
+                    const body = {library_action:"review", batches:active().map(batch), active_only:!!editing,
                         request_id:Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2,"0")).join(""),
                         cart:cart.checked, pantry:cart.checked && pantry.checked};
                     const data = await request(endpoint,body);
@@ -377,12 +495,27 @@
             }
         };
         try {
-            const [data, family] = await Promise.all([request("/api/meal-plan/recipes",{urls:chosen.map(row => row.url),library:true}),
+            if (editing) {
+                find("#lp-title").textContent = "Edit scheduled meal";
+                find(".lp-mode").hidden = find(".lp-hint").hidden = true;
+                find(".lp-items").previousElementSibling.textContent = slot(editing);
+                dialog.classList.add("lp-adjust");
+            }
+            const [data, family] = await Promise.all([request("/api/meal-plan/recipes",
+                {urls:chosen.map(row => row.url),library:true,active_only:!!editing}),
                 request("/api/meal-plan/members")]);
             if (!dialog.open) return;
             entries = chosen.map((row,i) => {
                 const recipe = data.recipes.find(r => r.url === row.url);
                 if (!recipe) throw Error(row.name + " is no longer available. Refresh Recipes and try again.");
+                if (editing) {
+                    const meal = recipe.scheduled.find(m => m.id === editing.id);
+                    if (!meal || meal.revision !== editing.revision)
+                        throw Error("This meal changed. Reopen the schedule to review it.");
+                    cart.checked = meal.in_cart;
+                    pantry.checked = !meal.buy_full;
+                    pantry.disabled = !cart.checked;
+                }
                 const servings = Number((Number(row.base_serving_count || recipe.default_servings) * (row.quantity || 1)).toPrecision(12));
                 return {recipe,row,action:"add",initial:servings,servings:null,open:i === 0};
             });

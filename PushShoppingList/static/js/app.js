@@ -1971,6 +1971,7 @@ function setAppMobileNavigationOpen(open, options = {}) {
 
 function initHomeCalendar() {
     if (!window.syncAppLocalCalendarDate) return;
+    let lastDate = window.syncAppLocalCalendarDate();
     let pending;
     let timer;
     async function synchronize() {
@@ -1980,6 +1981,10 @@ function initHomeCalendar() {
         midnight.setHours(24, 0, 1, 0);
         timer = setTimeout(synchronize, midnight.getTime() - Date.now());
         const today = window.syncAppLocalCalendarDate();
+        if (today !== lastDate) {
+            lastDate = today;
+            window.dispatchEvent(new Event("app-calendar-changed"));
+        }
         const preview = document.querySelector("[data-home-section=meals]");
         if (!preview || preview.dataset.calendarDate === today || pending) return;
         const page = document.getElementById("mealPlannerPage");

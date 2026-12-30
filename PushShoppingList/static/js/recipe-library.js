@@ -367,6 +367,8 @@ window.recipeLibrary = (() => {
         cardTemplate = get("[data-library-card]").content.firstElementChild;
         topButton = get(".rl-top");
         const index = get("[data-library-index]");
+        ++cartRevision;
+        if (index.dataset.today && index.dataset.today !== window.syncAppLocalCalendarDate?.()) queueRefresh();
         rows = JSON.parse(index.textContent);
         if (rows.some(row => row.review)) window.ingredientAssessments?.followLibrary();
         index.remove();
@@ -457,6 +459,10 @@ window.recipeLibrary = (() => {
         switch (mode) {
             case "cart": return !!inCart;
             case "outside": return !inCart;
+            case "planned": return !!row.meal_plan;
+            case "unplanned": return !row.meal_plan;
+            case "this-week": return !!row.meal_plan?.this_week;
+            case "next-week": return !!row.meal_plan?.next_week;
             case "imported": {
                 const age = Date.now() - Date.parse(row.imported);
                 return age >= 0 && age <= recentWindow;
@@ -492,6 +498,10 @@ window.recipeLibrary = (() => {
             imported:"Imported in the last 30 days.",
             viewed:"Opened on this device in the last 30 days.",
             used:"Ranked by recorded recipe additions to your shopping cart.",
+            planned:"Scheduled for today or a future date.",
+            unplanned:"No meals scheduled for today or later.",
+            "this-week":"Scheduled from today through Sunday.",
+            "next-week":"Scheduled for next Monday through Sunday.",
             cart:"Includes recipes added directly and through your meal plan."
         })[mode] || "";
         note.hidden = !note.textContent;
@@ -696,6 +706,9 @@ window.recipeLibrary = (() => {
             filters.favorites && !rows.some(r => r.favorite) ? "No favorites yet" :
             entries.length === 1 && filters.collection ? ({
                 cart:"No recipes in your cart yet", outside:"Every recipe is in your cart",
+                planned:"No recipes are scheduled yet.", unplanned:"Every recipe is in your meal plan.",
+                "this-week":"No more recipes are scheduled for this week.",
+                "next-week":"No recipes are scheduled for next week.",
                 viewed:"No recently viewed recipes", imported:"No imports in the last 30 days",
                 used:"No recorded cart additions yet"
             })[filters.collection] : "No matching recipes";
@@ -729,7 +742,7 @@ window.recipeLibrary = (() => {
         if (!recentTemplate) find("[data-recipe-batch-select]").setAttribute("aria-label","Select " + row.name);
         setRecipeFavoriteButtonState(find("[data-recipe-favorite]"),row.favorite);
         find("h3 a").textContent = row.name;
-        if (!recentTemplate) bindCart(card, row);
+        if (!recentTemplate) bindMembership(card, row);
         const photo = find(".rl-photo");
         photo.setAttribute("aria-label","View " + row.name);
         if (selecting && !recentTemplate) syncCardSelection(card, row);
@@ -1029,11 +1042,29 @@ window.recipeLibrary = (() => {
     }
     if (tab) new MutationObserver(reviewImports).observe(tab, {attributes:true, attributeFilter:["hidden"]});
 
-    function bindCart(card, row) {
+    const nearDate = new Intl.DateTimeFormat(undefined, {month:"short", day:"numeric"});
+    const fullDate = new Intl.DateTimeFormat(undefined, {month:"short", day:"numeric", year:"numeric"});
+    function bindMembership(card, row) {
+        const schedule = card.querySelector(".rl-scheduled");
+        const plan = row.meal_plan;
+        schedule.hidden = !plan;
+        if (plan) {
+            const next = plan.next_occurrence;
+            const today = new Date(), tomorrow = new Date();
+            tomorrow.setDate(today.getDate() + 1);
+            const date = new Date(next.date + "T12:00:00");
+            const day = date.toDateString() === today.toDateString() ? "Today" :
+                date.toDateString() === tomorrow.toDateString() ? "Tomorrow" :
+                (date.getFullYear() === today.getFullYear() ? nearDate : fullDate).format(date);
+            const when = day + " · " + next.meal_type[0].toUpperCase() + next.meal_type.slice(1) +
+                (plan.occurrence_count > 1 ? ` +${plan.occurrence_count - 1}\u00a0more` : "");
+            schedule.querySelector("small").textContent = when;
+            schedule.setAttribute("aria-label", "In meal plan · " + row.name + " · " + when);
+        }
         const direct = row.cart?.direct;
         const planned = row.cart?.planned;
         const action = card.querySelector(".rl-cart");
-        const label = direct ? "In cart" : planned ? "In meal plan" : "Add to cart";
+        const label = direct || planned ? "In cart" : "Add to cart";
         action.querySelector("span").textContent = label;
         action.classList.toggle("in-cart", !!(direct || planned));
         action.setAttribute("aria-label", label + " · " + row.name);
@@ -1051,33 +1082,62 @@ window.recipeLibrary = (() => {
         syncSelection();
     }
 
-    let cartRevision = 0;
+    let cartRevision = 0, refreshTimer;
+    function queueRefresh() {
+        if (!root?.isConnected) return;
+        ++cartRevision;
+        clearTimeout(refreshTimer);
+        refreshTimer = setTimeout(refreshCart, 50);
+    }
     async function refreshCart() {
         if (!root?.isConnected) return;
+        clearTimeout(refreshTimer);
+        window.syncAppLocalCalendarDate?.();
         const revision = ++cartRevision;
         try {
-            const response = await fetch("/api/recipe-library/cart", {cache:"no-store"});
+            const url = "/api/recipe-library/cart";
+            const response = await fetch(window.withCanonicalViewerUserId?.(url) || url, {cache:"no-store"});
             const data = await response.json();
-            if (revision !== cartRevision || !data.ok) return;
+            if (revision !== cartRevision) return;
+            if (!response.ok || !data.ok) throw new Error("Recipe status unavailable");
+            let changed = false;
+            const mode = filters.collection;
             for (const row of rows) {
+                const wasIncluded = collectionMatch(row, mode);
                 const cart = data.recipes[row.url];
-                if (!cart) continue;
-                row.cart = cart;
-                if (cart.quantity !== row.quantity && !pendingScale(row.url)) syncQuantity(row.url, cart.quantity);
+                if (mode === "used" && row.cart?.uses !== cart?.uses) changed = true;
+                row.meal_plan = data.meal_plans?.[row.url] || null;
+                row.cart = cart || {};
+                if (wasIncluded !== collectionMatch(row, mode)) changed = true;
+                if (cart && cart.quantity !== row.quantity && !pendingScale(row.url)) syncQuantity(row.url, cart.quantity);
             }
-            if (["cart","outside","used"].includes(filters.collection)) render();
-            else {
+            if (changed) {
+                const active = document.activeElement;
+                const anchor = active?.closest(".rl-card")?.dataset.recipeUrl || visible[first]?.url;
+                render(anchor);
+                if (!visible.length && !tab.hidden && get(".rl-empty").getBoundingClientRect().top < scroller.getBoundingClientRect().top)
+                    get(".rl-empty").scrollIntoView({block:"center"});
+                if (active && !active.isConnected) get("[data-collection]").focus({preventScroll:true});
+            } else {
                 updateCollection();
-                for (const card of all(".rl-card")) bindCart(card, byUrl.get(card.dataset.recipeUrl));
+                for (const card of all(".rl-card")) {
+                    const focused = card.querySelector(".rl-scheduled:focus");
+                    bindMembership(card, byUrl.get(card.dataset.recipeUrl));
+                    if (focused?.hidden) card.querySelector(".rl-cart").focus({preventScroll:true});
+                }
                 if (selecting) syncSelection();
             }
         } catch {
+            if (revision !== cartRevision) return;
             get(".rl-view-note").hidden = false;
-            get(".rl-view-note").textContent = "Couldn’t refresh the cart. Reload to check membership.";
+            get(".rl-view-note").textContent = "Couldn’t refresh the cart or meal plan. Reload to check.";
         }
     }
-    window.addEventListener("recipe-cart-changed", refreshCart);
-    window.addEventListener("focus", () => { if (root && !tab.hidden) refreshCart(); });
+    for (const name of ["recipe-cart-changed","pantry-updated","app-calendar-changed"])
+        window.addEventListener(name, queueRefresh);
+    window.addEventListener("focus", () => { if (!tab?.hidden) queueRefresh(); });
+    window.addEventListener("pageshow", e => { if (e.persisted) queueRefresh(); });
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) queueRefresh(); });
 
     function dialogFor(title) {
         const dialog = get(".rl-review");
@@ -1309,6 +1369,7 @@ window.recipeLibrary = (() => {
         if (d.move) return move(row,row.position + Number(d.move));
         if (d.remove) return filter(d.remove,"");
         if (d.recipeTab) return setCollection(d.recipeTab);
+        if (d.action === "schedule") return window.openRecipeSchedule(row, el);
         if (d.cart) return openCart(row ? [row] : rows.filter(r => selected.has(r.url)), d.cart, !row);
         if (d.action === "move-selection") return moveSelection();
         if (d.action === "plan") {

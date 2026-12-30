@@ -1,6 +1,8 @@
-"""Review a Recipes selection without writing, then commit its schedule and cart together."""
+"""Show scheduled meals in Recipes and review and commit schedule and cart changes."""
+from collections import Counter
 from contextlib import nullcontext
 from copy import deepcopy
+from datetime import date
 import re
 
 from flask import g, jsonify
@@ -8,6 +10,7 @@ from flask import g, jsonify
 from . import history_workspaces as history
 from . import meal_plan_service as planner
 from . import meal_plan_shopping_service as lists
+from . import pantry_service as pantry
 from . import pantry_balance, shopping_totals, shopping_workspace
 from . import shopping_list_service as shopping
 from .meal_plan_shopping_service import ShoppingPlanError, _digest
@@ -15,14 +18,84 @@ from .purchase_mapping_service import purchase_mapping_for_item
 from .recipe_url_service import normalize_recipe_url_key as recipe_key
 
 
-def attach_schedules(rows):
-    meals = planner.load_meal_plan()["meals"]
+def _reference(meal):
+    # Cooking a batch completes all of its allocations in the pantry ledger.
+    return "batch:" + meal["batch_id"] if meal.get("batch_id") else "meal:" + meal["id"]
+
+
+def _active(meals, today):
+    start = today.isoformat()
+    upcoming = [meal for meal in meals if meal["date"] >= start]
+    if not upcoming:
+        return []
+    completed = pantry.load_pantry_inventory().get("reconciliation", {}).get("completed", {})
+    return [meal for meal in upcoming if _reference(meal) not in completed]
+
+
+def _order(meal):
+    return meal["date"], planner.MEAL_TYPES.index(meal["meal_type"]), meal["id"]
+
+
+def membership(urls, today):
+    """One workspace read per document. Keep personal details out of the card index."""
+    if not urls:
+        return {}
+    meals = _active(planner.load_meal_plan()["meals"], today)
+    if not meals:
+        return {}
+    monday = planner.week_start(today.isoformat())
+    by_key = {}
+    for meal in sorted(meals, key=_order):
+        key = recipe_key(meal["recipe_url"])
+        if not key:
+            continue
+        if key not in by_key:
+            by_key[key] = dict(occurrence_count=0, this_week=False, next_week=False,
+                               next_occurrence={k: meal[k] for k in ("date", "meal_type")})
+        entry = by_key[key]
+        offset = (date.fromisoformat(meal["date"]) - monday).days
+        entry["occurrence_count"] += 1
+        entry["this_week"] |= offset < 7
+        entry["next_week"] |= 7 <= offset < 14
+    return {url: by_key[key] for url in urls if (key := recipe_key(url)) in by_key}
+
+
+def remove_scheduled_meal(meal_id, revision, today):
+    with planner.MEAL_PLAN_LOCK:
+        meals = _active(planner.load_meal_plan()["meals"], today)
+        meal = next((m for m in meals if m["id"] == meal_id), None)
+        if not meal or not revision.contains(_digest(meal)):
+            return False
+        return planner.delete_meal(meal_id)
+
+
+def attach_schedules(rows, *, today=None):
+    plan = planner.load_meal_plan()
+    meals = plan["meals"]
+    wanted = {recipe_key(row["url"]) for row in rows}
+    if today:
+        counts = Counter(m.get("batch_id") for m in meals)
+        batches = {b["id"]: b for b in plan["batches"]}
+        current = _current(lists.load_shopping_plans()) or {}
+        sources = {s["id"]: s for s in current.get("contributions", [])
+                   if s.get("id") and s.get("items") and not s.get("added_by_user")}
+        meals = _active(meals, today)
     fields = ("id", "date", "meal_type", "planned_servings", "member_portions", "portion_mode",
               "batch_id", "recipe_name", "recipe_url", "prep_notes")
     by_url = {}
-    for meal in sorted(meals, key=lambda m: (m["date"], m["meal_type"])):
-        by_url.setdefault(recipe_key(meal["recipe_url"]), []).append(
-            dict({k: meal.get(k) for k in fields}, revision=_digest(meal)))
+    for meal in sorted(meals, key=_order):
+        key = recipe_key(meal["recipe_url"])
+        if key not in wanted:
+            continue
+        detail = dict({k: meal.get(k) for k in fields}, revision=_digest(meal))
+        if today:
+            source = sources.get(_reference(meal))
+            detail.update(in_cart=bool(source), buy_full=bool(source and source.get("buy_full")))
+            batch = batches.get(meal.get("batch_id"))
+            if batch:
+                detail.update(batch_servings=batch["batch_servings"], batch_count=counts[batch["id"]],
+                              batch_notes=batch.get("prep_notes", ""))
+        by_url.setdefault(key, []).append(detail)
     for row in rows:
         row["scheduled"] = by_url.get(recipe_key(row["url"]), [])
 
@@ -180,7 +253,7 @@ def restore_combined(payload, undo):
         return {"cart": True, "list_count": shopping_workspace.current_item_count(after["items"], after["state"])}
 
 
-def submit(body, prepare, library):
+def submit(body, prepare, library, today):
     action = body["library_action"]
     request_id = body.get("request_id")
     if action not in ("review", "save") or not isinstance(request_id, str) or not re.fullmatch("[a-f0-9]{32}", request_id):
@@ -199,6 +272,11 @@ def submit(body, prepare, library):
                 _resume(before, request_id, body["pantry"])
                 g.recovered_library_cart = True
             return jsonify(ok=True, saved=True, repeated=True, count=len(rows))
+        if body.get("active_only"):
+            active_ids = {m["id"] for m in _active(before["meals"], today)}
+            if any(not isinstance(r, dict) or not isinstance(r.get("adjust_id"), str)
+                   or r["adjust_id"] not in active_ids for r in rows):
+                raise ShoppingPlanError("This meal is no longer upcoming. Reopen its schedule.", 409)
         draft = deepcopy(before)
         meal_ids, entries = _stage_meals(draft, rows, prepare, library())
         cart = after = None
