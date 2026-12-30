@@ -6,8 +6,14 @@
 {% set app_active_nav_item = "menus" %}
 {% set app_search_id = "menuProgressGlobalSearch" %}
 {% set app_content_class = "menu-workspace app-layout-wide-workspace" %}
+{% block app_body_attributes %}
+data-user-id="{{ current_user.user_id if current_user else '' }}"
+data-viewer-user-id="{{ current_user.user_id if current_user else '' }}"
+{% endblock %}
+{% block app_body_start %}{% include "sections/pantry_start.html" %}{% endblock %}
 {% block app_styles %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/menu_builder.css', v=menu_builder_css_version) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-membership.bundle.css') }}">
 {% endblock %}
 {% set menu = menu_detail.menu %}
 {% set restaurant = menu_detail.restaurant %}
@@ -39,7 +45,8 @@
         <div class="menu-alert" role="alert">{{ generation_result.error }}</div>
     {% endif %}
 
-    <section class="menu-panel">
+    {% with cart_container="menuCart" %}{% include "includes/recipe_card_actions.html" %}{% endwith %}
+    <section id="menuDishes" class="menu-panel">
         <h2>Completion Checklist</h2>
         <div class="menu-progress-grid">
             {% for item in progress_items %}
@@ -75,6 +82,9 @@
                                 onclick="return runMenuProgressEstimate(this)">
                             Run Estimate per serving basis
                         </button>
+                        {% if item.recipe_url and item.recipe_url in generation_result.committed_recipe_urls|default([]) %}
+                            <div data-menu-membership="{{ item.recipe_url }}" data-recipe-name="{{ item.recipe_name }}"></div>
+                        {% endif %}
                     {% endif %}
                 </article>
             {% endfor %}
@@ -83,7 +93,10 @@
 {% endblock %}
 
 {% block app_scripts %}
+<script src="{{ url_for('static', filename='js/recipe-membership.bundle.js') }}"></script>
 <script>
+window.RecipeCollectionActions(document.getElementById("menuDishes"), "menu");
+
 async function runMenuProgressEstimate(button) {
     const recipeUrl = button.dataset.recipeUrl || "";
     const recipeId = button.dataset.recipeId || "";

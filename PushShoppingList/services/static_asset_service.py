@@ -18,7 +18,7 @@ MAX_COMPRESS_SIZE = 4 * 1024 * 1024
 # and preserve the order of classic scripts and the stylesheet cascade.
 RECIPE_BUNDLES = {
     "css/recipe-membership.bundle.css": ("recipe-membership", "recipe-library-plan"),
-    "js/recipe-membership.bundle.js": ("recipe-membership", "recipe-library-plan"),
+    "js/recipe-membership.bundle.js": ("recipe-membership", "recipe-library-plan", "recipe-collection-actions"),
     "css/workspace.bundle.css": ("shopping-workspace", "workspace-history", "pantry-shopping", "ingredient-classifications"),
     "js/shopping.bundle.js": (
         "notifications", "pantry-shopping", "shopping-totals", "shopping-estimates", "shopping-sections", "shopping-freehand",

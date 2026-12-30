@@ -82,24 +82,32 @@ def card_membership(records, today):
     return result
 
 
-def cookbook_membership(user_id, links, today):
-    """Resolve cookbook-only recipes and use the library's preferred URL for actions."""
+def collection_membership(user_id, links, today, *, include_library=False):
+    """Search and Menus can also reference saved library recipes without a cookbook."""
     from .ingredient_option_service import substitution_rows
 
-    requested = {link: key_for(link) for link in links}
+    requested = {}
+    for link in links:
+        try:
+            requested[link] = key_for(link)
+        except ValueError:
+            requested[link] = None
+    if not requested:
+        return {}
     catalog = books.cookbook_recipe_index()["records_by_key"]
     current = {key_for(url): url for url in urls.load_recipe_urls()}
     records = {}
     for key in set(requested.values()):
         record = catalog.get(key)
-        if not record:
+        if not record and not (include_library and key in current):
             continue
-        url = current.get(key, record["url"])
+        url = current.get(key) or record["url"]
         raw = editor.load_recipe_output_metadata(url)
         if (not raw or editor.recipe_output_identity_key(raw, fallback_url=url) != key
                 or raw.get("owner_user_id") not in (None, "", user_id)
                 or raw.get("archived_at") or raw.get("deleted_at")
-                or raw.get("needs_ai_recipe") or raw.get("source_type") == "menu_item_stub"):
+                or raw.get("needs_ai_recipe") or raw.get("source_type") == "menu_item_stub"
+                or raw.get("recipe_status") == "stub"):
             continue
         records[key] = url, raw
     states = card_membership(records, today)

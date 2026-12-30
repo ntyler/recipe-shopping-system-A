@@ -10,10 +10,12 @@
             return localDate;
         };
         window.syncAppLocalCalendarDate();
+        {% if not calendar_only|default(false) %}
         if (document.body.hasAttribute("data-pantry-document") || /^#(aiPantry|pantryPage|pantryItem-)/.test(location.hash)) {
             const url = new URL({{ url_for("main_bp.pantry_section", view="workspace")|tojson }}, location.href);
             const response = fetch(url, {cache:"no-store", priority:"high", headers:{"X-Requested-With":"fetch"}}).catch(()=>null);
             window.initialPantry = {url:url.href, response};
             addEventListener("hashchange", () => { delete window.initialPantry; }, {once:true});
         }
+        {% endif %}
 </script>

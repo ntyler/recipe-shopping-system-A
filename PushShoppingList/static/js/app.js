@@ -4305,6 +4305,54 @@ async function confirmMealPlannerDelete(event) {
     return false;
 }
 
+// Quick search needs the same status and dates as full recipe cards, without loading the dialogs.
+window.RecipeCardStatus = (() => {
+    const nearDate = new Intl.DateTimeFormat(undefined, {month:"short", day:"numeric"});
+    const fullDate = new Intl.DateTimeFormat(undefined, {month:"short", day:"numeric", year:"numeric"});
+    function valid(cart, plan) {
+        if (typeof cart?.direct !== "boolean" || typeof cart?.planned !== "boolean") return false;
+        if (plan === null) return true;
+        const next = plan?.next_occurrence;
+        return typeof next?.meal_type === "string" && !!next.meal_type.trim() &&
+            typeof next.date === "string" && Number.isFinite(Date.parse(next.date + "T12:00:00"));
+    }
+
+    function scheduleLabel(plan) {
+        const next = plan.next_occurrence;
+        const today = new Date(), tomorrow = new Date();
+        tomorrow.setDate(today.getDate() + 1);
+        const date = new Date(next.date + "T12:00:00");
+        const day = date.toDateString() === today.toDateString() ? "Today" :
+            date.toDateString() === tomorrow.toDateString() ? "Tomorrow" :
+            (date.getFullYear() === today.getFullYear() ? nearDate : fullDate).format(date);
+        return day + " · " + next.meal_type[0].toUpperCase() + next.meal_type.slice(1) +
+            (plan.occurrence_count > 1 ? ` +${plan.occurrence_count - 1}\u00a0more` : "");
+    }
+
+    function watch(refresh, visible, signal) {
+        function check() {
+            if (visible()) refresh();
+        }
+        for (const name of ["recipe-cart-changed","pantry-updated","app-calendar-changed"])
+            window.addEventListener(name, refresh, {signal});
+        window.addEventListener("focus", check, {signal});
+        window.addEventListener("pageshow", e => { if (e.persisted) check(); }, {signal});
+        document.addEventListener("visibilitychange", () => { if (!document.hidden) check(); }, {signal});
+    }
+
+    async function lookup(endpoint, viewer, urls, signal) {
+        window.syncAppLocalCalendarDate?.();
+        const response = await fetch(endpoint + "?viewer_user_id=" + encodeURIComponent(viewer), {
+            method:"POST", headers:{"Content-Type":"application/json"}, cache:"no-store",
+            signal, body:JSON.stringify({urls:[...urls]})
+        });
+        if ([401,403].includes(response.status)) return {denied:true};
+        return {states:response.ok ? (await response.json()).recipes : null};
+    }
+
+    return {valid, watch, scheduleLabel, lookup};
+})();
+
 const GLOBAL_APP_SEARCH_DEBOUNCE_MS = 250;
 const GLOBAL_APP_SEARCH_MIN_QUERY_LENGTH = 2;
 const GLOBAL_APP_SEARCH_RESULT_LIMIT = 8;
@@ -4393,6 +4441,7 @@ function globalAppSearchCloseDropdown(form) {
         return;
     }
     dropdown.hidden = true;
+    form._globalSearchMembership?.cancel();
     window.clearTimeout(form._globalSearchTimer);
     form._globalSearchAbortController?.abort();
     form._globalSearchAbortController = null;
@@ -4526,6 +4575,83 @@ function globalAppSearchCreateOption(form, result, query, index) {
     return option;
 }
 
+// Keep status out of the search projection and the recent-record ledger. An
+// option remains a single keyboard target even when both indicators are shown.
+function bindGlobalSearchMembership(form) {
+    const endpoint = form.dataset.globalSearchMembership;
+    if (!endpoint) return;
+    const viewer = form.dataset.globalSearchViewerUserId;
+    const status = window.RecipeCardStatus;
+    const visible = () => !document.hidden && !globalAppSearchDropdown(form).hidden;
+    const pageViewer = document.body.dataset.viewerUserId;
+    const sameViewer = () => viewer === form.dataset.globalSearchViewerUserId &&
+        document.body.dataset.viewerUserId === pageViewer && (pageViewer === undefined || pageViewer === viewer);
+    let request, timer;
+
+    function cancel() {
+        clearTimeout(timer);
+        request?.abort();
+        request = null;
+    }
+
+    function show(option, value) {
+        option.querySelector(".app-search-status")?.remove();
+        option.removeAttribute("aria-description");
+        if (!value || !status.valid(value.cart, value.meal_plan)) return;
+        const icons = document.createElement("span");
+        icons.className = "app-search-status";
+        icons.setAttribute("aria-hidden", "true");
+        const labels = [];
+        if (value.meal_plan) {
+            const calendar = form.querySelector("[data-search-plan-icon]").content.firstElementChild.cloneNode(true);
+            calendar.classList.add("search-plan-icon");
+            icons.append(calendar);
+            labels.push("In meal plan · " + status.scheduleLabel(value.meal_plan));
+        }
+        if (value.cart.direct || value.cart.planned) {
+            icons.append(form.querySelector("[data-search-cart-icon]").content.cloneNode(true));
+            labels.push("In cart");
+        }
+        if (!labels.length) return;
+        icons.title = labels.join(" · ");
+        option.setAttribute("aria-description", icons.title);
+        option.append(icons);
+    }
+
+    function refresh() {
+        cancel();
+        if (!visible() && sameViewer()) return;
+        const results = form._globalSearchResults;
+        const recipes = [...form.querySelectorAll("[data-global-search-result]")].flatMap(option => {
+            const result = results?.[option.dataset.globalSearchResult];
+            return result?.trackingGroup === "recipes" && result.id ? [{option, id:result.id}] : [];
+        });
+        if (!recipes.length) return;
+        if (!sameViewer()) {
+            recipes.forEach(({option}) => show(option, null));
+            return;
+        }
+        timer = setTimeout(async () => {
+            const controller = request = new AbortController();
+            const ids = new Set(recipes.map(row => row.id));
+            let states;
+            try {
+                ({states} = await status.lookup(endpoint, viewer, ids, controller.signal));
+            } catch { /* Navigation stays available if the status request fails. */ }
+            if (controller.signal.aborted || results !== form._globalSearchResults || !visible()) return;
+            request = null;
+            for (const {option, id} of recipes) show(option, sameViewer() && states?.[id]);
+        }, 45);
+    }
+
+    form._globalSearchMembership = {refresh, cancel};
+    status.watch(refresh, visible);
+    const account = new MutationObserver(refresh);
+    account.observe(document.body, {attributeFilter:["data-viewer-user-id"]});
+    account.observe(form, {attributeFilter:["data-global-search-viewer-user-id"]});
+    window.addEventListener("pagehide", cancel);
+}
+
 function globalAppSearchSetActiveIndex(form, nextIndex) {
     const input = globalAppSearchInput(form);
     const options = [...form.querySelectorAll("[data-global-search-result]")];
@@ -4544,6 +4670,7 @@ function globalAppSearchSetActiveIndex(form, nextIndex) {
 }
 
 function globalAppSearchMessage(form, message, state = "empty") {
+    form._globalSearchMembership?.cancel();
     const content = globalAppSearchContent(form);
     const visibleStatus = globalAppSearchVisibleStatus(form);
     const input = globalAppSearchInput(form);
@@ -4713,6 +4840,7 @@ function globalAppSearchRenderGroups(form, groups, query, options = {}) {
     form._globalSearchActiveIndex = -1;
     input?.removeAttribute("aria-activedescendant");
     globalAppSearchOpenDropdown(form);
+    form._globalSearchMembership?.refresh();
     appShellSetSearchStatus(renderedResults.length
         ? `${renderedResults.length} global search options available.`
         : (options.emptyMessage || "No global search results found."));
@@ -4950,6 +5078,7 @@ function initGlobalAppSearch() {
             return;
         }
         form.dataset.globalSearchBound = "1";
+        bindGlobalSearchMembership(form);
         form._globalSearchActiveIndex = -1;
         const input = globalAppSearchInput(form);
         if (!input) {

@@ -28,6 +28,7 @@
               role="search"
               data-global-search-form
               data-global-search-endpoint="{{ global_search_endpoint }}"
+              data-global-search-membership="{{ url_for('main_bp.collection_recipe_membership', collection='search') }}"
               data-global-search-recent-url="{{ global_search_recent_url }}"
               data-global-search-results-url="{{ global_search_results_url }}"
               data-global-search-viewer-user-id="{{ search_viewer_user_id }}"
@@ -82,6 +83,8 @@
         </div>
         <div class="app-global-search-icon-templates" hidden aria-hidden="true">
             <template data-global-search-icon-template="recipes">{{ shell.app_icon("recipes") }}</template>
+            <template data-search-plan-icon>{{ shell.svg_icon("meal") }}</template>
+            <template data-search-cart-icon>{{ shell.svg_icon("shopping-cart") }}</template>
             <template data-global-search-icon-template="ingredients">{{ shell.svg_icon("pantry") }}</template>
             <template data-global-search-icon-template="menus">{{ shell.app_icon("menus") }}</template>
             <template data-global-search-icon-template="menu-items">{{ shell.svg_icon("document") }}</template>

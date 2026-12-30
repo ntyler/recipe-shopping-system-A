@@ -37,7 +37,9 @@ from PushShoppingList.services.menu_import_service import extract_menu_facts_fro
 from PushShoppingList.services.menu_pdf_service import export_upload_menu_pdf
 from PushShoppingList.services.menu_pdf_service import generate_menu_pdf
 from PushShoppingList.services.menu_pdf_service import upload_menu_pdf
-from PushShoppingList.services.menu_library_service import cookbook_menu_detail, external_url, item_projection, library_projection
+from PushShoppingList.services.menu_library_service import (
+    cookbook_menu_detail, external_url, item_projection, library_projection, menu_recipe_links,
+)
 from PushShoppingList.services.menu_store_service import find_menu, load_menu_store, pdf_logs_for_menu, restaurant_for
 from PushShoppingList.services.menu_store_service import delete_menu_pdf_log
 from PushShoppingList.services.menu_store_service import get_menu
@@ -550,6 +552,11 @@ def menu_history_route():
 def render_menu_browser(detail, *, from_book=False):
     if not detail:
         abort(404)
+    if request.args.get("view") == "recipe-links":
+        viewer = (current_public_user() or {}).get("user_id") or ""
+        if request.args.getlist("viewer_user_id") != [viewer]:
+            abort(403)
+        return private_menu_response(jsonify(links=menu_recipe_links(detail)))
     return private_menu_response(render_template(
         "menus/menu_view.html",
         **menu_template_context(menu_detail=detail, sections=item_projection(detail), from_book=from_book),

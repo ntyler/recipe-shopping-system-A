@@ -7,9 +7,20 @@
 {% set app_search_initial_query = search_payload.query|default("") %}
 {% set favorites_only = search_favorites|default(search_payload.favorites|default(false)) %}
 {% set app_search_initial_favorites = favorites_only %}
+{% set has_recipes = search_payload.groups|selectattr('key', 'equalto', 'recipes')|list|length > 0 %}
+
+{% block app_body_attributes %}
+data-user-id="{{ search_viewer_user_id or '' }}" data-viewer-user-id="{{ search_viewer_user_id or '' }}"
+{% endblock %}
+
+{% block app_styles %}
+    {% if has_recipes %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-membership.bundle.css') }}">
+    {% endif %}
+{% endblock %}
 
 {% block app_content %}
-<section class="global-search-results-page" aria-labelledby="globalSearchResultsTitle">
+<section id="searchResultsPage" class="global-search-results-page" aria-labelledby="globalSearchResultsTitle">
     <header class="global-search-results-header">
         <div>
             <p class="app-page-eyebrow">AI Pantry</p>
@@ -95,6 +106,9 @@
             </header>
             <div class="global-search-result-list">
                 {% for result in group.results %}
+                {% if group.key == 'recipes' %}
+                <div class="global-search-recipe">
+                {% endif %}
                 <a class="global-search-result-row"{% if group.key == 'pages' and result.id == 'master:workspace' %} data-master-entry{% endif %}
                    {% if group.key == 'ingredients' %}target="_blank" rel="noopener noreferrer" title="Open master ingredient"{% endif %}
                    href="{{ result.url }}{% if group.key == 'recipes' %}#recipe-preview{% endif %}">
@@ -110,10 +124,25 @@
                         <span>{{ result.type }}{% if result.secondary %} <span aria-hidden="true">•</span> {{ result.secondary }}{% endif %}</span>
                     </span>
                 </a>
+                {% if group.key == 'recipes' %}
+                    <div data-search-membership="{{ result.id }}" data-recipe-name="{{ result.title }}"
+                         data-image="{{ result.thumbnail_url }}"></div>
+                </div>
+                {% endif %}
                 {% endfor %}
             </div>
         </section>
         {% endfor %}
     </div>
 </section>
+{% if has_recipes %}
+    {% with cart_container="searchCart" %}{% include "includes/recipe_card_actions.html" %}{% endwith %}
+{% endif %}
+{% endblock %}
+
+{% block app_scripts %}
+{% if has_recipes %}
+<script src="{{ url_for('static', filename='js/recipe-membership.bundle.js') }}"></script>
+<script>window.RecipeCollectionActions(document.getElementById("searchResultsPage"), "search");</script>
+{% endif %}
 {% endblock %}

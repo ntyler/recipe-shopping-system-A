@@ -55,7 +55,11 @@
       {% if current_user and not is_guest_demo|default(false) %}data-can-manage-units{% endif %}
       {% block app_body_attributes %}{% endblock %}>
 <script src="{{ url_for('static', filename='js/device-sign-out.js', v=device_sign_out_js_version) }}"></script>
-{% block app_body_start %}{% endblock %}
+{% block app_body_start %}
+    {% if current_user or is_guest_demo %}
+        {% with calendar_only=true %}{% include "sections/pantry_start.html" %}{% endwith %}
+    {% endif %}
+{% endblock %}
 <a class="skip-link" href="#appContent">Skip to content</a>
 
 {% if app_public_auth|default(false) %}

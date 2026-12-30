@@ -243,6 +243,7 @@
     }
 
     function dishes(root) {
+        const membership = window.RecipeCollectionActions(root, "menu");
         const key = scope + "dishes:" + root.dataset.key;
         const {find, state, save, reset, restore, search, dialog} = controls(root,key);
         const sections = JSON.parse(find("[data-sections]").textContent);
@@ -289,6 +290,17 @@
             updateSelected();
         }
 
+        function recipeActions(article, row) {
+            const actions = article.querySelector(".ml-dish-actions");
+            const recipe = link("Open recipe", recipeEditPageUrl(row.recipe));
+            recipe.dataset.recipeUrl = row.recipe;
+            recipe.onclick = event => {
+                if (!shouldLetRecipeEditorLinkNavigate(event)) rememberRecipeEditPageReturnState(recipe);
+            };
+            actions.insertBefore(recipe, actions.querySelector("a"));
+            membership.addActions(article, {url:row.recipe, name:row.name});
+        }
+
         function card(row) {
             const article = node("article",null,"restaurant-menu-item");
             article.dataset.row = row.id;
@@ -319,14 +331,6 @@
                 label.append(box,"Create recipe");
                 actions.append(label);
             }
-            if (row.recipe) {
-                const recipe = link("Open recipe", recipeEditPageUrl(row.recipe));
-                recipe.dataset.recipeUrl = row.recipe;
-                recipe.onclick = event => {
-                    if (!shouldLetRecipeEditorLinkNavigate(event)) rememberRecipeEditPageReturnState(recipe);
-                };
-                actions.append(recipe);
-            }
             if (row.order) {
                 const order = link("Order ↗",row.order);
                 order.target = "_blank";
@@ -334,7 +338,40 @@
                 actions.append(order);
             }
             article.append(actions);
+            if (row.recipe) recipeActions(article, row);
             return article;
+        }
+
+        // Staged imports can finish while this page is in the back/forward cache
+        // or in another tab. Attach newly linked recipes without rebuilding the grid.
+        const unlinked = form ? records.filter(row => !row.recipe) : [];
+        if (unlinked.length) {
+            const viewer = document.body.dataset.viewerUserId || "";
+            let pending;
+            async function checkLinks() {
+                if (document.hidden || !unlinked.length || pending) return;
+                const url = new URL(location.pathname, location.origin);
+                url.searchParams.set("view","recipe-links");
+                url.searchParams.set("viewer_user_id",viewer);
+                pending = new AbortController();
+                try {
+                    const response = await fetch(url, {cache:"no-store", signal:pending.signal});
+                    if (!response.ok) return;
+                    const {links} = await response.json();
+                    if (!links || viewer !== (document.body.dataset.viewerUserId || "")) return;
+                    for (let i=unlinked.length-1; i>=0; i--) {
+                        const row = unlinked[i];
+                        if (!Object.hasOwn(links,row.id) || !links[row.id]) continue;
+                        row.recipe = links[row.id];
+                        if (row.node) recipeActions(row.node,row);
+                        unlinked.splice(i,1);
+                    }
+                } catch { /* Keep the menu intact and try again on return. */ }
+                finally { pending = null; }
+            }
+            window.addEventListener("pageshow", event => { if (event.persisted) checkLinks(); });
+            window.addEventListener("focus", checkLinks);
+            window.addEventListener("pagehide", () => pending?.abort());
         }
 
         function groupPage(rows, nodes) {

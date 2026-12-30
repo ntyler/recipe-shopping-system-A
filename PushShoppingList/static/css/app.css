@@ -31191,6 +31191,25 @@ html[data-app-resolved-theme="dark"] .app-global-search > :is(input, .app-global
     box-shadow: inset 3px 0 0 var(--app-primary);
 }
 
+.app-global-search-result:has(.app-search-status) {
+    grid-template-columns: 38px minmax(0, 1fr) auto;
+}
+
+.app-search-status {
+    display: flex;
+    gap: 7px;
+    color: var(--app-primary-hover);
+}
+
+.app-search-status .app-icon-svg {
+    width: 17px;
+    height: 17px;
+}
+
+.app-search-status .search-plan-icon {
+    color: color-mix(in srgb, #1eaeec 53%, var(--app-text-strong));
+}
+
 .app-global-search-result-icon,
 .app-global-search-result-thumbnail {
     display: inline-flex;
@@ -31318,6 +31337,7 @@ html[data-app-resolved-theme="dark"] .app-global-search > :is(input, .app-global
 
 .global-search-results-page {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 20px;
     width: min(1120px, 100%);
     margin: 0 auto;
@@ -31533,6 +31553,8 @@ html[data-app-resolved-theme="dark"] .app-global-search > :is(input, .app-global
 
 .global-search-result-list {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    container: search-list / inline-size;
 }
 
 .global-search-result-row {
@@ -31549,6 +31571,34 @@ html[data-app-resolved-theme="dark"] .app-global-search > :is(input, .app-global
 
 .global-search-result-row:last-child {
     border-bottom: 0;
+}
+
+.global-search-recipe:not(:last-child) {
+    border-bottom: 1px solid var(--app-border);
+}
+
+.global-search-recipe > .global-search-result-row {
+    min-width: 0;
+    border: 0;
+}
+
+#searchResultsPage [data-search-membership] {
+    padding: 0 12px 12px;
+}
+
+@container search-list (min-width: 640px) {
+    .global-search-recipe {
+        display: flex;
+        align-items: center;
+    }
+    .global-search-recipe > .global-search-result-row {
+        align-self: stretch;
+        flex: 1;
+    }
+    #searchResultsPage .global-search-recipe [data-search-membership] {
+        width: 360px;
+        padding: 4px 16px 9px 0;
+    }
 }
 
 .global-search-result-row:hover,
@@ -36271,6 +36321,7 @@ html[data-app-resolved-theme="dark"] .app-global-search > :is(input, .app-global
         grid-column: 1 / -1;
         grid-row: 2;
         min-width: 0;
+        container-type: inline-size;
     }
 
     .app-global-search {
@@ -36283,7 +36334,9 @@ html[data-app-resolved-theme="dark"] .app-global-search > :is(input, .app-global
     }
 
     .app-global-search-dropdown {
+        /* Span the whole search row, including the space under Favorites and History. */
         width: 100%;
+        width: 100cqi;
         max-height: min(60vh, 440px);
     }
 

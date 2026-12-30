@@ -1,12 +1,7 @@
 // Shared controls for Home, the Recipes library and the standalone recipe preview.
 window.RecipeMembership = (() => {
     "use strict";
-    const nearDate = new Intl.DateTimeFormat(undefined, {month:"short", day:"numeric"});
-    const fullDate = new Intl.DateTimeFormat(undefined, {month:"short", day:"numeric", year:"numeric"});
-    function valid(cart, plan) {
-        return typeof cart?.direct === "boolean" && typeof cart?.planned === "boolean" &&
-            (plan === null || !!(plan?.next_occurrence?.date && plan.next_occurrence.meal_type));
-    }
+    const {valid, watch, scheduleLabel} = window.RecipeCardStatus;
 
     function bind(card, row) {
         const schedule = card.querySelector(".rl-scheduled");
@@ -17,15 +12,7 @@ window.RecipeMembership = (() => {
             schedule.querySelector("small").textContent = "";
             schedule.setAttribute("aria-label", "Add to meal plan · " + row.name);
         } else {
-            const next = plan.next_occurrence;
-            const today = new Date(), tomorrow = new Date();
-            tomorrow.setDate(today.getDate() + 1);
-            const date = new Date(next.date + "T12:00:00");
-            const day = date.toDateString() === today.toDateString() ? "Today" :
-                date.toDateString() === tomorrow.toDateString() ? "Tomorrow" :
-                (date.getFullYear() === today.getFullYear() ? nearDate : fullDate).format(date);
-            const when = day + " · " + next.meal_type[0].toUpperCase() + next.meal_type.slice(1) +
-                (plan.occurrence_count > 1 ? ` +${plan.occurrence_count - 1}\u00a0more` : "");
+            const when = scheduleLabel(plan);
             schedule.querySelector("small").textContent = when;
             schedule.setAttribute("aria-label", "In meal plan · " + row.name + " · " + when);
         }
@@ -58,17 +45,6 @@ window.RecipeMembership = (() => {
             button.disabled = failed;
         }
         if (focus && notice.hidden) group.querySelector('.rl-scheduled').focus({preventScroll:true});
-    }
-
-    function watch(refresh, visible, signal) {
-        function check() {
-            if (visible()) refresh();
-        }
-        for (const name of ["recipe-cart-changed","pantry-updated","app-calendar-changed"])
-            window.addEventListener(name, refresh, {signal});
-        window.addEventListener("focus", check, {signal});
-        window.addEventListener("pageshow", e => { if (e.persisted) check(); }, {signal});
-        document.addEventListener("visibilitychange", () => { if (!document.hidden) check(); }, {signal});
     }
 
     function dialogFor(dialog, title) {

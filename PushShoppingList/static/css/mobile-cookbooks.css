@@ -253,24 +253,6 @@
     #mobileBookRecipes.mr-list .mr-card .mr-more { top: 46px; }
     #mobileBookRecipes.mr-list .mr-open { min-height: 90px; }
 
-    #cookbooksPage [data-cookbook-membership] {
-        container:recipe-actions / inline-size;
-        width:100%;
-        min-width:0;
-        box-sizing:border-box;
-        grid-column:1/-1;
-    }
-    /* Offscreen cards reserve the same height as the controls before mounting them. */
-    #cookbooksPage [data-cookbook-membership]:empty::before {
-        content:""; display:block; height:67px;
-    }
-    @container recipe-actions (width < 292px) {
-        #cookbooksPage [data-cookbook-membership]:empty::before { height:105px; }
-    }
-    @container recipe-actions (width < 204px) {
-        #cookbooksPage [data-cookbook-membership]:empty::before { height:119px; }
-    }
-    #cookbooksPage [data-cookbook-membership][hidden],
     #cookbooksPage [data-cookbook-choice-cart][hidden] { display:none !important; }
     #mobileBookRecipes [data-cookbook-membership] { padding:0 8px 9px; }
     #cookbooksPage :is(.mr-list, .cookbook-recipe-card) [data-cookbook-membership] { max-width:440px; }

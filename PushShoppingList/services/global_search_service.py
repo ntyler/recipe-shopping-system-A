@@ -821,13 +821,19 @@ def sanitize_thumbnail_url(value):
     return value
 
 
-def sanitize_public_result(value):
+def valid_recent_id(group, value):
+    # Recipe IDs are canonical URLs. Two imported menu items can share a long
+    # prefix, so never truncate a key used to resolve live recipe status.
+    return bool(value) and len(value) <= (2048 if group == "recipes" else 240)
+
+
+def sanitize_public_result(value, group=""):
     value = value if isinstance(value, dict) else {}
-    result_id = clean_text(value.get("id"))[:240]
+    result_id = clean_text(value.get("id"))
     title = clean_text(value.get("title"))[:240]
     result_type = clean_text(value.get("type"))[:80]
     url = canonicalize_private_result_url(value.get("url"))
-    if not result_id or not title or not result_type or not url:
+    if not valid_recent_id(group, result_id) or not title or not result_type or not url:
         return None
     icon = clean_text(value.get("icon")).lower()[:40]
     if not re.fullmatch(r"[a-z0-9-]+", icon):
@@ -867,7 +873,7 @@ def load_recent_search_records():
         if not isinstance(entry, dict):
             continue
         group = clean_text(entry.get("group")).lower()
-        result = sanitize_public_result(entry.get("result"))
+        result = sanitize_public_result(entry.get("result"), group)
         if group not in ACTUAL_RECORD_GROUPS or not result:
             continue
         output.append({
@@ -928,7 +934,7 @@ def resolve_actual_search_result(group, stable_id):
 
 def record_recent_global_search_result(group, stable_id):
     actual = resolve_actual_search_result(group, stable_id)
-    sanitized = sanitize_public_result(public_result(actual)) if actual else None
+    sanitized = sanitize_public_result(public_result(actual), group) if actual else None
     if not sanitized:
         return None
 

@@ -234,6 +234,7 @@ from PushShoppingList.services.global_search_service import GROUP_LABELS
 from PushShoppingList.services.global_search_service import MAX_RESULT_LIMIT
 from PushShoppingList.services.global_search_service import recent_global_search
 from PushShoppingList.services.global_search_service import record_recent_global_search_result
+from PushShoppingList.services.global_search_service import valid_recent_id
 from PushShoppingList.services.request_security_service import build_canonical_url
 from PushShoppingList.services.request_security_service import validate_authenticated_viewer
 from PushShoppingList.services.job_service import job_for_client
@@ -6604,7 +6605,7 @@ def record_global_search_recent_route():
         payload = {}
     group = str(payload.get("group") or "").strip().lower()
     stable_id = str(payload.get("id") or "").strip()
-    if group not in ACTUAL_RECORD_GROUPS or not stable_id or len(stable_id) > 240:
+    if group not in ACTUAL_RECORD_GROUPS or not valid_recent_id(group, stable_id):
         return jsonify({"ok": False, "error": "A record group and id are required."}), 400
 
     try:
@@ -7551,9 +7552,11 @@ def mobile_cookbook_detail(book, *, stream=False):
     return current_app.response_class(batches(), mimetype="application/x-ndjson")
 
 
-@main_bp.post("/api/cookbooks/membership")
-def cookbook_recipe_membership():
-    from PushShoppingList.services.recipe_library_cart import cookbook_membership
+@main_bp.post("/api/cookbooks/membership", defaults={"collection": "cookbooks"})
+@main_bp.post("/api/menus/membership", defaults={"collection": "menus"})
+@main_bp.post("/api/search/membership", defaults={"collection": "search"})
+def collection_recipe_membership(collection):
+    from PushShoppingList.services.recipe_library_cart import collection_membership
 
     viewer = (current_public_user() or {}).get("user_id") or ""
     if (not viewer and not is_guest_session()) or request.args.getlist("viewer_user_id") != [viewer]:
@@ -7562,7 +7565,8 @@ def cookbook_recipe_membership():
     links = body.get("urls") if isinstance(body, dict) else None
     if not isinstance(links, list) or len(links) > 24 or not all(isinstance(u, str) and u.strip() for u in links):
         abort(400)
-    recipes = cookbook_membership(viewer, links, request_local_calendar_date())
+    recipes = collection_membership(viewer, links, request_local_calendar_date(),
+                                    include_library=collection != "cookbooks")
     return jsonify(recipes=recipes), 200, {"Cache-Control": "private, no-store"}
 
 

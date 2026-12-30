@@ -1,14 +1,14 @@
 """Small, read-only projections of the current workspace's restaurant menus."""
 from collections import Counter, defaultdict
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from flask import url_for
 
-from PushShoppingList.services.cookbook_service import cookbook_card_catalog
+from PushShoppingList.services.cookbook_service import cookbook_card_catalog, cookbook_recipe_index
 from PushShoppingList.services.image_variant_service import local_static_image_variants, remote_cover_card_path
 from PushShoppingList.services.menu_store_service import load_menu_store
 from PushShoppingList.services.recipe_edit_service import recipe_metadata_reader
-from PushShoppingList.services.recipe_url_service import recipe_cover_image_url
+from PushShoppingList.services.recipe_url_service import load_recipe_urls, normalize_recipe_url_key, recipe_cover_image_url
 
 
 def cookbook_thumbnail(url, *sources):
@@ -132,8 +132,52 @@ def external_url(value):
         return ""
 
 
+def _dish_identity(url, record):
+    """Imports store both IDs on the cookbook entry or in the recipe's source URL."""
+    mid, item_id = record.get("menu_id"), record.get("menu_item_id")
+    if mid and item_id:
+        return mid, item_id
+    query = parse_qs(urlsplit(url).query)
+    menus, dishes = query.get("menu_id", []), query.get("menu_item_id", [])
+    if len(menus) == len(dishes) == 1 and mid in (None, "", menus[0]) and item_id in (None, "", dishes[0]):
+        return menus[0], dishes[0]
+    return None, None
+
+
+def menu_recipe_links(detail):
+    """Resolve staged imports by stable menu and item IDs, without scanning recipe files."""
+    items = [item for section in detail["sections"] for item in section["items"]]
+    menu_id = detail.get("menu", {}).get("id")
+    links = {item["id"]: item["recipe_url"] for item in items if item.get("recipe_url")}
+    if not items:
+        return {}
+
+    # A generated recipe can exist even when the original restaurant listing
+    # has no recipe_url. Prefer explicit links, and never guess between matches.
+    catalog = cookbook_recipe_index()["records_by_key"]
+    registered = {normalize_recipe_url_key(url): url for url in load_recipe_urls()}
+    for key, record in catalog.items():
+        registered.setdefault(key, record["url"])
+    for item_id, url in links.items():
+        try:
+            links[item_id] = registered.get(normalize_recipe_url_key(url), url)
+        except ValueError:
+            links[item_id] = ""
+    missing = {item["id"] for item in items} - links.keys()
+    if not menu_id or not missing:
+        return links
+    by_item = defaultdict(list)
+    for key, link in registered.items():
+        mid, item_id = _dish_identity(link, catalog.get(key, {}))
+        if mid == menu_id and item_id in missing:
+            by_item[item_id].append(link)
+    links.update({item_id: matches[0] for item_id, matches in by_item.items() if len(matches) == 1})
+    return links
+
+
 def item_projection(detail):
     """Project just the fields used in the dish browser, never full stored records."""
+    links = menu_recipe_links(detail)
     result = []
     for section in detail["sections"]:
         rows = []
@@ -147,7 +191,7 @@ def item_projection(detail):
                 "id": item["id"], "name": item.get("item_name") or "Menu item",
                 "description": item.get("menu_description") or "", "price": item.get("menu_price") or "",
                 "tags": tags, "order": external_url(item.get("menu_order_url")),
-                "recipe": item.get("recipe_url") or "",
+                "recipe": links.get(item["id"], ""),
             })
         result.append({"id": section["id"], "name": section["section_name"],
                        "description": section.get("section_description") or "", "items": rows})

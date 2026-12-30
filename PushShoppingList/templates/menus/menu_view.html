@@ -6,10 +6,15 @@
 {% set app_active_nav_item = "menus" %}
 {% set app_search_id = "menuViewGlobalSearch" %}
 {% set app_content_class = "restaurant-menu-page app-layout-wide-workspace" %}
-{% block app_body_attributes %}data-user-id="{{ current_user.user_id if current_user else '' }}"{% endblock %}
+{% block app_body_attributes %}
+data-user-id="{{ current_user.user_id if current_user else '' }}"
+data-viewer-user-id="{{ current_user.user_id if current_user else '' }}"
+{% endblock %}
+{% block app_body_start %}{% include "sections/pantry_start.html" %}{% endblock %}
 {% block app_styles %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/menu_builder.css', v=menu_builder_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/menu-library.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-membership.bundle.css') }}">
 {% endblock %}
 {% set menu = menu_detail.menu %}
 {% set restaurant = menu_detail.restaurant %}
@@ -98,7 +103,8 @@
         </div>
     </header>
 
-    <div class="ml ml-detail" data-dishes data-key="{{ 'book:' ~ menu.cookbook_id if from_book else 'menu:' ~ menu.id }}">
+    {% with cart_container="menuCart" %}{% include "includes/recipe_card_actions.html" %}{% endwith %}
+    <div id="menuDishes" class="ml ml-detail" data-dishes data-key="{{ 'book:' ~ menu.cookbook_id if from_book else 'menu:' ~ menu.id }}">
         <script type="application/json" data-sections>{{ sections|tojson }}</script>
         {% if menu.menu_title and restaurant.restaurant_name and menu.menu_title != restaurant.restaurant_name %}<h2>{{ menu.menu_title }}</h2>{% endif %}
         {% if menu.menu_description %}<p>{{ menu.menu_description }}</p>{% endif %}
@@ -141,5 +147,6 @@
 {% endblock %}
 
 {% block app_scripts %}
+<script src="{{ url_for('static', filename='js/recipe-membership.bundle.js') }}"></script>
 {% include "menus/browser_scripts.html" %}
 {% endblock %}
