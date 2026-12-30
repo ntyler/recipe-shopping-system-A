@@ -1724,9 +1724,7 @@ async function refreshRecipePreviewMeals(state = integratedRecipePreview, backgr
         const result = await response.json();
         if (integratedRecipePreview !== state || abort.signal.aborted || state.url !== url) return;
         if (!response.ok || !result.ok) throw new Error(result.error || 'Unable to load planned meals. Use Refresh to try again.');
-        if (state.membershipController && (typeof result.cart?.direct !== 'boolean' ||
-            typeof result.cart?.planned !== 'boolean' ||
-            (result.meal_plan !== null && !result.meal_plan?.next_occurrence))) {
+        if (state.membershipController && !window.RecipeMembership.valid(result.cart, result.meal_plan)) {
             throw new Error('Unable to verify recipe status. Try again.');
         }
         const html = recipePreviewMealPlansHtml(result);
@@ -2025,7 +2023,7 @@ async function handleRecipePreviewClick(event) {
         }
         if (!row.cart.direct && !row.cart.planned) return addRecipePreviewToShoppingList(state, button);
         return window.RecipeMembership.openCart(document.querySelector('#recipePreviewCart .rl-review'),
-            [row], 'choose', {preview:true, opener:button, onSaved:() => queuePreviewMembership(state)});
+            [row], 'details', {opener:button, onSaved:() => queuePreviewMembership(state)});
     }
     if (button.dataset.ingredientView && state.projectionReady) {
         const combined = button.dataset.ingredientView === 'combined';

@@ -1,11 +1,9 @@
 <button type="button" class="rl-scheduled" data-action="schedule" hidden aria-haspopup="dialog">
     <span>{{ shell.svg_icon("meal") }}In meal plan</span><small></small>
-    {% if preview_actions | default(false) %}
     <span class="rl-add-plan">{{ shell.svg_icon("meal-plus") }}Add to meal plan</span>
-    {% endif %}
 </button>
 <button class="rl-cart" aria-haspopup="dialog" type="button" data-cart="choose">
     {{ shell.svg_icon("shopping-cart") }}
-    {% if preview_actions | default(false) %}{{ shell.svg_icon("shopping-cart-plus") }}{% endif %}
+    {{ shell.svg_icon("shopping-cart-plus") }}
     <span>Add to cart</span>
 </button>

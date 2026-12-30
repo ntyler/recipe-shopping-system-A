@@ -149,16 +149,12 @@ if (["", "#recipe-preview"].includes(location.hash)) {
             <span>Checking meal plan and cart…</span>
             <button type="button" data-retry-membership hidden>Retry</button>
         </div>
-        {% with preview_actions=true %}
         {% include "includes/recipe_status_buttons.html" %}
-        {% endwith %}
         <span role="alert" hidden></span>
     </div>
 </template>
 <div id="recipePreviewCart">
-    {% with preview_cart=true %}
     {% include "includes/recipe_cart_review.html" %}
-    {% endwith %}
 </div>
 <script src="{{ url_for('static', filename='js/recipe-membership.bundle.js') }}"></script>
 <dialog id="recipePreviewSourceDrawer" aria-labelledby="recipePreviewSourceTitle">

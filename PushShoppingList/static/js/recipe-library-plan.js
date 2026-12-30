@@ -83,7 +83,7 @@
         }
         function plan(meal) {
             dismiss();
-            window.openLibraryMealPlan([row], () => {}, meal);
+            window.openLibraryMealPlan([row], {editing:meal});
         }
         close.onclick = dismiss;
         again.onclick = () => plan();
@@ -167,9 +167,9 @@
         }
     };
 
-    window.openLibraryMealPlan = async function(chosen, clearSelection, editing) {
+    window.openLibraryMealPlan = async function(chosen, {clearSelection, editing, cardButton} = {}) {
         if (!chosen.length || document.getElementById("libraryMealPlan")) return;
-        const opener = document.activeElement;
+        const opener = cardButton || document.activeElement;
         const dialog = append(document.body, "dialog");
         dialog.id = "libraryMealPlan";
         dialog.setAttribute("aria-labelledby","lp-title");
@@ -295,7 +295,7 @@
             const independent = adjust || separate;
             entry.details.hidden = entry.action === "skip";
             if (entry.details.hidden) entry.when.textContent = "Skipped";
-            entry.step.hidden = independent;
+            entry.step.hidden = independent || !!cardButton;
             entry.options.hidden = adjust || !entry.recipe.ingredient_requirements.length;
             entry.target.hidden = !!editing || !adjust || entry.recipe.scheduled.length === 1;
             entry.custom.hidden = !independent;
@@ -339,7 +339,7 @@
             append(title,"strong",recipe.name);
             entry.when = append(title,"small");
             const remove = append(head,"button","×","lp-remove");
-            remove.hidden = !!editing;
+            remove.hidden = !!editing || !!cardButton;
             remove.setAttribute("aria-label","Remove " + recipe.name + " from plan");
             remove.onclick = () => {
                 entries.splice(entries.indexOf(entry),1);
@@ -480,7 +480,7 @@
                     const date = pending.batches.flatMap(b => b.allocations.map(a => a.date)).sort()[0];
                     busy = false;
                     dismiss();
-                    clearSelection();
+                    clearSelection?.();
                     saved(result, date, pending.batches.some(b => b.adjust_id));
                 } else {
                     const body = {library_action:"review", batches:active().map(batch), active_only:!!editing,
@@ -500,6 +500,18 @@
             }
         };
         try {
+            if (cardButton) {
+                // The card has its own cart action. Let the user opt into doing both.
+                cart.checked = false;
+                pantry.disabled = true;
+                find(".lp-mode").hidden = find(".lp-hint").hidden = true;
+                schedule.querySelector("h3").textContent = "Schedule";
+                const recipe = find(".lp-items").parentElement;
+                recipe.querySelector("h3").hidden = true;
+                // Put the recipe and any food warnings first on small screens.
+                schedule.before(recipe);
+                find(".lp-layout").classList.add("lp-card");
+            }
             if (editing) {
                 find("#lp-title").textContent = "Edit scheduled meal";
                 find(".lp-mode").hidden = find(".lp-hint").hidden = true;
@@ -507,7 +519,7 @@
                 dialog.classList.add("lp-adjust");
             }
             const [data, family] = await Promise.all([request("/api/meal-plan/recipes",
-                {urls:chosen.map(row => row.url),library:true,active_only:!!editing}),
+                {urls:chosen.map(row => row.url),library:true,active_only:!!(editing || cardButton)}),
                 request("/api/meal-plan/members")]);
             if (!dialog.open) return;
             entries = chosen.map((row,i) => {

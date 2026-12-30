@@ -149,6 +149,7 @@ def test_schedule_browser(rules_app, library):
     body = draft(dish(OTHER, 6, today.isoformat()))
     review(library, body)
     save(library, body)
+    change(library, dict(url="https://example.com/dish2", action="add"))
     cookie = library.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).with_name("browser") / "recipe_library_status.cjs"
     result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {

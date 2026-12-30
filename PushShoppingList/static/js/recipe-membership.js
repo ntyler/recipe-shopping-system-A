@@ -3,18 +3,20 @@ window.RecipeMembership = (() => {
     "use strict";
     const nearDate = new Intl.DateTimeFormat(undefined, {month:"short", day:"numeric"});
     const fullDate = new Intl.DateTimeFormat(undefined, {month:"short", day:"numeric", year:"numeric"});
+    function valid(cart, plan) {
+        return typeof cart?.direct === "boolean" && typeof cart?.planned === "boolean" &&
+            (plan === null || !!(plan?.next_occurrence?.date && plan.next_occurrence.meal_type));
+    }
+
     function bind(card, row) {
         const schedule = card.querySelector(".rl-scheduled");
         const plan = row.meal_plan;
-        schedule.hidden = !row.preview && !plan;
-        if (row.preview) {
-            schedule.classList.toggle("in-plan", !!plan);
-            if (!plan) {
-                schedule.querySelector("small").textContent = "";
-                schedule.setAttribute("aria-label", "Add to meal plan · " + row.name);
-            }
-        }
-        if (plan) {
+        schedule.hidden = false;
+        schedule.classList.toggle("in-plan", !!plan);
+        if (!plan) {
+            schedule.querySelector("small").textContent = "";
+            schedule.setAttribute("aria-label", "Add to meal plan · " + row.name);
+        } else {
             const next = plan.next_occurrence;
             const today = new Date(), tomorrow = new Date();
             tomorrow.setDate(today.getDate() + 1);
@@ -61,6 +63,10 @@ window.RecipeMembership = (() => {
         content.replaceChildren();
         status.textContent = "";
         apply.disabled = true;
+        // Recipes reuses this dialog for cart details, bulk changes and cookbook moves.
+        apply.hidden = false;
+        dialog.querySelector("[data-open-list]").hidden = true;
+        dialog.querySelector("footer [data-close]").textContent = "Cancel";
         const closeButtons = dialog.querySelectorAll("[data-close]");
         for (const close of closeButtons) close.onclick = () => dialog.close();
         function busy(value) {
@@ -120,11 +126,12 @@ window.RecipeMembership = (() => {
         }
     }
 
-    async function openCart(element, chosen, action, {onSaved, preview = false, opener}) {
+    async function openCart(element, chosen, action, {onSaved, opener}) {
         if (!chosen.length || element.open) return;
+        const showDetails = action === "details";
         const removing = action === "remove";
         const {dialog,content,status,apply,busy,append} = dialogFor(element,
-            preview ? "In cart" : removing ? "Remove from cart" : action === "add" ? "Add to shopping cart" : "Review shopping cart");
+            showDetails ? "In cart" : removing ? "Remove from cart" : action === "add" ? "Add to shopping cart" : "Review shopping cart");
         let timer, token, revision = 0, currentLines;
         const controller = new AbortController();
         dialog.addEventListener("close", () => {
@@ -137,12 +144,12 @@ window.RecipeMembership = (() => {
         apply.textContent = removing ? "Remove from cart" : "Update cart";
         const open = dialog.querySelector("[data-open-list]");
         function showReviewOnly(value) {
-            if (!preview) return;
+            if (!showDetails) return;
             open.hidden = !value;
             apply.hidden = value;
             dialog.querySelector("footer [data-close]").textContent = value ? "Close" : "Cancel";
         }
-        if (preview) {
+        if (showDetails) {
             const row = chosen[0];
             status.textContent = "Loading cart and pantry…";
             showReviewOnly(true);
@@ -176,7 +183,7 @@ window.RecipeMembership = (() => {
             }
         }
         const recipes = [];
-        if (!preview) append(content, "p", removing
+        if (!showDetails) append(content, "p", removing
             ? "Only direct recipe quantities will be removed. Your recipes, manual items and meal plans stay saved."
             : "Review quantities for your current shopping list. Original recipes stay unchanged.");
         const list = append(content, "div", "", "rl-review-recipes");
@@ -198,9 +205,9 @@ window.RecipeMembership = (() => {
             totals.replaceChildren();
             const active = payload();
             showReviewOnly(!active.length);
-            if (preview) apply.textContent = active[0]?.action === "remove" ? "Remove from cart" : "Update cart";
+            if (showDetails) apply.textContent = active[0]?.action === "remove" ? "Remove from cart" : "Update cart";
             if (!active.length) {
-                status.textContent = preview ? "" : removing ? "No direct quantities to remove." : "Choose a recipe to add or adjust.";
+                status.textContent = showDetails ? "" : removing ? "No direct quantities to remove." : "Choose a recipe to add or adjust.";
                 return;
             }
             if (active.some(r => !(r.quantity > 0 && r.quantity <= 1000))) {
@@ -225,7 +232,7 @@ window.RecipeMembership = (() => {
                     status.textContent = active.length + (active.length === 1 ? " recipe" : " recipes") +
                         " · " + result.added + (result.added === 1 ? " new item" : " new items") +
                         " · " + result.removed + " removed";
-                    if (preview && active[0].action === "remove")
+                    if (showDetails && active[0].action === "remove")
                         status.textContent = "Only this recipe’s direct quantities will be removed. Other recipes, manual items and meal plans stay in the cart.";
                     apply.disabled = false;
                 } catch (error) {
@@ -236,7 +243,7 @@ window.RecipeMembership = (() => {
         for (const row of chosen) {
             const {direct, planned} = row.cart || {};
             const item = append(list,"section");
-            if (preview) cartBreakdown(item, row, currentLines, append);
+            if (showDetails) cartBreakdown(item, row, currentLines, append);
             else {
                 append(item,"strong",row.name);
                 if (planned) append(item,"small","Meal plan quantities are kept separately.");
@@ -254,7 +261,7 @@ window.RecipeMembership = (() => {
             const base = row.base_serving_count || 1;
             const current = row.quantity || 1;
             const entry = {url:row.url, quantity:current, action:removing ? "remove" :
-                preview ? "skip" :
+                showDetails ? "skip" :
                 direct ? (action === "add" ? "skip" : action === "another" ? "another" : "adjust") :
                 planned ? "skip" : "add"};
             recipes.push(entry);
@@ -263,12 +270,12 @@ window.RecipeMembership = (() => {
                 continue;
             }
             const fields = append(item,"div","","rl-cart-fields");
-            if (preview) item.querySelector(".rl-review-lines").before(fields);
+            if (showDetails) item.querySelector(".rl-review-lines").before(fields);
             const select = append(fields,"select");
             select.setAttribute("aria-label","Shopping action for " + row.name);
             const choices = direct ? {skip:"Already in cart · Skip",adjust:"Adjust quantity",another:"Add another batch",remove:"Remove from cart"}
                 : {add:planned ? "Add extra quantity" : "Add to cart",skip:planned ? "Meal plan · Skip" : "Skip"};
-            if (preview) choices.skip = "Review ingredients";
+            if (showDetails) choices.skip = "Review ingredients";
             for (const [value,title] of Object.entries(choices)) select.add(new Option(title,value));
             select.value = entry.action;
             const label = append(fields,"label",row.base_serving_count ? "Servings" : "Batches");
@@ -283,7 +290,7 @@ window.RecipeMembership = (() => {
                 entry.quantity = current + Number(entry.action === "another");
                 field.value = formatRecipeScaledNumber(entry.quantity * base);
                 field.disabled = !["add","adjust"].includes(entry.action);
-                if (preview) label.hidden = field.disabled;
+                if (showDetails) label.hidden = field.disabled;
             }
             display();
             select.onchange = () => { display(); review(); };
@@ -308,5 +315,5 @@ window.RecipeMembership = (() => {
         review();
     }
 
-    return {bind, watch, dialogFor, openCart};
+    return {valid, bind, watch, dialogFor, openCart};
 })();

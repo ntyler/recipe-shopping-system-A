@@ -50,7 +50,9 @@
                     <a data-review onclick="return openRecipeEditPageFromMenu(this, event)"></a>
                 </div>
                 {% if not recent %}
-                {% include "includes/recipe_status_buttons.html" %}
+                <div class="recipe-membership" role="group" aria-label="Shopping and meal plan">
+                    {% include "includes/recipe_status_buttons.html" %}
+                </div>
                 {% endif %}
             </div>
             <div class="rl-controls">
@@ -197,6 +199,10 @@
                 {% endif %}
             </nav>
             <p class="rl-view-note" hidden></p>
+            <div class="rl-membership-error" role="status" hidden>
+                <span>Couldn’t refresh meal plan and cart status.</span>
+                <button type="button" data-action="retry-membership">Retry</button>
+            </div>
             <div class="rl-toolbar">
                 <label class="rl-search">{{ shell.svg_icon("search") }}
                     <input type="search" name="query" data-recipe-browse-search aria-label="Search recipes, ingredients, or cookbooks" placeholder="Search this collection" autocomplete="off">

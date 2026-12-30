@@ -368,8 +368,9 @@ window.recipeLibrary = (() => {
         topButton = get(".rl-top");
         const index = get("[data-library-index]");
         ++cartRevision;
-        if (index.dataset.today && index.dataset.today !== window.syncAppLocalCalendarDate?.()) queueRefresh();
         rows = JSON.parse(index.textContent);
+        if ((index.dataset.today && index.dataset.today !== window.syncAppLocalCalendarDate?.()) ||
+            rows.some(row => !window.RecipeMembership.valid(row.cart, row.meal_plan))) queueRefresh();
         if (rows.some(row => row.review)) window.ingredientAssessments?.followLibrary();
         index.remove();
         const previous = byUrl;
@@ -660,7 +661,7 @@ window.recipeLibrary = (() => {
         for (const card of all(".rl-grid .rl-card")) syncCardSelection(card, byUrl.get(card.dataset.recipeUrl));
     }
 
-    function render(anchor) {
+    function render(anchor, fallbackIndex = 0) {
         if (!root) return;
         cancelPress();
         const entries = Object.entries(filters);
@@ -681,7 +682,8 @@ window.recipeLibrary = (() => {
         pendingCovers.clear();
         // Keep already requested private thumbnails alive without retaining their forms.
         for (const img of grid.querySelectorAll(".rl-photo img")) img.remove();
-        const focus = Math.max(0, visible.findIndex(row => row.url === anchor));
+        const found = visible.findIndex(row => row.url === anchor);
+        const focus = found >= 0 ? found : Math.max(0, Math.min(fallbackIndex, visible.length - 1));
         // Render the rows above the return point too. A card just above the
         // visible range may be taller than its placeholder in mobile list mode.
         first = Math.max(0,focus - screenCount());
@@ -1043,7 +1045,9 @@ window.recipeLibrary = (() => {
     if (tab) new MutationObserver(reviewImports).observe(tab, {attributes:true, attributeFilter:["hidden"]});
 
     function bindMembership(card, row) {
-        window.RecipeMembership.bind(card, row);
+        const actions = card.querySelector(".recipe-membership");
+        actions.hidden = !window.RecipeMembership.valid(row.cart, row.meal_plan);
+        if (!actions.hidden) window.RecipeMembership.bind(actions, row);
         const {direct, planned} = row.cart || {};
         for (const item of card.querySelectorAll(".rl-menu [data-cart]")) {
             item.hidden = item.dataset.cart === "add" ? !!direct : !direct;
@@ -1069,12 +1073,20 @@ window.recipeLibrary = (() => {
         clearTimeout(refreshTimer);
         window.syncAppLocalCalendarDate?.();
         const revision = ++cartRevision;
+        const error = get(".rl-membership-error");
+        const retry = error.querySelector("button");
+        retry.disabled = true;
         try {
             const url = "/api/recipe-library/cart";
             const response = await fetch(window.withCanonicalViewerUserId?.(url) || url, {cache:"no-store"});
             const data = await response.json();
             if (revision !== cartRevision) return;
-            if (!response.ok || !data.ok) throw new Error("Recipe status unavailable");
+            // Validate the whole batch before replacing known statuses or filtered counts.
+            if (!response.ok || !data.ok || !data.meal_plans ||
+                rows.some(row => !window.RecipeMembership.valid(data.recipes?.[row.url], data.meal_plans[row.url] ?? null))) {
+                throw new Error("Recipe status unavailable");
+            }
+            error.hidden = true;
             let changed = false;
             const mode = filters.collection;
             for (const row of rows) {
@@ -1082,30 +1094,35 @@ window.recipeLibrary = (() => {
                 const cart = data.recipes[row.url];
                 if (mode === "used" && row.cart?.uses !== cart?.uses) changed = true;
                 row.meal_plan = data.meal_plans?.[row.url] || null;
-                row.cart = cart || {};
+                row.cart = cart;
                 if (wasIncluded !== collectionMatch(row, mode)) changed = true;
                 if (cart && cart.quantity !== row.quantity && !pendingScale(row.url)) syncQuantity(row.url, cart.quantity);
             }
             if (changed) {
                 const active = document.activeElement;
-                const anchor = active?.closest(".rl-card")?.dataset.recipeUrl || visible[first]?.url;
-                render(anchor);
+                // The card being edited can leave the filter. Preserve its grid slot.
+                updateRange();
+                const slot = Math.min(first, visible.length - 1);
+                const top = grid.children[slot]?.getBoundingClientRect().top;
+                render(visible[slot]?.url, slot);
+                if (!tab.hidden && top != null && visible.length) {
+                    const replacement = grid.children[Math.min(slot, visible.length - 1)];
+                    scroller.scrollTop += replacement.getBoundingClientRect().top - top;
+                    viewportChanged();
+                }
                 if (!visible.length && !tab.hidden && get(".rl-empty").getBoundingClientRect().top < scroller.getBoundingClientRect().top)
                     get(".rl-empty").scrollIntoView({block:"center"});
                 if (active && !active.isConnected) get("[data-collection]").focus({preventScroll:true});
             } else {
                 updateCollection();
-                for (const card of all(".rl-card")) {
-                    const focused = card.querySelector(".rl-scheduled:focus");
-                    bindMembership(card, byUrl.get(card.dataset.recipeUrl));
-                    if (focused?.hidden) card.querySelector(".rl-cart").focus({preventScroll:true});
-                }
+                for (const card of all(".rl-card")) bindMembership(card, byUrl.get(card.dataset.recipeUrl));
                 if (selecting) syncSelection();
             }
         } catch {
             if (revision !== cartRevision) return;
-            get(".rl-view-note").hidden = false;
-            get(".rl-view-note").textContent = "Couldn’t refresh the cart or meal plan. Reload to check.";
+            error.hidden = false;
+        } finally {
+            if (revision === cartRevision) retry.disabled = false;
         }
     }
     window.RecipeMembership.watch(queueRefresh, () => !tab?.hidden);
@@ -1137,13 +1154,27 @@ window.recipeLibrary = (() => {
         dialog.showModal();
     }
 
-    function openCart(chosen, action = "add", bulk = false) {
+    function openCart(chosen, action = "add", bulk = false, opener) {
         window.RecipeMembership.openCart(get(".rl-review"), chosen, action, {
+            opener,
             onSaved() {
                 if (bulk) clearSelection();
                 return refreshCart();
             }
         });
+    }
+
+    async function openCardAction(row, button) {
+        const saving = pendingScale(row.url);
+        if (saving && !await saving) return;
+        if (!button.isConnected || overlayOpen()) return;
+        if (button.dataset.action === "schedule") {
+            if (row.meal_plan) return window.openRecipeSchedule(row, button);
+            return window.openLibraryMealPlan([row], {cardButton:button});
+        }
+        // The detailed cart review fetches a fresh snapshot. Keep the old row
+        // intact until refreshCart compares filter membership.
+        return openCart([{...row}], row.cart.direct || row.cart.planned ? "details" : "add", false, button);
     }
 
     function details(card, open) {
@@ -1192,12 +1223,13 @@ window.recipeLibrary = (() => {
         if (d.move) return move(row,row.position + Number(d.move));
         if (d.remove) return filter(d.remove,"");
         if (d.recipeTab) return setCollection(d.recipeTab);
-        if (d.action === "schedule") return window.openRecipeSchedule(row, el);
+        if (d.action === "retry-membership") return refreshCart();
+        if (el.closest(".recipe-membership")) return openCardAction(row, el);
         if (d.cart) return openCart(row ? [row] : rows.filter(r => selected.has(r.url)), d.cart, !row);
         if (d.action === "move-selection") return moveSelection();
         if (d.action === "plan") {
             const chosen = rows.filter(r => selected.has(r.url));
-            return window.openLibraryMealPlan(chosen, clearSelection);
+            return window.openLibraryMealPlan(chosen, {clearSelection});
         }
         if (d.view) {
             reordering = false;

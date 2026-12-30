@@ -77,14 +77,29 @@
     & .rl-collection { display:flex; align-items:center; gap:10px; color:var(--muted); margin:0 10px 0 0; font-weight:600; }
     & .rl-collection select { color:var(--ink); background:var(--panel); min-height:44px; }
     & .rl-view-note { margin:-4px 0 12px; }
-    & .rl-body:has(.rl-cart) { display:flex; flex-direction:column; }
-    & .rl-body:has(.rl-cart) .rl-labels { padding-bottom:10px; }
-    & .rl-scheduled:not([hidden]) + .rl-cart { margin-top:6px; }
-    &.rl-list :is(.rl-cart,.rl-scheduled) { width:fit-content; padding-inline:10px; }
+    & .rl-membership-error { display:flex; gap:8px; align-items:center; margin-bottom:12px; color:var(--app-warning); }
+    & [data-current-recipe-row] .rl-body {
+        display:flex; flex-direction:column; container:recipe-body / inline-size;
+    }
+    & .rl-body .recipe-membership { margin:auto 0 0; padding-top:10px; gap:6px; }
+    & .recipe-membership :is(.rl-cart,.rl-scheduled) { min-height:50px; }
+    @container recipe-body (width < 292px) {
+        & .rl-body .recipe-membership { grid-template-columns:minmax(0,1fr); }
+        & .recipe-membership .rl-cart { min-height:44px; }
+    }
+    @container recipe-body (width < 186px) {
+        /* Leave room for two lines of dates without moving the adjacent cards. */
+        & .recipe-membership button.rl-scheduled { min-height:58px; padding-block:4px; }
+        & .recipe-membership .rl-scheduled small { line-height:1.2; text-wrap:pretty; }
+    }
+    @container recipe-body (width < 138px) {
+        & .recipe-membership button:is(.rl-cart,.rl-scheduled) { font-size:12px; padding-inline:2px; gap:3px; }
+        & .recipe-membership .rl-scheduled span { gap:3px; text-wrap:balance; }
+        & .recipe-membership svg { width:14px; height:14px; }
+    }
     @container library (max-width: 600px) {
         & .rl-collection { flex:1 1 100%; margin:0 0 6px; }
         & .rl-collection select { flex:1; font-size:16px; }
-        & .rl-cart { min-height:44px; padding-inline:5px; }
     }
     & .rl-tabs button, & .rl-controls button, & aside button:not(.rl-primary) { color:var(--muted); background:transparent; border-color:transparent; }
     & .rl-tabs button[aria-pressed=true], & .rl-toolbar button[aria-pressed=true], & button[aria-expanded=true], & button:hover:enabled:not(.rl-primary,.rl-stars button) {
@@ -173,16 +188,16 @@
         /* Keep all cards searchable and images downloading while the browser
            skips layout inside distant rows. Remember measured heights. */
         content-visibility:auto;
-        contain-intrinsic-block-size:auto 400px;
+        contain-intrinsic-block-size:auto 460px;
     }
-    &.rl-list .rl-card { contain-intrinsic-block-size:auto 160px; }
+    &.rl-list .rl-card { contain-intrinsic-block-size:auto 210px; }
     /* Small collections can measure every loaded card before restoring scroll. */
     & .rl-grid.rl-small .rl-card { content-visibility:visible; }
     /* Reserve scroll range before the offscreen forms and menus are built. */
     & .rl-slot { background:var(--soft); border-radius:13px; }
     &:not(.rl-list) .rl-slot::before { content:""; display:block; aspect-ratio:1.5; }
-    &:not(.rl-list) .rl-slot::after { content:""; display:block; height:220px; }
-    &.rl-list .rl-slot { min-height:180px; }
+    &:not(.rl-list) .rl-slot::after { content:""; display:block; height:280px; }
+    &.rl-list .rl-slot { min-height:230px; }
     & .rl-card:hover { border-color:var(--app-border-strong); }
     & .rl-card:has([data-recipe-batch-select]:checked), & .rl-card.rl-drop { border-color:var(--app-primary); box-shadow:0 0 0 2px var(--app-primary); background:var(--tint); }
     & .rl-select:has(:checked) { border-color:var(--app-primary); }
@@ -339,10 +354,10 @@
         & .rl-display select { min-height:44px; padding-inline:5px; }
         & .rl-display label { flex:none; }
         &:not(.rl-list) .rl-slot::before { aspect-ratio:1.12; }
-        &:not(.rl-list) .rl-slot::after { height:285px; }
-        &.rl-list .rl-slot { min-height:340px; }
-        & .rl-card { contain-intrinsic-block-size:auto 460px; }
-        &.rl-list .rl-card { contain-intrinsic-block-size:auto 316px; }
+        &:not(.rl-list) .rl-slot::after { height:340px; }
+        &.rl-list .rl-slot { min-height:390px; }
+        & .rl-card { contain-intrinsic-block-size:auto 515px; }
+        &.rl-list .rl-card { contain-intrinsic-block-size:auto 370px; }
         & .rl-heading p { display:none; }
         & .rl-heading { margin-bottom:10px; }
         & .rl-tabs { gap:2px; }

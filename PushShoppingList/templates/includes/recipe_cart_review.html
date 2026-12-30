@@ -5,8 +5,6 @@
         <footer>
             <button type="button" data-close>Cancel</button>
             <button type="button" class="rl-primary" data-apply></button>
-            {% if preview_cart | default(false) %}
-            <button type="button" class="rl-primary" data-open-list>Open shopping list</button>
-            {% endif %}
+            <button type="button" class="rl-primary" data-open-list hidden>Open shopping list</button>
         </footer>
     </dialog>
