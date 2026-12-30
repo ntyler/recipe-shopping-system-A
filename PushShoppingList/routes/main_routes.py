@@ -7351,6 +7351,9 @@ def iter_recipe_cards(cookbook=None, menu_store=None, *, discovery=False, only_u
             )
         if cookbook:
             card.update(mobile_menu_item_fields(record, saved))
+            card["saved_recipe"] = bool(saved and not saved.get("needs_ai_recipe")
+                                        and saved.get("source_type") != "menu_item_stub"
+                                        and not saved.get("archived_at") and not saved.get("deleted_at"))
         yield card
 
 
@@ -7546,6 +7549,21 @@ def mobile_cookbook_detail(book, *, stream=False):
             yield json.dumps(chunk, ensure_ascii=False) + "\n"
 
     return current_app.response_class(batches(), mimetype="application/x-ndjson")
+
+
+@main_bp.post("/api/cookbooks/membership")
+def cookbook_recipe_membership():
+    from PushShoppingList.services.recipe_library_cart import cookbook_membership
+
+    viewer = (current_public_user() or {}).get("user_id") or ""
+    if (not viewer and not is_guest_session()) or request.args.getlist("viewer_user_id") != [viewer]:
+        abort(403)
+    body = request.get_json(silent=True)
+    links = body.get("urls") if isinstance(body, dict) else None
+    if not isinstance(links, list) or len(links) > 24 or not all(isinstance(u, str) and u.strip() for u in links):
+        abort(400)
+    recipes = cookbook_membership(viewer, links, request_local_calendar_date())
+    return jsonify(recipes=recipes), 200, {"Cache-Control": "private, no-store"}
 
 
 @main_bp.route("/sections/cookbooks")

@@ -13,6 +13,7 @@
     const sheet = find("#cbSheet");
     const options = find(".cb-options");
     const counter = find("[data-cb-count]");
+    const membership = cookbookMembership(page);
     const scope = "cookbooks:" + recipeFavoriteSyncScope() + ":";
     const collator = new Intl.Collator(undefined, {numeric: true, sensitivity: "base"});
     const orders = {
@@ -346,12 +347,17 @@
             openRecipeEditPageFallback(editor, row.url);
         });
         editor.dataset.recipeUrl = row.url;
-        const shop = button("Add ingredients to shopping list", async () => {
-            sheet.close();
-            await restoreSingleCookbookRecipe(shop);
-        });
-        shop.dataset.recipeUrl = row.url;
-        options.append(editor, shop, button("Manage recipes and categories", () => go(current, "manage")));
+        options.append(editor);
+        // Preserve the original picker for recipes that require a choice before shopping.
+        if (membership.hasChoices(row.url)) {
+            const shop = button("Choose ingredient options and add to list", async () => {
+                sheet.close();
+                await restoreSingleCookbookRecipe(shop);
+            });
+            shop.dataset.recipeUrl = row.url;
+            options.append(shop);
+        }
+        options.append(button("Manage recipes and categories", () => go(current, "manage")));
         if (row.orderUrl) options.append(externalLink("Order online", row.orderUrl));
     }
 
@@ -412,11 +418,13 @@
                 if (row.description) body.append(element("p", row.description));
                 if (row.orderUrl) body.append(externalLink("Order online ↗", row.orderUrl));
                 const end = element("div");
+                end.className = "cb-menu-tools";
                 if (row.price) end.append(element("strong", row.price));
                 const more = button("•••", () => recipeActions(row));
                 more.setAttribute("aria-label", "Actions for " + row.name);
                 end.append(more);
                 item.append(body, end);
+                membership.addActions(item, row);
                 group.append(item);
             }
             menu.append(group);
@@ -478,7 +486,7 @@
         find(".cb-menu").replaceChildren();
         holder.replaceChildren(find("#cbBrowser").content.cloneNode(true));
         browser = createMobileRecipeBrowser(holder.firstElementChild, {
-            id: current.id, actions: recipeActions, add: () => addRecipes(current),
+            id: current.id, actions: recipeActions, add: () => addRecipes(current), addActions: membership.addActions,
             updateCount: count => {
                 detail.dataset.total = count;
                 if (!holder.hidden) counter.textContent = recipeCount(count);
@@ -491,6 +499,7 @@
         window.workspaceHistory?.update();
         const ticket = ++revision;
         const [, rawId, mode] = location.hash.split("/");
+        membership.enter(rawId, mode);
         const busy = find(".cb-skeleton");
         const error = find(".cb-error");
         page.classList.remove("cb-managing");
@@ -589,6 +598,7 @@
 
     function invalidate() {
         pendingCards?.abort();
+        membership.refresh();
         books = data = libraryRequest = insightBooks = pendingCards = null;
         revision++;
         if (!page.hidden && !page.classList.contains("cb-managing")) return open();
@@ -639,3 +649,201 @@
         syncFavorite: (url, favorite) => browser?.syncFavorite(url, favorite),
     };
 })();
+
+// The recipe grid, restaurant menu and lazy management section can all contain
+// the same saved recipe. Observe their slots, including cards mounted on scroll.
+function cookbookMembership(page) {
+    "use strict";
+    const ui = window.RecipeMembership;
+    const template = document.getElementById("recipeMembershipTemplate");
+    const dialog = document.querySelector("#cookbookCart .rl-review");
+    const viewer = document.body.dataset.viewerUserId || "";
+    const lifetime = new AbortController();
+    const selector = "[data-cookbook-membership]";
+    const slots = new Map(), nearby = new Set(), cache = new Map();
+    let book, timer, request, expired = false;
+
+    function addActions(card, row) {
+        if (!row.url || !row.saved_recipe) return;
+        const slot = document.createElement("div");
+        slot.dataset.cookbookMembership = row.url;
+        slot.dataset.recipeName = row.name;
+        if (row.image) slot.dataset.image = row.image;
+        card.append(slot);
+    }
+
+    function openAction(slot, button, value) {
+        const row = {...value, name:slot.dataset.recipeName, image:slot.dataset.image, quantity:value.cart.quantity};
+        ui.openCard(row, button, dialog, () => window.dispatchEvent(new Event("recipe-cart-changed")));
+    }
+
+    function display(slot) {
+        const entry = cache.get(slot.dataset.cookbookMembership);
+        const group = slot.firstElementChild;
+        const choice = slot.closest("[data-cookbook-menu-recipe]")?.querySelector("[data-cookbook-choice-cart]");
+        if (choice) choice.hidden = !entry?.value?.has_choices || !entry.ready || expired;
+        slot.hidden = entry?.value === null;
+        if (slot.hidden) return;
+        if (!group) return;
+        ui.display(group, !expired && entry?.value, {failed:entry?.failed, changed:expired,
+            accountMessage:"Account changed. Reload Cookbooks."});
+        const waiting = group.querySelector("button[aria-busy=true]");
+        if (waiting && entry?.ready && !expired) {
+            waiting.removeAttribute("aria-busy");
+            if (waiting === document.activeElement && nearby.has(slot)) openAction(slot, waiting, entry.value);
+        }
+    }
+
+    function cancel() {
+        clearTimeout(timer);
+        timer = null;
+        request?.abort();
+        request = null;
+    }
+
+    function accountChanged(denied = false) {
+        if (expired) return true;
+        if (!denied && viewer === (document.body.dataset.viewerUserId || "")) return false;
+        cancel();
+        cache.clear();
+        expired = true;
+        for (const group of slots.values()) for (const slot of group) display(slot);
+        return true;
+    }
+
+    function queue() {
+        if (timer || request || !nearby.size || page.hidden || document.hidden || expired) return;
+        timer = setTimeout(load, 45);
+    }
+
+    async function load() {
+        timer = null;
+        if (accountChanged() || page.hidden || document.hidden) return;
+        window.syncAppLocalCalendarDate?.();
+        const urls = new Set();
+        for (const slot of nearby) {
+            const url = slot.dataset.cookbookMembership;
+            const entry = cache.get(url);
+            if (!entry?.ready && !entry?.failed) urls.add(url);
+            if (urls.size === 24) break;
+        }
+        if (!urls.size) return;
+        const controller = request = new AbortController();
+        let states;
+        try {
+            const response = await fetch("/api/cookbooks/membership?viewer_user_id=" + encodeURIComponent(viewer), {
+                method:"POST", headers:{"Content-Type":"application/json"}, cache:"no-store",
+                signal:controller.signal, body:JSON.stringify({urls:[...urls]})
+            });
+            if (controller.signal.aborted) return;
+            if ([401,403].includes(response.status)) return accountChanged(true);
+            if (response.ok) states = (await response.json()).recipes;
+        } catch { /* Keep verified labels and offer Retry. */ }
+        if (controller.signal.aborted || accountChanged()) return;
+        request = null;
+        for (const url of urls) {
+            const value = states?.[url];
+            const ok = value === null || (value?.url && ui.valid(value.cart, value.meal_plan) &&
+                Number.isFinite(value.cart.quantity) && value.cart.quantity > 0 && typeof value.has_ingredients === "boolean");
+            cache.set(url, ok ? {value, ready:true} : {value:cache.get(url)?.value, failed:true});
+            slots.get(url)?.forEach(display);
+        }
+        queue();
+    }
+
+    function refresh() {
+        cancel();
+        if (accountChanged()) return;
+        for (const entry of cache.values()) entry.ready = entry.failed = false;
+        queue();
+    }
+
+    function enter(id, mode) {
+        const key = [id, mode === "manage" || mode === "tools"].join("/");
+        if (book === key) return;
+        book = key;
+        cancel();
+        cache.clear();
+        queue();
+    }
+
+    const observer = new IntersectionObserver(entries => {
+        for (const {target, isIntersecting} of entries) {
+            if (!isIntersecting || !page.contains(target)) {
+                nearby.delete(target);
+                continue;
+            }
+            nearby.add(target);
+            if (!target.firstElementChild) {
+                const group = template.content.firstElementChild.cloneNode(true);
+                group.dataset.bookActions = "";
+                group.dataset.recipeName = target.dataset.recipeName;
+                group.setAttribute("aria-label", "Shopping and meal plan · " + group.dataset.recipeName);
+                target.append(group);
+            }
+            display(target);
+        }
+        queue();
+    }, {root:page.closest("[data-app-content]"), rootMargin:"350px"});
+
+    function track(slot) {
+        const url = slot.dataset.cookbookMembership;
+        if (!page.contains(slot)) {
+            observer.unobserve(slot);
+            nearby.delete(slot);
+            const group = slots.get(url);
+            group?.delete(slot);
+            if (!group?.size) slots.delete(url);
+            return;
+        }
+        if (!slots.has(url)) slots.set(url,new Set());
+        if (slots.get(url).has(slot)) return;
+        slots.get(url).add(slot);
+        observer.observe(slot);
+    }
+
+    const changes = new MutationObserver(records => {
+        for (const record of records) {
+            if (record.target.closest(selector)) continue;
+            for (const node of [...record.addedNodes,...record.removedNodes]) {
+                if (node.nodeType !== 1) continue;
+                if (node.matches(selector)) track(node);
+                else node.querySelectorAll(selector).forEach(track);
+            }
+        }
+    });
+    changes.observe(page, {subtree:true, childList:true});
+    page.querySelectorAll(selector).forEach(track);
+    const visibility = new MutationObserver(refresh);
+    visibility.observe(page, {attributeFilter:["hidden"]});
+    visibility.observe(document.body, {attributeFilter:["data-viewer-user-id"]});
+    ui.watch(refresh, () => !page.hidden && !document.hidden, lifetime.signal);
+    window.addEventListener("pagehide", event => {
+        cancel();
+        if (event.persisted) return;
+        lifetime.abort();
+        changes.disconnect();
+        visibility.disconnect();
+        observer.disconnect();
+    }, {signal:lifetime.signal});
+
+    page.addEventListener("focusout", event => {
+        if (event.target.matches("[data-cookbook-membership] button")) event.target.removeAttribute("aria-busy");
+    }, {signal:lifetime.signal});
+    page.addEventListener("click", event => {
+        const button = event.target.closest("button");
+        const slot = button?.closest(selector);
+        if (!slot) return;
+        event.stopPropagation();
+        if (accountChanged()) return;
+        if (button.hasAttribute("data-retry-membership")) return refresh();
+        const entry = cache.get(slot.dataset.cookbookMembership);
+        if (entry?.failed || !entry?.value) return;
+        if (entry.ready) return openAction(slot, button, entry.value);
+        // A tap just after saving or returning to this tab must use the refreshed state.
+        button.focus({preventScroll:true});
+        button.setAttribute("aria-busy", "true");
+        queue();
+    }, {signal:lifetime.signal});
+    return {addActions, enter, refresh, hasChoices:url => cache.get(url)?.ready && cache.get(url).value?.has_choices};
+}

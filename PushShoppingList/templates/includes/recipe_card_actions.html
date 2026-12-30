@@ -1,0 +1,15 @@
+<template id="recipeMembershipTemplate">
+    <div class="recipe-membership" role="group" aria-label="Shopping and meal plan">
+        <div class="rl-membership-status" role="status">
+            <span>Checking meal plan and cart…</span>
+            <button type="button" data-retry-membership hidden>Retry</button>
+        </div>
+        {% include "includes/recipe_status_buttons.html" %}
+        <span role="alert" hidden></span>
+    </div>
+</template>
+<div id="{{ cart_container }}">
+    {% with review_title_id=cart_container ~ "Title" %}
+        {% include "includes/recipe_cart_review.html" %}
+    {% endwith %}
+</div>

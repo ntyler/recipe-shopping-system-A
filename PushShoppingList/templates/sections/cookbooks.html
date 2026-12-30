@@ -503,6 +503,9 @@
                                                                                         <span>{{ tag }}</span>
                                                                                     {% endfor %}
                                                                                 </div>
+                                                                                {% if recipe.url and not recipe.needs_ai_recipe and recipe.source_type != "menu_item_stub" %}
+                                                                                    <div data-cookbook-membership="{{ recipe.url }}" data-recipe-name="{{ recipe.name }}"></div>
+                                                                                {% endif %}
                                                                                 <div class="cookbook-menu-recipe-actions">
                                                                                     {{ collection_heart(recipe) }}
                                                                                     <button type="button"
@@ -514,8 +517,9 @@
                                                                                     <button type="button"
                                                                                             class="cookbook-menu-action secondary"
                                                                                             data-recipe-url="{{ recipe.url }}"
+                                                                                            data-cookbook-choice-cart hidden
                                                                                             onclick="return restoreSingleCookbookRecipe(this)">
-                                                                                        Add Ingredients to Shopping List
+                                                                                        Choose ingredient options and add to list
                                                                                     </button>
                                                                                     <button type="button"
                                                                                             class="cookbook-menu-action secondary"
@@ -912,6 +916,9 @@
                                                             </div>
                                                         </div>
                                                     </div>
+                                                    {% if recipe.url and not recipe_is_menu_stub %}
+                                                        <div data-cookbook-membership="{{ recipe.url }}" data-recipe-name="{{ recipe.name }}"></div>
+                                                    {% endif %}
                                                 </article>
                                             {% endfor %}
                                         </div>

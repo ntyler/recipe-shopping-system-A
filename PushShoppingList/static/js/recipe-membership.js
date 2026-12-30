@@ -44,6 +44,22 @@ window.RecipeMembership = (() => {
         }
     }
 
+    function display(group, value, {failed = false, changed = false, accountMessage = "Account changed. Reload this recipe."} = {}) {
+        const notice = group.querySelector('.rl-membership-status');
+        const retry = notice.querySelector('button');
+        const focus = retry === document.activeElement;
+        notice.hidden = !!value && !failed;
+        retry.hidden = changed || !failed;
+        notice.querySelector('span').textContent = changed ? accountMessage :
+            failed ? 'Couldn’t check meal plan and cart.' : 'Checking meal plan and cart…';
+        if (value) bind(group, {...value, name:group.dataset.recipeName});
+        for (const button of group.querySelectorAll('.rl-cart,.rl-scheduled')) {
+            button.hidden = !value;
+            button.disabled = failed;
+        }
+        if (focus && notice.hidden) group.querySelector('.rl-scheduled').focus({preventScroll:true});
+    }
+
     function watch(refresh, visible, signal) {
         function check() {
             if (visible()) refresh();
@@ -328,5 +344,5 @@ window.RecipeMembership = (() => {
             {opener:button, onSaved});
     }
 
-    return {valid, bind, watch, dialogFor, openCart, openCard};
+    return {valid, bind, display, watch, dialogFor, openCart, openCard};
 })();

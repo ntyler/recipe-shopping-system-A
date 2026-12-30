@@ -15706,6 +15706,7 @@ async function restoreSingleCookbookRecipe(button) {
             requireRecipeLog: true,
         });
         showRecipeQuantityUpdatedMessage("", "", "", "Recipe added to current recipes.");
+        window.dispatchEvent(new Event("recipe-cart-changed"));
     } catch (err) {
         console.warn("Unable to add cookbook recipe to current recipes.", err);
         const message = err.message || "Unable to add recipe to current recipes.";
@@ -64835,6 +64836,7 @@ async function saveRecipeQuantity(input, options = {}) {
         input.classList.add("saved");
         syncRecipeQuantityInputs(url, quantity, input);
         updateRecipeQuantityDisplays(url, quantity, data);
+        if (input.closest("#cookbooksPage")) window.dispatchEvent(new Event("recipe-cart-changed"));
 
         if (options.refresh !== false) {
             try {

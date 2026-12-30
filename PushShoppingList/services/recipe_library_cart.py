@@ -65,6 +65,51 @@ def status(rows=None, *, items=None):
     return result
 
 
+def card_membership(records, today):
+    """Build the same compact card state for all authorized saved recipes in a batch."""
+    from . import recipe_library_plan
+
+    if not records:
+        return {}
+    carts = status([{"url": link} for link, _ in records.values()])
+    plans = recipe_library_plan.membership(carts, today)
+    result = {}
+    for link, raw in records.values():
+        count = serving_count(quantities.recipe_base_servings(raw))
+        result[link] = dict(cart=carts[link], meal_plan=plans.get(link),
+                            base_serving_count=float(count) if count else None,
+                            has_ingredients=bool(raw.get("ingredient_groups") or raw.get("ingredients")))
+    return result
+
+
+def cookbook_membership(user_id, links, today):
+    """Resolve cookbook-only recipes and use the library's preferred URL for actions."""
+    from .ingredient_option_service import substitution_rows
+
+    requested = {link: key_for(link) for link in links}
+    catalog = books.cookbook_recipe_index()["records_by_key"]
+    current = {key_for(url): url for url in urls.load_recipe_urls()}
+    records = {}
+    for key in set(requested.values()):
+        record = catalog.get(key)
+        if not record:
+            continue
+        url = current.get(key, record["url"])
+        raw = editor.load_recipe_output_metadata(url)
+        if (not raw or editor.recipe_output_identity_key(raw, fallback_url=url) != key
+                or raw.get("owner_user_id") not in (None, "", user_id)
+                or raw.get("archived_at") or raw.get("deleted_at")
+                or raw.get("needs_ai_recipe") or raw.get("source_type") == "menu_item_stub"):
+            continue
+        records[key] = url, raw
+    states = card_membership(records, today)
+    for url, raw in records.values():
+        states[url].update(url=url, has_choices=any(
+            substitution_rows(item) for item in raw.get("ingredients") or [] if isinstance(item, dict)))
+    # Explicit null distinguishes an unavailable menu item from a failed or partial response.
+    return {link: states[records[key][0]] if key in records else None for link, key in requested.items()}
+
+
 def _purchase_rows(state):
     item_state = history.load_item_state()
     rows = shopping_totals.current_groups(state["items"], item_state)

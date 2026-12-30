@@ -55,7 +55,9 @@ def test_cookbook_menu_mode_static_hooks_are_present():
     assert 'data-cookbook-view-panel="menu"' in template
     assert "data-cookbook-menu-section" in template
     assert "No recipes found in this category yet." in template
-    assert "Add Ingredients to Shopping List" in template
+    assert "data-cookbook-membership" in template
+    assert "data-cookbook-choice-cart hidden" in template
+    assert "Choose ingredient options and add to list" in template
     assert "cookbookCategoryEditorModal" in template
     assert "/api/cookbooks/<cookbook_id>/recipe_categories" in routes
     assert "/api/cookbooks/<cookbook_id>/menu_sections/reorder" in routes

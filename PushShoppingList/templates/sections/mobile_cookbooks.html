@@ -1,3 +1,6 @@
+{% with cart_container="cookbookCart" %}
+    {% include "includes/recipe_card_actions.html" %}
+{% endwith %}
 <div id="mobileCookbooks" data-url="{{ url_for('main_bp.cookbooks_section') }}" hidden>
     <section class="cb-library" aria-label="Cookbook library">
         <div class="cb-heading">

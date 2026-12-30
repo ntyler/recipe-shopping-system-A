@@ -76,6 +76,7 @@ function createMobileRecipeBrowser(root, cookbook) {
         get(".mr-category").textContent = row.category;
         get(".mr-book").hidden = !row.book && !row.inferred;
         get(".mr-book span").textContent = row.inferred ? "AI inferred" : row.book;
+        cookbook.addActions(card, row);
         return card;
     }
 

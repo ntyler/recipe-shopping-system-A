@@ -15,7 +15,7 @@
 
     @media (max-width: 650px) {
         /* The narrow cookbook row reserves its first two tracks for controls. */
-        #cookbooksCard .cookbook-recipe-actions.recipe-url-summary-actions {
+        #cookbooksCard .cookbook-recipe-card .cookbook-recipe-actions.recipe-url-summary-actions {
             grid-column: 1 / 3;
             margin-top: 34px;
             justify-content: center;

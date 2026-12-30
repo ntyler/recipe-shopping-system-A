@@ -143,19 +143,9 @@ if (["", "#recipe-preview"].includes(location.hash)) {
 {% endblock %}
 
 {% block app_scripts %}
-<template id="recipeMembershipTemplate">
-    <div class="recipe-membership" role="group" aria-label="Shopping and meal plan">
-        <div class="rl-membership-status" role="status">
-            <span>Checking meal plan and cart…</span>
-            <button type="button" data-retry-membership hidden>Retry</button>
-        </div>
-        {% include "includes/recipe_status_buttons.html" %}
-        <span role="alert" hidden></span>
-    </div>
-</template>
-<div id="recipePreviewCart">
-    {% include "includes/recipe_cart_review.html" %}
-</div>
+{% with cart_container="recipePreviewCart" %}
+    {% include "includes/recipe_card_actions.html" %}
+{% endwith %}
 <script src="{{ url_for('static', filename='js/recipe-membership.bundle.js') }}"></script>
 <dialog id="recipePreviewSourceDrawer" aria-labelledby="recipePreviewSourceTitle">
     <header>

@@ -323,19 +323,7 @@ function createRelatedRecipes(state, root, make, signal) {
         const url = group.dataset.relatedMembership;
         const changed = !sameViewer();
         const value = !changed && membership.get(url);
-        const notice = group.querySelector('.rl-membership-status');
-        const retry = notice.querySelector('button');
-        const focus = retry === document.activeElement;
-        notice.hidden = !!value && !failed;
-        retry.hidden = changed || !failed;
-        notice.querySelector('span').textContent = changed ? 'Account changed. Reload this recipe.' :
-            failed ? 'Couldn’t check meal plan and cart.' : 'Checking meal plan and cart…';
-        if (value) window.RecipeMembership.bind(group, {...value, name:group.dataset.recipeName});
-        for (const button of group.querySelectorAll('.rl-cart,.rl-scheduled')) {
-            button.hidden = !value;
-            button.disabled = failed;
-        }
-        if (focus && notice.hidden) group.querySelector('.rl-scheduled').focus({preventScroll:true});
+        window.RecipeMembership.display(group, value, {failed, changed});
     }
 
     // The same URL can occur in several tabs. Keep verified values across draws,
