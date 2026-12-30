@@ -111,7 +111,7 @@
             remove.setAttribute("aria-label","Remove from meal plan · " + slot(meal));
             const planner = append(actions,"a","View in Meal Planner");
             planner.href = canonical("/meal-planner?meal_week=" + meal.date);
-            if (row.preview) {
+            if (row.preview || opener.closest("#recipePreviewPage")) {
                 planner.target = "_blank";
                 planner.rel = "noopener";
             }

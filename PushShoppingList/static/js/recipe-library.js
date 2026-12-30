@@ -1174,10 +1174,8 @@ window.recipeLibrary = (() => {
         dialog.showModal();
     }
 
-    function openCart(chosen, action = "add", bulk = false, opener) {
-        const container = opener?.closest(".rl") || root;
-        window.RecipeMembership.openCart(container.querySelector(".rl-review"), chosen, action, {
-            opener,
+    function openCart(chosen, action = "add", bulk = false) {
+        window.RecipeMembership.openCart(get(".rl-review"), chosen, action, {
             onSaved() {
                 if (bulk) clearSelection();
                 return refreshCart();
@@ -1189,13 +1187,7 @@ window.recipeLibrary = (() => {
         const saving = pendingScale(row.url);
         if (saving && !await saving) return;
         if (!button.isConnected || overlayOpen()) return;
-        if (button.dataset.action === "schedule") {
-            if (row.meal_plan) return window.openRecipeSchedule(row, button);
-            return window.openLibraryMealPlan([row], {cardButton:button});
-        }
-        // The detailed cart review fetches a fresh snapshot. Keep the old row
-        // intact until refreshCart compares filter membership.
-        return openCart([{...row}], row.cart.direct || row.cart.planned ? "details" : "add", false, button);
+        return window.RecipeMembership.openCard(row, button, button.closest(".rl").querySelector(".rl-review"), refreshCart);
     }
 
     function details(card, open) {

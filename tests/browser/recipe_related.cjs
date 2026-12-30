@@ -43,6 +43,10 @@
                 links:{csrf:'fixture',recipes:[]}};
             return route.fulfill({json:mode==='ready'?data:mode==='empty'?{related:[]}:{}});
         });
+        await page.route('**/api/recipe_preview/related/membership?*', route => route.fulfill({json:{recipes:
+            Object.fromEntries(route.request().postDataJSON().urls.map(url=>[url, {
+                cart:{quantity:1,direct:false,planned:false}, meal_plan:null, has_ingredients:true
+            }]))}}));
         await page.route('**/api/recipe_preview/related/reviews?*', route => {
             batches++;
             const statuses = ['possible_conflict','no_evident_conflict','preference_unverified','insufficient_information','confirmed_conflict'];
@@ -171,9 +175,10 @@
         assert(batches>previous);
         mode='error';
         await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
-        await related.getByText('Retry').waitFor();
+        const retry = related.locator('.related-panel > button').filter({hasText:'Retry'});
+        await retry.waitFor();
         mode='empty';
-        await related.getByText('Retry').click();
+        await retry.click();
         await related.getByText('No matching recipes in your library.').waitFor();
         await tabs.nth(2).click();
         await related.getByText(/Link this recipe/).waitFor();

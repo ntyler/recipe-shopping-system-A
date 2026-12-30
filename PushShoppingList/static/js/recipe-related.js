@@ -37,10 +37,15 @@ function createRelatedRecipes(state, root, make, signal) {
     status.setAttribute('role','status');
     root.append(heading,bar,status,panel);
     let active = 0, expanded = false, section = '', data, signature;
-    let request, render, observer, visible = false;
+    let request, render, reviewController, observer, visible = false;
     const reviews = new Map();
     const favorites = new Map();
     const versions = new Map();
+    const viewerId = document.body.dataset.viewerUserId;
+    const membershipTemplate = document.getElementById('recipeMembershipTemplate');
+    const membership = new Map();
+    const verified = new Set();
+    let refreshCards;
     let linked = new Map();
 
     const tabs = tabNames.map((name,index) => {
@@ -265,22 +270,149 @@ function createRelatedRecipes(state, root, make, signal) {
         const flag = make('small','related-review');
         flag.dataset.reviewUrl = row.url;
         info.append(flag);
+        if (membershipTemplate && window.RecipeMembership) {
+            const group = membershipTemplate.content.firstElementChild.cloneNode(true);
+            group.dataset.relatedMembership = row.url;
+            group.dataset.recipeName = row.title;
+            group.setAttribute('aria-label', 'Shopping and meal plan · ' + row.title);
+            group.onclick = event => {
+                const button = event.target.closest('button');
+                if (!button) return;
+                event.stopPropagation();
+                if (button.hasAttribute('data-retry-membership')) return refreshCards();
+                const status = membership.get(row.url);
+                if (!status || !sameViewer()) return;
+                const recipe = {...status, name:row.title, url:row.url, image:row.image, quantity:status.cart.quantity};
+                window.RecipeMembership.openCard(recipe, button, document.querySelector('#recipePreviewCart .rl-review'),
+                    () => window.dispatchEvent(new Event('recipe-cart-changed')));
+            };
+            info.append(group);
+        }
         if (active === 0 && row.points) info.append(explain(row));
         entry.append(link,actions(row,index),info);
         return entry;
     }
 
+    function sameViewer() {
+        return !state.accountChanged && viewerId === document.body.dataset.viewerUserId;
+    }
+
+    function expireMembership() {
+        state.accountChanged = true;
+        clearTimeout(state.membershipTimer);
+        membership.clear();
+        verified.clear();
+        syncPreviewMembership(state);
+        panel.querySelectorAll('[data-related-membership]').forEach(node => displayMembership(node));
+    }
+
     async function post(path, body, abort) {
-        const viewer = document.body.dataset.viewerUserId;
-        const response = await fetch('/api/recipe_preview/related' + path + '?viewer_user_id=' + encodeURIComponent(viewer), {
+        if (!sameViewer()) {
+            expireMembership();
+            throw new Error('Account changed');
+        }
+        const response = await fetch('/api/recipe_preview/related' + path + '?viewer_user_id=' + encodeURIComponent(viewerId), {
             method:'POST', signal:abort, headers:{'Content-Type':'application/json'}, body:JSON.stringify(body),
         });
-        if (!response.ok) throw new Error('Could not load recommendations');
+        if (!abort.aborted && (!sameViewer() || [401,403].includes(response.status))) expireMembership();
+        if (!response.ok || !sameViewer()) throw new Error('Could not load recommendations');
         return response.json();
     }
 
+    function displayMembership(group, failed = false) {
+        const url = group.dataset.relatedMembership;
+        const changed = !sameViewer();
+        const value = !changed && membership.get(url);
+        const notice = group.querySelector('.rl-membership-status');
+        const retry = notice.querySelector('button');
+        const focus = retry === document.activeElement;
+        notice.hidden = !!value && !failed;
+        retry.hidden = changed || !failed;
+        notice.querySelector('span').textContent = changed ? 'Account changed. Reload this recipe.' :
+            failed ? 'Couldn’t check meal plan and cart.' : 'Checking meal plan and cart…';
+        if (value) window.RecipeMembership.bind(group, {...value, name:group.dataset.recipeName});
+        for (const button of group.querySelectorAll('.rl-cart,.rl-scheduled')) {
+            button.hidden = !value;
+            button.disabled = failed;
+        }
+        if (focus && notice.hidden) group.querySelector('.rl-scheduled').focus({preventScroll:true});
+    }
+
+    // The same URL can occur in several tabs. Keep verified values across draws,
+    // but only request the visible results and nearby blocks of a long View All list.
+    function watchMembership(abort) {
+        const groups = [...panel.querySelectorAll('[data-related-membership]')];
+        if (!groups.length) return;
+        const blocks = [];
+        let controller, timer;
+        async function check() {
+            if (abort.aborted) return;
+            if (!sameViewer()) return expireMembership();
+            controller?.abort();
+            controller = new AbortController();
+            const signal = controller.signal;
+            window.syncAppLocalCalendarDate?.();
+            for (const block of blocks) {
+                const pending = block.filter(group => !verified.has(group.dataset.relatedMembership));
+                if (!pending.length) continue;
+                const urls = [...new Set(pending.map(group => group.dataset.relatedMembership))];
+                let values;
+                try {
+                    values = (await post('/membership', {urls}, signal)).recipes;
+                } catch { /* Show Retry without replacing previously verified labels. */ }
+                if (signal.aborted) return;
+                if (!sameViewer()) return expireMembership();
+                for (const group of pending) {
+                    const url = group.dataset.relatedMembership;
+                    const value = values?.[url];
+                    const valid = window.RecipeMembership.valid(value?.cart, value?.meal_plan) &&
+                        Number.isFinite(value.cart.quantity) && value.cart.quantity > 0 && typeof value.has_ingredients === 'boolean';
+                    if (valid) {
+                        membership.set(url, value);
+                        verified.add(url);
+                    }
+                    displayMembership(group, !valid);
+                }
+            }
+        }
+        refreshCards = () => {
+            controller?.abort();
+            clearTimeout(timer);
+            timer = setTimeout(check, 60);
+        };
+        groups.forEach(group => displayMembership(group));
+        for (let i=0; i<groups.length; i+=12) {
+            const block = groups.slice(i,i+12);
+            if (!i || !window.IntersectionObserver) {
+                blocks.push(block);
+                continue;
+            }
+            const watching = new IntersectionObserver(entries => {
+                if (!entries.some(entry => entry.isIntersecting) || abort.aborted) return;
+                watching.disconnect();
+                blocks.push(block);
+                refreshCards();
+            }, {rootMargin:'240px'});
+            block.forEach(group => watching.observe(group));
+            abort.addEventListener('abort', () => watching.disconnect(), {once:true});
+        }
+        refreshCards();
+        abort.addEventListener('abort', () => {
+            clearTimeout(timer);
+            controller?.abort();
+            refreshCards = null;
+        }, {once:true});
+    }
+    window.RecipeMembership?.watch(() => {
+        verified.clear();
+        refreshCards?.();
+    }, () => !document.hidden, signal);
+
     // Review only visible rows in bounded batches, independently of the ranking request.
-    function watchReviews(abort) {
+    function watchReviews() {
+        reviewController?.abort();
+        reviewController = new AbortController();
+        const abort = reviewController.signal;
         const nodes = [...panel.querySelectorAll('[data-review-url]')];
         function display(node) {
             const value = reviews.get(node.dataset.reviewUrl);
@@ -317,7 +449,7 @@ function createRelatedRecipes(state, root, make, signal) {
         },{rootMargin:'240px'});
         abort.addEventListener('abort',() => watching?.disconnect(),{once:true});
         for (const node of nodes) {
-            display(node);
+            if (!node.dataset.status) display(node);
             if (!reviews.has(node.dataset.reviewUrl)) {
                 if (watching) watching.observe(node);
                 else pending.add(node);
@@ -346,6 +478,7 @@ function createRelatedRecipes(state, root, make, signal) {
     function draw() {
         keepTabsInPlace();
         render?.abort();
+        reviewController?.abort();
         render = new AbortController();
         panel.replaceChildren();
         linked = new Map((data?.links?.recipes || []).map(row => [row.url,row]));
@@ -433,7 +566,8 @@ function createRelatedRecipes(state, root, make, signal) {
         all.hidden = rows.length <= 4;
         all.setAttribute('aria-expanded',String(expanded));
         all.textContent = expanded ? 'Show less' : 'View All (' + rows.length + ')';
-        watchReviews(render.signal);
+        watchReviews();
+        watchMembership(render.signal);
     }
 
     async function load(force = false) {
@@ -449,8 +583,11 @@ function createRelatedRecipes(state, root, make, signal) {
         request = new AbortController();
         const abort = request.signal;
         reviews.clear();
-        data = viewer ? undefined : {related:[]};
-        draw();
+        const background = force && visible && viewer && data;
+        if (!background) {
+            data = viewer ? undefined : {related:[]};
+            draw();
+        }
         if (!viewer) return;
         if (!visible && window.IntersectionObserver) {
             if (!observer) {
@@ -468,6 +605,11 @@ function createRelatedRecipes(state, root, make, signal) {
             const result = await post('',{url:state.url,tags,recommendations:true,
                 ingredient_option_selections:state.selections || {}},abort);
             if (abort.aborted) return;
+            if (background && JSON.stringify(data) === JSON.stringify(result)) {
+                // Recheck food rules without replacing focused buttons or open explanations.
+                watchReviews();
+                return;
+            }
             data = Array.isArray(result.related) ? result : null;
         } catch {
             if (abort.aborted) return;
@@ -479,13 +621,14 @@ function createRelatedRecipes(state, root, make, signal) {
         observer?.disconnect();
         request?.abort();
         render?.abort();
+        reviewController?.abort();
     },{once:true});
     document.addEventListener('recipe-favorite-change',({detail}) => {
         favorites.set(detail.url,detail.favorite);
     },{signal});
     window.addEventListener('pantry-food-rules',() => {
         reviews.clear();
-        if (data) draw();
+        if (data) watchReviews();
     },{signal});
     document.addEventListener('visibilitychange',() => {
         if (visible && !document.hidden) void load(true);

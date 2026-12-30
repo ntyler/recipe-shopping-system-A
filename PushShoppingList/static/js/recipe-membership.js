@@ -315,5 +315,18 @@ window.RecipeMembership = (() => {
         review();
     }
 
-    return {valid, bind, watch, dialogFor, openCart};
+    // Only use the clicked card's saved recipe, including when inside a different preview.
+    function openCard(row, button, dialog, onSaved) {
+        if (button.disabled || !button.isConnected || document.querySelector("dialog[open]")) return;
+        if (button.dataset.action === "schedule") {
+            if (row.meal_plan) return window.openRecipeSchedule(row, button);
+            return window.openLibraryMealPlan([row], {cardButton:button});
+        }
+        // Cart details fetch a fresh snapshot. Don't change the source row before
+        // the library has compared its old and new filter membership.
+        return openCart(dialog, [{...row}], row.cart.direct || row.cart.planned ? "details" : "add",
+            {opener:button, onSaved});
+    }
+
+    return {valid, bind, watch, dialogFor, openCart, openCard};
 })();

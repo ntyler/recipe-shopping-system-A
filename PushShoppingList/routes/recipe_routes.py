@@ -5049,9 +5049,11 @@ def recipe_preview_relationships():
         return jsonify(error=str(exc)), exc.status, private
 
 
-@recipe_bp.post("/api/recipe_preview/related/reviews")
-def recipe_preview_related_reviews():
-    from PushShoppingList.services.related_recipes import review_cards
+@recipe_bp.post("/api/recipe_preview/related/membership", defaults={"membership": True})
+@recipe_bp.post("/api/recipe_preview/related/reviews", defaults={"membership": False})
+def recipe_preview_related_reviews(membership):
+    from PushShoppingList.services.related_recipes import card_membership, review_cards
+    from PushShoppingList.routes.main_routes import request_local_calendar_date
 
     viewer = (current_public_user() or {}).get("user_id")
     if not viewer or request.args.get("viewer_user_id") != viewer:
@@ -5060,7 +5062,10 @@ def recipe_preview_related_reviews():
     links = payload.get("urls") if isinstance(payload, dict) else None
     if not isinstance(links, list) or len(links) > 12 or not all(isinstance(link, str) for link in links):
         abort(400)
-    return jsonify(reviews=review_cards(viewer, links)), 200, {"Cache-Control": "private, no-store"}
+    private = {"Cache-Control": "private, no-store"}
+    if membership:
+        return jsonify(recipes=card_membership(viewer, links, request_local_calendar_date())), 200, private
+    return jsonify(reviews=review_cards(viewer, links)), 200, private
 
 
 def _initial_recipe_preview(url, recipe, saved, *, stream=False):

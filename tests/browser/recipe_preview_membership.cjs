@@ -38,7 +38,7 @@ const {adding,...cookie} = JSON.parse(require("node:fs").readFileSync(0, "utf8")
         }),"Control must fit and be reachable: "+locator);
     }
     const root = page.locator("#recipePreviewPage");
-    const group = root.locator(".recipe-membership");
+    const group = root.locator("[data-preview-membership]");
     const plan = group.locator(".rl-scheduled");
     const cart = group.locator(".rl-cart");
     const schedule = page.locator("#libraryMealPlan");
@@ -52,7 +52,7 @@ const {adding,...cookie} = JSON.parse(require("node:fs").readFileSync(0, "utf8")
     async function pair(inPlan,inCart) {
         const labels = [inPlan ? "In meal plan" : "Add to meal plan", inCart ? "In cart" : "Add to cart"];
         await page.waitForFunction(labels=>{
-            const buttons=document.querySelectorAll("#recipePreviewPage .recipe-membership :is(.rl-scheduled,.rl-cart)");
+            const buttons=document.querySelectorAll("#recipePreviewPage [data-preview-membership] :is(.rl-scheduled,.rl-cart)");
             return buttons.length===2 && [...buttons].every((el,i)=>el.getClientRects().length && !el.disabled &&
                 el.innerText.trim().startsWith(labels[i]) && el.getAttribute("aria-label")?.startsWith(labels[i]));
         },labels);

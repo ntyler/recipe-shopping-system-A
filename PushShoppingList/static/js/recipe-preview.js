@@ -1663,9 +1663,10 @@ function previewMembershipRow(state) {
 
 function syncPreviewMembership(state) {
     if (!state.membershipController || !state.model) return;
-    let group = state.page.querySelector('.recipe-membership');
+    let group = state.page.querySelector('[data-preview-membership]');
     if (!group) {
         group = document.getElementById('recipeMembershipTemplate').content.firstElementChild.cloneNode(true);
+        group.dataset.previewMembership = '';
         state.page.querySelector('.recipe-preview-rating')?.after(group);
     }
     const notice = group.querySelector('.rl-membership-status');
@@ -2006,12 +2007,12 @@ async function handleRecipePreviewClick(event) {
     }
     const button = event.target.closest('button');
     if (!state || !button) return;
-    if (state.membershipController && button.closest('.recipe-membership')) {
+    if (state.membershipController && button.closest('[data-preview-membership]')) {
         if (state.accountChanged || button.disabled || document.querySelector('dialog[open]')) return;
         if (button.hasAttribute('data-retry-membership')) {
             await refreshRecipePreviewMeals(state);
             if (integratedRecipePreview === state && document.activeElement === document.body) {
-                state.page.querySelector('.recipe-membership button:not([hidden])')?.focus({preventScroll:true});
+                state.page.querySelector('[data-preview-membership] button:not([hidden])')?.focus({preventScroll:true});
             }
             return;
         }
@@ -2504,7 +2505,7 @@ async function openRecipePreviewPdf(state, download = false) {
 
 async function addRecipePreviewToShoppingList(state, button, payload) {
     if (!state?.model || state.historyBusy || globalThis.recipeEditHistory?.busy) return;
-    const shortcut = button.closest('.recipe-membership');
+    const shortcut = button.closest('[data-preview-membership]');
     const errorNotice = shortcut?.querySelector('[role="alert"]');
     if (errorNotice) errorNotice.hidden = true;
     const refocus = button === document.activeElement;

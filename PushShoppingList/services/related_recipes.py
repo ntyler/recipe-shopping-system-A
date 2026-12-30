@@ -433,6 +433,26 @@ def recommendations(url, user_id, selections=None, *, include_links=False):
     return result
 
 
+def card_membership(user_id, links, today):
+    """Return live actions only for available recipes in this viewer's library."""
+    from . import recipe_library_cart, recipe_library_plan
+    from .recipe_nutrition_basis import serving_count
+    from .recipe_quantity_service import recipe_base_servings
+
+    records = library_records(user_id, {urls.normalize_recipe_url_key(link) for link in links})
+    if not records:
+        return {}
+    carts = recipe_library_cart.status([{"url": link} for link, _ in records.values()])
+    plans = recipe_library_plan.membership(carts, today)
+    result = {}
+    for link, raw in records.values():
+        count = serving_count(recipe_base_servings(raw))
+        result[link] = dict(cart=carts[link], meal_plan=plans.get(link),
+                            base_serving_count=float(count) if count else None,
+                            has_ingredients=bool(raw.get("ingredient_groups") or raw.get("ingredients")))
+    return result
+
+
 def review_cards(user_id, links):
     """Batch only the displayed cards. Never schedule assessments or return rule/profile details."""
     from . import food_answers, recipe_food_review, rule_analysis

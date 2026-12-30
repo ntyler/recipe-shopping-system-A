@@ -92,6 +92,16 @@
     & .rl-cart:enabled:hover { background:var(--tint); border-color:var(--green); }
     & button:enabled:active { box-shadow:inset 0 0 0 1px currentColor; }
     & button[aria-busy=true] { cursor:progress; }
+    /* Reserve space for the schedule while status loads or changes. */
+    &[data-related-membership] {
+        width:100%; margin:auto 0 0; padding-top:5px; gap:6px; min-height:67px;
+        & :is(.rl-cart,.rl-scheduled) { min-height:62px; }
+        @container related-body (width < 292px) {
+            grid-template-columns:minmax(0,1fr); min-height:105px;
+            & .rl-scheduled { min-height:50px; }
+            & .rl-cart { min-height:44px; }
+        }
+    }
 }
 #recipePreviewPage .recipe-membership, #currentRecipeUrlLogCard .recipe-membership, #homeRecentRecipes .recipe-membership { width:min(100%,328px); }
 #recipePreviewCart {

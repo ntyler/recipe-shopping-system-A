@@ -4680,6 +4680,7 @@ const assert = require('node:assert/strict');
             if (pathname === '/api/account/recipe-pdf-preferences' && request.method() === 'PATCH') return route.continue();
             // Allow only read-only operations. Link confirmation and creation must never fire on preview.
             if (request.method() === 'POST' && (pathname === '/api/recipe_preview/related' ||
+                pathname === '/api/recipe_preview/related/membership' ||
                 (pathname === '/api/master-data/ingredients/links' && request.postDataJSON().action === 'resolve') ||
                 (pathname === '/api/recipe_preview/food-review' && request.postDataJSON().ai !== true))) {
                 return route.continue();
