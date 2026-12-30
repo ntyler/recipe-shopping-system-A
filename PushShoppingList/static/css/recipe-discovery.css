@@ -34,7 +34,7 @@
     border: 1px solid var(--app-border-strong); min-height: 44px; font: inherit; font-size: 16px; font-weight: 400; margin: 0;
 }
 #recipeDiscovery textarea { resize: vertical; height: auto; }
-#recipeDiscovery button, :is(#recipeBrowseFilters, #mobileRecipeSheet) .rd-modes button {
+#recipeDiscovery button:not(:where(.recipe-membership *)), :is(#recipeBrowseFilters, #mobileRecipeSheet) .rd-modes button {
     display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px;
     font-family: inherit; font-weight: 650; font-size: 14px; line-height: 1.25; white-space: normal;
     border: 1px solid var(--app-border-strong); background: var(--app-surface); color: var(--app-text-strong);
@@ -51,7 +51,7 @@
     font-size: 14px; padding: 6px; background: transparent; border-color: transparent; color: var(--app-muted);
 }
 :is(#recipeDiscovery, #recipeBrowseFilters, #mobileRecipeSheet) .rd-modes button[aria-pressed="true"],
-#recipeDiscovery button:not(.rd-primary):hover {
+#recipeDiscovery button:not(.rd-primary, :where(.recipe-membership *)):hover {
     color: var(--app-primary-hover); background: var(--app-primary-soft); border-color: var(--app-primary);
 }
 #recipeDiscovery .rd-primary { color: var(--app-bg); background: var(--app-primary); border-color: transparent; }
@@ -93,8 +93,30 @@
 #recipeDiscovery .rd-card details { border-block: 1px solid var(--app-border); }
 #recipeDiscovery details p { margin-bottom: 8px; font-size: 13px; }
 #recipeDiscovery .rd-tags .rd-match { color: var(--app-primary-hover); background: var(--app-primary-soft); }
-#recipeDiscovery #rdResults .rd-card[data-url] .rd-actions { display: grid; grid-template-columns: 1fr 1fr; }
-#recipeDiscovery .rd-card[data-url] .rd-actions button:nth-child(3) { grid-column: 1 / -1; }
+#recipeDiscovery #rdResults .rd-card .rd-actions { display:grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+#recipeDiscovery .rd-card .rd-actions > :only-child { grid-column:1/-1; }
+#recipeDiscovery #rdResults .rd-card .recipe-membership { margin:0; }
+#recipeDiscovery .rd-card { container:idea / inline-size; }
+@container idea (width < 365px) {
+    #recipeDiscovery #rdResults .rd-card .rd-save-actions { grid-template-columns:1fr; gap:6px; }
+}
+#recipeDiscovery .eh-notice { bottom:calc(12px + env(safe-area-inset-bottom,0px)); }
+#recipeDiscovery .eh-notice :is(button,a) { color:var(--app-primary-hover); flex:none; }
+#recipeDiscovery .eh-notice a { max-width:28%; }
+#recipeDiscovery .rd-card .rd-save-actions button { min-height:44px; }
+#recipeDiscovery[data-view=preview] footer button { flex:1 1 120px; }
+#recipeDiscovery[data-view=preview] footer button.rd-primary { flex-grow:2; }
+#discoveryCart .rl-ingredient-picker { margin-top:12px; }
+#discoveryCart .rl-ingredient-picker label { display:grid; gap:5px; margin:0; font-size:13px; color:var(--muted); }
+#discoveryCart .rl-ingredient-picker select {
+    width:100%; min-width:0; min-height:44px; padding:7px; font-size:16px;
+    background:var(--panel); color:var(--ink); border:var(--line); border-radius:8px;
+}
+#discoveryCart .rl-ingredient-picker div label {
+    display:flex; align-items:center; gap:10px; min-height:44px; border-bottom:var(--line);
+    font-size:14px; color:var(--ink); cursor:pointer;
+}
+#discoveryCart .rl-ingredient-picker input { width:19px; height:19px; accent-color:var(--green); }
 #recipeDiscovery .rd-card a { color: var(--app-primary-hover); font-size: 13px; }
 #recipeDiscovery [data-rd=moreSaved] { justify-self: center; }
 #recipeDiscovery [data-prompt] textarea { margin-top: 10px; }

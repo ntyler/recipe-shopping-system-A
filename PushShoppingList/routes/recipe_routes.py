@@ -1540,7 +1540,7 @@ def recipe_discovery(job_id=None):
             else:
                 body = discovery.apply_draft(job, data)
         elif data.get("action") in ("local", "shopping_saved"):
-            from PushShoppingList.routes.main_routes import mobile_recipe_cards
+            from PushShoppingList.routes.main_routes import iter_recipe_cards, mobile_recipe_cards
             if data["action"] == "shopping_saved":
                 url = data.get("url")
                 if not isinstance(url, str) or not url:
@@ -1550,7 +1550,13 @@ def recipe_discovery(job_id=None):
                     raise discovery.DiscoveryError("Saved recipe unavailable.", 404)
                 body = discovery.shop_missing(rows[0]["ingredients"])
             else:
-                body = discovery.local_search(data, mobile_recipe_cards(discovery=True))
+                # Rechecking saved ideas only needs the cards still in this search.
+                urls = data.get("only_urls")
+                if urls is not None:
+                    if not isinstance(urls, list) or not all(isinstance(url, str) for url in urls):
+                        raise discovery.DiscoveryError("Choose saved recipes.")
+                    urls = set(urls)
+                body = discovery.local_search(data, list(iter_recipe_cards(discovery=True, only_urls=urls)))
         elif request.method == "POST":
             body = discovery.submit(data, start_import_background_job)
         else:

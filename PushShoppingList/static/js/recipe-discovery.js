@@ -70,6 +70,35 @@ function initRecipeDiscovery(dialog) {
     };
     const promptBox = get("[data-prompt] textarea");
     let savedLimit = 6;
+    let actions, loadingActions, intent, activeIdea;
+    const previews = new Map();
+
+    // The shell also hosts discovery on pages without any other recipe cards.
+    // Mount the shared controls on first use, leaving other pages untouched.
+    async function ensureActions() {
+        if (actions) return;
+        if (!window.RecipeCollectionActions) {
+            const asset = (tag, url) => new Promise((resolve, reject) => {
+                const el = document.createElement(tag);
+                if (tag === "link") {
+                    el.rel = "stylesheet";
+                    el.href = url;
+                } else el.src = url;
+                el.onload = resolve;
+                el.onerror = () => {
+                    el.remove();
+                    reject(new Error("Couldn’t load recipe actions. Please retry."));
+                };
+                document.head.append(el);
+            });
+            loadingActions ||= Promise.all([asset("link", dialog.dataset.actionsCss), asset("script", dialog.dataset.actionsJs)]);
+            try { await loadingActions; }
+            finally { loadingActions = null; }
+        }
+        const controls = document.getElementById("discoveryControls");
+        if (controls) controls.replaceWith(controls.content);
+        actions ||= window.RecipeCollectionActions(dialog, "discovery");
+    }
 
     function disclosure(options) {
         const pantry = options.pantry || options.only || options.fewest;
@@ -81,6 +110,11 @@ function initRecipeDiscovery(dialog) {
     const esc = recipePreviewEscapeHtml;
 
     async function api(path = "", body) {
+        if (body && !path) {
+            const request = currentRequest;
+            await ensureActions();
+            if (request !== currentRequest) throw new Error("Discovery stopped.");
+        }
         const response = await fetch(endpoint + path, {
             method: body ? "POST" : "GET",
             headers: {"Content-Type": "application/json", "X-Requested-With": "fetch"},
@@ -100,7 +134,11 @@ function initRecipeDiscovery(dialog) {
         button("back").hidden = busy || view === "form";
         button("close").disabled = busy && !currentRequest.ai;
         for (const name of ["reset", "submit"]) button(name).hidden = busy || view !== "form";
-        for (const name of ["plan", "save"]) button(name).hidden = busy || view !== "preview";
+        for (const name of ["plan", "cart", "save"]) {
+            button(name).hidden = busy || view !== "preview" || (name !== "save" &&
+                (!!detail?.ideas[0].saved_url || (!!intent && intent !== name)));
+            button(name).classList.toggle("rd-primary", name === (intent || "save"));
+        }
         get("footer").hidden = view === "results" && !busy && !status.textContent;
     }
 
@@ -304,13 +342,9 @@ function initRecipeDiscovery(dialog) {
         });
     }
 
-    function addSaved(name, url) {
-        if ([...savedGrid.children, ...flagged.children].some(link => link.dataset.url === url)) return;
-        const link = document.createElement("button");
-        link.dataset.url = url;
-        link.textContent = "Saved Recipe · " + name;
-        link.onclick = () => openSaved(url);
-        savedGrid.append(link);
+    function savedDetails(urls) {
+        return api("", {action:"local", only_urls:urls, household:lastSearch.household,
+            rules:lastSearch.rules, substitutions:lastSearch.substitutions});
     }
 
     function badges(item) {
@@ -340,16 +374,24 @@ function initRecipeDiscovery(dialog) {
                 '</summary>' + breakdown + '</details>' : '');
     }
 
-    function shoppingButton(path, payload) {
-        const add = document.createElement("button");
-        add.type = "button";
-        add.textContent = "Add missing to shopping list";
-        add.onclick = () => run("Checking your pantry…", async () => {
-            const response = await api(path, payload);
-            add.disabled = true;
-            status.textContent = response.added + " added to your list." + (response.needs_selection ? " Some items need a selection." : "");
+    function attachMembership(article, item) {
+        return actions.addActions(article, {
+            url:item.saved_url, name:item.title, image:article.querySelector("img")?.getAttribute("src"),
+            review:item.review.length + item.conflicts.length, conflicts:item.conflicts.length
         });
-        return add;
+    }
+
+    function previewIdea(event, item, data, requested = "") {
+        if (currentRequest) return;
+        lastFocus = event.currentTarget;
+        scroll = scroller.scrollTop;
+        activeIdea = data.job + "/" + item.index;
+        intent = requested;
+        const cached = previews.get(activeIdea);
+        if (cached) {
+            return run("Opening your preview…", async () => showDetail(await api("/" + cached)));
+        }
+        generate({action:"preview", job:data.job, index:item.index}, "Preparing your preview…", showDetail);
     }
 
     function renderCard(item, data) {
@@ -385,8 +427,7 @@ function initRecipeDiscovery(dialog) {
                 article.querySelector(".rd-card-heading > span").replaceWith(cover);
             }
             action("View recipe", () => openSaved(item.saved_url), true);
-            action("Add to meal plan", () => openSaved(item.saved_url, true));
-            if (item.missing.length) actions.append(shoppingButton("", {action: "shopping_saved", url: item.saved_url}));
+            attachMembership(article, item);
             if (recipePreviewWebUrl(item.saved_url)) {
                 const source = document.createElement("a");
                 source.href = item.saved_url;
@@ -396,24 +437,32 @@ function initRecipeDiscovery(dialog) {
                 article.querySelector(".rd-card-heading div").append(source);
             }
         } else {
+            article.dataset.idea = data.job + "/" + item.index;
+            action("Preview recipe", event => previewIdea(event, item, data), true);
             action("Find similar", () => similar(item));
-            action("Preview recipe", event => {
-                lastFocus = event.currentTarget;
-                scroll = scroller.scrollTop;
-                generate({action: "preview", job: data.job, index: item.index}, "Preparing your preview…", showDetail);
-            }, true);
+            const shortcuts = get("[data-save-actions]").content.firstElementChild.cloneNode(true);
+            for (const el of shortcuts.querySelectorAll("button"))
+                el.onclick = event => previewIdea(event, item, data, el.dataset.intent);
+            article.append(shortcuts);
+            const usage = document.createElement("small");
+            usage.className = "rd-usage";
+            usage.textContent = previews.has(article.dataset.idea) ? "Preview ready · Review before saving." :
+                "Generating steps uses your AI allowance. You’ll review the recipe before saving.";
+            article.append(usage);
         }
         const target = lastSearch.rules && item.conflicts.length ? flagged : item.is_saved ? savedGrid : grid;
         target.append(article);
+        return article;
     }
 
     function addResults(data) {
         pages.push(data);
-        const existing = new Set([...results.querySelectorAll(".rd-card h4")].map(n => recipeSearchText(n.textContent)));
+        const existing = new Set([...results.querySelectorAll(".rd-card:not([data-url]) h4")].map(n => recipeSearchText(n.textContent)));
         for (const item of data.ideas) {
             if (item.saved_url) {
-                if (!localPage?.ideas.some(row => row.saved_url === item.saved_url))
-                    addSaved(item.title, item.saved_url);
+                if (![...results.querySelectorAll("[data-url]")].some(el => el.dataset.url === item.saved_url)) {
+                    renderCard({...item, is_saved:true}, data);
+                }
                 continue;
             }
             const name = recipeSearchText(item.title);
@@ -481,6 +530,10 @@ function initRecipeDiscovery(dialog) {
     function showDetail(data) {
         detail = data;
         const item = detail.ideas[0];
+        previews.set(activeIdea, data.job);
+        const usage = lastFocus?.closest(".rd-card")?.querySelector(".rd-usage");
+        if (usage) usage.textContent = "Preview ready · Review before saving.";
+        if (item.saved_url) return finishSave(item.saved_url, intent);
         showReview(data);
         const card = get(".recipe-preview-card");
         card.innerHTML = recipePreviewCardHtml({...item.preview, combined_ingredients: null});
@@ -491,29 +544,51 @@ function initRecipeDiscovery(dialog) {
         if (item.missing.length) {
             const list = document.createElement("p");
             list.textContent = "Missing from pantry · " + item.missing.join(", ");
-            missing.append(list, shoppingButton("/" + data.job, {action: "shopping"}));
+            missing.append(list);
         }
-        book.replaceChildren(new Option("Unclassified", ""));
-        for (const b of settings.books) book.add(new Option(b.name, b.id));
-        book.add(new Option("+ Create new cookbook", "__new"));
-        bookName.value = "";
-        book.onchange();
-        get("[data-book]").hidden = !!item.saved_url;
-        button("save").textContent = item.saved_url ? "Open saved recipe" : "Save recipe";
-        button("plan").textContent = item.saved_url ? "Add to meal plan" : "Save & plan";
+        if (book.dataset.idea !== activeIdea) {
+            book.dataset.idea = activeIdea;
+            book.replaceChildren(new Option("Unclassified", ""));
+            for (const b of settings.books) book.add(new Option(b.name, b.id));
+            book.add(new Option("+ Create new cookbook", "__new"));
+            bookName.value = "";
+            book.onchange();
+        }
         show("preview");
     }
 
-    function openSaved(url, plan = false) {
+    function openSaved(url) {
         const state = {owner: dialog.dataset.owner, jobs: pages.map(p => p.job), search: lastSearch, selectedUrl: url,
             savedLimit, scroll: view === "preview" ? scroll : scroller.scrollTop};
         history.replaceState({...history.state, discovery: state}, "");
-        location.assign(recipeEditPageUrl(url) + (plan ? "&plan_discovery=1" : "") + "#recipe-preview");
+        location.assign(recipeEditPageUrl(url) + "#recipe-preview");
     }
 
-    function save(plan) {
+    function finishSave(url, next) {
         const item = detail.ideas[0];
-        if (item.saved_url) return openSaved(item.saved_url, plan);
+        item.saved_url = url;
+        const article = [...results.querySelectorAll(".rd-card[data-idea]")].find(el => el.dataset.idea === activeIdea);
+        if (article) {
+            article.dataset.url = url;
+            article.querySelector(".rd-tags span").textContent = "Saved Recipe";
+            article.querySelector(".rd-save-actions").remove();
+            article.querySelector(".rd-usage").remove();
+            const viewButton = document.createElement("button");
+            viewButton.className = "rd-primary";
+            viewButton.textContent = "View recipe";
+            viewButton.onclick = () => openSaved(url);
+            article.querySelector(".rd-actions").replaceChildren(viewButton);
+            const slot = attachMembership(article, item);
+            if (next) slot.dataset.afterSave = next;
+            lastFocus = viewButton;
+        }
+        show("results", scroll);
+        if (!next) requestAnimationFrame(() => lastFocus?.focus({preventScroll:true}));
+        window.dispatchEvent(new Event("recipe-cart-changed"));
+    }
+
+    function save(next) {
+        if (currentRequest || view !== "preview") return;
         const creating = book.value === "__new";
         if (creating && !bookName.value.trim()) {
             status.textContent = "Enter a cookbook name.";
@@ -525,7 +600,8 @@ function initRecipeDiscovery(dialog) {
                 action: "save", book: creating ? "" : book.value, new_book: creating ? bookName.value.trim() : ""
             });
             window.recipeLibrary?.invalidate();
-            openSaved(response.url, plan);
+            finishSave(response.url, next);
+            loadSettings();
         });
     }
 
@@ -554,18 +630,35 @@ function initRecipeDiscovery(dialog) {
         const y = scroller.scrollTop;
         const limit = savedLimit;
         const expanded = conflicts.open;
+        // The original AI search can exclude saved recipes. Retain cards the
+        // user just saved, with fresh checks from their actual library records.
+        const saved = new Map([...results.querySelectorAll(".rd-card[data-idea][data-url]")]
+            .map(card => [card.dataset.url, {card, index:[...card.parentElement.children].indexOf(card)}]));
         dialog.querySelectorAll(".rd-tags span:last-child").forEach(el => el.textContent = "Recheck needed");
         run("Checking food rules…", async () => {
-            const [local, restored, current] = await Promise.all([
+            const [local, restored, current, refreshed] = await Promise.all([
                 localPage ? savedMatches(lastSearch) : null,
                 Promise.all(pages.map(page => api("/" + page.job))),
                 view === "preview" ? api("/" + detail.job) : null,
+                saved.size ? savedDetails([...saved.keys()]) : null,
                 loadSettings(),
             ]);
             if (!dialog.open || rulesChanged) return;
             renderResults(lastSearch, local);
             savedLimit = limit;
             restored.forEach(addResults);
+            for (const item of refreshed?.ideas || []) {
+                const {card, index} = saved.get(item.saved_url);
+                const row = [...results.querySelectorAll(".rd-card[data-url]")].find(el => el.dataset.url === item.saved_url)
+                    || renderCard(item, refreshed);
+                row.dataset.idea = card.dataset.idea;
+                const pending = card.querySelector("[data-after-save]")?.dataset.afterSave;
+                if (pending) row.querySelector("[data-discovery-membership]").dataset.afterSave = pending;
+                if (row.parentElement !== flagged) {
+                    row.hidden = false;
+                    grid.insertBefore(row, grid.children[index] || null);
+                }
+            }
             updateResults();
             conflicts.open = expanded;
             if (current) {
@@ -741,8 +834,9 @@ function initRecipeDiscovery(dialog) {
     }
     button("similar").onclick = () => similar(detail.ideas[0]);
     button("regenerate").onclick = () => generate({action: "regenerate", job: detail.job, index: 0}, "Writing new steps…", showDetail);
-    button("save").onclick = () => save(false);
-    button("plan").onclick = () => save(true);
+    button("save").onclick = () => save("");
+    button("plan").onclick = () => save("plan");
+    button("cart").onclick = () => save("cart");
     button("back").onclick = () => {
         if (view === "results") return show("form");
         show("results", scroll);
@@ -759,6 +853,8 @@ function initRecipeDiscovery(dialog) {
     };
     dialog.onclose = () => {
         cancel();
+        const notice = get(".eh-notice");
+        if (notice) document.body.append(notice);
         if (view === "results") scroll = scroller.scrollTop;
     };
     window.visualViewport?.addEventListener("resize", fitViewport);
@@ -779,14 +875,15 @@ function initRecipeDiscovery(dialog) {
         }
         show("results");
         run("Restoring your results…", async () => {
+            await ensureActions();
             settings = await api();
             updateForm();
             const restored = await Promise.all(state.jobs.map(id => api("/" + id)));
             const local = combinedSearch && (mode !== "focus" || !lastSearch.exclude_saved) ? await savedMatches(lastSearch, state.selectedUrl) : null;
             startResults(lastSearch, local);
             if (!local?.ideas.some(item => item.saved_url === state.selectedUrl)) {
-                const selected = (await savedRecipeCards()).find(row => row.url === state.selectedUrl);
-                if (selected) addSaved(selected.name, selected.url);
+                const selected = await savedDetails([state.selectedUrl]);
+                if (selected.ideas.length) renderCard(selected.ideas[0], selected);
             }
             savedLimit = state.savedLimit || 6;
             restored.forEach(addResults);

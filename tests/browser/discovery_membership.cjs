@@ -1,0 +1,188 @@
+const {chromium} = require(process.argv[1]);
+const assert = require("node:assert/strict");
+const cookie = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const base = process.argv[2];
+
+(async () => {
+    const browser = await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
+    const context = await browser.newContext({viewport:{width:1366,height:950},hasTouch:true,reducedMotion:"reduce"});
+    const page = await context.newPage();
+    page.setDefaultTimeout(8500);
+    await page.clock.setFixedTime(new Date("2035-01-02T12:00:00"));
+    const errors = [], batches = [], writes = [], saves = [];
+    page.on("pageerror", e => errors.push(e.stack));
+    page.on("console", m => { if (["error","warning"].includes(m.type())) errors.push(m.text()+" "+m.location().url); });
+    await context.addCookies([{...cookie,url:base},{name:"ai_pantry_local_date",value:"2035-01-02",url:base}]);
+    await context.route("**/*", route => {
+        const request = route.request();
+        const {origin,pathname} = new URL(request.url());
+        if (origin!==base || pathname==="/static/js/firebase-auth.js")
+            return route.fulfill({contentType:"text/javascript",body:""});
+        if (pathname==="/api/device-status") return route.fulfill({json:{ok:true}});
+        if (pathname==="/api/discovery/membership") batches.push(request.postDataJSON().urls);
+        if (pathname==="/api/recipe-library/cart/apply") writes.push(request.postDataJSON());
+        if (pathname.startsWith("/api/recipe-discovery/") && request.method()==="POST" && request.postDataJSON().action==="save")
+            saves.push(request.postDataJSON());
+        return route.continue();
+    });
+    const shot = async name => {
+        if (process.env.RECIPE_SCREENSHOTS) await page.screenshot({
+            path:process.env.RECIPE_SCREENSHOTS+"/"+name+".png",animations:"disabled"
+        });
+    };
+    const root = page.locator("#recipeDiscovery");
+    const button = name => root.locator('[data-rd="'+name+'"]');
+    const search = root.locator("[name=query]");
+    const slot = i => root.locator('[data-discovery-membership="https://example.com/dish'+i+'"]');
+    const cart = i => slot(i).locator(".rl-cart");
+    const plan = i => slot(i).locator(".rl-scheduled");
+    const review = page.locator("#discoveryCart dialog");
+    const apply = review.locator("[data-apply]:enabled:visible");
+    const schedule = page.locator("#libraryMealPlan");
+    const submit = schedule.locator(".lp-apply:enabled");
+    const center = el => el.evaluate(node=>node.scrollIntoView({block:"center",behavior:"instant"}));
+    const pos = () => root.locator(".rd-scroll").evaluate(el=>el.scrollTop);
+    const twice = el => el.evaluate(node=>{ node.click(); node.click(); });
+    const event = name => page.evaluate(name=>window.dispatchEvent(new Event(name)),name);
+    const notice = root.locator(".eh-notice");
+    try {
+        const home = base + "/#appPageHeader";
+        await page.goto(home);
+        assert.equal(await page.title(),"Shopping List");
+        await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
+        await page.getByRole("button",{name:/Discover recipes with AI/}).click();
+        await button("local").click();
+        await search.fill("potato");
+        await button("submit").click();
+        await cart(0).waitFor();
+        assert.equal(page.url(),home);
+        assert.equal(await page.locator("vite-error-overlay,webpack-dev-server-client-overlay").count(),0);
+        for (let i=0;i<4;i++) {
+            await center(slot(i));
+            await plan(i).waitFor();
+            assert.equal((await plan(i).getAttribute("aria-label")).startsWith("In meal plan"),i<2);
+            assert.equal(await cart(i).innerText(),[1,2].includes(i)?"In cart":"Add to cart");
+        }
+        assert.match(await plan(0).innerText(),/Today · Breakfast \+1\smore/);
+        assert.ok(batches.some(b=>b.length>=2));
+        assert.ok(batches.every(b=>b.length<=24 && new Set(b).size===b.length));
+        await root.locator(".rd-scroll").evaluate(el=>el.scrollTop=0);
+        await shot("saved-desktop");
+        await cart(1).click();
+        await review.getByText(/Meal plan quantities are protected/).waitFor();
+        assert.equal(await review.locator('option[value=remove]').count(),0);
+        await page.keyboard.press("Escape");
+        await review.waitFor({state:"hidden"});
+        for (const width of [768,320,375,430,390]) {
+            await page.setViewportSize({width,height:844});
+            await page.evaluate(theme=>window.aiPantryTheme.setPreference(theme),width===375?"light":"dark");
+            await center(slot(0));
+            assert.ok(await root.locator(".rd-scroll").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+            assert.ok(await slot(0).evaluate(el=>[...el.querySelectorAll(".rl-cart,.rl-scheduled")].every(b=>{
+                const r=b.getBoundingClientRect();
+                return r.width>=44 && r.height>=44 && r.left>=0 && r.right<=innerWidth &&
+                    b.scrollWidth<=b.clientWidth+1 && b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+            })), "Clipped actions at "+width);
+        }
+        await root.locator(".rd-scroll").evaluate(el=>el.scrollTop=0);
+        await shot("saved-mobile");
+        await center(cart(3));
+        const offset = await pos();
+        await cart(3).tap();
+        await apply.waitFor();
+        await page.keyboard.press("Escape");
+        await review.waitFor({state:"hidden"});
+        assert.equal(await pos(),offset);
+        assert.ok(await cart(3).evaluate(el=>document.activeElement===el));
+        assert.equal(writes.length,0);
+        await plan(3).tap();
+        await submit.click();
+        await schedule.locator(".lp-review").getByText("Meal plan only").waitFor();
+        await twice(submit);
+        await plan(3).getByText("In meal plan").waitFor();
+        assert.equal(await pos(),offset);
+        await notice.getByText("Undo").click();
+        await plan(3).getByText("Add to meal plan").waitFor();
+        await notice.getByText("Redo").click();
+        await plan(3).getByText("In meal plan").waitFor();
+        await plan(3).tap();
+        await schedule.locator("article .lp-delete").first().click();
+        await schedule.getByText("Remove this meal").click();
+        await plan(3).getByText("Add to meal plan").waitFor();
+        assert.equal(await cart(3).innerText(),"Add to cart");
+        await page.route("**/api/discovery/membership?*", r=>r.fulfill({json:{recipes:{}}}), {times:1});
+        await event("recipe-cart-changed");
+        await slot(3).getByText("Retry").click();
+        await slot(3).locator(".rl-cart:enabled").waitFor();
+        await button("edit").click();
+        await button("focus").tap();
+        await search.fill("Peruvian food");
+        await button("submit").click();
+        const idea = root.locator(".rd-card").filter({hasText:"Papas doradas"});
+        const shortcut = idea.locator("[data-intent=cart]");
+        await shortcut.waitFor();
+        await shot("idea-mobile");
+        await shortcut.tap();
+        await root.getByText("Slice the potatoes.", {exact:true}).waitFor();
+        const book = root.locator("[data-book] select");
+        await book.selectOption("supper");
+        await button("back").click();
+        assert.equal(saves.length,0);
+        await twice(shortcut);
+        await button("cart").waitFor();
+        assert.equal(await book.inputValue(),"supper");
+        await twice(button("cart"));
+        await apply.waitFor();
+        assert.equal(saves.length,1);
+        assert.equal(saves[0].book,"supper");
+        const mode = review.locator(".rl-ingredient-picker select");
+        assert.equal(await mode.inputValue(),"missing");
+        assert.match(await review.innerText(),/Buy ¾ cup/);
+        await shot("shop-mobile");
+        await mode.selectOption("all");
+        await apply.waitFor();
+        await mode.selectOption("selected");
+        await apply.waitFor();
+        const checks = review.locator(".rl-ingredient-picker input");
+        assert.equal(await checks.count(),2);
+        await checks.first().uncheck();
+        await apply.waitFor();
+        await shot("selection-mobile");
+        await twice(apply);
+        await idea.getByText("In cart").waitFor();
+        assert.equal(writes.length,1);
+        assert.deepEqual(writes[0].recipes[0].selected_items,["parsley"]);
+        await notice.getByText("Undo").tap();
+        await idea.getByText("Add to cart").waitFor();
+        await notice.getByText("Redo").tap();
+        await idea.getByText("In cart").waitFor();
+        await idea.locator(".rl-cart").tap();
+        await review.locator(".rl-cart-fields select").selectOption("remove");
+        await apply.tap();
+        await idea.getByText("Add to cart").waitFor();
+        const recheck = page.waitForResponse(r => r.url().includes("/api/recipe-discovery/") && r.request().method()==="GET");
+        await event("pantry-food-rules");
+        await recheck;
+        await root.locator(".rd-scroll:not([inert])").waitFor();
+        await idea.getByText("Add to cart").waitFor();
+        assert.equal(await idea.count(),1);
+        assert.equal(await search.inputValue(),"Peruvian food");
+        assert.equal(page.url(),home);
+        await button("close").click();
+        await page.goto(base + "/search?viewer_user_id=user-a&q=unmatchedzzz");
+        await page.evaluate(()=>openRecipeDiscovery("Garden salad"));
+        await button("local").tap();
+        await button("submit").tap();
+        await cart(3).waitFor();
+        await plan(3).tap();
+        await submit.waitFor();
+        await page.keyboard.press("Escape");
+        await schedule.waitFor({state:"hidden"});
+        assert.ok(await root.isVisible());
+        console.log(JSON.stringify({errors}));
+    } catch (error) {
+        await shot("discovery-failure");
+        console.error(errors,await page.locator("dialog[open]").allInnerTexts().then(t=>t.join(" ").slice(-1050)));
+        throw error;
+    } finally { await browser.close(); }
+})().catch(error=>{console.error(error);process.exitCode=1;});

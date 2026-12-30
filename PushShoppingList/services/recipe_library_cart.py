@@ -150,14 +150,13 @@ def recipe_details(url):
     return dict(base_serving_count=float(count) if count else None, lines=lines)
 
 
-def _lines(state, touched):
-    rows = _purchase_rows(state)
+def _lines(state, touched, rows):
     return [dict(name=row["name"], **{field: row["pantry"][field] for field in ("need", "have", "buy", "reason")})
             for row in rows if touched.intersection(history._item_keys(row.get("members") or [row["name"]]))
             or any(key_for(s.get("url") or "") in state["selected"] for s in row.get("sources", []))]
 
 
-def _project(before, selections):
+def _project(before, selections, *, subset=None, offer_selection=False):
     library = {key_for(row["url"]): row["url"] for row in library_rows(urls.recipe_url_rows())}
     registered = {key_for(url) for url in before["urls"]}
     after = deepcopy(before)
@@ -208,6 +207,14 @@ def _project(before, selections):
             resolved = resolve_ingredient_requirements(recipe, choices)
             if resolved["selection_needed"]:
                 raise RecipePreviewError("Choose ingredient alternatives in Recipe Preview first.")
+            if subset is not None:
+                # Freeze only these resolved components for this shopping instance.
+                # Keep the original amounts so pantry reconciliation subtracts stock once.
+                items = [item for item in resolved["items"]
+                         if history._item_keys([shopping_item_name(item)]) & subset]
+                recipe = dict(recipe, ingredients=items, shopping_subset=True)
+                choices = {}
+                resolved = {"items": items}
             names = ingredients.unique_ingredients([shopping_item_name(i) for i in resolved["items"]])
             if not names:
                 raise RecipePreviewError("Add ingredients to this recipe in the editor first.")
@@ -219,7 +226,12 @@ def _project(before, selections):
                           shopping_uses=prior.get("shopping_uses", 0) + int(action in ("add", "another")),
                           scaled_servings=scaled["servings"], scaled_ingredients=scaled["ingredients"],
                           scaling_model=quantities.RECIPE_SCALING_MODEL)
-            if not snapshot:
+            if subset is not None:
+                record["shopping_preview_recipe"] = {
+                    field: recipe[field] for field in ("source_url", "recipe_title", "scaling", "servings",
+                                                       "ingredients", "shopping_subset") if field in recipe
+                }
+            elif not snapshot:
                 record.pop("shopping_preview_recipe", None)
             if key not in registered:
                 after["urls"].append(url)
@@ -247,9 +259,54 @@ def _project(before, selections):
                           if ingredients.ingredient_key(name) not in current)
     if obsolete:
         after["items"] = ingredients.remove_empty_sections(after["items"])
-    lines = _lines(after, old | incoming) if added else []
-    return after, dict(changes=changes, lines=lines, added=len(incoming - current),
-                       removed=len(obsolete & current), list_count=history._count(after["items"]))
+    rows = _purchase_rows(after) if added else []
+    summary = dict(changes=changes, lines=_lines(after, old | incoming, rows), added=len(incoming - current),
+                   removed=len(obsolete & current), list_count=history._count(after["items"]))
+    if offer_selection:
+        # Use the combined cart projection, including other recipes, reservations,
+        # aliases and manual extras. A missing or overridden source needs review.
+        lookup = {member: row for row in rows for member in _stored_keys(row.get("members") or [row["name"]])}
+        options = []
+        for name in added:
+            item_key = ingredients.ingredient_key(name)
+            row = lookup.get(item_key, {})
+            balance = row.get("pantry", {})
+            sourced = any(s.get("url") and key_for(s["url"]) in after["selected"]
+                          and not s.get("plan_ref") for s in row.get("sources", []))
+            check = not sourced or "check" in balance.get("filters", [])
+            options.append(dict(name=name, key=item_key, check=check,
+                                enough=not check and "enough" in balance["filters"]))
+        summary["options"] = options
+    return after, summary
+
+
+def _ingredient_review(before, selection):
+    mode = selection["ingredient_mode"]
+    if selection.get("action") != "add" or mode not in ("auto", "missing", "all", "selected"):
+        raise RecipePreviewError("Choose ingredients for one new cart addition.")
+    after, summary = _project(before, [selection], offer_selection=True)
+    options = summary["options"]
+    available = {item["key"] for item in options}
+    uncertain = any(item["check"] for item in options)
+    if mode == "auto":
+        mode = "all" if uncertain else "missing"
+    if mode == "selected":
+        keys = selection.get("selected_items")
+        if not isinstance(keys, list) or not all(isinstance(k, str) and k in available for k in keys):
+            raise RecipePreviewError("Ingredient choices changed. Reopen the cart to review.", 409)
+        selected = set(keys)
+    elif mode == "missing":
+        # Uncertain quantities must never be silently dropped.
+        selected = {item["key"] for item in options if not item["enough"]}
+    else:
+        selected = available
+    if not selected:
+        summary = dict(changes=[], lines=[], added=0, removed=0, list_count=history._count(before["items"]))
+        after = dict(before, selected=set())
+    elif selected != available:
+        after, summary = _project(before, [selection], subset=selected)
+    summary.update(options=options, ingredient_mode=mode, selected_items=sorted(selected))
+    return after, summary
 
 
 def _snapshot(state, keys):
@@ -263,7 +320,14 @@ def review(body, *, commit=False):
     with shopping.SHOPPING_LIST_LOCK, urls.url_file_lock:
         path, journal = history._journal()
         before = history.load_shopping_state()
-        after, summary = _project(before, selections)
+        if any(isinstance(row, dict) and "ingredient_mode" in row for row in selections):
+            if len(selections) != 1:
+                raise RecipePreviewError("Review ingredient choices for one recipe at a time.")
+            after, summary = _ingredient_review(before, selections[0])
+            if commit and not summary["selected_items"]:
+                raise RecipePreviewError("No ingredients selected. Review your cart again.", 409)
+        else:
+            after, summary = _project(before, selections)
         selected = after.pop("selected")
         keys = sorted(selected | {key for key, record in after["records"].items()
                                   if record != before["records"].get(key)})

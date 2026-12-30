@@ -1,4 +1,4 @@
-:is(#recipePreviewCart, #cookbookCart, #menuCart, #searchCart), :is(#recipePreviewPage, #cookbooksPage, #menuDishes, #searchResultsPage) .recipe-membership {
+:is(#recipePreviewCart, #cookbookCart, #menuCart, #searchCart, #discoveryCart), :is(#recipePreviewPage, #cookbooksPage, #menuDishes, #searchResultsPage, #recipeDiscovery) .recipe-membership {
     --line: 1px solid var(--app-border);
     --panel: var(--app-surface);
     --soft: var(--app-surface-soft);
@@ -20,7 +20,7 @@
     & button.rl-primary { background:var(--app-primary); color:var(--app-on-primary,#071d15); border-color:transparent; }
 }
 
-:is(#recipePreviewPage, #cookbooksPage, #menuDishes, #searchResultsPage, #recipesPage #currentRecipeUrlLogCard.rl, #homeRecentRecipes.rl) .recipe-membership {
+:is(#recipePreviewPage, #cookbooksPage, #menuDishes, #searchResultsPage, #recipeDiscovery, #recipesPage #currentRecipeUrlLogCard.rl, #homeRecentRecipes.rl) .recipe-membership {
     & .rl-cart { width:100%; color:var(--green); border-color:color-mix(in srgb,var(--green) 55%,transparent); font-size:13px; }
     & .rl-cart.in-cart { background:var(--tint); border-color:transparent; }
     & .rl-scheduled {
@@ -38,7 +38,7 @@
     & .rl-scheduled small { color:var(--ink); font-size:12px; font-weight:500; text-wrap:balance; }
 }
 
-:is(#recipesPage #currentRecipeUrlLogCard.rl, #homeRecentRecipes.rl, #recipePreviewCart, #cookbookCart, #menuCart, #searchCart) {
+:is(#recipesPage #currentRecipeUrlLogCard.rl, #homeRecentRecipes.rl, #recipePreviewCart, #cookbookCart, #menuCart, #searchCart, #discoveryCart) {
     & .rl-review {
         margin:auto; padding:0; width:min(530px,calc(100vw - 24px)); max-width:none;
         max-height:min(780px,calc(100dvh - 36px)); color:var(--ink); background:var(--panel);
@@ -69,7 +69,7 @@
     & .rl-review-lines small { grid-column:1/-1; }
 }
 
-:is(#recipePreviewPage, #cookbooksPage, #menuDishes, #searchResultsPage, #recipesPage #currentRecipeUrlLogCard.rl, #homeRecentRecipes.rl) .recipe-membership {
+:is(#recipePreviewPage, #cookbooksPage, #menuDishes, #searchResultsPage, #recipeDiscovery, #recipesPage #currentRecipeUrlLogCard.rl, #homeRecentRecipes.rl) .recipe-membership {
     --blue:color-mix(in srgb,#1eaeec 53%,var(--ink));
     display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); grid-column:1/-1;
     gap:8px; min-height:50px; margin:4px 0 12px;
@@ -108,7 +108,7 @@
     }
 }
 #recipePreviewPage .recipe-membership, #currentRecipeUrlLogCard .recipe-membership, #homeRecentRecipes .recipe-membership { width:min(100%,328px); }
-:is(#recipePreviewCart, #cookbookCart, #menuCart, #searchCart) {
+:is(#recipePreviewCart, #cookbookCart, #menuCart, #searchCart, #discoveryCart) {
     font-size:14px; line-height:1.4;
     & .rl-review { box-sizing:border-box; }
     & :is(h3,p) { margin:0; }
@@ -116,7 +116,7 @@
     & [role=status]:empty { display:none; }
     & .rl-review-recipes section { margin-top:0; }
 }
-:is(#recipePreviewCart, #cookbookCart, #menuCart, #searchCart, #recipesPage #currentRecipeUrlLogCard.rl, #homeRecentRecipes.rl) {
+:is(#recipePreviewCart, #cookbookCart, #menuCart, #searchCart, #discoveryCart, #recipesPage #currentRecipeUrlLogCard.rl, #homeRecentRecipes.rl) {
     & .rl-review .rl-cart-fields:has(label[hidden]) { grid-template-columns:minmax(0,1fr); }
     & .rl-contribution { display:flex; align-items:center; gap:12px; margin-bottom:12px; }
     & .rl-contribution img { width:56px; height:56px; object-fit:cover; border-radius:9px; }
@@ -126,19 +126,19 @@
 }
 @media (max-width:540px) {
     #recipePreviewPage .recipe-membership { width:100%; }
-    :is(#recipePreviewCart, #cookbookCart, #menuCart, #searchCart, #recipesPage #currentRecipeUrlLogCard.rl, #homeRecentRecipes.rl) dialog.rl-review[open] {
+    :is(#recipePreviewCart, #cookbookCart, #menuCart, #searchCart, #discoveryCart, #recipesPage #currentRecipeUrlLogCard.rl, #homeRecentRecipes.rl) dialog.rl-review[open] {
         margin:auto 0 0; width:100%; max-height:92dvh; border-radius:16px 16px 0 0;
     }
 }
 @media (max-width:410px) {
-    :is(#recipePreviewCart, #cookbookCart, #menuCart, #searchCart, #recipesPage #currentRecipeUrlLogCard.rl, #homeRecentRecipes.rl) .rl-review {
+    :is(#recipePreviewCart, #cookbookCart, #menuCart, #searchCart, #discoveryCart, #recipesPage #currentRecipeUrlLogCard.rl, #homeRecentRecipes.rl) .rl-review {
         & .rl-cart-fields { grid-template-columns:minmax(0,1fr); }
         & .rl-cart-fields label { grid-template-columns:1fr 96px; align-items:center; }
         & footer { padding-inline:12px; gap:6px; }
     }
 }
 @media screen {
-    :is(#cookbooksPage [data-cookbook-membership], #menuDishes [data-menu-membership], #searchResultsPage [data-search-membership]) {
+    :is(#cookbooksPage [data-cookbook-membership], #menuDishes [data-menu-membership], #searchResultsPage [data-search-membership], #recipeDiscovery [data-discovery-membership]) {
         container:recipe-actions / inline-size;
         width:100%;
         min-width:0;
@@ -146,17 +146,17 @@
         grid-column:1/-1;
     }
     /* Offscreen cards reserve the same height as the controls before mounting them. */
-    :is(#cookbooksPage [data-cookbook-membership], #menuDishes [data-menu-membership], #searchResultsPage [data-search-membership]):empty::before {
+    :is(#cookbooksPage [data-cookbook-membership], #menuDishes [data-menu-membership], #searchResultsPage [data-search-membership], #recipeDiscovery [data-discovery-membership]):empty::before {
         content:""; display:block; height:67px;
     }
     @container recipe-actions (width < 292px) {
-        :is(#cookbooksPage [data-cookbook-membership], #menuDishes [data-menu-membership], #searchResultsPage [data-search-membership]):empty::before { height:105px; }
+        :is(#cookbooksPage [data-cookbook-membership], #menuDishes [data-menu-membership], #searchResultsPage [data-search-membership], #recipeDiscovery [data-discovery-membership]):empty::before { height:105px; }
     }
     @container recipe-actions (width < 204px) {
-        :is(#cookbooksPage [data-cookbook-membership], #menuDishes [data-menu-membership], #searchResultsPage [data-search-membership]):empty::before { height:119px; }
+        :is(#cookbooksPage [data-cookbook-membership], #menuDishes [data-menu-membership], #searchResultsPage [data-search-membership], #recipeDiscovery [data-discovery-membership]):empty::before { height:119px; }
     }
-    :is(#cookbooksPage [data-cookbook-membership], #menuDishes [data-menu-membership], #searchResultsPage [data-search-membership])[hidden] { display:none !important; }
+    :is(#cookbooksPage [data-cookbook-membership], #menuDishes [data-menu-membership], #searchResultsPage [data-search-membership], #recipeDiscovery [data-discovery-membership])[hidden] { display:none !important; }
 }
 @media print {
-    :is(#recipePreviewPage, #cookbooksPage, #menuDishes, #searchResultsPage) .recipe-membership, :is(#recipePreviewCart, #cookbookCart, #menuCart, #searchCart), #libraryMealPlan { display:none !important; }
+    :is(#recipePreviewPage, #cookbooksPage, #menuDishes, #searchResultsPage, #recipeDiscovery) .recipe-membership, :is(#recipePreviewCart, #cookbookCart, #menuCart, #searchCart, #discoveryCart), #libraryMealPlan { display:none !important; }
 }

@@ -53,7 +53,29 @@ def key(title):
 
 
 def saved_titles():
-    return {key(row["name"]): row["url"] for row in recipe_url_service.recipe_url_rows()}
+    from .recipe_library_cart import library_rows
+    matches = {}
+    for row in library_rows(recipe_url_service.recipe_url_rows()):
+        matches.setdefault(key(row["name"]), []).append(row["url"])
+    return matches
+
+
+def saved_draft(job, idea, existing):
+    """Reuse a committed preview or an identical generated recipe, never just a title."""
+    linked = job["result_payload"].get("saved_recipe_url")
+    if linked and any(linked in urls for urls in existing.values()):
+        return linked
+
+    def signature(items):
+        return [(key(text(row.get("ingredient"))), str(row.get("quantity") or ""), key(text(row.get("unit"))))
+                for row in items if isinstance(row, dict)]
+
+    for url in existing.get(key(idea["title"]), []):
+        recipe = recipe_edit_service.load_recipe_output_metadata(url) or {}
+        if (recipe.get("recipe_origin") == "AI Generated"
+                and str(recipe.get("servings")) == str(idea.get("servings") or "")
+                and signature(recipe.get("ingredients") or []) == signature(idea["ingredients"])):
+            return url
 
 
 def available_pantry():
@@ -336,8 +358,17 @@ def _food_match(matcher, row):
 def local_search(data, cards):
     options = search_options(data)
     matcher, scope = search_context(options)
+    results = _saved_cards(matcher, cards)
+    if data.get("favorites") is True:
+        favorites = {key(row.get("cuisine") or "") for row in cards if row["favorite"] and row.get("cuisine")}
+        results.sort(key=lambda card: (not card["favorite"], key(card["cuisine"]) not in favorites))
+    results.sort(key=matcher.rank)
+    return {"ideas": results, "scope": scope, "library_count": len(cards),
+            "assessment_jobs": ingredient_assessments.pending_jobs(), **matcher.summary()}
+
+
+def _saved_cards(matcher, cards):
     results = []
-    favorites = {key(row.get("cuisine") or "") for row in cards if row["favorite"] and row.get("cuisine")}
     for row in cards:
         serving = re.match(r"\s*(\d{1,4})\b", str(row.get("servings") or ""))
         per_serving = key(row["calorie_basis"]) in {"perserving", "oneserving", "1serving", "serving"}
@@ -351,11 +382,7 @@ def local_search(data, cards):
                     **_food_match(matcher, row))
         if matches_filters(card, row["ingredients"], matcher):
             results.append(card)
-    if data.get("favorites") is True:
-        results.sort(key=lambda card: (not card["favorite"], key(card["cuisine"]) not in favorites))
-    results.sort(key=matcher.rank)
-    return {"ideas": results, "scope": scope, "library_count": len(cards),
-            "assessment_jobs": ingredient_assessments.pending_jobs(), **matcher.summary()}
+    return results
 
 
 def project(job):
@@ -363,11 +390,17 @@ def project(job):
     options = payload["options"]
     matcher, scope = search_context(options)
     existing = saved_titles()
+    matched_urls = set()
     results = []
     for index, idea in enumerate(job["result_payload"]["ideas"]):
-        url = existing.get(key(idea["title"]))
-        if url and options["exclude_saved"] and payload["action"] == "search":
+        matches = existing.get(key(idea["title"]), [])
+        if matches and payload["action"] == "search":
+            # A title match is a search hint only. Return the actual saved cards
+            # (including distinct recipes with the same title) and their own checks.
+            if not options["exclude_saved"]:
+                matched_urls.update(matches)
             continue
+        url = saved_draft(job, idea, existing) if idea.get("steps") else None
         card = dict(idea, index=index, saved_url=url, total_minutes=total_minutes(idea),
                     **_food_match(matcher, idea))
         if payload["action"] == "search" and not matches_filters(card, idea["ingredients"], matcher):
@@ -376,6 +409,9 @@ def project(job):
             recipe = draft(idea)
             card["preview"] = recipe_preview_service.project_recipe_preview({}, "", recipe, recipe)[0]["recipe"]
         results.append(card)
+    if matched_urls:
+        from PushShoppingList.routes.main_routes import iter_recipe_cards
+        results.extend(_saved_cards(matcher, iter_recipe_cards(discovery=True, only_urls=matched_urls)))
     results.sort(key=matcher.rank)
     return {"ideas": results, "has_batch": bool(job["result_payload"]["ideas"]),
             "scope": scope, "assessment_jobs": ingredient_assessments.pending_jobs(), **matcher.summary()}
@@ -398,7 +434,7 @@ def apply_draft(job, data):
     if data.get("action") != "save":
         raise DiscoveryError("Choose a recipe action.")
     with workspace_write_lock("recipe-imports"):
-        url = saved_titles().get(key(idea["title"]))
+        url = saved_draft(owned_job(job["id"]), idea, saved_titles())
         if url:
             return {"url": url, "existing": True}
         book = text(data.get("book"))
@@ -412,6 +448,7 @@ def apply_draft(job, data):
         url = recipe_edit_service.create_new_recipe(initial=draft(idea))["url"]
         if book:
             cookbook_service.move_recipes_to_cookbook(book, [url])
+        job_service.update_job(job["id"], result_payload={**job["result_payload"], "saved_recipe_url": url})
         return {"url": url, "existing": False}
 
 

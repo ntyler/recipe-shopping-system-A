@@ -1,4 +1,4 @@
-<template id="recipeMembershipTemplate">
+<template id="{{ membership_template_id|default('recipeMembershipTemplate') }}">
     <div class="recipe-membership" role="group" aria-label="Shopping and meal plan">
         <div class="rl-membership-status" role="status">
             <span>Checking meal plan and cart…</span>

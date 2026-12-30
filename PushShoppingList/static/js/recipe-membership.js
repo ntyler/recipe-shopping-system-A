@@ -118,6 +118,59 @@ window.RecipeMembership = (() => {
         }
     }
 
+    function ingredientPicker(item, append, review) {
+        const element = append(item, "div", "", "rl-ingredient-picker");
+        const label = append(element, "label", "Ingredients to add");
+        const mode = append(label, "select");
+        const hint = append(element, "small");
+        const checks = append(element, "div");
+        const options = new Map();
+        let choice = "auto";
+        for (const [id, text] of [["all","All ingredients"],["missing","Only missing ingredients"],["selected","Selected ingredients"]])
+            mode.add(new Option(text, id));
+        mode.disabled = true;
+        mode.onchange = () => {
+            choice = mode.value;
+            checks.hidden = choice !== "selected";
+            review();
+        };
+        checks.onchange = review;
+        function selection() {
+            const data = {ingredient_mode:choice};
+            if (choice === "selected")
+                data.selected_items = [...options].filter(([, box]) => box.checked).map(([key]) => key);
+            return data;
+        }
+        function render(result) {
+            mode.disabled = false;
+            mode.value = result.ingredient_mode;
+            checks.hidden = mode.value !== "selected";
+            const uncertain = result.options.some(row => row.check);
+            hint.textContent = uncertain ? "Check amounts or matches. Uncertain items are included in missing ingredients." :
+                "Only missing ingredients is recommended. Buy amounts account for your pantry and current cart.";
+            hint.classList.toggle("rl-warning", uncertain);
+            const keys = new Set(result.options.map(row => row.key));
+            for (const [key, box] of options) if (!keys.has(key)) {
+                box.parentElement.remove();
+                options.delete(key);
+            }
+            for (const row of result.options) {
+                if (!options.has(row.key)) {
+                    const line = append(checks, "label");
+                    const box = append(line, "input");
+                    box.type = "checkbox";
+                    options.set(row.key, box);
+                    append(line, "span");
+                }
+                const box = options.get(row.key);
+                box.checked = result.selected_items.includes(row.key);
+                box.nextElementSibling.textContent = row.name +
+                    (row.check ? " · Check amount" : row.enough ? " · In pantry" : "");
+            }
+        }
+        return {element, selection, render};
+    }
+
     async function openCart(element, chosen, action, {onSaved, opener}) {
         if (!chosen.length || element.open) return;
         const showDetails = action === "details";
@@ -137,7 +190,7 @@ window.RecipeMembership = (() => {
         const open = dialog.querySelector("[data-open-list]");
         function showReviewOnly(value) {
             if (!showDetails) return;
-            open.hidden = !value;
+            open.hidden = !value || chosen[0].chooseIngredients;
             apply.hidden = value;
             dialog.querySelector("footer [data-close]").textContent = value ? "Close" : "Cancel";
         }
@@ -180,7 +233,9 @@ window.RecipeMembership = (() => {
             : "Review quantities for your current shopping list. Original recipes stay unchanged.");
         const list = append(content, "div", "", "rl-review-recipes");
         const totals = append(content, "div", "", "rl-review-lines");
-        const payload = () => recipes.filter(r => r.action !== "skip").map(({url,action,quantity}) => ({url,action,quantity}));
+        let picker;
+        const payload = () => recipes.filter(r => r.action !== "skip").map(({url,action,quantity}) =>
+            ({url,action,quantity,...(action === "add" && picker ? picker.selection() : {})}));
         async function send(endpoint, body) {
             const response = await fetch(scoped("/api/recipe-library/cart/" + endpoint), {
                 method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body),
@@ -212,6 +267,14 @@ window.RecipeMembership = (() => {
                     const result = await send("review",{recipes:active});
                     if (!dialog.open || revision !== generation) return;
                     token = result.token;
+                    if (result.options) {
+                        picker.render(result);
+                        if (!result.selected_items.length) {
+                            status.textContent = result.ingredient_mode === "missing" ?
+                                "Your pantry covers these ingredients." : "Choose at least one ingredient.";
+                            return;
+                        }
+                    }
                     if (result.lines.length) {
                         append(totals, "h4", "Cart totals after changes");
                         for (const line of result.lines) {
@@ -285,7 +348,15 @@ window.RecipeMembership = (() => {
                 if (showDetails) label.hidden = field.disabled;
             }
             display();
-            select.onchange = () => { display(); review(); };
+            if (row.chooseIngredients && !direct && chosen.length === 1) {
+                picker = ingredientPicker(item, append, review);
+                picker.element.hidden = entry.action !== "add";
+            }
+            select.onchange = () => {
+                display();
+                if (picker) picker.element.hidden = entry.action !== "add";
+                review();
+            };
             field.oninput = () => { entry.quantity = field.valueAsNumber / base; review(); };
         }
         apply.onclick = async () => {
@@ -309,7 +380,9 @@ window.RecipeMembership = (() => {
 
     // Only use the clicked card's saved recipe, including when inside a different preview.
     function openCard(row, button, dialog, onSaved) {
-        if (button.disabled || !button.isConnected || document.querySelector("dialog[open]")) return;
+        const parent = button.closest("#recipeDiscovery[open]");
+        if (button.disabled || !button.isConnected ||
+            [...document.querySelectorAll("dialog[open]")].some(other => other !== parent)) return;
         if (button.dataset.action === "schedule") {
             if (row.meal_plan) return window.openRecipeSchedule(row, button);
             return window.openLibraryMealPlan([row], {cardButton:button});

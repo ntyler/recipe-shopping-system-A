@@ -2,12 +2,15 @@
 window.RecipeCollectionActions = function (page, kind) {
     "use strict";
     const ui = window.RecipeMembership;
-    const template = document.getElementById("recipeMembershipTemplate");
+    const discovery = kind === "discovery";
+    const template = document.getElementById(discovery ? "discoveryMembershipTemplate" : "recipeMembershipTemplate");
     const dialog = document.querySelector("#" + kind + "Cart .rl-review");
     const attribute = "data-" + kind + "-membership";
-    const collection = {search:"Search", cookbook:"Cookbooks", menu:"Menus"}[kind];
+    const collection = {search:"Search", cookbook:"Cookbooks", menu:"Menus", discovery:"Discovery"}[kind];
     const endpoint = "/api/" + collection.toLowerCase() + "/membership";
-    const viewer = document.body.dataset.viewerUserId || "";
+    const currentViewer = () => document.body.dataset.viewerUserId || (discovery && page.dataset.owner) || "";
+    const viewer = currentViewer();
+    const hidden = () => page.hidden || document.hidden || (discovery && !page.open);
     const lifetime = new AbortController();
     const selector = "[" + attribute + "]";
     const slots = new Map(), nearby = new Set(), cache = new Map();
@@ -19,11 +22,15 @@ window.RecipeCollectionActions = function (page, kind) {
         slot.setAttribute(attribute, row.url);
         slot.dataset.recipeName = row.name;
         if (row.image) slot.dataset.image = row.image;
+        if (row.review) slot.dataset.review = row.review;
+        if (row.conflicts) slot.dataset.conflicts = row.conflicts;
         card.append(slot);
+        return slot;
     }
 
     function openAction(slot, button, value) {
         const row = {...value, name:slot.dataset.recipeName, image:slot.dataset.image, quantity:value.cart.quantity};
+        if (discovery) Object.assign(row, {chooseIngredients:true, review:slot.dataset.review, conflicts:slot.dataset.conflicts});
         ui.openCard(row, button, dialog, () => window.dispatchEvent(new Event("recipe-cart-changed")));
     }
 
@@ -37,6 +44,12 @@ window.RecipeCollectionActions = function (page, kind) {
         if (!group) return;
         ui.display(group, !expired && entry?.value, {failed:entry?.failed, changed:expired,
             accountMessage:"Account changed. Reload " + collection + "."});
+        if (slot.dataset.afterSave && entry?.ready && !expired && nearby.has(slot) && !hidden()) {
+            const action = group.querySelector(slot.dataset.afterSave === "plan" ? ".rl-scheduled" : ".rl-cart");
+            delete slot.dataset.afterSave;
+            action.focus({preventScroll:true});
+            openAction(slot, action, entry.value);
+        }
         const waiting = group.querySelector("button[aria-busy=true]");
         if (waiting && entry?.ready && !expired) {
             waiting.removeAttribute("aria-busy");
@@ -53,7 +66,7 @@ window.RecipeCollectionActions = function (page, kind) {
 
     function accountChanged(denied = false) {
         if (expired) return true;
-        if (!denied && viewer === (document.body.dataset.viewerUserId || "")) return false;
+        if (!denied && viewer === currentViewer()) return false;
         cancel();
         cache.clear();
         expired = true;
@@ -69,13 +82,13 @@ window.RecipeCollectionActions = function (page, kind) {
     }
 
     function queue() {
-        if (timer || request || !nearby.size || page.hidden || document.hidden || expired) return;
+        if (timer || request || !nearby.size || hidden() || expired) return;
         timer = setTimeout(load, 45);
     }
 
     async function load() {
         timer = null;
-        if (accountChanged() || page.hidden || document.hidden) return;
+        if (accountChanged() || hidden()) return;
         const urls = new Set();
         for (const slot of nearby) {
             const url = slot.getAttribute(attribute);
@@ -181,9 +194,9 @@ window.RecipeCollectionActions = function (page, kind) {
     changes.observe(page, {subtree:true, childList:true});
     page.querySelectorAll(selector).forEach(track);
     const visibility = new MutationObserver(refresh);
-    visibility.observe(page, {attributeFilter:["hidden"]});
+    visibility.observe(page, {attributeFilter:discovery ? ["open","data-owner"] : ["hidden"]});
     visibility.observe(document.body, {attributeFilter:["data-viewer-user-id"]});
-    ui.watch(refresh, () => !page.hidden && !document.hidden, lifetime.signal);
+    ui.watch(refresh, () => !hidden(), lifetime.signal);
     window.addEventListener("pagehide", event => {
         cancel();
         if (event.persisted) return;

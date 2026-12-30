@@ -46,6 +46,10 @@
         timer, frame, generation = 0, cartFocus = false, showSaved = false;
     function toast(text, direction, run) {
         clearTimeout(timer);
+        // A modal makes the rest of the document inert, including the normal
+        // history notice. Keep this same receipt and action reachable in Discover.
+        const host = find('#recipeDiscovery[open]') || document.body;
+        if (notice.parentElement !== host) host.append(notice);
         notice.replaceChildren(make('span',text));
         if (run) notice.append(button(names[direction], () => {notice.hidden = true; run();}));
         notice.hidden = false;
@@ -410,7 +414,7 @@
         toast(`Moved ${n} item${n===1?'':'s'} by store section.`,'undo',()=>moveAddition(id,'undo',listId));
     }
     async function mealPlanned(text, href, marker) {
-        const preview = !!find('#recipePreviewPage');
+        const preview = !!find('#recipePreviewPage, #recipeDiscovery[open]');
         const [,record,id] = marker && marker !== 'unavailable' ? JSON.parse(marker) : [];
         let undo;
         if (preview) {

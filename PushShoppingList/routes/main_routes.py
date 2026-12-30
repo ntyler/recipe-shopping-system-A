@@ -7253,7 +7253,7 @@ def mobile_recipe_cards(cookbook=None, menu_store=None, *, discovery=False, only
     return list(iter_recipe_cards(cookbook, menu_store, discovery=discovery, only_url=only_url))
 
 
-def iter_recipe_cards(cookbook=None, menu_store=None, *, discovery=False, only_url=None):
+def iter_recipe_cards(cookbook=None, menu_store=None, *, discovery=False, only_url=None, only_urls=None):
     """Read the current workspace's collection without building the full editors."""
     from PushShoppingList.services.recipe_library_cart import library_rows
 
@@ -7265,7 +7265,7 @@ def iter_recipe_cards(cookbook=None, menu_store=None, *, discovery=False, only_u
     metadata = recipe_metadata_reader(len(rows)) if cookbook else load_recipe_output_metadata
     for row in rows:
         url = row["url"]
-        if only_url is not None and url != only_url:
+        if (only_url is not None and url != only_url) or (only_urls is not None and url not in only_urls):
             continue
         key = normalize_recipe_url_key(url)
         saved = metadata(url) or {}
@@ -7319,7 +7319,10 @@ def iter_recipe_cards(cookbook=None, menu_store=None, *, discovery=False, only_u
             # Internal only. Never expose the stored recipe, notes or raw
             # ingredient records through the public cards response.
             meta = ingredients.get(key) or {}
+            # A cart selection is only a subset of the ingredients in a saved recipe.
             source = meta.get("shopping_preview_recipe") or saved
+            if isinstance(source, dict) and source.get("shopping_subset"):
+                source = saved
             if not isinstance(source, dict) or not source.get("ingredients"):
                 source = saved if saved.get("ingredients") else meta
             from PushShoppingList.services import food_answers, rule_analysis, ingredient_option_service as options
@@ -7555,6 +7558,7 @@ def mobile_cookbook_detail(book, *, stream=False):
 @main_bp.post("/api/cookbooks/membership", defaults={"collection": "cookbooks"})
 @main_bp.post("/api/menus/membership", defaults={"collection": "menus"})
 @main_bp.post("/api/search/membership", defaults={"collection": "search"})
+@main_bp.post("/api/discovery/membership", defaults={"collection": "discovery"})
 def collection_recipe_membership(collection):
     from PushShoppingList.services.recipe_library_cart import collection_membership
 

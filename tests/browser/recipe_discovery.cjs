@@ -32,6 +32,9 @@ const base = process.argv[2];
     const sheet = page.locator("#currentRecipeUrlLogCard");
     const capture = async name => {
         if (process.env.RULES_QA) await page.screenshot({path:process.env.RULES_QA + "/" + name + ".png"});
+        if (process.env.RECIPE_SCREENSHOTS) await page.screenshot({
+            path:process.env.RECIPE_SCREENSHOTS + "/discover-" + name + ".png", animations:"disabled"
+        });
     };
     const submitted = [];
     page.on("request", req => {
@@ -73,9 +76,9 @@ const base = process.argv[2];
         await action("submit").tap();
         await action("extend").waitFor();
         await capture("both");
-        const addMissing = cards.first().getByText("Add missing to shopping list");
+        const addMissing = cards.first().getByRole("button", {name:/Add to cart/});
         const buttonBox = await addMissing.boundingBox();
-        assert.ok(buttonBox.width > 250 && buttonBox.height <= 50);
+        assert.ok(buttonBox.width >= 125 && buttonBox.height >= 44);
         await action("edit").tap();
         await dialog.locator("[name=only]").check();
         await action("submit").tap();
@@ -151,12 +154,18 @@ const base = process.argv[2];
         await dialog.locator("textarea[name=query]").fill("Peruvian food");
         assert.equal(await dialog.locator("textarea[name=query]").inputValue(), "Peruvian food");
         await action("submit").click();
+        await cards.first().locator('[data-intent="plan"]').waitFor();
+        await capture("desktop-ideas");
         await cards.first().getByText("Preview recipe").click();
         await action("plan").click();
-        await page.waitForURL("**/recipe/edit?**");
-        await page.locator("#recipePreviewMealPanel").waitFor();
-        await page.goBack();
-        await dialog.getByText("Saved Recipe · Papas doradas").waitFor();
+        const plan = page.locator("#libraryMealPlan");
+        await plan.locator(".lp-apply:enabled").waitFor();
+        await capture("saved-plan");
+        await page.keyboard.press("Escape");
+        await plan.waitFor({state:"hidden"});
+        assert.ok(page.url().includes("#appPageHeader"));
+        await cards.first().getByText("Saved Recipe",{exact:true}).waitFor();
+        await cards.first().getByText("Add to cart").waitFor();
         await dialog.locator("[data-conflicts] > summary").waitFor();
         await capture("restored");
         await action("close").click();
@@ -167,8 +176,12 @@ const base = process.argv[2];
         await dialog.getByText("From your pantry").waitFor();
         await action("moreSaved").click();
         assert.equal(await dialog.locator("[data-saved] .rd-card:visible").count(), 12);
-        await cards.first().getByText("Add missing to shopping list").click();
-        await dialog.getByText("1 added to your list.").waitFor();
+        await cards.filter({hasText:"Papas a la Huancaína"}).getByText("Add to cart").click();
+        const review = page.locator("#discoveryCart dialog");
+        await review.locator(".rl-ingredient-picker select:enabled").waitFor();
+        await review.locator(".rl-ingredient-picker select").selectOption("missing");
+        await review.locator("[data-apply]:enabled").click();
+        await cards.filter({hasText:"Papas a la Huancaína"}).getByText("In cart").waitFor();
         await action("close").click();
         await pantry.locator(".pw-choices [data-pw=feeling]").click();
         assert.equal(await dialog.locator("[name=pantry]").isChecked(), true);
@@ -232,7 +245,7 @@ const base = process.argv[2];
     } catch (error) {
         await capture("failure");
         console.error(await page.evaluate(() => [location.hash, history.state, performance.getEntriesByType("navigation")[0]?.type]));
-        console.error(errors, await dialog.locator("[role=status]").textContent({timeout:500}).catch(() => ""));
+        console.error(errors, await page.locator("dialog[open]").allInnerTexts().then(t=>t.join(" ").slice(-600)));
         throw error;
     } finally {
         await browser.close();

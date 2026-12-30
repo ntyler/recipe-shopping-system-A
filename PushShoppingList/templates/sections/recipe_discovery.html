@@ -1,4 +1,6 @@
-<dialog id="recipeDiscovery" aria-labelledby="rdTitle" data-owner="{{ current_user.user_id }}">
+<dialog id="recipeDiscovery" aria-labelledby="rdTitle" data-owner="{{ current_user.user_id }}"
+        data-actions-js="{{ url_for('static', filename='js/recipe-membership.bundle.js') }}"
+        data-actions-css="{{ url_for('static', filename='css/recipe-membership.bundle.css') }}">
     <header class="rd-bar">
         <button type="button" data-rd="back" hidden aria-label="Back">←</button>
         <h2 id="rdTitle" tabindex="-1">Discover recipes</h2>
@@ -65,6 +67,16 @@
             </details>
         </form>
         <section id="rdResults" hidden>
+            <template data-save-actions>
+                <div class="recipe-membership rd-save-actions">
+                    <button type="button" class="rl-scheduled" data-intent="plan" aria-haspopup="dialog">
+                        <span class="rl-add-plan">{{ shell.svg_icon("meal-plus") }}Save &amp; add to meal plan</span>
+                    </button>
+                    <button type="button" class="rl-cart" data-intent="cart" aria-haspopup="dialog">
+                        {{ shell.svg_icon("shopping-cart") }}{{ shell.svg_icon("shopping-cart-plus") }}<span>Save &amp; add to cart</span>
+                    </button>
+                </div>
+            </template>
             <div class="rd-result-heading"><h3 data-query></h3><button type="button" data-rd="edit">Edit search</button></div>
             <p data-guidance class="rd-notice"></p>
             <div data-saved class="rd-grid"></div>
@@ -117,8 +129,14 @@
             <button type="button" data-rd="cancel" hidden>Cancel</button>
             <button type="button" data-rd="reset">Clear</button>
             <button class="rd-primary" form="rdForm" data-rd="submit">✦ Discover recipes</button>
-            <button type="button" data-rd="plan" hidden>Save &amp; plan</button>
+            <button type="button" data-rd="plan" hidden>Save &amp; add to meal plan</button>
+            <button type="button" data-rd="cart" hidden>Save &amp; add to cart</button>
             <button type="button" class="rd-primary" data-rd="save" hidden>Save recipe</button>
         </div>
     </footer>
 </dialog>
+<template id="discoveryControls">
+    {% with cart_container="discoveryCart", membership_template_id="discoveryMembershipTemplate" %}
+        {% include "includes/recipe_card_actions.html" %}
+    {% endwith %}
+</template>
