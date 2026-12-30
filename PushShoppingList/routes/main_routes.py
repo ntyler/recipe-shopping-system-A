@@ -972,6 +972,11 @@ def planner_recipe_names():
     }
 
 
+def library_planning_recipes():
+    from PushShoppingList.services.recipe_library_cart import library_rows
+    return {row["url"]: row for row in library_rows(recipe_url_rows())}
+
+
 @main_bp.route("/api/meal-plan/recipes", methods=["GET", "POST"])
 def planner_recipes():
     if not (current_public_user() or is_guest_session()):
@@ -985,9 +990,13 @@ def planner_recipes():
         if not isinstance(urls, list) or not 1 <= len(urls) <= 100 or not all(isinstance(u, str) for u in urls):
             return jsonify(error="Choose up to 100 recipes."), 400
         # A saved plan may reference a recipe no longer in the current collection.
-        recipes = {row["url"]: row for row in recipe_url_rows() if row.get("url")}
+        recipes = library_planning_recipes() if body.get("library") else {
+            row["url"]: row for row in recipe_url_rows() if row.get("url")}
         selected = [recipes[url] for url in dict.fromkeys(urls) if url in recipes]
         rows = meal_plan_recipe_option_rows(selected) if selected else []
+        if body.get("library"):
+            from PushShoppingList.services.recipe_library_plan import attach_schedules
+            attach_schedules(rows)
         for row in rows:
             row["edit_url"] = recipe_edit_page_url(row["url"]) + "#recipe-preview"
     response = jsonify(recipes=rows)
@@ -6915,11 +6924,11 @@ def add_meal_prep_batch_route():
     return jsonify({"ok": True, "batch": batch, "meals": meals}), 201
 
 
-def prepare_meal_plan_entries(rows, saved=None):
+def prepare_meal_plan_entries(rows, saved=None, *, available=None):
     if not isinstance(rows, list) or not 1 <= len(rows) <= 100:
         raise ValueError("Add between 1 and 100 recipe plans.")
     saved = saved or {}
-    available_recipes = planner_recipe_names()
+    available_recipes = available if available is not None else planner_recipe_names()
     entries = []
     for index, entry in enumerate(rows):
         try:
@@ -6971,6 +6980,15 @@ def add_meal_prep_batches_route():
     if not isinstance(payload, dict) or not isinstance(payload.get("batches"), list) or not 1 <= len(payload["batches"]) <= 100:
         return jsonify({"ok": False, "error": "Add between 1 and 100 recipe plans to your batch."}), 400
     try:
+        if "library_action" in payload:
+            from PushShoppingList.services import recipe_library_plan
+            try:
+                return recipe_library_plan.submit(payload, prepare_meal_plan_entries, library_planning_recipes)
+            except recipe_library_plan.ShoppingPlanError as exc:
+                return jsonify(ok=False, error=str(exc)), exc.status
+            except (OSError, TimeoutError):
+                current_app.logger.exception("Could not complete recipe planning")
+                return jsonify(ok=False, error="Could not complete your plan. Retry this request to finish safely."), 503
         entries = prepare_meal_plan_entries(payload["batches"])
         batches, meals = add_meal_prep_batches(entries, payload.get("editor_state"))
     except ValueError as exc:

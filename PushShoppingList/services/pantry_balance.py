@@ -274,22 +274,28 @@ class Balance:
                     review = True
         if not cooking:
             for ref in refs:
-                if ref not in self.planned and ref not in self.completed:
-                    continue
                 old = [s for s in parts if s.get("plan_ref") == ref]
+                full = any(s.get("buy_full") for s in old)
+                historical = ref not in self.planned and ref not in self.completed
+                if historical and not full:
+                    continue
                 previous = [totals._parse(s.get("requirement") or s["quantity"], name) for s in old]
                 if any(not p or measure(p[1] or "each")[0] != dim for p in previous):
                     review = True
                     continue
                 current = self.live.get((ref, identity(name)))
-                if self.sources.get(ref, {}).get("error"):
+                if historical or self.sources.get(ref, {}).get("error"):
                     # A legacy saved requirement can still be shopped independently.
+                    if full:
+                        extras += sum(p[0]*measure(p[1] or "each")[1]/factor for p in previous)
                     continue
                 updated = reading(current) if current else (0, unit)
                 if updated is None or measure(updated[1] or "each")[0] != dim:
                     review = True
                     continue
                 need += updated[0]*measure(updated[1] or "each")[1]/factor
+                if full:
+                    extras += updated[0]*measure(updated[1] or "each")[1]/factor
                 need -= sum(p[0]*measure(p[1] or "each")[1]/factor for p in previous)
         need = max(Fraction(), need)
         capacities = {}

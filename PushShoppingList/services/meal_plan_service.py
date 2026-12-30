@@ -596,7 +596,10 @@ def load_meal_plan(*, members_only=False):
             for plan in (payload.get("plans", []) if isinstance(payload, dict) else [])
             if isinstance(plan, dict) and plan.get("id") and plan.get("created_at")
         ]
-        return {"meals": meals, "batches": batches, "members": members, "groups": groups, "plans": plans}
+        result = {"meals": meals, "batches": batches, "members": members, "groups": groups, "plans": plans}
+        if isinstance(payload, dict) and payload.get("library_receipts"):
+            result["library_receipts"] = copy.deepcopy(payload["library_receipts"])
+        return result
 
 
 def save_meal_plan(payload):
@@ -619,6 +622,8 @@ def save_meal_plan(payload):
         "groups": [group for value in payload.get("groups", []) for group in [normalize_group(value)] if group],
     }
     with MEAL_PLAN_LOCK:
+        if payload.get("library_receipts"):
+            normalized["library_receipts"] = copy.deepcopy(payload["library_receipts"])
         return durable_runtime.save_json_document(
             normalized,
             lambda value: durable_runtime.atomic_write_json(MEAL_PLAN_FILE, value),
@@ -768,10 +773,10 @@ def validate_edited_slots(meals, remaining, previous=()):
         raise ValueError("That recipe is already planned for one of these meals.")
 
 
-def update_meal(meal_id, patch):
+def update_meal(meal_id, patch, *, draft=None):
     validate_meal_edit_fields(patch, {"date", "meal_type", "planned_servings", "member_portions", "portion_mode", "prep_notes"}, "meal")
     with MEAL_PLAN_LOCK:
-        payload = load_meal_plan()
+        payload = load_meal_plan() if draft is None else draft
         existing = next((item for item in payload["meals"] if item["id"] == clean_text(meal_id)), None)
         if not existing:
             return None
@@ -784,7 +789,8 @@ def update_meal(meal_id, patch):
             total = Decimal(str(batch["batch_servings"])) + Decimal(str(meal.get("planned_servings") or 0)) - Decimal(str(existing.get("planned_servings") or 0))
             batch["batch_servings"] = normalize_positive_servings(servings_number(total), "Batch servings")
         payload["meals"] = [meal if item["id"] == existing["id"] else item for item in payload["meals"]]
-        save_meal_plan(payload)
+        if draft is None:
+            save_meal_plan(payload)
         return meal_plan_entry_detail(meal["id"], payload)
 
 
@@ -991,12 +997,12 @@ def add_meal_prep_batch(batch, allocations, ingredient_data=None):
         return result
 
 
-def add_meal_prep_batches(entries, editor_state=None):
-    """Save several recipe plans together, or leave the entire plan unchanged."""
+def add_meal_prep_batches(entries, editor_state=None, *, draft=None):
+    """Validate together. A caller supplying a private draft owns the final write."""
     if not isinstance(entries, list) or not 1 <= len(entries) <= 100:
         raise ValueError("Add between 1 and 100 recipe plans to your batch.")
     with MEAL_PLAN_LOCK:
-        payload = load_meal_plan()
+        payload = load_meal_plan() if draft is None else draft
         plan = {"id": uuid.uuid4().hex, "created_at": datetime.utcnow().isoformat() + "Z"}
         payload["plans"].append(plan)
         existing_meals = tuple(payload["meals"])
@@ -1014,7 +1020,8 @@ def add_meal_prep_batches(entries, editor_state=None):
             batches.append(batch)
             meals.extend(allocations)
         save_plan_editor_state(plan, editor_state, batches, payload)
-        save_meal_plan(payload)
+        if draft is None:
+            save_meal_plan(payload)
         return batches, meals
 
 

@@ -126,13 +126,13 @@ def _aggregate(contributions):
     for contribution in contributions:
         for row in contribution.get("items", []):
             item = items.setdefault(row["id"], {"id": row["id"], "name": row["name"], "sources": []})
-            if contribution.get("added_by_user"):
+            if contribution.get("added_by_user") and row.get("section"):
                 item["section"] = row["section"]
             elif row.get("section"):
                 item.setdefault("section", row["section"])
             item["sources"].append({
                 "id": contribution["id"], "recipe_name": contribution["recipe_name"],
-                "recipe_url": contribution["recipe_url"], "servings": contribution["servings"],
+                "recipe_url": contribution.get("recipe_url", ""), "servings": contribution.get("servings"),
                 "quantity": row["quantity"], "amount_unspecified": row.get("amount_unspecified", False),
             })
     for item in items.values():
@@ -284,8 +284,8 @@ def _review_people(contributions):
     return list(dict.fromkeys(messages))
 
 
-def review_meal_plan_shopping(selection):
-    plan = plans.load_meal_plan()
+def review_meal_plan_shopping(selection, *, draft=None):
+    plan = plans.load_meal_plan() if draft is None else draft
     normalized, selected, week = _selection(selection, plan)
     state = load_item_state()
     contributions, blockers, blocked_sources = [], [], []
@@ -411,6 +411,21 @@ def shopping_plan_detail(list_id, *, include_groups=False):
     return detail
 
 
+def stage_contributions(destination, review, excluded):
+    """Replace only the reviewed sources on a private copy of the list."""
+    old_quantities = {item["id"]: item["quantity"] for item in _aggregate(destination.get("contributions", []))}
+    source_ids = {source["id"] for source in review["_contributions"]}
+    destination["contributions"] = [source for source in destination.get("contributions", []) if source["id"] not in source_ids]
+    for source in review["_contributions"]:
+        source = deepcopy(source)
+        source["items"] = [row for row in source["items"] if row["id"] not in excluded]
+        if source["items"]:
+            destination["contributions"].append(source)
+    for item in _aggregate(destination["contributions"]):
+        if old_quantities.get(item["id"]) != item["quantity"]:
+            destination.setdefault("checked", {})[item["id"]] = False
+
+
 def add_meal_plan_shopping(payload):
     if not isinstance(payload, dict) or set(payload) - {"selection", "review_token", "excluded_item_ids", "list_id", "new_list_name"}:
         raise ShoppingPlanError("Provide a reviewed meal-plan selection and shopping-list destination.")
@@ -447,17 +462,7 @@ def add_meal_plan_shopping(payload):
                 stored["lists"].append(destination)
             if destination is None:
                 raise ShoppingPlanError("That shopping list was not found in this workspace.", 404)
-        old_quantities = {item["id"]: item["quantity"] for item in _list_detail(destination)["items"]}
-        source_ids = {source["id"] for source in review["_contributions"]}
-        destination["contributions"] = [source for source in destination.get("contributions", []) if source["id"] not in source_ids]
-        for source in review["_contributions"]:
-            source = deepcopy(source)
-            source["items"] = [row for row in source["items"] if row["id"] not in excluded]
-            if source["items"]:
-                destination["contributions"].append(source)
-        for item in _list_detail(destination)["items"]:
-            if old_quantities.get(item["id"]) != item["quantity"]:
-                destination.setdefault("checked", {})[item["id"]] = False
+        stage_contributions(destination, review, excluded)
         detail = _list_detail(destination)
         names = [item["name"] for item in included]
         previous_names = shopping.load_items() if destination["id"] == "current" else None
@@ -471,7 +476,7 @@ def add_meal_plan_shopping(payload):
                 added = shopping.add_items(names)["added"]
                 owned = set(destination.get("owned_item_keys", []))
                 owned.update(purchase_mapping_for_item(name, state)["purchase_group_key"] for name in added)
-                kept_keys = {normalize_item_key(item["name"]) for item in detail["items"]}
+                kept_keys = {_cart_key(item["name"], owned) for item in detail["items"]}
                 removable = owned - kept_keys
                 removable = {key for key in removable if not any(not source.get("meal_plan_source_id") for source in previous_context.get(key, {}).get("sources", []))}
                 final_names = [name for name in shopping.load_items() if purchase_mapping_for_item(name, state)["purchase_group_key"] not in removable]
@@ -500,17 +505,26 @@ def set_shopping_plan_item_checked(list_id, item_id, checked):
         return _list_detail(record)
 
 
-def current_shopping_quantity_sources(items, *, components_by_group=None, for_shopping=False):
+def _cart_key(name, keys):
+    # The current list normalizes e.g. "potatoes" to "potato" on insertion.
+    key = normalize_item_key(name)
+    if key not in keys:
+        key = normalize_item_key(shopping.normalize_ingredient_for_shopping_list(name))
+    return key
+
+
+def current_shopping_quantity_sources(items, *, components_by_group=None, for_shopping=False, document=None):
     from PushShoppingList.services.purchase_mapping_service import purchase_mapping_for_item
     state = load_item_state()
     keys = {purchase_mapping_for_item(item, state)["purchase_group_key"] for item in items}
     if for_shopping:
         keys.update(normalize_item_key(item) for item in items)
-    record = next((row for row in load_shopping_plans()["lists"] if row["id"] == "current"), {})
+    document = load_shopping_plans() if document is None else document
+    record = next((row for row in document["lists"] if row["id"] == "current"), {})
     result = {}
     for contribution in record.get("contributions", []):
         for row in contribution.get("items", []):
-            key = normalize_item_key(row["name"])
+            key = _cart_key(row["name"], keys)
             if key not in keys:
                 continue
             # Private product scope stays separate from public quantity/source rows.
@@ -529,6 +543,8 @@ def current_shopping_quantity_sources(items, *, components_by_group=None, for_sh
             if contribution.get("added_by_user"):
                 result[key][-1].update(label="Added by you", addition=dict(row, source=contribution["id"]))
             if for_shopping:
+                if contribution.get("buy_full"):
+                    result[key][-1]["buy_full"] = True
                 result[key][-1]["parts"] = row.get("quantity_parts")
                 if row.get("components"):
                     from .shopping_totals import component_master_ids
@@ -571,7 +587,7 @@ def prune_current_shopping_contributions(items):
             from PushShoppingList.services.shopping_workspace import package_line
             record["packages"] = {k: v for k, v in record["packages"].items() if package_line(v) in items}
         for source in record.get("contributions", []):
-            source["items"] = [row for row in source["items"] if normalize_item_key(row["name"]) in keys]
+            source["items"] = [row for row in source["items"] if _cart_key(row["name"], keys) in keys]
         record["contributions"] = [source for source in record.get("contributions", []) if source["items"]]
         record["owned_item_keys"] = [key for key in record.get("owned_item_keys", []) if key in keys]
         _save(stored)

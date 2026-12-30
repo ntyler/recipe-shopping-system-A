@@ -380,7 +380,7 @@ def product_worker_count(total_downloads=None):
     return configured
 
 
-def load_item_quantity_context(items=None, *, for_shopping=False, projection=None):
+def load_item_quantity_context(items=None, *, for_shopping=False, projection=None, plan_document=None):
     """Shopping needs original rows, including unknown amounts, before product formatting."""
     item_state = load_item_state()
     item_keys = {
@@ -611,7 +611,8 @@ def load_item_quantity_context(items=None, *, for_shopping=False, projection=Non
         })
 
     from PushShoppingList.services.meal_plan_shopping_service import current_shopping_quantity_sources, merge_plan_quantity_sources
-    planner = current_shopping_quantity_sources(items if items is not None else load_items(), for_shopping=for_shopping)
+    planner = current_shopping_quantity_sources(items if items is not None else load_items(),
+                                                for_shopping=for_shopping, document=plan_document)
     quantity_sources = merge_plan_quantity_sources(quantity_sources, planner, match_original=for_shopping, owned=True)
 
     if for_shopping:

@@ -247,6 +247,8 @@ def summarize(name, sources, *, buckets=None):
             origin = origin[0]
         if isinstance(origin, str) and origin.startswith(("meal:", "batch:")):
             detail["plan_ref"] = origin
+            if source.get("buy_full"):
+                detail["buy_full"] = True
         if source.get("addition"):
             detail.update(kind="manual", addition=source["addition"])
         elif source.get("manual"):

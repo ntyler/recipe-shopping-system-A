@@ -164,7 +164,10 @@
     <div class="rl-bulk" role="group" aria-label="Selected recipe actions" hidden>
         <strong role="status" aria-live="polite" aria-atomic="true"></strong>
         <button type="button" data-action="cancel">Cancel</button>
-        <button type="button" data-selected="add" data-cart="add" class="rl-primary">{{ shell.svg_icon("shopping-cart") }} Add to cart</button>
+        <div class="rl-bulk-primary">
+            <button type="button" data-selected="add" data-cart="add" class="rl-primary">{{ shell.svg_icon("shopping-cart") }} Add to cart</button>
+            <button type="button" data-selected data-action="plan" class="rl-plan" aria-haspopup="dialog">{{ shell.svg_icon("meal") }} Add to Meal Plan</button>
+        </div>
         <button type="button" class="rl-more" popovertarget="rl-selection-options" hidden>{{ shell.svg_icon("more") }} More</button>
         <div id="rl-selection-options" role="group" aria-label="More selection actions">
             <button type="button" data-selected="remove" data-cart="remove">Remove from cart</button>

@@ -141,27 +141,32 @@ def _resolved_item_names(new_items):
     return names, unresolved
 
 
-def add_items(new_items):
+def stage_items(items, new_items):
     candidate_names, unresolved = _resolved_item_names(new_items)
     added = []
-    with SHOPPING_LIST_LOCK:
-        items = load_items()
-        existing_items = set(items)
+    existing_items = set(items)
 
-        for item in candidate_names:
-            item = normalize_ingredient_for_shopping_list(item)
+    for item in candidate_names:
+        item = normalize_ingredient_for_shopping_list(item)
 
-            if item and item not in existing_items:
-                items.append(item)
-                existing_items.add(item)
-                added.append(item)
+        if item and item not in existing_items:
+            items.append(item)
+            existing_items.add(item)
+            added.append(item)
 
-        save_items(items)
     return {
         "added": added,
         "selection_needed": bool(unresolved),
         "unresolved_requirements": unresolved,
     }
+
+
+def add_items(new_items):
+    with SHOPPING_LIST_LOCK:
+        items = load_items()
+        result = stage_items(items, new_items)
+        save_items(items)
+        return result
 
 
 def finalize_recipe_items(recipe_url, recipe_data, selections=None):

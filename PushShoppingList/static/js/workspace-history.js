@@ -57,6 +57,7 @@
         if (focus) toggle.focus({preventScroll:true});
     }
     let libraryShopping = false;
+    let libraryPlanner = false;
     function current() {
         const drawer = find('#shopCart');
         const modal = [...document.querySelectorAll('dialog[open], [aria-modal=true]:not(.recipe-edit-dialog), #recipeSummaryEditor')]
@@ -78,6 +79,7 @@
         if (location.pathname.includes('/master-data/')) return {area:'',title:'Use this editor’s local history'};
         if (visible(find('#settingsLanguagePanel')) || visible(find('#settingsKeyboardShortcutsPanel'))) return {area:'preferences'};
         const active = find('[data-app-page-workspace]:not([hidden])');
+        if (visible(find('#recipesPage')) && libraryPlanner) return {area:'planner',record:'',title:'Recipes · Meal Planner'};
         if (visible(find('#recipesPage'))) return libraryShopping
             ? {area:'shopping',record:'current',title:'Recipes · Current shopping list'}
             : {area:'favorites',record:'library',title:'Recipes · Favorites'};
@@ -244,7 +246,10 @@
             window.dispatchEvent(new Event('restaurant-source-saved'));
         } else if (target.area==='stores') window.storesWorkspace?.invalidate();
         else if (target.area==='pantry' && window.pantryWorkspace?.active()) await window.pantryWorkspace.refresh();
-        else if (target.area==='planner') await window.refreshMealPlannerWorkspace?.();
+        else if (target.area==='planner') {
+            if (result?.cart) await refresh({area:'shopping'}, result);
+            await window.refreshMealPlannerWorkspace?.();
+        }
         else if (target.area==='cookbooks') {
             const mobileBooks = window.mobileCookbooks;
             const managing = find('#cookbooksPage')?.classList.contains('cb-managing');
@@ -366,7 +371,10 @@
             if (marker==='unavailable') toast('Saved. This change can’t be undone.');
             else if (marker) {
                 const [area,key,id] = JSON.parse(marker);
-                if (libraryCart || area==='favorites') libraryShopping = libraryCart;
+                if (libraryCart || area==='favorites') {
+                    libraryShopping = libraryCart;
+                    libraryPlanner = false;
+                }
                 if (libraryCart) toast('Shopping cart updated','undo',()=>moveAddition(id));
                 else if (area==='shopping' || area==='planner') window.dispatchEvent(new Event('recipe-cart-changed'));
                 mayHaveHistory = true;
@@ -397,7 +405,19 @@
     function organized(id,listId,n) {
         toast(`Moved ${n} item${n===1?'':'s'} by store section.`,'undo',()=>moveAddition(id,'undo',listId));
     }
-    window.workspaceHistory = {register,update,move,organized,get busy(){return busy;}};
+    async function mealPlanned(text, href, marker) {
+        libraryPlanner = true;
+        sync();
+        await load();
+        const id = marker && marker !== 'unavailable' && JSON.parse(marker)[2];
+        const undo = id && scope.area === 'planner' && saved.undo[0]?.id === id;
+        toast(text + (marker === 'unavailable' ? ' Undo unavailable.' : ''), 'undo',
+            undo ? () => move('undo', 1, {id}) : null);
+        const link = make('a','View Meal Planner');
+        link.href = href;
+        notice.append(link);
+    }
+    window.workspaceHistory = {register,update,move,organized,mealPlanned,get busy(){return busy;}};
     for (const btn of group.querySelectorAll('[data-history-step]')) btn.onclick = ()=>move(btn.dataset.historyStep);
     toggle.onclick = () => {
         if (!panel.hidden) return close();

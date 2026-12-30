@@ -16,6 +16,7 @@
 <link rel="preload" as="style" href="{{ url_for('static', filename='css/app.css') }}">
 <link rel="preload" as="script" href="{{ url_for('static', filename='js/app.js') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-library.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-library-plan.css') }}">
 <template id="recipeFirstCovers">
 {% for row in current_urls[:10] if row.image and row.image.startswith('/recipe_cover_image?') %}
 <link rel="preload" as="image" href="{{ row.image }}" fetchpriority="high"
@@ -59,6 +60,7 @@ data-app-initial-page="recipesPage"
 {% endblock %}
 
 {% block app_scripts %}
+<script src="{{ url_for('static', filename='js/recipe-library-plan.js') }}"></script>
 <script src="{{ url_for('static', filename='js/recipe-library.js') }}"></script>
 <script>
     {

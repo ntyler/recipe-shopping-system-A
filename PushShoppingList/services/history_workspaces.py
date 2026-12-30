@@ -204,6 +204,10 @@ TITLES = {"pantry": "Pantry", "planner": "Meal Planner", "cookbooks": "Cookbooks
 
 
 def eligible(area):
+    if request.endpoint == "main_bp.add_meal_prep_batches_route":
+        body = request.get_json(silent=True)
+        if isinstance(body, dict) and body.get("library_action") == "review":
+            return False
     if request.endpoint == "pantry_bp.reconcile_pantry":
         body = request.get_json(silent=True)
         return isinstance(body, dict) and body.get("action") != "review"
@@ -228,6 +232,10 @@ def lock(area, restoring=False):
             stack.enter_context(plans.SHOPPING_PLAN_LOCK)
         elif area == "planner":
             from .meal_plan_service import MEAL_PLAN_LOCK
+            if not restoring and request.endpoint == "main_bp.add_meal_prep_batches_route":
+                body = request.get_json(silent=True)
+                if isinstance(body, dict) and body.get("library_action") and body.get("cart"):
+                    stack.enter_context(lock("shopping"))
             stack.enter_context(MEAL_PLAN_LOCK)
         elif area == "cookbooks":
             from .cookbook_service import COOKBOOKS_LOCK
@@ -388,6 +396,11 @@ def _apply(current, changes, undo):
 
 
 def capture(area, label, before, after, args):
+    if area == "planner" and getattr(g, "recovered_library_cart", False):
+        # The original process exited before it could journal the old plan.
+        # Reversing only the request receipt would leave every meal in place.
+        g.history_skipped = True
+        return
     left, right = _project(before), _project(after)
     delta = [d for d in _changes(left, right) if area != "preferences" or d[0][0] != "revision"]
     if not delta or all(change[0][-1] == "updated_at" for change in delta):
@@ -444,7 +457,14 @@ def capture(area, label, before, after, args):
             break
     bulk = (len(rows) > 1 or "selected" in label.lower() or bool(body.get("clear"))
             or len(body.get("changes") or []) + len(body.get("additions") or []) > 1)
-    journal.record(area, str(key), title, label, {"changes": delta}, bulk=bulk)
+    change = {"changes": delta}
+    if area == "planner" and body.get("library_action") == "save":
+        count = len(body["batches"])
+        label = f"Plan {count} recipe{'s' if count != 1 else ''}"
+    if area == "planner" and getattr(g, "library_cart_changes", None):
+        label += " and update cart"
+        change["cart"] = g.library_cart_changes
+    journal.record(area, str(key), title, label, change, bulk=bulk)
 
 
 def restore(area, key, payload, direction):
@@ -471,6 +491,9 @@ def restore(area, key, payload, direction):
             return reverse_shopping_action(dict(direction=direction, operation_id=payload["operation"]))
         except RecipePreviewError as exc:
             raise journal.Conflict(str(exc)) from exc
+    if area == "planner" and "cart" in payload:
+        from .recipe_library_plan import restore_combined
+        return restore_combined(payload, direction == "undo")
     with lock(area, restoring=True):
         if area == "recipe":
             if "ingredient_index" in payload:

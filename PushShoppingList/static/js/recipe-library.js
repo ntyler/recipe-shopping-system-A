@@ -1311,6 +1311,10 @@ window.recipeLibrary = (() => {
         if (d.recipeTab) return setCollection(d.recipeTab);
         if (d.cart) return openCart(row ? [row] : rows.filter(r => selected.has(r.url)), d.cart, !row);
         if (d.action === "move-selection") return moveSelection();
+        if (d.action === "plan") {
+            const chosen = rows.filter(r => selected.has(r.url));
+            return window.openLibraryMealPlan(chosen, clearSelection);
+        }
         if (d.view) {
             reordering = false;
             view = d.view;

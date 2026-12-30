@@ -143,10 +143,21 @@
     }
     & .rl-bulk strong { color:var(--green); font-variant-numeric:tabular-nums; }
     & .rl-bulk button { padding-inline:10px; font-size:13px; }
+    & .rl-bulk-primary { display:contents; }
+    & .rl-bulk .rl-plan { color:var(--green); border-color:var(--app-primary); background:var(--tint); }
+    @media (1100px <= width < 1510px) {
+        & .rl-bulk { gap:5px; }
+        & .rl-bulk button { padding-inline:5px; font-size:12px; }
+    }
     & #rl-selection-options:not([popover]) { display:contents; }
     @media (min-width:1100px) {
         & .rl-bulk [data-action=cancel] { order:1; }
         &.is-selecting .rl-card { scroll-margin-top:124px; }
+        @container library (width < 1060px) {
+            & #rl-selection-options:not([popover]) {
+                display:flex; flex-wrap:wrap; gap:6px; width:100%; justify-content:flex-end; order:2;
+            }
+        }
     }
     @media (max-width:1099px) {
         /* Use the same toolbar after the collection so its height is reserved
@@ -157,12 +168,14 @@
         }
         & .rl-bulk {
             order:1; top:auto; bottom:var(--rl-nav-offset); margin:12px auto var(--rl-nav-offset);
-            width:min(100%,560px); display:grid; grid-template-columns:minmax(0,1fr) auto;
+            width:min(100%,560px); display:grid; grid-template-columns:minmax(0,1fr) auto auto;
             padding:6px 10px 10px; gap:4px 10px; box-shadow:0 -4px 20px #0003;
         }
         & .rl-bulk button { min-height:44px; font-size:14px; }
-        & .rl-bulk [data-action=cancel] { border-color:transparent; color:var(--muted); }
-        & .rl-bulk .rl-more { min-width:94px; }
+        & .rl-bulk [data-action=cancel] { grid-column:3; grid-row:1; border-color:transparent; color:var(--muted); }
+        & .rl-bulk .rl-more { grid-column:2; grid-row:1; border-color:transparent; }
+        & .rl-bulk-primary { grid-column:1/-1; display:grid; grid-template-columns:1fr 1.28fr; gap:8px; }
+        & .rl-bulk-primary button { padding-inline:4px; font-size:clamp(12px,3.4vw,14px); }
         &.is-selecting button.rl-top { bottom:calc(var(--rl-nav-offset) + 138px); }
         &.is-selecting .rl-card { scroll-margin-bottom:calc(var(--rl-nav-offset) + 138px); }
     }

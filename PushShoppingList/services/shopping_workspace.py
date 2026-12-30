@@ -276,6 +276,8 @@ def include_current_amounts(rows, *, document=None, editing=False, only=None, in
         return
     quantities = {}
     options = {"projection": projection} if projection is not None else {}
+    if document is not None:
+        options["plan_document"] = document
     for group in products.load_item_quantity_context(names, for_shopping=True, **options).values():
         for source in group["sources"]:
             key = source["item_key"]

@@ -477,6 +477,7 @@ def test_meal_plan_routes_create_and_delete_real_entries(monkeypatch, isolated_m
         return [
             {
                 **row,
+                **({"library_card": dict(row)} if kwargs.get("library") else {}),
                 "cover_image": {
                     "src": f"/static/test/{row['name'].lower().replace(' ', '-')}.jpg",
                 },
@@ -650,7 +651,7 @@ def test_meal_plan_routes_create_and_delete_real_entries(monkeypatch, isolated_m
         assert b'Weeknight Soup' in fragment.data
         assert b'<dialog' not in fragment.data
         assert b'mealPlannerRecipe' not in fragment.data
-        assert preview_batches[0] == [f"recipe://filler-{index}" for index in range(8)]
+        assert preview_batches[0] == [f"recipe://filler-{index}" for index in range(4)]
         assert preview_batches[1] == ["recipe://soup", "recipe://salad"]
 
         home_page = client.get("/")
