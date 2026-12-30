@@ -7,6 +7,14 @@
 /* During selection the action bar reserves the bottom navigation space. */
 @media (max-width:1099px) {
     .app-content:has(#recipesPage:not([hidden]) .rl.is-selecting) { padding-bottom:0; }
+    /* Switching back to block when Cancel hides the bar resets scrolling in WebKit. */
+    #recipesPage #currentRecipeUrlLogCard.rl { display:flex; flex-direction:column; }
+    body:has(#recipesPage:not([hidden]) .rl.is-selecting) {
+        --rl-nav-offset:calc(70px + max(6px,env(safe-area-inset-bottom,0px)));
+        --rl-selection-offset:calc(var(--rl-nav-offset) + 138px);
+        /* A recent Undo/Redo notice must leave the selection controls reachable. */
+        & > .eh-notice { bottom:var(--rl-selection-offset); }
+    }
 }
 #recipesPage .rl-loading:not([data-lazy-state=error]) .rl-retry { display:none; }
 #homeRecentRecipes[hidden], #homeRecentRecipes + .app-home-empty-state[hidden] { display:none !important; }
@@ -146,12 +154,6 @@
         }
     }
     @media (max-width:1099px) {
-        /* Use the same toolbar after the collection so its height is reserved
-           at the end, without moving the card under the finger. */
-        &.is-selecting {
-            display:flex; flex-direction:column;
-            --rl-nav-offset:calc(70px + max(6px,env(safe-area-inset-bottom,0px)));
-        }
         & .rl-bulk {
             order:1; top:auto; bottom:var(--rl-nav-offset); margin:12px auto var(--rl-nav-offset);
             width:min(100%,560px); display:grid; grid-template-columns:minmax(0,1fr) auto auto;
@@ -162,8 +164,8 @@
         & .rl-bulk .rl-more { grid-column:2; grid-row:1; border-color:transparent; }
         & .rl-bulk-primary { grid-column:1/-1; display:grid; grid-template-columns:1fr 1.28fr; gap:8px; }
         & .rl-bulk-primary button { padding-inline:4px; font-size:clamp(12px,3.4vw,14px); }
-        &.is-selecting button.rl-top { bottom:calc(var(--rl-nav-offset) + 138px); }
-        &.is-selecting .rl-card { scroll-margin-bottom:calc(var(--rl-nav-offset) + 138px); }
+        &.is-selecting button.rl-top { bottom:var(--rl-selection-offset); }
+        &.is-selecting .rl-card { scroll-margin-bottom:var(--rl-selection-offset); }
     }
     & .rl-chips { margin-top:12px; }
     & .rl-chips button { min-height:30px; padding:4px 10px; font-size:13px; border-radius:18px; overflow-wrap:anywhere; }

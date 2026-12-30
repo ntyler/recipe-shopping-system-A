@@ -77,7 +77,7 @@ def test_mobile_recipes_navigation_and_filters(rules_app, recipe_client):
     assert result["errors"] == []
 
 
-@pytest.mark.parametrize("scenario", ["recipe_library", "recipe_selection"])
+@pytest.mark.parametrize("scenario", ["recipe_library", "recipe_selection", "recipe_selection_position"])
 def test_recipe_library_management(rules_app, recipe_client, monkeypatch, scenario):
     from PushShoppingList.services import user_account_service as accounts
     monkeypatch.setattr(accounts, "ADMIN_EMAIL", "user-a@example.com")
@@ -87,14 +87,14 @@ def test_recipe_library_management(rules_app, recipe_client, monkeypatch, scenar
     with rules_app.test_request_context("/"):
         flask_session["user_id"] = "user-a"
         collection = []
-        for i in range(27):
+        for i in range(88 if scenario == "recipe_selection_position" else 27):
             url = f"https://example.com/dish{i}"
             name = names[i] if i < len(names) else f"Recipe {i}"
             collection.append(url)
             urls.save_recipe_url_name(url, name)
             edit.save_recipe_output(url, {
                 "source_url": url, "recipe_title": name, "favorite": i == 0,
-                "created_at": f"2025-01-{i+1:02d}T00:00:00Z", "servings": "4 servings",
+                "created_at": f"2025-{1+i//28:02d}-{1+i%28:02d}T00:00:00Z", "servings": "4 servings",
                 "rating": (i + 2) % 6, "meal_type": "Appetizer" if i < 4 else "Dinner",
                 "cover_image": {"url": f"/fixture-cover/{i}"} if i < len(names) else {},
                 "cook_time": f"{15 + i*5} min", "nutrition": {"calories": f"{270 + i*12} kcal"},

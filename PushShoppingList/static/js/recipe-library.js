@@ -308,7 +308,7 @@ window.recipeLibrary = (() => {
             if (!selecting || purging || event.defaultPrevented || tab.hidden || event.isComposing) return;
             if (event.key === "Escape" && !overlayOpen()) {
                 event.preventDefault();
-                clearSelection();
+                cancelSelection();
             } else if (event.key === " " && event.target.matches?.(previewTargets)) {
                 const card = selectionCard(event.target);
                 if (card) {
@@ -1069,6 +1069,28 @@ window.recipeLibrary = (() => {
         syncSelection();
     }
 
+    function cancelSelection() {
+        if (!selecting) return;
+        updateRange();
+        // syncSelection keeps the same cards mounted. Account for the sticky
+        // toolbar leaving the flow before paint, including browsers that already
+        // anchored the scroll position automatically.
+        const anchor = first < last ? grid.children[first] : null;
+        const top = anchor?.getBoundingClientRect().top;
+        const focus = document.activeElement;
+        const restoreFocus = focus?.closest(".rl-bulk, .rl-select");
+        const focusedCard = focus?.closest(".rl-card");
+        clearSelection();
+        if (restoreFocus) {
+            const target = (focusedCard || anchor)?.querySelector("h3 a") || get('.rl-toolbar [data-action="select"]');
+            target.focus({preventScroll:true});
+        }
+        if (anchor) {
+            const delta = anchor.getBoundingClientRect().top - top;
+            if (delta) scroller.scrollBy({top:delta, behavior:"instant"});
+        }
+    }
+
     let cartRevision = 0, refreshTimer;
     function queueRefresh() {
         if (!root?.isConnected && !recentByUrl.size) return;
@@ -1278,10 +1300,10 @@ window.recipeLibrary = (() => {
             case "photo": return openRecipeImageLightbox(card.querySelector("img"));
             case "discover": return openRecipeDiscovery(get("[name=query]").value);
             case "reset": filters = {}; page = 0; break;
+            case "cancel": return cancelSelection();
             case "select":
-            case "cancel":
-                selecting = !selecting;
-                if (!selecting) selected.clear();
+                if (selecting) return cancelSelection();
+                selecting = true;
                 reordering = false;
                 controls();
                 return syncSelection();

@@ -134,6 +134,9 @@ const cookie = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
         await card(1).locator(".in-cart").waitFor();
         await card(1).locator(".rl-scheduled.in-plan").waitFor();
         await choose();
+        // The Redo notice can still be visible when the user re-enters selection.
+        await fits(root.locator(".rl-bulk [data-action=cancel]"));
+        await fits(plan);
         await plan.click();
         await apply.waitFor();
         await item(1).locator(":scope > select").selectOption("skip");
