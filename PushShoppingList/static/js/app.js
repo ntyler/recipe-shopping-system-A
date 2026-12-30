@@ -1636,6 +1636,20 @@ function recipeFavoriteSyncScope() {
     return String(document.body?.dataset.userId || "guest").trim() || "guest";
 }
 
+function recentRecipeViews(openedUrl) {
+    const key = "recipe-browser:" + recipeFavoriteSyncScope() + ":viewed";
+    const cutoff = Date.now() - 30 * 86400000;
+    let stored;
+    try { stored = JSON.parse(safeStorageGet(localStorage, key) || "{}"); }
+    catch { stored = {}; }
+    const recent = Object.fromEntries(Object.entries(stored || {}).filter(([,at]) => at > cutoff));
+    if (openedUrl) {
+        recent[openedUrl] = Date.now();
+        safeStorageSet(localStorage, key, JSON.stringify(recent));
+    }
+    return recent;
+}
+
 function applyRecipeFavoriteSyncPayload(payload = {}) {
     if (!payload || typeof payload !== "object" || typeof payload.favorite !== "boolean") {
         return false;
@@ -17054,6 +17068,7 @@ async function submitRecipeMediaUpload(input, manualDescription = "", uploadMode
                 status.textContent = `Created ${createdCount} menu item recipe${createdCount === 1 ? "" : "s"}.`;
             }
             await waitForNextPaint();
+            if (fileInput.dataset.reviewCart === "1" && window.recipeLibrary?.queueImport(data)) return;
             window.location.reload();
             return;
         }
@@ -17109,7 +17124,7 @@ async function submitRecipeMediaUpload(input, manualDescription = "", uploadMode
         }
 
         updateRecipeFileLoadingStep("save", "running", "Enabled");
-        setRecipeFileLoadingSummary("Saving ingredients and refreshing the shopping list...");
+        setRecipeFileLoadingSummary("Saving to your recipe library…");
         await waitForNextPaint();
 
         const categoryStatusMessage = String((data && data.category_status_message) || "").trim();
@@ -17117,11 +17132,11 @@ async function submitRecipeMediaUpload(input, manualDescription = "", uploadMode
         const importCategorySuccess = !(categoryStatus && categoryStatus.ok === false);
 
         if (importCategorySuccess) {
-            const saveMessage = categoryStatusMessage || "Saved to shopping list.";
+            const saveMessage = categoryStatusMessage || "Saved to recipe library.";
             updateRecipeFileLoadingStep("save", "done", saveMessage);
             setRecipeFileLoadingSummary(categoryStatusMessage || "Recipe import completed.");
         } else {
-            const saveMessage = categoryStatusMessage || "Saved to shopping list.";
+            const saveMessage = categoryStatusMessage || "Saved to recipe library.";
             updateRecipeFileLoadingStep("save", "failed", saveMessage);
             setRecipeFileLoadingSummary(saveMessage);
             if (status) {
@@ -17129,6 +17144,7 @@ async function submitRecipeMediaUpload(input, manualDescription = "", uploadMode
             }
         }
 
+        if (fileInput.dataset.reviewCart === "1" && window.recipeLibrary?.queueImport(data)) return;
         if (isImageEstimate) {
             await openImportedRecipeEditorAfterMediaImport(data, {
                 statusMessage: categoryStatusMessage || "Recipe estimated from uploaded image.",
@@ -17973,7 +17989,7 @@ async function submitRecipeMediaVision() {
         updateRecipeFileLoadingStep("extract", "done", "Completed");
         setRecipeFileEstimatedBanner(true, estimationBanner);
         updateRecipeFileLoadingStep("save", "running", "Saving");
-        setRecipeFileLoadingSummary("Saving ingredients and refreshing the shopping list...");
+        setRecipeFileLoadingSummary("Saving to your recipe library…");
         await waitForNextPaint();
 
         const categoryStatusMessage = String((data && data.category_status_message) || "").trim();
@@ -17981,16 +17997,17 @@ async function submitRecipeMediaVision() {
         const importCategorySuccess = !(categoryStatus && categoryStatus.ok === false);
 
         if (importCategorySuccess) {
-            updateRecipeFileLoadingStep("save", "done", categoryStatusMessage || "Saved to shopping list.");
+            updateRecipeFileLoadingStep("save", "done", categoryStatusMessage || "Saved to recipe library.");
             setRecipeFileLoadingSummary(categoryStatusMessage || "Recipe import completed.");
         } else {
-            const saveMessage = categoryStatusMessage || "Saved to shopping list.";
+            const saveMessage = categoryStatusMessage || "Saved to recipe library.";
             updateRecipeFileLoadingStep("save", "failed", saveMessage);
             setRecipeFileLoadingSummary(saveMessage);
         }
 
         setRecipeFileActionButtonsEnabled(false);
         setRecipeMediaUploadStatus(categoryStatusMessage || "Recipe estimated from uploaded image.");
+        if (getRecipeMediaUploadInput()?.dataset.reviewCart === "1" && window.recipeLibrary?.queueImport(data)) return;
         await openImportedRecipeEditorAfterMediaImport(data, {
             statusMessage: categoryStatusMessage || "Recipe estimated from uploaded image.",
             refreshMessage: "Refreshing recipe and opening the editor...",
@@ -25861,7 +25878,7 @@ function rememberRecipeEditPageReturnState(trigger) {
     };
 
     try {
-        if (state.sourceSurface === "current-recipes") window.recipeLibrary?.remember();
+        if (state.sourceSurface === "current-recipes") window.recipeLibrary?.remember(recipeUrl);
         sessionStorage.setItem(RECIPE_EDIT_PAGE_RETURN_STATE_KEY, JSON.stringify(state));
     } catch (err) {
         console.warn("Unable to remember recipe edit return location.", err);
@@ -70309,6 +70326,7 @@ async function startRecipeExtractionUrls(urls, options = {}) {
         const finalProgress = importJobToExtractionProgress(finalJob, finalUrls, isMenuExtract);
         renderExtractionProgress(finalProgress);
         syncOpenAiUsageDashboardFromResponse(jobResultPayload(finalJob));
+        if (options.reviewCart) window.recipeLibrary?.queueImport(jobResultPayload(finalJob));
     } catch (err) {
         const message = String((err && err.message) || "Unable to start recipe import.").trim();
         status.textContent = "Import could not start.";

@@ -850,6 +850,7 @@
 {% endmacro %}
 {% macro import_submit(label) %}
     <div data-import-destination></div>
+    <label class="im-cart"><input type="checkbox" data-import-cart autocomplete="off"> Review ingredients for my cart after import</label>
     <p class="im-note">This may use your AI allowance. Review the imported details for accuracy.</p>
     <button class="im-primary" type="button" data-import-start disabled>{{ label }}</button>
 {% endmacro %}

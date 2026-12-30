@@ -184,6 +184,7 @@ window.addEventListener("DOMContentLoaded", () => {
         pendingOptions.deferEditorRows = pendingOptions.openPreview;
         const initial = pendingOptions.openPreview && window.initialRecipeRequest;
         openRecipeEditor({ dataset: { recipeUrl } }, pendingOptions).then(loaded => {
+            if (loaded) recentRecipeViews(recipeUrl);
             syncRecipeEditCompactSummary();
             if (typeof openRecipeIngredientUsageTarget === "function") {
                 openRecipeIngredientUsageTarget(window.location.hash);

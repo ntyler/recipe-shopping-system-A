@@ -460,7 +460,11 @@ def test_generate_recipe_from_image_commits_estimate(monkeypatch, tmp_path):
 
     with app.test_request_context("/"):
         session["user_id"] = user_id
-        assert shopping_list_service.load_items() == ["rice", "onion"]
+        assert shopping_list_service.load_items() == []
+        saved = recipe_url_service.load_recipe_url_meta()["uploaded://meal.png"]
+        assert saved["ingredients"] == ["rice", "onion"]
+        assert saved["shopping_active"] is False
+        assert saved["library_imported_at"]
         assert recipe_url_service.load_recipe_urls() == ["uploaded://meal.png"]
         editor_recipe = recipe_edit_service.load_editable_recipe("uploaded://meal.png")["recipe"]
         assert editor_recipe["source_url"] == "uploaded://meal.png"
@@ -1638,7 +1642,8 @@ def test_generate_recipe_from_image_success_opens_editor_after_save():
 
     assert "visionRecipeJsonFromPayload(data)" in block
     assert 'updateRecipeFileLoadingStep("save", "running", "Saving");' in block
-    assert "Saving ingredients and refreshing the shopping list..." in block
+    assert "Saving to your recipe library…" in block
+    assert 'dataset.reviewCart === "1" && window.recipeLibrary?.queueImport(data)' in block
     assert "Refreshing recipe and opening the editor..." in block
     assert "await openImportedRecipeEditorAfterMediaImport(data" in block
     assert "photo_description: photoDescription" in block

@@ -56,6 +56,7 @@
         toggle.setAttribute('aria-expanded','false');
         if (focus) toggle.focus({preventScroll:true});
     }
+    let libraryShopping = false;
     function current() {
         const drawer = find('#shopCart');
         const modal = [...document.querySelectorAll('dialog[open], [aria-modal=true]:not(.recipe-edit-dialog), #recipeSummaryEditor')]
@@ -77,7 +78,9 @@
         if (location.pathname.includes('/master-data/')) return {area:'',title:'Use this editor’s local history'};
         if (visible(find('#settingsLanguagePanel')) || visible(find('#settingsKeyboardShortcutsPanel'))) return {area:'preferences'};
         const active = find('[data-app-page-workspace]:not([hidden])');
-        if (visible(find('#recipesPage'))) return {area:'favorites',record:'library',title:'Recipes · Favorites'};
+        if (visible(find('#recipesPage'))) return libraryShopping
+            ? {area:'shopping',record:'current',title:'Recipes · Current shopping list'}
+            : {area:'favorites',record:'library',title:'Recipes · Favorites'};
         if (visible(find('[data-app-home-dashboard]'))) return {area:'favorites',record:'home',title:'Home · Recent recipes'};
         const area = pages[active?.id] || pages[location.hash.slice(1)] ||
             ({'/meal-planner':'planner','/pantry':'pantry','/stores':'stores','/shopping-lists':'shopping',
@@ -232,6 +235,7 @@
             window.dispatchEvent(new Event('pantry-updated'));
             await window.MasterDataRegistryRefresh?.();
         } else if (target.area === 'shopping') {
+            window.dispatchEvent(new Event('recipe-cart-changed'));
             if (Number.isInteger(result.list_count)) document.querySelectorAll('[data-shopping-list-count]').forEach(el=>el.textContent=result.list_count);
             await Promise.all([window.shoppingList?.ready() && window.shoppingList.refresh(), window.shoppingWorkspace?.refresh()]);
         } else if (target.area==='preferences') {
@@ -345,7 +349,8 @@
         const dest = new URL(input?.url || input,location.href);
         if (dest.origin!==location.origin || dest.pathname==='/api/edit-history') return original.call(this,input,init);
         const addition = dest.pathname==='/api/recipe_preview/shopping-list';
-        const receipt = addition || ['/api/recipe','/api/recipe/ingredient','/api/shopping/estimates'].includes(dest.pathname);
+        const libraryCart = dest.pathname==='/api/recipe-library/cart/apply';
+        const receipt = addition || libraryCart || ['/api/recipe','/api/recipe/ingredient','/api/shopping/estimates'].includes(dest.pathname);
         if (receipt && viewer && token) {
             const extra = new Headers(init?.headers || input?.headers);
             extra.set('X-Edit-Receipt','1');
@@ -361,6 +366,9 @@
             if (marker==='unavailable') toast('Saved. This change can’t be undone.');
             else if (marker) {
                 const [area,key,id] = JSON.parse(marker);
+                if (libraryCart || area==='favorites') libraryShopping = libraryCart;
+                if (libraryCart) toast('Shopping cart updated','undo',()=>moveAddition(id));
+                else if (area==='shopping' || area==='planner') window.dispatchEvent(new Event('recipe-cart-changed'));
                 mayHaveHistory = true;
                 channel?.postMessage(area);
                 // Changes made in the planner or pantry can change an open list's available stock.
@@ -432,6 +440,7 @@
     window.addEventListener('hashchange',update);
     window.addEventListener('popstate',update);
     if (channel) channel.onmessage = ({data})=>{
+        if (data==='shopping' || data==='planner') window.dispatchEvent(new Event('recipe-cart-changed'));
         mayHaveHistory = true;
         if (scope.area===data && !busy) load();
     };

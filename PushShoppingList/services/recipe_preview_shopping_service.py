@@ -37,13 +37,15 @@ def add_preview_to_shopping_list(payload):
         records = ingredient_store.load_recipe_ingredients()
         key = normalize_recipe_url_key(url)
         existing = records.get(key, {})
-        previous_names = existing.get("ingredients", [])
+        previous_names = existing.get("ingredients", []) if existing.get("shopping_active", True) else []
         record = ingredient_store.recipe_ingredients_record(
             url, names, saved_recipe, existing=existing,
         )
         scale = options["scale"]
         scaled = quantities.calculate_scaled_values_locally(base_recipe, scale)
         record.update({
+            "shopping_active": True,
+            "shopping_uses": existing.get("shopping_uses", 0) + int(not existing.get("shopping_active")),
             "quantity": scale,
             "scaled_servings": scaled.get("servings"),
             "scaled_ingredients": scaled.get("ingredients", {}),

@@ -87,7 +87,7 @@ def _item_keys(names):
 
 def _dependencies(records, key, items):
     # Never delete lines another recipe, meal plan or manual quantity still needs.
-    needed = _item_keys(name for other, record in records.items() if other != key
+    needed = _item_keys(name for other, record in records.items() if other != key and record.get("shopping_active", True)
                         for name in record.get("ingredients", []))
     state = load_item_state()
     plans = current_shopping_quantity_sources(items)
@@ -118,7 +118,8 @@ def add_with_history(url, record, options, before):
 
     needed = _dependencies(before["records"], key, before["items"])
     needed.update(_item_keys(record["ingredients"]))
-    old = _item_keys((previous["record"] or {}).get("ingredients", []))
+    prior = previous["record"] or {}
+    old = _item_keys(prior.get("ingredients", [])) if prior.get("shopping_active", True) else set()
     obsolete = old - needed
     removed = [[i, name] for i, name in enumerate(before["items"])
                if ingredients.ingredient_key(name) in obsolete and not ingredients.is_section_header(name)]
@@ -162,6 +163,9 @@ def reverse_shopping_action(payload):
         entry = journal.get(operation)
         if not entry:
             raise RecipePreviewError("This shopping list action is unavailable or has expired.", 404)
+        if entry.get("batch"):
+            from .recipe_library_cart import reverse_batch
+            return reverse_batch(path, journal, entry, undo)
         key = entry["key"]
         url = entry["after"]["record"]["url"]
         if not load_recipe_output(url):

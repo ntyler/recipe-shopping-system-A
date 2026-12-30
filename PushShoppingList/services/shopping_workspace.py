@@ -253,7 +253,7 @@ def current_rows(items, packages, item_state=None):
         yield row
 
 
-def include_current_amounts(rows, *, document=None, editing=False, only=None, inputs=None):
+def include_current_amounts(rows, *, document=None, editing=False, only=None, inputs=None, projection=None):
     """Assign each raw contribution once, even when distinct forms share a buy-as label."""
     from .shopping_estimates import project, quantity_key
     from .shopping_projection_cache import summaries
@@ -275,7 +275,8 @@ def include_current_amounts(rows, *, document=None, editing=False, only=None, in
     if not targets:
         return
     quantities = {}
-    for group in products.load_item_quantity_context(names, for_shopping=True).values():
+    options = {"projection": projection} if projection is not None else {}
+    for group in products.load_item_quantity_context(names, for_shopping=True, **options).values():
         for source in group["sources"]:
             key = source["item_key"]
             index = exact.get(key)

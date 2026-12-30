@@ -248,3 +248,5 @@ body:has(#importSourceSheet[open]) [data-app-content] { overflow: hidden; }
 @media (max-width: 360px) {
     .im-page .im-method { gap: 8px; padding-inline: 9px; }
 }
+.im-page .im-cart { display:flex; gap:10px; align-items:center; min-height:44px; font-weight:600; cursor:pointer; color:var(--app-text-strong); }
+.im-page .im-cart input { width:18px; height:18px; accent-color:var(--app-primary); }

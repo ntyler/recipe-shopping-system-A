@@ -11,6 +11,8 @@ window.recipeLibrary = (() => {
     const sessionKey = key + ":return";
     const viewKey = key + ":view";
     const displayKey = key + ":display";
+    const recentWindow = 30 * 86400000;
+    let viewed = recentRecipeViews();
     const savedSize = Number(safeStorageGet(localStorage, displayKey));
     let pageSize = sizes.includes(savedSize) ? savedSize : 0;
     const get = selector => root.querySelector(selector);
@@ -160,12 +162,14 @@ window.recipeLibrary = (() => {
         new MutationObserver(viewportChanged).observe(tab, {attributes:true, attributeFilter:["hidden"]});
     }
 
-    function remember() {
+    function remember(url) {
         if (grid?.isConnected) updateRange();
+        const index = visible.findIndex(row => row.url === url);
+        const anchor = index < 0 ? first : index;
         const state = JSON.stringify({
             filters, page, order, selecting, selected: [...selected], expanded: [...expanded],
-            scroll: scroller?.scrollTop, anchor:visible[first]?.url,
-            offset:grid?.children[first]?.getBoundingClientRect().top - scroller?.getBoundingClientRect().top,
+            scroll: scroller?.scrollTop, anchor:visible[anchor]?.url,
+            offset:grid?.children[anchor]?.getBoundingClientRect().top - scroller?.getBoundingClientRect().top,
             at: Date.now()
         });
         safeStorageSet(sessionStorage, sessionKey, state);
@@ -237,6 +241,10 @@ window.recipeLibrary = (() => {
             try {
                 const saved = JSON.parse(safeStorageGet(sessionStorage,key + ":library") || "{}");
                 filters = saved.filters || {};
+                if (performance.getEntriesByType("navigation")[0]?.type !== "reload") {
+                    delete filters.collection;
+                    delete filters.favorites;
+                }
                 order = saved.order || "manual";
             } catch { /* Ignore unavailable storage. */ }
         }
@@ -315,6 +323,7 @@ window.recipeLibrary = (() => {
         overview();
         renderRecent(rows);
         render(position?.anchor);
+        if (!tab.hidden) reviewImports();
         if (scroll && scroller) requestAnimationFrame(() => {
             const i = visible.findIndex(row => row.url === position.anchor);
             scroller.scrollTop = i >= 0 ? scroller.scrollTop + grid.children[i].getBoundingClientRect().top -
@@ -329,8 +338,56 @@ window.recipeLibrary = (() => {
         dragged = null;
     }
 
+    function collectionMatch(row, mode) {
+        const inCart = row.cart?.direct || row.cart?.planned;
+        switch (mode) {
+            case "cart": return !!inCart;
+            case "outside": return !inCart;
+            case "imported": {
+                const age = Date.now() - Date.parse(row.imported);
+                return age >= 0 && age <= recentWindow;
+            }
+            case "used": return row.cart?.uses > 0;
+            case "viewed": return viewed[row.url] > Date.now() - recentWindow;
+            case "favorites": return row.favorite;
+            default: return true;
+        }
+    }
+
+    function setCollection(mode) {
+        delete filters.favorites;
+        delete filters.collection;
+        if (mode === "favorites") filters.favorites = true;
+        else if (mode !== "all") filters.collection = mode;
+        page = 0;
+        reordering = false;
+        render();
+    }
+
+    function updateCollection() {
+        const mode = filters.favorites ? "favorites" : filters.collection || "all";
+        const select = get("[data-collection]");
+        for (const option of select.options) {
+            const count = rows.filter(row => collectionMatch(row, option.value)).length;
+            option.text = option.dataset.title + " (" + count + ")";
+        }
+        select.value = mode;
+        for (const el of all("[data-recipe-tab]")) el.setAttribute("aria-pressed", String(el.dataset.recipeTab === mode));
+        const note = get(".rl-view-note");
+        note.textContent = ({
+            imported:"Imported in the last 30 days.",
+            viewed:"Opened on this device in the last 30 days.",
+            used:"Ranked by recorded recipe additions to your shopping cart.",
+            cart:"Includes recipes added directly and through your meal plan."
+        })[mode] || "";
+        note.hidden = !note.textContent;
+        get('[data-order] option[value="manual"]').textContent =
+            ({imported:"Newest imports", viewed:"Last viewed", used:"Most used"})[mode] || "Manual order";
+    }
+
     function matches(row, field, value) {
         switch (field) {
+            case "collection": return collectionMatch(row,value);
             case "query": return recipeSearchMatches(row.search, value);
             case "reviewStatus":
                 if (value === "conflict") return row.conflicts > 0 || row.alternative_conflicts > 0;
@@ -406,6 +463,7 @@ window.recipeLibrary = (() => {
             if (input.value !== (filters[input.name] || "")) input.value = filters[input.name] || "";
         }
         for (const [field,value] of Object.entries(filters)) {
+            if (field === "collection") continue;
             const select = get('#recipeBrowseFilters select[name="' + CSS.escape(field) + '"]');
             const label = select?.selectedOptions[0]?.text || ({
                 favorites:"Favorites", assigned:"Cookbook recipes",
@@ -414,9 +472,7 @@ window.recipeLibrary = (() => {
             chips.append(button(label + " ×", {remove:field}));
         }
         if (chips.childElementCount) chips.append(button("Clear filters", {action:"reset"}));
-        for (const el of all("[data-recipe-tab]")) {
-            el.setAttribute("aria-pressed", String((el.dataset.recipeTab === "favorites") === !!filters.favorites));
-        }
+        updateCollection();
         get("[data-order]").value = order;
         get("[data-display]").value = pageSize || "all";
         get(".rl-reorder").hidden = !reordering;
@@ -456,6 +512,9 @@ window.recipeLibrary = (() => {
         const entries = Object.entries(filters);
         matching = rows.filter(r => entries.every(([field,value]) => matches(r,field,value)));
         if (order !== "manual") matching.sort(compare);
+        else if (filters.collection === "used") matching.sort((a,b) => b.cart.uses - a.cart.uses);
+        else if (filters.collection === "viewed") matching.sort((a,b) => viewed[b.url] - viewed[a.url]);
+        else if (filters.collection === "imported") matching.sort((a,b) => Date.parse(b.imported) - Date.parse(a.imported));
         const pages = pageSize ? Math.ceil(matching.length / pageSize) : 1;
         page = Math.max(0,Math.min(page,pages - 1));
         const start = page * pageSize;
@@ -463,12 +522,15 @@ window.recipeLibrary = (() => {
         safeStorageSet(sessionStorage,key + ":library", JSON.stringify({filters,order}));
         controls();
         grid = get(".rl-grid");
+        grid.classList.toggle("rl-small", visible.length <= 24);
         pendingCards.clear();
         pendingCovers.clear();
         // Keep already requested private thumbnails alive without retaining their forms.
         for (const img of grid.querySelectorAll(".rl-photo img")) img.remove();
         const focus = Math.max(0, visible.findIndex(row => row.url === anchor));
-        first = focus;
+        // Render the rows above the return point too. A card just above the
+        // visible range may be taller than its placeholder in mobile list mode.
+        first = Math.max(0,focus - screenCount());
         last = Math.min(visible.length, focus + screenCount());
         grid.replaceChildren(...visible.map((row, i) => {
             if (i >= first && i < last) return cardFor(row, i);
@@ -487,7 +549,12 @@ window.recipeLibrary = (() => {
         syncSelection();
         get(".rl-empty").hidden = !!visible.length;
         if (!visible.length && rows.length) get(".rl-empty h3").textContent =
-            filters.favorites && !rows.some(r => r.favorite) ? "No favorites yet" : "No matching recipes";
+            filters.favorites && !rows.some(r => r.favorite) ? "No favorites yet" :
+            entries.length === 1 && filters.collection ? ({
+                cart:"No recipes in your cart yet", outside:"Every recipe is in your cart",
+                viewed:"No recently viewed recipes", imported:"No imports in the last 30 days",
+                used:"No recorded cart additions yet"
+            })[filters.collection] : "No matching recipes";
         const count = matching.length;
         const total = count + (count === 1 ? " recipe" : " recipes");
         get(".rl-results").textContent = pageSize && count
@@ -522,6 +589,7 @@ window.recipeLibrary = (() => {
         }
         setRecipeFavoriteButtonState(find("[data-recipe-favorite]"),row.favorite);
         find("h3 a").textContent = row.name;
+        if (!recentTemplate) bindCart(card, row);
         const photo = find(".rl-photo");
         photo.setAttribute("aria-label","View " + row.name);
         if (row.image) {
@@ -613,9 +681,7 @@ window.recipeLibrary = (() => {
         });
         each("form", form => {
             form.elements.url.value = row.url;
-            form.dataset.confirmMessage = form.dataset.removal === "purge"
-                ? "Permanently purge “" + row.name + "” from Current Recipes and every cookbook? This also removes unused shopping-list ingredients and the generated PDF."
-                : "Remove “" + row.name + "” from Current Recipes and clear unused shopping-list ingredients? Cookbook entries will be kept.";
+            form.dataset.confirmMessage = "Permanently purge “" + row.name + "” from the library and every cookbook? This also removes unused shopping-list ingredients and the generated PDF.";
         });
         return card;
     }
@@ -796,6 +862,265 @@ window.recipeLibrary = (() => {
         return scaleChanges.get(url)?.promise;
     }
 
+    function queueImport(data) {
+        const urls = data.created_urls || data.created_recipe_urls || data.recipe_urls ||
+            [data.source_url || data.url || data.recipe_json?.source_url];
+        const imported = [...new Set(urls.filter(Boolean))];
+        if (!imported.length) return false;
+        safeStorageSet(sessionStorage, key + ":import", JSON.stringify({urls:imported, at:Date.now()}));
+        // A hash-only navigation won't reload the freshly imported records.
+        if (location.pathname === "/recipes" && !location.search) {
+            location.hash = "recipesPage";
+            location.reload();
+        } else location.assign("/recipes#recipesPage");
+        return true;
+    }
+
+    function reviewImports() {
+        const raw = safeStorageGet(sessionStorage, key + ":import");
+        if (!raw || !root || tab.hidden) return;
+        safeStorageSet(sessionStorage, key + ":import", "");
+        let pending;
+        try { pending = JSON.parse(raw); } catch { return; }
+        if (Date.now() - pending.at > 600000 || !Array.isArray(pending.urls)) return;
+        const imported = pending.urls.map(url => byUrl.get(url)).filter(Boolean);
+        if (imported.length) openCart(imported);
+    }
+    if (tab) new MutationObserver(reviewImports).observe(tab, {attributes:true, attributeFilter:["hidden"]});
+
+    function bindCart(card, row) {
+        const direct = row.cart?.direct;
+        const planned = row.cart?.planned;
+        const action = card.querySelector(".rl-cart");
+        const label = direct ? "In cart" : planned ? "In meal plan" : "Add to cart";
+        action.querySelector("span").textContent = label;
+        action.classList.toggle("in-cart", !!(direct || planned));
+        action.setAttribute("aria-label", label + " · " + row.name);
+        action.title = direct ? "Adjust or remove these ingredients" :
+            planned ? "Review meal plan ingredients or add an extra batch" : "Review ingredients";
+        for (const item of card.querySelectorAll(".rl-menu [data-cart]")) {
+            item.hidden = item.dataset.cart === "add" ? !!direct : !direct;
+        }
+        card.querySelector('[onclick*="jumpToRecipeViewRecipe"]').hidden = !(direct || planned);
+    }
+
+    function clearSelection() {
+        selecting = false;
+        selected.clear();
+        syncSelection();
+    }
+
+    let cartRevision = 0;
+    async function refreshCart() {
+        if (!root?.isConnected) return;
+        const revision = ++cartRevision;
+        try {
+            const response = await fetch("/api/recipe-library/cart", {cache:"no-store"});
+            const data = await response.json();
+            if (revision !== cartRevision || !data.ok) return;
+            for (const row of rows) {
+                const cart = data.recipes[row.url];
+                if (!cart) continue;
+                row.cart = cart;
+                if (cart.quantity !== row.quantity && !pendingScale(row.url)) syncQuantity(row.url, cart.quantity);
+            }
+            if (["cart","outside","used"].includes(filters.collection)) render();
+            else {
+                updateCollection();
+                for (const card of all(".rl-card")) bindCart(card, byUrl.get(card.dataset.recipeUrl));
+            }
+        } catch {
+            get(".rl-view-note").hidden = false;
+            get(".rl-view-note").textContent = "Couldn’t refresh the cart. Reload to check membership.";
+        }
+    }
+    window.addEventListener("recipe-cart-changed", refreshCart);
+    window.addEventListener("focus", () => { if (root && !tab.hidden) refreshCart(); });
+
+    function dialogFor(title) {
+        const dialog = get(".rl-review");
+        const content = dialog.querySelector(".rl-review-body");
+        const status = dialog.querySelector('[role="status"]');
+        const apply = dialog.querySelector("[data-apply]");
+        dialog.querySelector("h3").textContent = title;
+        content.replaceChildren();
+        status.textContent = "";
+        apply.disabled = true;
+        const closeButtons = dialog.querySelectorAll("[data-close]");
+        for (const close of closeButtons) close.onclick = () => dialog.close();
+        function busy(value) {
+            dialog.oncancel = value ? event => event.preventDefault() : null;
+            for (const close of closeButtons) close.disabled = value;
+            content.inert = value;
+            apply.disabled = value;
+        }
+        const append = (parent, tag, text, cls) => {
+            const el = document.createElement(tag);
+            if (text) el.textContent = text;
+            if (cls) el.className = cls;
+            parent.append(el);
+            return el;
+        };
+        return {dialog, content, status, apply, busy, append};
+    }
+
+    function moveSelection() {
+        const urls = [...selected];
+        const {dialog,content,status,apply,busy,append} = dialogFor("Move to cookbook");
+        const label = append(content, "label", "Destination for " + urls.length + " selected");
+        const select = append(label, "select");
+        for (const book of cardTemplate.querySelectorAll("[data-popup=book] button[data-cookbook-id]:not(.rl-danger)")) {
+            select.add(new Option(book.dataset.cookbookName, book.dataset.cookbookId));
+        }
+        apply.textContent = "Move recipes";
+        apply.disabled = !select.options.length;
+        apply.onclick = async () => {
+            busy(true);
+            const form = new FormData();
+            form.set("cookbook_id", select.value);
+            form.set("overwrite_existing", "1");
+            for (const url of urls) form.append("recipe_urls", url);
+            try {
+                await submitCookbookApi("/api/cookbooks/move_recipes", form);
+                dialog.close();
+                clearSelection();
+                await finishRecipeLogCookbookChange("Recipes moved.");
+            } catch (error) { status.textContent = error.message; }
+            finally { busy(false); }
+        };
+        dialog.showModal();
+    }
+
+    function openCart(chosen, action = "add", bulk = false) {
+        if (!chosen.length) return;
+        const removing = action === "remove";
+        const {dialog,content,status,apply,busy,append} = dialogFor(
+            removing ? "Remove from cart" : action === "add" ? "Add to shopping cart" : "Review shopping cart");
+        const recipes = [];
+        append(content, "p", removing
+            ? "Only direct recipe quantities will be removed. Your recipes, manual items and meal plans stay saved."
+            : "Review quantities for your current shopping list. Original recipes stay unchanged.");
+        const list = append(content, "div", "", "rl-review-recipes");
+        const totals = append(content, "div", "", "rl-review-lines");
+        let timer, token, revision = 0;
+        const payload = () => recipes.filter(r => r.action !== "skip").map(({url,action,quantity}) => ({url,action,quantity}));
+        async function send(endpoint, body) {
+            const response = await fetch("/api/recipe-library/cart/" + endpoint, {
+                method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)
+            });
+            const result = await response.json();
+            if (!response.ok || !result.ok) throw new Error(result.error || "Unable to update cart.");
+            return result;
+        }
+        function review() {
+            const generation = ++revision;
+            clearTimeout(timer);
+            apply.disabled = true;
+            totals.replaceChildren();
+            const active = payload();
+            if (!active.length) {
+                status.textContent = removing ? "No direct quantities to remove." : "Choose a recipe to add or adjust.";
+                return;
+            }
+            if (active.some(r => !(r.quantity > 0 && r.quantity <= 1000))) {
+                status.textContent = "Choose a positive amount up to 1,000 batches.";
+                return;
+            }
+            status.textContent = "Checking cart and pantry…";
+            timer = setTimeout(async () => {
+                try {
+                    const result = await send("review",{recipes:active});
+                    if (!dialog.open || revision !== generation) return;
+                    token = result.token;
+                    if (result.lines.length) {
+                        append(totals, "h4", "Cart totals after changes");
+                        for (const line of result.lines) {
+                            const el = append(totals, "div");
+                            append(el, "strong", line.name);
+                            append(el, "b", line.buy ? "Buy " + line.buy : "Check amount");
+                            append(el, "small", "Have " + line.have + " · Need " + line.need + (line.reason ? " · " + line.reason : ""));
+                        }
+                    }
+                    status.textContent = active.length + (active.length === 1 ? " recipe" : " recipes") +
+                        " · " + result.added + (result.added === 1 ? " new item" : " new items") +
+                        " · " + result.removed + " removed";
+                    apply.disabled = false;
+                } catch (error) {
+                    if (revision === generation) status.textContent = error.message;
+                }
+            }, 180);
+        }
+        for (const row of chosen) {
+            const {direct, planned} = row.cart || {};
+            const item = append(list,"section");
+            append(item,"strong",row.name);
+            if (planned) append(item,"small","Meal plan quantities are kept separately.");
+            if (removing && !direct) {
+                append(item,"small","No direct quantity to remove.");
+                continue;
+            }
+            if (!removing && !Object.keys(row.ingredients).length && !direct) {
+                append(item,"small","No ingredients available. Complete this recipe first.");
+                continue;
+            }
+            if (row.review && !removing) append(item,"small","Food Review · " + row.review +
+                " to check" + (row.conflicts ? " · " + row.conflicts + " conflicts" : ""), "rl-warning");
+            const base = row.base_serving_count || 1;
+            const current = row.quantity || 1;
+            const entry = {url:row.url, quantity:current, action:removing ? "remove" :
+                direct ? (action === "add" ? "skip" : action === "another" ? "another" : "adjust") :
+                planned ? "skip" : "add"};
+            recipes.push(entry);
+            if (removing) {
+                append(item,"small","Remove " + formatRecipeScaledNumber(current) + "× from this list");
+                continue;
+            }
+            const fields = append(item,"div","","rl-cart-fields");
+            const select = append(fields,"select");
+            select.setAttribute("aria-label","Shopping action for " + row.name);
+            const choices = direct ? {skip:"Already in cart · Skip",adjust:"Adjust quantity",another:"Add another batch",remove:"Remove from cart"}
+                : {add:planned ? "Add extra quantity" : "Add to cart",skip:planned ? "Meal plan · Skip" : "Skip"};
+            for (const [value,title] of Object.entries(choices)) select.add(new Option(title,value));
+            select.value = entry.action;
+            const label = append(fields,"label",row.base_serving_count ? "Servings" : "Batches");
+            const field = append(label,"input");
+            field.type = "number";
+            field.inputMode = "decimal";
+            field.min = "0";
+            field.step = "any";
+            field.max = String(base*1000);
+            function display() {
+                entry.action = select.value;
+                entry.quantity = current + Number(entry.action === "another");
+                field.value = formatRecipeScaledNumber(entry.quantity * base);
+                field.disabled = !["add","adjust"].includes(entry.action);
+            }
+            display();
+            select.onchange = () => { display(); review(); };
+            field.oninput = () => { entry.quantity = field.valueAsNumber / base; review(); };
+        }
+        apply.textContent = removing ? "Remove from cart" : "Update cart";
+        apply.onclick = async () => {
+            busy(true);
+            try {
+                const result = await send("apply", {recipes:payload(), token});
+                dialog.close();
+                if (bulk) clearSelection();
+                for (const badge of document.querySelectorAll("[data-shopping-list-count]")) badge.textContent = result.list_count;
+                await Promise.allSettled([refreshCart(), window.shoppingWorkspace?.refresh(),
+                    window.shoppingList?.ready() && window.shoppingList.refresh()]);
+            } catch (error) {
+                status.textContent = error.message;
+            } finally {
+                busy(false);
+                if (dialog.open) apply.disabled = true;
+            }
+        };
+        dialog.onclose = () => { clearTimeout(timer); revision++; };
+        dialog.showModal();
+        review();
+    }
+
     function details(card, open) {
         card.classList.toggle("expanded",open);
         card.querySelector(".rl-details").hidden = !open;
@@ -808,6 +1133,8 @@ window.recipeLibrary = (() => {
             if (el.checked) selected.add(el.dataset.recipeUrl);
             else selected.delete(el.dataset.recipeUrl);
             syncSelection();
+        } else if (el.matches("[data-collection]")) {
+            setCollection(el.value);
         } else if (el.matches("[data-display]")) {
             pageSize = sizes.includes(Number(el.value)) ? Number(el.value) : 0;
             safeStorageSet(localStorage, displayKey, String(pageSize || "all"));
@@ -833,7 +1160,9 @@ window.recipeLibrary = (() => {
         if (d.star) return rate(row,Number(d.star));
         if (d.move) return move(row,row.position + Number(d.move));
         if (d.remove) return filter(d.remove,"");
-        if (d.recipeTab) return filter("favorites",d.recipeTab === "favorites");
+        if (d.recipeTab) return setCollection(d.recipeTab);
+        if (d.cart) return openCart(row ? [row] : rows.filter(r => selected.has(r.url)), d.cart, !row);
+        if (d.action === "move-selection") return moveSelection();
         if (d.view) {
             reordering = false;
             view = d.view;
@@ -1068,6 +1397,7 @@ window.recipeLibrary = (() => {
         row.favorite = favorite;
         all('[data-total="favorites"]').forEach(el => el.textContent = rows.filter(r => r.favorite).length);
         if (filters.favorites) render();
+        else updateCollection();
     }
 
     function reveal(url) {
@@ -1094,10 +1424,16 @@ window.recipeLibrary = (() => {
     window.addEventListener('pantry-food-rules', invalidate);
     window.addEventListener('storage', event => {
         if (event.key === 'ingredient-master-data-version') invalidate();
+        if (event.key === key + ":viewed" && root?.isConnected) {
+            viewed = recentRecipeViews();
+            if (filters.collection === "viewed") render();
+            else updateCollection();
+        }
     });
     window.addEventListener("pageshow", event => {
         if (!event.persisted || !root) return;
         safeStorageSet(sessionStorage,sessionKey,"");
+        viewed = recentRecipeViews();
         invalidate();
     });
     function returnToCard(url) {
@@ -1111,5 +1447,5 @@ window.recipeLibrary = (() => {
         renderRecent(JSON.parse(index.textContent));
         index.remove();
     }
-    return {mount,batch,syncFavorite,reveal,selectionWarning,invalidate,remember,returnToCard,syncQuantity,pendingScale};
+    return {mount,batch,syncFavorite,reveal,selectionWarning,invalidate,remember,returnToCard,syncQuantity,pendingScale,queueImport};
 })();

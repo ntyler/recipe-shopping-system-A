@@ -840,13 +840,11 @@ def run_recipe_import_job(job_id, payload):
 
 
 def run_menu_generate_recipes_job(job_id, payload):
-    from PushShoppingList.routes.recipe_routes import add_items
     from PushShoppingList.routes.recipe_routes import apply_imported_recipe_category_routine
     from PushShoppingList.routes.recipe_routes import ensure_menu_recipe_serving_basis_estimate
     from PushShoppingList.routes.recipe_routes import import_recipe_title
     from PushShoppingList.routes.recipe_routes import load_editable_recipe
     from PushShoppingList.routes.recipe_routes import record_recipe_import_activity
-    from PushShoppingList.scripts.sort_ingredients import main as sort_ingredients
     from PushShoppingList.services.recipe_ingredient_service import save_ingredients_for_recipes
     from PushShoppingList.services.recipe_edit_service import load_recipe_output
     from PushShoppingList.services.recipe_extract_service import OPENAI_MENU_FAST_RECIPE_MODEL_ENV_VAR
@@ -1433,7 +1431,6 @@ def run_menu_generate_recipes_job(job_id, payload):
         batch_ingredient_records = []
         batch_name_records = []
         batch_recipe_urls = []
-        batch_shopping_items = []
         batch_result = batch_result if isinstance(batch_result, dict) else {}
         validate_started = time.perf_counter()
         result_items = batch_result.get("items") if isinstance(batch_result.get("items"), dict) else {}
@@ -1698,7 +1695,6 @@ def run_menu_generate_recipes_job(job_id, payload):
                 saved_count += 1
                 ingredients = result.get("ingredients") if isinstance(result.get("ingredients"), list) else []
                 if ingredients:
-                    batch_shopping_items.extend(ingredients)
                     batch_ingredient_records.append({
                         "url": recipe_url,
                         "ingredients": ingredients,
@@ -1780,8 +1776,6 @@ def run_menu_generate_recipes_job(job_id, payload):
             )
             index_started = time.perf_counter()
             with workspace_write_lock("recipe-imports"):
-                if batch_shopping_items:
-                    add_items(batch_shopping_items)
                 if batch_ingredient_records:
                     save_ingredients_for_recipes(batch_ingredient_records)
                 if batch_name_records:
@@ -1951,17 +1945,6 @@ def run_menu_generate_recipes_job(job_id, payload):
                 "failed_items": failed_items + nutrition_failed_count,
                 "failed_recipe_items": failed_recipe_items,
             },
-        )
-        sort_started = time.perf_counter()
-        raise_if_menu_enrichment_cancelled("before_sort_ingredients")
-        with workspace_write_lock("recipe-imports"):
-            sort_ingredients()
-        log_menu_enrichment_stage(
-            "update_indexes",
-            job_id=job_id,
-            mode=enrichment_mode,
-            operation="sort_ingredients",
-            elapsed=f"{time.perf_counter() - sort_started:.3f}s",
         )
 
     raise_if_menu_enrichment_cancelled("before_complete_or_followup")
@@ -4125,7 +4108,6 @@ def run_cookbook_infer_missing_details_job(job_id, payload):
 def run_import_urls_job(job_id, payload, menu_extract=False):
     from PushShoppingList.routes.recipe_routes import IMPORT_CATEGORY_STATUS_MESSAGE
     from PushShoppingList.routes.recipe_routes import NO_INGREDIENTS_ERROR
-    from PushShoppingList.routes.recipe_routes import add_items
     from PushShoppingList.routes.recipe_routes import apply_imported_recipe_category_routine
     from PushShoppingList.routes.recipe_routes import commit_menu_import_result
     from PushShoppingList.routes.recipe_routes import create_source_url_pdf
@@ -4143,7 +4125,6 @@ def run_import_urls_job(job_id, payload, menu_extract=False):
     from PushShoppingList.routes.recipe_routes import save_ingredients_for_recipe
     from PushShoppingList.routes.recipe_routes import save_recipe_url_name
     from PushShoppingList.routes.recipe_routes import schedule_generated_recipe_pdf_creation
-    from PushShoppingList.scripts.sort_ingredients import main as sort_ingredients
     from PushShoppingList.services.recipe_url_service import add_recipe_urls
 
     raw_urls = payload.get("urls")
@@ -4457,7 +4438,6 @@ def run_import_urls_job(job_id, payload, menu_extract=False):
             current_step="Inferring ingredients",
         )
         with workspace_write_lock("recipe-imports"):
-            add_items(ingredients)
             save_ingredients_for_recipe(url, ingredients, result)
             if result.get("display_name") or result.get("recipe_title"):
                 save_recipe_url_name(url, result.get("display_name") or result.get("recipe_title"))
@@ -4521,9 +4501,6 @@ def run_import_urls_job(job_id, payload, menu_extract=False):
             completed_items=len(created_urls),
             failed_items=failed_items,
         )
-        with workspace_write_lock("recipe-imports"):
-            sort_ingredients()
-
     visible_elapsed = import_menu_url_elapsed_seconds(menu_import_started_at) if menu_extract else 0
     final_total = max(total, len(created_urls) + failed_items) if menu_extract else total
     menu_imported_count = len(created_urls)

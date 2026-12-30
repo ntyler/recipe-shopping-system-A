@@ -11260,6 +11260,11 @@ def resolved_recipe_shopping_item_names(recipe_data, selections=None):
 
 
 def sync_saved_recipe_with_shopping_list(recipe_data, previous_ingredients):
+    records = load_recipe_ingredients()
+    key = normalize_recipe_url_key(recipe_data.get("source_url", ""))
+    if not records.get(key, {}).get("shopping_active", True):
+        sync_meal_recipe_ingredients(recipe_data.get("source_url"), recipe_data)
+        return
     selections = saved_recipe_shopping_selections(recipe_data, persist=True)
     ingredients = resolved_recipe_shopping_item_names(recipe_data, selections)
 
@@ -11268,7 +11273,7 @@ def sync_saved_recipe_with_shopping_list(recipe_data, previous_ingredients):
 
     remove_unused_ingredients_from_shopping_list(
         previous_ingredients,
-        load_recipe_ingredients(),
+        records,
     )
     sort_ingredients()
     sync_meal_recipe_ingredients(recipe_data.get("source_url"), recipe_data)
@@ -11767,6 +11772,7 @@ def update_recipe_ingredient_record(
     *,
     sync_master=True,
 ):
+    from .recipe_ingredient_service import shopping_fields
     data = load_recipe_ingredients()
     key = normalize_recipe_url_key(url)
     existing = data.get(key, {})
@@ -11781,6 +11787,7 @@ def update_recipe_ingredient_record(
         if shopping_item_name(item)
     ]
     record = {
+        **shopping_fields(existing),
         "url": url,
         "quantity": quantity,
         "name": existing.get("name") or recipe_data.get("display_name") or recipe_data.get("recipe_title"),

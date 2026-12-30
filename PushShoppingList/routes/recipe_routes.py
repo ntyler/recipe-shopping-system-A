@@ -28,7 +28,6 @@ from flask import url_for
 from werkzeug.utils import secure_filename
 
 from PushShoppingList.scripts.sort_ingredients import main as sort_ingredients
-from PushShoppingList.services.extraction_progress_service import batch_has_success
 from PushShoppingList.services.extraction_progress_service import batch_is_finished
 from PushShoppingList.services.extraction_progress_service import finish_progress
 from PushShoppingList.services.extraction_progress_service import is_cancel_requested
@@ -948,6 +947,7 @@ def menu_stub_recipe_payload(recipe_result, recipe_url, cookbook):
     cookbook = cookbook if isinstance(cookbook, dict) else {}
     payload.update({
         "source_url": recipe_url,
+        "imported_at": payload.get("imported_at") or datetime.now(timezone.utc).isoformat(),
         "recipe_record_url": recipe_url,
         "source_type": "menu_item_inferred",
         "source_import_type": "menu_url_import",
@@ -1747,7 +1747,6 @@ def extract_recipe_route():
             ingredients = result.get("ingredients", [])
 
             if result.get("ok") and ingredients:
-                add_items(ingredients)
                 save_ingredients_for_recipe(url, ingredients, result)
                 if result.get("display_name") or result.get("recipe_title"):
                     save_recipe_url_name(url, result.get("display_name") or result.get("recipe_title"))
@@ -1772,9 +1771,6 @@ def extract_recipe_route():
                 mark_url_failed(job_id, urls, index, result.get("error") or NO_INGREDIENTS_ERROR)
         except Exception as exc:
             mark_url_failed(job_id, urls, index, str(exc))
-
-    if extracted_any:
-        sort_ingredients()
 
     finish_progress(job_id, ok=extracted_any)
 
@@ -2009,7 +2005,6 @@ def commit_media_import_result(result, cookbook, recipe_url="", context="media-u
         result["source_url"] = recipe_url
 
     if result.get("ok") and ingredients:
-        add_items(ingredients)
         save_ingredients_for_recipe(recipe_url, ingredients, result)
         if result.get("display_name") or result.get("recipe_title"):
             save_recipe_url_name(recipe_url, result.get("display_name") or result.get("recipe_title"))
@@ -2047,7 +2042,6 @@ def commit_media_import_result(result, cookbook, recipe_url="", context="media-u
             }
 
         record_recipe_import_activity(recipe_url, result, context)
-        sort_ingredients()
         return result
 
     if result.get("ok"):
@@ -2147,7 +2141,6 @@ def commit_menu_import_result(
                 "nutrition": recipe_payload.get("nutrition", {}),
             }
         else:
-            add_items(ingredients)
             save_ingredients_for_recipe(recipe_url, ingredients, recipe_result)
         if is_stub:
             sync_recipe_master_records(recipe_url, recipe_data=recipe_result)
@@ -2194,9 +2187,6 @@ def commit_menu_import_result(
         record_recipe_import_activity(recipe_url, recipe_result, context)
         committed.append(recipe_url)
         existing_keys.add(recipe_key)
-
-    if committed and any(not menu_import_result_is_stub(recipe_result) for recipe_result in recipes):
-        sort_ingredients()
 
     if new_recipe_entries:
         _menu_progress(
@@ -3616,7 +3606,6 @@ def api_extract_recipe_route():
 
             return jsonify(with_openai_usage_dashboard(result)), 400
 
-        add_items(ingredients)
         save_ingredients_for_recipe(url, ingredients, result)
         if result.get("display_name") or result.get("recipe_title"):
             save_recipe_url_name(url, result.get("display_name") or result.get("recipe_title"))
@@ -4088,6 +4077,16 @@ def api_reorder_recipe_urls_route():
         normalize_recipe_url_key(url): url
         for url in current_urls
     }
+    # A recipe retained only in a cookbook also needs a persistent position
+    # when the user reorders it. Restore its index entry without adding groceries.
+    missing = {normalize_recipe_url_key(url) for url in requested_urls} - current_by_key.keys()
+    if missing:
+        from PushShoppingList.services import recipe_library_cart, recipe_url_service
+        restored = [row for row in recipe_library_cart.library_rows([])
+                    if normalize_recipe_url_key(row["url"]) in missing]
+        if restored:
+            recipe_url_service.save_recipe_url_names(restored)
+            current_by_key.update({normalize_recipe_url_key(row["url"]): row["url"] for row in restored})
     ordered_urls = []
     seen = set()
 
@@ -5330,6 +5329,30 @@ def api_recipe_preview_shopping_history():
         return jsonify(ok=False, error=str(error)), error.status
 
 
+@recipe_bp.get("/api/recipe-library/cart")
+def recipe_library_cart_status():
+    from PushShoppingList.services import recipe_library_cart
+    response = jsonify(ok=True, recipes=recipe_library_cart.status())
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@recipe_bp.post("/api/recipe-library/cart/<action>")
+def recipe_library_cart_action(action):
+    from PushShoppingList.services import recipe_library_cart, workspace_history
+    from PushShoppingList.services.recipe_preview_service import RecipePreviewError
+    if action not in ("review", "apply"):
+        abort(404)
+    try:
+        result = recipe_library_cart.review(request.get_json(silent=True), commit=action == "apply")
+        if result.get("operation_id"):
+            workspace_history.record("shopping", "current", "Current shopping list",
+                                     "Update recipe ingredients in cart", {"operation": result["operation_id"]})
+        return jsonify(result)
+    except RecipePreviewError as error:
+        return jsonify(ok=False, error=str(error)), error.status
+
+
 @recipe_bp.route("/api/recipe_preview/shopping-list", methods=["POST"])
 def api_recipe_preview_shopping_list_route():
     from PushShoppingList.services.recipe_preview_service import RecipePreviewError
@@ -5697,9 +5720,6 @@ def finish_batch_if_ready(job_id, progress):
 
     if not batch_is_finished(progress):
         return
-
-    if batch_has_success(progress):
-        sort_ingredients()
 
     finish_progress(job_id, ok=not any(
         item.get("state") == "failed"

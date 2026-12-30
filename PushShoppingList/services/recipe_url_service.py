@@ -289,7 +289,7 @@ def save_recipe_url_name(url, name):
 
     with url_file_lock:
         meta = load_recipe_url_meta()
-        recipe_meta = meta.get(key, {})
+        recipe_meta = meta.get(key, {"shopping_active": False})
 
         if name:
             recipe_meta["name"] = name
@@ -318,7 +318,7 @@ def save_recipe_url_names(records):
     with url_file_lock:
         meta = load_recipe_url_meta()
         for key, name in cleaned_records:
-            recipe_meta = meta.get(key, {})
+            recipe_meta = meta.get(key, {"shopping_active": False})
             if name:
                 recipe_meta["name"] = name
             else:

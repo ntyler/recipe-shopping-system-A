@@ -1,0 +1,230 @@
+"""Project saved recipes onto the current shopping list without editing recipe files."""
+from copy import deepcopy
+import hashlib
+import json
+from time import time
+import uuid
+
+from . import cookbook_service as books
+from . import meal_plan_shopping_service as plans
+from . import pantry_balance
+from . import recipe_edit_service as editor
+from . import recipe_ingredient_service as ingredients
+from . import recipe_preview_history_service as history
+from . import recipe_quantity_service as quantities
+from . import recipe_url_service as urls
+from . import shopping_list_service as shopping
+from . import shopping_totals, shopping_workspace
+from .ingredient_option_service import resolve_ingredient_requirements, shopping_item_name
+from .recipe_preview_service import RecipePreviewError
+
+key_for = urls.normalize_recipe_url_key
+
+
+def library_rows(rows):
+    # Older "clear current recipes" actions left the saved recipes in their
+    # cookbooks. Include those without resurrecting purged, unreferenced files.
+    indexed = {key_for(row["url"]): row for row in rows}
+    for key, record in books.cookbook_recipe_index()["records_by_key"].items():
+        if key not in indexed and editor.load_recipe_output_metadata(record["url"]):
+            indexed[key] = dict(url=record["url"], name=record["name"],
+                                type=urls.recipe_url_type(record["url"]), quantity=1)
+    return list(indexed.values())
+
+
+def _planned():
+    return {key_for(source["recipe_url"]) for record in plans.load_shopping_plans()["lists"]
+            if record["id"] == "current" for source in record["contributions"]
+            if source.get("recipe_url") and source.get("items") and not source.get("added_by_user")}
+
+
+def _direct(record, items):
+    if not record.get("shopping_active", True):
+        return False
+    return bool(items.intersection(history._item_keys(record.get("ingredients", []))))
+
+
+def _stored_keys(items):
+    # Stored names are already normalized. Parsing them as recipe text again
+    # would strip "(extra)" from separately tracked manual purchases.
+    return {ingredients.ingredient_key(item) for item in items if not ingredients.is_section_header(item)}
+
+
+def status(rows=None):
+    records = urls.load_recipe_url_meta()
+    items = _stored_keys(shopping.load_items())
+    planned = _planned()
+    result = {}
+    for row in rows if rows is not None else library_rows(urls.recipe_url_rows()):
+        key = key_for(row["url"])
+        record = records.get(key, {})
+        result[row["url"]] = dict(direct=_direct(record, items), planned=key in planned,
+                                  uses=record.get("shopping_uses", 0),
+                                  quantity=row["quantity"])
+    return result
+
+
+def _lines(state, touched):
+    item_state = history.load_item_state()
+    rows = shopping_totals.current_groups(state["items"], item_state)
+    inputs = {}
+    shopping_workspace.include_current_amounts(rows, inputs=inputs, projection=state)
+    rows = shopping_totals.purchase_rows(rows, inputs, item_state)
+    pantry_balance.reconcile(rows, "current")
+    return [dict(name=row["name"], **{field: row["pantry"][field] for field in ("need", "have", "buy", "reason")})
+            for row in rows if touched.intersection(history._item_keys(row.get("members") or [row["name"]]))
+            or any(key_for(s.get("url") or "") in state["selected"] for s in row.get("sources", []))]
+
+
+def _project(before, selections):
+    library = {key_for(row["url"]): row["url"] for row in library_rows(urls.recipe_url_rows())}
+    registered = {key_for(url) for url in before["urls"]}
+    after = deepcopy(before)
+    after["selected"] = set()
+    current = _stored_keys(before["items"])
+    planned = _planned()
+    # A pre-existing plain-text line can be a manual item even without a
+    # quantity record. Keep that ownership across overlapping recipe additions.
+    standalone = current - history._dependencies(before["records"], None, before["items"])
+    for record in before["records"].values():
+        if record.get("shopping_active"):
+            standalone.update(current.intersection(record.get("shopping_keep", [])))
+    old, added, changes = set(), [], []
+    for selection in selections:
+        if not isinstance(selection, dict) or not isinstance(selection.get("url"), str):
+            raise RecipePreviewError("Invalid recipe selection.")
+        key = key_for(selection["url"])
+        url = library.get(key)
+        if not url:
+            raise RecipePreviewError("A selected recipe is no longer in this library.", 404)
+        if key in after["selected"]:
+            raise RecipePreviewError("Select each recipe only once.")
+        after["selected"].add(key)
+        prior = before["records"].get(key, {})
+        direct = _direct(prior, current)
+        action = selection.get("action")
+        if action not in ("add", "adjust", "remove", "another"):
+            raise RecipePreviewError("Choose a shopping action.")
+        if (action == "add") == direct:
+            raise RecipePreviewError("Cart membership changed. Reopen the recipe selection.", 409)
+        if direct:
+            old.update(history._item_keys(prior["ingredients"]))
+        scale = urls.normalize_recipe_quantity(selection.get("quantity", 1), default=None)
+        if action == "another":
+            scale = urls.normalize_recipe_quantity(prior.get("quantity", 1)) + 1
+        if scale is None or scale > 1000:
+            raise RecipePreviewError("Choose a recipe scale above zero and at most 1000.")
+        if action == "remove":
+            record = dict(prior, shopping_active=False)
+            record.pop("shopping_preview_recipe", None)
+            record.pop("shopping_keep", None)
+        else:
+            snapshot = prior.get("shopping_preview_recipe") if direct else None
+            recipe = snapshot or editor.load_recipe_output(url)
+            if not recipe:
+                raise RecipePreviewError("The saved recipe is unavailable.", 404)
+            choices = editor.saved_recipe_shopping_selections(recipe) if not snapshot else {}
+            resolved = resolve_ingredient_requirements(recipe, choices)
+            if resolved["selection_needed"]:
+                raise RecipePreviewError("Choose ingredient alternatives in Recipe Preview first.")
+            names = ingredients.unique_ingredients([shopping_item_name(i) for i in resolved["items"]])
+            if not names:
+                raise RecipePreviewError("Add ingredients to this recipe in the editor first.")
+            record = (dict(prior) if direct else
+                      ingredients.recipe_ingredients_record(url, names, recipe, existing=prior))
+            record["shopping_keep"] = sorted(standalone.intersection(_stored_keys(names)))
+            scaled = quantities.calculate_scaled_values_locally(recipe, scale, choices)
+            record.update(url=url, shopping_active=True, ingredients=names, quantity=scale,
+                          shopping_uses=prior.get("shopping_uses", 0) + int(action in ("add", "another")),
+                          scaled_servings=scaled["servings"], scaled_ingredients=scaled["ingredients"],
+                          scaling_model=quantities.RECIPE_SCALING_MODEL)
+            if not snapshot:
+                record.pop("shopping_preview_recipe", None)
+            if key not in registered:
+                after["urls"].append(url)
+            added.extend(names)
+        ingredients.normalize_recipe_fraction_fields(record)
+        after["records"][key] = record
+        changes.append(dict(url=url, action=action, planned=key in planned, quantity=record.get("quantity"),
+                            servings=record.get("scaled_servings"), ingredients=len(record["ingredients"])))
+    # After an external cart clear, a shared item must not bring a previously
+    # emptied recipe back into the next batch's quantity calculation.
+    incoming = _stored_keys(added)
+    for key, record in after["records"].items():
+        if key in after["selected"] or not record.get("shopping_active", True):
+            continue
+        prior_keys = _stored_keys(record.get("ingredients", []))
+        if prior_keys & incoming and not prior_keys & current:
+            record["shopping_active"] = False
+            record.pop("shopping_keep", None)
+            record.pop("shopping_preview_recipe", None)
+    protected = history._dependencies(after["records"], None, before["items"]) if old else set()
+    obsolete = old - protected - standalone
+    after["items"] = [name for name in before["items"] if ingredients.is_section_header(name)
+                      or ingredients.ingredient_key(name) not in obsolete]
+    after["items"].extend(name for name in ingredients.unique_ingredients(added)
+                          if ingredients.ingredient_key(name) not in current)
+    if obsolete:
+        after["items"] = ingredients.remove_empty_sections(after["items"])
+    lines = _lines(after, old | incoming) if added else []
+    return after, dict(changes=changes, lines=lines, added=len(incoming - current),
+                       removed=len(obsolete & current), list_count=history._count(after["items"]))
+
+
+def _snapshot(state, keys):
+    return dict(recipes={key: history._slice(state, key) for key in keys}, items=state["items"])
+
+
+def review(body, *, commit=False):
+    selections = body.get("recipes") if isinstance(body, dict) else None
+    if not isinstance(selections, list) or not selections:
+        raise RecipePreviewError("Select at least one recipe.")
+    with shopping.SHOPPING_LIST_LOCK, urls.url_file_lock:
+        path, journal = history._journal()
+        before = history.load_shopping_state()
+        after, summary = _project(before, selections)
+        selected = after.pop("selected")
+        keys = sorted(selected | {key for key, record in after["records"].items()
+                                  if record != before["records"].get(key)})
+        source, target = _snapshot(before, keys), _snapshot(after, keys)
+        token = hashlib.sha256(json.dumps([source, target, summary], sort_keys=True).encode()).hexdigest()
+        if not commit:
+            return dict(ok=True, token=token, **summary)
+        if body.get("token") != token:
+            raise RecipePreviewError("The list or recipe changed. Review quantities again.", 409)
+        if source == target:
+            return dict(ok=True, **summary)
+        operation = uuid.uuid4().hex
+        journal[operation] = dict(batch=keys, expires=time() + history.RECEIPT_LIFETIME, applied=True,
+                                  before=source, after=target)
+        history._save(before, after, path, dict(list(journal.items())[-history.RECEIPT_LIMIT:]))
+        return dict(ok=True, operation_id=operation, **summary)
+
+
+def reverse_batch(path, journal, entry, undo):
+    before = history.load_shopping_state()
+    source, target = (entry["after"], entry["before"]) if undo else (entry["before"], entry["after"])
+    current = _snapshot(before, entry["batch"])
+    if entry["applied"] != undo and current == target:
+        return dict(ok=True, list_count=history._count(before["items"]))
+    if current != source or entry["applied"] != undo:
+        raise RecipePreviewError("Shopping items changed. Refresh before retrying.", 409)
+    after = deepcopy(before)
+    for key, part in target["recipes"].items():
+        if part["record"] is None:
+            after["records"].pop(key, None)
+        else:
+            after["records"][key] = part["record"]
+        if part["url"] != source["recipes"][key]["url"]:
+            if part["url"]:
+                after["urls"].append(part["url"])
+            else:
+                after["urls"].remove(source["recipes"][key]["url"])
+    needed = history._dependencies(after["records"], None, before["items"])
+    if (_stored_keys(before["items"]) - _stored_keys(target["items"])) & needed:
+        raise RecipePreviewError("Another source now needs these items. Refresh and review the cart.", 409)
+    after["items"] = target["items"]
+    entry["applied"] = not undo
+    history._save(before, after, path, journal)
+    return dict(ok=True, list_count=history._count(after["items"]))
+

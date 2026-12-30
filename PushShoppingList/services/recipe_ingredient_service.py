@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 from PushShoppingList.services.recipe_extract_service import (
@@ -75,12 +76,31 @@ def save_recipe_ingredients(data):
     )
 
 
+def shopping_fields(existing):
+    # Pre-library records were created by adding a recipe to the active list.
+    # A new saved recipe, including a draft saved in the editor, starts inactive.
+    return {
+        "shopping_active": existing.get("shopping_active", bool(existing.get("ingredients"))),
+        **{k: existing[k] for k in ("shopping_uses", "library_imported_at", "shopping_keep")
+           if k in existing},
+    }
+
+
+def shopping_recipes(rows, records=None):
+    # Legacy URL-only shopping entries can have a saved output without an
+    # ingredient index. Keep their previous projections until explicitly changed.
+    records = load_recipe_ingredients() if records is None else records
+    return [row for row in rows
+            if records.get(normalize_recipe_url_key(row["url"]), {}).get("shopping_active", True)]
+
+
 def recipe_ingredients_record(url, ingredients, recipe_metadata=None, existing=None, user=None):
     url = str(url or "").strip()
     recipe_metadata = recipe_metadata if isinstance(recipe_metadata, dict) else {}
     existing = existing if isinstance(existing, dict) else {}
     cover_image = recipe_metadata.get("cover_image") or existing.get("cover_image")
     record = {
+        **shopping_fields(existing),
         "url": url,
         "quantity": existing.get("quantity", 1),
         "name": existing.get("name") or recipe_metadata.get("display_name") or recipe_metadata.get("recipe_title"),
@@ -159,7 +179,7 @@ def truthy(value):
     return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
-def save_ingredients_for_recipe(url, ingredients, recipe_metadata=None):
+def save_ingredients_for_recipe(url, ingredients, recipe_metadata=None, *, add_to_cart=False):
     url = str(url or "").strip()
 
     if not url:
@@ -174,6 +194,10 @@ def save_ingredients_for_recipe(url, ingredients, recipe_metadata=None):
         existing=data.get(key, {}),
         user=current_public_user(),
     )
+    if add_to_cart:
+        data[key]["shopping_active"] = True
+    else:
+        data[key].setdefault("library_imported_at", datetime.now(timezone.utc).isoformat())
     save_recipe_ingredients(data)
     sync_recipe_master_records(url, ingredients=ingredients, recipe_data=recipe_metadata)
 
@@ -204,6 +228,7 @@ def save_ingredients_for_recipes(records):
             existing=data.get(key, {}),
             user=user,
         )
+        data[key].setdefault("library_imported_at", datetime.now(timezone.utc).isoformat())
     save_recipe_ingredients(data)
     for url, ingredients, recipe_metadata in cleaned_records:
         sync_recipe_master_records(url, ingredients=ingredients, recipe_data=recipe_metadata)
@@ -213,7 +238,8 @@ def remove_recipe_and_unused_ingredients(url):
     target_key = normalize_recipe_url_key(url)
     data = load_recipe_ingredients()
 
-    removed_ingredients = recipe_ingredients_for_key(target_key, data)
+    removed_ingredients = (recipe_ingredients_for_key(target_key, data)
+                           if data.get(target_key, {}).get("shopping_active", True) else [])
 
     if target_key in data:
         del data[target_key]
@@ -259,6 +285,7 @@ def remove_unused_ingredients_from_shopping_list(removed_ingredients, remaining_
     remaining_keys = {
         ingredient_key(ingredient)
         for recipe_data in remaining_recipe_data.values()
+        if recipe_data.get("shopping_active", True)
         for ingredient in recipe_data.get("ingredients", [])
     }
     keys_to_remove = removed_keys - remaining_keys

@@ -147,6 +147,7 @@
         const field = page.querySelector("[data-import-urls]");
         const urls = field ? checkLinks(page) : null;
         if (field ? !urls.length : !selected) return;
+        const reviewCart = page.querySelector("[data-import-cart]")?.checked;
         busy = true;
         start(page).disabled = true;
         const controls = page.querySelectorAll("[data-import-replace], [data-import-remove], [data-import-paste], [data-import-urls], .recipe-import-cookbook-select");
@@ -155,12 +156,14 @@
         try {
             if (field) {
                 await startRecipeExtractionUrls(urls, {
+                    reviewCart,
                     extractionMode: mode(page) === "menu-url" ? "menu_extract" : "recipe",
                     button: start(page),
                 });
             } else {
                 const menu = mode(page) === "menu";
                 const input = document.getElementById(menu ? "menuMediaPreviewInput" : "recipeMediaUploadInput");
+                input.dataset.reviewCart = reviewCart ? "1" : "0";
                 // Keep the original file in the existing form for retry and manual description.
                 const transfer = new DataTransfer();
                 transfer.items.add(selected);

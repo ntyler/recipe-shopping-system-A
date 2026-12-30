@@ -380,7 +380,7 @@ def product_worker_count(total_downloads=None):
     return configured
 
 
-def load_item_quantity_context(items=None, *, for_shopping=False):
+def load_item_quantity_context(items=None, *, for_shopping=False, projection=None):
     """Shopping needs original rows, including unknown amounts, before product formatting."""
     item_state = load_item_state()
     item_keys = {
@@ -389,8 +389,15 @@ def load_item_quantity_context(items=None, *, for_shopping=False):
         if str(item or "").strip() and not is_section_header(item)
     }
     quantity_sources = {}
-    recipe_meta = load_recipe_ingredients()
-    recipes = recipe_url_rows()
+    from .recipe_ingredient_service import shopping_recipes
+    if projection is None:
+        recipe_meta = load_recipe_ingredients()
+        recipes = recipe_url_rows()
+    else:
+        recipe_meta = projection["records"]
+        recipes = [dict(url=url, quantity=recipe_meta.get(normalize_recipe_url_key(url), {}).get("quantity", 1))
+                   for url in projection["urls"]]
+    recipes = shopping_recipes(recipes, recipe_meta)
     if for_shopping:
         from .ingredient_unit_service import normalize_fraction_text, unit_registry_payload
         from .shopping_projection_cache import recipe_projections
@@ -519,6 +526,8 @@ def load_item_quantity_context(items=None, *, for_shopping=False):
                 "recipe_quantity": recipe_quantity,
                 "url": recipe.get("url", ""),
             })
+            if meta.get("shopping_uses"):
+                quantity_sources[purchase_group_key][-1]["direct"] = True
             if for_shopping:
                 source = quantity_sources[purchase_group_key][-1]
                 master_id = ingredient.get("ingredient_id") or ingredient.get("master_ingredient_id")

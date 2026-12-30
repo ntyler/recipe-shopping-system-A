@@ -548,7 +548,7 @@ def merge_plan_quantity_sources(quantity_sources, planner_sources, *, match_orig
             result.setdefault(key, []).extend(additions)
             continue
         for existing_key, sources in result.items():
-            result[existing_key] = [source for source in sources if source.get("manual") or not (
+            result[existing_key] = [source for source in sources if source.get("manual") or source.get("direct") or not (
                 (normalize_item_key(source.get("purchase_group_key") or existing_key) == key
                  or (match_original and normalize_item_key(source.get("item_key")) == key))
                 and normalize_recipe_url_key(source.get("url")) in urls

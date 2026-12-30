@@ -554,14 +554,19 @@ def recipe_workspace_context(image_variants=None, include_detail_images=True):
 
 
 def current_recipes_context():
-    from PushShoppingList.services import recipe_library_index
+    from PushShoppingList.services import recipe_library_cart, recipe_library_index
 
-    recipe_urls = recipe_url_rows()
+    recipe_urls = recipe_library_cart.library_rows(recipe_url_rows())
     food_rules = load_food_rules()
-    return recipe_library_index.materialize(
+    context = recipe_library_index.materialize(
         recipe_urls, food_rules,
         lambda projection: _build_recipe_library(recipe_urls, food_rules, projection),
     )
+    # Membership changes independently of the indexed card data (e.g. meal plans).
+    membership = recipe_library_cart.status(recipe_urls)
+    for card in context["current_urls"]:
+        card["cart"] = membership.get(card["url"], {})
+    return context
 
 
 def _build_recipe_library(recipe_urls, food_rules, projection):
@@ -573,6 +578,24 @@ def _build_recipe_library(recipe_urls, food_rules, projection):
         projection=projection,
     )
     cards = [row.pop("library_card") for row in current_rows]
+    # Older imports sometimes have no timestamps in the saved output. Use
+    # recorded import events, never file modification times or recipe edits.
+    missing_dates = {normalize_recipe_url_key(card["url"]): card for card in cards
+                     if not card.get("imported") and card.get("origin") != "manual"}
+    if missing_dates and active_user_id() and not active_guest_session_id():
+        from PushShoppingList.services import openai_usage_service as activity
+        owner = active_user_id()
+        events = activity.load_openai_usage_payload(activity.openai_usage_file_for_user(owner), user_id=owner)
+        for event in reversed(events["records"]):
+            if event["userId"] != owner or event["feature"] not in activity.RECIPE_IMPORT_ACTIVITY_FEATURES:
+                continue
+            key = normalize_recipe_url_key(event["metadata"].get("recipeUrl"))
+            card = missing_dates.pop(key, None)
+            if card is not None:
+                card["imported"] = event["createdAt"]
+                card["added"] = card.get("added") or event["createdAt"]
+            if not missing_dates:
+                break
     ensure_unclassified_cookbook_for_recipes(current_rows)
     cookbook_assignments = recipe_cookbook_assignments()
     apply_cookbook_assignments_to_recipe_rows(cards, cookbook_assignments)
@@ -696,6 +719,11 @@ def shopping_row_quantities(items, item_state, all_recipe_urls, recipe_page, rec
         from PushShoppingList.services.meal_plan_shopping_service import current_shopping_quantity_sources, merge_plan_quantity_sources
         planner_sources = current_shopping_quantity_sources(shopping_items_only(items), components_by_group=planner_components)
         if planner_sources:
+            direct = {key for key, record in load_recipe_ingredients().items() if record.get("shopping_uses")}
+            for sources in recipe_item_quantity_sources.values():
+                for source in sources:
+                    if normalize_recipe_url_key(source.get("url")) in direct:
+                        source["direct"] = True
             recipe_item_quantity_sources = merge_plan_quantity_sources(recipe_item_quantity_sources, planner_sources)
             recipe_item_quantities = {
                 key: summarize_quantity_displays([source.get("quantity", "") for source in sources])
@@ -721,7 +749,8 @@ def shopping_views_context(recipe_page=None, recipe_batch_only=False):
     item_state = load_item_state()
     store_settings = load_store_settings()
     product_choices = {} if recipe_batch_only else product_choices_by_item()
-    all_recipe_urls = recipe_url_rows()
+    from PushShoppingList.services.recipe_ingredient_service import shopping_recipes
+    all_recipe_urls = shopping_recipes(recipe_url_rows())
     pagination = None
 
     if recipe_page is None:
@@ -4916,7 +4945,9 @@ def recipe_library_card(row, saved, meta):
         "time": recipe_card_cook_time_label({"cook_time": duration}),
         "minutes": duration_minutes(duration),
         **library_energy(saved),
-        "added": saved.get("created_at") or saved.get("imported_at") or row.get("added_at"),
+        "imported": meta.get("library_imported_at") or saved.get("imported_at") or (
+            saved.get("created_at") if recipe_url_type(url) != "Manual" else None),
+        "added": saved.get("created_at") or saved.get("imported_at") or meta.get("library_imported_at") or row.get("added_at"),
         "updated": saved.get("updated_at") or saved.get("last_modified"),
         "full_image": cover.get("src"),
         "image": thumbnail or cover.get("src"),
@@ -7149,9 +7180,11 @@ def mobile_recipe_cards(cookbook=None, menu_store=None, *, discovery=False, only
 
 def iter_recipe_cards(cookbook=None, menu_store=None, *, discovery=False, only_url=None):
     """Read the current workspace's collection without building the full editors."""
+    from PushShoppingList.services.recipe_library_cart import library_rows
+
     index = {} if cookbook else cookbook_recipe_index()
     ingredients = load_recipe_ingredients()
-    rows = cookbook["recipes"] if cookbook else recipe_url_rows()
+    rows = cookbook["recipes"] if cookbook else library_rows(recipe_url_rows())
     if cookbook:
         menu_store = indexed_menu_store(menu_store)
     metadata = recipe_metadata_reader(len(rows)) if cookbook else load_recipe_output_metadata
@@ -7507,8 +7540,9 @@ def shopping_projection(view):
     if view == "amounts":
         return jsonify(groups=workspace.full_list_rows(items, state))
     if view == "edit":
+        from PushShoppingList.services.recipe_ingredient_service import shopping_recipes
         _, quantities, sources, _, _ = shopping_row_quantities(
-            items, state, recipe_url_rows(), 1, [], False)
+            items, state, shopping_recipes(recipe_url_rows()), 1, [], False)
         return jsonify(items={normalize(n): dict(quantity=quantities.get(normalize(n), ""),
                                                  sources=sources.get(normalize(n), [])) for n in names})
 
@@ -8346,7 +8380,7 @@ def restore_cookbook_recipes_to_log(recipe_urls, option_selections=None):
         if not url:
             continue
 
-        save_ingredients_for_recipe(url, ingredients_by_recipe.get(url, []), recipe)
+        save_ingredients_for_recipe(url, ingredients_by_recipe.get(url, []), recipe, add_to_cart=True)
         save_recipe_url_name(url, recipe.get("name", ""))
         save_recipe_url_quantity(url, recipe.get("quantity", 1))
 
