@@ -57,6 +57,7 @@ from PushShoppingList.services.feedback_service import feedback_dashboard_for_us
 from PushShoppingList.services.guest_session_service import GuestSessionStorageError, is_guest_session
 from PushShoppingList.services.cookbook_service import cookbook_view, cookbook_card_catalog, indexed_menu_store
 from PushShoppingList.services.cookbook_service import apply_menu_store_metadata_to_recipe
+from PushShoppingList.services.cookbook_service import category_choice_label
 from PushShoppingList.services.cookbook_service import merged_cookbook_menu_section_choices
 from PushShoppingList.services.cookbook_service import duration_minutes
 from PushShoppingList.services.cookbook_service import create_cookbook
@@ -4931,6 +4932,14 @@ def recipe_url_log_rows(
             if projection is not None:
                 projection.store(recipe["url"], rows[-1])
 
+    if library and rows:
+        # Editor category changes live in the cookbook, outside the per-recipe cache.
+        # Resolve badges for both freshly built and reused cards from one workspace index.
+        records = cookbook_recipe_index()["records_by_key"]
+        for row in rows:
+            record = records.get(normalize_recipe_url_key(row["url"]))
+            row["library_card"]["category"] = recipe_home_badge_label(row, record)
+
     return rows
 
 
@@ -4983,7 +4992,6 @@ def recipe_library_card(row, saved, meta):
         "conflicts": row["food_rule_status"].get("conflicts", 0),
         "alternative_conflicts": row["food_rule_status"].get("alternative_conflicts", 0),
         "review": row["food_rule_status"].get("count") if row["food_rule_status"].get("needs_review") else 0,
-        "category": recipe_home_badge_label(row, saved),
         "cuisine": home_label_text(saved.get("cuisine")),
         "profiles": [v.strip() for v in profiles if isinstance(v, str) and v.strip()] if isinstance(profiles, list) else [],
         "search_terms": recipe_search_terms(saved, {}, meta, {}),
@@ -5052,26 +5060,25 @@ def home_label_text(value):
     if isinstance(value, (list, tuple)):
         value = next((item for item in value if str(item or "").strip()), "")
     text = clean_display_text(value)
-    text = re.sub(r"^[^A-Za-z0-9]+", "", text).strip()
+    text = re.sub(r"^[\W_]+", "", text).strip()
     return text
 
 
 def recipe_home_badge_label(recipe, cookbook_record=None):
     recipe = recipe if isinstance(recipe, dict) else {}
     cookbook_record = cookbook_record if isinstance(cookbook_record, dict) else {}
+    # An explicitly cleared Meal Type must not resurrect an old import value.
+    meal_type = cookbook_record.get("meal_type") if cookbook_record else recipe.get("meal_type")
     candidates = (
-        recipe.get("meal_type"),
-        cookbook_record.get("meal_type"),
-        recipe.get("recipe_category"),
-        cookbook_record.get("recipe_category") or cookbook_record.get("category"),
+        category_choice_label("meal_type", meal_type),
+        cookbook_record.get("menu_section"),
         recipe.get("menu_section"),
-        cookbook_record.get("menu_section") or cookbook_record.get("section_name"),
-        recipe.get("recipe_tags"),
-        cookbook_record.get("custom_categories"),
-        cookbook_record.get("categories"),
-        cookbook_record.get("menu_tags"),
+        cookbook_record.get("section_name"),
     )
-    return next((label for label in map(home_label_text, candidates) if label), "")
+    for label in map(home_label_text, candidates):
+        if label and label.casefold() != "misc":
+            return label
+    return "MISC"
 
 
 def recipe_card_cook_time_label(recipe_data):
@@ -7362,12 +7369,7 @@ def iter_recipe_cards(cookbook=None, menu_store=None, *, discovery=False, only_u
             "name": (saved.get("recipe_title") if cookbook else "") or row["name"],
             "search_terms": recipe_search_terms(saved, record, ingredients.get(key), assignment),
             "book": book,
-            "category": recipe_home_badge_label({
-                "meal_type": saved.get("meal_type"),
-                "recipe_category": saved.get("recipe_category") or saved.get("category"),
-                "menu_section": saved.get("menu_section"),
-                "recipe_tags": saved.get("tags") or saved.get("recipe_tags"),
-            }, record),
+            "category": recipe_home_badge_label(saved, record),
             "cuisine": home_label_text(saved.get("cuisine") or record.get("cuisine")),
             "profiles": [p.strip() for p in profiles if isinstance(p, str) and p.strip()]
                         if isinstance(profiles, list) else [],
@@ -7651,7 +7653,8 @@ def collection_recipe_membership(collection):
             abort(400)
         _, allowed = menu_selection_scope(body["menu_key"])
     recipes = collection_membership(viewer, links, request_local_calendar_date(),
-                                    include_library=collection != "cookbooks", cookbook_id=source, allowed_keys=allowed)
+                                    include_library=collection != "cookbooks", cookbook_id=source, allowed_keys=allowed,
+                                    include_inferred=collection == "menus")
     if search and body.get("move"):
         from PushShoppingList.services.cookbook_service import search_move_options
         search_move_options(recipes)

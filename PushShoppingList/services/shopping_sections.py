@@ -226,6 +226,9 @@ def decorate(rows, record, *, project=True):
     overrides = record.get("section_placements", {})
     list_id = record.get("id", "current")
     approved = approved_labels(list_id)
+    if record.get("preferred_stores"):
+        from .store_settings_service import load_store_settings
+        stores = load_store_settings(include_credentials=False)["stores"]
     labels = extra_labels(record, (r["name"] for r in rows if not r.get("id") or r.get("sources"))) if manual else {}
     for row in rows:
         if row.get("id") and not row.get("sources"):
@@ -245,6 +248,7 @@ def decorate(rows, record, *, project=True):
             key = quantity_key(target, list_id)
             if key in record.get("preferred_stores", {}):
                 row["store"] = record["preferred_stores"][key]
+                row["preferred_store_label"] = stores.get(row["store"], {}).get("label") or row["store"]
             if key in approved:
                 row["display_name"] = approved[key][1]
                 row["master_ids"] = [approved[key][0]]

@@ -184,6 +184,17 @@
     }
     #shopCart .shop-controls { padding:16px 20px 10px; gap:8px; grid-template-columns:minmax(0,1fr); }
     #shopCart select { font-size:1rem; min-height:44px; }
+    #shopCart .shop-recipes { padding:0 20px 16px; }
+    #shopCart .shop-recipes p { margin:4px 0 12px; color:var(--app-muted); font-size:.92rem; }
+    #shopCart .shop-recipes ul { list-style:none; margin:0; padding:0; }
+    #shopCart .shop-recipes li { padding:12px 0; border-top:var(--shop-line); position:relative; }
+    #shopCart .shop-recipes a {
+        display:block; min-height:0; padding:0; border:0; background:none;
+        color:var(--shop-accent); font-size:1.03rem; line-height:1.35;
+    }
+    #shopCart .shop-recipes a::after { content:""; position:absolute; inset:0; }
+    #shopCart .shop-recipes a:hover { text-decoration:underline; }
+    #shopCart .shop-recipes small { margin-top:3px; }
     #shopCart .shop-place, .shop-address {
         display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:10px;
         font-size:1rem; color:var(--app-text);

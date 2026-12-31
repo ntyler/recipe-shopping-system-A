@@ -50,10 +50,11 @@ def dishes(collection, rules_app, monkeypatch):
                            menu_description="Tender potatoes in a creamy sauce." if i == 0 else "",
                            menu_order_url=f"https://example.com/order{i}") for i, name in enumerate(names)],
         })
+        editor.save_recipe_output(URLS[0], dict(editor.load_recipe_output_metadata(URLS[0]), ai_inferred=True))
         save_dish(links[-1], needs_ai_recipe=True, recipe_status="stub")
         save_dish(staged_url("i5", menu="another"))
         link = staged_url("i6")
-        save_dish(link)
+        save_dish(link, source_type="menu_item_inferred")
         editor.save_recipe_output(link, dict(editor.load_recipe_output_metadata(link),
                                              ingredients=[buttermilk_requirement()]))
         shopping.save_recipe_option_selections(link, {"ingredient-buttermilk": "milk-lemon"})
@@ -92,6 +93,8 @@ def test_menu_membership_scope_and_projection(dishes, rules_app, monkeypatch):
     assert response.cache_control.private and response.cache_control.no_store
     values = response.json["recipes"]
     assert values[URLS[0]] == values[URLS[0] + "/"]
+    assert values[URLS[0]]["ai_inferred"] and values[staged_url("i6")]["ai_inferred"]
+    assert not values[URLS[1]]["ai_inferred"]
     assert values[staged_url("i6")]["has_ingredients"]
     assert values["https://example.com/menu-only"] is None
     assert values[URLS[3]]["cart"]["quantity"] == 1.5

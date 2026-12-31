@@ -58,6 +58,8 @@ def test_move_undo(shop):
     assert all(p["checked"] for group in index(client, other)["groups"] for p in group["parts"])
 
 def test_browser(shop):
+    partial_saved_list(shop)
+    post(shop.client, shop.client.get(CART).json, action="preferences", list="current")
     ws = vinegar(shop)
     post(shop.client, ws, additions=[dict(name=n, amount="2", unit="each", section="PRODUCE") for n in
                                     ("lemons", "large onions", "limes", "garlic", "strawberries", "apples", "carrots")])
@@ -109,7 +111,7 @@ def test_selected_pantry_review_and_replay(shop):
     assert sum(row["purchased"] for row in review(shop)["lines"]) == 1
 
 
-def test_saved_partial_check_and_filter(shop):
+def partial_saved_list(shop):
     c = shop.client
     state = seed(shop, selected="second")
     post(c, state, additions=[dict(EXTRA,mode="combine")])
@@ -117,11 +119,24 @@ def test_saved_partial_check_and_filter(shop):
     parts = next(g["parts"] for g in view["groups"] if g["name"] == NAME)
     manual = next(p for p in parts if p["manual"])
     apply(c, view, [manual["id"]], "check")
+    store = view["stores"][0]
+    apply(c, index(c, "second"), [p["id"] for p in parts], "store", store=store["key"])
+    return parts, store
+
+
+def test_saved_partial_check_and_filter(shop):
+    c = shop.client
+    parts, store = partial_saved_list(shop)
     row = next(r for r in c.get(CART).json["rows"] if r["name"] == NAME)
     assert row["mixed"] and not row["checked"]
     apply(c, index(c,"second"), [p["id"] for p in parts], "check")
     row = next(r for r in c.get(CART).json["rows"] if r["name"] == NAME)
     assert row["checked"] and not row["mixed"]
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        detail = plans.shopping_plan_detail("second", include_groups=True)
+        group = next(g for g in detail["groups"] if g["name"] == NAME)
+        assert group["preferred_store_label"] == store["label"]
 
 def test_move_round_trip_stays_additive(shop):
     client = shop.client

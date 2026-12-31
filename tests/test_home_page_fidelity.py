@@ -122,24 +122,16 @@ def test_recipe_favorite_state_synchronizes_across_home_and_editor_pages():
     assert 'data = request.args if request.method == "GET"' in route
 
 
-def test_home_recipe_badge_uses_real_metadata_priority():
-    assert main_routes.recipe_home_badge_label(
-        {"meal_type": "Dinner", "menu_section": "Entrees"},
-        {"custom_categories": ["Weeknight"]},
-    ) == "Dinner"
-    assert main_routes.recipe_home_badge_label(
-        {"recipe_category": "Breakfast", "menu_section": "Brunch"},
-        {"meal_type": ""},
-    ) == "Breakfast"
-    assert main_routes.recipe_home_badge_label(
-        {"menu_section": "Appetizers"},
-        {"custom_categories": ["Party"]},
-    ) == "Appetizers"
-    assert main_routes.recipe_home_badge_label(
-        {"recipe_tags": ["Vegetarian"]},
-        {},
-    ) == "Vegetarian"
-    assert main_routes.recipe_home_badge_label({}, {}) == ""
+def test_home_recipe_badge_follows_editor_meal_type_then_menu_section():
+    badge = main_routes.recipe_home_badge_label
+    saved = {"meal_type": "Dinner", "recipe_category": "MISC", "menu_section": "Brunch"}
+    assert badge(saved, {"meal_type": "🥟 Appetizer", "menu_section": "Starters"}) == "Appetizer"
+    assert badge(saved, {"meal_type": "", "menu_section": "Starters"}) == "Starters"
+    assert badge(saved, {"meal_type": "  ", "menu_section": ""}) == "Brunch"
+    assert badge(saved, {"meal_type": "misc", "menu_section": "MISC"}) == "Brunch"
+    assert badge({"recipe_category": "Breakfast"}, {"meal_type": "", "section_name": "Soups"}) == "Soups"
+    assert badge({"recipe_tags": ["Vegetarian"]}, {"custom_categories": ["Party"]}) == "MISC"
+    assert badge({}, {}) == "MISC"
 
 
 def test_home_recipe_time_uses_requested_priority_without_placeholder():

@@ -34,6 +34,31 @@ module.exports = async function shoppingTotals({page,loc,click,snap,paint,errors
     assert.equal(initial.length,11);
     assert.equal(await page.locator('#shopCart .st-sources:visible').count(),0);
     await snap('drawer');
+    const selector = loc('#shopCart [data-shop=list]');
+    const recipes = page.locator('#shopCart .shop-recipes a');
+    const openRecipes = async () => {
+        await selector.selectOption({label:'Current recipe list'});
+        await recipes.first().waitFor();
+        assert.equal(await page.locator('#shopCart .shop-line, #shopCart [data-shop=edit-list]').count(),0);
+        assert.deepEqual(await recipes.allTextContents(),['Garden salad','Lemon chicken','Papas a la Huancaína']);
+        assert.match(await loc('#shopCart .shop-recipes li').innerText(),/3 items · Meal plan/);
+    };
+    assert.match(audit.title,/Papas a la Huancaína/);
+    assert.equal(new URL(audit.url).pathname,'/recipe/edit');
+    assert.equal(await page.locator('vite-error-overlay, nextjs-portal [data-nextjs-dialog-overlay]').count(),0);
+    await resize(1920,915);
+    await openRecipes();
+    await snap('recipe-list');
+    const [preview] = await Promise.all([page.waitForEvent('popup'),recipes.last().click()]);
+    await preview.locator('.reading-bulk').first().waitFor();
+    assert.equal(preview.url(),audit.url);
+    await preview.close();
+    await resize(390,844);
+    assert.ok(await loc('#shopCart .shop-scroll').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await snap('recipe-list-phone');
+    await selector.selectOption('current');
+    assert.deepEqual(await lines(cart),initial);
+    await resize(1920,1080);
     const lemon = buttons.nth(4);
     await lemon.press('Space');
     const lemonRows = page.locator('#shopCart .st-sources:visible li span:last-child');
@@ -105,6 +130,9 @@ module.exports = async function shoppingTotals({page,loc,click,snap,paint,errors
     assert.equal((await lines(cart))[0],'9');
     await loc('#shopCart [data-shop=list]').selectOption('second');
     await loc('#shopCart [data-st-list=second] .st-toggle').waitFor();
+    await openRecipes();
+    await selector.selectOption('second');
+    await loc('#shopCart [data-st-list=second] .st-toggle').waitFor();
     assert.equal((await lines(cart))[0],'7');
     assert.equal(await loc('#shopCart .st-set b').innerText(),'Set quantity');
     assert.equal(await loc('#shopCart .st-set .st-warning').count(),1);
@@ -165,6 +193,8 @@ module.exports = async function shoppingTotals({page,loc,click,snap,paint,errors
     await loc('#shopCart .st-lines').waitFor();
     assert.deepEqual(await lines(cart),['1 cup','3 + 2 lemons','<b>2</b> cloves','Amount unspecified']);
     assert.equal(await page.locator('#shopCart .st-toggle, #shopCart .st-switch').count(),0);
+    await selector.selectOption({label:'Current recipe list'});
+    assert.match(await loc('#shopCart .shop-recipes').innerText(),/No recipes/);
     if (output) fs.writeFileSync(path.join(output,'audit.json'),JSON.stringify(audit,null,2));
 };
 

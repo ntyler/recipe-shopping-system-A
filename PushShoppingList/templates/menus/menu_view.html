@@ -119,6 +119,10 @@ data-viewer-user-id="{{ current_user.user_id if current_user else '' }}"
         </div>
         <dialog data-dialog="display" aria-labelledby="mlDisplay">
             <div class="ml-line"><h3 id="mlDisplay">Display menu items</h3><button data-close aria-label="Close">{{ icons.svg_icon("x") }}</button></div>
+            <label class="ml-badge-toggle">
+                <input type="checkbox" data-menus-ai-inferred-toggle checked>
+                Hide AI-Inferred Recipe badges
+            </label>
         </dialog>
         <div class="ml-line ml-sub"><strong role="status"></strong>
             <div><button type="button" data-expand>Expand all</button><button type="button" data-collapse>Collapse all</button></div>

@@ -464,6 +464,8 @@ def purchase_groups(rows, inputs=None, state=None):
             continue
         name = base.get("display_name") or base["name"]
         combined = dict(name=name, manual_added=True, positions=[i for i, _, _ in entries])
+        if base.get("preferred_store_label"):
+            combined.update(store=base["store"], preferred_store_label=base["preferred_store_label"])
         if any(not r.get("manual_added") for _, r, _ in entries):
             combined["has_linked"] = True
         if section or any(r.get("section") for _, r, _ in entries):

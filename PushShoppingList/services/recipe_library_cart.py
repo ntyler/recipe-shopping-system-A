@@ -124,7 +124,8 @@ def verified_collection_records(viewer, links):
     return records
 
 
-def collection_membership(user_id, links, today, *, include_library=False, cookbook_id=None, allowed_keys=None):
+def collection_membership(user_id, links, today, *, include_library=False, cookbook_id=None, allowed_keys=None,
+                          include_inferred=False):
     """Search and Menus can also reference saved library recipes without a cookbook."""
     from .ingredient_option_service import substitution_rows
 
@@ -134,6 +135,8 @@ def collection_membership(user_id, links, today, *, include_library=False, cookb
                                             cookbook_id=cookbook_id, allowed_keys=allowed_keys)
     states = card_membership(records, today)
     for url, raw in records.values():
+        if include_inferred:
+            states[url]["ai_inferred"] = bool(raw.get("ai_inferred") or raw.get("source_type") == "menu_item_inferred")
         states[url].update(url=url, has_choices=any(
             substitution_rows(item) for item in raw.get("ingredients") or [] if isinstance(item, dict)))
     # Explicit null distinguishes an unavailable menu item from a failed or partial response.

@@ -9,7 +9,7 @@ function menuRecipeSelection(root, moved) {
         for (const url of urls || []) {
             const state = membership.status(url);
             if (state === null) selection.unavailable(url);
-            if (state) for (const {card,row} of cards.get(url) || []) selection.add(card,row);
+            for (const {card,row} of cards.get(url) || []) updateCard(card, row, state);
         }
     });
     const selection = window.RecipeCollectionSelection(root, membership, {
@@ -29,12 +29,17 @@ function menuRecipeSelection(root, moved) {
     function recipe(row) {
         return {url:row.recipe, name:row.name, saved_recipe:!!row.recipe};
     }
+    function updateCard(card, row, state) {
+        const badge = card.querySelector(".ml-inferred");
+        if (badge) badge.hidden = !state?.ai_inferred;
+        if (state) selection.add(card, row);
+    }
     function add(card, dish, existing = false) {
         const row = recipe(dish);
         if (!existing) membership.addActions(card, row);
         if (!cards.has(row.url)) cards.set(row.url, []);
         cards.get(row.url).push({card,row});
-        if (membership.status(row.url)) selection.add(card,row);
+        updateCard(card, row, membership.status(row.url));
     }
     function results(matches, visible) {
         selection.results(matches.map(recipe),visible.map(recipe));

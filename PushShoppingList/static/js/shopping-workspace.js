@@ -16,6 +16,7 @@
     const storeButton = find('.shop-location');
     let drawer, opener, origin, picked, activeImage, amount = 1;
     let state, busy, generation = 0, timer, scans = [], associations = [], alternatives;
+    let showingRecipes = false;
     const element = (tag, name, parent) => {
         const el = document.createElement(tag);
         el.className = name;
@@ -90,7 +91,13 @@
         editOptions(false);
         if (!drawer) return;
         if (drawer === review && review.hasAttribute('open')) return;
-        if (drawer===cart) selection.cancel();
+        if (drawer===cart) {
+            selection.cancel();
+            if (showingRecipes) {
+                showingRecipes=false;
+                cart.replaceChildren();
+            }
+        }
         drawer.hidden = true;
         drawer = null;
         opener.setAttribute('aria-expanded','false');
@@ -438,8 +445,67 @@
         const note = row.qualification || (lines?'':'Amount unspecified');
         return {amount:`<span class="st-lines">${lines}${note?`<em>${escape(note)}</em>`:''}</span>`};
     }
+    function listSelector() {
+        const options = state.lists.map(list=>{
+            const selected = !showingRecipes && list.id===state.active;
+            const option = `<option value="${escape(list.id)}" ${selected?'selected':''}>${escape(list.name)}</option>`;
+            return list.id==='current' ? option+`<option value="__current_recipes__" ${showingRecipes?'selected':''}>Current recipe list</option>` : option;
+        });
+        return `<select data-shop="list" aria-label="Active shopping list">${options.join('')}</select>`;
+    }
+    function contributingRecipes(rows) {
+        const recipes = new Map();
+        for (const row of rows) {
+            const counted = new Set();
+            for (const source of row.sources || row.parts || []) {
+                const url = window.ShoppingTotals.recipeUrl(source);
+                if (!url || source.manual || source.addition) continue;
+                const parsed = new URL(url);
+                const key = parsed.protocol+'//'+parsed.host+parsed.pathname.replace(/\/+$/,'')+parsed.search;
+                const planned = source.kind==='meal_plan' || !!source.plan_ref || !!source.origin;
+                const label = planned ? source.label.replace(/^Meal plan: /,'') : source.label;
+                const recipe = recipes.get(key) || {url,label,count:0,planned:false};
+                if (!planned) Object.assign(recipe,{url,label});
+                if (planned) recipe.planned=true;
+                if (!counted.has(key)) recipe.count++;
+                counted.add(key);
+                recipes.set(key,recipe);
+            }
+        }
+        return [...recipes.values()].sort((a,b)=>a.label.localeCompare(b.label));
+    }
+    async function drawRecipes() {
+        const restore = preserve(cart,heading('Recipes in cart','meal')+`
+            <div class="shop-controls">${listSelector()}</div>
+            <div class="shop-scroll shop-recipes"><p role="status">Loading recipes…</p></div>`);
+        const host = cart.querySelector('.shop-recipes');
+        // Use all rows, independent of the pantry filter. From a saved list,
+        // read the current source index without changing the shopping destination.
+        let rows;
+        if (state.active==='current' && state.cartLoaded) rows=shoppingRows(state);
+        else {
+            try {
+                rows=(await api('',{action:'selection_index',list:'current'})).groups;
+            } catch {
+                if (host.isConnected) host.innerHTML='<p role="alert">Could not load recipes.</p>'+btn('retry-recipes','Retry');
+                return;
+            }
+            if (!host.isConnected) return;
+        }
+        const recipes = contributingRecipes(rows);
+        if (!recipes.length) {
+            host.innerHTML='<p role="status">No recipes contribute to the current shopping list.</p>';
+            return;
+        }
+        host.innerHTML=`<p role="status">${recipes.length} ${recipes.length===1?'recipe':'recipes'} on the current shopping list</p>
+            <ul>${recipes.map(recipe=>`<li>${window.ShoppingTotals.sourceLink(recipe,true)}
+                <small>${recipe.count} ${recipe.count===1?'item':'items'}${recipe.planned?' · Meal plan':''}</small>
+            </li>`).join('')}</ul>`;
+        restore();
+    }
     function drawCart() {
         if (editor) return;
+        if (showingRecipes) return drawRecipes();
         const totals = new Map();
         let excluded=0, section, needsHint=false;
         // Price the entire snapshot before yielding the first visible lines.
@@ -465,7 +531,7 @@
             const title=window.ShoppingSections.name(row);
             const product = v || (!row.id && ingredients.get(row.name.toLowerCase()));
             const image = v && Object.values(v.photos)[0];
-            const metadata=[row.variant,row.size,row.label,status.checked?'Checked':status.mixed?'Partly checked':null].filter(Boolean);
+            const metadata=[row.variant,row.size,row.label,row.preferred_store_label,status.checked?'Checked':status.mixed?'Partly checked':null].filter(Boolean);
             const summary = cartQuantity(row);
             return header+`<div data-pick-key="${escape(row.pantry?.key)}" class="shop-line st-group${row.id?' shop-package':''}">${image?'<img decoding="async" data-cart-photo="'+escape(image)+'" alt="" referrerpolicy="no-referrer">':''}<div>
                 <div class="shop-line-name">${product?btn('product',title,'class="shop-link" data-id="'+product.id+'"')+
@@ -494,7 +560,7 @@
                     <button type="button" data-shop="freehand">${window.ShoppingFreehand.icon('text')}Freehand</button>
                 </div>
             </div>`)+`<div class="shop-scroll" data-st-list="${escape(state.active)}"><div class="shop-controls">
-            <select data-shop="list" aria-label="Active shopping list">${state.lists.map(l=>`<option value="${escape(l.id)}" ${l.id===state.active?'selected':''}>${escape(l.name)}</option>`).join('')}</select>
+            ${listSelector()}
             ${state.balances?.length?window.ShoppingSelection.startButton:''}
             ${controls||''}
             <button type="button" data-shop="location" class="shop-link shop-place" aria-haspopup="dialog">
@@ -748,11 +814,15 @@
             else message(data.message);
         },
         openCurrent() {
+            if (showingRecipes) {
+                showingRecipes=false;
+                drawCart();
+            }
             if (drawer !== cart) toggle(cart,cartButton);
             if (state && state.active !== 'current') return write({action:'preferences',list:'current'});
             return refresh();
         },
-        historyList:()=>state?.active || 'current',
+        historyList:()=>showingRecipes?'current':state?.active || 'current',
         openList(id) {
             if (find('#mealPlanShoppingListsDialog')) window.MealPlanShopping.openList(id,cartButton);
             else {
@@ -789,7 +859,14 @@
     });
     document.addEventListener('change',e=>{
         const {shop,id}=e.target.dataset;
-        if (shop==='list') write({action:'preferences',list:e.target.value}).then(ok=>{if(!ok && state) drawCart();});
+        if (shop==='list') {
+            const list = e.target.value;
+            showingRecipes = list==='__current_recipes__';
+            if (showingRecipes || list===state.active) {
+                selection.cancel();
+                drawCart();
+            } else write({action:'preferences',list}).then(ok=>{if(!ok && state) drawCart();});
+        }
         if (shop==='offer') {
             picked=id;
             activeImage=null;
@@ -800,6 +877,7 @@
     async function openEditor(trigger,quick) {
         selection.cancel();
         if(editor || busy) return;
+        showingRecipes=false;
         const savedDialog=trigger.closest('#mealPlanShoppingListsDialog');
         if(savedDialog) {
             window.MealPlanShopping.closeLists();
@@ -880,6 +958,7 @@
             return;
         }
         if (shop==='retry') return refresh();
+        if (shop==='retry-recipes') return drawRecipes();
         if (shop==='scan') {
             modal.close();
             const scan=find('.recipe-preview-active .reading-bulk:not([hidden])');

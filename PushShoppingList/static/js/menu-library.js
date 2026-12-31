@@ -268,6 +268,10 @@
         }
         const collection = cookbookCollection(results, scope + "items", card, () => {reset(); render();}, key);
         const panel = dialog("display");
+        const hideBadges = find("[data-menus-ai-inferred-toggle]");
+        const badgeKey = scope + "hide-ai-inferred-badge";
+        hideBadges.checked = safeStorageGet(localStorage, badgeKey) !== "0";
+        hideBadges.onchange = () => safeStorageSet(localStorage, badgeKey, hideBadges.checked ? "1" : "0");
         collection.display(panel, () => panel.close());
 
         function updateSelected() {
@@ -300,6 +304,11 @@
 
         function recipeActions(article, row) {
             const actions = article.querySelector(".ml-dish-actions");
+            const badge = node("span", "AI-inferred", "ml-inferred");
+            badge.hidden = true;
+            const tags = article.querySelector(".ml-badges");
+            if (tags) tags.append(badge);
+            else actions.before(badge);
             const recipe = link("Open recipe", recipeEditPageUrl(row.recipe));
             recipe.dataset.recipeUrl = row.recipe;
             recipe.onclick = event => {

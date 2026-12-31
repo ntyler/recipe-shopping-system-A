@@ -289,7 +289,7 @@ window.ShoppingSelection = (() => {
         if (op==='remove') return '<p>Remove only the selected shopping entries. Recipes, planned meals and pantry stock will stay intact.</p>';
         return '';
     }
-    function configure(s,op) {
+    function configure(s,op,draft) {
         s.op=op;
         const parts=chosen(s);
         const entries=parts.map(p=>`<div class="pick-entry"><label>
@@ -303,6 +303,14 @@ window.ShoppingSelection = (() => {
             varied?button('sources','Choose sources'):'';
         frame(labels[op]||'Choose sources',options(s,op)+sourceTools+`<h3>${affected.size} items · ${parts.length} sources</h3>${entries}`,
             button('dismiss','Cancel')+button(expanded?'keep':'review',expanded?'Use selection':'Review changes','class="pick-primary"'));
+        if (draft) {
+            for (const el of dialog.querySelectorAll('[name]')) {
+                if (Object.hasOwn(draft,el.name)) el.value=draft[el.name];
+            }
+            for (const el of dialog.querySelectorAll('[data-value]')) {
+                if (draft.values) el.value=draft.values[el.dataset.value];
+            }
+        }
         syncForm(s);
     }
     function syncForm(s) {
@@ -315,7 +323,10 @@ window.ShoppingSelection = (() => {
         }
         if (get('filter')) {
             const q=norm(get('filter').value);
-            get('section').innerHTML=s.data.sections.filter(r=>norm(r.label).includes(q)).map(r=>option(r.key,r.label)).join('');
+            const menu=get('section'), previous=menu.value;
+            const sections=s.data.sections.filter(r=>norm(r.label).includes(q));
+            menu.innerHTML=sections.map(r=>option(r.key,r.label)).join('');
+            if (sections.some(r=>r.key===previous)) menu.value=previous;
         }
     }
     function busy(s,value) {
@@ -352,7 +363,7 @@ window.ShoppingSelection = (() => {
         if (cmd==='cancel') return cancel();
         if (cmd==='more') return more(s);
         if (cmd==='dismiss') return dialog.close();
-        if (cmd==='back') return configure(s,s.op);
+        if (cmd==='back') return configure(s,s.op,s.request.options);
         if (cmd==='clear'||s.choices?.[cmd]) {
             s.ids=new Set((s.choices?.[cmd]||[]).map(p=>p.id));
         } else if (cmd==='every'||cmd==='only') {

@@ -20,6 +20,37 @@ def cards(response):
     return json.loads(response.get_data(as_text=True).split("data-library-index>", 1)[1].split("</script>", 1)[0])
 
 
+def test_editor_category_changes_reach_cached_library_home_and_mobile_cards(recipe_client, monkeypatch):
+    build = Mock(wraps=main.recipe_library_card)
+    monkeypatch.setattr(main, "recipe_library_card", build)
+    with recipe_client.application.test_request_context("/"):
+        session["user_id"] = "user-a"
+        edit.save_recipe_output(URL, {
+            "source_url": URL, "recipe_title": "Papas a la Huancaína",
+            "meal_type": "Dinner", "recipe_category": "MISC", "menu_section": "APPETIZERS",
+        })
+
+    assert cards(recipe_client.get("/recipes"))[0]["category"] == "APPETIZERS"
+    initial_builds = build.call_count
+    for meal_type, section, expected in (
+        ("🥣 Soup", "Starters", "Soup"),
+        ("", "Starters", "Starters"),
+        ("", "", "APPETIZERS"),
+    ):
+        response = recipe_client.post("/api/cookbooks/test/recipe_categories", data={
+            "recipe_url": URL, "meal_type": meal_type, "menu_section": section, "confirm_overwrite": "1",
+        })
+        assert response.status_code == 200
+        assert cards(recipe_client.get("/sections/current-recipes"))[0]["category"] == expected
+        assert build.call_count == initial_builds
+        mobile = recipe_client.get("/sections/current-recipes?view=cards").get_json()["cards"]
+        assert mobile[0]["category"] == expected
+        home = recipe_client.get("/").get_data(as_text=True)
+        recent = json.loads(home.split("data-recent-index>", 1)[1].split("</script>", 1)[0])
+        assert recent[0]["category"] == expected
+        initial_builds = build.call_count
+
+
 def test_prepared_collection_is_shared_between_routes_and_scoped_to_user(reviewed, monkeypatch):
     review = Mock(wraps=main.recipe_food_rule_status)
     monkeypatch.setattr(main, "recipe_food_rule_status", review)

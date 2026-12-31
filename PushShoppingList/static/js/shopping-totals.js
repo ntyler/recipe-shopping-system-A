@@ -225,14 +225,15 @@
         function html(row) {
             if (typeof row === 'number') return renderItem(list.items[row],row)+(window.PantryShopping?.caption(list.items[row].pantry)||'');
             const {amount,details} = breakdown(row,list.id,true);
+            const store = row.preferred_store_label ? `<small>Preferred store · ${esc(row.preferred_store_label)}</small>` : '';
             const members = row.ids.map(id=>byId.get(id));
             const controls = members.map(i=>renderItem(members.length===1 ?
                 {...list.items[i],master_ids:row.master_ids,has_linked:row.sources?.some(s=>!s.addition)} : list.items[i],i,true)).join('');
-            if (members.length===1) return `<div class="st-group" data-pick-key="${esc(row.pantry?.key)}"><div class="st-summary">${controls}${amount}</div>${details}</div>`;
+            if (members.length===1) return `<div class="st-group" data-pick-key="${esc(row.pantry?.key)}"><div class="st-summary">${controls}${amount}</div>${store}${details}</div>`;
             const checked = members.filter(i=>list.items[i].checked).length;
             return `<div class="st-group" data-pick-key="${esc(row.pantry?.key)}"><div class="st-summary"><strong>${window.IngredientLinks?.markup(row.display_name || row.name,row) || esc(row.display_name || row.name)}</strong>${window.ShoppingSections?.marker(row)||''}
-                <small data-st-status>${checked===members.length?'Checked':checked?'Partly checked':members.length+' entries'}</small>${amount}</div>
-                ${details}<div class="st-members">${controls}</div></div>`;
+                <small data-st-status>${checked===members.length?'Checked':checked || members.some(i=>list.items[i].mixed)?'Partly checked':members.length+' entries'}</small>${amount}</div>
+                ${store}${details}<div class="st-members">${controls}</div></div>`;
         }
         const container = document.createElement('div');
         container.dataset.stList = list.id;
@@ -246,7 +247,12 @@
             target.className=host.className;
             container.lastElementChild.replaceWith(target);
             const filtered=rows.filter(row=>window.PantryShopping?.visible(projected(row).pantry,list.id)!==false);
-            if (filtered.length) stream(target,filtered,html);
+            if (filtered.length) stream(target,filtered,html,()=>{
+                for (const input of target.querySelectorAll('[data-st-mixed]')) {
+                    input.indeterminate=true;
+                    input.removeAttribute('data-st-mixed');
+                }
+            });
             else target.textContent = rows.length?'No items match this filter.':'This list has no items.';
         }
         container.renderPantryFilter=render;

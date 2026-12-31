@@ -228,8 +228,9 @@
             status(s.dialog, '[data-meal-shopping-lists-status]');
             if (s.list) {
                 const renderItem = (item,index,hasSummary=false) => `<div class="meal-shopping-source" data-pick-item="${escape(item.id)}">
-                        <input type="checkbox" aria-label="${escape(item.display_name || item.name)}" data-shopping-checked="${index}" ${item.checked ? 'checked' : ''}>
+                        <input type="checkbox" aria-label="${escape(item.display_name || item.name)}" data-shopping-checked="${index}" ${item.checked ? 'checked' : ''} ${item.mixed?'data-st-mixed':''}>
                         <span><strong>${window.IngredientLinks?.markup(item.display_name || item.name,item) || escape(item.display_name || item.name)}</strong>${window.ShoppingSections?.marker(item)||''}${hasSummary?'':`<small>${escape(item.quantity || 'As needed')}</small>`}
+                        ${item.mixed?'<small data-st-partial>Partly checked</small>':''}
                         ${item.rule_warning?`<small class="pp-warning">${escape(item.rule_warning)}</small>`:""}</span>
                         </div>`;
                 const heading = `<button type="button" data-shopping-list-back>← All saved lists</button><h4>${escape(s.list.name)}</h4>
@@ -286,9 +287,17 @@
             dialog.querySelectorAll('button, input').forEach(control => {control.disabled = true;});
             try {
                 await request(`/lists/${encodeURIComponent(s.list.id)}/items/${encodeURIComponent(item.id)}`, {checked}, undefined, 'PATCH');
+                if (item.mixed) {
+                    item.mixed=false;
+                    input.closest('.meal-shopping-source')?.querySelector('[data-st-partial]')?.remove();
+                }
                 item.checked = checked; status(dialog, '[data-meal-shopping-lists-status]', 'Saved.');
                 window.dispatchEvent?.(new Event('shopping-check-changed'));
-            } catch (error) {input.checked = !checked; status(dialog, '[data-meal-shopping-lists-status]', error.message, true);}
+            } catch (error) {
+                input.checked = !checked;
+                input.indeterminate = !!item.mixed;
+                status(dialog, '[data-meal-shopping-lists-status]', error.message, true);
+            }
             finally {
                 s.saving = false;
                 dialog.querySelectorAll('button, input').forEach(control => {control.disabled = false;});

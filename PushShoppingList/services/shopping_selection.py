@@ -98,7 +98,7 @@ def _snapshot(list_id, record, before, user):
                 parts.append(part)
         result.append(dict(name=row.get("display_name") or row["name"], key=balance["key"],
                            section=row.get("section", ""), filters=balance["filters"], parts=parts))
-    settings = shop.load_store_settings()
+    settings = shop.load_store_settings(include_credentials=False)
     stores = [dict(key=k, label=settings["stores"].get(k, {}).get("label") or k)
               for k in settings["enabled_stores"]]
     version = shop.key(user, list_id, data["revision"], before["state"], result, stores, data["sections"])
