@@ -1,3 +1,12 @@
+// Search selections are handed off only between consecutive full search pages in this tab.
+if (!document.getElementById("searchResultsPage")) {
+    const forgetSearchSelection = () => {
+        try { sessionStorage.removeItem("aiPantry.searchSelection"); } catch { /* Storage disabled. */ }
+    };
+    forgetSearchSelection();
+    window.addEventListener("pageshow", forgetSearchSelection);
+}
+
 function saveScroll() {
     localStorage.setItem("scrollY", window.scrollY);
 }
@@ -4340,11 +4349,11 @@ window.RecipeCardStatus = (() => {
         document.addEventListener("visibilitychange", () => { if (!document.hidden) check(); }, {signal});
     }
 
-    async function lookup(endpoint, viewer, urls, signal, cookbookId) {
+    async function lookup(endpoint, viewer, urls, signal, scope) {
         window.syncAppLocalCalendarDate?.();
         const response = await fetch(endpoint + "?viewer_user_id=" + encodeURIComponent(viewer), {
             method:"POST", headers:{"Content-Type":"application/json"}, cache:"no-store",
-            signal, body:JSON.stringify({urls:[...urls], cookbook_id:cookbookId})
+            signal, body:JSON.stringify({urls:[...urls], ...scope})
         });
         if ([401,403].includes(response.status)) return {denied:true};
         return {states:response.ok ? (await response.json()).recipes : null};

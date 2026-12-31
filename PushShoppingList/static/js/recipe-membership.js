@@ -171,7 +171,7 @@ window.RecipeMembership = (() => {
         return {element, selection, render};
     }
 
-    async function openCart(element, chosen, action, {onSaved, opener}) {
+    async function openCart(element, chosen, action, {onSaved, opener, searchSession}) {
         if (!chosen.length || element.open) return;
         const showDetails = action === "details";
         const removing = action === "remove";
@@ -237,6 +237,7 @@ window.RecipeMembership = (() => {
         const payload = () => recipes.filter(r => r.action !== "skip").map(({url,action,quantity}) =>
             ({url,action,quantity,...(action === "add" && picker ? picker.selection() : {})}));
         async function send(endpoint, body) {
+            if (searchSession) body.search_session = searchSession;
             const response = await fetch(scoped("/api/recipe-library/cart/" + endpoint), {
                 method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body),
                 signal:controller.signal

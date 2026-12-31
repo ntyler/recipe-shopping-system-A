@@ -1,4 +1,5 @@
 {% extends "layouts/app_layout.html" %}
+{% from "includes/recipe_selection.html" import recipe_selection_bar %}
 {% set app_page_title = menu_detail.menu.menu_title or "Restaurant Menu" %}
 {% set app_html_class = "menu-builder-document" %}
 {% set app_body_class = "menu-builder-page" %}
@@ -104,7 +105,7 @@ data-viewer-user-id="{{ current_user.user_id if current_user else '' }}"
     </header>
 
     {% with cart_container="menuCart" %}{% include "includes/recipe_card_actions.html" %}{% endwith %}
-    <div id="menuDishes" class="ml ml-detail" data-dishes data-key="{{ 'book:' ~ menu.cookbook_id if from_book else 'menu:' ~ menu.id }}">
+    <div id="menuDishes" class="ml ml-detail" data-dishes data-book-id="{{ menu.cookbook_id or '' }}" data-book-name="{{ menu.cookbook_name or '' }}" data-key="{{ 'book:' ~ menu.cookbook_id if from_book else 'menu:' ~ menu.id }}">
         <script type="application/json" data-sections>{{ sections|tojson }}</script>
         {% if menu.menu_title and restaurant.restaurant_name and menu.menu_title != restaurant.restaurant_name %}<h2>{{ menu.menu_title }}</h2>{% endif %}
         {% if menu.menu_description %}<p>{{ menu.menu_description }}</p>{% endif %}
@@ -114,6 +115,7 @@ data-viewer-user-id="{{ current_user.user_id if current_user else '' }}"
             </label>
             <select data-jump aria-label="Jump to section"></select>
             <button type="button" data-open="display">{{ icons.svg_icon("list") }} Display</button>
+            {% include "menus/recipe_select_button.html" %}
         </div>
         <dialog data-dialog="display" aria-labelledby="mlDisplay">
             <div class="ml-line"><h3 id="mlDisplay">Display menu items</h3><button data-close aria-label="Close">{{ icons.svg_icon("x") }}</button></div>
@@ -131,10 +133,12 @@ data-viewer-user-id="{{ current_user.user_id if current_user else '' }}"
                 <button class="ml-main" type="submit" disabled>Create Recipes From Menu Items</button>
             </div>
             <div id="menuPageRecipeValidation" role="alert"></div>
+            <div class="ml-selection-tip">Select saved recipes. Your choices for creating recipes will stay the same.</div>
         </form>
         {% endif %}
         <div class="ml-dishes menu-stream" aria-busy="true"></div>
         <button class="ml-top" hidden type="button">↑ Back to top</button>
+        {{ recipe_selection_bar("menu") }}
     </div>
     {% if not from_book %}
         {% set menu_pdf_count = menu_detail.pdf_logs|length %}
@@ -148,5 +152,6 @@ data-viewer-user-id="{{ current_user.user_id if current_user else '' }}"
 
 {% block app_scripts %}
 <script src="{{ url_for('static', filename='js/recipe-membership.bundle.js') }}"></script>
+{% include "menus/selection_scripts.html" %}
 {% include "menus/browser_scripts.html" %}
 {% endblock %}

@@ -82,18 +82,14 @@ def card_membership(records, today):
     return result
 
 
-def collection_membership(user_id, links, today, *, include_library=False, cookbook_id=None):
-    """Search and Menus can also reference saved library recipes without a cookbook."""
-    from .ingredient_option_service import substitution_rows
-
+def collection_records(user_id, links, *, include_library=False, cookbook_id=None, allowed_keys=None):
+    """Resolve canonical, available recipes inside the current workspace and optional collection."""
     requested = {}
     for link in links:
         try:
             requested[link] = key_for(link)
         except ValueError:
             requested[link] = None
-    if not requested:
-        return {}
     index = books.cookbook_recipe_index()
     catalog = index["records_by_key"]
     if cookbook_id:
@@ -102,6 +98,8 @@ def collection_membership(user_id, links, today, *, include_library=False, cookb
     current = {key_for(url): url for url in urls.load_recipe_urls()}
     records = {}
     for key in set(requested.values()):
+        if not key or (allowed_keys is not None and key not in allowed_keys):
+            continue
         record = catalog.get(key)
         if not record and not (include_library and key in current):
             continue
@@ -111,9 +109,29 @@ def collection_membership(user_id, links, today, *, include_library=False, cookb
                 or raw.get("owner_user_id") not in (None, "", user_id)
                 or raw.get("archived_at") or raw.get("deleted_at")
                 or raw.get("needs_ai_recipe") or raw.get("source_type") == "menu_item_stub"
-                or raw.get("recipe_status") == "stub"):
+                or raw.get("recipe_status") in ("stub", "pending", "generating", "failed")):
             continue
         records[key] = url, raw
+    return requested, records
+
+
+def verified_search_records(viewer, links):
+    if not links or not all(isinstance(link, str) and link.strip() for link in links):
+        raise ValueError("Review the selected recipes again.")
+    _, records = collection_records(viewer, links, include_library=True)
+    if len(records) != len(links):
+        raise ValueError("A selected recipe changed or is unavailable. Review the selection and try again.")
+    return records
+
+
+def collection_membership(user_id, links, today, *, include_library=False, cookbook_id=None, allowed_keys=None):
+    """Search and Menus can also reference saved library recipes without a cookbook."""
+    from .ingredient_option_service import substitution_rows
+
+    if not links:
+        return {}
+    requested, records = collection_records(user_id, links, include_library=include_library,
+                                            cookbook_id=cookbook_id, allowed_keys=allowed_keys)
     states = card_membership(records, today)
     for url, raw in records.values():
         states[url].update(url=url, has_choices=any(

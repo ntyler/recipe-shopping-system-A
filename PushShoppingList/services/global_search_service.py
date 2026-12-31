@@ -1016,11 +1016,10 @@ def limited_header_results(ranked, limit):
     return visible
 
 
-def global_search(query, limit=DEFAULT_RESULT_LIMIT, group_filter=None, full=False, include_pages=True, favorites=False):
-    """Search only the active session's workspace and return grouped results."""
+def _ranked_search(query, include_pages, favorites):
+    """Rank and deduplicate the active workspace before applying display limits."""
     query = clean_text(query)[:160]
     normalized_query = normalize_search_text(query)
-    selected_groups = {"recipes"} if favorites else normalize_group_filter(group_filter)
     too_short = bool(normalized_query) and len(normalized_query) < MIN_QUERY_LENGTH
 
     matches = page_candidates(query) if include_pages and not favorites else []
@@ -1051,6 +1050,20 @@ def global_search(query, limit=DEFAULT_RESULT_LIMIT, group_filter=None, full=Fal
             value[1]["title"].lower(),
         ),
     )
+    return query, normalized_query, too_short, all_ranked
+
+
+def matching_recipe_rows(query, favorites):
+    """Lightweight identities for the explicit Select all matching action."""
+    _, _, _, ranked = _ranked_search(query, False, favorites)
+    return [{"url": item["id"], "name": item["title"]}
+            for _, item in ranked if item["group"] == "recipes"]
+
+
+def global_search(query, limit=DEFAULT_RESULT_LIMIT, group_filter=None, full=False, include_pages=True, favorites=False):
+    """Search only the active session's workspace and return grouped results."""
+    query, normalized_query, too_short, all_ranked = _ranked_search(query, include_pages, favorites)
+    selected_groups = {"recipes"} if favorites else normalize_group_filter(group_filter)
     counts = {}
     for _score, item in all_ranked:
         counts[item["group"]] = counts.get(item["group"], 0) + 1

@@ -156,7 +156,9 @@ window.RecipeSelection = (() => {
 
     function moveToCookbook(review, books, chosen, onSaved, source) {
         const {dialog,content,status,apply,busy,append} = window.RecipeMembership.dialogFor(review, "Move to cookbook");
-        if (source) append(content, "p", "Current cookbook · " + source.name);
+        if (source?.name) append(content, "p", "Current cookbook · " + source.name);
+        if (source?.scope?.menu_key?.startsWith("menu:"))
+            append(content, "p", "The dishes will stay on this menu. Copies in unrelated cookbooks will be preserved.");
         const label = append(content, "label", "Destination for " + chosen.length + " selected");
         const select = append(label, "select");
         for (const book of books) {
@@ -165,7 +167,22 @@ window.RecipeSelection = (() => {
             select.add(new Option(book.dataset?.cookbookName ?? book.name, id));
         }
         const list = append(content, "ul");
-        for (const row of chosen) append(list, "li", row.name);
+        const sources = [];
+        for (const row of chosen) {
+            const item = append(list, "li", row.name);
+            if (!source?.scope?.search_session) continue;
+            const books = row.sources;
+            if (books.length < 2) {
+                append(item, "small", books.length ? "From " + books[0].name : "From your recipe library");
+                sources.push(books[0] || {});
+            } else {
+                const label = append(item, "label", "Move from");
+                const from = append(label, "select");
+                from.setAttribute("aria-label", "Move " + row.name + " from");
+                for (const book of books) from.add(new Option(book.name, book.id));
+                sources.push(from);
+            }
+        }
         apply.textContent = "Move recipes";
         apply.disabled = !select.options.length;
         if (apply.disabled) status.textContent = "Create another cookbook first.";
@@ -173,7 +190,14 @@ window.RecipeSelection = (() => {
             busy(true);
             const form = new FormData();
             form.set("cookbook_id", select.value);
-            if (source) form.set("source_cookbook_id", source.id);
+            if (source?.scope?.search_session) {
+                form.set("search_session", source.scope.search_session);
+                form.set("viewer_user_id", source.viewer);
+                for (const from of sources) form.append("search_source", from.value ?? from.id ?? "");
+            } else if (source?.scope?.menu_key) {
+                form.set("source_menu_key", source.scope.menu_key);
+                form.set("viewer_user_id", source.viewer);
+            } else if (source) form.set("source_cookbook_id", source.id);
             else form.set("overwrite_existing", "1");
             for (const row of chosen) form.append("recipe_urls", row.url);
             try {

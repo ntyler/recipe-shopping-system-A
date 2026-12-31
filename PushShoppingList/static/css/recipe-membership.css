@@ -1,4 +1,4 @@
-#mobileCookbooks .cb-detail .rl-bulk, #recipePreviewPage .reading-related .rl-bulk, :is(#recipePreviewCart, #cookbookCart, #menuCart, #searchCart, #discoveryCart), :is(#recipePreviewPage, #cookbooksPage, #menuDishes, #searchResultsPage, #recipeDiscovery) .recipe-membership {
+#searchResultsPage .rl-bulk, #menuDishes .rl-bulk, #mobileCookbooks .cb-detail .rl-bulk, #recipePreviewPage .reading-related .rl-bulk, :is(#recipePreviewCart, #cookbookCart, #menuCart, #searchCart, #discoveryCart), :is(#recipePreviewPage, #cookbooksPage, #menuDishes, #searchResultsPage, #recipeDiscovery) .recipe-membership {
     --line: 1px solid var(--app-border);
     --panel: var(--app-surface);
     --soft: var(--app-surface-soft);
@@ -162,9 +162,9 @@
 }
 
 /* Recipe collections share the selection bar, with placement scoped to each pane. */
-:is(#recipesPage #currentRecipeUrlLogCard.rl, #homeRecentRecipes.rl, #recipePreviewPage .reading-related, #mobileCookbooks .cb-detail) {
+:is(#recipesPage #currentRecipeUrlLogCard.rl, #homeRecentRecipes.rl, #recipePreviewPage .reading-related, #mobileCookbooks .cb-detail, #menuDishes, #searchResultsPage) {
     & .rl-bulk {
-        display:flex; flex-wrap:wrap; align-items:center; gap:8px; position:sticky; z-index:5;
+        display:flex; flex-wrap:wrap; align-items:center; gap:8px; position:var(--rl-bar-position, sticky); z-index:5;
         padding:10px 12px;
         border:1px solid color-mix(in srgb,var(--green) 52%,var(--app-border));
         border-radius:14px; background:var(--panel); box-shadow:0 5px 18px #0002;
@@ -192,4 +192,102 @@
         & .rl-bulk-primary { grid-column:1/-1; display:grid; grid-template-columns:1fr 1.28fr; gap:8px; }
         & .rl-bulk-primary button { padding-inline:4px; font-size:clamp(12px,3.4vw,14px); }
     }
+}
+
+@media screen {
+    :is(#mobileCookbooks .cb-detail, #menuDishes, #searchResultsPage) .rl-bulk {
+        /* Sticky positioning is relative to the shell's padded content box (72px desktop, 92px mobile). */
+        bottom:-52px; margin:12px auto 0; font-size:14px; line-height:1.3;
+        & small { display:block; font-size:12px; color:var(--muted); font-weight:550; }
+        & [role=alert] { grid-column:1/-1; flex-basis:100%; color:var(--app-warning); }
+        & .rl-menu {
+            position:fixed; inset:auto; margin:0; padding:6px; background:var(--panel); color:var(--ink);
+            border:1px solid var(--app-border-strong); border-radius:12px; box-shadow:0 12px 36px #0003;
+            overflow:auto; overscroll-behavior:contain;
+        }
+        & .rl-menu button {
+            display:flex; justify-content:flex-start; width:100%; padding:8px 10px;
+            text-align:left; border:0; background:transparent; font-size:14px;
+        }
+        & button:not(.rl-primary):is(:hover,:focus-visible):enabled { background:var(--tint); }
+    }
+    /* Menu history follows the dishes, so keep actions visible past the last section. */
+    :is(#menuDishes, #searchResultsPage).is-selecting { padding-bottom:100px; }
+    :is(#menuDishes, #searchResultsPage).is-selecting .rl-bulk {
+        --rl-bar-position:fixed; inset-inline:0; width:min(680px, 100% - 24px); bottom:16px;
+    }
+    body:has(:is(#menuDishes, #searchResultsPage).is-selecting) > .eh-notice { bottom:128px; }
+    @media (max-width:1099px) {
+        #mobileCookbooks .cb-detail .rl-bulk { bottom:calc(-16px + env(safe-area-inset-bottom)); }
+        :is(#menuDishes, #searchResultsPage).is-selecting { padding-bottom:160px; }
+        :is(#menuDishes, #searchResultsPage).is-selecting .rl-bulk { max-width:calc(100% - 24px); bottom:calc(76px + env(safe-area-inset-bottom)); }
+        body:has(:is(#mobileCookbooks .cb-detail, #menuDishes, #searchResultsPage).is-selecting) > .eh-notice { bottom:calc(222px + env(safe-area-inset-bottom)); }
+    }
+    @media (max-width:369px) {
+        :is(#mobileCookbooks .cb-detail, #menuDishes, #searchResultsPage) .rl-bulk { padding-inline:6px; column-gap:4px; }
+        :is(#mobileCookbooks .cb-detail, #menuDishes, #searchResultsPage) .rl-bulk-primary button { gap:3px; font-size:12px; min-width:0; }
+    }
+}
+
+/* Compact search rows keep their preview link, thumbnail and independent actions. */
+#searchResultsPage {
+    & .search-select {
+        display:inline-flex; align-items:center; justify-content:center; gap:6px;
+        min-height:44px; width:auto; margin:4px 0 4px auto; padding:8px 12px;
+        font-size:14px; font-weight:650; color:var(--app-text-strong); cursor:pointer;
+        border-radius:10px; background:var(--app-surface); border:1px solid var(--app-border-strong);
+    }
+    & .search-select svg { width:17px; height:17px; }
+    & .search-select[aria-pressed=true] {
+        color:var(--app-primary-hover); border-color:var(--app-primary); background:var(--app-primary-soft);
+    }
+    & .search-select:disabled { opacity:.55; cursor:default; }
+    & .search-select[hidden], & .rl-select { display:none; }
+    & .global-search-recipe .global-search-result-copy strong {
+        white-space:normal; overflow-wrap:anywhere; line-height:1.35;
+    }
+    & .rl-bulk [data-action=review-selection] svg { width:14px; }
+    & .search-select:focus-visible, & .rl-select:has(:focus-visible) {
+        outline:2px solid var(--app-focus); outline-offset:-4px;
+    }
+}
+@media screen {
+    #appContent:has(#searchResultsPage) { overflow-anchor:none; }
+    #appContent #searchResultsPage .rl-bulk > button[data-action=review-selection] {
+        margin-right:auto; min-width:0; padding-inline:4px; gap:6px; text-align:left;
+        color:var(--green); border-color:transparent; background:transparent;
+    }
+    #searchResultsPage.is-selecting [data-selectable-url] {
+        position:relative; cursor:pointer; scroll-margin-block:60px 220px;
+        & .global-search-result-row { padding-left:48px; gap:8px; cursor:pointer; }
+        & .global-search-result-row:focus-visible { outline:2px solid var(--app-focus); outline-offset:-4px; }
+        & .rl-select {
+            position:absolute; top:10px; left:2px; width:44px; height:44px; margin:0; padding:0;
+            display:grid; place-items:center; cursor:pointer; border-radius:9px;
+        }
+        & .rl-select input { width:19px; height:19px; min-height:0; margin:0; accent-color:var(--app-primary); cursor:pointer; }
+        &:has(.rl-select :checked) {
+            border-radius:10px; box-shadow:inset 0 0 0 2px var(--app-primary);
+            background:color-mix(in srgb,var(--app-primary) 14%,var(--app-surface));
+            & .global-search-result-row { background:transparent; box-shadow:none; }
+        }
+    }
+}
+@media (any-pointer:coarse) {
+    #searchResultsPage [data-selectable-url] .global-search-result-row {
+        -webkit-touch-callout:none; -webkit-user-select:none; user-select:none;
+    }
+}
+#searchCart {
+    & .search-selection-list { display:grid; gap:4px; list-style:none; margin:0; padding:0; }
+    & .search-selection-list li {
+        display:flex; align-items:center; justify-content:space-between; gap:12px;
+        padding:6px 0; overflow-wrap:anywhere;
+    }
+    & .search-selection-list li + li { border-top:var(--line); }
+    & .search-selection-list button { flex:none; font-size:14px; }
+    & .rl-review li label { display:grid; gap:4px; margin-block:8px; }
+}
+@media print {
+    #searchResultsPage :is(.search-select,.rl-bulk,.rl-select) { display:none !important; }
 }

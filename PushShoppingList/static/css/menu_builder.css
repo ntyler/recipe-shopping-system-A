@@ -807,3 +807,69 @@
         gap: 3px;
     }
 }
+
+/* Saved recipe selection is separate from the imported dish checkboxes. */
+#menuDishes .rl-select { display:none; }
+#menuDishes .menu-selection-heading {
+    display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;
+}
+#menuDishes .menu-select {
+    display:inline-flex; align-items:center; justify-content:center; gap:6px;
+    width:auto; min-height:44px; margin:0; padding:8px 12px; cursor:pointer;
+    font-size:14px; font-weight:650; color:var(--app-text-strong);
+    border-radius:10px; background:var(--app-surface); border:1px solid var(--app-border-strong);
+}
+#menuDishes .menu-select svg { width:17px; height:17px; }
+#menuDishes .menu-select:disabled { opacity:.55; cursor:default; }
+#menuDishes .menu-select:focus-visible { outline:2px solid var(--app-focus); }
+#menuDishes .menu-select[aria-pressed=true] {
+    color:var(--app-primary-hover); border-color:var(--app-primary); background:var(--app-primary-soft);
+}
+@media screen {
+    #appContent:has(#menuDishes) { overflow-anchor:none; }
+    #menuDishes.is-selecting .ml-top, #menuDishes:not(.is-selecting) .ml-selection-tip { display:none; }
+    /* Reserve the generation controls' space so the same dish stays under the finger. */
+    #menuDishes.is-selecting #menuItemRecipeForm { position:relative; }
+    #menuDishes.is-selecting :is(.ml-bulk, #menuPageRecipeValidation, .ml-dish-actions label) { visibility:hidden; }
+    #menuDishes.is-selecting .ml-dish-actions label { order:1; }
+    #menuDishes.is-selecting .ml-selection-tip {
+        position:absolute; inset:0; display:grid; align-content:center; padding:8px 12px;
+        border-radius:12px; background:var(--app-surface); color:var(--app-muted);
+        font-size:14px; line-height:1.4;
+    }
+    #menuDishes.is-selecting [data-selectable-url] {
+        position:relative; cursor:pointer; scroll-margin-block:145px 210px;
+    }
+    #menuDishes.is-selecting [data-selectable-url]:has(.rl-select :checked) {
+        border-color:var(--app-primary); box-shadow:inset 0 0 0 2px var(--app-primary);
+        background:color-mix(in srgb,var(--app-primary) 14%,var(--app-surface));
+    }
+    #menuDishes.is-selecting .menu-progress-card[data-selectable-url]:has(.rl-select :checked) {
+        background:color-mix(in srgb,var(--app-primary) 15%,#111);
+    }
+    #menuDishes.is-selecting [data-selectable-url] :is(.ml-dish-title,.menu-progress-card-header) {
+        padding-left:34px; overflow-wrap:anywhere;
+    }
+    #menuDishes.is-selecting .rl-select {
+        position:absolute; top:5px; left:5px; width:44px; height:44px; margin:0; padding:0;
+        display:grid; place-items:center; cursor:pointer; border-radius:9px;
+    }
+    #menuDishes.is-selecting .rl-select input {
+        width:19px; height:19px; min-height:0; accent-color:var(--app-primary); cursor:pointer; margin:0; padding:0;
+    }
+    #menuDishes.is-selecting .rl-select:has(:focus-visible) { outline:2px solid var(--app-focus); outline-offset:-6px; }
+    #menuDishes.is-selecting .rl-select input:focus-visible { outline:none; }
+}
+@media (any-pointer:coarse) {
+    #menuDishes [data-selectable-url] { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
+}
+@media (max-width:410px) {
+    #menuDishes .ml-tools { gap:6px; }
+    #menuDishes .ml-tools :is(button,select) { padding-inline:7px; gap:4px; font-size:13px; }
+}
+@media (max-width:355px) {
+    #menuDishes .ml-tools button svg { display:none; }
+}
+@media print {
+    #menuDishes :is(.rl-bulk,.menu-select,.rl-select,.ml-selection-tip) { display:none !important; }
+}

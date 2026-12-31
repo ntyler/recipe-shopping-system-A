@@ -6,7 +6,7 @@ from flask import url_for
 
 from PushShoppingList.services.cookbook_service import cookbook_card_catalog, cookbook_recipe_index
 from PushShoppingList.services.image_variant_service import local_static_image_variants, remote_cover_card_path
-from PushShoppingList.services.menu_store_service import load_menu_store
+from PushShoppingList.services.menu_store_service import get_menu, load_menu_store
 from PushShoppingList.services.recipe_edit_service import recipe_metadata_reader
 from PushShoppingList.services.recipe_url_service import load_recipe_urls, normalize_recipe_url_key, recipe_cover_image_url
 
@@ -173,6 +173,47 @@ def menu_recipe_links(detail):
             by_item[item_id].append(link)
     links.update({item_id: matches[0] for item_id, matches in by_item.items() if len(matches) == 1})
     return links
+
+
+def menu_selection_scope(menu_key):
+    """Rebuild the authorized menu from its ID, including cookbook-backed menus."""
+    kind, _, identifier = menu_key.partition(":")
+    if not identifier or kind not in ("book", "menu"):
+        return {}, set()
+    detail = cookbook_menu_detail(identifier) if kind == "book" else get_menu(identifier)
+    if not detail:
+        return {}, set()
+    links = menu_recipe_links(detail)
+    return detail["menu"], {normalize_recipe_url_key(link) for link in links.values() if link}
+
+
+def menu_move_sources(menu_key, viewer, links, catalog):
+    """Revalidate at commit and only remove the copy belonging to this menu."""
+    from .cookbook_service import is_unclassified_cookbook
+    from .recipe_library_cart import collection_records
+
+    menu, allowed = menu_selection_scope(menu_key)
+    requested, records = collection_records(viewer, links, include_library=True, allowed_keys=allowed)
+    if not menu or any(key not in records for key in requested.values()):
+        raise ValueError("The menu changed. Refresh it and review your selection.")
+
+    origins, snapshots = {}, {}
+    for book in catalog["cookbooks"]:
+        for row in book["recipes"]:
+            key = normalize_recipe_url_key(row["url"])
+            if key not in records:
+                continue
+            if book["id"] == menu.get("cookbook_id") or (
+                not menu.get("cookbook_id") and row.get("menu_id") == menu.get("id")
+            ):
+                origins[key], snapshots[key] = book["id"], row
+            elif is_unclassified_cookbook(book) and key not in origins:
+                origins[key], snapshots[key] = book["id"], row
+            else:
+                snapshots.setdefault(key, row)
+    for key, (url, saved) in records.items():
+        snapshots.setdefault(key, dict(saved, url=url, name=saved.get("recipe_title") or url))
+    return origins, snapshots
 
 
 def item_projection(detail):

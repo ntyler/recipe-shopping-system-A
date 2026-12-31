@@ -2457,6 +2457,44 @@ def reorder_cookbook_menu_section(cookbook_id, menu_section, direction):
         return ordered_cookbook_menu_sections(saved_target)
 
 
+def search_move_options(states):
+    """Search can find a recipe in several books. Let the user choose its source."""
+    sources = {recipe_key(state["url"]): [] for state in states.values() if state}
+    for book in cookbook_recipe_index()["cookbooks"]:
+        for row in book["recipes"]:
+            key = recipe_key(row["url"])
+            if key in sources:
+                sources[key].append({"id": book["id"], "name": book["name"]})
+    for state in states.values():
+        if state:
+            state["sources"] = sources[recipe_key(state["url"])]
+
+
+def _search_move_sources(viewer, sources, links, payload):
+    from .recipe_library_cart import verified_search_records
+
+    records = verified_search_records(viewer, links)
+    if len(sources) != len(links):
+        raise ValueError("Review each source cookbook.")
+    origins = {recipe_key(link): source for link, source in zip(links, sources)}
+    snapshots = {}
+    for book in payload["cookbooks"]:
+        for row in book["recipes"]:
+            key = recipe_key(row["url"])
+            if key not in origins:
+                continue
+            if not origins[key]:
+                raise ValueError("A recipe changed cookbooks. Review your selection again.")
+            if origins[key] == book["id"]:
+                snapshots[key] = row
+    for key, (url, recipe) in records.items():
+        if not origins[key]:
+            snapshots[key] = clean_recipe_record(dict(recipe, url=url, name=recipe.get("recipe_title") or url))
+        if not snapshots.get(key):
+            raise ValueError("A source cookbook changed. Review your selection again.")
+    return origins, snapshots
+
+
 def move_recipes_to_cookbook(
     cookbook_id,
     recipe_urls,
@@ -2465,6 +2503,8 @@ def move_recipes_to_cookbook(
     insert_before_recipe_url="",
     insert_after_recipe_url="",
     source_cookbook_id="",
+    menu_selection=None,
+    search_selection=None,
 ):
     available_recipes = recipe_snapshot_lookup(recipe_rows)
 
@@ -2477,7 +2517,13 @@ def move_recipes_to_cookbook(
 
         # An in-book move uses that book's stored menu details and leaves other copies alone.
         affected = payload["cookbooks"]
-        if source_cookbook_id:
+        origins = None
+        if search_selection:
+            origins, available_recipes = _search_move_sources(*search_selection, recipe_urls, payload)
+        elif menu_selection:
+            from .menu_library_service import menu_move_sources
+            origins, available_recipes = menu_move_sources(*menu_selection, recipe_urls, payload)
+        elif source_cookbook_id:
             source = find_cookbook(payload, source_cookbook_id)
             if not source or source is target:
                 raise ValueError("Choose a different cookbook.")
@@ -2535,6 +2581,10 @@ def move_recipes_to_cookbook(
             raise CookbookRecipeConflict(conflicts)
 
         for cookbook in affected:
+            if origins is not None:
+                cookbook["recipes"] = [row for row in cookbook["recipes"]
+                                       if origins.get(recipe_key(row["url"])) != cookbook["id"]]
+                continue
             cookbook["recipes"] = [
                 recipe
                 for recipe in cookbook.get("recipes", [])

@@ -194,7 +194,7 @@ from PushShoppingList.services.openai_throttle_service import throttled_chat_com
 from PushShoppingList.services.openai_usage_service import openai_usage_dashboard_for_user
 from PushShoppingList.services.subscription_service import plan_catalog
 from PushShoppingList.services.openai_usage_service import record_openai_usage
-from PushShoppingList.services.menu_library_service import cookbook_thumbnail
+from PushShoppingList.services.menu_library_service import cookbook_thumbnail, menu_selection_scope
 from PushShoppingList.services.menu_store_service import menu_pdf_logs_by_cookbook
 from PushShoppingList.services.menu_store_service import load_menu_store, menu_pdf_logs_for_cookbook
 from PushShoppingList.services.menu_store_service import menus_by_cookbook
@@ -6618,6 +6618,48 @@ def record_global_search_recent_route():
     return jsonify({"ok": True, "result": result})
 
 
+def search_selection_session(*, create=False):
+    """Opaque boundary for a tab's search state, independent of the search query."""
+    viewer = (current_public_user() or {}).get("user_id")
+    guest = active_guest_session_id() if not viewer else None
+    if not viewer and not guest:
+        abort(403)
+    owner = f"user:{viewer}" if viewer else f"guest:{guest}"
+    current = session.get("search_selection", {})
+    if current.get("owner") != owner:
+        if not create:
+            abort(403)
+        current = session["search_selection"] = {"owner": owner, "id": uuid.uuid4().hex}
+    return current["id"]
+
+
+def validate_search_selection(body, field, key):
+    """Recheck actual operation rows, even if a recipe changed during review."""
+    if not isinstance(body, dict) or "search_session" not in body:
+        return
+    if body["search_session"] != search_selection_session():
+        abort(403)
+    from PushShoppingList.services.recipe_library_cart import verified_search_records
+    rows = body.get(field)
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ValueError("Review the selected recipes again.")
+    verified_search_records((current_public_user() or {}).get("user_id") or "", [row.get(key) for row in rows])
+
+
+@main_bp.get("/api/search/matching-recipes")
+def matching_search_recipes_route():
+    from PushShoppingList.services.global_search_service import matching_recipe_rows
+    if request.headers.get("X-Search-Session") != search_selection_session():
+        abort(403)
+    params = canonical_global_search_request(api=False)
+    if params["redirect"] is not None:
+        return params["redirect"]
+    rows = []
+    if not params["group_filter"] or params["group_filter"] == "recipes":
+        rows = matching_recipe_rows(params["query"], params["favorites"])
+    return jsonify(recipes=rows), 200, {"Cache-Control": "private, no-store"}
+
+
 @main_bp.route("/search", methods=["GET"])
 def global_search_results_route():
     """Render the grouped full-results view for the active workspace."""
@@ -6655,6 +6697,7 @@ def global_search_results_route():
     return render_template(
         "search_results.html",
         search_payload=search_payload,
+        search_session=search_selection_session(create=True),
         search_error=search_error,
         search_type_filter=group_filter,
         search_favorites=favorites,
@@ -7033,6 +7076,7 @@ def add_meal_prep_batches_route():
         return jsonify({"ok": False, "error": "Add between 1 and 100 recipe plans to your batch."}), 400
     try:
         if "library_action" in payload:
+            validate_search_selection(payload, "batches", "recipe_url")
             from PushShoppingList.services import recipe_library_plan
             try:
                 return recipe_library_plan.submit(payload, prepare_meal_plan_entries, library_planning_recipes,
@@ -7575,14 +7619,28 @@ def collection_recipe_membership(collection):
     source = body.get("cookbook_id") if collection == "cookbooks" else None
     if source is not None and (not isinstance(source, str) or not source):
         abort(400)
+    search = collection == "search" and "search_session" in body
+    if search and body["search_session"] != search_selection_session():
+        abort(403)
+    allowed = None
+    if collection == "menus" and "menu_key" in body:
+        if not isinstance(body["menu_key"], str) or not body["menu_key"]:
+            abort(400)
+        _, allowed = menu_selection_scope(body["menu_key"])
     recipes = collection_membership(viewer, links, request_local_calendar_date(),
-                                    include_library=collection != "cookbooks", cookbook_id=source)
+                                    include_library=collection != "cookbooks", cookbook_id=source, allowed_keys=allowed)
+    if search and body.get("move"):
+        from PushShoppingList.services.cookbook_service import search_move_options
+        search_move_options(recipes)
     return jsonify(recipes=recipes), 200, {"Cache-Control": "private, no-store"}
 
 
 @main_bp.route("/sections/cookbooks")
 def cookbooks_section():
     view = request.args.get("view")
+    if view == "destinations":
+        return jsonify(books=[{"id": book["id"], "name": book["name"]}
+                              for book in cookbook_card_catalog()["cookbooks"]]), 200, {"Cache-Control": "private, no-store"}
     if view == "library":
         response = jsonify(books=mobile_cookbook_library())
         response.cache_control.private = True
@@ -8146,12 +8204,22 @@ def reorder_cookbooks_route():
 @main_bp.route("/api/cookbooks/move_recipes", methods=["POST"])
 def move_cookbook_recipes_route():
     source_id = request.form.get("source_cookbook_id", "")
+    menu_key = request.form.get("source_menu_key")
+    viewer = (current_public_user() or {}).get("user_id") or ""
+    if menu_key is not None and (not menu_key or source_id or request.form.get("viewer_user_id") != viewer):
+        abort(403)
+    search = "search_session" in request.form
+    if search and (source_id or menu_key is not None or request.form.get("viewer_user_id") != viewer
+                   or request.form["search_session"] != search_selection_session()):
+        abort(403)
     try:
         move_recipes_to_cookbook(
             request.form.get("cookbook_id", ""),
             request.form.getlist("recipe_urls"),
-            None if source_id else recipe_view_rows(recipe_url_rows()),
-            overwrite_existing=request.form.get("overwrite_existing") == "1",
+            None if source_id or menu_key or search else recipe_view_rows(recipe_url_rows()),
+            overwrite_existing=not (menu_key or search) and request.form.get("overwrite_existing") == "1",
+            search_selection=(viewer, request.form.getlist("search_source")) if search else None,
+            menu_selection=(menu_key, viewer) if menu_key else None,
             source_cookbook_id=source_id,
             insert_before_recipe_url=request.form.get("insert_before_recipe_url", ""),
             insert_after_recipe_url=request.form.get("insert_after_recipe_url", ""),

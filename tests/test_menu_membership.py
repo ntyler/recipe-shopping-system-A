@@ -160,3 +160,60 @@ def test_menu_actions(dishes, rules_app):
         "name": cookie.key, "value": cookie.value,
     })
     assert result["errors"] == []
+
+
+def test_scoped_menu_checks_and_moves(dishes, rules_app):
+    body = dict(menu_key="menu:lunch", urls=[URLS[0], URLS[4], staged_url("i6")])
+    checked = dishes.post(API + "user-a", json=body).json["recipes"]
+    assert checked[URLS[0]] and checked[staged_url("i6")] and checked[URLS[4]] is None
+    scoped = dishes.post(API + "user-a", json=dict(body, menu_key="book:supper")).json["recipes"]
+    assert scoped[URLS[0]] and scoped[staged_url("i6")] is None
+    assert not any(dishes.post(API + "user-a", json=dict(body, menu_key="menu:missing")).json["recipes"].values())
+    assert dishes.post(API + "user-a", json=dict(body, menu_key=[])).status_code == 400
+    move = "/api/cookbooks/move_recipes"
+    form = dict(source_menu_key="menu:lunch", cookbook_id="soups", viewer_user_id="user-a",
+                recipe_urls=body["urls"])
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        initial = books.load_cookbooks()
+        store = menus.load_menu_store()
+    assert dishes.post(move, data=form).status_code == 400
+    form["recipe_urls"] = [URLS[0], staged_url("i6")]
+    assert dishes.post(move, data=dict(form, viewer_user_id="user-b")).status_code == 403
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert books.load_cookbooks() == initial
+    assert dishes.post(move, data=form).json["ok"]
+    assert not dishes.post(move, data=dict(form, overwrite_existing="1")).json["ok"]
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        now = books.load_cookbooks()
+        assert menus.load_menu_store() == store
+        assert books.find_cookbook(now, "supper") == books.find_cookbook(initial, "supper")
+        assert [row["url"] for row in books.find_cookbook(now, "soups")["recipes"]] == [URLS[4], *form["recipe_urls"]]
+    assert dishes.get(LINKS + "user-a").json["links"]["i6"] == staged_url("i6")
+
+
+def test_menu_selection(dishes, rules_app):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        store = menus.load_menu_store()
+        store["menus"].append(dict(id="greens", menu_title="Vegetables", restaurant_id="cafe"))
+        store["sections"].append(dict(menu_id="greens", id="veg", section_name="Fresh"))
+        links = []
+        for i in range(56):
+            url = f"https://example.com/greens{i}"
+            name = f"Garden salad {i}" if i < 53 else f"Soup {i}"
+            editor.save_recipe_output(url, dict(source_url=url, recipe_title=name,
+                                                 ingredients=[{"ingredient": "potato", "quantity": "1"}]))
+            links.append(url)
+            store["items"].append(dict(menu_id="greens", id=f"g{i}", display_order=i, menu_section_id="veg",
+                                       item_name=name, recipe_url=url, menu_price="$9"))
+        urls.add_recipe_urls(links)
+        menus.save_menu_store(store)
+    cookie = dishes.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).with_name("browser") / "menu_selection.cjs"
+    result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {
+        "name": cookie.key, "value": cookie.value,
+    })
+    assert result["errors"] == []

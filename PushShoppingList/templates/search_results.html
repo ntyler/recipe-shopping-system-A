@@ -1,5 +1,6 @@
 {% extends "layouts/app_layout.html" %}
 {% import "includes/app_shell_macros.html" as shell %}
+{% from "includes/recipe_selection.html" import recipe_selection_bar %}
 {% set app_page_title = "Search AI Pantry" %}
 {% set app_shell_mode = "route" %}
 {% set app_active_nav_item = "" %}
@@ -14,13 +15,12 @@ data-user-id="{{ search_viewer_user_id or '' }}" data-viewer-user-id="{{ search_
 {% endblock %}
 
 {% block app_styles %}
-    {% if has_recipes %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-membership.bundle.css') }}">
-    {% endif %}
 {% endblock %}
 
 {% block app_content %}
-<section id="searchResultsPage" class="global-search-results-page" aria-labelledby="globalSearchResultsTitle">
+<section id="searchResultsPage" class="global-search-results-page" aria-labelledby="globalSearchResultsTitle"
+         data-search-session="{{ search_session }}" data-matches-url="{{ url_for('main_bp.matching_search_recipes_route') }}">
     <header class="global-search-results-header">
         <div>
             <p class="app-page-eyebrow">AI Pantry</p>
@@ -103,6 +103,9 @@ data-user-id="{{ search_viewer_user_id or '' }}" data-viewer-user-id="{{ search_
             <header>
                 <h2 id="globalSearchGroup{{ loop.index }}">{{ group.label }}</h2>
                 <span>{{ group.count }}</span>
+                {% if group.key == 'recipes' %}
+                <button type="button" class="search-select" aria-pressed="false" aria-label="Select recipes">{{ shell.svg_icon("check") }} Select</button>
+                {% endif %}
             </header>
             <div class="global-search-result-list">
                 {% for result in group.results %}
@@ -134,15 +137,20 @@ data-user-id="{{ search_viewer_user_id or '' }}" data-viewer-user-id="{{ search_
         </section>
         {% endfor %}
     </div>
+    {% if not has_recipes %}<button type="button" class="search-select" hidden></button>{% endif %}
+    {{ recipe_selection_bar("search") }}
 </section>
-{% if has_recipes %}
+{% if not has_recipes %}<template id="searchActionTemplate">{% endif %}
     {% with cart_container="searchCart" %}{% include "includes/recipe_card_actions.html" %}{% endwith %}
-{% endif %}
+{% if not has_recipes %}</template>{% endif %}
 {% endblock %}
 
 {% block app_scripts %}
 {% if has_recipes %}
 <script src="{{ url_for('static', filename='js/recipe-membership.bundle.js') }}"></script>
-<script>window.RecipeCollectionActions(document.getElementById("searchResultsPage"), "search");</script>
 {% endif %}
+<script src="{{ url_for('static', filename='js/recipe-selection.js') }}"></script>
+<script src="{{ url_for('static', filename='js/recipe-collection-selection.js') }}"></script>
+<script src="{{ url_for('static', filename='js/search-selection.js') }}"
+        data-actions="{{ url_for('static', filename='js/recipe-membership.bundle.js') }}"></script>
 {% endblock %}

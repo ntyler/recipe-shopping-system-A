@@ -243,7 +243,6 @@
     }
 
     function dishes(root) {
-        const membership = window.RecipeCollectionActions(root, "menu");
         const key = scope + "dishes:" + root.dataset.key;
         const {find, state, save, reset, restore, search, dialog} = controls(root,key);
         const sections = JSON.parse(find("[data-sections]").textContent);
@@ -253,13 +252,20 @@
         const closed = new Set(state.closed || []);
         const excluded = new Set(state.excluded || []);
         const selected = new Set();
-        let shown = [];
-        const records = sections.flatMap(section => section.items.map(row => {
+        let shown = [], pageRows = [];
+        let records = sections.flatMap(section => section.items.map(row => {
             if (!excluded.has(row.id)) selected.add(row.id);
             row.index = normalize([section.name, row.name, row.description, ...row.tags].join(" "));
             row.group = section;
             return row;
         }));
+        const selection = menuRecipeSelection(root, moved => {
+            records = records.filter(row => !moved.has(row.recipe));
+            render();
+        });
+        function selectionView() {
+            selection.results(shown, pageRows.filter(row => !closed.has(row.group.id)));
+        }
         const collection = cookbookCollection(results, scope + "items", card, () => {reset(); render();}, key);
         const panel = dialog("display");
         collection.display(panel, () => panel.close());
@@ -276,7 +282,9 @@
             form.addEventListener("formdata", event => {
                 for (const row of records) if (selected.has(row.id)) event.formData.append("menu_item_ids", row.id);
             });
-            form.onsubmit = e => { if (!selected.size) e.preventDefault(); };
+            form.onsubmit = e => {
+                if (!selected.size || root.classList.contains("is-selecting")) e.preventDefault();
+            };
             for (const button of form.querySelectorAll("[data-select]")) button.onclick = () => {
                 const on = button.dataset.select === "all";
                 selected.clear();
@@ -298,7 +306,7 @@
                 if (!shouldLetRecipeEditorLinkNavigate(event)) rememberRecipeEditPageReturnState(recipe);
             };
             actions.insertBefore(recipe, actions.querySelector("a"));
-            membership.addActions(article, {url:row.recipe, name:row.name});
+            selection.add(article, row);
         }
 
         function card(row) {
@@ -359,6 +367,7 @@
                     if (!response.ok) return;
                     const {links} = await response.json();
                     if (!links || viewer !== (document.body.dataset.viewerUserId || "")) return;
+                    const before = unlinked.length;
                     for (let i=unlinked.length-1; i>=0; i--) {
                         const row = unlinked[i];
                         if (!Object.hasOwn(links,row.id) || !links[row.id]) continue;
@@ -366,6 +375,7 @@
                         if (row.node) recipeActions(row.node,row);
                         unlinked.splice(i,1);
                     }
+                    if (unlinked.length !== before) selectionView();
                 } catch { /* Keep the menu intact and try again on return. */ }
                 finally { pending = null; }
             }
@@ -391,11 +401,12 @@
                     group.append(body);
                     fragment.append(group);
                     group.ontoggle = event => {
-                        if (!results.contains(event.target)) return;
+                        if (!results.contains(event.target) || event.target.open === !closed.has(id)) return;
                         if (event.target.open) closed.delete(id);
                         else closed.add(id);
                         state.closed = [...closed];
                         save();
+                        selectionView();
                     };
                 }
                 body.append(nodes[i]);
@@ -429,13 +440,15 @@
             jump.disabled = !shown.length;
             find(".ml-sub strong").textContent = shown.length ? count(shown.length) :
                 (records.length ? "No matching items" : "No menu items yet");
-            collection.render(shown, restart, false, returning ? restore : null, groupPage);
+            pageRows = collection.render(shown, restart, false, returning ? restore : null, groupPage);
+            selectionView();
         }
         for (const button of root.querySelectorAll("[data-expand], [data-collapse]")) button.onclick = () => {
             const open = button.hasAttribute("data-expand");
             closed.clear();
             if (!open) for (const section of sections) closed.add(section.id);
             for (const group of results.children) group.open = open;
+            selectionView();
             state.closed = [...closed];
             save();
         };

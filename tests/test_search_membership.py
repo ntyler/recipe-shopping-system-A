@@ -155,3 +155,85 @@ def test_search_actions(results, rules_app):
         "name": cookie.key, "value": cookie.value,
     })
     assert result["errors"] == []
+
+
+def selection_session(client):
+    assert client.get(RESULTS + "&q=supper").status_code == 200
+    with client.session_transaction() as state:
+        return state["search_selection"]["id"]
+
+
+@pytest.fixture
+def orchard(results, rules_app):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        links = [f"https://example.com/orchard/{i}" for i in range(54)]
+        urls.add_recipe_urls(links)
+        for i, url in enumerate(links):
+            title = f"Orchard pie {i}"
+            urls.save_recipe_url_name(url, title)
+            editor.save_recipe_output(url, dict(source_url=url, recipe_title=title, favorite=i < 2))
+        search.clear_global_search_cache()
+    return links
+
+
+def test_search_selection_all_matches(results, orchard):
+    links = orchard
+    endpoint = "/api/search/matching-recipes?viewer_user_id=user-a&q=orchard"
+    token = selection_session(results)
+    headers = {"X-Search-Session": token}
+    assert results.get(endpoint).status_code == 403
+    assert results.get(endpoint.replace("user-a", "user-b"), headers=headers).status_code == 403
+    assert results.get(RESULTS + "&q=orchard").text.count("data-search-membership=") == 50
+    response = results.get(endpoint, headers=headers)
+    assert response.cache_control.no_store
+    assert {item["url"] for item in response.json["recipes"]} == set(links)
+    assert all(set(item) == {"url", "name"} for item in response.json["recipes"])
+    assert results.get(endpoint + "&type=cookbooks", headers=headers).json["recipes"] == []
+    favorites = results.get(endpoint + "&favorites=1", headers=headers).json["recipes"]
+    assert {item["url"] for item in favorites} == set(links[:2])
+
+
+def test_search_selection_move_and_revalidation(results, rules_app):
+    from PushShoppingList.services import cookbook_service as books
+    token = selection_session(results)
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        saved = books.load_cookbooks()
+        saved["cookbooks"].append(dict(id="archive", name="Archive", recipes=[dict(url=URLS[0], name="Other copy")]))
+        books.save_cookbooks(saved)
+    body = dict(search_session=token, move=True, urls=[URLS[0], URLS[1]])
+    states = results.post(API+"user-a", json=body).json["recipes"]
+    assert {book["id"] for book in states[URLS[0]]["sources"]} == {"archive","supper"}
+    post = "/api/cookbooks/move_recipes"
+    form = dict(search_session=token, viewer_user_id="user-a", search_source=["supper","supper"],
+                recipe_urls=body["urls"], cookbook_id="soups")
+    assert results.post(post, data=dict(form, search_session="unknown")).status_code == 403
+    assert results.post(post, data=dict(form, search_source=["missing","supper"])).status_code == 400
+    assert not results.post(post, data=dict(form, cookbook_id="supper",overwrite_existing="1")).json["ok"]
+    assert results.post(post, data=form).json["ok"]
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        updated = books.load_cookbooks()
+        assert books.find_cookbook(updated, "archive")["recipes"][0]["name"] == "Other copy"
+        assert books.find_cookbook(updated, "soups")["recipes"][1]["menu_price"] == "$10.50"
+        assert not set(URLS[:2]).intersection(row["url"] for row in books.find_cookbook(updated, "supper")["recipes"])
+        editor.save_recipe_output(URLS[1],dict(editor.load_recipe_output_metadata(URLS[1]), archived_at="2030-01-01"))
+    cart_data = dict(search_session=token, recipes=[dict(url=url, action="add") for url in URLS[:2]])
+    assert results.post("/api/recipe-library/cart/apply?viewer_user_id=user-a", json=cart_data).status_code == 409
+    plan_data = dict(search_session=token, library_action="save", batches=[dict(recipe_url=URLS[1])])
+    assert results.post("/api/meal-plan/batches/bulk?viewer_user_id=user-a", json=plan_data).status_code == 400
+    with results.session_transaction() as state:
+        state.clear()
+        state["user_id"] = "user-a"
+    assert token != selection_session(results)
+    assert results.post(API+"user-a", json=body).status_code == 403
+
+
+def test_search_selection(results, rules_app, orchard):
+    cookie = results.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).with_name("browser") / "search_selection.cjs"
+    result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {
+        "name": cookie.key, "value": cookie.value,
+    })
+    assert result["errors"] == []

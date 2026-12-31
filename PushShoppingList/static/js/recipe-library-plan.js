@@ -167,7 +167,7 @@
         }
     };
 
-    window.openLibraryMealPlan = async function(chosen, {clearSelection, editing, cardButton} = {}) {
+    window.openLibraryMealPlan = async function(chosen, {clearSelection, editing, cardButton, searchSession} = {}) {
         if (!chosen.length || document.getElementById("libraryMealPlan")) return;
         const opener = cardButton || document.activeElement;
         const dialog = append(document.body, "dialog");
@@ -486,6 +486,7 @@
                     const body = {library_action:"review", batches:active().map(batch), active_only:!!editing,
                         request_id:Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2,"0")).join(""),
                         cart:cart.checked, pantry:cart.checked && pantry.checked};
+                    if (searchSession) body.search_session = searchSession;
                     const data = await request(endpoint,body);
                     pending = {...body, library_action:"save", review_token:data.review_token};
                     showReview(data);

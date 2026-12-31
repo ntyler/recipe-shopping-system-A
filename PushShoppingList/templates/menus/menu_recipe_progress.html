@@ -1,4 +1,5 @@
 {% extends "layouts/app_layout.html" %}
+{% from "includes/recipe_selection.html" import recipe_selection_bar %}
 {% set app_page_title = "Generating Menu Recipes" %}
 {% set app_html_class = "menu-builder-document" %}
 {% set app_body_class = "menu-builder-page" %}
@@ -46,8 +47,11 @@ data-viewer-user-id="{{ current_user.user_id if current_user else '' }}"
     {% endif %}
 
     {% with cart_container="menuCart" %}{% include "includes/recipe_card_actions.html" %}{% endwith %}
-    <section id="menuDishes" class="menu-panel">
-        <h2>Completion Checklist</h2>
+    <section id="menuDishes" class="menu-panel" data-key="menu:{{ menu.id }}" data-book-id="{{ menu.cookbook_id or '' }}" data-book-name="{{ menu.cookbook_name or '' }}">
+        <div class="menu-selection-heading">
+            <h2>Completion Checklist</h2>
+            {% include "menus/recipe_select_button.html" %}
+        </div>
         <div class="menu-progress-grid">
             {% for item in progress_items %}
                 <article class="menu-progress-card" data-menu-progress-card data-recipe-url="{{ item.recipe_url }}">
@@ -89,13 +93,14 @@ data-viewer-user-id="{{ current_user.user_id if current_user else '' }}"
                 </article>
             {% endfor %}
         </div>
+        {{ recipe_selection_bar("menu") }}
     </section>
 {% endblock %}
 
 {% block app_scripts %}
 <script src="{{ url_for('static', filename='js/recipe-membership.bundle.js') }}"></script>
+{% include "menus/selection_scripts.html" %}
 <script>
-window.RecipeCollectionActions(document.getElementById("menuDishes"), "menu");
 
 async function runMenuProgressEstimate(button) {
     const recipeUrl = button.dataset.recipeUrl || "";

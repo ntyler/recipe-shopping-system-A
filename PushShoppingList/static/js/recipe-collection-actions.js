@@ -1,5 +1,5 @@
 // One controller per collection, shared by every copy of a recipe across its views.
-window.RecipeCollectionActions = function (page, kind, onStatus) {
+window.RecipeCollectionActions = function (page, kind, onStatus, requestScope) {
     "use strict";
     const ui = window.RecipeMembership;
     const discovery = kind === "discovery";
@@ -101,7 +101,7 @@ window.RecipeCollectionActions = function (page, kind, onStatus) {
         const controller = request = new AbortController();
         let states;
         try {
-            const result = await window.RecipeCardStatus.lookup(endpoint, viewer, urls, controller.signal);
+            const result = await window.RecipeCardStatus.lookup(endpoint, viewer, urls, controller.signal, requestScope);
             if (controller.signal.aborted) return;
             if (result.denied) return accountChanged(true);
             states = result.states;
@@ -114,7 +114,7 @@ window.RecipeCollectionActions = function (page, kind, onStatus) {
             cache.set(url, ok ? {value, ready:true} : {value:cache.get(url)?.value, failed:true});
             slots.get(url)?.forEach(display);
         }
-        onStatus?.(false);
+        onStatus?.(false, urls);
         queue();
     }
 
@@ -124,17 +124,26 @@ window.RecipeCollectionActions = function (page, kind, onStatus) {
     }
 
     // A bulk review needs every selected recipe, including pages the observer has never seen.
-    async function verify(rows, cookbookId, signal) {
+    async function verify(rows, scope, signal, {discover = false} = {}) {
         const chosen = new Map();
         for (let i=0; i<rows.length; i+=24) {
             const batch = rows.slice(i,i+24);
-            const result = await window.RecipeCardStatus.lookup(endpoint, viewer, batch.map(r=>r.url), signal, cookbookId);
+            const result = await window.RecipeCardStatus.lookup(endpoint, viewer, batch.map(r=>r.url), signal, scope);
             if (signal.aborted || accountChanged(result.denied)) return;
             for (const row of batch) {
                 const value = result.states?.[row.url];
-                if (value === null) throw new Error(row.name + " is no longer available here. Deselect it or refresh this cookbook.");
-                if (!valid(value)) throw new Error("Could not check every selected recipe. Try again.");
+                if (discover && value === null) continue;
+                if (value === null) throw new Error(row.name + " is no longer available here. Deselect it or refresh " + collection + ".");
+                if (!valid(value)) throw new Error("Could not check " + row.name + ". Try again.");
                 chosen.set(value.url, {...value, name:row.name, image:row.image, quantity:value.cart.quantity});
+            }
+            // Only publish complete batches, so a partial response remains retryable.
+            if (discover) {
+                for (const {url} of batch) {
+                    cache.set(url, {value:result.states[url], ready:true});
+                    slots.get(url)?.forEach(display);
+                }
+                onStatus?.(false, batch.map(row => row.url));
             }
         }
         return [...chosen.values()];
@@ -247,6 +256,13 @@ window.RecipeCollectionActions = function (page, kind, onStatus) {
         button.setAttribute("aria-busy", "true");
         queue();
     }, {signal:lifetime.signal});
-    return {addActions, enter, refresh, verify, status:url => cache.get(url)?.ready ? cache.get(url).value : undefined,
+    const status = url => cache.get(url)?.ready ? cache.get(url).value : undefined;
+    async function eligibleRows(rows, scope, signal) {
+        const unique = [...new Map(rows.map(row => [row.url,row])).values()];
+        const unknown = unique.filter(row => status(row.url) === undefined);
+        if (unknown.length) await verify(unknown, scope, signal, {discover:true});
+        return unique.filter(row => status(row.url));
+    }
+    return {addActions, enter, refresh, verify, status, eligibleRows,
         hasChoices:url => cache.get(url)?.ready && cache.get(url).value?.has_choices};
 };

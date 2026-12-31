@@ -3,7 +3,9 @@
     {% set library = scope == "library" %}
     {% set menu_id = ("rl" if library else scope) ~ "-selection-options" %}
     <div class="rl-bulk" role="group" aria-label="Selected recipe actions" hidden>
+        {% if scope == "search" %}<button type="button" data-action="review-selection" aria-haspopup="dialog" title="Review selected recipes">{% endif %}
         <strong role="status" aria-live="polite" aria-atomic="true"></strong>
+        {% if scope == "search" %}{{ shell.svg_icon("chevron-down") }}</button>{% endif %}
         <button type="button" data-action="cancel">Cancel</button>
         <div class="rl-bulk-primary">
             <button type="button" data-selected="add" data-cart="add" class="rl-primary">{{ shell.svg_icon("shopping-cart") }} Add to cart</button>
@@ -13,8 +15,8 @@
         <div id="{{ menu_id }}"{% if not library %} class="{{ 'related-menu' if scope == 'related' else 'rl-menu' }}" popover{% endif %} role="group" aria-label="More selection actions">
             <button type="button" data-selected="remove" data-cart="remove">Remove from cart</button>
             <button type="button" data-selected data-action="move-selection">Move to cookbook</button>
-            <button type="button" data-action="visible">{{ 'Select all recent' if scope == 'recent' else 'Select visible recipes' if scope in ('related', 'cookbook') else 'Select visible' }}</button>
-            {% if library or scope == "cookbook" %}<button type="button" data-action="matches">Select all matching</button>{% endif %}
+            <button type="button" data-action="visible">{{ 'Select all recent' if scope == 'recent' else 'Select visible recipes' if scope in ('related', 'cookbook', 'menu', 'search') else 'Select visible' }}</button>
+            {% if library or scope in ("cookbook", "menu", "search") %}<button type="button" data-action="matches">Select all matching</button>{% endif %}
             <button type="button" data-action="clear-selection">Clear selection</button>
             {% if library %}<button type="button" popovertarget="rl-tools">Recipe Tools {{ shell.svg_icon("chevron-down") }}</button>{% endif %}
         </div>

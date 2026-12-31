@@ -5370,14 +5370,19 @@ def recipe_library_cart_status():
 
 @recipe_bp.post("/api/recipe-library/cart/<action>")
 def recipe_library_cart_action(action):
-    from PushShoppingList.routes.main_routes import validate_master_data_viewer_scope
+    from PushShoppingList.routes.main_routes import validate_master_data_viewer_scope, validate_search_selection
     validate_master_data_viewer_scope()
     from PushShoppingList.services import recipe_library_cart, workspace_history
     from PushShoppingList.services.recipe_preview_service import RecipePreviewError
     if action not in ("review", "apply"):
         abort(404)
+    body = request.get_json(silent=True)
     try:
-        result = recipe_library_cart.review(request.get_json(silent=True), commit=action == "apply")
+        validate_search_selection(body, "recipes", "url")
+    except ValueError as error:
+        return jsonify(ok=False, error=str(error)), 409
+    try:
+        result = recipe_library_cart.review(body, commit=action == "apply")
         if result.get("operation_id"):
             workspace_history.record("shopping", "current", "Current shopping list",
                                      "Update recipe ingredients in cart", {"operation": result["operation_id"]})
