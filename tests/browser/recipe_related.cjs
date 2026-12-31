@@ -137,6 +137,21 @@
         await tabs.first().click();
         assert.equal(await heart.getAttribute('aria-pressed'),'true');
         assert.equal(requests,1);
+        // Collapsing a list and visiting an empty tab keep the same scoped selection.
+        const bulk = related.locator('.rl-bulk');
+        await related.locator('.related-select').click();
+        await first.locator('.related-link').click();
+        await related.getByRole('button',{name:/View All/}).click();
+        assert.equal(await related.locator('[data-recipe-batch-select]:checked').count(),1);
+        await results.last().locator('.related-link').click();
+        await related.getByText('Show less').click();
+        assert.match(await bulk.locator('strong').textContent(),/2 selected.*1 outside view/);
+        await tabs.nth(3).click();
+        assert.equal(await results.count(),0);
+        assert.match(await bulk.locator('strong').textContent(),/2 selected.*2 in other tabs/);
+        await tabs.first().click();
+        await bulk.locator('[data-action=cancel]').click();
+        assert.ok(await bulk.isHidden());
         for (const theme of ['dark','light']) {
             await page.evaluate(theme=>document.documentElement.dataset.publicAuthTheme=theme,theme);
             for (const width of [1920,1440,1366,1024,768,430,390,375,320]) {

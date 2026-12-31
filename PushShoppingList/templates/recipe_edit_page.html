@@ -147,6 +147,9 @@ if (["", "#recipe-preview"].includes(location.hash)) {
     {% include "includes/recipe_card_actions.html" %}
 {% endwith %}
 <script src="{{ url_for('static', filename='js/recipe-membership.bundle.js') }}"></script>
+{% from "includes/recipe_selection.html" import recipe_selection_bar %}
+<template id="relatedSelectionTemplate">{{ recipe_selection_bar("related") }}</template>
+<script src="{{ url_for('static', filename='js/recipe-selection.js') }}"></script>
 <dialog id="recipePreviewSourceDrawer" aria-labelledby="recipePreviewSourceTitle">
     <header>
         <h2 id="recipePreviewSourceTitle">Links &amp; PDFs</h2>

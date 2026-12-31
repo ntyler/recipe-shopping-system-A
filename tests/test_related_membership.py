@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 from unittest.mock import Mock
 
+import pytest
 from flask import session
 
 from PushShoppingList.services import recipe_edit_service as editor, recipe_library_cart, recipe_library_plan
@@ -52,7 +53,8 @@ def test_related_membership_batch(scheduled_library, rules_app, monkeypatch):
     assert values[URLS[0]]["base_serving_count"] == 4
 
 
-def test_related_membership_browser(rules_app, scheduled_library):
+@pytest.mark.parametrize("scenario", ["related_membership", "related_selection"])
+def test_related_membership_browser(rules_app, scheduled_library, scenario):
     client = scheduled_library
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"
@@ -71,7 +73,7 @@ def test_related_membership_browser(rules_app, scheduled_library):
     send(client, cards["links"]["csrf"], source=PARENT, target=TARGET, type="variation",
          note="Serve the salad alongside the soup. " * 4)
     cookie = client.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
-    script = Path(__file__).with_name("browser") / "related_membership.cjs"
+    script = Path(__file__).with_name("browser") / (scenario + ".cjs")
     result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {
         "name": cookie.key, "value": cookie.value,
     })

@@ -225,6 +225,16 @@ const address = base+"/recipe/edit?viewer_user_id=user-a&url="+encodeURIComponen
         assert.equal(await page.locator("#recipeEditDisplayName").inputValue(),"Unsaved soup title");
         assert.match(await root.locator("h1").innerText(),/Unsaved soup title/);
         await tab(0).click();
+        const select = related.locator(".related-select");
+        const bar = related.locator(".rl-bulk");
+        await select.click();
+        await target.locator(".related-link").press("Space");
+        await bar.locator("[data-cart=add]").click();
+        await apply.waitFor();
+        await review.locator("footer [data-close]").click();
+        assert.equal(await related.locator("[data-recipe-batch-select]:checked").count(),1);
+        await bar.locator("[data-action=cancel]").click();
+        assert.equal(await page.locator("#recipeEditDisplayName").inputValue(),"Unsaved soup title");
         await cart(3).click();
         await apply.click();
         await cart(3).getByText("In cart").waitFor();
@@ -237,11 +247,15 @@ const address = base+"/recipe/edit?viewer_user_id=user-a&url="+encodeURIComponen
         await plan(0).getByText("Add to meal plan").waitFor();
         assert.equal(await related.locator(".in-plan").count(),0);
         assert.equal(await parent.locator(".in-cart,.in-plan").count(),0);
+        await select.click();
+        await target.locator(".related-link").press("Space");
         await page.evaluate(()=>{
             document.body.dataset.viewerUserId="user-b";
             window.dispatchEvent(new Event("recipe-cart-changed"));
         });
         await group(3).getByText("Account changed. Reload this recipe.").waitFor();
+        assert.ok(await bar.isHidden() && await select.isHidden());
+        assert.equal(await related.locator("[data-recipe-batch-select]:checked").count(),0);
         assert.equal(await related.locator(".rl-cart:visible,.rl-scheduled:visible").count(),0);
         assert.equal(await parent.locator(".rl-cart:visible,.rl-scheduled:visible").count(),0);
         assert.equal(await page.locator("vite-error-overlay,nextjs-portal").count(),0);

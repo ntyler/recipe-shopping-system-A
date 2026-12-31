@@ -1,3 +1,4 @@
+{% from "includes/recipe_selection.html" import recipe_selection_bar %}
 {% import "includes/app_shell_macros.html" as shell %}
 {% from "includes/recipe_title.html" import recipe_title with context %}
 {% set unclassified_cookbook = namespace(id="", name="unclassified") %}
@@ -154,32 +155,11 @@
     </template>
 {% endmacro %}
 
-{% macro recipe_selection_bar(recent=false) %}
-    {% set menu_id = "recent-selection-options" if recent else "rl-selection-options" %}
-    <div class="rl-bulk" role="group" aria-label="Selected recipe actions" hidden>
-        <strong role="status" aria-live="polite" aria-atomic="true"></strong>
-        <button type="button" data-action="cancel">Cancel</button>
-        <div class="rl-bulk-primary">
-            <button type="button" data-selected="add" data-cart="add" class="rl-primary">{{ shell.svg_icon("shopping-cart") }} Add to cart</button>
-            <button type="button" data-selected data-action="plan" class="rl-plan" aria-haspopup="dialog">{{ shell.svg_icon("meal") }} Add to Meal Plan</button>
-        </div>
-        <button type="button" class="rl-more" popovertarget="{{ menu_id }}"{% if not recent %} hidden{% endif %}>{{ shell.svg_icon("more") }} More</button>
-        <div id="{{ menu_id }}"{% if recent %} class="rl-menu" popover{% endif %} role="group" aria-label="More selection actions">
-            <button type="button" data-selected="remove" data-cart="remove">Remove from cart</button>
-            <button type="button" data-selected data-action="move-selection">Move to cookbook</button>
-            <button type="button" data-action="visible">{{ 'Select all recent' if recent else 'Select visible' }}</button>
-            {% if not recent %}<button type="button" data-action="matches">Select all matching</button>{% endif %}
-            <button type="button" data-action="clear-selection">Clear selection</button>
-            {% if not recent %}<button type="button" popovertarget="rl-tools">Recipe Tools {{ shell.svg_icon("chevron-down") }}</button>{% endif %}
-        </div>
-    </div>
-{% endmacro %}
-
 {% if recent_cards_only %}
     {{ membership_error() }}
     {{ recipe_card_template(recent=true) }}
     <div class="app-home-recipe-grid" role="group" aria-label="Recent recipe cards"></div>
-    {{ recipe_selection_bar(recent=true) }}
+    {{ recipe_selection_bar("recent") }}
     {% with review_title_id="home-review-title" %}
         {% include "includes/recipe_cart_review.html" %}
     {% endwith %}

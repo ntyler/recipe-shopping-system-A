@@ -35,7 +35,9 @@ function createRelatedRecipes(state, root, make, signal) {
     panel.setAttribute('role','tabpanel');
     const status = make('span','related-status');
     status.setAttribute('role','status');
-    root.append(heading,bar,status,panel);
+    const results = make('div','related-results');
+    results.append(panel);
+    root.append(heading,bar,status,results);
     let active = 0, expanded = false, section = '', data, signature;
     let request, render, reviewController, observer, visible = false;
     const reviews = new Map();
@@ -47,6 +49,208 @@ function createRelatedRecipes(state, root, make, signal) {
     const verified = new Set();
     let refreshCards;
     let linked = new Map();
+    const selectionTemplate = document.getElementById('relatedSelectionTemplate');
+    const selection = viewerId && selectionTemplate && membershipTemplate && window.RecipeSelection
+        ? bindSelection() : null;
+
+    function groups() {
+        return [data?.related,data?.pairings,data?.restaurant?.recipes,data?.links?.recipes];
+    }
+
+    function membershipValid(value) {
+        return window.RecipeMembership.valid(value?.cart, value?.meal_plan) &&
+            Number.isFinite(value.cart.quantity) && value.cart.quantity > 0 && typeof value.has_ingredients === 'boolean';
+    }
+
+    function membershipRow(row, value) {
+        return {...value, name:row.title, url:row.url, image:row.image, quantity:value.cart.quantity};
+    }
+
+    // Only the results panel is replaced on tab/filter changes. Keep this preview's
+    // selected URLs and toolbar outside it, independent of the editor and library.
+    function bindSelection() {
+        const select = button('Select','related-select');
+        select.setAttribute('aria-controls',panel.id);
+        select.setAttribute('aria-pressed','false');
+        select.hidden = true;
+        controls.insertBefore(select,add);
+        const bulk = selectionTemplate.content.firstElementChild.cloneNode(true);
+        const summary = bulk.querySelector('strong');
+        const warning = make('span','related-selection-error');
+        warning.setAttribute('role','alert');
+        warning.hidden = true;
+        bulk.append(warning);
+        results.append(bulk);
+        const more = bulk.querySelector('.rl-more');
+        const menu = bulk.querySelector('[popover]');
+        menu.setAttribute('role','menu');
+        more.setAttribute('aria-controls',menu.id);
+        more.setAttribute('aria-haspopup','menu');
+        more.setAttribute('aria-expanded','false');
+        for (const item of menu.querySelectorAll('button')) {
+            item.setAttribute('role','menuitem');
+            item.tabIndex = -1;
+        }
+        const {close} = bindReadingMenu(more,menu,signal);
+        const review = document.querySelector('#recipePreviewCart .rl-review');
+        const books = () => document.querySelectorAll('#recipeEditCookbookField [data-recipe-edit-cookbook-option]');
+        const shown = new Map();
+        let chosen = null, checking, source = state.url;
+
+        function updateActions() {
+            if (!chosen) return;
+            const values = [...chosen.keys()].map(url => membership.get(url));
+            window.RecipeSelection.syncBulkButtons(bulk, values, !!checking);
+            menu.querySelector('[data-action=visible]').disabled = !shown.size;
+            menu.querySelector('[data-action=clear-selection]').disabled = !chosen.size;
+        }
+
+        function sync() {
+            checking?.abort();
+            checking = null;
+            warning.hidden = true;
+            select.hidden = !sameViewer() || !data;
+            select.disabled = !chosen && !shown.size;
+            select.setAttribute('aria-pressed',String(!!chosen));
+            root.classList.toggle('is-selecting',!!chosen);
+            bulk.hidden = !chosen;
+            for (const card of panel.querySelectorAll('[data-selectable-url]')) {
+                const row = shown.get(card.dataset.selectableUrl);
+                window.RecipeSelection.syncCard(card,row,chosen,'.related-link');
+            }
+            if (!chosen) return;
+            summary.textContent = chosen.size + ' selected';
+            const outside = [...chosen.keys()].filter(url => !shown.has(url));
+            if (outside.length) {
+                const filtered = groups()[active]?.some(row => chosen.has(row.url) && !shown.has(row.url));
+                summary.append(' ',make('small','',outside.length + (filtered ? ' outside view' : ' in other tabs')));
+            }
+            menu.querySelector('[data-action=move-selection]').hidden = !books().length;
+            updateActions();
+        }
+
+        function cancel() {
+            if (!sameViewer()) select.hidden = true;
+            if (!chosen) return;
+            const restore = bulk.contains(document.activeElement) || document.activeElement?.matches('[data-recipe-batch-select]');
+            close();
+            // On the last screenful removing a sticky footer can clamp scrollTop.
+            const content = root.closest('#appContent');
+            if (content) {
+                const remaining = content.scrollHeight - content.scrollTop - content.clientHeight;
+                const reserve = results.offsetHeight - remaining;
+                if (reserve > panel.offsetHeight) panel.style.minHeight = Math.ceil(reserve) + 'px';
+            }
+            chosen = null;
+            sync();
+            if (restore && !select.hidden) select.focus({preventScroll:true});
+        }
+
+        function toggle(card, checked) {
+            const url = card.dataset.selectableUrl;
+            if (!chosen || !shown.has(url)) return;
+            if (checked ?? !chosen.has(url)) chosen.set(url,shown.get(url));
+            else chosen.delete(url);
+            sync();
+        }
+        select.onclick = () => {
+            if (chosen) return cancel();
+            if (!sameViewer() || !shown.size) return;
+            chosen = new Map();
+            sync();
+        };
+        window.RecipeSelection.bind(panel, {
+            cards:'[data-selectable-url]', links:'.related-link', signal,
+            enabled:() => !chosen && sameViewer() && !state.historyBusy,
+            active:() => !!chosen && sameViewer(),
+            start(card) { chosen = new Map(); toggle(card,true); },
+            toggle, cancel
+        });
+        panel.addEventListener('change', event => {
+            if (!event.target.matches('[data-recipe-batch-select]')) return;
+            event.stopPropagation();
+            toggle(event.target.closest('.related-card'),event.target.checked);
+        });
+        window.addEventListener('pagehide',cancel,{signal});
+        signal.addEventListener('abort',() => checking?.abort(),{once:true});
+
+        async function reviewSelection(action) {
+            if (!chosen?.size || checking || !sameViewer() || signal.aborted) return;
+            const rows = [...chosen.values()];
+            const request = checking = new AbortController();
+            warning.hidden = true;
+            updateActions();
+            try {
+                // Recheck the complete selection, including hidden tabs. Never commit
+                // a partial set if a recipe is no longer available to this viewer.
+                const recipes = [];
+                for (let i=0; i<rows.length; i+=12) {
+                    const block = rows.slice(i,i+12);
+                    const {recipes:values} = await post('/membership',{urls:block.map(r => r.url)},request.signal);
+                    if (request.signal.aborted || !sameViewer()) return;
+                    for (const row of block) {
+                        const value = values?.[row.url];
+                        if (!membershipValid(value)) throw new Error('Missing recipe');
+                        recipes.push(membershipRow(row,value));
+                    }
+                }
+                if (window.RecipeSelection.overlayOpen()) return;
+                if (action === 'plan') {
+                    window.openLibraryMealPlan(recipes,{clearSelection:cancel});
+                } else if (action === 'move-selection') {
+                    window.RecipeSelection.moveToCookbook(review,books(),recipes,() => {
+                        cancel();
+                        showRecipeQuantityUpdatedMessage('','','','Recipes moved.');
+                    });
+                } else {
+                    window.RecipeMembership.openCart(review,recipes,action,{onSaved() {
+                        cancel();
+                        window.dispatchEvent(new Event('recipe-cart-changed'));
+                    }});
+                }
+            } catch {
+                if (request.signal.aborted) return;
+                warning.textContent = 'Couldn’t check every recipe. Retry or change your selection.';
+                warning.hidden = false;
+            } finally {
+                if (checking === request) {
+                    checking = null;
+                    updateActions();
+                }
+            }
+        }
+        bulk.onclick = event => {
+            const target = event.target.closest('button');
+            if (!target || target === more || !chosen) return;
+            if (menu.contains(target)) {
+                close();
+                more.focus({preventScroll:true});
+            }
+            const action = target.dataset.action || target.dataset.cart;
+            if (action === 'cancel') return cancel();
+            if (action === 'visible') {
+                for (const [url,row] of shown) chosen.set(url,row);
+                sync();
+            } else if (action === 'clear-selection') {
+                chosen.clear();
+                sync();
+            } else void reviewSelection(action);
+        };
+
+        return {cancel, updateActions, draw(listed = []) {
+            if (source !== state.url) {
+                cancel();
+                source = state.url;
+            }
+            shown.clear();
+            for (const row of listed) {
+                if (!row.url || row.url === state.url) continue;
+                shown.set(row.url,row);
+                if (chosen?.has(row.url)) chosen.set(row.url,row);
+            }
+            sync();
+        }};
+    }
 
     const tabs = tabNames.map((name,index) => {
         const node = button(name);
@@ -204,6 +408,16 @@ function createRelatedRecipes(state, root, make, signal) {
 
     function card(row,index) {
         const entry = make('article','related-card');
+        if (selection && row.url && row.url !== state.url && sameViewer()) {
+            entry.dataset.selectableUrl = row.url;
+            const label = make('label','rl-select');
+            const box = make('input');
+            box.type = 'checkbox';
+            box.dataset.recipeBatchSelect = '';
+            box.setAttribute('aria-label','Select ' + row.title);
+            label.append(box);
+            entry.append(label);
+        }
         const link = make('a','related-link');
         link.href = href(row);
         const photo = make('span','reading-thumb');
@@ -282,7 +496,7 @@ function createRelatedRecipes(state, root, make, signal) {
                 if (button.hasAttribute('data-retry-membership')) return refreshCards();
                 const status = membership.get(row.url);
                 if (!status || !sameViewer()) return;
-                const recipe = {...status, name:row.title, url:row.url, image:row.image, quantity:status.cart.quantity};
+                const recipe = membershipRow(row,status);
                 window.RecipeMembership.openCard(recipe, button, document.querySelector('#recipePreviewCart .rl-review'),
                     () => window.dispatchEvent(new Event('recipe-cart-changed')));
             };
@@ -299,6 +513,7 @@ function createRelatedRecipes(state, root, make, signal) {
 
     function expireMembership() {
         state.accountChanged = true;
+        selection?.cancel();
         clearTimeout(state.membershipTimer);
         membership.clear();
         verified.clear();
@@ -353,14 +568,14 @@ function createRelatedRecipes(state, root, make, signal) {
                 for (const group of pending) {
                     const url = group.dataset.relatedMembership;
                     const value = values?.[url];
-                    const valid = window.RecipeMembership.valid(value?.cart, value?.meal_plan) &&
-                        Number.isFinite(value.cart.quantity) && value.cart.quantity > 0 && typeof value.has_ingredients === 'boolean';
+                    const valid = membershipValid(value);
                     if (valid) {
                         membership.set(url, value);
                         verified.add(url);
                     }
                     displayMembership(group, !valid);
                 }
+                selection?.updateActions();
             }
         }
         refreshCards = () => {
@@ -460,11 +675,23 @@ function createRelatedRecipes(state, root, make, signal) {
         }
         const remaining = content.scrollHeight - content.scrollTop - content.clientHeight;
         const minimum = panel.offsetHeight - remaining;
-        panel.style.minHeight = minimum > 0 ? Math.ceil(minimum) + 'px' : '';
+        const top = content.scrollTop;
+        // WebKit can clamp the scroll position while the panel is briefly empty.
+        // Keep the old height until the new controls and cards are attached.
+        panel.style.minHeight = panel.offsetHeight + 'px';
+        return () => {
+            panel.style.minHeight = minimum > 0 ? Math.ceil(minimum) + 'px' : '';
+            if (content.scrollTop !== top) content.scrollTop = top;
+        };
     }
 
     function draw() {
-        keepTabsInPlace();
+        const restoreTabs = keepTabsInPlace();
+        try { drawResults(); }
+        finally { restoreTabs?.(); }
+    }
+
+    function drawResults() {
         render?.abort();
         reviewController?.abort();
         render = new AbortController();
@@ -484,6 +711,7 @@ function createRelatedRecipes(state, root, make, signal) {
             const skeleton = make('div','reading-matches');
             for (let i=0;i<4;i++) skeleton.append(make('div','related-placeholder'));
             panel.append(skeleton);
+            selection?.draw();
             return;
         }
         if (!data) {
@@ -491,11 +719,10 @@ function createRelatedRecipes(state, root, make, signal) {
             retry.onclick = () => load(true);
             panel.append(make('p','recipe-preview-empty','Could not load related recipes.'),retry);
             status.textContent = 'Could not load related recipes.';
+            selection?.draw();
             return;
         }
-        const groups = [data.related,data.pairings,data.restaurant?.recipes,data.links?.recipes];
-        controls.classList.toggle('can-expand',groups.some(group => group?.length > 4));
-        let rows = groups[active] || [];
+        let rows = groups()[active] || [];
         if (active === 2 && data.restaurant?.available) {
             const header = make('div','related-source');
             header.append(make('strong','',data.restaurant.name || 'Restaurant'),make('span','',rows.length +
@@ -521,7 +748,9 @@ function createRelatedRecipes(state, root, make, signal) {
             panel.append(header);
         }
         status.textContent = rows.length + ' results';
+        const listed = expanded ? rows : rows.slice(0,4);
         if (!rows.length) {
+            selection?.draw();
             if (active === 3) {
                 const empty = make('div','related-empty');
                 empty.innerHTML = recipePreviewIcon('chain');
@@ -549,8 +778,9 @@ function createRelatedRecipes(state, root, make, signal) {
             return;
         }
         const list = make('div','reading-matches');
-        list.append(...(expanded ? rows : rows.slice(0,4)).map(card));
+        list.append(...listed.map(card));
         panel.append(list);
+        selection?.draw(listed);
         all.hidden = rows.length <= 4;
         all.setAttribute('aria-expanded',String(expanded));
         all.textContent = expanded ? 'Show less' : 'View All (' + rows.length + ')';
