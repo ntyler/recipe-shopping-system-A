@@ -636,8 +636,13 @@ def save_snapshot_index(payload):
 
 
 def snapshot_summary(record):
+    data = record.get("menu_mega_json") or {}
+    menu = data.get("menu") or {}
+    restaurant = data.get("restaurant") or {}
     return {
         "id": record["id"],
+        "menu_name": menu.get("menu_name", "") if isinstance(menu, dict) else "",
+        "restaurant_name": restaurant.get("name", "") if isinstance(restaurant, dict) else "",
         "source_url": record["source_url"],
         "final_url": record["final_url"],
         "saved_at": record["saved_at"],
@@ -839,22 +844,17 @@ def _snapshot_path(snapshot_id):
     return snapshot_dir() / f"{snapshot_id}.json"
 
 
-def linked_menu_cookbooks(snapshot_index, *, cookbook_id=None):
-    """Find saved imports explicitly attached to a cookbook without reading every menu."""
-    linked = set()
+def available_menu_snapshots(snapshot_index):
+    """Only offer completed, nonempty imports still available in this workspace."""
     summaries = snapshot_index.get("snapshots")
     for summary in summaries if isinstance(summaries, list) else []:
         if not isinstance(summary, dict):
-            continue
-        target = clean_text(summary.get("cookbook_id"))
-        if not target or target in linked or (cookbook_id and target != cookbook_id):
             continue
         if summary.get("extraction_status") != "saved" or safe_int(summary.get("item_count")) < 1:
             continue
         path = _snapshot_path(summary.get("id") or summary.get("snapshot_id"))
         if path and path.is_file():
-            linked.add(target)
-    return linked
+            yield summary
 
 
 def load_menu_mega_json_snapshot(snapshot_id):

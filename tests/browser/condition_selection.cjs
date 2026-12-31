@@ -1,0 +1,225 @@
+const {chromium,webkit} = require(process.argv[1]);
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const base = process.argv[2], {rid,organic,a,b,c} = JSON.parse(fs.readFileSync(0,"utf8"));
+(async()=>{
+    const engine = process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome";
+    const browser = engine==="webkit" ? await webkit.launch() : await chromium.launch({channel:engine});
+    const page = await browser.newPage({viewport:{width:1440,height:960},reducedMotion:"reduce",hasTouch:true});
+    const errors = [], writes = [], output = process.env.RECIPE_SCREENSHOTS;
+    const snap = async name=>{
+        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+        if (output) await page.screenshot({path:path.join(output,engine+"-"+name+".png")});
+    };
+    page.setDefaultTimeout(10000);
+    page.on("pageerror",e=>errors.push(e.stack || e.message));
+    page.on("console",m=>{if (["warning","error"].includes(m.type())) errors.push(m.text().slice(0,200));});
+    await page.route("**/*",route=>{
+        const req=route.request(), {origin,pathname}=new URL(req.url());
+        if (origin!==base || pathname==="/static/js/firebase-auth.js") return route.fulfill({contentType:"text/javascript",body:""});
+        if (pathname==="/api/device-status") return route.fulfill({json:{ok:true}});
+        if (req.method()!=="GET") {
+            if (pathname==="/api/food_rules") writes.push(req.postDataJSON());
+            else if (!["/api/food_rules/condition-links","/account/preferences"].includes(pathname)) return route.fulfill({json:{ok:true}});
+        }
+        return route.continue();
+    });
+    try {
+        const startup = page.waitForResponse(base+"/api/extract_progress");
+        await page.goto(base+"/test-rules");
+        await (await startup).finished();
+        await page.locator('[data-app-theme-choice][value="dark"]').evaluate(el=>el.click());
+        await page.waitForFunction(()=>document.querySelector('[data-app-theme-choice]:checked:enabled')?.value==="dark");
+        const hold = await require("./recipe_hold.cjs")(page,engine);
+        const size = async width=>{
+            await page.setViewportSize({width,height:width<768?844:960});
+            await page.waitForTimeout(140);
+        };
+        let view = page;
+        const q = selector=>view.locator(selector);
+        const cmd = key=>q(`[data-ps="${key}"]:visible`).last();
+        const act = key=>cmd(key).click();
+        const count = async n=>assert.equal(await q(".ps-bar:visible strong").innerText(),n);
+        const row = id=>q(`[data-condition-row="${id}"]`);
+        const pick = id=>row(id).locator("[data-condition-pick]");
+        const start = ()=>q("[data-condition-select]:visible").click();
+        const modal = ()=>q(".ps-dialog[open]");
+        const ready = ()=>q("#rulesCard .dp-private[data-workspace=ready]").waitFor();
+        const checkWidth = async (selector,width)=>{
+            const box = await q(selector).boundingBox();
+            assert(box && box.x>=-1 && box.x+box.width<=width+1 && box.y+box.height<=960,JSON.stringify(box));
+            assert(await q(selector).evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        };
+        await page.evaluate(()=>sessionStorage.setItem("pantry.ruleLayout","table"));
+        await page.goto(base+"/test-rules");
+        await page.locator('[data-settings-section="rules-automation"]').click();
+        await ready();
+        // Replacement must preserve signed context, skip archived additions, and leave the input intact.
+        assert(await page.evaluate(()=>{
+            const proof={rule_id:"same",library:{food_id:"test"},match:{method:"library"},ticket:"accepted"};
+            const rows=[{id:"one",links:[proof,{rule_id:"old"}]},{id:"two",archived:true,links:[proof]}];
+            const ids=new Set(["one","two"]);
+            const result=planConditionEdits(rows,ids,{action:"assign",mode:"replace",rule_ids:["new"],preserve:["same"]});
+            const cleared=planConditionEdits(rows,ids,{action:"assign",mode:"remove",rule_ids:["same"]});
+            return result.skipped.length===1 && result.next[1]===rows[1] && result.next[0].links[0]===proof &&
+                result.next[0].links[1].source==="manual" && result.changes[0].removed[0].rule_id==="old" &&
+                !cleared.next[1].links.length && cleared.next[0].links[0].rule_id==="old" && rows[0].links.length===2;
+        }));
+        await page.locator('[data-app-theme-choice][value="light"]').evaluate(el=>el.click());
+        await page.waitForFunction(()=>document.querySelector('[data-app-theme-choice]:checked:enabled')?.value==="light");
+        await q("[data-profile-view=conditions]").click();
+        await start();
+        await pick(a).press("Space");
+        await pick(b).click({modifiers:["Shift"]});
+        await count("2 selected");
+        await act("compare");
+        await act("tab-shared");
+        assert.match(await modal().innerText(),/Certified organic/);
+        await snap("conditions-shared");
+        for (const width of [320,360,390,430,768,1024,1440,1920,1440]) {
+            await size(width);
+            await checkWidth(".ps-dialog[open]",width);
+        }
+        await act("tab-unique");
+        assert.match(await modal().innerText(),/Check kelp/);
+        await act("tab-issues");
+        assert.match(await modal().innerText(),/Unverified/);
+        await act("tab-shared");
+        await act("rule-"+organic);
+        await q(".fr-reason-dialog[open] .fr-edit").waitFor();
+        await q(".fr-edit [data-fr=cancel]").click();
+        await count("2 selected");
+        const firstY=(await row(a).boundingBox()).y;
+        await page.keyboard.press("Escape");
+        await q(".ps-bar:visible").waitFor({state:"hidden"});
+        assert(Math.abs(firstY-(await row(a).boundingBox()).y)<4);
+        await start();
+        await page.keyboard.press("Control+a");
+        await count("3 selected");
+        await act("manage");
+        await act("activate");
+        assert.match(await modal().innerText(),/1 changed · 2 unchanged/);
+        await act("apply");
+        await q("[data-table-action=undo]").click();
+        const heading=row(a).locator(".fd-name");
+        await heading.scrollIntoViewIfNeeded();
+        await hold(heading);
+        await count("1 selected");
+        await q('[data-hc=privacy]').click();
+        assert.equal(await q("[data-condition-row],.ps-bar:visible").count(),0);
+        assert.equal(await q(".ps-dialog").filter({hasText:"First example"}).count(),0);
+        await q('[data-hc=privacy]').click();
+        // The Settings draft retains a redo stack. Start personal editing in a fresh session.
+        await page.goto(base+"/test-rules");
+        await page.locator('[data-app-theme-choice][value="dark"]').evaluate(el=>el.click());
+        await page.waitForFunction(()=>document.querySelector('[data-app-theme-choice]:checked:enabled')?.value==="dark");
+        await q(".app-toolbar-actions .pp-trigger").click();
+        await page.getByRole("button",{name:"Manage food rules and health for My Profile",exact:true}).click();
+        view = page.frameLocator(".pp-dialog iframe");
+        await ready();
+        await size(390);
+        const manager = q(".hc-dialog[open]");
+        await q("[data-fr=conditions]").click();
+        await manager.locator('[data-view-hc="custom"]').click();
+        const target=row(a).locator(".hc-line strong").first();
+        await target.scrollIntoViewIfNeeded();
+        await hold(target,true);
+        assert.equal(await q(".ps-bar:visible").count(),0);
+        await hold(target);
+        await count("1 selected");
+        await pick(b).click();
+        await count("2 selected");
+        await q(".ps-tools select").selectOption("archived");
+        await count("2 selected · 2 hidden");
+        await q(".ps-tools select").selectOption("");
+        await q(".ps-tools input").fill("first example");
+        await count("2 selected · 1 hidden");
+        await q(".ps-tools input").clear();
+        await target.evaluate(el=>el.closest("[data-condition-row]").scrollIntoView({block:"start"}));
+        for (const width of [320,360,390,430,768,1024,1440,1920]) {
+            await size(width);
+            await checkWidth(".ps-bar:visible",width);
+            await checkWidth(".hc-dialog[open]",width);
+            if (width===390) await snap("conditions-selection-390");
+        }
+        await size(390);
+        await act("compare");
+        await act("tab-unique");
+        await act("rule-"+rid);
+        await q(".fr-reason-dialog[open] .fr-edit").waitFor();
+        await q(".fr-edit [data-fr=cancel]").click();
+        await count("2 selected");
+        await act("more");
+        for (const key of ["suggestions","updates","missing"]) {
+            await act(key);
+            await act("more");
+        }
+        await act("smart");
+        await modal().getByRole("button",{name:/Shared rules/}).click();
+        await count("2 selected");
+        const pane=manager.locator(".hc-body");
+        await pane.evaluate(el=>el.scrollTop=el.scrollHeight);
+        const y=(await row(c).boundingBox()).y;
+        await act("cancel");
+        assert(Math.abs(y-(await row(c).boundingBox()).y)<4);
+        await start();
+        await act("more");
+        await act("smart");
+        await modal().getByRole("button",{name:"Active 2",exact:true}).click();
+        await count("2 selected");
+        await act("more");
+        await act("remove");
+        assert(await cmd("apply").isDisabled());
+        await act("close");
+        await act("more");
+        await act("unlink");
+        await modal().locator(`input[value="${organic}"]`).check();
+        await act("review");
+        assert.match(await modal().innerText(),/Discuss at next visit/);
+        assert(await cmd("apply").isDisabled());
+        await act("close");
+        await act("more");
+        await act("assign");
+        const mixed=modal().locator(`input[value="${rid}"]`);
+        assert(await mixed.evaluate(box=>box.indeterminate));
+        await modal().locator("select").selectOption("replace");
+        await act("review");
+        assert.match(await modal().innerText(),/0 changed/);
+        assert(await cmd("apply").isDisabled());
+        await act("close");
+        await act("more");
+        await act("assign");
+        await modal().locator("input[type=text]").fill("kelp");
+        await mixed.click();
+        await act("review");
+        assert.match(await modal().innerText(),/1 changed · 1 unchanged/);
+        assert(await cmd("apply").isDisabled());
+        await modal().locator("input[required]").check();
+        await snap("conditions-review-390");
+        await act("apply");
+        assert.match(await row(b).innerText(),/Check kelp/);
+        await start();
+        await pick(c).click();
+        await act("activate");
+        await act("close");
+        await page.keyboard.press("Escape");
+        assert(await manager.isVisible());
+        assert.equal(await q(".ps-bar:visible").count(),0);
+        await manager.locator("footer [data-hc=close]").click();
+        assert.equal(writes.length,0);
+        await q("[data-table-action=undo]").click();
+        await q("[data-table-action=redo]").click();
+        await q("[data-table-action=save]").click();
+        const confirm=q(".fd-confirm[open]");
+        await confirm.locator("input").check();
+        await confirm.locator("[value=confirm]").click();
+        await q(".fd-draft").waitFor({state:"hidden"});
+        assert.equal(writes.length,1);
+        console.log(JSON.stringify({errors}));
+    } catch (e) {
+        await snap("conditions-failed");
+        console.error(errors,e);
+        process.exitCode=1;
+    } finally { await browser.close(); }
+})();

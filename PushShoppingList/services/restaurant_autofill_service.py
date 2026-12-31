@@ -7,7 +7,7 @@ import re
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup
 from PIL import Image, UnidentifiedImageError
@@ -148,9 +148,13 @@ def _read_facts(text, source):
 
 def _page_fields(html, url, menu):
     result = scan.extract_restaurant_candidates(html, url, "official_menu" if menu else "official_website")
+    return _candidate_fields(result["candidates"], url)
+
+
+def _candidate_fields(candidates, url):
     grouped = {}
     links = {}
-    for candidate in result["candidates"]:
+    for candidate in candidates:
         key = candidate["field"]
         if key in scan.FIELD_ORDER or key == "ordering_link":
             if key in ("image_url", "menu_url", "website_url") and not _web_url(candidate["normalized_value"]):
@@ -207,6 +211,58 @@ def _branches(soup):
     return list(branches.values())
 
 
+def _supplement_from_site(soup, url, fields):
+    """Check up to two linked contact/hours/home pages, without crossing sites or choosing a branch."""
+    if all(k in fields for k in ("restaurant_name", "phone", "street_address", "weekly_hours")):
+        return
+    parsed = urlparse(url)
+    links = {}
+    for anchor in soup.select("a[href]"):
+        try:
+            link = _web_url(urljoin(url, anchor["href"]))
+        except ValueError:
+            continue
+        target = urlparse(link)
+        if not link or link == url or (target.scheme, target.netloc) != (parsed.scheme, parsed.netloc):
+            continue
+        title = anchor.get_text(" ", strip=True)
+        home = target.path in ("", "/") and not target.query
+        if home or re.search(r"\b(?:contact|hours|locations?|about)\b", title + " " + target.path, re.I):
+            links[link] = home
+    for link in sorted(links, key=links.get)[:2]:
+        try:
+            html, metadata = scan.fetch_public_restaurant_page(link)
+            final = metadata["url"]
+            if urlparse(final).netloc != parsed.netloc or final == url:
+                continue
+            page = BeautifulSoup(html, "html.parser")
+            if len(_branches(page)) > 1 or len(page.find_all("address")) > 1:
+                continue
+            other = _page_fields(html, final, False)
+            numbers = {scan._normalize_value("phone", a["href"][4:].split("?")[0])
+                       for a in page.select('a[href^="tel:"]')} - {None}
+            if len(numbers) > 1:
+                continue
+            if numbers:
+                other.setdefault("phone", dict(value=next(iter(numbers)), confidence="High", source=final))
+            if any(scan._text_key(fields[k]["value"]) != scan._text_key(other[k]["value"])
+                   for k in ("restaurant_name", "phone", "street_address", "city", "postal_code") if k in fields and k in other):
+                continue
+            if not any(k in other for k in ("restaurant_name", "street_address", "phone")):
+                continue
+            # Do not turn a contact page's canonical link into the restaurant's website.
+            if other.get("website_url", {}).get("value") == final and not links[link]:
+                other.pop("website_url")
+            if links[link]:
+                other.setdefault("website_url", dict(value=final, confidence="Medium", source=final))
+            for key, entry in other.items():
+                fields.setdefault(key, entry)
+        except (scan.RestaurantFetchError, ValueError):
+            continue
+        if all(k in fields for k in ("restaurant_name", "phone", "street_address", "weekly_hours")):
+            break
+
+
 def _from_url(url, menu):
     url = _web_url(url)
     if not url:
@@ -219,6 +275,11 @@ def _from_url(url, menu):
             for fields in drafts:
                 fields.setdefault("menu_url", dict(value=url, confidence="High", source=url))
         return drafts
+    locations = scan.cartana_locations(html, url)
+    if locations is not None:
+        if len(locations) > MAX_LOCATIONS:
+            raise AutofillError("Use the website for a single branch or paste a screenshot of the location.")
+        return [_candidate_fields(candidates, url) for candidates in locations]
     soup = BeautifulSoup(html, "html.parser")
     menu = menu or bool(scan.fromtherestaurant_source_urls(url) or re.search(r"/menus?(?:[./_-]|$)", urlparse(url).path, re.I))
     source_key = "menu_url" if menu else "website_url"
@@ -242,6 +303,8 @@ def _from_url(url, menu):
         ambiguous = len(phones) > 1 or len(addresses) > 1
         if len(phones) == 1 and "phone" not in fields:
             fields["phone"] = dict(value=next(iter(phones)), confidence="High", source=url)
+        if not ambiguous and not scan.fromtherestaurant_source_urls(url):
+            _supplement_from_site(soup, url, fields)
         visible = scan._visible_text(soup)
         if os.getenv("OPENAI_API_KEY") and len(visible) >= 20 and (
             ambiguous or "restaurant_name" not in fields or "street_address" not in fields

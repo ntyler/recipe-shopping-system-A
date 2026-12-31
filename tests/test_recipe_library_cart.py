@@ -232,6 +232,46 @@ def test_cart_preferences_follow_account_and_recipe(rules_app, library):
     assert not load(library)["cart"]["direct"]
 
 
+def test_combined_cart_preferences_follow_account_and_recipe_set(rules_app, library):
+    def preview(*urls, skipped=()):
+        payload = dict(recipes=[dict(url=url, action="add") for url in urls],
+                       include_reset_preferences=True, skipped_urls=list(skipped))
+        response = library.post(CART + "/review", json=payload)
+        assert response.status_code == 200, response.json
+        return response.json
+
+    initial = preview(URL, OTHER)
+    scope = dict(preview_id=initial["preview_id"])
+    assert preview(OTHER, URL)["preview_id"] == initial["preview_id"]
+    assert preview(OTHER, skipped=[URL + "/"])["preview_id"] == initial["preview_id"]
+    endpoint = CART + "/preferences"
+    before = library.get(endpoint, query_string=scope)
+    assert before.json == dict(ok=True, reset_preferences={})
+    headers = {"X-CSRF-Token": initial["quantity_csrf"]}
+    first, second = "a" * 32, "b" * 32
+    body = dict(scope, changes=dict(open_rows=[first]), base=dict(open_rows=[]))
+    assert library.post(endpoint, json=body).status_code == 403
+    for invalid in (dict(url=URL), dict(preview_id="bad"), dict(changes=dict(selected=[])),
+                    dict(defaults=dict(open_rows=[]))):
+        assert library.post(endpoint, json={**body, **invalid}, headers=headers).status_code == 400
+    for invalid in (dict(recipe_url=URL), dict(cart_revision="bad"), dict(preview_id="bad")):
+        assert library.get(endpoint, query_string={**scope, **invalid}).status_code == 400
+    # Two devices start from the same closed rows and expand different sections.
+    for row in (first, second):
+        body["changes"]["open_rows"] = [row]
+        assert library.post(endpoint, json=body, headers=headers).status_code == 200
+    fresh = library.get(endpoint, query_string=scope, headers={"If-None-Match": before.headers["ETag"]})
+    assert fresh.json == dict(ok=True, reset_preferences=dict(open_rows=[first, second]))
+    assert fresh.cache_control.private and fresh.cache_control.no_store
+    assert preview(OTHER, URL)["reset_preferences"] == fresh.json["reset_preferences"]
+    assert preview(URL, "https://example.com/dish2")["reset_preferences"] == {}
+    assert preview(URL)["reset_preferences"] == {}
+    other = rules_app.test_client()
+    with other.session_transaction() as state:
+        state["user_id"] = "user-b"
+    assert other.get(endpoint, query_string=scope).json["reset_preferences"] == {}
+
+
 def test_cart_preferences_simultaneous_toggles(rules_app, library):
     endpoint = CART + "/preferences"
     csrf = library.get(CART, query_string=dict(recipe_url=URL)).json["quantity_csrf"]
@@ -505,6 +545,29 @@ def test_live_cart_ingredient_rows_between_devices(rules_app, library):
     for field in ("cart_revision", "cart", "lines", "ingredient_resets", "draft"):
         assert after[field] == before[field]
     assert "open_rows" not in library.get(CART, query_string=dict(recipe_url=OTHER)).json["reset_preferences"]
+
+
+def test_combined_cart_rows_between_devices(rules_app, library):
+    url = _mixed_cart_recipe(rules_app)
+    before = library.get(CART, query_string=dict(recipe_url=url)).json
+    _two_cart_devices(rules_app, library, url, combined=OTHER)
+    after = library.get(CART, query_string=dict(recipe_url=url)).json
+    for field in ("cart_revision", "cart", "lines", "reset_preferences", "draft", "cursor", "scroll"):
+        assert after[field] == before[field]
+    recipes = [dict(url=member, action="add") for member in (OTHER, url)]
+    result = library.post(CART + "/review", json=dict(recipes=recipes, include_reset_preferences=True)).json
+    assert set(result["reset_preferences"]["open_rows"]) == {row["edit"]["id"] for row in result["lines"] if not row["buy"]}
+
+
+def test_live_cart_bulk_rows_between_devices(rules_app, library):
+    url = _mixed_cart_recipe(rules_app)
+    change(library, dict(url=url, action="add"))
+    before = library.get(CART, query_string=dict(recipe_url=url)).json
+    _two_cart_devices(rules_app, library, url, bulkRows=True)
+    after = library.get(CART, query_string=dict(recipe_url=url)).json
+    assert after["reset_preferences"] == {"open_rows": []}
+    for field in ("cart_revision", "cart", "lines", "ingredient_resets", "draft"):
+        assert after[field] == before[field]
 
 
 def test_live_cart_scroll_between_devices(rules_app, library):

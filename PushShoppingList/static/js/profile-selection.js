@@ -15,7 +15,7 @@ window.DietaryProfileSelection = (() => {
 
     function analyze(data) {
         const {profiles,rules} = data;
-        const active = dietaryActiveIds(profiles,rules);
+        const active = data.active ?? dietaryActiveIds(profiles,rules);
         const mapped = new Map(rules.map(r=>[r.id,{...r,active:active.has(r.id),owners:[],issues:[]}]));
         for (const p of profiles) for (const id of p.rule_ids) mapped.get(id)?.owners.push(p);
         // Compare distinct IDs only. Sharing an existing rule is never a duplicate.
@@ -78,10 +78,13 @@ window.DietaryProfileSelection = (() => {
         return {before,after,changed,unchanged,consent,retained,profiles,rules};
     }
 
-    function attach({root, pane, start, signal, host, scroller, state, apply, editRule, enabled=()=>true, onStart}) {
+    function attach({root, pane, start, signal, host, scroller, state, apply, editRule, enabled=()=>true, onStart, conditionActions}) {
         const selected = new Set();
-        const key = el=>el.dataset.profileRow;
-        const cards = "[data-profile-row]";
+        // Share gestures, selection, dialogs and assignment UI. Each domain owns its mutations.
+        const labels = conditionActions ? {...actions,manage:"Manage conditions",compare:"Compare conditions",
+            activate:"Restore conditions",deactivate:"Archive conditions",remove:"Remove selected conditions"} : actions;
+        const key = el=>conditionActions ? el.dataset.conditionRow : el.dataset.profileRow;
+        const cards = conditionActions ? "[data-condition-row]" : "[data-profile-row]";
         const filteredRows = ()=>[...pane.querySelectorAll(cards)].filter(el=>!el.closest("[hidden]"));
         const rows = ()=>filteredRows().filter(el=>el.getClientRects().length);
         const available = ()=>enabled() && !signal.aborted && root.getClientRects().length && !root.closest("[hidden],[inert]");
@@ -89,9 +92,9 @@ window.DietaryProfileSelection = (() => {
         bar.className = "ps-bar";
         bar.hidden = true;
         bar.setAttribute("role","group");
-        bar.setAttribute("aria-label","Selected dietary profiles");
+        bar.setAttribute("aria-label",conditionActions ? "Selected health conditions" : "Selected dietary profiles");
         bar.innerHTML = `<div><strong role="status"></strong>${button("more","⋯ More")}${button("cancel","Cancel")}</div>
-            <div>${button("manage",actions.manage,true,"fr-primary")}${button("compare")}</div>`;
+            <div>${button("manage",labels.manage,true,"fr-primary")}${button("compare",labels.compare)}</div>`;
         const primary = bar.querySelector(".fr-primary");
         const dialog = document.createElement("dialog");
         dialog.className = "ps-dialog";
@@ -105,10 +108,11 @@ window.DietaryProfileSelection = (() => {
         }
         // At the bottom of a short list the browser clamps scrollTop as soon as
         // the toolbar gap disappears. Retain only the space needed by the anchor.
+        const gapTarget = conditionActions && host ? scroller : root;
         function releaseGap() {
-            const gap = parseFloat(root.style.getPropertyValue("--ps-end-gap"));
+            const gap = parseFloat(gapTarget.style.getPropertyValue("--ps-end-gap"));
             if (gap && scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop>=gap)
-                root.style.removeProperty("--ps-end-gap");
+                gapTarget.style.removeProperty("--ps-end-gap");
         }
         scroller.addEventListener("scroll",releaseGap,{signal,passive:true});
         let picking = false, anchor, options = [], filtered = [], eligible = [], transaction;
@@ -125,6 +129,7 @@ window.DietaryProfileSelection = (() => {
                 anchor = null;
                 selected.clear();
                 dialog.close();
+                if (conditionActions) dialog.replaceChildren();
             }
             root.classList.toggle("ps-picking",picking);
             start.setAttribute("aria-pressed",String(picking));
@@ -137,6 +142,7 @@ window.DietaryProfileSelection = (() => {
                     box = document.createElement("button");
                     box.type = "button";
                     box.dataset.profilePick = "";
+                    if (conditionActions) box.dataset.conditionPick = "";
                     box.setAttribute("role","checkbox");
                     (row.cells?.[0] || row).prepend(box);
                 }
@@ -151,7 +157,7 @@ window.DietaryProfileSelection = (() => {
             const hidden = n - rows().filter(row=>selected.has(key(row))).length;
             bar.querySelector("strong").textContent = n+" selected"+(hidden?" · "+hidden+" hidden":"");
             primary.dataset.ps = !n || count && count<n ? "manage" : count ? "deactivate" : "activate";
-            primary.textContent = actions[primary.dataset.ps];
+            primary.textContent = labels[primary.dataset.ps];
             primary.disabled = !n;
             bar.querySelector("[data-ps=compare]").disabled = n<2;
         }
@@ -175,9 +181,9 @@ window.DietaryProfileSelection = (() => {
             if (target) {
                 const desired = scroller.scrollTop + target.getBoundingClientRect().top-y;
                 const missing = desired - (scroller.scrollHeight-scroller.clientHeight);
-                if (missing>0 && !host && !picking) {
-                    const currentGap = parseFloat(root.style.getPropertyValue("--ps-end-gap")) || 0;
-                    root.style.setProperty("--ps-end-gap",Math.ceil(missing+currentGap)+"px");
+                if (missing>0 && (!host || conditionActions) && !picking) {
+                    const currentGap = parseFloat(gapTarget.style.getPropertyValue("--ps-end-gap")) || 0;
+                    gapTarget.style.setProperty("--ps-end-gap",Math.ceil(missing+currentGap)+"px");
                 }
                 scroller.scrollTo({top:desired,behavior:"instant"});
             } else scroller.scrollTop = top;
@@ -193,7 +199,7 @@ window.DietaryProfileSelection = (() => {
         }
         function begin() {
             onStart?.();
-            root.style.removeProperty("--ps-end-gap");
+            gapTarget.style.removeProperty("--ps-end-gap");
             picking = true;
         }
         function add(items) {
@@ -239,7 +245,8 @@ window.DietaryProfileSelection = (() => {
         if (nav) resize.observe(nav);
         window.addEventListener("pagehide",clear,{signal});
         signal.addEventListener("abort",()=>{
-            root.style.removeProperty("--ps-end-gap");
+            gapTarget.style.removeProperty("--ps-end-gap");
+            root.classList.remove("ps-picking");
             pager.disconnect();
             resize.disconnect();
             bar.remove();
@@ -267,6 +274,8 @@ window.DietaryProfileSelection = (() => {
             function match(label,test) {
                 return choice(label,ids(candidates.filter(p=>test(p,p.rule_ids.map(id=>model.rules.get(id))))));
             }
+            if (custom) return custom.menu({smart,model,match,choice,all:ids(eligible),filtered,
+                visible:visible().map(key).filter(id=>filtered.includes(id))});
             if (smart) {
                 show("Smart selection",`<p>Add matching profiles from the filtered results to your selection.</p>
                     <div class="fr-choices">
@@ -324,7 +333,8 @@ window.DietaryProfileSelection = (() => {
         function assign(mode="add") {
             const data = state(), model = analyze(data);
             const n = selected.size;
-            const descriptions = {add:"Choose rules to add wherever missing.",remove:"Choose rules to unlink from these profiles.",
+            const descriptions = {add:"Choose rules to add wherever missing.",
+                remove:conditionActions ? "Choose rules to unlink from these conditions." : "Choose rules to unlink from these profiles.",
                 replace:"Checked rules apply to everyone selected. Mixed rules keep their current links until you change them. Unchecked rules will be unlinked."};
             const choices = [...model.rules.values()].map(r=>{
                 const count = r.owners.filter(p=>selected.has(p.id)).length;
@@ -334,9 +344,9 @@ window.DietaryProfileSelection = (() => {
                     <span>${ruleName(r)}<br>${r.paused?"Paused":r.active?"Active":"Inactive"}${r.independent?" · Independent":""}</span>
                     <small>${count} of ${n}</small></label>`;
             }).join("");
-            show(actions.assign,`<label>Assignment<select>${["add","remove","replace"].map(m=>
+            show(labels.assign,`<label>Assignment<select>${["add","remove","replace"].map(m=>
                 `<option value="${m}" ${mode===m?"selected":""}>${m[0].toUpperCase()+m.slice(1)}</option>`).join("")}</select></label>
-                <p>${descriptions[mode]}</p>
+                <p>${descriptions[mode]}${conditionActions && mode!=="remove" && chosen().some(c=>c.archived)?" Archived conditions will be skipped.":""}</p>
                 <input type="text" placeholder="Search food rules" aria-label="Search food rules">
                 <p data-empty hidden>No matching food rules.</p>${choices}`,
                 button("close","Cancel")+button("review","Review changes",false,"fr-primary"));
@@ -365,6 +375,7 @@ window.DietaryProfileSelection = (() => {
         }
 
         function review(op) {
+            if (custom) return custom.review(op);
             const data = state();
             op.ids = ids(chosen());
             const result = plan(data,op);
@@ -436,6 +447,9 @@ window.DietaryProfileSelection = (() => {
             };
         }
 
+        const custom = conditionActions?.({button,dialog,show,chosen,selected,assign,labels,ruleName,
+            model:()=>analyze(state()), current:()=>active() && transaction===state().token,
+            apply:(...args)=>preserve(()=>{ clear(); apply(...args); })});
         function action(event) {
             const cmd = event.target.closest("[data-ps]")?.dataset.ps;
             if (!cmd || !active()) return;
@@ -449,13 +463,14 @@ window.DietaryProfileSelection = (() => {
                 else add(options[Number(cmd.slice(5))-1]);
                 return;
             }
-            if (cmd==="compare") return compare();
-            if (cmd.startsWith("tab-")) return compare(cmd.slice(4));
             if (cmd.startsWith("rule-")) {
                 dialog.close();
                 editRule(cmd.slice(5),start);
                 return;
             }
+            if (custom) return custom.action(cmd);
+            if (cmd==="compare") return compare();
+            if (cmd.startsWith("tab-")) return compare(cmd.slice(4));
             if (cmd==="assign") return assign();
             if (cmd==="manage") {
                 const n = chosen().filter(p=>p.enabled).length;
@@ -465,7 +480,8 @@ window.DietaryProfileSelection = (() => {
             if (["activate","deactivate","remove"].includes(cmd)) review({action:cmd});
         }
         for (const el of [dialog,bar]) el.addEventListener("click",action,{signal});
-        return {sync,clear,preserve,get picking(){return picking;}};
+        return {sync,clear,preserve,get picking(){return picking;},
+            selectedIds:()=>[...selected],restore(ids){begin();add(ids);}};
     }
     return {attach};
 })();

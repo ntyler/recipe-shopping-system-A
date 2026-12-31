@@ -109,6 +109,9 @@ window.restaurantAutofill = (() => {
         function edited(event) {
             const target = event.target;
             const name = target.dataset.restaurantEditField;
+            if (name === "restaurant_name" && target.value.trim() && !review.hidden && result.hasAttribute("data-error")) {
+                status("Review the details before saving.");
+            }
             if (name) touched.add(name);
             if (target.closest('[data-r-panel="hours"]') || name === "restaurant_raw_hours_data") {
                 touched.add("restaurant_weekly_hours");
@@ -147,9 +150,18 @@ window.restaurantAutofill = (() => {
             const values = recipeRestaurantEditValues(form);
             const locked = new Set(recipeRestaurantEditSelection?.restaurant_information_locked_fields || []);
             const updates = {};
-            let skipped = 0;
+            let skipped = 0, count = 0;
             const summary = () => {
                 review.querySelector("summary").textContent = skipped ? "Review scan · " + skipped + " skipped" : "Review details and confidence";
+                const name = field(form, "restaurant_name");
+                if (!name.value.trim()) {
+                    const suggestion = draft.restaurant_name ? "Review the suggested name below." : "Try a screenshot or enter the restaurant name.";
+                    status("Restaurant name missing. " + suggestion + note, true);
+                    if (draft.restaurant_name) review.open = true;
+                } else {
+                    if (name.getAttribute("aria-invalid") === "true") restaurantEditor.clearValidation(form);
+                    status("Filled " + count + (count === 1 ? " field." : " fields.") + " Nothing saved yet." + note);
+                }
             };
             for (const [key, entry] of Object.entries(draft)) {
                 const definition = recipeRestaurantFetchFieldDefinitions[key];
@@ -178,6 +190,7 @@ window.restaurantAutofill = (() => {
                         outcome.textContent = "Applied";
                         use.remove();
                         skipped--;
+                        count++;
                         summary();
                         checkDuplicates();
                     };
@@ -185,10 +198,9 @@ window.restaurantAutofill = (() => {
                 }
                 findings.append(row);
             }
-            const count = applyRecipeRestaurantScanValuesToForm(form, updates).length;
+            count = applyRecipeRestaurantScanValuesToForm(form, updates).length;
             review.hidden = false;
             summary();
-            status("Filled " + count + (count === 1 ? " field." : " fields.") + " Nothing saved yet." + note);
             checkDuplicates();
         }
 

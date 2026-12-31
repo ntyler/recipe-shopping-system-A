@@ -6,7 +6,9 @@ function menuRecommendations(data, groups, ui) {
     const settings = data.banner;
     const dishes = new Map();
     for (const {group, dishes:items} of groups) {
-        for (const {row, item} of items) dishes.set(row.url, {row, item, group, favorite:row.favorite});
+        for (const {row, item} of items) {
+            if (row.url) dishes.set(row.url, {row, item, group, favorite:row.favorite});
+        }
     }
     const orders = new Map(Object.entries(settings.orders));
     const dateLabel = new Intl.DateTimeFormat(undefined, {month:"short", day:"numeric", year:"numeric"});

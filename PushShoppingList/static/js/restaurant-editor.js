@@ -338,7 +338,7 @@ window.restaurantEditor = (() => {
     }
 
     return {
-        reset, sync, select, dispose, groupHours, copyDay, closingTime, validate,
+        reset, sync, select, dispose, groupHours, copyDay, closingTime, validate, clearValidation,
         rememberLegacyHours, keepUnchangedHours, signal: form => sessions.get(form)?.controller.signal
     };
 })();

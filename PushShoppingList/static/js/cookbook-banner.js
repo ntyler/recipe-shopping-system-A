@@ -603,6 +603,16 @@ function renderCookbookRecipeChoices(ui, source, {details, apply, applyAll, name
             syncSelection();
         }
         const clear = button(manage ? "Reset changes" : "Clear selection", () => resetSelection(rows));
+        function invertSelection(matchesFilters) {
+            const reviewingHidden = view === "hidden";
+            for (const row of rows) {
+                if (row.matchesFilters === matchesFilters) row.check.checked = !row.check.checked;
+            }
+            syncSelection();
+            if (reviewingHidden) list.scrollTop = view === "hidden" ? 0 : filteredScroll;
+        }
+        const invertVisible = button("Invert visible selections", () => invertSelection(true), "cb-invert-visible");
+        const invertHidden = button("Invert hidden selections", () => invertSelection(false), "cb-invert-hidden");
         const clearVisible = button("Clear visible selections", () => {
             resetSelection(rows.filter(row => row.matchesFilters && row.check.checked));
             selectAll.focus({preventScroll:true});
@@ -610,9 +620,11 @@ function renderCookbookRecipeChoices(ui, source, {details, apply, applyAll, name
         const clearHidden = button("Clear hidden selections", null);
         selectAll.title = "Select all recipes matching the search, link statuses and menu categories";
         clear.title = manage ? "Undo all unsaved changes" : "Clear all selections, including hidden recipes";
+        invertVisible.title = "Swap checked and unchecked recipes matching your current filters";
+        invertHidden.title = "Swap checked and unchecked recipes excluded by your current filters";
         clearVisible.title = "Deselect only checked recipes matching your current filters";
         clearHidden.title = "Deselect only checked recipes excluded by your current filters";
-        actions.append(backToFilters, selectAll, clear, clearVisible, clearHidden);
+        actions.append(backToFilters, selectAll, clear, invertVisible, invertHidden, clearVisible, clearHidden);
         const empty = element("span", "No matching recipes.");
         function syncSelection() {
             const changed = row => row.check.checked !== row.check.defaultChecked;
@@ -624,6 +636,8 @@ function renderCookbookRecipeChoices(ui, source, {details, apply, applyAll, name
             const hiddenOnly = view === "hidden";
             showSelected.hidden = selectAll.hidden = clear.hidden = hiddenOnly;
             backToFilters.hidden = !hiddenOnly;
+            invertVisible.hidden = manage || view !== "filtered";
+            invertHidden.hidden = manage || selectedOnly;
             clearHidden.hidden = manage || selectedOnly || !hidden.length;
             clearVisible.hidden = hiddenOnly || clearHidden.hidden;
             clearVisible.disabled = selected.length === hidden.length;
@@ -641,6 +655,8 @@ function renderCookbookRecipeChoices(ui, source, {details, apply, applyAll, name
             const visibleRows = new Set(visible);
             for (const row of rows) row.item.hidden = !visibleRows.has(row);
             selectAll.disabled = visible.every(row => row.check.checked);
+            invertVisible.disabled = !visible.length;
+            invertHidden.disabled = rows.every(row => row.matchesFilters);
             clear.disabled = !selected.length;
             empty.hidden = visible.length > 0;
             const shown = visible.length === rows.length ? recipeCount(rows.length) + " to review"
@@ -982,7 +998,7 @@ function cookbookRestaurantChoices(host, ui, source, actions) {
     const immediate = actions.inline || actions.quick;
     const search = element("input");
     search.type = "search";
-    search.placeholder = "Search by restaurant or location";
+    search.placeholder = actions.menu ? "Search menus or restaurants" : "Search by restaurant or location";
     search.setAttribute("aria-label", search.placeholder);
     search.autocomplete = "off";
     const list = element("div", null, "cb-source-list");
@@ -1014,6 +1030,10 @@ function cookbookRestaurantChoices(host, ui, source, actions) {
     if (linkedId && !actions.quick) add({id:"", name:actions.inline ? "Remove restaurant" : "Use menu source"},
         "Remove the saved link and match automatically.", false);
     for (const item of choices) {
+        if (actions.menu) {
+            add(item, item.detail, item.id === source.menuId);
+            continue;
+        }
         const current = item.id === restaurantId;
         const status = current ? (linkedId ? (immediate ? "Selected" : "Linked") : "Menu match") : "";
         add(item, [item.address || item.phone, status].filter(Boolean).join(" · "),
@@ -1021,12 +1041,15 @@ function cookbookRestaurantChoices(host, ui, source, actions) {
     }
     const empty = element("p", "", "cb-source-note");
     list.append(empty);
-    host.append(search, list, button("Add new restaurant", () => actions.create(search.value.trim())));
+    host.append(search, list);
+    if (!actions.menu) host.append(button("Add new restaurant", () => actions.create(search.value.trim())));
     function filter() {
         const query = normalize(search.value);
         for (const {row, key} of rows) row.hidden = !key.includes(query);
         empty.hidden = rows.some(({row}) => !row.hidden);
-        empty.textContent = query ? "No matching restaurants." : "No saved restaurants yet.";
+        empty.textContent = actions.menu
+            ? (query ? "No matching menus." : "No saved menus yet. Import a menu to link it here.")
+            : (query ? "No matching restaurants." : "No saved restaurants yet.");
         if (!immediate) actions.select(rows.find(({row, radio}) => !row.hidden && radio.checked)?.item);
     }
     search.oninput = filter;

@@ -110,6 +110,25 @@ def _status(area, selected=None):
         return dict(_entries(db, area, selected), records=records, record=selected)
 
 
+def receipt_states(ids):
+    """Resolve chat receipts against the same session, expiration and undo order as History."""
+    if not ids or not _owner() or not _path().is_file():
+        return {}
+    with closing(_db()) as db:
+        rows = db.execute("""SELECT uid, area, record, undone FROM edits
+                             WHERE owner=? AND created>=? ORDER BY seq DESC""",
+                          (_owner(), time.time() - LIFETIME))
+        latest = set()
+        states = {}
+        for row in rows:
+            key = (row["area"], row["record"])
+            if row["uid"] in ids:
+                states[row["uid"]] = "undone" if row["undone"] else "older" if key in latest else "undo"
+            if not row["undone"]:
+                latest.add(key)
+        return states
+
+
 def _reverse(area, body):
     from . import history_workspaces as workspaces
     from . import entitlement_service as entitlements

@@ -5396,14 +5396,16 @@ def api_recipe_preview_shopping_history():
         return jsonify(ok=False, error=str(error)), error.status
 
 
-def _attach_cart_preferences(result, url):
+def _attach_cart_preferences(result, url=None, *, preview_id=None):
     from PushShoppingList.services import recipe_cart_preferences
     if active_user_id() and not is_guest_session():
         try:
             if result.get("cart_basis"):
                 result.update(recipe_cart_preferences.read_dialog(url))
             else:
-                result["reset_preferences"] = recipe_cart_preferences.read(url)
+                result["reset_preferences"] = recipe_cart_preferences.read(url, preview_id=preview_id)
+                if preview_id is not None:
+                    result["preview_id"] = preview_id
             result["quantity_csrf"] = user_management_service.csrf_token()
         except (OSError, RuntimeError, ValueError):
             current_app.logger.warning("Unable to read cart preferences", exc_info=True)
@@ -5432,7 +5434,8 @@ def recipe_library_cart_preferences(draft=False):
             revision = request.args.get("cart_revision")
             previous = request.if_none_match
             state, version = recipe_cart_preferences.watch(
-                url, previous, cart_revision=recipe_library_cart.cart_revision if revision else None)
+                url, previous, preview_id=request.args.get("preview_id"),
+                cart_revision=recipe_library_cart.cart_revision if revision else None)
             if revision and revision != state["cart_revision"]:
                 state.update(recipe_library_cart.dialog_snapshot(url, live=True))
                 response = jsonify(ok=True, **state)
@@ -5501,8 +5504,19 @@ def recipe_library_cart_action(action):
             result = recipe_cart_preferences.apply_draft(body)
         else:
             result = recipe_library_cart.review(body, commit=action == "apply")
-        if action == "review" and body.get("include_reset_preferences") and len(body["recipes"]) == 1:
-            _attach_cart_preferences(result, body["recipes"][0]["url"])
+        if action == "review" and body.get("include_reset_preferences"):
+            skipped = body.get("skipped_urls", [])
+            if not isinstance(skipped, list):
+                raise RecipePreviewError("Invalid recipe selection.")
+            members = [row["url"] for row in body["recipes"]] + skipped
+            if len(members) == 1:
+                _attach_cart_preferences(result, members[0])
+            else:
+                try:
+                    preview_id = recipe_cart_preferences.preview_id(members)
+                except ValueError as error:
+                    raise RecipePreviewError(str(error)) from error
+                _attach_cart_preferences(result, preview_id=preview_id)
         if action == "review" and any(line.get("edit") for line in result["lines"]):
             result["quantity_csrf"] = user_management_service.csrf_token()
         if result.get("operation_id"):

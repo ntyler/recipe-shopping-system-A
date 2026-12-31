@@ -401,12 +401,11 @@
         background:var(--app-primary-soft);
         box-shadow:-6px 0 var(--app-primary-soft),6px 0 var(--app-primary-soft);
     }
-    #shopCart .shop-recipes:not([data-recipe-review]) :is(.shop-review-portion,.shop-review-amount),
-    #shopCart [data-recipe-review=changes] .shop-review-amount,
-    #shopCart [data-recipe-review] :is(button:not([data-shop=ingredient-reset]),.shop-recipe-servings,.shop-recipe-changes,.shop-recipe-actions,.shop-reset-tools) {
+    #shopCart .shop-recipes:not([data-recipe-review]) .shop-review-portion,
+    #shopCart [data-recipe-review] :is(button:not([data-shop=ingredient-reset],[data-shop=ingredient-quantity]),
+        .shop-recipe-servings,.shop-recipe-changes,.shop-recipe-actions,.shop-reset-tools) {
         display:none;
     }
-    #shopCart [data-recipe-review=changes] button[data-shop=ingredient-quantity] { display:flex; }
     #shopCart .shop-recipes[data-recipe-review] li {
         grid-template-columns:32px minmax(0,1fr); gap:6px 10px; padding-block:9px;
     }

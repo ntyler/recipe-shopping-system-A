@@ -187,7 +187,7 @@
             book.menu = false;
             book.restaurantName = book.restaurantId = book.linkedId = "";
         }
-        book.search = normalize([book.name, book.restaurantName, ...book.titles].join(" "));
+        book.search = normalize([book.name, book.restaurantName, book.menuName, ...book.titles].join(" "));
     }
 
     function cardCount(item, book) {
@@ -211,16 +211,14 @@
         count.replaceChildren(control);
     }
 
-    async function pickRestaurant(book, control) {
+    function cardPicker(control, label, loading, retry) {
         closePicker?.();
-        const endpoint = "/api/cookbooks/" + encodeURIComponent(book.id) + "/restaurant";
-        const url = viewerUrl(endpoint);
         const events = new AbortController();
         const {signal} = events;
-        const status = element("div", "Loading restaurants…", "cb-picker-status");
+        const status = element("div", loading, "cb-picker-status");
         status.setAttribute("role", "status");
         picker.replaceChildren(status);
-        picker.setAttribute("aria-label", "Restaurant for " + book.name);
+        picker.setAttribute("aria-label", label);
         picker.hidden = false;
         picker.showPopover?.({source:control});
         control.setAttribute("aria-expanded", "true");
@@ -278,9 +276,102 @@
             if (signal.aborted) return;
             status.textContent = message;
             status.setAttribute("role", "alert");
-            picker.replaceChildren(status, button("Try again", () => pickRestaurant(book, control)));
+            picker.replaceChildren(status, button("Try again", retry));
             position();
         }
+        const observer = new ResizeObserver(position);
+        observer.observe(picker);
+        signal.addEventListener("abort", () => observer.disconnect());
+        return {close, signal, status, position, error};
+    }
+
+    function menuButton(item, book) {
+        item.querySelector(".cb-menu-badge").hidden = !book.menu;
+        const control = item.querySelector(".cb-menu-picker");
+        if (!control || !viewer || book.system) return;
+        const label = book.menuName || "Select menu";
+        control.hidden = false;
+        control.title = label;
+        control.querySelector("span").textContent = label;
+        control.classList.toggle("cb-unassigned", !book.menu);
+        control.setAttribute("aria-label", "Restaurant menu for " + book.name + ", " + label);
+        control.setAttribute("aria-controls", picker.id);
+        control.setAttribute("aria-expanded", "false");
+        control.onclick = () => control.getAttribute("aria-expanded") === "true"
+            ? closePicker() : pickMenu(book, control);
+    }
+
+    async function pickMenu(book, control) {
+        const url = viewerUrl("/api/cookbooks/" + encodeURIComponent(book.id) + "/restaurant-menu");
+        const {close, signal, status, position, error} = cardPicker(control, "Restaurant menu for " + book.name,
+            "Loading menus…", () => pickMenu(book, control));
+
+        async function save(id) {
+            if (signal.aborted || control.disabled) return;
+            if (id === book.menuChoice || (id && id === book.menuId)) return close(true);
+            control.disabled = true;
+            control.setAttribute("aria-busy", "true");
+            status.textContent = "Saving menu…";
+            picker.replaceChildren(status);
+            try {
+                const response = await cookbookRequest(url, id === "" ? "DELETE" : "PUT",
+                    JSON.stringify({previous_id:book.menuChoice, menu_id:id, restore:id === null}));
+                Object.assign(book, await response.json());
+                indexBook(book);
+                control.disabled = false;
+                close(true);
+                if (book.node) menuButton(book.node, book);
+                insightBooks = null;
+                if (search.value && !library.hidden) renderLibrary();
+                else renderInsights();
+                showRecipeQuantityUpdatedMessage("", "", "", book.menu ? "Menu linked." : "Menu link removed.");
+            } catch (err) {
+                if (signal.aborted) showRecipeQuantityUpdatedMessage("", "", "", err.message);
+                else error(err.message);
+            } finally {
+                control.disabled = false;
+                control.removeAttribute("aria-busy");
+            }
+        }
+        try {
+            const source = await (await cookbookRequest(url, "GET")).json();
+            if (signal.aborted) return;
+            if (source.menuChoice !== book.menuChoice || source.menuId !== book.menuId) {
+                status.textContent = "This menu changed. Refresh to see the latest choice.";
+                picker.append(button("Refresh", () => invalidate()));
+                return;
+            }
+            const dates = new Intl.DateTimeFormat(undefined, {dateStyle:"medium", timeStyle:"short"});
+            for (const item of source.choices) {
+                const date = new Date(item.date);
+                const count = item.count == null ? "" : item.count + (item.count === 1 ? " dish" : " dishes");
+                item.detail = [item.restaurant, count, Number.isNaN(date.valueOf()) ? "" : dates.format(date)]
+                    .filter(Boolean).join(" · ");
+            }
+            const priority = item => item.id === source.menuId ? 0 :
+                item.restaurant && item.restaurant === book.restaurantName ? 1 : 2;
+            source.choices.sort((a, b) => priority(a) - priority(b) || collator.compare(a.name, b.name));
+            picker.replaceChildren();
+            cookbookRestaurantChoices(picker, restaurantUI, source, {
+                quick:true, menu:true, select:item => save(item.id),
+            });
+            if (source.menu) picker.append(button("View linked menu", () => {
+                close();
+                go(book, "menu");
+            }));
+            if (source.originalId && source.menuChoice !== null)
+                picker.append(button("Restore original menu", () => save(null)));
+            if (source.menu || source.menuChoice)
+                picker.append(button("Remove menu link", () => save(""), "cb-unlink"));
+            position();
+        } catch (err) { error(err.message); }
+    }
+
+    async function pickRestaurant(book, control) {
+        const endpoint = "/api/cookbooks/" + encodeURIComponent(book.id) + "/restaurant";
+        const url = viewerUrl(endpoint);
+        const {close, signal, status, position, error} = cardPicker(control, "Restaurant for " + book.name,
+            "Loading restaurants…", () => pickRestaurant(book, control));
         function offerRecipeUpdate() {
             if (!book.count || page.hidden || library.hidden || sheet.open || closePicker) return;
             previewCookbookAssignment(restaurantUI, book, {
@@ -363,9 +454,6 @@
             }
             if (source.linkedId) picker.append(button("Remove restaurant link", () => save(""), "cb-unlink"));
             position();
-            const observer = new ResizeObserver(position);
-            observer.observe(picker);
-            signal.addEventListener("abort", () => observer.disconnect());
         } catch (err) { error(err.message); }
     }
 
@@ -403,7 +491,7 @@
         cardCount(item, book);
         const img = image(book);
         if (img) item.querySelector(".cb-cover").append(img);
-        item.querySelector(".cb-menu-badge").hidden = !book.menu;
+        menuButton(item, book);
         const more = item.querySelector(".cb-more");
         more.setAttribute("aria-label", "Actions for " + book.name);
         more.onclick = () => actions(book);
@@ -790,13 +878,15 @@
         const item = find("#cbDish").content.firstElementChild.cloneNode(true);
         const title = item.querySelector(".cb-dish-title");
         title.textContent = row.name;
-        title.href = recipeEditPageUrl(row.url);
-        title.dataset.recipeUrl = row.url;
-        title.onclick = event => {
-            if (event.metaKey || event.ctrlKey || event.shiftKey) return;
-            event.preventDefault();
-            openRecipeEditPageFallback(title, row.url);
-        };
+        if (row.url) {
+            title.href = recipeEditPageUrl(row.url);
+            title.dataset.recipeUrl = row.url;
+            title.onclick = event => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+                event.preventDefault();
+                openRecipeEditPageFallback(title, row.url);
+            };
+        }
         const price = item.querySelector(".cb-dish-price");
         if (row.inferred) price.before(element("small", "AI inferred", "cb-inferred"));
         if (row.description) price.before(element("p", row.description));
@@ -813,6 +903,10 @@
         }
         const tools = item.querySelector(".cb-dish-tools");
         tools.before(photo || placeholder());
+        if (!row.url) {
+            tools.remove();
+            return item;
+        }
         const more = tools.querySelector("button");
         more.setAttribute("aria-label", "Actions for " + row.name);
         more.onclick = () => recipeActions(row);
@@ -880,18 +974,21 @@
 
     function renderMenu() {
         if (menu.childElementCount) return;
-        const sectionKey = scope + "sections:" + current.id;
+        const sectionKey = scope + "sections:" + current.id + (data.book.menuChoice ? ":" + data.book.menuChoice : "");
         let collapsed;
         try { collapsed = new Set(JSON.parse(safeStorageGet(sessionStorage, sectionKey) || "[]")); }
         catch { collapsed = new Set(); }
 
         menu.append(find("#cbMenu").content.cloneNode(true));
         const links = menu.querySelector(".cb-menu-links");
+        if (data.menuRows && !data.links.length) links.append(element("strong", data.book.menuName));
         for (const link of data.links) links.append(externalLink(link.name, link.url));
         links.hidden = !links.childElementCount;
 
         const sections = new Map(data.sections.map(name => [name, []]));
-        for (const row of data.cards) {
+        const recipes = data.menuRows ? new Map(data.cards.map(row => [row.url, row])) : null;
+        for (const dish of data.menuRows || data.cards) {
+            const row = recipes && dish.url ? {...recipes.get(dish.url), ...dish} : dish;
             const name = menuSection(row);
             if (!sections.has(name)) sections.set(name, []);
             sections.get(name).push(row);
@@ -943,10 +1040,10 @@
         if (!groups.length) {
             menu.querySelector(".cb-menu-side").hidden = true;
             status.hidden = false;
-            status.textContent = "No menu items yet.";
+            status.textContent = data.links.length ? "Open the linked menu above to view it." : "No menu items yet.";
             return;
         }
-        if (data.banner?.ordersUrl) {
+        if (data.banner?.ordersUrl && (!data.menuRows || data.menuRows.some(row => row.url))) {
             recommendations = menuRecommendations(data, groups, {
                 feed, nav, find, element, button, modal, options, sheet, alertSheet, externalLink, recipeActions,
                 jumpTo, trackMenu, scroller, menuTop,
@@ -1043,7 +1140,7 @@
         banner.hidden = !current.menu || !!data.complete;
         if (!banner.hidden) {
             // Count populated sections without building the menu until its tab opens.
-            const categories = new Set(data.cards.map(menuSection)).size;
+            const categories = new Set((data.menuRows || data.cards).map(menuSection)).size;
             renderCookbookBanner(banner, data, categories, restaurantUI);
         }
         browser.setCards(data.cards, !!data.complete);

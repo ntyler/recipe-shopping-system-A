@@ -118,6 +118,12 @@
         </button>
     </div>
     <div class="app-toolbar-actions" aria-label="Quick actions">
+        {% if search_viewer_user_id and not is_guest_demo|default(false) %}
+        <button type="button" class="app-toolbar-button assistant-shortcut" data-open-assistant
+                aria-label="Open AI Assistant" title="AI Assistant" aria-expanded="false" aria-controls="aiAssistant">
+            {{ shell.svg_icon("sparkles") }}
+        </button>
+        {% endif %}
         {% if search_viewer_user_id or is_guest_demo|default(false) %}
         <div class="edit-history" data-edit-history data-viewer="{{ search_viewer_user_id }}"
              {% if has_saved_history is defined and not has_saved_history() %}data-history-empty{% endif %}

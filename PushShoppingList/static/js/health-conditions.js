@@ -3,7 +3,7 @@ function healthRuleLink(rule_id, source="manual", reason="", reference="") {
     return {rule_id,source,reason,reference,confirmed:true};
 }
 
-function createHealthConditions({root,draft,data,signal,healthView,render,onPrivacy,showRules,titles,askCondition,ruleScope}) {
+function createHealthConditions({root,draft,data,signal,healthView,render,onPrivacy,showRules,titles,askCondition,pickConditions,ruleScope}) {
     const esc=escapeHtml, attr=escapeAttribute;
     const dialog=root.querySelector(".hc-dialog");
     const find=selector=>dialog.querySelector(selector);
@@ -118,7 +118,10 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
         return `<div class="fd-meta">${esc(c.kind)} · ${esc(c.description)}
             ${c.links.map(l=>choices.context(l)).join("")}</div>`;
     }
+    let selectionScope;
+    signal.addEventListener("abort",()=>selectionScope?.abort(),{once:true});
     function page(title,body,action,submit,back) {
+        selectionScope?.abort();
         dialog.innerHTML=`<form autocomplete="off">
             <header><h2 tabindex="-1" id="hcTitle">${esc(title)}</h2>${button("close","×")}</header>
             <div class="hc-body">${body}</div>
@@ -150,7 +153,8 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
         (trigger || (compact?root.querySelector("[data-fr=conditions]"):manager)).focus({preventScroll:true});
         if (compact && additions?.length) trigger?.scrollIntoView({block:"nearest"});
     }
-    function manage(tab) {
+    function manage(tab,restoreIds) {
+        if (healthView.hidden || data.personal?.combined) return;
         if (typeof tab!=="string" && !conditions().length) return choices.open();
         const custom=tab==="custom";
         const personal=conditions().filter(c=>!custom || !c.master_id);
@@ -158,8 +162,12 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
         page("Manage Health Conditions",`${choices.tabs(custom?"custom":"mine")}<p>${help}</p>
             ${admin?'<a href="/admin/master-data/health-conditions" target="_blank" rel="noopener noreferrer">Health Conditions Master Library ↗</a>':""}
             <strong>${custom?"Your custom conditions":conditions().length+" conditions · "+linked.size+" linked rules"}</strong>
-            ${personal.length?search("conditions"):"<p>Browse the library or use New Health Condition to enter a private name.</p>"}
-            ${personal.map(c=>`<section data-hc-item>
+            ${personal.length?`<div class="ps-tools">${search("conditions")}
+                <select aria-label="Condition status"><option value="">All statuses</option>
+                    <option value="active">Active</option><option value="archived">Archived</option></select>
+                <button type="button" data-condition-select>Select</button></div>`:
+                "<p>Browse the library or use New Health Condition to enter a private name.</p>"}
+            ${personal.map(c=>`<section data-hc-item data-condition-row="${c.id}" data-status="${c.archived?"archived":"active"}">
                 <div class="hc-line"><strong>${esc(nameOf(c))}</strong>${button("edit","Edit &amp; link rules",c.id)}</div>
                 <p>${esc(c.kind)} · ${c.links.length} linked ${c.links.length===1?"rule":"rules"}</p>
                 ${!c.archived && choices.master(c)?`<div class="hc-line">
@@ -174,20 +182,41 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
                 <div class="fd-actions">${c.links.length?button("show","View rules",c.id):""}${button("archive",c.archived?"Restore":"Archive",c.id)}${button("remove","Remove",c.id)}</div>
             </section>`).join("")}
             <p>${privacy} Archiving keeps existing links and excludes the condition from new suggestions.</p>`);
-        if (!ready) {
-            const form=find("form");
-            library.load().then(ok=>{
-                if (!ok || !form.isConnected) return;
-                ready=true;
-                const field=find("[data-hc-search]"), q=field?.value;
-                manage(tab);
-                if (field) {
-                    const replacement=find("[data-hc-search]");
-                    replacement.value=q;
-                    replacement.oninput();
-                }
-            });
+        const start=find("[data-condition-select]");
+        if (!start) return;
+        const field=find("[data-hc-search]"), status=find(".ps-tools select"), pane=find(".hc-body");
+        function refresh(retainSelection=false) {
+            const top=pane.scrollTop;
+            manage(tab,retainSelection && picker.picking ? picker.selectedIds() : null);
+            const replacement=find("[data-hc-search]");
+            if (replacement) {
+                replacement.value=field.value;
+                find(".ps-tools select").value=status.value;
+                replacement.oninput();
+                find("[data-condition-select]").focus({preventScroll:true});
+            }
+            find(".hc-body").scrollTop=top;
         }
+        selectionScope=new AbortController();
+        const lifetime=selectionScope.signal;
+        const picker=pickConditions({root:dialog,pane,start,host:dialog,scroller:pane,signal:lifetime,refresh});
+        const searchText=field.oninput;
+        field.oninput=status.onchange=()=>{
+            searchText();
+            if (status.value) for (const item of all("[data-hc-item]"))
+                item.hidden ||= item.dataset.status!==status.value;
+            picker.sync();
+        };
+        picker.sync();
+        if (restoreIds) picker.restore(restoreIds);
+        // A rule editor above this dialog may change a label or remove a link.
+        const token=draft.state();
+        root.querySelector(".fr-reason-dialog").addEventListener("close",()=>{
+            if (dialog.open && token!==draft.state()) refresh(true);
+        },{signal:lifetime});
+        if (!ready) library.load().then(ok=>{
+            if (ok && !lifetime.aborted && !picker.picking && dialog.open) refresh();
+        });
     }
     function edit(c,rid) {
         const rows=Object.values(entries());
@@ -507,7 +536,7 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
                 "Remove",()=>commit(conditions().filter(p=>p!==c),"Remove health condition"),manage);
         }
     },{signal});
-    dialog.addEventListener("close",()=>{pending?.abort();dialog.replaceChildren();});
+    dialog.addEventListener("close",()=>{selectionScope?.abort();pending?.abort();dialog.replaceChildren();});
     signal.addEventListener("abort",()=>pending?.abort());
 
     // A suggestion can only refer to an explicit intake or a condition chosen by the user.

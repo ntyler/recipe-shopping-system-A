@@ -105,6 +105,12 @@
 {% endfor %}
 {% endif %}
 <div class="app-nav-section-title">TOOLS</div>
+{% if current_user and not is_guest_demo|default(false) %}
+<button type="button" class="app-nav-link" data-open-assistant aria-controls="aiAssistant" aria-expanded="false"
+        aria-label="AI Assistant" title="AI Assistant" data-tooltip="AI Assistant">
+    {{ shell.svg_icon("sparkles") }}<span class="app-nav-text">AI Assistant</span>
+</button>
+{% endif %}
 <a class="app-nav-link{% if active_item in ['import', 'recipe-url', 'recipe-document', 'recipe-image', 'menu-url', 'menu-document'] %} is-active{% endif %}"
    href="{{ '#importPage' if in_shell else home_href ~ '#importPage' }}"
    aria-label="Import"

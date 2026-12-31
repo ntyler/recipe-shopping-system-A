@@ -24,7 +24,8 @@ from urllib.robotparser import RobotFileParser
 import requests
 from bs4 import BeautifulSoup
 
-from PushShoppingList.services import menu_store_service
+from PushShoppingList.services import cartana_restaurant_service, menu_store_service
+from PushShoppingList.services.recipe_extract_service import extract_cartana_restaurant_id
 from PushShoppingList.services.file_lock_service import workspace_write_lock
 from PushShoppingList.services.recipe_extract_service import menu_page_request_headers
 from PushShoppingList.services.recipe_url_service import restaurant_source_logo_url
@@ -234,10 +235,10 @@ def _robots_allowed(url):
     return allowed
 
 
-def fetch_public_restaurant_page(url, force=False, *, document_limit=0):
+def fetch_public_restaurant_page(url, force=False, *, document_limit=0, public_json=False):
     """Fetch bounded HTML or, for draft scans only, a supported image/PDF without caching its bytes."""
     current = _public_http_url(url)
-    key = _cache_key(current)
+    key = ("json", _cache_key(current)) if public_json else _cache_key(current)
     if not force:
         with _CACHE_LOCK:
             cached = _PAGE_CACHE.get(key)
@@ -258,6 +259,8 @@ def fetch_public_restaurant_page(url, force=False, *, document_limit=0):
             raise RestaurantFetchError("unreachable", "The restaurant website could not be reached.") from exc
         try:
             if response.is_redirect or response.is_permanent_redirect:
+                if public_json:
+                    raise RestaurantFetchError("redirect", "The restaurant data address redirected. Try a screenshot.")
                 location = response.headers.get("location")
                 if not location:
                     raise RestaurantFetchError("blocked", "The restaurant website returned an invalid redirect.")
@@ -272,7 +275,8 @@ def fetch_public_restaurant_page(url, force=False, *, document_limit=0):
             document = document_limit and content_type.split(";")[0].strip() in {
                 "application/pdf", "image/png", "image/jpeg", "image/webp", "image/avif", "image/heic", "image/heif",
             }
-            if content_type and not document and not any(kind in content_type for kind in ("html", "xhtml", "text/plain")):
+            allowed_types = ("html", "xhtml", "text/plain", "application/json") if public_json else ("html", "xhtml", "text/plain")
+            if content_type and not document and not any(kind in content_type for kind in allowed_types):
                 raise RestaurantFetchError("unsupported", "The restaurant URL did not return a webpage.")
             chunks, size = [], 0
             for chunk in response.iter_content(chunk_size=65536):
@@ -814,6 +818,8 @@ def _visible_text(soup):
     clone = BeautifulSoup(str(soup), "html.parser")
     for tag in clone(["script", "style", "noscript", "svg"]):
         tag.decompose()
+    for tag in clone.select("#termsModal, #privacyModal, .terms-of-service, .privacy-policy, [role=dialog][id*=terms i], [role=dialog][id*=privacy i]"):
+        tag.decompose()
     return _clean(clone.get_text(" ", strip=True))[:160000]
 
 
@@ -1308,6 +1314,60 @@ def _discovery_sources(record):
     return ordered
 
 
+def cartana_locations(html, url, force=False):
+    """Return None for ordinary pages. Never mistake the ordering site's legal text for branch facts."""
+    endpoint = cartana_restaurant_service.company_url(html, url)
+    if not endpoint:
+        return None
+    raw, _ = fetch_public_restaurant_page(endpoint, force=force, public_json=True)
+    try:
+        payload = json.loads(raw)
+    except (TypeError, ValueError):
+        payload = None
+    if not isinstance(payload, dict) or not isinstance(payload.get("restaurantList"), list):
+        raise RestaurantFetchError("no_data", "The ordering site didn't return restaurant details. Try a screenshot.")
+    requested = extract_cartana_restaurant_id(url)
+    if not requested:
+        selected = re.search(r"""showRestaurantObj\(\s*['"](RES[\w-]+)['"]\s*\)""", html)
+        requested = selected.group(1) if selected else ""
+    records = cartana_restaurant_service.branch_records(payload, url, requested)
+    if not records:
+        raise RestaurantFetchError("no_branch", "The ordering site didn't identify this location. Try a branch link or screenshot.")
+    locations = []
+    for fields, uncertain in records:
+        if fields.get("online_ordering") is True and "online_ordering" not in uncertain:
+            fields["ordering_link"] = _ordering_link_value(
+                fields["menu_url"], url, "official_website", "Order online", verified=True,
+            )
+        candidates = []
+        for key, value in fields.items():
+            item = _candidate(key, value, url, "official_menu_page", "provider_specific_html_parser",
+                              0.50 if key in uncertain else 0.98,
+                              "Conflicting ordering settings" if key in uncertain else "Cartana restaurant information",
+                              "", metadata={"provider": "Cartana"})
+            if item:
+                candidates.append(item)
+        locations.append(candidates)
+    return locations
+
+
+def _cartana_match(locations, record, url):
+    nodes = []
+    for location in locations:
+        fields = {item["field"]: item["normalized_value"] for item in location}
+        nodes.append({
+            "@type": "Restaurant", "name": fields.get("restaurant_name"), "telephone": fields.get("phone"),
+            "address": {"streetAddress": fields.get("street_address"), "addressLocality": fields.get("city"),
+                        "addressRegion": fields.get("state_or_region"), "postalCode": fields.get("postal_code")},
+        })
+    node, match = _select_restaurant_node(nodes, record, url)
+    if len(nodes) > 1 and (match.get("score", 0) < 3 or
+                            sum(_node_match_score(n, record, url)[0] == match.get("score") for n in nodes) != 1):
+        match = {"matched": False, "reason": "Choose a specific restaurant location."}
+    return {"matched": match["matched"], "match": match, "provider": "Cartana", "follow_links": [],
+            "candidates": locations[nodes.index(node)] if match["matched"] else []}
+
+
 def _fetch_source(source, force=False):
     try:
         try:
@@ -1316,10 +1376,14 @@ def _fetch_source(source, force=False):
             if "force" not in str(exc):
                 raise
             html, metadata = fetch_public_restaurant_page(source["url"])
-        extracted = extract_restaurant_candidates(
-            html, metadata["url"], source_type=source["source_type"],
-            record=source.get("record") or {}, retrieved_at=metadata.get("retrieved_at") or metadata.get("fetched_at"),
-        )
+        locations = cartana_locations(html, metadata["url"], force=force)
+        if locations is not None:
+            extracted = _cartana_match(locations, source.get("record") or {}, metadata["url"])
+        else:
+            extracted = extract_restaurant_candidates(
+                html, metadata["url"], source_type=source["source_type"],
+                record=source.get("record") or {}, retrieved_at=metadata.get("retrieved_at") or metadata.get("fetched_at"),
+            )
         if source.get("source_type") == "platform_website":
             extracted["candidates"] = []
         if not extracted["matched"]:

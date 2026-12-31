@@ -1,11 +1,11 @@
 /* Keep selection controls separate from disclosure and edit targets. */
-[data-profile-row] {
+:is([data-profile-row],[data-condition-row]) {
     -webkit-touch-callout:none;
     -webkit-user-select:none;
     user-select:none;
 }
-.ps-picking [data-profile-row] { cursor:pointer; scroll-margin-bottom:160px; }
-.ps-picking [data-profile-row].ps-selected:not(summary),
+.ps-picking :is([data-profile-row],[data-condition-row]) { cursor:pointer; scroll-margin-bottom:160px; }
+.ps-picking :is([data-profile-row],[data-condition-row]).ps-selected:not(summary),
 #rulesCard .ps-picking .fd-line.ps-selected,
 #rulesEditorFields .ps-picking .dp-box:has(summary.ps-selected) {
     background:var(--app-primary-soft);
@@ -14,11 +14,11 @@
 }
 .diet-library tr.ps-selected > :is(th,td) { background:transparent; }
 .diet-library [data-profile-select][aria-pressed=true],
-#rulesCard [data-profile-select][aria-pressed=true],
+#rulesCard :is([data-profile-select],[data-condition-select])[aria-pressed=true],
 #rulesEditorFields [data-profile-select][aria-pressed=true] {
     background:var(--app-primary-soft); color:var(--app-primary); border-color:var(--app-primary);
 }
-:is(#rulesCard,#rulesEditorFields,.diet-library) [data-profile-row] button[data-profile-pick] {
+:is(#rulesCard,#rulesEditorFields,.diet-library) :is([data-profile-row],[data-condition-row]) button[data-profile-pick] {
     display:inline-grid; place-items:center; vertical-align:middle; margin:0 4px 0 0;
     flex:none; width:40px; height:42px; min-width:0; padding:0; border:none; background:transparent;
 }
@@ -31,13 +31,13 @@
     background:var(--app-primary); border-color:var(--app-primary);
 }
 [data-profile-pick]:focus-visible { outline:2px solid var(--app-primary); }
-#rulesCard .ps-picking .fd-line[data-profile-row] { position:relative; }
-#rulesCard .ps-picking .fd-line[data-profile-row] [data-profile-pick] { position:absolute; top:8px; left:5px; }
-#rulesCard .ps-picking .fd-line[data-profile-row] button.fd-disclose { padding-inline-start:42px; }
+#rulesCard .ps-picking .fd-line:is([data-profile-row],[data-condition-row]) { position:relative; }
+#rulesCard .ps-picking .fd-line:is([data-profile-row],[data-condition-row]) [data-profile-pick] { position:absolute; top:8px; left:5px; }
+#rulesCard .ps-picking .fd-line:is([data-profile-row],[data-condition-row]) button.fd-disclose { padding-inline-start:42px; }
 :is(.diet-library,#rulesCard .dp-private):not(.ps-picking)[style*="--ps-end-gap"]::after {
     content:""; display:block; height:var(--ps-end-gap);
 }
-.ps-picking:not(.dp-panel)::after {
+.ps-picking:not(.dp-panel,.hc-dialog)::after {
     content:""; display:block; height:calc(156px + env(safe-area-inset-bottom));
 }
 .ps-bar[hidden], .ps-dialog:not([open]), .ps-picking .dp-box[hidden], #dietDraft[hidden] { display:none!important; }
@@ -80,10 +80,35 @@
 .ps-dialog [data-ps^=rule-] { margin-top:6px; }
 .ps-dialog h2:focus { outline:none; }
 @media (max-width:1099px) {
-    body:not(.pp-rules-page) .ps-picking:not(.dp-panel)::after { height:calc(225px + env(safe-area-inset-bottom)); }
+    body:not(.pp-rules-page) .ps-picking:not(.dp-panel,.hc-dialog)::after { height:calc(225px + env(safe-area-inset-bottom)); }
 }
 body .fr-pick-bar.ps-bar {
     bottom:max(calc(10px + var(--ps-nav,0px)),calc(12px + env(safe-area-inset-bottom)));
 }
 .ps-dialog.fr-pick-dialog .ps-tabs { grid-template-columns:repeat(2,minmax(0,1fr)); }
 .ps-dialog .ps-tabs button { justify-content:center; text-align:center; }
+#rulesCard .hc-dialog[open]:has([data-condition-select]) {
+    display:flex; flex-direction:column; height:min(90dvh,820px);
+}
+#rulesCard .hc-dialog:has([data-condition-select]) form { min-height:0; flex:1; max-height:none; }
+#rulesCard .hc-dialog:has([data-condition-select]) .hc-body { flex:1; align-content:start; }
+#rulesCard .hc-dialog .hc-body[style*="--ps-end-gap"]::after {
+    content:""; height:var(--ps-end-gap);
+}
+#rulesCard .hc-dialog .ps-tools { padding:0; display:grid; grid-template-columns:minmax(0,1fr) auto; }
+#rulesCard .hc-dialog .ps-tools input { grid-column:1/-1; }
+#rulesCard .hc-dialog .ps-tools :is(input,select,button) { min-width:0; min-height:44px; }
+#rulesCard .hc-dialog [data-condition-row] { position:relative; }
+#rulesCard .hc-dialog [data-condition-pick] { position:absolute; left:4px; top:10px; }
+#rulesCard .hc-dialog.ps-picking [data-condition-row] > .hc-line:first-of-type { padding-left:36px; }
+#rulesCard .hc-dialog.ps-picking footer { display:none; }
+#rulesCard .hc-dialog > .ps-bar {
+    position:static; transform:none; margin:6px auto; width:calc(100% - 16px); flex:none;
+}
+#rulesCard .hc-dialog > .ps-bar button { min-width:0; min-height:44px; padding:5px; white-space:normal; }
+#rulesCard .hc-dialog > .ps-bar > div:first-child button { border:none; }
+#rulesCard .hc-dialog > .ps-bar .fr-primary:enabled {
+    color:var(--app-on-primary,#002319); background:var(--app-primary); border-color:transparent;
+}
+.ps-dialog .fr-pick-body { overflow-wrap:anywhere; }
+.ps-dialog .fr-choice input[required] { flex:none; }

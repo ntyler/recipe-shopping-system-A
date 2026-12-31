@@ -568,7 +568,6 @@
         const label=escape(recipe.label);
         const value=sources.length===1 ? `data-value="${escape(sources[0].quantity)}"` : '';
         return `<div data-ingredient="${escape(key)}" ${change?`data-change-status="${change.status}"`:''}><dt>${change?resetChoice(recipe,change):name}</dt><dd>
-            ${change?`<span class="shop-review-amount">${amount}</span>`:''}
             <button type="button" data-shop="ingredient-quantity" ${value} title="Edit quantity"
                 aria-label="Edit quantity of ${name} for ${label}">
                 <span>${amount}</span><span class="shop-ingredient-icon le-accent" aria-hidden="true">${icon('edit')}</span>
@@ -1316,7 +1315,7 @@
             for (const el of controls) el.disabled=stale && !el.matches('[data-shop=close]');
         }
         if (!saved) return refresh();
-        if (request.operation==='quantity' && recipeReview?.filter==='changes') {
+        if (request.operation==='quantity') {
             retainSelectionsAfterEdit(request.url,request.version);
             rememberReviewFocus(trigger);
         }

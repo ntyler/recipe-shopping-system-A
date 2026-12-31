@@ -203,6 +203,7 @@ from PushShoppingList.services.menu_library_service import (
     cookbook_restaurant_index, cookbook_restaurant_source, cookbook_thumbnail, menu_selection_scope, restaurant_details,
 )
 from PushShoppingList.services import menu_mega_json_service
+from PushShoppingList.services.cookbook_menu_service import MenuCatalog, menu_pdf_url, menu_selection
 from PushShoppingList.services.menu_store_service import menu_pdf_logs_by_cookbook
 from PushShoppingList.services.menu_store_service import load_menu_store, menu_pdf_logs_for_cookbook
 from PushShoppingList.services.menu_store_service import menus_by_cookbook
@@ -7595,21 +7596,6 @@ def cookbooks_page():
     return response
 
 
-def cookbook_menu_pdf_url(log):
-    if log.get("local_pdf_path") and log.get("menu_id") and log.get("id"):
-        return url_for("menu_bp.view_menu_pdf_route", menu_id=log["menu_id"], log_id=log["id"])
-    url = log.get("cloudflare_pdf_url") or ""
-    return url if re.match(r"^https?://", url, re.I) else ""
-
-
-def cookbooks_with_menus(store):
-    """Only menu records attached to the cookbook qualify, regardless of its recipe metadata."""
-    linked = menu_mega_json_service.linked_menu_cookbooks(menu_mega_json_service.load_snapshot_index())
-    linked.update(menu.get("cookbook_id") for menu in store.get("menus", []) if menu.get("id"))
-    linked.update(log.get("cookbook_id") for log in store.get("pdf_logs", []) if cookbook_menu_pdf_url(log))
-    return linked
-
-
 def mobile_cookbook_library():
     """List memberships and resolve just one cover per book, in saved order."""
     books = cookbook_card_catalog()["cookbooks"]
@@ -7620,7 +7606,7 @@ def mobile_cookbook_library():
         rows = recipe_view_rows(unassigned, image_variants=("thumb", "card"), include_detail_images=False)
         books = ensure_unclassified_cookbook_for_recipes(rows)["cookbooks"]
     store = load_menu_store()
-    menu_ids = cookbooks_with_menus(store)
+    menu_catalog = MenuCatalog(store, menu_mega_json_service.load_snapshot_index())
     ingredients = load_recipe_ingredients()
     summaries = []
     metadata = recipe_metadata_reader(len(assigned))
@@ -7649,7 +7635,7 @@ def mobile_cookbook_library():
             "system": system,
             "image": cover.get("card_url") or cover.get("thumb_url") or cover.get("src"),
             "srcset": cover.get("srcset"),
-            "menu": not system and book["id"] in menu_ids,
+            **menu_catalog.summary(book),
         })
     return summaries
 
@@ -7678,6 +7664,30 @@ def require_cookbook_viewer():
     viewer = (current_public_user() or {}).get("user_id")
     if not viewer or request.args.getlist("viewer_user_id") != [viewer]:
         abort(403)
+
+
+@main_bp.route("/api/cookbooks/<cookbook_id>/restaurant-menu", methods=["GET", "PUT", "DELETE"])
+def cookbook_restaurant_menu_route(cookbook_id):
+    require_cookbook_viewer()
+    change = None
+    if request.method in ("PUT", "DELETE"):
+        body = request.get_json(silent=True)
+        if (not isinstance(body, dict) or "previous_id" not in body
+                or (body["previous_id"] is not None and not isinstance(body["previous_id"], str))):
+            return jsonify(error="The current menu link is required."), 400
+        key = "" if request.method == "DELETE" else body.get("menu_id")
+        if request.method == "PUT" and body.get("restore") is True:
+            key = None
+        elif request.method == "PUT" and (not isinstance(key, str) or not key):
+            return jsonify(error="Choose a saved menu."), 400
+        change = dict(menu_id=key, previous_id=body["previous_id"])
+    try:
+        result = menu_selection(cookbook_id, change=change)
+    except LookupError as exc:
+        return jsonify(error=str(exc)), 404
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 409
+    return jsonify(result), 200, {"Cache-Control": "private, no-store"}
 
 
 @main_bp.get("/api/cookbooks/restaurant-options", defaults={"cookbook_id": None})
@@ -7881,7 +7891,7 @@ def cookbook_menu_links(book, store):
             links.append({"name": menu.get("menu_title") or "Restaurant menu",
                           "url": url_for("menu_bp.menu_view_route", menu_id=menu["id"])})
     for log in menu_pdf_logs_for_cookbook(book["id"]):
-        url = cookbook_menu_pdf_url(log)
+        url = menu_pdf_url(log)
         if url:
             links.append({"name": (log.get("pdf_title") or log.get("menu_title") or "Menu") + " (PDF)", "url": url})
     return links
@@ -7890,21 +7900,26 @@ def cookbook_menu_links(book, store):
 def mobile_cookbook_detail(book, *, stream=False):
     store = load_menu_store()
     cards = [] if stream else mobile_recipe_cards(book, store)
-    links = cookbook_menu_links(book, store)
-    system = is_unclassified_cookbook(book)
     snapshots = menu_mega_json_service.load_snapshot_index()
-    has_menu = not system and (bool(links) or book["id"] in menu_mega_json_service.linked_menu_cookbooks(
-        snapshots, cookbook_id=book["id"]))
+    catalog = MenuCatalog(store, snapshots)
+    selection = catalog.summary(book)
+    links, sections, menu_rows = [], [], None
+    if selection["menu"]:
+        if selection["menuChoice"]:
+            links, menu_rows = catalog.selected_menu(book)
+            sections = list(dict.fromkeys(row["section"] for row in menu_rows))
+        else:
+            links = cookbook_menu_links(book, store)
+            sections = merged_cookbook_menu_section_choices(book, snapshot_index=snapshots)
     source = cookbook_restaurant_source(book, store)
     banner = cookbook_banner(book)
     if banner:
         banner.update(restaurantId=source.get("id", ""), linkedId=book.get("restaurant_id", ""))
-    detail = {"cards": cards, "links": links,
-            "sections": merged_cookbook_menu_section_choices(book, snapshot_index=snapshots) if has_menu else [],
+    detail = {"cards": cards, "links": links, "sections": sections, "menuRows": menu_rows,
             "restaurant": restaurant_details(source),
             "banner": banner,
             "book": {"id": book["id"], "name": book["name"], "count": len(book["recipes"]),
-                     "system": system, "menu": has_menu}}
+                     "system": is_unclassified_cookbook(book), **selection}}
 
     if not stream:
         return detail

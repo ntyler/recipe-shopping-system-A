@@ -16,6 +16,7 @@ from flask import url_for
 
 from PushShoppingList.routes.account_routes import account_bp
 from PushShoppingList.routes.feedback_routes import feedback_bp
+from PushShoppingList.routes.assistant_routes import assistant_bp
 from PushShoppingList.routes.job_routes import job_bp
 from PushShoppingList.routes.main_routes import main_bp
 from PushShoppingList.routes.main_routes import static_asset_version
@@ -114,6 +115,7 @@ GUEST_BLOCKED_ENDPOINTS = {
 }
 
 PROTECTED_BLUEPRINTS = {
+    "assistant_bp",
     "account_bp",
     "main_bp",
     "pantry_bp",
@@ -358,6 +360,7 @@ def create_app(config=None):
 
     app.register_blueprint(account_bp)
     app.register_blueprint(feedback_bp)
+    app.register_blueprint(assistant_bp)
     app.register_blueprint(job_bp)
     app.register_blueprint(main_bp)
     app.register_blueprint(menu_bp)

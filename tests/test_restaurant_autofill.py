@@ -115,6 +115,93 @@ def test_branches_are_separate(sources):
     assert "ordering_provider_urls" not in b
 
 
+def cartana_source(url, **kwargs):
+    if url.endswith("getCompanyInfo_home.action"):
+        assert kwargs["public_json"]
+        def branch(key, name, address):
+            return {
+                "restaurantId": key,
+                "resObj": {
+                    "restaurant": {"name": name, "restaurantId": key, "addr1": address, "addr2": "Suite A",
+                                   "city": "Portland", "state": "OR", "zip": "97201", "countryCd": "US"},
+                    "restaurantDetail": {
+                        "phone": "5035550132", "pickup": True, "delivery": False, "iconImage": "1",
+                        "dinnerHours": [
+                            {"operationDay": day, "status": status,
+                             "startTime": {"hour": 12, "minute": 0, "amOrPm": "pm"},
+                             "endTime": {"hour": 9, "minute": 30, "amOrPm": "pm"}}
+                            for day, status in (("Mon", "opens"), ("Sun", "closed"))
+                        ],
+                    },
+                    "useDeliveryService": "Y", "useOnlineOrderService": "Y", "useIPayService": "Y",
+                    "useCRMService": "Y",
+                },
+                "globalDeliveryInfo": {"deliveryPosOnly": "N"},
+                "resReward": {"status": "ACTIVE", "packageData": {"earningRate": 4, "minimumPurchase": 20}},
+            }
+        return json.dumps({
+            "hostName": "basil.example",
+            "restaurantList": [branch("RES11", "North", "8 Fir St"), branch("RES12", "South", "19 Pine St")],
+            "websiteConfigList": [{"websiteData": {"websiteFeatureConfig": {"deliveryOrderAvailable": False}}}],
+        }), {"url": url}
+    return ('<script>showHeaderAndFooter("null"); var list = companyInfo.restaurantList;</script>'
+            '<div id="termsModal">Delivery available. Cartana rewards terms and conditions.</div>'), {"url": url}
+
+
+def test_dynamic_location_and_refresh_use_the_same_public_record(monkeypatch):
+    monkeypatch.setattr(draft.scan, "fetch_public_restaurant_page", cartana_source)
+    monkeypatch.setattr(draft, "send_menu_fact_prompt_to_openai", lambda *a: pytest.fail("No AI needed"))
+    url = SITE + "rs/menu_home.action?resInput=RES12"
+    fields, = draft.autofill(url=url)["locations"]
+    assert fields["restaurant_name"]["value"] == "South"
+    assert fields["street_address"]["value"] == "19 Pine St Suite A"
+    assert fields["country"]["value"] == "US"
+    assert fields["phone"]["value"] == "+15035550132"
+    assert fields["menu_url"]["value"] == url
+    hours = fields["weekly_hours"]["value"]
+    assert hours["monday"]["ranges"] == [{"opens": "12:00", "closes": "21:30"}]
+    assert hours["sunday"] == {"closed": True, "ranges": []}
+    assert fields["delivery"]["confidence"] == "Low"
+    assert fields["pickup"]["value"] and fields["online_payment"]["value"]
+    assert "4%" in fields["rewards_promotions"]["value"]
+    assert "Cartana" not in fields["rewards_promotions"]["value"]
+    assert fields["ordering_provider_urls"]["value"][0]["url"] == url
+    assert fields["image_url"]["value"].startswith(SITE + "rs/imageDownloadAction.action?")
+    result = draft.scan.scan_restaurant_information({"restaurant_name": "South", "source_menu_url": url})
+    assert result["fields"]["city"]["recommended"]["value"] == "Portland"
+    assert len(draft.autofill(url=SITE + "rs/index_home.action")["locations"]) == 2
+    with pytest.raises(draft.scan.RestaurantFetchError, match="location"):
+        draft.autofill(url=SITE + "rs/menu_home.action?resInput=RES999")
+
+
+def test_sparse_menu_checks_same_site_contact_and_ignores_terms(monkeypatch):
+    seen = []
+    def sparse(url, **kwargs):
+        seen.append(url)
+        if url == SITE + "contact":
+            return page(url)
+        return ('<a href="https://other.example/hours">Hours</a><a href="/contact">Contact</a>'
+                '<div id="termsModal">Rewards terms and conditions apply</div>'), {"url": url}
+    monkeypatch.setattr(draft.scan, "fetch_public_restaurant_page", sparse)
+    fields, = draft.autofill(url=SITE + "menu")["locations"]
+    assert seen == [SITE + "menu", SITE + "contact"]
+    assert fields["restaurant_name"]["value"] == "Basil & Rye"
+    assert fields["phone"]["source"] == SITE + "contact"
+    assert "rewards_promotions" not in fields
+
+
+def test_contact_page_does_not_cross_locations(monkeypatch):
+    def sparse(url, **kwargs):
+        if url == SITE + "contact":
+            return page(url)
+        return '<a href="tel:5035550100">Call</a><a href="/contact">Contact</a>', {"url": url}
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr(draft.scan, "fetch_public_restaurant_page", sparse)
+    fields, = draft.autofill(url=SITE + "menu")["locations"]
+    assert fields["phone"]["value"] == "+15035550100"
+    assert "street_address" not in fields
+
+
 def test_direct_menu_image_uses_bounded_reader_and_never_caches_it(monkeypatch):
     image = png().getvalue()
     class Response:

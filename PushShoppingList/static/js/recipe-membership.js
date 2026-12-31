@@ -104,9 +104,9 @@ window.RecipeMembership = (() => {
     const preferenceWrites = new Map();
     const draftWrites = new Map();
 
-    function resetPreferences(url) {
+    function cartPreferences(url, previewUrls) {
         const {viewerUserId,userId} = document.body.dataset;
-        const scope = url && JSON.stringify([viewerUserId || userId || "local",url.trim()]);
+        const scope = JSON.stringify([viewerUserId || userId || "local",previewUrls || url.trim()]);
         const layoutKey = "recipe-cart-groups:" + scope;
         const selectionKey = "recipe-cart-selection:" + scope;
         const pendingKey = "recipe-cart-pending:" + scope;
@@ -132,16 +132,17 @@ window.RecipeMembership = (() => {
         const validGroups = items => Array.isArray(items) && items.every(kind => resetGroupLabels.has(kind));
         const validSelection = items => (Array.isArray(items) ? items : []).filter(pair => Array.isArray(pair) && pair.length === 2 &&
             typeof pair[0] === "string" && /^[0-9a-f]{32}$/.test(pair[0]) && resetGroupLabels.has(pair[1]));
-        const layout = read(layoutKey);
+        const layout = previewUrls ? undefined : read(layoutKey);
         const expanded = new Set(validGroups(layout) ? layout : ["removed"]);
-        let selected = validSelection(read(selectionKey));
+        let selected = previewUrls ? [] : validSelection(read(selectionKey));
         const validRows = rows => Array.isArray(rows) && rows.length <= 1024 &&
             rows.every(id => typeof id === "string" && /^[0-9a-f]{32}$/.test(id));
         let openRows = new Set(), renderRows;
-        let csrf, timer, defaults = {}, changes = {}, base = {}, warning, baseline = {};
+        let csrf, previewId, timer, defaults = {}, changes = {}, base = {}, warning, baseline = {};
         let render, tag, cartRevision, generation = 0, draftGeneration = 0, retrySave = false, watching = false;
         const pending = () => (read(pendingKey) || []).filter(pair => Array.isArray(pair) && pair.length === 3 &&
-            (pair[0] === "expanded" || pair[0] === "selected" || pair[0] === "open_rows") && Array.isArray(pair[1]));
+            (pair[0] === "open_rows" || (!previewUrls && (pair[0] === "expanded" || pair[0] === "selected"))) &&
+            Array.isArray(pair[1]));
         const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
         const endpoint = scoped("/api/recipe-library/cart/preferences");
         // Keep writes ordered even when a dialog is closed and immediately reopened.
@@ -149,7 +150,7 @@ window.RecipeMembership = (() => {
         function flush() {
             clearTimeout(timer);
             if (!csrf || !(Object.keys(defaults).length || Object.keys(changes).length)) return;
-            const body = {url};
+            const body = previewId ? {preview_id:previewId} : {url};
             if (Object.keys(defaults).length) body.defaults = defaults;
             if (Object.keys(changes).length) body.changes = changes;
             if (Object.keys(base).length) body.base = base;
@@ -185,7 +186,7 @@ window.RecipeMembership = (() => {
             preferenceWrites.set(scope,task);
         }
         function queue(field,items,before) {
-            if (!csrf) return;
+            if (!csrf || (previewUrls && field !== "open_rows")) return;
             generation++;
             // Send a delta from the start of a burst of individual toggles.
             // Explicit all/clear actions replace the whole field.
@@ -235,9 +236,10 @@ window.RecipeMembership = (() => {
             flush();
         }
         function connect(data) {
-            if (!scope || !data.reset_preferences || !data.quantity_csrf) return;
+            if (!data.reset_preferences || !data.quantity_csrf || (previewUrls && !data.preview_id)) return;
+            previewId = data.preview_id;
             csrf = data.quantity_csrf;
-            cartRevision = data.cart_revision;
+            cartRevision = previewUrls ? undefined : data.cart_revision;
             // Older browsers may have only local preferences. Offer those as
             // defaults once. Explicitly empty account settings take precedence.
             const remote = data.reset_preferences;
@@ -248,7 +250,8 @@ window.RecipeMembership = (() => {
         function watch(signal,updateCart) {
             if (!csrf || signal.aborted || watching) return;
             watching = true;
-            const source = scoped("/api/recipe-library/cart/preferences?recipe_url=" + encodeURIComponent(url));
+            const query = previewId ? "preview_id=" + encodeURIComponent(previewId) : "recipe_url=" + encodeURIComponent(url);
+            const source = scoped("/api/recipe-library/cart/preferences?" + query);
             let next, request, lastScroll, delay = 0;
             function stop() {
                 clearTimeout(next);
@@ -318,12 +321,15 @@ window.RecipeMembership = (() => {
             onChange(callback) { render = callback; },
             onRows(callback) { renderRows = callback; },
             rowOpen: id => openRows.has(id),
-            toggleRow(id,open) {
-                if (openRows.has(id) === open) return;
+            setRows(ids,open) {
+                // One change set per gesture. Leave rows in other sections or
+                // temporarily absent from this preview alone.
                 const before = [...openRows];
-                if (open) openRows.add(id);
-                else openRows.delete(id);
-                queue("open_rows",[...openRows],before);
+                for (const id of ids) {
+                    if (open) openRows.add(id);
+                    else openRows.delete(id);
+                }
+                if (openRows.size !== before.length) queue("open_rows",[...openRows],before);
                 renderRows?.();
             },
             waiting: Promise.all([preferenceWrites.get(scope),draftWrites.get(scope)]),
@@ -432,9 +438,21 @@ window.RecipeMembership = (() => {
         body.scrollTop = Math.max(0,Math.min(max,Math.round(target)));
     }
 
+    const lineEditors = new WeakMap();
+    function syncRowActions(parent) {
+        for (const actions of parent.querySelectorAll(".rl-row-actions")) {
+            const scope = actions.closest(".rl-line-group,.rl-review-lines");
+            const [expand,collapse] = actions.children;
+            const active = document.activeElement;
+            expand.disabled = !scope.querySelector("details[data-cart-row]:not([open])");
+            collapse.disabled = !scope.querySelector("details[data-cart-row][open]");
+            if (active === expand && expand.disabled) collapse.focus({preventScroll:true});
+            if (active === collapse && collapse.disabled) expand.focus({preventScroll:true});
+        }
+    }
+
     // The pantry service reconciles stock across the whole list. Never scale a
     // purchase locally or assume that the recipe quantity is the amount to buy.
-    const lineEditors = new WeakMap();
     function renderLines(parent, lines, append, addEditor, projected, preferences) {
         const icons = parent.closest("dialog").querySelector("[data-review-icons]").content;
         const icon = key => icons.querySelector("[data-" + key + "] svg").cloneNode(true);
@@ -442,17 +460,40 @@ window.RecipeMembership = (() => {
         for (const line of lines) {
             groups[!line.buy ? "check" : line.covered ? "covered" : "buy"].push(line);
         }
+        function rowActions(header,scope,title) {
+            const actions = append(header,"div","","rl-row-actions");
+            for (const [label,open] of [["Expand",true],["Collapse",false]]) {
+                const button = append(actions,"button",title ? label : label + " all");
+                button.type = "button";
+                button.setAttribute("aria-label",label + " all ingredients" + (title ? " in " + title : ""));
+                button.onclick = () => {
+                    const items = [...scope.querySelectorAll("details[data-cart-row]")];
+                    if (preferences) return preferences.setRows(items.map(item => item.dataset.cartRow),open);
+                    for (const item of items) {
+                        if (item.open !== open) lineEditors.get(item)(open);
+                    }
+                    syncRowActions(parent);
+                };
+            }
+        }
+        if (Object.values(groups).filter(rows => rows.length).length > 1) {
+            const overview = append(parent,"div","","rl-row-overview");
+            append(overview,"strong","Ingredients (" + lines.length + ")");
+            rowActions(overview,parent);
+        }
         for (const [kind, title] of [["check","Needs review"],["buy","To buy"],["covered","Already covered"]]) {
             const rows = groups[kind];
             if (!rows.length) continue;
             const group = append(parent,"div","","rl-line-group rl-" + kind);
             group.dataset.cartAnchor = kind;
             const heading = append(group,"div","","rl-line-heading");
-            const label = append(heading,"h4",title + " (" + rows.length + ")");
+            const caption = append(heading,"div","","rl-line-caption");
+            const label = append(caption,"h4",title + " (" + rows.length + ")");
             label.prepend(icon(kind));
             const checking = kind === "check";
             const hasSources = rows.some(line => line.sources?.length);
-            append(heading,"span",checking && hasSources ? "This recipe" : "Whole list");
+            append(caption,"span",checking && hasSources ? "This recipe" : "Whole list");
+            rowActions(heading,group,title);
             if (group === parent.querySelector(".rl-line-group"))
                 append(group,"small",checking ? "Select an ingredient to confirm or change the list total." :
                     "Select an ingredient to change its total or remove it.", "rl-edit-hint");
@@ -505,11 +546,13 @@ window.RecipeMembership = (() => {
                 item.ontoggle = () => {
                     if (!item.isConnected || item.open === opened) return;
                     setOpen(item.open);
-                    preferences?.toggleRow(id,opened);
+                    preferences?.setRows([id],opened);
+                    if (!preferences) syncRowActions(parent);
                     if (opened) item.scrollIntoView({block:"nearest"});
                 };
             }
         }
+        syncRowActions(parent);
     }
 
     function quantityControl(container, row, index, append, onInput, shareCursor) {
@@ -654,8 +697,11 @@ window.RecipeMembership = (() => {
             currentLines = data.lines;
             initialResets = resetOptions = data.ingredient_resets || [];
         }
-        const preferences = resetPreferences(single ? chosen[0].url : null);
-        let requestPreferences = single && !showDetails && !removing;
+        // Keep the preview's identity stable when the user changes quantities
+        // or temporarily skips one of the selected recipes.
+        const previewUrls = single ? null : chosen.map(row => row.url.trim()).sort();
+        const preferences = cartPreferences(single ? chosen[0].url : null, previewUrls);
+        let requestPreferences = !showDetails && (!single || !removing);
         const controller = new AbortController();
         window.addEventListener("pagehide",preferences.flush,{signal:controller.signal});
         dialog.addEventListener("close",preferences.flush,{once:true});
@@ -727,7 +773,7 @@ window.RecipeMembership = (() => {
         groups.setAttribute("role","group");
         groups.setAttribute("aria-label","Reset by group");
         const removed = append(tools,"div","","rl-removed");
-        const syncWarning = append(tools,"small","Couldn’t sync this cart. Retrying automatically…","rl-warning");
+        const syncWarning = append(single ? tools : content,"small","Couldn’t sync this cart. Retrying automatically…","rl-warning");
         syncWarning.hidden = true;
         preferences.warnIn(syncWarning);
         // Only persist changes that exist in the saved cart. A draft addition
@@ -990,7 +1036,7 @@ window.RecipeMembership = (() => {
             }
         }
         const currentTotals = append(content, "div", "", "rl-review-lines");
-        const rowPreferences = single && !removing ? preferences : null;
+        const rowPreferences = single && removing ? null : preferences;
         rowPreferences?.onRows(() => {
             if (controller.signal.aborted || !dialog.open) return;
             // Keep the original and projected lists in step, including when
@@ -999,6 +1045,7 @@ window.RecipeMembership = (() => {
                 const opened = preferences.rowOpen(item.dataset.cartRow);
                 if (item.open !== opened) lineEditors.get(item)(opened);
             }
+            syncRowActions(content);
             lastScrollTop = content.scrollTop;
         });
         function renderCurrent() {
@@ -1359,7 +1406,12 @@ window.RecipeMembership = (() => {
                         }
                     }
                     if (requestPreferences) await preferences.waiting;
-                    const result = await send("review",{recipes:active,include_reset_preferences:requestPreferences},changes);
+                    const body = {recipes:active,include_reset_preferences:requestPreferences};
+                    if (requestPreferences && previewUrls && active.length < previewUrls.length) {
+                        const included = new Set(active.map(row => row.url.trim()));
+                        body.skipped_urls = previewUrls.filter(url => !included.has(url));
+                    }
+                    const result = await send("review",body,changes);
                     if (!dialog.open || revision !== generation) return;
                     if (requestPreferences) {
                         requestPreferences = false;
@@ -1672,6 +1724,7 @@ window.RecipeMembership = (() => {
             const item = summaryFor(currentTotals.hidden ? totals : currentTotals,id)?.parentElement;
             if (!item) return;
             const binding = lineEditors.get(item)(focus || item.open || preferences.rowOpen(id),true);
+            syncRowActions(content);
             return {item,binding};
         }
         function showField(field) {

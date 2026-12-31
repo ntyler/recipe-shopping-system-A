@@ -1,0 +1,61 @@
+{% from "includes/app_shell_macros.html" import svg_icon %}
+<aside id="aiAssistant" aria-labelledby="assistantTitle" hidden
+       data-user="{{ current_user.user_id }}" data-token="{{ session.get('admin_csrf','') }}">
+    <header>
+        <span class="aa-mark">{{ svg_icon('sparkles') }}</span>
+        <div class="aa-heading">
+            <h2 id="assistantTitle">AI Assistant</h2>
+            <small data-profile></small>
+        </div>
+        <button type="button" data-history title="Chat history" aria-label="Chat history" aria-expanded="false">{{ svg_icon('clock') }}</button>
+        <button type="button" data-new title="New chat" aria-label="New chat">{{ svg_icon('plus') }}</button>
+        <button type="button" data-close title="Close assistant" aria-label="Close assistant">{{ svg_icon('x') }}</button>
+    </header>
+    <section class="aa-body" data-conversation>
+        <div data-welcome>
+            <h3>How can I help?</h3>
+            <p data-situation></p>
+            <div class="aa-prompts" data-prompts></div>
+        </div>
+        <div data-turns role="log" aria-label="Assistant conversation" aria-live="polite"></div>
+        <p data-working role="status" hidden></p>
+    </section>
+    <section class="aa-body" data-archive hidden>
+        <h3>Chat history</h3>
+        <div data-chats></div>
+        <p>Chats are saved for this account and shopping profile. Photos are processed for one message only.</p>
+        <label><input type="checkbox" data-routine> Add single shopping items without a preview</label>
+        <p>Only direct requests like “Add milk to my shopping list” qualify. Applies on this device.</p>
+        <button type="button" class="aa-link" data-return>Back to chat</button>
+    </section>
+    <footer>
+        <div role="alert" data-error hidden></div>
+        <form>
+            <div data-attachment hidden>
+                <img alt="Attached photo"><span></span>
+                <button type="button" data-remove-photo aria-label="Remove photo">{{ svg_icon("x") }}</button>
+            </div>
+            <textarea rows="2" maxlength="3000" aria-label="Message AI Assistant" placeholder="Ask about your recipes, pantry or plans…"></textarea>
+            <div class="aa-tools">
+                <input type="file" accept="image/png,image/jpeg,image/webp" hidden>
+                <button type="button" data-photo aria-label="Attach photo" title="Attach photo">{{ svg_icon('image') }}</button>
+                <button type="button" data-voice title="Dictate a message" aria-label="Dictate a message" aria-pressed="false">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg>
+                </button>
+                <span data-context></span>
+                <button type="submit" class="aa-primary" aria-label="Send message" title="Send message" disabled>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
+                </button>
+            </div>
+        </form>
+        <small>AI may use your workspace data. Check suggestions before applying.</small>
+    </footer>
+    <template data-icons>
+        <span data-icon="recipe">{{ svg_icon('recipes') }}</span>
+        <span data-icon="list">{{ svg_icon('shopping') }}</span>
+        <span data-icon="time">{{ svg_icon('clock') }}</span>
+        <span data-icon="more">{{ svg_icon('chevron-right') }}</span>
+        <span data-icon="trash">{{ svg_icon('trash') }}</span>
+        <span data-icon="ai">{{ svg_icon('sparkles') }}</span>
+    </template>
+</aside>

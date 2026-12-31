@@ -59,8 +59,26 @@ def _recipe(url):
     return key("cart-preferences", normalize_recipe_url_key(url))
 
 
-def read(url):
-    recipe = _recipe(url)
+def preview_id(urls):
+    # Identify the selected recipes, not their order, servings, or current
+    # actions. A skipped recipe still belongs to the open preview.
+    members = sorted({_recipe(url) for url in urls})
+    if len(members) < 2 or len(members) != len(urls):
+        raise ValueError("Choose distinct recipes for a combined preview.")
+    return key("combined-recipes", members)
+
+
+def _scope(url, preview_id):
+    if preview_id is None:
+        return _recipe(url)
+    if url is not None or not _identifier(preview_id):
+        raise ValueError("Choose one recipe or combined preview.")
+    # Never accept a client-supplied identifier as a single-recipe storage key.
+    return key("cart-preview-preferences", preview_id)
+
+
+def read(url=None, *, preview_id=None):
+    recipe = _scope(url, preview_id)
     return _load().get("recipes", {}).get(recipe, {})
 
 
@@ -102,9 +120,11 @@ def notify_cart_change():
                 event.set()
 
 
-def watch(url, previous, *, cart_revision=None):
+def watch(url, previous, *, cart_revision=None, preview_id=None):
     """Wake on a local commit, periodically rechecking storage across processes."""
-    recipe = _recipe(url)
+    recipe = _scope(url, preview_id)
+    if preview_id is not None and cart_revision:
+        raise ValueError("Combined previews only share expanded ingredients.")
     channel = _channel(recipe)
 
     def snapshot():
@@ -169,14 +189,17 @@ def _merge_toggles(field, saved, before, after):
 
 
 def update(body):
-    if not isinstance(body, dict) or set(body) - {"url", "changes", "defaults", "base"}:
+    if (not isinstance(body, dict) or set(body) - {"url", "preview_id", "changes", "defaults", "base"}
+            or ("url" in body) == ("preview_id" in body)):
         raise ValueError("Invalid cart preferences.")
-    recipe = _recipe(body.get("url"))
+    recipe = _scope(body.get("url"), body.get("preview_id"))
     changes, defaults = body.get("changes", {}), body.get("defaults", {})
     base = body.get("base", {})
     for field in ("changes", "defaults", "base"):
         if field in body:
             _validate(body[field])
+            if "preview_id" in body and (field == "defaults" or set(body[field]) != {"open_rows"}):
+                raise ValueError("Combined previews only share expanded ingredients.")
     if set(base) - set(changes):
         raise ValueError("Invalid cart preference baseline.")
     if not changes and not defaults:

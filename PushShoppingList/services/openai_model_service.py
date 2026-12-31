@@ -210,6 +210,13 @@ OPENAI_MODEL_SETTINGS = (
         "description": "OpenAI image generation for pantry inventory items.",
     },
     {
+        "env_var": "OPENAI_ASSISTANT_MODEL",
+        "workload": "focused",
+        "feature": "AI Assistant",
+        "default_model": "gpt-4o-mini",
+        "description": "Answer workspace questions, interpret photos and prepare changes for review.",
+    },
+    {
         "env_var": "OPENAI_SUPPORT_MODEL",
         "workload": "focused",
         "feature": "Customer Support",
@@ -219,6 +226,11 @@ OPENAI_MODEL_SETTINGS = (
 )
 
 OPENAI_MODEL_USAGE_BY_ENV = {
+    "OPENAI_ASSISTANT_MODEL": {
+        "kind": "settings", "icon": "AI", "title": "AI Assistant",
+        "detail": "Tools", "href": "/#aiAssistant",
+        "surfaces": ("Workspace questions", "Action previews", "Meal planning"),
+    },
     "OPENAI_SUPPORT_MODEL": {
         "kind": "settings", "icon": "AI", "title": "Feedback & Support",
         "detail": "Customer support assistant", "href": "/#settingsFeedbackPanel",

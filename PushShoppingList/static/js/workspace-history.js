@@ -449,7 +449,11 @@
         const [area,record,id] = marker ? JSON.parse(marker) : [];
         toast(text, "undo", id ? () => moveAddition(id, "undo", record, area) : null);
     }
-    window.workspaceHistory = {register,update,move,organized,shoppingSelectionSaved,mealPlanned,plannerSelectionSaved,get busy(){return busy;}};
+    async function refreshArea(area, result={}) {
+        await refresh({area},result);
+        if (area===scope.area) load();
+    }
+    window.workspaceHistory = {register,update,move,organized,shoppingSelectionSaved,mealPlanned,plannerSelectionSaved,refreshArea,get busy(){return busy;}};
     for (const btn of group.querySelectorAll('[data-history-step]')) btn.onclick = ()=>move(btn.dataset.historyStep);
     toggle.onclick = () => {
         if (!panel.hidden) return close();

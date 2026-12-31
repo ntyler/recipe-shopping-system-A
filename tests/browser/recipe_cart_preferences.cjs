@@ -30,7 +30,8 @@ const data = JSON.parse(require("node:fs").readFileSync(0,"utf8"));
         });
         await page.goto(base+"/recipes#recipesPage",{waitUntil:"domcontentloaded",timeout:30000});
         const root = page.locator("#currentRecipeUrlLogCard.rl");
-        const card = root.locator('.rl-card[data-recipe-url="'+data.url+'"] .in-cart');
+        const recipe = url => root.locator('.rl-card[data-recipe-url="'+url+'"]');
+        const card = recipe(data.url).locator(data.combined ? ".rl-cart" : ".in-cart");
         await card.waitFor();
         assert.match(await page.title(),/Recipes|AI Pantry/);
         assert.equal(new URL(page.url()).pathname,"/recipes");
@@ -40,6 +41,18 @@ const data = JSON.parse(require("node:fs").readFileSync(0,"utf8"));
         const layout = () => dialog.locator(".rl-reset-toggle").evaluateAll(rows=>rows.map(
             row=>row.getAttribute("aria-expanded")==="true"));
         async function open() {
+            if (data.combined) {
+                const choose = root.locator('.rl-toolbar [data-action="select"]');
+                if (await choose.getAttribute("aria-pressed") !== "true") {
+                    await choose.tap();
+                    const urls = width < 500 ? [data.combined,data.url] : [data.url,data.combined];
+                    for (const url of urls) await recipe(url).locator("h3 a").tap();
+                }
+                await root.locator(".rl-bulk [data-cart=add]").tap();
+                await dialog.locator("[data-apply]:enabled").waitFor();
+                assert.equal(await dialog.getAttribute("data-cart-mode"),"bulk");
+                return;
+            }
             await card.tap();
             await dialog.locator(".rl-add-ingredient:visible,.rl-ingredient-form:visible").first().waitFor();
         }
@@ -62,9 +75,11 @@ const data = JSON.parse(require("node:fs").readFileSync(0,"utf8"));
     try {
         const desktop = await device(data.desktop,1440,960);
         const phone = await device(data.phone,390,844);
-        if (data.liveCart || data.liveScroll || data.liveRows) {
+        if (data.liveCart || data.liveScroll || data.liveRows || data.bulkRows || data.combined) {
             try {
-                if (data.liveRows) await liveRows(desktop,phone);
+                if (data.combined) await combinedRows(desktop,phone);
+                else if (data.bulkRows) await bulkRows(desktop,phone);
+                else if (data.liveRows) await liveRows(desktop,phone);
                 else if (data.liveScroll) await liveScroll(desktop,phone);
                 else await require("./recipe_cart_live.cjs")(desktop,phone);
             } catch (error) {
@@ -143,6 +158,133 @@ const data = JSON.parse(require("node:fs").readFileSync(0,"utf8"));
         console.log(JSON.stringify({errors}));
     } finally { await browser.close(); }
 })();
+
+async function combinedRows(desktop,phone) {
+    const group = (device,kind) => device.dialog.locator(".rl-line-group.rl-"+kind);
+    const onion = device => group(device,"check").locator("details").filter({hasText:"Onion"});
+    const command = (device,verb,title) => device.button(verb+" all ingredients"+(title?" in "+title:""));
+    async function expectRows(check,buy,covered) {
+        for (const device of [desktop,phone]) {
+            const dialog = await device.dialog.elementHandle();
+            await device.page.waitForFunction(({dialog,counts}) => {
+                const groups = dialog.querySelectorAll(".rl-line-group");
+                return groups.length === 3 && [...groups].every((group,i) =>
+                    group.querySelectorAll("details[open]").length === counts[i]);
+            },{dialog,counts:[check,buy,covered]});
+        }
+    }
+    await desktop.open();
+    await phone.open();
+    await expectRows(0,0,0);
+    const purchases = await group(desktop,"buy").locator("details").count();
+    assert.ok(purchases >= 2);
+    const saved = desktop.saved(body => !!body.preview_id && !body.url && body.changes.open_rows.length===1);
+    await onion(desktop).locator("summary").tap();
+    await saved;
+    await expectRows(1,0,0);
+    assert.equal(phone.writes(),0);
+    await onion(phone).locator("summary").press("Space");
+    await expectRows(0,0,0);
+    await Promise.all([command(phone,"Expand","To buy").tap(),command(desktop,"Expand","Already covered").tap()]);
+    await expectRows(0,purchases,1);
+    await command(desktop,"Collapse","To buy").tap();
+    await expectRows(0,0,1);
+    const writes = phone.writes();
+    await command(phone,"Expand").tap();
+    await expectRows(3,purchases,1);
+    assert.equal(phone.writes(),writes+1);
+    await phone.shot("combined-phone");
+    await desktop.shot("combined-desktop");
+    // Recalculating the preview on one device preserves its row subscription.
+    const quantity = desktop.dialog.locator(".rl-review-recipes input").first();
+    await quantity.fill("9");
+    await desktop.dialog.locator("[data-apply]:enabled").waitFor();
+    await expectRows(3,purchases,1);
+    await command(desktop,"Collapse").tap();
+    await expectRows(0,0,0);
+    await command(phone,"Expand","Needs review").tap();
+    await phone.close();
+    await phone.open();
+    await expectRows(3,0,0);
+    assert.equal(await quantity.inputValue(),"9");
+    // A remote collapse should neither discard nor publish an unfinished total.
+    const amount = device => onion(device).locator(".rl-total-editor input");
+    await amount(desktop).fill("2/");
+    await command(phone,"Collapse").tap();
+    await expectRows(0,0,0);
+    await command(phone,"Expand","Needs review").tap();
+    await expectRows(3,0,0);
+    assert.equal(await amount(desktop).inputValue(),"2/");
+    assert.notEqual(await amount(phone).inputValue(),"2/");
+    await onion(desktop).getByRole("button",{name:"Cancel edit"}).tap();
+    assert.ok(await desktop.dialog.locator("[data-apply]").isEnabled());
+    assert.equal(phone.drafts()+desktop.drafts(),0);
+    for (const device of [desktop,phone])
+        assert.ok(await device.dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+}
+
+async function bulkRows(desktop,phone) {
+    const action = (device,verb,section) => device.button(verb + " all ingredients" + (section ? " in " + section : ""));
+    const expectRows = async counts => {
+        for (const device of [desktop,phone]) {
+            const panel = await device.dialog.locator(".rl-review-lines:visible").elementHandle();
+            await device.page.waitForFunction(({panel,counts}) => {
+                const groups = [...panel.querySelectorAll(".rl-line-group")];
+                return groups.length === counts.length &&
+                    groups.every((group,i)=>group.querySelectorAll("details[open]").length===counts[i]);
+            },{panel,counts});
+            assert.ok(await panel.evaluate(el => [el,...el.querySelectorAll(".rl-line-heading,.rl-row-overview,.rl-row-actions")]
+                .every(node => node.scrollWidth <= node.clientWidth + 1)));
+            const total = counts.reduce((n,x)=>n+x,0);
+            assert.equal(await action(device,"Expand").isDisabled(),total===6);
+            assert.equal(await action(device,"Collapse").isDisabled(),total===0);
+        }
+    };
+    await phone.page.setViewportSize({width:320,height:568});
+    await desktop.open();
+    await phone.open();
+    await expectRows([0,0,0]);
+    await action(desktop,"Expand","Needs review").press("Enter");
+    await expectRows([3,0,0]);
+    assert.ok(await action(desktop,"Collapse","Needs review").evaluate(el=>document.activeElement===el));
+    assert.equal(desktop.writes(),1);
+    assert.equal(phone.writes(),0);
+    await Promise.all([action(desktop,"Collapse","Needs review").tap(),action(phone,"Expand","To buy").tap()]);
+    await expectRows([0,2,0]);
+    await action(phone,"Expand","Already covered").tap();
+    await expectRows([0,2,1]);
+    await action(desktop,"Collapse","To buy").tap();
+    await expectRows([0,0,1]);
+    await action(phone,"Collapse","Already covered").tap();
+    await expectRows([0,0,0]);
+    const writes = phone.writes();
+    await action(phone,"Expand").tap();
+    await expectRows([3,2,1]);
+    assert.equal(phone.writes(),writes+1);
+    await desktop.shot("expanded-desktop");
+    await phone.shot("expanded-phone");
+    // A single exception leaves both actions available in the section.
+    await desktop.dialog.locator(".rl-check summary").first().tap();
+    await expectRows([2,2,1]);
+    for (const verb of ["Expand","Collapse"])
+        assert.ok(await action(phone,verb,"Needs review").isEnabled());
+    const total = device => device.dialog.getByLabel("Whole list total for Shrimp",{exact:true});
+    await total(desktop).fill("7/");
+    await phone.page.waitForFunction(el=>el.value==="7/",await total(phone).elementHandle());
+    await action(phone,"Collapse").tap();
+    await expectRows([0,0,0]);
+    await phone.close();
+    await phone.open();
+    await expectRows([0,0,0]);
+    await action(desktop,"Expand","Needs review").tap();
+    await expectRows([3,0,0]);
+    for (const device of [desktop,phone]) assert.equal(await total(device).inputValue(),"7/");
+    await phone.button("Cancel edit").tap();
+    await desktop.page.waitForFunction(el=>el.value!=="7/",await total(desktop).elementHandle());
+    await action(desktop,"Collapse").tap();
+    await expectRows([0,0,0]);
+    await phone.shot("collapsed-rows-phone");
+}
 
 async function liveRows(desktop,phone) {
     const row = (device,group,name) => device.dialog.locator(".rl-" + group + " details:visible")

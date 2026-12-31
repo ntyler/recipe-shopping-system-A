@@ -1948,6 +1948,9 @@ def normalize_cookbooks_payload(payload, *, choices_only=False, card_only=False)
             normalized_cookbook["menu_section_order"] = menu_section_order
         # Discard legacy links on the catch-all cookbook, preserving each recipe's source.
         if not is_unclassified_cookbook(normalized_cookbook):
+            # Missing follows the original import. Empty explicitly hides that link.
+            if isinstance(cookbook.get("menu_link"), str):
+                normalized_cookbook["menu_link"] = cookbook["menu_link"]
             if isinstance(cookbook.get("restaurant_id"), str) and cookbook["restaurant_id"].strip():
                 normalized_cookbook["restaurant_id"] = cookbook["restaurant_id"].strip()
             # Existing linked cookbooks inherit by default. Keep an opt-out across link changes.
