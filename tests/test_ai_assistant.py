@@ -143,9 +143,15 @@ def test_image_and_ticket(chat):
 def test_assistant_browser(chat, firebase_web_config_stub):
     client, calls = chat
     cookie = client.get_cookie(client.application.config["SESSION_COOKIE_NAME"])
+    other = client.application.test_client()
+    with other.session_transaction() as session:
+        session["user_id"] = "user-b"
+    other_cookie = other.get_cookie(client.application.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).with_name("browser") / "ai_assistant.cjs"
     result = run_browser(client.application, f"require({json.dumps(str(script.resolve()))})", {
-        "cookie": dict(name=cookie.key, value=cookie.value), "screens": os.getenv("ASSISTANT_QA")
+        "cookie": dict(name=cookie.key, value=cookie.value),
+        "otherCookie": dict(name=other_cookie.key, value=other_cookie.value),
+        "screens": os.getenv("ASSISTANT_QA"),
     }, timeout=150)
     assert result["errors"] == []
     assert any(call["text"] == "Plan dinners and shop" for call in calls)

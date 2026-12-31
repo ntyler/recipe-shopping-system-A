@@ -1,6 +1,8 @@
 # AI Assistant
 
-Sign in and open **Tools → AI Assistant**, or use the sparkle button on the desktop toolbar. On a phone, open **More → AI Assistant**. Closing the panel keeps the conversation. Use **+** for a new chat. The clock shows previous conversations and the setting for automatic single-item additions.
+Sign in and open **Tools → AI Assistant**, or use the sparkle button on the desktop toolbar. On a phone, open **More → AI Assistant**. Use **+** for a new chat. The clock shows previous conversations and the setting for automatic single-item additions.
+
+When you refresh or return in the same browser, the assistant remembers whether you left it open or closed and which conversation you selected, including a blank **New chat**. If you left it closed, reopening it resumes that conversation. These preferences are saved separately for each account in browser storage. Clearing site data resets them. Your messages stay in your account workspace.
 
 ## Try it
 

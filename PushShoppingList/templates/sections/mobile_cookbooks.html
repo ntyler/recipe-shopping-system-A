@@ -2,7 +2,8 @@
 {% with cart_container="cookbookCart" %}
     {% include "includes/recipe_card_actions.html" %}
 {% endwith %}
-<div id="mobileCookbooks" data-url="{{ url_for('main_bp.cookbooks_section') }}" hidden>
+<div id="mobileCookbooks" data-url="{{ url_for('main_bp.cookbooks_section') }}"
+     data-menu-import="{{ 'true' if current_user and current_user.is_admin else 'false' }}" hidden>
     <section class="cb-library" aria-label="Cookbook library">
         <div class="cb-heading">
             <h2><span data-cb-title>Cookbooks</span> <span class="cb-count" aria-live="polite">{{ cookbook_count | default(0) }}</span></h2>
@@ -124,7 +125,7 @@
         <input type="file" accept="image/png,image/jpeg,image/webp" hidden>
         <button type="button" data-cover="upload">{{ shell.svg_icon("cloud-upload") }} Upload photo</button>
         <small>Choose a wide JPEG, PNG or WebP up to 10 MB.</small>
-        <button type="button" data-cover="reset">Restore default cover</button>
+        <button type="button" data-cover="reset">Restore automatic cover</button>
         <p class="cb-cover-progress" role="status"></p>
     </template>
     <template id="cbNoPhoto"><span class="cb-no-photo" aria-hidden="true">{{ shell.svg_icon("recipes") }}</span></template>

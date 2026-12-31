@@ -77,7 +77,8 @@ const data = JSON.parse(require("node:fs").readFileSync(0,"utf8"));
         const phone = await device(data.phone,390,844);
         if (data.liveCart || data.liveScroll || data.liveRows || data.bulkRows || data.combined) {
             try {
-                if (data.combined) await combinedRows(desktop,phone);
+                if (data.combined && data.liveScroll) await combinedScroll(desktop,phone);
+                else if (data.combined) await combinedRows(desktop,phone);
                 else if (data.bulkRows) await bulkRows(desktop,phone);
                 else if (data.liveRows) await liveRows(desktop,phone);
                 else if (data.liveScroll) await liveScroll(desktop,phone);
@@ -337,11 +338,8 @@ async function liveRows(desktop,phone) {
     await expectOpen(phone,onion(phone),false);
 }
 
-async function liveScroll(desktop,phone) {
+function scrollControls() {
     const body = device => device.dialog.locator(".rl-review-body");
-    const serving = device => device.dialog.locator("footer .rl-quantity input");
-    const group = device => device.dialog.locator('[data-cart-anchor="changed"]');
-    const line = device => device.dialog.locator("details[data-quantity-id]:visible").nth(2);
     const move = (row,offset) => row.evaluate((el,offset) => {
         const container = el.closest(".rl-review-body");
         container.scrollTop += el.getBoundingClientRect().top - container.getBoundingClientRect().top + offset;
@@ -356,6 +354,65 @@ async function liveScroll(desktop,phone) {
         await device.page.waitForFunction(({el,bottom}) => Math.abs(el.scrollTop -
             (bottom ? el.scrollHeight - el.clientHeight : 0)) <= 1,{el,bottom});
     }
+    return {body,move,aligned,edge};
+}
+
+async function combinedScroll(desktop,phone) {
+    const {body,move,aligned,edge} = scrollControls();
+    const recipe = device => device.dialog.locator('[data-cart-anchor="recipe:1"]');
+    const shrimp = device => device.dialog.locator(".rl-check details").filter({hasText:"Shrimp"});
+    const buy = device => device.dialog.locator(".rl-line-group.rl-buy");
+    await phone.page.setViewportSize({width:320,height:568});
+    await desktop.open();
+    await phone.open();
+    await desktop.button("Expand all ingredients").tap();
+    await phone.page.waitForFunction(el=>el.querySelectorAll("details[open]").length===8,
+        await body(phone).elementHandle());
+    const writes = phone.writes();
+    await move(recipe(desktop),7);
+    await aligned(phone,recipe(phone),7);
+    await move(shrimp(desktop),13);
+    await aligned(phone,shrimp(phone),13);
+    assert.equal(phone.writes(),writes);
+    await desktop.shot("combined-scroll-desktop");
+    await phone.shot("combined-scroll-phone");
+    // Restore after the asynchronous review has recreated the expanded rows.
+    await phone.close();
+    await phone.open();
+    await aligned(phone,shrimp(phone),13);
+    const desktopWrites = desktop.writes();
+    await body(phone).evaluate(el=>el.scrollTop=el.scrollHeight);
+    await edge(desktop,true);
+    await move(buy(phone),6);
+    await phone.close();
+    await aligned(desktop,buy(desktop),6);
+    assert.equal(desktop.writes(),desktopWrites);
+    await phone.open();
+    await aligned(phone,buy(phone),6);
+    await body(desktop).evaluate(el=>el.scrollTop=0);
+    await edge(phone,false);
+    // A temporary skip can leave the other device without the target row.
+    // Match relative progress without changing that device's recipe choices.
+    const action = recipe(phone).locator("select");
+    await action.selectOption("skip");
+    await phone.dialog.locator("[data-apply]:enabled").waitFor();
+    assert.equal(await shrimp(phone).count(),0);
+    await move(shrimp(desktop),17);
+    const fraction = await body(desktop).evaluate(el=>el.scrollTop/(el.scrollHeight-el.clientHeight));
+    await phone.page.waitForFunction(({el,fraction})=>el.scrollTop>0 &&
+        Math.abs(el.scrollTop - fraction*(el.scrollHeight-el.clientHeight)) <= 2,
+        {el:await body(phone).elementHandle(),fraction});
+    assert.equal(await action.inputValue(),"skip");
+    await body(desktop).evaluate(el=>el.scrollTop=0);
+    await edge(phone,false);
+    assert.equal(desktop.drafts()+phone.drafts(),0);
+}
+
+async function liveScroll(desktop,phone) {
+    const {body,move,aligned,edge} = scrollControls();
+    const serving = device => device.dialog.locator("footer .rl-quantity input");
+    const group = device => device.dialog.locator('[data-cart-anchor="changed"]');
+    const line = device => device.dialog.locator("details[data-quantity-id]:visible").nth(2);
     await phone.page.setViewportSize({width:320,height:568});
     await desktop.open();
     await phone.open();

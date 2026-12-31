@@ -7652,6 +7652,8 @@ def cookbook_banner(book):
         "autoAssignRestaurant": not system and book.get("auto_assign_restaurant", True),
         "applyRestaurantUrl": "" if system else url_for("main_bp.cookbook_recipe_restaurant_route", **args),
         "generate": url_for("main_bp.generate_cookbook_cover_route", **args),
+        "website": url_for("main_bp.cookbook_website_cover_route", **args),
+        "coverMode": book.get("cover_mode", "auto"),
         "ordersUrl": url_for("main_bp.cookbook_orders_route", **args),
         "picksUrl": url_for("main_bp.cookbook_picks_route", **args),
         "orders": book.get("menu_orders", {}),
@@ -7845,9 +7847,12 @@ def cookbook_banner_route(cookbook_id):
     try:
         if request.method == "PATCH":
             body = request.get_json(silent=True)
-            if not isinstance(body, dict) or not isinstance(body.get("favorite"), bool):
+            if body == {"coverMode": "collage"}:
+                book = cookbook_banners.update_banner(cookbook_id, collage=True)
+            elif isinstance(body, dict) and isinstance(body.get("favorite"), bool):
+                book = cookbook_banners.update_banner(cookbook_id, favorite=body["favorite"])
+            else:
                 abort(400)
-            book = cookbook_banners.update_banner(cookbook_id, favorite=body["favorite"])
         else:
             cover = None
             if request.method == "POST":
@@ -7863,6 +7868,27 @@ def cookbook_banner_route(cookbook_id):
     return jsonify(cookbook_banner(book)), 200, {"Cache-Control": "private, no-store"}
 
 
+@main_bp.post("/api/cookbooks/<cookbook_id>/banner/website")
+def cookbook_website_cover_route(cookbook_id):
+    require_cookbook_viewer()
+    body = request.get_json(silent=True)
+    start = body.get("start", 0) if isinstance(body, dict) else None
+    if type(start) is not int or not 0 <= start < 8:
+        abort(400)
+    book = find_cookbook(cookbook_card_catalog(), cookbook_id)
+    if not book or is_unclassified_cookbook(book):
+        abort(404)
+    source = cookbook_restaurant_source(book, load_menu_store())
+    try:
+        image, following = cookbook_banners.website_cover(source, start)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 422
+    headers = {"Cache-Control": "private, no-store"}
+    if following is not None:
+        headers["X-Next-Image"] = str(following)
+    return current_app.response_class(image, mimetype="image/webp", headers=headers)
+
+
 @main_bp.post("/api/cookbooks/<cookbook_id>/banner/generate")
 def generate_cookbook_cover_route(cookbook_id):
     from PushShoppingList.services.recipe_preview_service import RecipePreviewError
@@ -7874,7 +7900,16 @@ def generate_cookbook_cover_route(cookbook_id):
     if not book:
         abort(404)
     try:
-        image = cookbook_banners.generate_cover(book, openai_usage_dashboard_for_user(current_public_user()))
+        store = load_menu_store()
+        source = cookbook_restaurant_source(book, store)
+        menu_rows = None
+        if book.get("menu_link") or not book["recipes"]:
+            catalog = MenuCatalog(store, menu_mega_json_service.load_snapshot_index())
+            menu_id = catalog.summary(book)["menuId"]
+            if menu_id:
+                _, menu_rows = catalog.selected_menu(dict(book, menu_link=menu_id))
+        image = cookbook_banners.generate_cover(book, openai_usage_dashboard_for_user(current_public_user()),
+                                               restaurant=restaurant_details(source), menu_rows=menu_rows)
     except RecipePreviewError as exc:
         return jsonify(error=str(exc)), exc.status
     except ValueError as exc:

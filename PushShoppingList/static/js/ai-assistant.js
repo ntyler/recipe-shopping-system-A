@@ -23,16 +23,25 @@
         activity:"jobActivitySection", family:"settingsFamilyMembersPanel"
     };
     let state, busy = false, opener, photoUrl, recognition, version = 0;
-    function remember(name, value, storage=sessionStorage) {
+    function remember(name, value) {
+        const key = prefix + name;
         try {
-            if (value === undefined) return storage.getItem(prefix + name);
-            if (value === null) storage.removeItem(prefix + name);
-            else storage.setItem(prefix + name, value);
+            if (value === undefined) return localStorage.getItem(key);
+            if (value === null) localStorage.removeItem(key);
+            else localStorage.setItem(key, value);
         } catch { /* The panel still works without browser persistence. */ }
     }
+    // Carry the selected chat forward from tabs opened before preferences persisted.
+    try {
+        const chat = sessionStorage.getItem(prefix + "chat");
+        if (chat !== null && remember("chat") == null) remember("chat", chat);
+        if (sessionStorage.getItem(prefix + "reopen") && remember("open") == null) remember("open", "yes");
+        sessionStorage.removeItem(prefix + "chat");
+        sessionStorage.removeItem(prefix + "reopen");
+    } catch { /* Session storage may be blocked. */ }
     const routine = $("[data-routine]");
-    routine.checked = remember("routine", undefined, localStorage) === "yes";
-    routine.onchange = () => remember("routine", routine.checked ? "yes" : null, localStorage);
+    routine.checked = remember("routine") === "yes";
+    routine.onchange = () => remember("routine", routine.checked ? "yes" : null);
     function today() {
         const now = new Date();
         return [now.getFullYear(), String(now.getMonth()+1).padStart(2,"0"), String(now.getDate()).padStart(2,"0")].join("-");
@@ -121,7 +130,6 @@
         const link = document.querySelector('[data-app-nav-target="'+target+'"],[data-settings-target="'+target+'"]');
         if (!reload && link) link.click();
         else if (reload || !document.getElementById(target)) {
-            if (!mobile.matches) remember("reopen","yes");
             const next = new URL("/#"+target, location.origin);
             if (reload && location.pathname === "/" && !location.search) {
                 history.replaceState(history.state, "", next);
@@ -272,21 +280,28 @@
     function closePanel() {
         recognition?.abort();
         panel.hidden = true;
+        remember("open", "no");
+        if (location.hash === "#aiAssistant") {
+            history.replaceState(history.state, "", location.pathname + location.search);
+        }
         document.body.classList.remove("aa-open");
         triggers.forEach(t => t.setAttribute("aria-expanded","false"));
         if (opener?.isConnected) opener.focus({preventScroll:true});
     }
-    function openPanel(trigger) {
+    function openPanel(trigger, restore=false) {
         if (busy && !panel.hidden) return;
         opener = trigger;
-        document.querySelector("[data-app-mobile-nav-close]")?.click();
+        if (!restore) {
+            remember("open", "yes");
+            document.querySelector("[data-app-mobile-nav-close]")?.click();
+        }
         document.body.classList.add("aa-open");
         panel.hidden = false;
         triggers.forEach(t => t.setAttribute("aria-expanded","true"));
         showHistory(false);
         if (!busy) run("Loading your workspace…", async () => {
-            await load(remember("chat"));
-        }).then(() => { if (!panel.hidden && !mobile.matches) input.focus(); });
+            await load(remember("chat") ?? state?.chat);
+        }).then(() => { if (!restore && !panel.hidden && !mobile.matches) input.focus(); });
     }
     triggers.forEach(t => t.addEventListener("click", () => panel.hidden ? openPanel(t) : closePanel()));
     $("[data-close]").onclick = closePanel;
@@ -377,8 +392,6 @@
         if (location.hash === "#aiAssistant" && panel.hidden) openPanel();
         if (!panel.hidden) prompts();
     });
-    if (location.hash === "#aiAssistant" || remember("reopen")) {
-        remember("reopen",null);
-        openPanel();
-    }
+    if (location.hash === "#aiAssistant") openPanel();
+    else if (remember("open") === "yes") openPanel(null, true);
 })();

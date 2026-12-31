@@ -333,7 +333,7 @@ const base = process.argv[2];
         await detail.getByText("Challah", {exact:true}).first().waitFor();
         await root.locator(".cb-detail:not([aria-busy])").waitFor();
         assert.ok(await detail.locator(".cb-tabs").isHidden());
-        assert.ok(await detail.locator(".cb-banner").isHidden());
+        await detail.locator(".cb-banner").getByRole("heading", {name:"Garden Café"}).waitFor();
         await shot("category-without-menu");
         await page.goto(base + "/cookbooks#cookbooksCard/bread/menu");
         await page.reload();
@@ -344,7 +344,7 @@ const base = process.argv[2];
         await detail.getByRole("button", {name:"Cookbook actions"}).click();
         assert.equal(await sheet.getByRole("button", {name:"Restaurant menu", exact:true}).count(), 0);
         await page.keyboard.press("Escape");
-        await detail.locator(".cb-restaurant").getByText("Garden Café").click();
+        await detail.locator(".cb-banner").getByRole("button", {name:"Restaurant info"}).click();
         await sheet.getByText("South Boston", {exact:true}).waitFor();
         process.stdout.write(JSON.stringify({errors}));
     } catch (error) {

@@ -24,8 +24,8 @@ function renderCookbookBanner(banner, data, categories, ui) {
     pin.href = maps;
     pin.querySelector("span").textContent = location || "";
     pin.title = "View on map";
-    find(".cb-banner-count").textContent = recipeCount(data.book.count) + " · " +
-        categories + (categories === 1 ? " category" : " categories");
+    find(".cb-banner-count").textContent = recipeCount(data.book.count) +
+        (categories ? " · " + categories + (categories === 1 ? " category" : " categories") : "");
 
     const siteLink = find(".cb-site");
     siteLink.hidden = !site;
@@ -49,23 +49,25 @@ function renderCookbookBanner(banner, data, categories, ui) {
         settings.linkedId = result.linkedId;
         settings.autoAssignRestaurant = result.autoAssignRestaurant;
         ui.restaurantChanged(result);
-        renderCookbookBanner(banner, data, categories, ui);
     });
 
     const art = find(".cb-banner-art");
-    function showArt() {
-        const sources = [settings.cover, restaurant.hero].filter(Boolean);
+    const cuisine = ui.normalize([...(restaurant.cuisines || []), name].join(" "));
+    art.dataset.style = /\b(asian|japanese|chinese|korean|thai|vietnamese|ramen|pho|noodles?|sushi)\b/.test(cuisine)
+        ? "bowl" : /\b(italian|pizza|pizzeria)\b/.test(cuisine) ? "pizza" : "plate";
+    function showArt(target = art, collage = settings.coverMode === "collage") {
+        const sources = collage ? [] : [settings.cover, restaurant.hero].filter(Boolean);
         function photo(src, onerror) {
             const img = element("img");
             img.alt = "";
             img.referrerPolicy = "no-referrer";
-            img.onerror = () => { if (art.contains(img)) onerror(img); };
+            img.onerror = () => { if (target.contains(img)) onerror(img); };
             img.src = src;
             return img;
         }
         function next() {
             if (sources.length) {
-                art.replaceChildren(photo(sources.shift(), next));
+                target.replaceChildren(photo(sources.shift(), next));
                 return;
             }
             // Prefer different sections so one appetizer doesn't dominate the cover.
@@ -81,7 +83,7 @@ function renderCookbookBanner(banner, data, categories, ui) {
                 if (choices.length) img.replaceWith(photo(choices.shift(), replace));
                 else img.remove();
             }
-            art.replaceChildren(...choices.splice(0, 3).map(src => photo(src, replace)));
+            target.replaceChildren(...choices.splice(0, 3).map(src => photo(src, replace)));
         }
         next();
     }
@@ -118,17 +120,29 @@ function renderCookbookBanner(banner, data, categories, ui) {
         const reset = options.querySelector("[data-cover=reset]");
         const generate = options.querySelector("[data-cover=generate]");
         const upload = options.querySelector("[data-cover=upload]");
+        const website = button("Use website image");
+        const collage = button("Use recipe collage");
+        const sample = element("div", null, "cb-cover-collage");
+        sample.hidden = true;
+        sample.dataset.style = art.dataset.style;
+        preview.after(sample);
+        generate.after(website, collage);
         const active = () => sheet.open && options.contains(preview) && change.onclick === editCover;
-        const note = data.cards.length ? "AI uses dish names from this menu. Generation may count toward your AI allowance." : "";
-        preview.style.aspectRatio = art.clientWidth + " / " + art.clientHeight;
+        const hasDishes = data.cards.length || data.menuRows?.length;
+        const canGenerate = hasDishes || (settings.coverMode && restaurant.name);
+        const note = canGenerate ? "AI uses the restaurant name, cuisine and available dishes. Generation may count toward your AI allowance." : "";
+        preview.style.aspectRatio = sample.style.aspectRatio = art.clientWidth + " / " + art.clientHeight;
         progress.textContent = note;
-        generate.hidden = !data.cards.length;
-        reset.hidden = !settings.cover;
-        let candidate, url, confirming = false;
+        generate.hidden = !canGenerate;
+        website.hidden = !settings.website || !(site || restaurant.hero);
+        collage.hidden = !settings.coverMode;
+        reset.hidden = !settings.cover && settings.coverMode !== "collage";
+        let candidate, url, confirming = false, start = 0;
         function clear() {
             if (url) URL.revokeObjectURL(url);
             candidate = url = null;
-            preview.hidden = save.hidden = true;
+            sample.hidden = preview.hidden = save.hidden = true;
+            sample.replaceChildren();
             preview.removeAttribute("src");
             input.value = "";
         }
@@ -136,7 +150,7 @@ function renderCookbookBanner(banner, data, categories, ui) {
 
         async function run(message, operation) {
             confirming = false;
-            reset.textContent = "Restore default cover";
+            reset.textContent = "Restore automatic cover";
             for (const button of options.querySelectorAll("button")) button.disabled = true;
             sheet.querySelector("[role=alert]").hidden = true;
             progress.textContent = message;
@@ -175,23 +189,48 @@ function renderCookbookBanner(banner, data, categories, ui) {
             const file = input.files[0];
             if (file) run("Opening photo…", () => show(file));
         };
-        generate.onclick = () => run("Generating a cover from your menu…", async () => {
+        generate.onclick = () => run("Generating a cover…", async () => {
             const response = await cookbookRequest(settings.generate, "POST", "{}");
             await show(await response.blob());
         });
-        async function apply(file) {
-            const body = new FormData();
-            if (file) body.append("cover", file, file.name || "cover.webp");
-            const response = await cookbookRequest(settings.url, file ? "POST" : "DELETE", file ? body : undefined);
-            settings.cover = (await response.json()).cover;
+        website.onclick = () => run("Looking for a website photo…", async () => {
+            const response = await cookbookRequest(settings.website, "POST", JSON.stringify({start}));
+            await show(await response.blob());
+            start = Number(response.headers.get("X-Next-Image"));
+            website.textContent = start ? "Next website image" : "Use website image";
+        });
+        collage.onclick = () => {
+            clear();
+            confirming = false;
+            reset.textContent = "Restore automatic cover";
+            sheet.querySelector("[role=alert]").hidden = true;
+            showArt(sample, true);
+            sample.hidden = save.hidden = false;
+            progress.textContent = "This cover updates as recipe photos arrive. " + note;
+        };
+        async function apply(mode) {
+            let response;
+            if (mode === "photo") {
+                const body = new FormData();
+                body.append("cover", candidate, candidate.name || "cover.webp");
+                response = await cookbookRequest(settings.url, "POST", body);
+            } else if (mode === "collage") {
+                response = await cookbookRequest(settings.url, "PATCH", JSON.stringify({coverMode:"collage"}));
+            } else {
+                response = await cookbookRequest(settings.url, "DELETE");
+            }
+            const result = await response.json();
+            settings.cover = result.cover;
+            settings.coverMode = result.coverMode;
             if (change.onclick === editCover) showArt();
             if (active()) sheet.close();
         }
-        save.onclick = () => run("Saving cover…", () => apply(candidate));
+        save.onclick = () => run("Saving cover…", () => apply(sample.hidden ? "photo" : "collage"));
+        reset.textContent = "Restore automatic cover";
         reset.onclick = () => {
-            if (confirming) return run("Restoring default…", () => apply(null));
+            if (confirming) return run("Restoring automatic cover…", () => apply("auto"));
             confirming = true;
-            reset.textContent = "Confirm restore default";
+            reset.textContent = "Confirm restore automatic cover";
         };
     };
 }
@@ -598,11 +637,18 @@ function renderCookbookRecipeChoices(ui, source, {details, apply, applyAll, name
             for (const {item, check} of rows) if (!item.hidden) check.checked = true;
             syncSelection();
         });
+        const selectHidden = button("Select all hidden recipes", () => {
+            const usingKeyboard = selectHidden.matches(":focus-visible");
+            for (const row of rows) if (!row.matchesFilters) row.check.checked = true;
+            syncSelection();
+            if (view === "hidden") list.scrollTop = 0;
+            if (usingKeyboard) (view === "hidden" ? backToFilters : showHidden).focus();
+        });
         function resetSelection(items) {
             for (const {check} of items) check.checked = check.defaultChecked;
             syncSelection();
         }
-        const clear = button(manage ? "Reset changes" : "Clear selection", () => resetSelection(rows));
+        const clear = button(manage ? "Reset changes" : "Clear selection", () => resetSelection(rows), "cb-clear-all");
         function invertSelection(matchesFilters) {
             const reviewingHidden = view === "hidden";
             for (const row of rows) {
@@ -619,12 +665,13 @@ function renderCookbookRecipeChoices(ui, source, {details, apply, applyAll, name
         }, "cb-clear-visible");
         const clearHidden = button("Clear hidden selections", null);
         selectAll.title = "Select all recipes matching the search, link statuses and menu categories";
+        selectHidden.title = "Check every recipe excluded by the current filters and keep visible selections unchanged";
         clear.title = manage ? "Undo all unsaved changes" : "Clear all selections, including hidden recipes";
         invertVisible.title = "Swap checked and unchecked recipes matching your current filters";
         invertHidden.title = "Swap checked and unchecked recipes excluded by your current filters";
         clearVisible.title = "Deselect only checked recipes matching your current filters";
         clearHidden.title = "Deselect only checked recipes excluded by your current filters";
-        actions.append(backToFilters, selectAll, clear, invertVisible, invertHidden, clearVisible, clearHidden);
+        actions.append(backToFilters, selectAll, selectHidden, invertVisible, invertHidden, clearVisible, clearHidden, clear);
         const empty = element("span", "No matching recipes.");
         function syncSelection() {
             const changed = row => row.check.checked !== row.check.defaultChecked;
@@ -637,7 +684,7 @@ function renderCookbookRecipeChoices(ui, source, {details, apply, applyAll, name
             showSelected.hidden = selectAll.hidden = clear.hidden = hiddenOnly;
             backToFilters.hidden = !hiddenOnly;
             invertVisible.hidden = manage || view !== "filtered";
-            invertHidden.hidden = manage || selectedOnly;
+            selectHidden.hidden = invertHidden.hidden = manage || selectedOnly;
             clearHidden.hidden = manage || selectedOnly || !hidden.length;
             clearVisible.hidden = hiddenOnly || clearHidden.hidden;
             clearVisible.disabled = selected.length === hidden.length;
@@ -655,6 +702,7 @@ function renderCookbookRecipeChoices(ui, source, {details, apply, applyAll, name
             const visibleRows = new Set(visible);
             for (const row of rows) row.item.hidden = !visibleRows.has(row);
             selectAll.disabled = visible.every(row => row.check.checked);
+            selectHidden.disabled = rows.every(row => row.matchesFilters || row.check.checked);
             invertVisible.disabled = !visible.length;
             invertHidden.disabled = rows.every(row => row.matchesFilters);
             clear.disabled = !selected.length;

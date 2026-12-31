@@ -49,6 +49,7 @@ from PushShoppingList.services.cookbook_service import infer_recipe_categories
 from PushShoppingList.services.cookbook_service import recipe_category_metadata_for_editor
 from PushShoppingList.services.cookbook_service import cookbook_recipe_assignment_for_url
 from PushShoppingList.services.cookbook_service import recipe_cookbook_assignments
+from PushShoppingList.services.cookbook_service import cookbook_recipe_index
 from PushShoppingList.services.ingredient_text_review_service import annotate_ingredients_for_food_review
 from PushShoppingList.services.recipe_choice_detection import choice_review
 from PushShoppingList.services.ingredient_option_service import migrate_ingredient_requirement
@@ -3719,6 +3720,10 @@ def editable_restaurant_usage_inventory(restaurant_id):
     ]
     cookbook_ids = set()
     assignments = recipe_cookbook_assignments() if active_user_id() or active_guest_session_id() else None
+    if assignments is not None:
+        # Direct links exist before the first import. Count each cookbook only once.
+        cookbook_ids.update(book["id"] for book in cookbook_recipe_index()["cookbooks"]
+                            if book.get("restaurant_id") == restaurant_id)
     for record in editable_restaurant_usage_recipe_records():
         recipe_data = record["data"]
         match_kind, reasons = editable_restaurant_usage_match(recipe_data, restaurant, menu=menu)

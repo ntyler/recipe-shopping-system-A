@@ -146,6 +146,7 @@
         if (current) Object.assign(current, {
             restaurantName: result.restaurant.name || "", restaurantId: result.restaurantId, linkedId: result.linkedId,
         });
+        if (current && data) renderDetailHeader();
     }
 
     function viewerUrl(path) {
@@ -317,14 +318,15 @@
                 const response = await cookbookRequest(url, id === "" ? "DELETE" : "PUT",
                     JSON.stringify({previous_id:book.menuChoice, menu_id:id, restore:id === null}));
                 Object.assign(book, await response.json());
-                indexBook(book);
                 control.disabled = false;
                 close(true);
+                showRecipeQuantityUpdatedMessage("", "", "", book.menu ? "Menu linked." : "Menu link removed.");
+                if (book === current || !book.titles) return invalidate();
+                indexBook(book);
                 if (book.node) menuButton(book.node, book);
                 insightBooks = null;
                 if (search.value && !library.hidden) renderLibrary();
                 else renderInsights();
-                showRecipeQuantityUpdatedMessage("", "", "", book.menu ? "Menu linked." : "Menu link removed.");
             } catch (err) {
                 if (signal.aborted) showRecipeQuantityUpdatedMessage("", "", "", err.message);
                 else error(err.message);
@@ -576,14 +578,14 @@
         options.querySelector('[aria-pressed="true"]')?.focus();
     }
 
-    function importRecipes(book) {
+    function importRecipes(book, target = "importPage") {
         sheet.close();
         if (book) {
             ensureImportCookbookMenuOption(book);
             setImportCookbookDestination({cookbookId: book.id, cookbookName: book.name});
         }
-        if (document.getElementById("importPage")) openAppPage("importPage");
-        else location.assign("/#importPage");
+        if (document.getElementById(target)) openAppPage(target);
+        else location.assign("/#" + target);
     }
 
     async function afterMove() {
@@ -1130,19 +1132,52 @@
         selection.view();
     }
 
-    function setDetailCards() {
-        // The latest cookbook response owns menu availability, including during streaming.
-        current.menu = !current.system && data.book.menu === true;
-        find(".cb-tabs").hidden = !current.menu;
+    function renderDetailHeader() {
+        // A linked restaurant can have a cover long before a menu or any recipes exist.
+        const hasRestaurant = !!data.restaurant?.name;
+        const showBanner = !current.system && (current.menu || hasRestaurant);
         const subtitle = detail.querySelector(".cb-restaurant");
-        if (current.menu) subtitle.hidden = true;
+        if (showBanner) subtitle.hidden = true;
         else restaurantButton(subtitle, current);
-        banner.hidden = !current.menu || !!data.complete;
+        banner.hidden = !showBanner || !!data.complete;
         if (!banner.hidden) {
-            // Count populated sections without building the menu until its tab opens.
-            const categories = new Set((data.menuRows || data.cards).map(menuSection)).size;
+            const categories = current.menu ? new Set((data.menuRows || data.cards).map(menuSection)).size : 0;
             renderCookbookBanner(banner, data, categories, restaurantUI);
         }
+        const holder = find(".cb-recipes");
+        holder.querySelector(".cb-get-started")?.remove();
+        const empty = !banner.hidden && !data.book.count;
+        holder.querySelector("#mobileBookRecipes").hidden = empty;
+        if (!empty) return;
+        const start = element("section", null, "cb-get-started");
+        const actions = element("div");
+        const name = data.restaurant.name || data.book.name;
+        const canImport = viewer && root.dataset.menuImport !== "false";
+        start.append(element("h3", "Let’s build your cookbook"),
+            element("p", canImport ? "Add individual recipes or import a menu from " + name + "." :
+                "Add your first recipe from " + name + "."), actions);
+        actions.append(button("Add recipes", () => addRecipes(current), "cb-primary"));
+        if (canImport) {
+            const load = button("Import menu", () => importRecipes(current, "menuUrlPage"));
+            load.dataset.planFeature = "menus";
+            actions.append(load);
+        }
+        if (viewer && !current.menu) {
+            const link = button("Link existing menu", () => pickMenu(current, link));
+            link.setAttribute("aria-haspopup", "dialog");
+            link.setAttribute("aria-expanded", "false");
+            link.setAttribute("aria-controls", picker.id);
+            actions.append(link);
+        }
+        holder.append(start);
+    }
+
+    function setDetailCards() {
+        // The detail response owns menu availability, including after a picker change.
+        Object.assign(current, data.book);
+        current.menu = !current.system && data.book.menu === true;
+        find(".cb-tabs").hidden = !current.menu;
+        renderDetailHeader();
         browser.setCards(data.cards, !!data.complete);
     }
 

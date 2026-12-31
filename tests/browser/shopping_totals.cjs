@@ -295,8 +295,9 @@ module.exports = async function shoppingTotals({page,loc,click,snap,paint,errors
     assert.equal(workspacePosts,beforeFilters);
     assert.equal(await pane.locator('[data-shop=ingredient-reset]:visible').count(),5);
     assert.equal(await pane.locator('[data-shop=ingredient-quantity]:visible').count(),4);
-    assert.equal(await pane.locator('[data-change-status=removed] [data-shop=ingredient-quantity]').count(),0);
-    assert.equal(await pane.locator('button:visible:not([data-shop=ingredient-reset],[data-shop=ingredient-quantity])').count(),0);
+    assert.equal(await pane.locator('[data-shop=ingredient-remove]:visible').count(),4);
+    assert.equal(await pane.locator('[data-change-status=removed] :is([data-shop=ingredient-quantity],[data-shop=ingredient-remove])').count(),0);
+    assert.equal(await pane.locator('button:visible:not([data-shop=ingredient-reset],[data-shop=ingredient-quantity],[data-shop=ingredient-remove])').count(),0);
     await snap('show-all-changes-phone');
     await exitCategory.click();
     assert.ok(await showAllChanges.evaluate(button=>button===document.activeElement));
@@ -446,6 +447,49 @@ module.exports = async function shoppingTotals({page,loc,click,snap,paint,errors
     await page.locator('.eh-notice').getByRole('button',{name:'Undo'}).click();
     await editCrema.waitFor();
     await showAllChanges.click();
+    // Removing an addition drops just that contribution. A changed original instead becomes restorable.
+    const removeSaladCrema=pane.getByRole('button',{name:'Remove Crema from Garden salad on this shopping list'});
+    const confirmIngredientRemoval=ingredientForm.getByRole('button',{name:'Remove ingredient',exact:true});
+    const postsBeforeCancel=workspacePosts;
+    await removeSaladCrema.click();
+    assert.match(await ingredientForm.innerText(),/Garden salad/);
+    assert.match(await ingredientForm.innerText(),/1\/2 cup/);
+    await ingredientForm.getByRole('button',{name:'Cancel'}).click();
+    assert.equal(workspacePosts,postsBeforeCancel);
+    assert.deepEqual(await cremaAmounts(),['1/2 cup','2 cups']);
+    for (const [button,remaining,total] of [[removeSaladCrema,'2 cups','4 cups'],[removeCrema,'1/2 cup',initial[7]]]) {
+        const addition=button===removeSaladCrema;
+        await pick('Crema').check();
+        await pick('Garlic').check();
+        await chickenCrema.check();
+        await button.press('Enter');
+        if (!addition) await snap('remove-in-changes-confirm');
+        await confirmIngredientRemoval.click();
+        await button.waitFor({state:'detached'});
+        assert.equal(await showAllChanges.getAttribute('aria-pressed'),'true');
+        assert.deepEqual(await cremaAmounts(),[remaining]);
+        assert.ok(await pick('Garlic').isChecked() && await chickenCrema.isChecked());
+        assert.equal(await totalSelected.locator('b').innerText(),addition?'2 ingredients selected':'3 ingredients selected');
+        if (addition) {
+            assert.equal(await showAcross('added').isVisible(),false);
+            assert.equal(await categoryTools.getByRole('status').innerText(),'4 changes in 2 recipes');
+        } else {
+            assert.ok(await pick('Crema').isChecked());
+            assert.ok(await chickenCrema.evaluate(box=>box===document.activeElement));
+            assert.ok(await pane.getByRole('button',{name:'Restore Crema for Lemon chicken'}).isVisible());
+            assert.equal(await pane.locator('[data-change-status=removed]:visible').count(),2);
+            assert.equal(await categoryTools.getByRole('status').innerText(),'5 changes in 2 recipes');
+        }
+        await clearAll.click();
+        await viewList.click();
+        await first(cart).waitFor();
+        assert.equal((await lines(cart))[7],total);
+        await viewRecipes.click();
+        await showAllChanges.waitFor();
+        await page.locator('.eh-notice').getByRole('button',{name:'Undo'}).click();
+        await button.waitFor();
+        assert.deepEqual(await cremaAmounts(),['1/2 cup','2 cups']);
+    }
     // Each row in Show all changes resets only that recipe's contribution, without a selection.
     const resetInReview=name=>pane.getByRole('button',{name,exact:true});
     for (const [action,remaining,crema] of [
@@ -810,6 +854,11 @@ module.exports = async function shoppingTotals({page,loc,click,snap,paint,errors
     assert.ok(await loc('#shopCart').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     assert.ok(await pane.evaluate(el=>el.querySelector('li:not([hidden]) dl > div:not([hidden])')
         .getBoundingClientRect().bottom<=el.getBoundingClientRect().bottom));
+    assert.ok(await pane.locator('[data-shop=ingredient-quantity]:visible').first().evaluate(button=>{
+        const amount=button.firstElementChild;
+        return amount.offsetHeight<=parseFloat(getComputedStyle(amount).lineHeight)+1 &&
+            button.getBoundingClientRect().right<=button.nextElementSibling.getBoundingClientRect().left;
+    }));
     await snap('show-all-changes-narrow');
     await reviewList.click();
     assert.ok(await loc('#shopCart').evaluate(el=>el.scrollWidth<=el.clientWidth+1));

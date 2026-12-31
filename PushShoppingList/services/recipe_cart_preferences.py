@@ -89,22 +89,35 @@ def _draft(document, recipe):
     return None
 
 
+def _position(document, recipe, section, draft=None):
+    value = document.get(section, {}).get(recipe)
+    if value and value["expires"] > time() and value.get("draft_id") == (draft or {}).get("id"):
+        return value
+    return None
+
+
 def _editor_state(document, recipe):
     draft = _draft(document, recipe)
-
-    def position(section):
-        value = document.get(section, {}).get(recipe)
-        if value and value["expires"] > time() and value["draft_id"] == (draft or {}).get("id"):
-            return value
-        return None
-
-    return dict(draft=draft, cursor=position("cursors"), scroll=position("scrolls"))
+    return dict(draft=draft, cursor=_position(document, recipe, "cursors", draft),
+                scroll=_position(document, recipe, "scrolls", draft))
 
 
-def read_dialog(url):
-    recipe = _recipe(url)
+def _display_state(document, recipe, preview_id):
+    state = dict(reset_preferences=document.get("recipes", {}).get(recipe, {}))
+    if preview_id is not None:
+        scroll = _position(document, recipe, "scrolls")
+        if scroll:
+            state["scroll"] = scroll
+    return state
+
+
+def read_dialog(url=None, *, preview_id=None):
+    recipe = _scope(url, preview_id)
     document = _load()
-    return dict(reset_preferences=document.get("recipes", {}).get(recipe, {}), **_editor_state(document, recipe))
+    state = _display_state(document, recipe, preview_id)
+    if preview_id is None:
+        state.update(_editor_state(document, recipe))
+    return state
 
 
 def _channel(recipe):
@@ -124,12 +137,12 @@ def watch(url, previous, *, cart_revision=None, preview_id=None):
     """Wake on a local commit, periodically rechecking storage across processes."""
     recipe = _scope(url, preview_id)
     if preview_id is not None and cart_revision:
-        raise ValueError("Combined previews only share expanded ingredients.")
+        raise ValueError("Combined previews do not share draft cart changes.")
     channel = _channel(recipe)
 
     def snapshot():
         document = _load()
-        state = {"reset_preferences": document.get("recipes", {}).get(recipe, {})}
+        state = _display_state(document, recipe, preview_id)
         if cart_revision:
             state["cart_revision"] = cart_revision()
             state.update(_editor_state(document, recipe))
@@ -189,20 +202,25 @@ def _merge_toggles(field, saved, before, after):
 
 
 def update(body):
-    if (not isinstance(body, dict) or set(body) - {"url", "preview_id", "changes", "defaults", "base"}
+    if (not isinstance(body, dict) or set(body) - {"url", "preview_id", "changes", "defaults", "base", "scroll"}
             or ("url" in body) == ("preview_id" in body)):
         raise ValueError("Invalid cart preferences.")
-    recipe = _scope(body.get("url"), body.get("preview_id"))
+    preview_id = body.get("preview_id")
+    recipe = _scope(body.get("url"), preview_id)
+    if "scroll" in body:
+        if preview_id is None or body["scroll"] is None:
+            raise ValueError("Choose a combined preview and scroll position.")
+        _validate_scroll(body["scroll"], preview=True)
     changes, defaults = body.get("changes", {}), body.get("defaults", {})
     base = body.get("base", {})
     for field in ("changes", "defaults", "base"):
         if field in body:
             _validate(body[field])
             if "preview_id" in body and (field == "defaults" or set(body[field]) != {"open_rows"}):
-                raise ValueError("Combined previews only share expanded ingredients.")
+                raise ValueError("Combined previews only share expanded ingredients and scroll position.")
     if set(base) - set(changes):
         raise ValueError("Invalid cart preference baseline.")
-    if not changes and not defaults:
+    if not changes and not defaults and "scroll" not in body:
         raise ValueError("Choose a cart display preference.")
     with workspace_write_lock("recipe-cart-preferences"):
         document = _load()
@@ -214,8 +232,8 @@ def update(body):
         for field, before in base.items():
             if field in previous and previous[field] != before:
                 merged[field] = _merge_toggles(field, previous[field], before, changes[field])
-        _validate(merged)
         if merged != previous:
+            _validate(merged)
             recipes[recipe] = merged
             # A remembered caret must not reopen a deliberately folded row.
             cursor = document.get("cursors", {}).get(recipe)
@@ -223,8 +241,11 @@ def update(body):
                 closed = set(previous.get("open_rows", [])) - set(merged["open_rows"])
                 if cursor["item"] in closed:
                     del document["cursors"][recipe]
+        scrolled = "scroll" in body and _store_position(
+            document, recipe, "scroll", body, None, False, int(time()) + 86400)
+        if merged != previous or scrolled:
             _save(document, recipe)
-        return merged
+        return _display_state(document, recipe, preview_id)
 
 
 def _identifier(value):
@@ -306,7 +327,7 @@ def _validate_cursor(cursor):
         raise ValueError("Invalid cursor.")
 
 
-def _validate_scroll(scroll):
+def _validate_scroll(scroll, *, preview=False):
     if scroll is None:
         return
     if (not isinstance(scroll, dict) or set(scroll) not in ({"top", "max"}, {"top", "max", "anchor", "offset"})
@@ -314,10 +335,11 @@ def _validate_scroll(scroll):
             or not 0 <= scroll["top"] <= scroll["max"] <= 33_554_432 or not scroll["max"]):
         raise ValueError("Invalid dialog scroll position.")
     if "anchor" in scroll:
+        anchors = (r"line:[0-9a-f]{32}|recipe:[0-9]{1,6}|check|buy|covered|overview" if preview else
+                   r"(?:line|option):[0-9a-f]{32}|check|buy|covered|added|removed|changed|overview|form")
         if (type(scroll["offset"]) is not int or not 0 <= scroll["offset"] <= scroll["top"]
                 or not isinstance(scroll["anchor"], str)
-                or not re.fullmatch(r"(?:line|option):[0-9a-f]{32}|check|buy|covered|added|removed|changed|overview|form",
-                                    scroll["anchor"])):
+                or not re.fullmatch(anchors, scroll["anchor"])):
             raise ValueError("Invalid dialog scroll anchor.")
 
 
@@ -330,7 +352,9 @@ def _store_position(document, recipe, field, body, draft, changed, expires):
         if changed or field in body:
             return positions.pop(recipe, None) is not None
         return False
-    position = dict(basis=body["basis"], draft_id=(draft or {}).get("id"), **body[field])
+    position = dict(body[field])
+    if "basis" in body:
+        position.update(basis=body["basis"], draft_id=(draft or {}).get("id"))
     if previous and previous["expires"] > time() and all(previous.get(k) == v for k, v in position.items()):
         return False
     position.update(id=uuid4().hex, expires=(draft or {}).get("expires", expires))

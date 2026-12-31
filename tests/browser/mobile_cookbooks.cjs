@@ -116,8 +116,8 @@ const base = process.argv[2];
         await choose("Use cover");
         await banner.locator(".cb-banner-art img").waitFor();
         await changeCover.tap();
-        await choose("Restore default cover");
-        await choose("Confirm restore default");
+        await choose("Restore automatic cover");
+        await choose("Confirm restore automatic cover");
         await banner.locator(".cb-banner-art img").waitFor({state:"detached"});
         const menuBadge = menu.getByText("AI inferred");
         assert.ok(await menuBadge.isHidden());
@@ -393,6 +393,7 @@ const base = process.argv[2];
         const summary = sheet.locator(".cb-link-summary [aria-live]");
         const hiddenCount = summary.getByRole("button", {name:/^\d+ hidden$/});
         const backToFilters = sheet.getByRole("button", {name:"Back to filters"});
+        const selectHidden = sheet.getByRole("button", {name:"Select all hidden recipes", exact:true});
         const invertVisible = sheet.getByRole("button", {name:"Invert visible selections", exact:true});
         const invertHidden = sheet.getByRole("button", {name:"Invert hidden selections", exact:true});
         const clearVisible = sheet.getByRole("button", {name:"Clear visible selections", exact:true});
@@ -412,6 +413,7 @@ const base = process.argv[2];
             ["All categories (7)", "Appetizers (3)", "Entrées (3)", "Misc (1)"]);
         assert.deepEqual(await activeCategories(), ["All categories (7)"]);
         assert.deepEqual(await activeStatuses(), ["All statuses (7)"]);
+        assert.ok(await selectHidden.isDisabled());
         assert.ok(await invertHidden.isDisabled());
         await invertVisible.tap();
         assert.equal((await visibleNames({checked:true})).length, 7);
@@ -424,7 +426,13 @@ const base = process.argv[2];
         assert.deepEqual(await visibleNames(), ["Tomato soup", "Salad", "Stew", "Wrap", "Pie"]);
         assert.deepEqual(await categories.getByRole("button").allTextContents(),
             ["All categories (5)", "Appetizers (2)", "Entrées (2)", "Misc (1)"]);
-        // Excluded recipes can be inverted even when none of them are checked.
+        // Both bulk actions work even when no excluded recipes are checked yet.
+        await selectHidden.tap();
+        assert.deepEqual(await visibleNames({checked:true}), []);
+        assert.equal(await summary.textContent(), "5 of 7 shown · 2 selected · 2 hidden");
+        assert.ok(await selectHidden.isDisabled());
+        await clearHidden.tap();
+        assert.ok(await selectHidden.isEnabled());
         await invertHidden.tap();
         assert.deepEqual(await visibleNames({checked:true}), []);
         assert.equal(await summary.textContent(), "5 of 7 shown · 2 selected · 2 hidden");
@@ -465,6 +473,26 @@ const base = process.argv[2];
         if (process.env.RECIPE_SCREENSHOTS) await sheet.screenshot({
             path: process.env.RECIPE_SCREENSHOTS + "/cookbook-hidden-desktop.png", animations: "disabled"
         });
+        await selectHidden.press("Space");
+        assert.ok(await selectHidden.isDisabled());
+        assert.ok(await hiddenCount.evaluate(el => el === document.activeElement));
+        assert.equal(await summary.textContent(), "4 of 7 shown · 6 selected · 3 hidden");
+        assert.deepEqual(await visibleNames({checked:true}), ["Tomato soup", "Salad", "Pie"]);
+        assert.deepEqual(await activeCategories(), ["Appetizers (3)", "Misc (1)"]);
+        if (process.env.RECIPE_SCREENSHOTS) await sheet.screenshot({
+            path: process.env.RECIPE_SCREENSHOTS + "/cookbook-selected-hidden-desktop.png", animations: "disabled"
+        });
+        await choose("Apply to selected (6)");
+        const afterSelectHidden = await selectedRecipes.getByRole("listitem").evaluateAll(items =>
+            items.map(item => item.querySelector("span").firstChild.textContent));
+        assert.deepEqual(afterSelectHidden, ["Tomato soup", "Salad", "Tacos", "Stew", "Wrap", "Pie"]);
+        await choose("Cancel");
+        await hiddenCount.tap();
+        assert.deepEqual(await visibleNames(), ["Tacos", "Stew", "Wrap"]);
+        assert.ok(await selectHidden.isDisabled());
+        await unlinked.getByRole("checkbox", {name:/Tacos/}).uncheck();
+        assert.ok(await selectHidden.isEnabled());
+        await backToFilters.tap();
         await invertHidden.press("Space");
         assert.ok(await invertHidden.evaluate(el => el === document.activeElement));
         assert.equal(await summary.textContent(), "4 of 7 shown · 4 selected · 1 hidden");
@@ -644,6 +672,7 @@ const base = process.argv[2];
         assert.ok(await reviewSearch.isHidden() && await statuses.isHidden() && await categories.isHidden());
         assert.ok(await selectAll.isDisabled());
         assert.equal(await summary.textContent(), "3 recipes selected · Filters paused");
+        assert.ok(await selectHidden.isHidden());
         assert.ok(await invertVisible.isHidden());
         assert.ok(await invertHidden.isHidden());
         assert.ok(await clearVisible.isHidden());
@@ -711,6 +740,10 @@ const base = process.argv[2];
         await sheet.getByText("No matching recipes.").waitFor();
         assert.ok(await clearSelection.isDisabled());
         assert.equal(await reviewSearch.inputValue(), "missing");
+        await selectHidden.tap();
+        assert.equal(await summary.textContent(), "0 of 7 shown · 7 selected · 7 hidden");
+        assert.equal(await reviewSearch.inputValue(), "missing");
+        await clearHidden.tap();
         await reviewSearch.fill("soup");
         await status("No restaurant").tap();
         await category("Appetizers").tap();
@@ -747,6 +780,15 @@ const base = process.argv[2];
         if (process.env.RECIPE_SCREENSHOTS) await page.screenshot({
             path: process.env.RECIPE_SCREENSHOTS + "/cookbook-review-hidden-mobile.png", animations: "disabled"
         });
+        await selectHidden.tap();
+        assert.deepEqual(await visibleNames(), ["Tacos", "Stew", "Wrap", "Pie"]);
+        assert.equal(await summary.textContent(), "4 hidden · 7 selected in total");
+        assert.ok(await selectHidden.isDisabled());
+        assert.ok(await sheet.evaluate(el => el.scrollWidth <= el.clientWidth));
+        if (process.env.RECIPE_SCREENSHOTS) await page.screenshot({
+            path: process.env.RECIPE_SCREENSHOTS + "/cookbook-selected-hidden-mobile.png", animations: "disabled"
+        });
+        await unlinked.getByRole("checkbox", {name:/Pie/}).uncheck();
         await invertHidden.tap();
         assert.deepEqual(await visibleNames(), ["Pie"]);
         assert.equal(await summary.textContent(), "1 hidden · 4 selected in total");

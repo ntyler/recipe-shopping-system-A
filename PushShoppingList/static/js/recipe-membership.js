@@ -138,6 +138,7 @@ window.RecipeMembership = (() => {
         const validRows = rows => Array.isArray(rows) && rows.length <= 1024 &&
             rows.every(id => typeof id === "string" && /^[0-9a-f]{32}$/.test(id));
         let openRows = new Set(), renderRows;
+        let previewScroll, previewScrollId, renderScroll;
         let csrf, previewId, timer, defaults = {}, changes = {}, base = {}, warning, baseline = {};
         let render, tag, cartRevision, generation = 0, draftGeneration = 0, retrySave = false, watching = false;
         const pending = () => (read(pendingKey) || []).filter(pair => Array.isArray(pair) && pair.length === 3 &&
@@ -149,8 +150,11 @@ window.RecipeMembership = (() => {
         // A cart preview can be aborted on close. Preference writes must survive it.
         function flush() {
             clearTimeout(timer);
-            if (!csrf || !(Object.keys(defaults).length || Object.keys(changes).length)) return;
+            timer = undefined;
+            if (!csrf || !(previewScroll || Object.keys(defaults).length || Object.keys(changes).length)) return;
             const body = previewId ? {preview_id:previewId} : {url};
+            if (previewScroll) body.scroll = previewScroll;
+            previewScroll = undefined;
             if (Object.keys(defaults).length) body.defaults = defaults;
             if (Object.keys(changes).length) body.changes = changes;
             if (Object.keys(base).length) body.base = base;
@@ -166,6 +170,7 @@ window.RecipeMembership = (() => {
                 });
                 const result = await response.json();
                 if (!response.ok || !result.ok) throw Error("Unable to sync cart preferences.");
+                if (body.scroll) previewScrollId = result.scroll?.id;
                 baseline = result.reset_preferences;
                 // A successful merge can contain additional checks from another device.
                 const remaining = pending().filter(([field,value]) =>
@@ -178,12 +183,29 @@ window.RecipeMembership = (() => {
                     if (warning) warning.hidden = !retrySave;
                 }
             }).catch(() => {
+                if (body.scroll && version === generation) previewScroll = body.scroll;
                 retrySave = true;
                 if (warning) warning.hidden = false;
             }).finally(() => {
                 if (preferenceWrites.get(scope) === task) preferenceWrites.delete(scope);
             });
             preferenceWrites.set(scope,task);
+        }
+        function setPreviewScroll(position) {
+            if (!previewId) return;
+            generation++;
+            previewScroll = position;
+            // Sample a continuous gesture, coalescing with row changes and
+            // keeping only the latest position while a write is in flight.
+            if (timer === undefined) timer = setTimeout(function send() {
+                if (preferenceWrites.has(scope)) timer = setTimeout(send,150);
+                else flush();
+            },150);
+        }
+        function receivePreviewScroll(scroll) {
+            if (!previewId || previewScroll || !scroll || scroll.id === previewScrollId) return;
+            previewScrollId = scroll.id;
+            renderScroll?.(scroll);
         }
         function queue(field,items,before) {
             if (!csrf || (previewUrls && field !== "open_rows")) return;
@@ -246,6 +268,7 @@ window.RecipeMembership = (() => {
             if (!remote.expanded && validGroups(layout)) defaults.expanded = [...expanded];
             if (!remote.selected && selected.length) defaults.selected = selected;
             reconcile(remote);
+            receivePreviewScroll(data.scroll);
         }
         function watch(signal,updateCart) {
             if (!csrf || signal.aborted || watching) return;
@@ -263,7 +286,8 @@ window.RecipeMembership = (() => {
                 if (!signal.aborted && !document.hidden) next = setTimeout(check,ms);
             }
             async function check() {
-                if (preferenceWrites.has(scope) || draftWrites.has(scope) || Object.keys(changes).length) return schedule(250);
+                if (preferenceWrites.has(scope) || draftWrites.has(scope) || Object.keys(changes).length ||
+                    (previewScroll && !retrySave)) return schedule(250);
                 const version = generation;
                 const draftVersion = draftGeneration;
                 const start = performance.now();
@@ -286,8 +310,11 @@ window.RecipeMembership = (() => {
                         // Unchanged responses still use the normal busy-server delay.
                         if (data.scroll?.id && data.scroll.id !== lastScroll) interval = 180;
                         lastScroll = data.scroll?.id;
-                        if (retrySave) reconcile(data.reset_preferences);
-                        else receive(data.reset_preferences);
+                        if (retrySave) {
+                            if (previewId && data.scroll?.id !== previewScrollId) previewScroll = undefined;
+                            reconcile(data.reset_preferences);
+                        } else receive(data.reset_preferences);
+                        receivePreviewScroll(data.scroll);
                         if (data.cart_revision) cartRevision = data.cart_revision;
                         if (updateCart && data.cart_revision) updateCart(data);
                         if (generation === version && draftVersion === draftGeneration) tag = response.headers.get("ETag");
@@ -309,7 +336,7 @@ window.RecipeMembership = (() => {
                 stop();
                 schedule(0);
             }
-            signal.addEventListener("abort",() => { stop(); render = renderRows = null; },{once:true});
+            signal.addEventListener("abort",() => { stop(); render = renderRows = renderScroll = null; },{once:true});
             document.addEventListener("visibilitychange",resume,{signal});
             window.addEventListener("online",resume,{signal});
             window.addEventListener("pageshow",resume,{signal});
@@ -320,6 +347,8 @@ window.RecipeMembership = (() => {
             expanded, connect, flush, watch,
             onChange(callback) { render = callback; },
             onRows(callback) { renderRows = callback; },
+            onPreviewScroll(callback) { renderScroll = callback; },
+            setPreviewScroll,
             rowOpen: id => openRows.has(id),
             setRows(ids,open) {
                 // One change set per gesture. Leave rows in other sections or
@@ -478,6 +507,7 @@ window.RecipeMembership = (() => {
         }
         if (Object.values(groups).filter(rows => rows.length).length > 1) {
             const overview = append(parent,"div","","rl-row-overview");
+            if (parent.closest('[data-cart-mode="bulk"]')) overview.dataset.cartAnchor = "overview";
             append(overview,"strong","Ingredients (" + lines.length + ")");
             rowActions(overview,parent);
         }
@@ -1055,6 +1085,27 @@ window.RecipeMembership = (() => {
         }
         if (showDetails) renderCurrent();
         const totals = append(content, "div", "", "rl-review-lines");
+        function restorePreviewScroll(position) {
+            if (!position || !dialog.open || controller.signal.aborted) return;
+            // Wait for the projection and expanded rows to determine the final
+            // scroll range, including on the first review after reopening.
+            if (totals.inert || reviewingRemote || document.hidden) {
+                pendingScroll = position;
+                return;
+            }
+            pendingScroll = undefined;
+            restoreScroll(content,position);
+            lastScrollTop = content.scrollTop;
+        }
+        if (!single) {
+            const signal = controller.signal;
+            preferences.onPreviewScroll(restorePreviewScroll);
+            content.addEventListener("scroll",rememberScroll,{signal,passive:true});
+            document.addEventListener("visibilitychange",() => {
+                if (document.hidden) preferences.flush();
+                else restorePreviewScroll(pendingScroll);
+            },{signal});
+        }
         add.onclick = () => openIngredient();
         function openIngredient(mirrored = false) {
             clearField();
@@ -1341,7 +1392,7 @@ window.RecipeMembership = (() => {
             reviewingRemote = remote;
             clearTimeout(draftTimer);
             queuedDraft = queuedCursor = queuedScroll = undefined;
-            pendingCursor = pendingScroll = undefined;
+            if (single) pendingCursor = pendingScroll = undefined;
             clearTimeout(timer);
             const previousStatus = status.textContent;
             const wasDisabled = apply.disabled;
@@ -1469,6 +1520,7 @@ window.RecipeMembership = (() => {
                             advance && totals.querySelector(".rl-check summary");
                         (next || summaryFor(totals,id) || removed.querySelector("button") || add).focus();
                     }
+                    if (!single) restorePreviewScroll(pendingScroll);
                 } catch (error) {
                     if (revision === generation && dialog.open) {
                         reviewingRemote = false;
@@ -1492,7 +1544,11 @@ window.RecipeMembership = (() => {
         function configureRecipe(row) {
             const {direct, planned} = row.cart || {};
             const item = append(list,"section");
-            if (!single) append(item,"strong",row.name);
+            if (!single) {
+                // Use the position in the sorted set, independent of display order.
+                item.dataset.cartAnchor = "recipe:" + previewUrls.indexOf(row.url.trim());
+                append(item,"strong",row.name);
+            }
             if (planned && showDetails) {
                 const note = append(item,"p","Meal plan quantities are protected. ");
                 const link = append(note,"a","Manage in Meal Planner");
@@ -1636,12 +1692,13 @@ window.RecipeMembership = (() => {
             lastScrollTop = content.scrollTop;
             const next = scrollPosition(content);
             if (!next) return;
+            pendingScroll = undefined;
+            if (!single) return preferences.setPreviewScroll(next);
             // Throttle continuous wheel/touch movement, keeping the last sample
             // ready to flush even if the dialog closes before the next tick.
             if (queuedScroll === undefined && queuedDraft === undefined && queuedCursor === undefined)
                 draftTimer = setTimeout(flushDraft,150);
             queuedScroll = next;
-            pendingScroll = undefined;
         }
         function flushDraft() {
             clearTimeout(draftTimer);

@@ -5400,12 +5400,12 @@ def _attach_cart_preferences(result, url=None, *, preview_id=None):
     from PushShoppingList.services import recipe_cart_preferences
     if active_user_id() and not is_guest_session():
         try:
-            if result.get("cart_basis"):
-                result.update(recipe_cart_preferences.read_dialog(url))
-            else:
-                result["reset_preferences"] = recipe_cart_preferences.read(url, preview_id=preview_id)
+            if result.get("cart_basis") or preview_id is not None:
+                result.update(recipe_cart_preferences.read_dialog(url, preview_id=preview_id))
                 if preview_id is not None:
                     result["preview_id"] = preview_id
+            else:
+                result["reset_preferences"] = recipe_cart_preferences.read(url)
             result["quantity_csrf"] = user_management_service.csrf_token()
         except (OSError, RuntimeError, ValueError):
             current_app.logger.warning("Unable to read cart preferences", exc_info=True)
@@ -5427,7 +5427,7 @@ def recipe_library_cart_preferences(draft=False):
             if draft:
                 response = jsonify(ok=True, **recipe_cart_preferences.update_draft(body))
             else:
-                response = jsonify(ok=True, reset_preferences=recipe_cart_preferences.update(body))
+                response = jsonify(ok=True, **recipe_cart_preferences.update(body))
         else:
             from PushShoppingList.services import recipe_library_cart
             url = request.args.get("recipe_url")

@@ -976,13 +976,14 @@
         // A reset or refresh can remove the last change being reviewed.
         if (recipeReview && !host.querySelector('li:not([hidden])')) setRecipeReview(null);
         if (focusAfterEdit) {
-            // Editing back to the original amount removes the row, just like a reset.
+            // A removal can move a row to Removed or drop a shopping-only addition entirely.
             if (recipeReview) delete recipeReview.focusAfterEdit;
             const {id,index}=focusAfterEdit;
             const choices=visibleReviewChoices();
-            const edited=choices.find(box=>box.value===id)?.closest('[data-ingredient]')?.querySelector('[data-shop=ingredient-quantity]');
+            const edited=choices.find(box=>box.value===id);
+            const quantity=edited?.closest('[data-ingredient]')?.querySelector('[data-shop=ingredient-quantity]');
             const fallback=cart.querySelector('.shop-reset-categories:not([hidden]) [data-change-view=changes]');
-            (edited || choices[index] || choices[index-1] || fallback || host.querySelector('[data-shop=recipe-ingredients]'))?.focus();
+            (quantity || edited || choices[index] || choices[index-1] || fallback || host.querySelector('[data-shop=recipe-ingredients]'))?.focus();
         }
     }
     function servingControl(recipe,info) {
@@ -1315,7 +1316,7 @@
             for (const el of controls) el.disabled=stale && !el.matches('[data-shop=close]');
         }
         if (!saved) return refresh();
-        if (request.operation==='quantity') {
+        if (request.operation==='quantity' || request.operation==='remove') {
             retainSelectionsAfterEdit(request.url,request.version);
             rememberReviewFocus(trigger);
         }

@@ -1958,6 +1958,8 @@ def normalize_cookbooks_payload(payload, *, choices_only=False, card_only=False)
                 normalized_cookbook["auto_assign_restaurant"] = False
         if isinstance(cookbook.get("cover_id"), str) and re.fullmatch("[0-9a-f]{32}", cookbook["cover_id"]):
             normalized_cookbook["cover_id"] = cookbook["cover_id"]
+        elif cookbook.get("cover_mode") == "collage":
+            normalized_cookbook["cover_mode"] = "collage"
         if cookbook.get("favorite") is True:
             normalized_cookbook["favorite"] = True
         orders = _menu_orders(cookbook, recipes)

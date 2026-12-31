@@ -272,6 +272,51 @@ def test_combined_cart_preferences_follow_account_and_recipe_set(rules_app, libr
     assert other.get(endpoint, query_string=scope).json["reset_preferences"] == {}
 
 
+def test_combined_cart_scroll_is_temporary_and_scoped(rules_app, library, monkeypatch):
+    from PushShoppingList.services import recipe_cart_preferences as preferences
+
+    def preview(*urls):
+        return library.post(CART + "/review", json=dict(include_reset_preferences=True,
+            recipes=[dict(url=url, action="add") for url in urls])).json
+
+    initial = preview(URL, OTHER)
+    scope = dict(preview_id=initial["preview_id"])
+    endpoint = CART + "/preferences"
+    headers = {"X-CSRF-Token": initial["quantity_csrf"]}
+    first = library.get(endpoint, query_string=scope)
+    row = "a" * 32
+    position = dict(top=241, max=840, anchor="line:" + row, offset=13)
+    body = dict(scope, scroll=position)
+    assert library.post(endpoint, json=body).status_code == 403
+    for bad in (None, {}, dict(position, top=True), dict(position, top=841), dict(position, offset=-1),
+                dict(position, anchor=URL), dict(position, anchor="recipe:-1"), dict(position, extra=True)):
+        assert library.post(endpoint, json=dict(scope, scroll=bad), headers=headers).status_code == 400
+    assert library.post(endpoint, json=dict(url=URL, scroll=position), headers=headers).status_code == 400
+    saved = library.post(endpoint, json=body, headers=headers).json
+    assert saved["reset_preferences"] == {}
+    assert all(saved["scroll"][k] == v for k, v in position.items())
+    assert library.post(endpoint, json=body, headers=headers).json == saved
+    latest = library.get(endpoint, query_string=scope, headers={"If-None-Match": first.headers["ETag"]})
+    assert latest.json == saved
+    assert latest.headers["ETag"] != first.headers["ETag"]
+    assert preview(OTHER, URL)["scroll"] == saved["scroll"]
+    assert "scroll" not in preview(URL, "https://example.com/dish2")
+    assert library.get(CART, query_string=dict(recipe_url=URL)).json["scroll"] is None
+    other = rules_app.test_client()
+    with other.session_transaction() as state:
+        state["user_id"] = "user-b"
+    assert "scroll" not in other.get(endpoint, query_string=scope).json
+    rows = dict(open_rows=[row])
+    assert library.post(endpoint, json=dict(scope, changes=rows), headers=headers).json["scroll"] == saved["scroll"]
+    move = dict(position, anchor="recipe:0")
+    updated = library.post(endpoint, json=dict(scope, scroll=move), headers=headers).json
+    assert updated["reset_preferences"] == rows
+    assert updated["scroll"]["id"] != saved["scroll"]["id"]
+    assert updated["scroll"]["anchor"] == move["anchor"]
+    monkeypatch.setattr(preferences, "time", lambda: updated["scroll"]["expires"] + 1)
+    assert library.get(endpoint, query_string=scope).json == dict(ok=True, reset_preferences=rows)
+
+
 def test_cart_preferences_simultaneous_toggles(rules_app, library):
     endpoint = CART + "/preferences"
     csrf = library.get(CART, query_string=dict(recipe_url=URL)).json["quantity_csrf"]
@@ -557,6 +602,19 @@ def test_combined_cart_rows_between_devices(rules_app, library):
     recipes = [dict(url=member, action="add") for member in (OTHER, url)]
     result = library.post(CART + "/review", json=dict(recipes=recipes, include_reset_preferences=True)).json
     assert set(result["reset_preferences"]["open_rows"]) == {row["edit"]["id"] for row in result["lines"] if not row["buy"]}
+
+
+def test_combined_cart_scroll_between_devices(rules_app, library):
+    url = _mixed_cart_recipe(rules_app)
+    before = library.get(CART, query_string=dict(recipe_url=url)).json
+    _two_cart_devices(rules_app, library, url, combined=OTHER, liveScroll=True)
+    after = library.get(CART, query_string=dict(recipe_url=url)).json
+    for field in ("cart_revision", "cart", "lines", "reset_preferences", "draft", "cursor", "scroll"):
+        assert after[field] == before[field]
+    recipes = [dict(url=member, action="add") for member in (OTHER, url)]
+    result = library.post(CART + "/review", json=dict(recipes=recipes, include_reset_preferences=True)).json
+    assert result["scroll"]["top"] == 0
+    assert len(result["reset_preferences"]["open_rows"]) == len(result["lines"])
 
 
 def test_live_cart_bulk_rows_between_devices(rules_app, library):
