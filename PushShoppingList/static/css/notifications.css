@@ -1,4 +1,49 @@
 /* Shared header and notification center */
+[data-import-result][hidden] { display: none !important; }
+[data-import-result] {
+    --result-color: var(--app-primary);
+    grid-column: 1 / -1;
+    width: 100%;
+    box-sizing: border-box;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px 20px;
+    padding: 15px 18px;
+    margin: 12px 0;
+    border: 1px solid var(--app-border);
+    border-inline-start: 4px solid var(--result-color);
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--result-color) 7%, var(--app-surface));
+    color: var(--app-text);
+    text-align: start;
+    font-size: 14px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+[data-import-result]:is([data-outcome="partial"],[data-outcome="failed"]) { --result-color: #d78a20; }
+[data-import-result] [role=status] { flex: 1 1 290px; }
+[data-import-result] strong { font-size: 16px; color: var(--app-text-strong); }
+[data-import-result] p { margin: 0; flex-basis: 100%; }
+[data-import-result] p:empty { display: none; }
+.import-result-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.import-result-actions :is(a,button) {
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: 8px 12px; min-height: 40px; background: var(--app-surface);
+    border: 1px solid var(--app-border-strong); border-radius: 9px;
+    font: inherit; font-weight: 650; color: var(--app-text); cursor: pointer; text-decoration: none;
+}
+.import-result-actions :is(a,button):first-child:not(:only-child) {
+    background: var(--app-primary); border-color: transparent; color: var(--app-primary-text, #071820);
+}
+.import-result-actions :is(a,button):hover { border-color: var(--app-primary); text-decoration: underline; }
+.import-result-actions button:last-child { border-color: transparent; background: transparent; }
+.import-result-actions [hidden] { display:none; }
+@media(max-width:600px) {
+    [data-import-result] { padding: 12px; }
+    .import-result-actions { width: 100%; }
+    .import-result-actions :is(a,button) { flex: 1 1 auto; min-height: 44px; }
+}
 .notice-box [hidden], .notice-box[hidden], .notice-badge[hidden] { display: none !important; }
 #notificationBell[aria-expanded=true] { border-color: var(--app-primary); color: var(--app-primary-hover); }
 .notice-badge {

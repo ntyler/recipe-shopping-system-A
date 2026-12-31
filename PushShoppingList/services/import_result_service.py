@@ -1,0 +1,79 @@
+"""One completion summary for progress, cookbook and personal inbox views."""
+from contextlib import closing
+from pathlib import Path
+import sqlite3
+
+from . import job_service as jobs
+
+
+def import_summary(job):
+    data = job.get("input_payload") or {}
+    result = job.get("result_payload") or {}
+    if result.get("read_text_only"):
+        return None  # A scan still needs review before a recipe is saved.
+    menu = job["job_type"] == "menu-import" or jobs.import_payload_is_menu(data)
+    book = str(result.get("destination_id") or data.get("cookbook_id") or "").strip()
+    name = str(result.get("destination_name") or data.get("cookbook_name") or "").strip()
+    if name.casefold() == book.casefold():
+        name = name.replace("-", " ").replace("_", " ")
+    status = job["status"]
+    saved = int(result.get("created_count", job.get("completed_items")) or 0)
+    duplicates = int(result.get("existing_count") or 0)
+    failed = int(job.get("failed_items") or result.get("failed_items") or 0)
+    sections = int(result.get("menu_sections_found") or 0)
+    kind = "Menu" if menu else "Recipe"
+    if status == "cancelled":
+        outcome, title = "cancelled", f"{kind} import cancelled"
+    elif failed or status == "failed" or result.get("partial_failure"):
+        outcome, title = ("partial", f"{kind} import partially complete") if saved else ("failed", f"{kind} import failed")
+    elif not saved and duplicates:
+        outcome, title = "duplicates", "Everything was already imported"
+    else:
+        outcome, title = "success", f"{kind} import complete"
+    unit = "menu item" if menu else "recipe"
+    details = [f"{saved} {unit}{'' if saved == 1 else 's'} saved"]
+    if sections:
+        details.append(f"{sections} section{'' if sections == 1 else 's'}")
+    if result.get("linked_count") is not None:
+        details.append(f'{result["linked_count"]} linked')
+    if duplicates:
+        details.append(f"{duplicates} already imported")
+    if failed or outcome == "partial":
+        details.append(f"{failed or 1} failed")
+    description = " · ".join(filter(None, [name, *details]))
+    return dict(origin=data.get("import_origin"), cookbook_id=book, cookbook_name=name,
+                menu=menu, outcome=outcome, saved=saved, failed=failed, sections=sections,
+                duplicates=duplicates, title=title, description=description)
+
+
+def finished_imports(uid):
+    """Read retained personal jobs without running queue cleanup or loading recipe bodies."""
+    path = Path(jobs.JOBS_DB_PATH)
+    if not uid or not path.exists():
+        return []
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.1)) as db:
+            db.row_factory = sqlite3.Row
+            rows = db.execute("""
+                SELECT id, job_type, status, completed_at, completed_items, failed_items, input_payload,
+                       json_object(
+                           'destination_name', json_extract(result_payload, '$.destination_name'),
+                           'destination_id', json_extract(result_payload, '$.destination_id'),
+                           'read_text_only', json_extract(result_payload, '$.read_text_only'),
+                           'created_count', coalesce(json_extract(result_payload, '$.created_count'), completed_items),
+                           'existing_count', json_extract(result_payload, '$.existing_count'),
+                           'linked_count', json_extract(result_payload, '$.linked_count'),
+                           'partial_failure', json_extract(result_payload, '$.partial_failure'),
+                           'menu_sections_found', json_extract(result_payload, '$.menu_sections_found')
+                       ) AS result_payload
+                  FROM jobs WHERE user_id=? AND guest_session_id IS NULL AND expires_at>?
+                   AND job_type IN ('menu-import','recipe-import','doc-photo-import')
+                   AND status IN ('completed','failed','cancelled') AND completed_at IS NOT NULL
+                   AND json_extract(input_payload, '$.import_origin') IS NOT NULL
+                   AND coalesce(json_extract(input_payload, '$.mute_import'), 0) = 0
+                 ORDER BY completed_at DESC, rowid DESC LIMIT 100
+            """, (uid, jobs.now_iso())).fetchall()
+    except (OSError, sqlite3.Error):
+        return []
+    return [dict(row, input_payload=jobs.json_loads(row["input_payload"], {}),
+                 result_payload=jobs.json_loads(row["result_payload"], {})) for row in rows]

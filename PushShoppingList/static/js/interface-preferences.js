@@ -121,10 +121,10 @@
     }
 
     // Queue rapid edits per panel. Incoming account changes must preserve unsaved fields.
-    function filterPreferences(container, prefix, eventName, savedMessage) {
+    function filterPreferences(container, prefix, eventName, savedMessage, {keepOnError = false} = {}) {
         if (!container) return;
         const keys = Object.keys(defaults).filter(key => key.startsWith(prefix));
-        const group = {container, keys, savedMessage, pending: null, queued: null};
+        const group = {container, keys, savedMessage, keepOnError, pending: null, queued: null};
         const read = () => ({
             ...Object.fromEntries(keys.map(key => [key, preferences[key]])),
             ...group.pending, ...group.queued,
@@ -146,15 +146,17 @@
         if (!group) return;
         group.pending = group.queued;
         group.queued = null;
-        await save(group.pending, group.container);
+        const saved = await save(group.pending, group.container);
         group.pending = null;
-        group.sync();
+        if (saved || !group.keepOnError) group.sync();
         flushFilters();
     }
     window.jobActivityPreferences = filterPreferences(byId("jobActivitySection"), "job_activity_", "job-filters:sync",
         guest ? "Filters saved for this guest session." : "Filters saved to your account.");
     window.feedbackPreferences = filterPreferences(!guest && document.querySelector("[data-ticket-workspace]"),
         "feedback_", "ticket-filters:sync", "Ticket preferences saved to your account.");
+    window.assistantPreferences = filterPreferences(!guest && byId("aiAssistant"),
+        "assistant_", "assistant:sync", "", {keepOnError: true});
     window.managementPreferences = filterPreferences(!guest && byId("settingsUserManagementPanel"),
         "management_", "management-filters:sync", "Directory preferences saved to your account.");
     window.maintenancePreferences = filterPreferences(!guest && byId("adminSupportSection"),

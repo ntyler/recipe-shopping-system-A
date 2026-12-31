@@ -20,7 +20,7 @@
 #familyMembersTitle:focus-visible { text-decoration: underline var(--app-focus) 2px; text-underline-offset: 4px; }
 .family-members-page .app-icon-svg { flex: none; width: 18px; height: 18px; }
 
-.family-members-page :is(button, a) {
+:is(.family-members-page, .fm-batch-bar) :is(button, a) {
     display: inline-flex;
     justify-content: center;
     align-items: center;
@@ -42,28 +42,28 @@
     text-decoration: none;
     cursor: pointer;
 }
-.family-members-page button:disabled { opacity: .55; cursor: default; }
+:is(.family-members-page, .fm-batch-bar) button:disabled { opacity: .55; cursor: default; }
 #settingsFamilyMembersPanel .fm-dialog button:disabled {
     opacity: 1;
     background: var(--app-surface-soft);
     color: var(--app-muted);
     border-color: var(--app-border);
 }
-.family-members-page :is(button:enabled, a):hover {
+:is(.family-members-page, .fm-batch-bar) :is(button:enabled, a):hover {
     color: var(--app-primary-hover);
     background: var(--app-primary-soft);
     border-color: var(--app-primary);
 }
-.family-members-page button.fm-primary {
+:is(.family-members-page, .fm-batch-bar) button.fm-primary {
     background: var(--app-primary);
     color: var(--app-on-primary, #08162b);
     border-color: transparent;
 }
-.family-members-page button.fm-primary:enabled:hover {
+:is(.family-members-page, .fm-batch-bar) button.fm-primary:enabled:hover {
     background: var(--app-primary-hover);
     color: var(--app-on-primary, #08162b);
 }
-.family-members-page :is(button, a, input, select):focus-visible {
+:is(.family-members-page, .fm-batch-bar) :is(button, a, input, select):focus-visible {
     outline: 2px solid var(--app-focus);
     outline-offset: 2px;
 }
@@ -324,4 +324,67 @@
     .fm-group .fm-badge { justify-self: start; }
     .fm-line { flex-wrap: wrap; gap: 8px; }
     .family-members-page [data-family-group-create] button { width: 100%; }
+}
+
+/* The selection checkbox occupies the avatar's slot so cards keep their height. */
+.fm-card { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.family-members-page [data-family-select][aria-pressed=true], .fm-card.fm-selected {
+    border-color: var(--app-primary);
+    background: var(--app-primary-soft);
+    box-shadow: inset 0 0 0 1px var(--app-primary);
+}
+.fm-picking .fm-card { cursor: pointer; scroll-margin-bottom: var(--fm-gap); }
+.fm-picking .fm-avatar { visibility: hidden; }
+.family-members-page button[data-family-pick] {
+    grid-area: avatar; align-self: start; width: 100%; padding: 0; background: transparent; border: 0;
+}
+[data-family-pick]::before {
+    content: ""; display: grid; place-items: center; width: 22px; height: 22px;
+    background: var(--app-surface); border: 1.5px solid var(--app-muted); border-radius: 6px;
+}
+[data-family-pick][aria-checked=true]::before {
+    content: "✓"; font: 700 16px/1 system-ui; color: var(--app-on-primary, #08162b);
+    background: var(--app-primary); border-color: var(--app-primary);
+}
+.family-members-page .fm-directory::after { display: block; content: ""; height: var(--fm-gap, 0px); }
+.fm-batch-bar[hidden] { display: none !important; }
+.fm-batch-bar {
+    position: fixed; left: 50%; transform: translateX(-50%); z-index: 1500;
+    bottom: max(calc(10px + var(--fm-nav, 0px)),calc(12px + env(safe-area-inset-bottom)));
+    box-sizing: border-box; width: min(500px, calc(100% - 18px)); padding: 6px 10px 10px;
+    color: var(--app-text); background: var(--app-surface); border: 1px solid var(--app-primary);
+    border-radius: var(--app-radius-lg); box-shadow: var(--app-shadow-md);
+}
+.fm-batch-bar > div { display: flex; gap: 8px; align-items: center; }
+.fm-batch-bar strong { margin-right: auto; color: var(--app-primary-hover); font-size: 15px; }
+.fm-batch-bar > div + div { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: stretch; margin-top: 4px; }
+.fm-batch-bar > div:first-child button { flex: none; border: none; background: transparent; }
+.fm-batch-bar button { padding: 6px; white-space: normal; min-width: 0; }
+#familySelection .fm-body { grid-template-columns: minmax(0,1fr); gap: 14px; }
+#familySelection h2:focus { outline: none; }
+#familySelection label { display: grid; gap: 6px; font-weight: 600; }
+#familySelection :is(button,small,strong,span,.fm-portion-line > div) { min-width: 0; overflow-wrap: anywhere; }
+#familySelection button { white-space: normal; }
+.fm-batch-options { display: grid; gap: 6px; grid-template-columns: minmax(0,1fr); }
+#familySelection .fm-batch-options label, #familySelection .fm-confirm {
+    display: flex; align-items: center; gap: 10px; cursor: pointer;
+    min-height: 44px; padding: 6px 10px; border: 1px solid var(--app-border); border-radius: var(--app-radius-md);
+}
+#familySelection input[type=checkbox] { flex: none; margin: 0; width: 20px; height: 20px; accent-color: var(--app-primary); }
+.fm-batch-options small { color: var(--app-muted); margin-left: auto; flex: none; }
+.fm-batch-options button { justify-content: space-between; text-align: left; }
+.fm-portion-line, .fm-impact { padding-block: 10px; border-bottom: 1px solid var(--app-border); }
+.fm-portion-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.fm-stepper { display: grid; grid-template-columns: 44px minmax(65px,88px) 44px; gap: 4px; }
+#familySelection .fm-stepper input { text-align: center; padding: 4px; appearance: textfield; }
+.fm-stepper input::-webkit-inner-spin-button { appearance: none; }
+#familySelection input[aria-invalid=true] { border-color: var(--app-danger); }
+#familySelection [role=status] { margin: 0; }
+@media (max-width: 455px) {
+    .fm-batch-bar button, .fm-batch-bar strong { font-size: 13px; }
+    #familySelection footer { display: grid; grid-template-columns: 1fr 1fr; }
+    #familySelection footer button { padding-inline: 6px; height: 100%; }
+    #familySelection footer button:only-child { grid-column: 1/-1; }
+    .fm-portion-line > div, .fm-portion-line > button { flex: 1 0 100%; }
+    .fm-stepper { grid-template-columns: 44px 1fr 44px; }
 }

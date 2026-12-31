@@ -1,0 +1,224 @@
+const {chromium,webkit} = require(process.argv[1]);
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const base = process.argv[2], cookie = JSON.parse(fs.readFileSync(0,"utf8"));
+(async()=>{
+    const engine = process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome";
+    const browser = engine==="webkit" ? await webkit.launch() : await chromium.launch({channel:engine});
+    const page = await browser.newPage({viewport:{width:1440,height:960},reducedMotion:"reduce",hasTouch:true});
+    const errors = [], writes = [], output = process.env.RECIPE_SCREENSHOTS;
+    const snap = async name=>{
+        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+        if (output) await page.screenshot({path:path.join(output,engine+"-"+name+".png")});
+    };
+    page.setDefaultTimeout(10000);
+    page.on("pageerror",e=>errors.push(e.stack || e.message));
+    page.on("console",m=>{if (["warning","error"].includes(m.type())) errors.push(m.text().slice(0,200));});
+    await page.context().addCookies([{...cookie,url:base}]);
+    page.on("dialog", d=>d.accept());
+    let failOnce = true;
+    await page.route("**/*",route=>{
+        const req=route.request(), {origin,pathname}=new URL(req.url());
+        if (origin!==base || pathname==="/static/js/firebase-auth.js") return route.fulfill({contentType:"text/javascript",body:""});
+        if (pathname==="/api/device-status") return route.fulfill({json:{ok:true}});
+        if (pathname==="/api/meal-plan/members/bulk" && req.method()==="PATCH") {
+            if (failOnce) {
+                failOnce=false;
+                return route.fulfill({json:{ok:false,error:"Check connection and try again."}});
+            }
+            writes.push(req.postDataJSON());
+        }
+        return route.continue();
+    });
+    const q = sel=>page.locator(sel);
+    const rows = q("[data-family-member-id]"), bar = q(".fm-batch-bar"), dlg=q("#familySelection");
+    const card = name=>rows.filter({has:page.getByText(name,{exact:true})});
+    const pick = name=>card(name).locator("[data-family-pick]");
+    const action = (host,cmd)=>host.locator("[data-fm-action="+cmd+"]");
+    const hit = cmd=>action(bar,cmd).click();
+    const edit = cmd=>action(dlg,cmd).click();
+    const count = async n=>assert.equal(await bar.locator("strong").textContent(),n+" selected");
+    const select = q("[data-family-select]");
+    const choose = async (...names)=>{
+        await select.click();
+        for (const name of names) await pick(name).click();
+        await count(names.length);
+    };
+    const save = async ()=>{
+        await edit("save");
+        await dlg.waitFor({state:"hidden"});
+        await bar.waitFor({state:"hidden"});
+    };
+    const center = el=>el.evaluate(node=>node.scrollIntoView({block:"center",behavior:"instant"}));
+    const theme = async value=>{
+        await q('[data-app-theme-choice][value="'+value+'"]').evaluate(el=>el.click());
+        await page.waitForFunction(v=>document.querySelector('[data-app-theme-choice]:checked:enabled')?.value===v,value);
+    };
+    const checkFrame = async locator=>{
+        const result=await locator.evaluate(el=>{
+            const rect=el.getBoundingClientRect();
+            return [rect.left,rect.right-innerWidth,rect.top,rect.bottom-innerHeight,el.scrollWidth-el.clientWidth];
+        });
+        const [left,right,top,bottom,overflow]=result;
+        assert(left>=-1 && right<=1 && top>=-1 && bottom<=1 && overflow<=1, String(result));
+    };
+    try {
+        await page.goto(base+"/settings/family-members");
+        await rows.first().waitFor();
+        await theme("dark");
+        await page.setViewportSize({width:390,height:844});
+        const alex=card("Alex").locator("[data-family-name]");
+        const hold=await require("./recipe_hold.cjs")(page,engine);
+        await center(alex);
+        await alex.tap();
+        await q("#familyEditor footer [data-fm-close]").click();
+        await center(alex);
+        await hold(alex,true);
+        assert(!await bar.isVisible());
+        await center(alex);
+        await hold(alex);
+        await count(1);
+        await pick("Jamie").tap();
+        await count(2);
+        await center(alex);
+        await snap("family-selection-390");
+        await hit("groups");
+        const box = text=>dlg.locator("label").filter({hasText:text}).locator("input");
+        assert(await box("Weekdays").evaluate(el=>el.indeterminate));
+        await snap("family-groups-390");
+        await dlg.locator("[type=search]").fill("sun");
+        assert(!await box("Weekdays").isVisible());
+        await box("Sunday dinner").click();
+        await edit("review");
+        assert.match(await dlg.innerText(),/No groups → Sunday dinner/);
+        await snap("family-memberships-390");
+        await edit("save");
+        await dlg.getByText("Check connection and try again.").waitFor();
+        assert.equal(writes.length,0);
+        await save();
+        assert.equal(writes.length,1);
+        assert.equal(writes[0].changes[0].value.length,2);
+        assert.equal(writes[0].changes[1].value.length,1);
+        await choose("Alex","Jamie");
+        await hit("portions");
+        const shared=dlg.locator("[data-portion-index='-1']");
+        await shared.fill("0");
+        assert(await action(dlg,"all-portions").isDisabled());
+        await shared.fill("1.5");
+        await edit("all-portions");
+        await dlg.locator(".fm-portion-line").filter({hasText:"Jamie"}).locator("[data-step='0.25']").click();
+        assert.match(await dlg.locator("[data-portion-total]").innerText(),/1.5 → 3.25/);
+        await snap("family-portions-390");
+        await edit("review");
+        await snap("family-review-390");
+        await edit("back");
+        await edit("review");
+        await save();
+        await page.setViewportSize({width:1440,height:960});
+        for (const [step,amount] of [["undo","0.5 servings"],["redo","1.75 servings"]]) {
+            await q("[data-history-step="+step+"]:visible").click();
+            await card("Jamie").getByText(amount,{exact:true}).waitFor();
+        }
+        await choose("Alex","Jamie");
+        await hit("groups");
+        await dlg.locator("[data-fm-mode]").selectOption("replace");
+        await box("Sunday dinner").uncheck();
+        await edit("review");
+        assert(await action(dlg,"save").isDisabled());
+        await dlg.locator(".fm-confirm input").check();
+        await save();
+        assert.equal(writes.at(-1).changes[0].value.length,1);
+        assert.equal(writes.at(-1).changes[1].value.length,0);
+        await choose("Alex","Jamie");
+        await hit("groups");
+        await dlg.locator("[data-fm-mode]").selectOption("remove");
+        await box("Weekdays").click();
+        await edit("review");
+        assert.match(await dlg.innerText(),/1 changing · 1 unchanged/);
+        await dlg.locator("header [data-fm-close]").click();
+        await hit("groups");
+        await dlg.locator("[data-family-manage-groups]").click();
+        const groups=q("#familyGroups");
+        await groups.getByLabel("New group name").fill("Lunch club");
+        await groups.locator("[type=submit]").first().click();
+        await groups.locator("input[value='Lunch club']").waitFor();
+        await groups.locator("footer button").click();
+        await box("Lunch club").waitFor();
+        await page.keyboard.press("Escape");
+        await dlg.waitFor({state:"hidden"});
+        await hit("more");
+        await edit("smart");
+        await snap("family-smart-selection");
+        await dlg.getByRole("button",{name:/Archived members/}).click();
+        assert.equal(await bar.locator("strong").textContent(),"3 selected · 1 hidden");
+        await hit("more");
+        await edit("archive");
+        assert.match(await dlg.innerText(),/2 changing · 0 unchanged · 1 skipped/);
+        assert(await action(dlg,"save").isDisabled());
+        await dlg.locator(".fm-confirm input").check();
+        await save();
+        await q("[data-family-filter=archived]").click();
+        await choose("Alex","Jamie");
+        assert(await action(bar,"portions").isDisabled());
+        await hit("restore");
+        await save();
+        await q("[data-family-filter=active]").click();
+        await choose("Alex");
+        await pick("Morgan").click({modifiers:["Shift"]});
+        await count(3);
+        const search=q("[data-family-search]");
+        await search.fill("Riley");
+        assert.equal(await bar.locator("strong").textContent(),"3 selected · 3 hidden");
+        await search.press("Control+a");
+        assert.equal(await bar.locator("strong").textContent(),"3 selected · 3 hidden");
+        await pick("Riley").press("Control+a");
+        assert.equal(await bar.locator("strong").textContent(),"4 selected · 3 hidden");
+        await hit("more");
+        await edit("clear");
+        await count(0);
+        await hit("more");
+        await dlg.getByRole("button",{name:/Select Filtered/}).click();
+        await count(1);
+        await search.fill("");
+        await page.keyboard.press("Escape");
+        await bar.waitFor({state:"hidden"});
+        await choose("Alex");
+        await hit("more");
+        await dlg.getByRole("button",{name:/Select All/}).click();
+        assert.equal(await bar.locator("strong").textContent(),"13 selected · 1 hidden");
+        await hit("cancel");
+        await choose("Jamie","Morgan");
+        for (const mode of ["dark","light"]) {
+            await theme(mode);
+            for (const width of [320,360,390,430,768,1024,1440,1920]) {
+                await page.setViewportSize({width,height:width<500?800:960});
+                await center(card("Jamie"));
+                await snap("family-"+mode+"-"+width);
+                await checkFrame(bar);
+                const box=await bar.boundingBox(), nav=await q(".app-mobile-bottom-nav:visible").boundingBox({timeout:200}).catch(()=>null);
+                if (nav) assert(box.y+box.height<=nav.y);
+                await hit("portions");
+                await checkFrame(dlg);
+                assert(await dlg.locator(".fm-body").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+                await dlg.locator("footer [data-fm-close]").click();
+            }
+        }
+        await page.setViewportSize({width:360,height:740});
+        const last = rows.last(), y=async ()=>(await last.boundingBox()).y;
+        await last.evaluate(el=>el.scrollIntoView({block:"end",behavior:"instant"}));
+        const before=await y();
+        await hit("more");
+        await dlg.getByRole("button",{name:/Select Visible/}).click();
+        assert(await last.locator("[aria-checked=true]").count());
+        await hit("cancel");
+        await bar.waitFor({state:"hidden"});
+        assert(Math.abs(await y()-before)<2,"Cancel moved the last visible card");
+        assert.equal(writes.length,5);
+        console.log(JSON.stringify({errors}));
+    } catch (e) {
+        await snap("family-failed");
+        console.error(errors,e);
+        process.exitCode=1;
+    } finally { await browser.close(); }
+})();

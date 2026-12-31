@@ -700,7 +700,7 @@
     #mobileCookbooks #cbSheet .cb-source-actions:has(.cb-invert-hidden:not([hidden])) {
         display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
         & button { padding:6px 8px; white-space:normal; text-wrap:balance; }
-        & .cb-clear-all { grid-column:1 / -1; }
+        & .cb-back-to-filters { grid-column:1 / -1; }
     }
     #cbSheet .cb-apply-question { line-height:1.4; text-wrap:balance; overflow-wrap:anywhere; }
     #mobileCookbooks #cbSheet button:is(.cb-auto-assign, .cb-selected-only) {

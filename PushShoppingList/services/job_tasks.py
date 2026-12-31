@@ -4105,6 +4105,19 @@ def run_cookbook_infer_missing_details_job(job_id, payload):
     return complete_job(job_id, result_payload=result_payload)
 
 
+def import_destination_result(cookbook, urls):
+    book = cookbook or {}
+    destination = {"destination_id": book.get("id"), "destination_name": book.get("name")}
+    if urls and book.get("restaurant_id"):
+        from .cookbook_service import cookbook_recipe_index, recipe_key
+        rows = cookbook_recipe_index()["records_by_key"]
+        destination["linked_count"] = sum(
+            rows.get(recipe_key(url), {}).get("restaurant_id") == book["restaurant_id"]
+            for url in urls
+        )
+    return destination
+
+
 def run_import_urls_job(job_id, payload, menu_extract=False):
     from PushShoppingList.routes.recipe_routes import IMPORT_CATEGORY_STATUS_MESSAGE
     from PushShoppingList.routes.recipe_routes import NO_INGREDIENTS_ERROR
@@ -4141,7 +4154,21 @@ def run_import_urls_job(job_id, payload, menu_extract=False):
     menu_target_seconds = import_menu_url_target_seconds() if menu_extract else 0
     cookbook = selected_cookbook_from_payload(payload)
     created_urls = []
+    failed_sources = []
+    existing_count = 0
     failed_items = 0
+
+    def checkpoint(saved):
+        # A menu URL can take minutes to commit. Keep the saved count even
+        # if the worker acknowledges cancellation in the middle of that URL.
+        if job_cancelled(job_id):
+            from .job_service import update_job
+            update_job(job_id, completed_items=len(created_urls) + saved)
+            raise JobCancelled()
+
+    if not menu_extract:
+        from .recipe_url_service import load_recipe_urls, normalize_recipe_url_key
+        known = {normalize_recipe_url_key(item) for item in load_recipe_urls()}
     context = "job-menu-url" if menu_extract else "job-recipe-url"
     menu_job_stats = {
         "menu_mega_json_saved": False,
@@ -4206,6 +4233,9 @@ def run_import_urls_job(job_id, payload, menu_extract=False):
                 target_seconds=menu_target_seconds,
                 source_pdf=str(bool(menu_create_source_pdf)).lower(),
             )
+        elif normalize_recipe_url_key(url) in known:
+            existing_count += 1
+            continue
         step = "Fetching menu" if menu_extract else "Reading source URL"
         update_import_job_progress(
             job_id,
@@ -4258,6 +4288,7 @@ def run_import_urls_job(job_id, payload, menu_extract=False):
             raise
         except Exception as exc:
             failed_items += 1
+            failed_sources.append(url)
             append_job_warning(job_id, f"{url}: {exc}")
             update_import_job_progress(
                 job_id,
@@ -4277,6 +4308,7 @@ def run_import_urls_job(job_id, payload, menu_extract=False):
         if menu_extract:
             if not result.get("ok"):
                 failed_items += 1
+                failed_sources.append(url)
                 append_job_warning(job_id, f"{url}: {result.get('error') or 'Menu extraction failed.'}")
                 update_import_job_progress(
                     job_id,
@@ -4315,6 +4347,7 @@ def run_import_urls_job(job_id, payload, menu_extract=False):
                     cookbook,
                     context=context,
                     progress_callback=progress_callback,
+                    on_item_saved=checkpoint,
                 )
             if committed.get("ok"):
                 snapshot_id = str(
@@ -4364,18 +4397,21 @@ def run_import_urls_job(job_id, payload, menu_extract=False):
                     except (TypeError, ValueError):
                         menu_job_stats["estimated_token_usage"][usage_key] = usage_value
 
-                committed_urls = committed.get("created_urls") or committed.get("recipe_urls") or []
-                if not committed_urls and isinstance(committed.get("recipes"), list):
+                # An explicitly empty list means every matched item already existed.
+                committed_urls = committed.get("created_urls")
+                if committed_urls is None:
+                    committed_urls = committed.get("recipe_urls") or []
+                if "created_urls" not in committed and not committed_urls and isinstance(committed.get("recipes"), list):
                     committed_urls = [
                         recipe.get("source_url")
                         for recipe in committed.get("recipes")
                         if isinstance(recipe, dict)
                     ]
-                if not committed_urls:
-                    committed_urls = [url]
+                existing_count += int(committed.get("existing_count") or 0)
                 created_urls.extend([item for item in committed_urls if item])
                 if committed.get("partial_failure"):
                     failed_items += 1
+                    failed_sources.append(url)
                     append_job_warning(job_id, committed.get("error") or "Some menu items failed.")
                 committed_count = int(committed.get("committed_count") or len(committed_urls) or 0)
                 created_count = int(committed.get("created_count") or 0)
@@ -4390,6 +4426,7 @@ def run_import_urls_job(job_id, payload, menu_extract=False):
                 )
             else:
                 failed_items += 1
+                failed_sources.append(url)
                 append_job_warning(job_id, f"{url}: {committed.get('error') or 'No menu item recipes were created.'}")
                 log_import_menu_url_stage(
                     "save_basic_items",
@@ -4414,6 +4451,7 @@ def run_import_urls_job(job_id, payload, menu_extract=False):
         ingredients = result.get("ingredients", [])
         if not result.get("ok") or not ingredients:
             failed_items += 1
+            failed_sources.append(url)
             append_job_warning(job_id, f"{url}: {result.get('error') or NO_INGREDIENTS_ERROR}")
             update_import_job_progress(
                 job_id,
@@ -4475,6 +4513,7 @@ def run_import_urls_job(job_id, payload, menu_extract=False):
         }
         record_recipe_import_activity(url, result, context)
         created_urls.append(url)
+        known.add(normalize_recipe_url_key(url))
         update_import_job_progress(
             job_id,
             processed_items=index,
@@ -4511,7 +4550,10 @@ def run_import_urls_job(job_id, payload, menu_extract=False):
         else "Recipe details are ready for manual enrichment later."
     )
     result_payload = {
-        "ok": bool(created_urls),
+        "ok": bool(created_urls or (existing_count and not failed_items)),
+        **import_destination_result(cookbook, created_urls),
+        "existing_count": existing_count,
+        "failed_source_urls": failed_sources,
         "created_count": len(created_urls),
         "failed_count": failed_items,
         "failed_items": failed_items,
@@ -4553,8 +4595,9 @@ def run_import_urls_job(job_id, payload, menu_extract=False):
         result_payload=result_payload,
     )
 
-    if not created_urls:
-        return fail_job(job_id, "No recipes were imported.", result_payload=result_payload)
+    if not created_urls and (failed_items or not existing_count):
+        reasons = (get_job(job_id) or {}).get("warning_messages") or []
+        return fail_job(job_id, reasons[-1] if reasons else "No recipes were imported.", result_payload=result_payload)
 
     if menu_extract and visible_elapsed > menu_target_seconds:
         warning = (
@@ -4737,8 +4780,11 @@ def run_doc_photo_import_job(job_id, payload):
 
     result_payload = {
         **result,
+        **import_destination_result(cookbook, result.get("created_urls", recipe_urls) if result.get("ok") else []),
         "links": recipe_links(recipe_urls, job_id=job_id),
     }
+    if result.get("item_failures"):
+        result_payload["failed_items"] = len(result["item_failures"])
     update_job_progress(
         job_id,
         current_step="Finalizing results",

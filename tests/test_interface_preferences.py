@@ -102,6 +102,35 @@ def test_appearance_syncs_for_one_account_before_first_paint(rules_app):
     assert 'data-account-appearance="system"' in phone.get("/").get_data(as_text=True)
 
 
+def test_assistant_view_syncs_without_undoing_or_overwriting_other_preferences(rules_app):
+    desktop = signed_in(rules_app)
+    phone = signed_in(rules_app)
+    other = signed_in(rules_app, "user-b")
+    original = desktop.get(URL).json
+    stale = phone.get(URL).json
+    assert {k: original["preferences"][k] for k in prefs.ASSISTANT_VIEW} == prefs.ASSISTANT_VIEW
+    chat = "a123456789abcdefghij-_"
+    saved = save(desktop, original, assistant_open=True, assistant_chat=chat)
+    assert saved.status_code == 200
+    assert "X-Edit-History" not in saved.headers
+    assert save(phone, stale, assistant_open=False).status_code == 409
+    latest = phone.get(URL).json
+    assert latest["preferences"]["assistant_open"] is True
+    assert latest["preferences"]["assistant_chat"] == chat
+    assert save(phone, latest, assistant_open=False).status_code == 200
+    closed = desktop.get(URL).json
+    assert closed["preferences"]["assistant_open"] is False
+    assert closed["preferences"]["assistant_chat"] == chat
+    for invalid in ({"assistant_open": 1}, {"assistant_open": "false"}, {"assistant_open": None},
+                    {"assistant_chat": []}, {"assistant_chat": "not a conversation"}, {"assistant_chat": None}):
+        assert save(desktop, closed, **invalid).status_code == 400
+    assert save(desktop, closed, assistant_chat="", time="24").status_code == 200
+    latest = phone.get(URL).json
+    assert latest["preferences"]["assistant_chat"] == ""
+    assert latest["preferences"]["time"] == "24"
+    assert other.get(URL).json["preferences"] == original["preferences"]
+
+
 def test_shortcuts_sync_between_sessions_and_stay_private(rules_app):
     first = signed_in(rules_app)
     second = signed_in(rules_app)
@@ -262,6 +291,7 @@ def test_guest_preferences_and_admin_visibility(rules_app, monkeypatch):
     client.get("/guest/start")
     config = client.get(URL).json
     assert config["guest"]
+    assert save(client, config, assistant_open=True).status_code == 403
     assert save(client, config, feedback_newest_first=False).status_code == 403
     assert save(client, config, management_all_sort="name").status_code == 403
     assert save(client, config, maintenance_tool="pdf").status_code == 403
@@ -292,7 +322,7 @@ def test_interface_preferences_in_encrypted_profile(rules_app, tmp_path, monkeyp
     record["interface_preferences"] = {**prefs.DEFAULTS, "revision": 1, "date": "DD/MM/YYYY"}
     del record["interface_preferences"]["hide_ai_inferred_recipe_badges"]  # Pre-sync record
     del record["interface_preferences"]["appearance"]
-    for key in prefs.JOB_FILTERS.keys() | prefs.TICKET_FILTERS.keys() | prefs.ADMIN_DEFAULTS.keys():
+    for key in prefs.JOB_FILTERS.keys() | prefs.TICKET_FILTERS.keys() | prefs.ADMIN_DEFAULTS.keys() | prefs.ASSISTANT_VIEW.keys():
         del record["interface_preferences"][key]
     source, _ = migrate_accounts(monkeypatch, tmp_path, [record])
     before = source.read_bytes()
@@ -309,8 +339,11 @@ def test_interface_preferences_in_encrypted_profile(rules_app, tmp_path, monkeyp
     assert config["import_local_appearance"]
     assert save(client, config, bindings={"home": "Alt+H"}, hide_ai_inferred_recipe_badges=False,
                 appearance="dark", job_activity_items="passed", feedback_mine_sort="asc",
-                management_devices_size="50", maintenance_tool="guests").status_code == 200
+                management_devices_size="50", maintenance_tool="guests", assistant_open=False,
+                assistant_chat="").status_code == 200
     stored = accounts.load_users()["users"][0]
+    assert stored["interface_preferences"]["assistant_open"] is False
+    assert stored["interface_preferences"]["assistant_chat"] == ""
     assert stored["interface_preferences"]["bindings"]["home"] == "Alt+H"
     assert stored["interface_preferences"]["hide_ai_inferred_recipe_badges"] is False
     assert stored["interface_preferences"]["appearance"] == "dark"

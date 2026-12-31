@@ -34,8 +34,8 @@
     </dialog>
     <dialog data-dialog="import" aria-labelledby="mlImport">
         <div class="ml-line"><h3 id="mlImport">Add a menu</h3><button data-close aria-label="Close">{{ icons.svg_icon("x") }}</button></div>
-        <a class="ml-button" href="{{ url_for('main_bp.index') }}#menuUrlPage">Import Menu URL</a>
-        <a class="ml-button" href="{{ url_for('main_bp.index') }}#menuDocumentPage">Import Menu From Document</a>
+        <a class="ml-button" href="{{ url_for('main_bp.index', import_from='menus') }}#menuUrlPage">Import Menu URL</a>
+        <a class="ml-button" href="{{ url_for('main_bp.index', import_from='menus') }}#menuDocumentPage">Import Menu From Document</a>
         <a class="ml-button" href="{{ url_for('menu_bp.selected_cookbook_menu_builder_route') }}">Build from cookbook</a>
     </dialog>
     <dialog data-dialog="filter" aria-labelledby="mlFilters">

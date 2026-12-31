@@ -334,6 +334,48 @@ def update_meal_plan_member(member_id, name=_UNSET, *, archived=_UNSET, first_na
         return meal_plan_member_summary(member, payload["meals"])
 
 
+def update_meal_plan_members_bulk(field, changes):
+    """Apply the reviewed values to one household under the same lock as single edits."""
+    if field not in ("default_portion", "group_ids", "archived") or not isinstance(changes, list) or not changes:
+        raise ValueError("Choose one supported action and at least one member.")
+    with MEAL_PLAN_LOCK:
+        plan = load_meal_plan()
+        members = {m["id"]: m for m in plan["members"]}
+        updates = {}
+        for row in changes:
+            if not isinstance(row, dict) or set(row) != {"id", "expected", "value"}:
+                raise ValueError("Each change needs a member, original value and new value.")
+            uid, previous, value = row["id"], row["expected"], row["value"]
+            if not isinstance(uid, str) or uid not in members or uid in updates:
+                raise ValueError("Choose each member once from this workspace.")
+            member = members[uid]
+            if field != "archived" and member["archived"]:
+                raise FamilyEditConflict("Restore archived members before changing groups or portions.")
+            if field == "default_portion":
+                if isinstance(previous, bool) or not isinstance(previous, (int, float)):
+                    raise ValueError("Provide the original portion.")
+                value = normalize_positive_servings(value, "Default portion")
+            elif field == "archived":
+                if not isinstance(value, bool) or not isinstance(previous, bool):
+                    raise ValueError("Archived must be true or false.")
+                if updates and value != next(iter(updates.values())):
+                    raise ValueError("Choose either archive or restore for the whole batch.")
+            else:
+                if not isinstance(previous, list) or not all(isinstance(uid, str) for uid in previous):
+                    raise ValueError("Provide the original memberships.")
+                value = validate_member_group_ids(value, plan["groups"], member["group_ids"])
+                if any(g["archived"] and g["id"] in member["group_ids"] and g["id"] not in value
+                       for g in plan["groups"]):
+                    raise FamilyEditConflict("Group availability changed. Review the current memberships.")
+            _check_family_edit(member, {field: previous}, **{field: value})
+            updates[uid] = value
+        if any(members[uid][field] != value for uid, value in updates.items()):
+            for uid, value in updates.items():
+                members[uid][field] = value
+            save_meal_plan(plan)
+        return [meal_plan_member_summary(members[uid], plan["meals"]) for uid in updates]
+
+
 def add_meal_plan_members_bulk(members, *, group_ids=_UNSET):
     """Validate the complete paste/import before committing one scoped write."""
     if not isinstance(members, list) or not 1 <= len(members) <= 100:

@@ -88,12 +88,24 @@
         link.href = (page ? "" : home) + "#" + target;
         if (event.category && event.category!=="support") {
             row.dataset.kind = event.category;
-            const symbol = {meal:"meal", price:"price", scan:"camera", pdf:"document"}[event.category];
+            const symbol = {meal:"meal", price:"price", scan:"camera", pdf:"document", import:"document"}[event.category];
             const svg = icons?.querySelector('[data-icon="'+symbol+'"] svg');
             if (svg) row.querySelector(".notice-symbol").replaceChildren(svg.cloneNode(true));
             row.querySelector("[data-notice-source]").textContent = event.reference;
             row.querySelector(".notice-subject").textContent = event.subject;
-            if (event.category === 'pdf') {
+            if (event.category === "import") {
+                const job = encodeURIComponent(event.job);
+                link.href = event.cookbook_id
+                    ? "/cookbooks?import_job=" + job + "#cookbooksCard/" + encodeURIComponent(event.cookbook_id)
+                    : "/?import_job=" + job + "#importPage";
+                link.addEventListener("click", async e => {
+                    if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+                    e.preventDefault();
+                    if (event.unread) await acknowledge([event.id]);
+                    close();
+                    location.assign(link.href);
+                });
+            } else if (event.category === 'pdf') {
                 link.href = window.recipePublication.recipePage(event.url);
                 link.addEventListener('click', e => {
                     e.preventDefault();

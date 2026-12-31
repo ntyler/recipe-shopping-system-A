@@ -172,8 +172,16 @@ def require_admin_for_menu_import_job():
     return jsonify({"ok": False, "error": MENU_IMPORT_ADMIN_ERROR}), 403
 
 
-def create_and_enqueue(job_type, payload, total_items=0):
+def create_and_enqueue(job_type, payload, total_items=0, *, retry_of=""):
     actor = actor_context()
+    if job_type in ("menu-import", "recipe-import", "doc-photo-import"):
+        origin = payload.get("import_origin")
+        payload["import_origin"] = origin if origin in ("cookbook", "menus") else "import"
+        from PushShoppingList.services import feedback_service
+        payload.pop("mute_import", None)
+        if actor["user_id"] and "imports" in feedback_service.load_feedback_payload().get(
+                "notification_mutes", {}).get(actor["user_id"], []):
+            payload["mute_import"] = True
     queue_name = queue_name_for_job(job_type, payload)
     queued_status = queued_limit_status(
         user_id=actor["user_id"],
@@ -203,6 +211,7 @@ def create_and_enqueue(job_type, payload, total_items=0):
     job = create_job(
         job_type,
         input_payload=payload,
+        retry_of=retry_of,
         user_id=actor["user_id"],
         guest_session_id=actor["guest_session_id"],
         total_items=total_items,
@@ -902,6 +911,30 @@ def retry_job_route(job_id):
     job, error_response = job_access_or_404(job_id)
     if error_response:
         return error_response
+
+    kind = job.get("job_type")
+    if kind in ("menu-import", "recipe-import", "doc-photo-import"):
+        actor = actor_context()
+        if not user_can_access_job(job, user_id=actor["user_id"], guest_session_id=actor["guest_session_id"]):
+            return jsonify(ok=False, error="Job not found."), 404
+        payload = dict(job["input_payload"])
+        if kind == "menu-import" or payload_is_menu_extract(payload):
+            denied = require_admin_for_menu_import_job()
+            if denied:
+                return denied
+        failed = job["result_payload"].get("failed_source_urls") or []
+        if job["status"] != "failed" and not (job["status"] == "completed" and
+                (failed or job["result_payload"].get("partial_failure"))):
+            return jsonify(ok=False, error="There are no failed imports to retry."), 400
+        if kind == "doc-photo-import":
+            from pathlib import Path
+            if not Path(payload.get("source_path") or "").is_file():
+                return jsonify(ok=False, error="Please choose the original file again."), 400
+            return create_and_enqueue(kind, payload, total_items=1, retry_of=job_id)
+        payload["urls"] = failed or payload.get("urls") or []
+        if not payload["urls"]:
+            return jsonify(ok=False, error="Choose the original links again."), 400
+        return create_and_enqueue(kind, payload, total_items=len(payload["urls"]), retry_of=job_id)
 
     if not retryable_job_type(job.get("job_type")):
         return jsonify({

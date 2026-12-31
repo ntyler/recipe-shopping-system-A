@@ -2071,6 +2071,7 @@ def commit_menu_import_result(
     context="menu-import",
     progress_callback=None,
     menu_recipe_progress_callback=None,
+    on_item_saved=None,
 ):
     result = result if isinstance(result, dict) else {}
     recipes = result.get("recipes") if isinstance(result.get("recipes"), list) else []
@@ -2087,6 +2088,7 @@ def commit_menu_import_result(
     }
     committed = []
     newly_created = []
+    existing_count = 0
     new_recipe_entries = []
     new_stub_entries = []
     category_statuses = []
@@ -2134,6 +2136,11 @@ def commit_menu_import_result(
 
         recipe_key = normalize_recipe_url_key(recipe_url)
         is_new_recipe = recipe_key not in existing_keys
+
+        if not is_new_recipe and context in {"job-menu-url", "job-menu-media"}:
+            # Retrying a partially saved menu must not overwrite edits or move recipes.
+            existing_count += 1
+            continue
 
         if is_stub:
             recipe_payload = menu_stub_recipe_payload(recipe_result, recipe_url, cookbook)
@@ -2201,6 +2208,8 @@ def commit_menu_import_result(
         record_recipe_import_activity(recipe_url, recipe_result, context)
         committed.append(recipe_url)
         existing_keys.add(recipe_key)
+        if on_item_saved:
+            on_item_saved(len(newly_created))
 
     if new_recipe_entries:
         _menu_progress(
@@ -2295,7 +2304,7 @@ def commit_menu_import_result(
         for status in pdf_statuses
         if str(status.get("generated_cloudflare_pdf_url") or "").strip()
     )
-    ok = bool(committed)
+    ok = bool(committed or existing_count)
     item_failures = [
         *(result.get("item_failures") if isinstance(result.get("item_failures"), list) else []),
         *commit_failures,
@@ -2350,6 +2359,7 @@ def commit_menu_import_result(
             or ""
         ),
         "created_count": len(newly_created),
+        "existing_count": existing_count,
         "committed_count": len(committed),
         "stubs_created": len(new_stub_entries),
         "menu_mega_json_saved": bool(result.get("menu_mega_json_saved")),

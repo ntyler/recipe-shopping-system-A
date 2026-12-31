@@ -15,7 +15,7 @@
     const directions = ['undo','redo'];
     const names = {undo:'Undo',redo:'Redo'};
     const headings = {classifications:'Ingredient Master Data',shopping:'Current shopping list',recipe:'Recipe',planner:'Meal Planner',
-        pantry:'Pantry',stores:'Stores',cookbooks:'Cookbooks',menus:'Menus',
+        pantry:'Pantry',stores:'Stores',cookbooks:'Cookbooks',menus:'Menus',family:'Family Members',
         restaurants:'Restaurant sources',preferences:'Settings',rules:'Food Rules',favorites:'Recipe favorites'};
     const pages = {mealPlannerPage:'planner',shoppingListsPage:'shopping',pantryPage:'pantry',
         storesPage:'stores',cookbooksPage:'cookbooks',menusPage:'menus'};
@@ -81,6 +81,7 @@
         if (location.pathname.includes('/master-data/restaurant-sources')) return {area:'restaurants'};
         if (find('[data-classification-review]')) return {area:'classifications',record:'ingredients'};
         if (location.pathname.includes('/master-data/')) return {area:'',title:'Use this editor’s local history'};
+        if (visible(find('#settingsFamilyMembersPanel'))) return {area:'family',record:''};
         if (visible(find('#settingsDisplayPanel')) || visible(find('#settingsLanguagePanel')) || visible(find('#settingsKeyboardShortcutsPanel'))) return {area:'preferences'};
         const active = find('[data-app-page-workspace]:not([hidden])');
         const recipes = visible(find('#recipesPage'));
@@ -258,6 +259,7 @@
             if (result?.cart) await refresh({area:'shopping'},result);
             if (window.pantryWorkspace?.active()) await window.pantryWorkspace.refresh();
         }
+        else if (target.area==='family') await window.familyMembersSettings?.historyChanged();
         else if (target.area==='planner') {
             if (result?.cart) await refresh({area:'shopping'}, result);
             await window.refreshMealPlannerWorkspace?.();

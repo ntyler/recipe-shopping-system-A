@@ -37,6 +37,8 @@ COMMANDS = {
 BINDINGS = {key: spec[1] for group in COMMANDS.values() for key, spec in group.items()}
 JOB_FILTERS = {"job_activity_active_only": False, "job_activity_items": "all",
                "job_activity_date_from": "", "job_activity_date_to": ""}
+# Unset allows a one-time import. False and an empty chat are deliberate selections.
+ASSISTANT_VIEW = {"assistant_open": None, "assistant_chat": None}
 TICKET_FILTERS = {
     f"feedback_{view}_{name}": value
     for view in ("mine", "admin")
@@ -83,7 +85,7 @@ ADMIN_DEFAULTS = {**MANAGEMENT_FILTERS, "maintenance_tool": "overview"}
 DEFAULTS = {"enabled": True, "bindings": BINDINGS, "language": "system",
             "date": "system", "time": "system", "numbers": "system",
             "hide_ai_inferred_recipe_badges": True, "appearance": "system",
-            **JOB_FILTERS, **TICKET_FILTERS, **ADMIN_DEFAULTS}
+            **JOB_FILTERS, **TICKET_FILTERS, **ADMIN_DEFAULTS, **ASSISTANT_VIEW}
 # Mod is Ctrl on Windows/Linux and Command on macOS. Avoid browser, editing,
 # and system shortcuts, including switching tabs and closing a window.
 RESERVED = {
@@ -164,12 +166,22 @@ def valid_ticket_filters(data):
     return True
 
 
+def valid_assistant_view(data):
+    opened = data.get("assistant_open")
+    chat = data.get("assistant_chat")
+    # Only store a reference. The assistant resolves it within the account and active shopping profile.
+    if opened is not None and type(opened) is not bool:
+        return False
+    return chat is None or (isinstance(chat, str) and (not chat or re.fullmatch(r"[A-Za-z0-9_-]{22}", chat) is not None))
+
+
 def valid_record(data):
     # Older records can predate the display preferences and filters.
     fields = DEFAULTS.keys() | {"revision"}
     required = (fields - {"hide_ai_inferred_recipe_badges", "appearance"}
-                - JOB_FILTERS.keys() - TICKET_FILTERS.keys() - ADMIN_DEFAULTS.keys())
+                - JOB_FILTERS.keys() - TICKET_FILTERS.keys() - ADMIN_DEFAULTS.keys() - ASSISTANT_VIEW.keys())
     if (not isinstance(data, dict) or not required <= data.keys() <= fields
+            or not valid_assistant_view(data)
             or not valid_job_filters(data) or not valid_ticket_filters(data) or not valid_management_filters(data)
             or data.get("maintenance_tool", "overview") not in MAINTENANCE_TOOLS
             or type(data.get("hide_ai_inferred_recipe_badges", True)) is not bool
@@ -230,6 +242,11 @@ def _update(user, patch):
     if patch["revision"] != current["revision"]:
         return {"error": "Preferences changed in another window. Reload before saving."}, 409
     updated = {**current, **changes, "revision": current["revision"] + 1}
+    if assistant_keys := changes.keys() & ASSISTANT_VIEW.keys():
+        if not user:
+            return {"error": "Sign in to save your assistant view."}, 403
+        if any(changes[k] is None for k in assistant_keys) or not valid_assistant_view(changes):
+            return {"error": "Choose a valid assistant view."}, 400
     if not valid_job_filters(updated):
         return {"error": "Check the job filters. The From date must be on or before the To date."}, 400
     if changes.keys() & ADMIN_DEFAULTS.keys():
@@ -253,7 +270,8 @@ def _update(user, patch):
     if not valid_record(updated):
         return {"error": "Check your preferences for invalid or duplicate shortcuts."}, 400
     # Keep unused administrator preferences out of guest cookies and unrelated account records.
-    stored = {k: v for k, v in updated.items() if k not in ADMIN_DEFAULTS or v != ADMIN_DEFAULTS[k]}
+    stored = {k: v for k, v in updated.items() if (k not in ADMIN_DEFAULTS or v != ADMIN_DEFAULTS[k])
+              and (k not in ASSISTANT_VIEW or v is not None)}
     if user is None:
         session["guest_preferences"] = stored
     else:

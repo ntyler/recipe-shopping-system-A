@@ -60,6 +60,7 @@
                 <input type="search" placeholder="Search members…" aria-label="Search members" autocomplete="off" data-family-search>
             </label>
             <select data-family-group-filter aria-label="Filter by group"></select>
+            <button type="button" data-family-select aria-pressed="false" disabled>{{ shell.svg_icon('check') }} Select</button>
             <button type="button" class="fm-link" data-family-clear hidden>Clear filters</button>
         </div>
         <button type="button" class="fm-manage" data-family-manage-groups aria-haspopup="dialog">
@@ -79,6 +80,7 @@
     <template id="familyMemberCard">
         <li class="fm-card">
             <span class="fm-avatar" aria-hidden="true"></span>
+            <button type="button" data-family-pick role="checkbox" aria-checked="false" hidden></button>
             <button type="button" data-family-name aria-haspopup="dialog"></button>
             <span class="fm-badge"></span>
             <button type="button" class="fm-icon fm-actions" data-fm-menu="familyActions" aria-haspopup="menu"
@@ -140,6 +142,23 @@
             <button type="button" data-fm-close>Cancel</button>
             <button class="fm-primary" type="submit" form="familyMemberBulk" data-family-bulk-submit>Add people</button>
         </footer>
+    </dialog>
+
+    <div class="fm-batch-bar" role="group" aria-label="Selected family members" hidden>
+        <div>
+            <strong role="status"></strong>
+            <button type="button" data-fm-action="more" aria-haspopup="dialog">⋯ More</button>
+            <button type="button" data-fm-action="cancel">Cancel</button>
+        </div>
+        <div>
+            <button type="button" data-fm-action="groups" class="fm-primary">Manage Groups</button>
+            <button type="button" data-fm-action="portions">Adjust Portions</button>
+        </div>
+    </div>
+    <dialog class="fm-dialog" aria-labelledby="familySelectionTitle" id="familySelection">
+        <header><h2 id="familySelectionTitle" tabindex="-1"></h2>{{ close_button() }}</header>
+        <div class="fm-body"></div>
+        <footer></footer>
     </dialog>
 
     <dialog class="fm-dialog" aria-labelledby="familyGroupsTitle" id="familyGroups">

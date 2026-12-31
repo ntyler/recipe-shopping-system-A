@@ -17,6 +17,7 @@ ROUTES = {
         "pantry_bp.update_pantry_item_lifecycle_route": "Adjust pantry item",
         "pantry_bp.move_selected_pantry_items_route": "Move pantry items",
     },
+    "family": {"main_bp.update_meal_plan_members_bulk_route": "Edit family members"},
     "planner": {
         "main_bp.add_meal_plan_entry_route": "Add meal",
         "main_bp.delete_meal_plan_entry_route": "Edit meal",
@@ -199,7 +200,7 @@ def restore_ingredient(url, payload, direction):
     return {"recipe": editor.load_editable_recipe(url, read_only_source=True)["recipe"]}
 
 
-TITLES = {"pantry": "Pantry", "planner": "Meal Planner", "cookbooks": "Cookbooks",
+TITLES = {"pantry": "Pantry", "planner": "Meal Planner", "family": "Family Members", "cookbooks": "Cookbooks",
           "stores": "Stores", "shopping": "Current shopping list", "preferences": "Settings",
           "menus": "Menu", "restaurants": "Restaurant source"}
 
@@ -231,7 +232,7 @@ def lock(area, restoring=False):
             from . import shopping_list_service as shopping, meal_plan_shopping_service as plans
             stack.enter_context(shopping.SHOPPING_LIST_LOCK)
             stack.enter_context(plans.SHOPPING_PLAN_LOCK)
-        elif area == "planner":
+        elif area in ("planner", "family"):
             from .meal_plan_service import MEAL_PLAN_LOCK
             if not restoring and request.endpoint == "main_bp.add_meal_prep_batches_route":
                 body = request.get_json(silent=True)
@@ -262,6 +263,10 @@ def read_shopping():
 
 
 def read(area):
+    if area == "family":
+        from .meal_plan_service import load_meal_plan
+        fields = ("id", "group_ids", "default_portion", "archived")
+        return {"members": [{k: row[k] for k in fields} for row in load_meal_plan(members_only=True)["members"]]}
     if area == "pantry":
         from .pantry_service import load_pantry_inventory
         return load_pantry_inventory()
@@ -310,6 +315,17 @@ def _save_shopping(previous, updated):
 
 
 def _save(area, previous, updated):
+    if area == "family":
+        from .meal_plan_service import FamilyEditConflict, update_meal_plan_members_bulk
+        # Replay through the same validation, including group availability and archive status.
+        changes = list(_changes(_project(previous), _project(updated)))
+        try:
+            update_meal_plan_members_bulk(changes[0][0][-1], [
+                {"id": path[2], "expected": old[0], "value": new[0]} for path, old, new in changes
+            ])
+            return {}
+        except (FamilyEditConflict, ValueError) as exc:
+            raise journal.Conflict(str(exc)) from exc
     if area == "pantry":
         from .pantry_service import save_pantry_inventory
         # Keep the inventory's revision for the service's compare-and-swap.
@@ -411,7 +427,11 @@ def capture(area, label, before, after, args):
         g.history_skipped = True
         return
     left, right = _project(before), _project(after)
-    delta = [d for d in _changes(left, right) if area != "preferences" or d[0][0] != "revision"]
+    delta = list(_changes(left, right))
+    if area == "preferences":
+        # Resuming the assistant is navigation, so it should never displace a user's undo.
+        from .interface_preferences_service import ASSISTANT_VIEW
+        delta = [d for d in delta if d[0][0] != "revision" and d[0][0] not in ASSISTANT_VIEW]
     if not delta or all(change[0][-1] == "updated_at" for change in delta):
         return
     if any("logo" in key and ("path" in key or "file" in key) for path, *_ in delta for key in path):
@@ -471,6 +491,10 @@ def capture(area, label, before, after, args):
             label += f" ({old[0]} → {new[0]})"
             break
     store_batch = request.endpoint == "store_bp.stores_bulk_enabled"
+    if area == "family":
+        verb = {"group_ids": "Update groups for", "default_portion": "Adjust portions for",
+                "archived": "Archive" if all(row["archived"] for row in rows.values()) else "Restore"}[body["field"]]
+        label = f"{verb} {len(rows)} family member{'s' if len(rows) != 1 else ''}"
     if store_batch:
         count = len(set(before["enabled"]) ^ set(after["enabled"]))
         verb = "Enable" if body["enabled"] else "Disable"

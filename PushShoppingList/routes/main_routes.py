@@ -212,6 +212,7 @@ from PushShoppingList.services.meal_plan_service import add_meal_prep_batch
 from PushShoppingList.services.meal_plan_service import add_meal_prep_batches
 from PushShoppingList.services.meal_plan_service import add_meal_plan_member
 from PushShoppingList.services.meal_plan_service import add_meal_plan_members_bulk
+from PushShoppingList.services.meal_plan_service import update_meal_plan_members_bulk
 from PushShoppingList.services.meal_plan_service import add_meal_plan_group
 from PushShoppingList.services.meal_plan_service import delete_meal
 from PushShoppingList.services.meal_plan_service import delete_meal_prep_batch
@@ -1373,6 +1374,7 @@ def shell_context(active_public_user=None):
         ],
         "family_members_css_version": static_asset_version("css/family-members.css"),
         "family_members_js_version": static_asset_version("js/family-members.js"),
+        "family_selection_js_version": static_asset_version("js/family-selection.js"),
         "alias_js": static_asset_version("js/master-data-alias-editor.js"),
     }
 
@@ -6995,6 +6997,23 @@ def update_meal_plan_member_route(member_id):
     if not member:
         return jsonify({"ok": False, "error": "That family member was not found."}), 404
     return jsonify({"ok": True, "member": member})
+
+
+@main_bp.patch("/api/meal-plan/members/bulk")
+def update_meal_plan_members_bulk_route():
+    if not current_public_user() and not is_guest_session():
+        return jsonify({"ok": False, "error": "Sign in or start a guest workspace to manage family members."}), 403
+    validate_master_data_viewer_scope()
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or set(payload) != {"field", "changes"}:
+        return jsonify({"ok": False, "error": "Provide a field and the reviewed changes."}), 400
+    try:
+        members = update_meal_plan_members_bulk(**payload)
+    except FamilyEditConflict as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 409
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    return jsonify({"ok": True, "members": members})
 
 
 @main_bp.route("/api/meal-plan/members/bulk", methods=["POST"])

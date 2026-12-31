@@ -633,7 +633,14 @@ function renderCookbookRecipeChoices(ui, source, {details, apply, applyAll, name
             return {dish, item, check, status, category:menuCategory(dish), text:normalize(label.textContent)};
         });
         const actions = element("div", null, "cb-source-actions");
-        const selectAll = button(manage ? "Link shown" : "Select all", () => {
+        const selectAll = button("Select all recipes", () => {
+            const usingKeyboard = selectAll.matches(":focus-visible");
+            for (const {check} of rows) check.checked = true;
+            syncSelection();
+            if (view !== "filtered") list.scrollTop = 0;
+            if (usingKeyboard) (view === "hidden" ? backToFilters : showSelected).focus();
+        });
+        const selectVisible = button(manage ? "Link shown" : "Select all visible recipes", () => {
             for (const {item, check} of rows) if (!item.hidden) check.checked = true;
             syncSelection();
         });
@@ -648,7 +655,7 @@ function renderCookbookRecipeChoices(ui, source, {details, apply, applyAll, name
             for (const {check} of items) check.checked = check.defaultChecked;
             syncSelection();
         }
-        const clear = button(manage ? "Reset changes" : "Clear selection", () => resetSelection(rows), "cb-clear-all");
+        const clear = button(manage ? "Reset changes" : "Clear selection", () => resetSelection(rows));
         function invertSelection(matchesFilters) {
             const reviewingHidden = view === "hidden";
             for (const row of rows) {
@@ -661,17 +668,20 @@ function renderCookbookRecipeChoices(ui, source, {details, apply, applyAll, name
         const invertHidden = button("Invert hidden selections", () => invertSelection(false), "cb-invert-hidden");
         const clearVisible = button("Clear visible selections", () => {
             resetSelection(rows.filter(row => row.matchesFilters && row.check.checked));
-            selectAll.focus({preventScroll:true});
+            selectVisible.focus({preventScroll:true});
         }, "cb-clear-visible");
         const clearHidden = button("Clear hidden selections", null);
-        selectAll.title = "Select all recipes matching the search, link statuses and menu categories";
+        selectAll.title = "Select every recipe in this list, including those hidden by the current filters";
+        selectVisible.title = "Select all recipes matching the search, link statuses and menu categories";
         selectHidden.title = "Check every recipe excluded by the current filters and keep visible selections unchanged";
         clear.title = manage ? "Undo all unsaved changes" : "Clear all selections, including hidden recipes";
         invertVisible.title = "Swap checked and unchecked recipes matching your current filters";
         invertHidden.title = "Swap checked and unchecked recipes excluded by your current filters";
         clearVisible.title = "Deselect only checked recipes matching your current filters";
         clearHidden.title = "Deselect only checked recipes excluded by your current filters";
-        actions.append(backToFilters, selectAll, selectHidden, invertVisible, invertHidden, clearVisible, clearHidden, clear);
+        if (manage) actions.append(selectVisible, clear);
+        else actions.append(backToFilters, selectAll, clear, selectVisible, selectHidden,
+            invertVisible, invertHidden, clearVisible, clearHidden);
         const empty = element("span", "No matching recipes.");
         function syncSelection() {
             const changed = row => row.check.checked !== row.check.defaultChecked;
@@ -681,7 +691,8 @@ function renderCookbookRecipeChoices(ui, source, {details, apply, applyAll, name
             if (!selected.length || (view === "hidden" && !hidden.length)) view = "filtered";
             const selectedOnly = view === "selected";
             const hiddenOnly = view === "hidden";
-            showSelected.hidden = selectAll.hidden = clear.hidden = hiddenOnly;
+            showSelected.hidden = clear.hidden = hiddenOnly;
+            selectVisible.hidden = hiddenOnly || (!manage && selectedOnly);
             backToFilters.hidden = !hiddenOnly;
             invertVisible.hidden = manage || view !== "filtered";
             selectHidden.hidden = invertHidden.hidden = manage || selectedOnly;
@@ -701,7 +712,8 @@ function renderCookbookRecipeChoices(ui, source, {details, apply, applyAll, name
             const visible = hiddenOnly ? hidden : selectedOnly ? selected : rows.filter(row => row.matchesFilters);
             const visibleRows = new Set(visible);
             for (const row of rows) row.item.hidden = !visibleRows.has(row);
-            selectAll.disabled = visible.every(row => row.check.checked);
+            selectAll.disabled = selected.length === rows.length;
+            selectVisible.disabled = visible.every(row => row.check.checked);
             selectHidden.disabled = rows.every(row => row.matchesFilters || row.check.checked);
             invertVisible.disabled = !visible.length;
             invertHidden.disabled = rows.every(row => row.matchesFilters);

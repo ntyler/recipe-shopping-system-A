@@ -93,6 +93,7 @@
         });
         list.replaceChildren(...visible.map(renderCard));
         list.hidden = !visible.length;
+        selection.sync();
         const empty = find('[data-family-empty]');
         empty.hidden = visible.length > 0 || busy || (loadFailed && !members.length);
         if (empty.hidden) return;
@@ -176,12 +177,15 @@
             groups = data.groups;
             stale = loadFailed = false;
             invalidatePlanner();
-            syncGroups();
-            render();
-            status('Family members refreshed.');
+            selection.preserve(() => {
+                syncGroups();
+                status('Family members refreshed.');
+                render();
+            });
             if (id) {
                 const card = [...list.children].find(row => row.dataset.familyMemberId === id);
-                const selector = focused.matches('.fm-actions') ? '.fm-actions' : '[data-family-name]';
+                const selector = focused.matches('[data-family-pick]') ? '[data-family-pick]' :
+                    focused.matches('.fm-actions') ? '.fm-actions' : '[data-family-name]';
                 (card?.querySelector(selector) || search).focus({preventScroll: true});
             }
         } catch {
@@ -197,6 +201,7 @@
         if (value) generation++;
         else if (refreshPending) queueMicrotask(refreshIfReady);
         list.setAttribute('aria-busy', String(value));
+        selection.sync();
         for (const button of root.querySelectorAll('[data-family-add], [data-family-refresh], [data-family-add-bulk], .fm-manage')) {
             button.disabled = value;
         }
@@ -305,6 +310,7 @@
     }
 
     function changed(dialog) {
+        if (dialog === selection.dialog) return selection.dirty;
         if (dialog === editor && editing) return Object.keys(memberPatch()).length > 0;
         return [...dialog.querySelectorAll('input')].some(input =>
             input.type === 'checkbox' ? input.checked : input.value !== input.defaultValue);
@@ -543,6 +549,30 @@
         find('.fm-menu:popover-open')?.hidePopover();
     }
     const region = document.querySelector('[data-app-content]');
+    const selection = createFamilySelection({
+        root, list, region, groupDialog, dismissOverlays,
+        state: () => ({members, groups, busy, shown}),
+        async saveBatch(body) {
+            if (busy) return;
+            const dialog = selection.dialog;
+            setBusy(true, dialog);
+            try {
+                const result = await request('/bulk', {
+                    method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
+                });
+                const saved = new Map(result.members.map(m => [m.id, m]));
+                members = members.map(m => saved.get(m.id) || m);
+                setBusy(false, dialog);
+                close(dialog, true);
+                selection.finish(() => {
+                    status(saved.size === 1 ? '1 member updated.' : saved.size + ' members updated.');
+                    render();
+                });
+            } finally {
+                if (busy) setBusy(false, dialog);
+            }
+        },
+    });
     function reposition() {
         const menu = find('.fm-menu:popover-open');
         const anchor = menu ? opener : hintAnchor;
@@ -619,7 +649,7 @@
     root.addEventListener('input', event => {
         const input = event.target;
         const dialog = input.closest('dialog');
-        if (!dialog) return;
+        if (!dialog || dialog === selection.dialog) return;
         if (dialog === groupDialog) {
             const row = input.closest('form');
             message(groupDialog.querySelector('[role=status]'));
@@ -677,6 +707,8 @@
             if (root.hidden) return;
             const entering = !shown;
             shown = true;
+            selection.sync();
+            window.workspaceHistory?.update();
             document.title = 'Family Members · AI Pantry';
             for (const dialog of suspended) dialog.showModal();
             suspended = [];
@@ -701,10 +733,18 @@
             load(true);
         },
         invalidate() { stale = true; },
+        historyChanged() {
+            generation++;
+            invalidatePlanner();
+            channel?.postMessage('changed');
+            refreshPending = true;
+            return refreshIfReady();
+        },
         hide() {
             shown = false;
             dismissOverlays();
             const dialogs = [...root.querySelectorAll('dialog[open]')];
+            selection.hide();
             if (dialogs.length && !suspended.length) {
                 suspended = dialogs;
                 for (const dialog of [...dialogs].reverse()) dialog.close();

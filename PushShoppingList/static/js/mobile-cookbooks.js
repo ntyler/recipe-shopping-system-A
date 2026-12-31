@@ -584,8 +584,18 @@
             ensureImportCookbookMenuOption(book);
             setImportCookbookDestination({cookbookId: book.id, cookbookName: book.name});
         }
-        if (document.getElementById(target)) openAppPage(target);
-        else location.assign("/#" + target);
+        const origin = book ? "cookbook" : "import";
+        if (document.getElementById(target)) openAppPage(target, {importOrigin:origin});
+        else {
+            const link = new URL("/", location.origin);
+            if (book) {
+                link.searchParams.set("import_from", origin);
+                link.searchParams.set("import_book", book.id);
+                link.searchParams.set("import_name", book.name);
+            }
+            link.hash = target;
+            location.assign(link);
+        }
     }
 
     async function afterMove() {
@@ -1179,9 +1189,18 @@
         find(".cb-tabs").hidden = !current.menu;
         renderDetailHeader();
         browser.setCards(data.cards, !!data.complete);
+        if (!data.complete) {
+            const snapshot = data;
+            window.importResults?.display(find("[data-import-result]"), current.id, urls => {
+                if (snapshot !== data) return;
+                if (urls && find(".cb-recipes").hidden) selectView(false);
+                browser.setCards(urls ? snapshot.cards.filter(row => urls.has(row.url)) : snapshot.cards);
+            });
+        }
     }
 
     function showDetail() {
+        find("[data-import-result]").hidden = true;
         recommendations?.destroy();
         recommendations = null;
         selection.enter(current);
@@ -1197,7 +1216,12 @@
         setDetailCards();
     }
 
+    let refreshOnOpen = false;
     async function open() {
+        if (refreshOnOpen) {
+            refreshOnOpen = false;
+            return invalidate();
+        }
         closePicker?.();
         window.workspaceHistory?.update();
         const ticket = ++revision;
@@ -1306,7 +1330,12 @@
         }
     }
 
-    function invalidate() {
+    function invalidate({defer = false} = {}) {
+        if (defer && !page.hidden) {
+            refreshOnOpen = true;
+            return;
+        }
+        refreshOnOpen = false;
         pendingCards?.abort();
         membership.refresh();
         books = data = libraryRequest = insightBooks = pendingCards = null;

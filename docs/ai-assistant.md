@@ -2,7 +2,9 @@
 
 Sign in and open **Tools → AI Assistant**, or use the sparkle button on the desktop toolbar. On a phone, open **More → AI Assistant**. Use **+** for a new chat. The clock shows previous conversations and the setting for automatic single-item additions.
 
-When you refresh or return in the same browser, the assistant remembers whether you left it open or closed and which conversation you selected, including a blank **New chat**. If you left it closed, reopening it resumes that conversation. These preferences are saved separately for each account in browser storage. Clearing site data resets them. Your messages stay in your account workspace.
+The assistant remembers whether you left it open or closed and which conversation you selected, including a blank **New chat**. Sign in to the same account on another device to resume. If you left the panel closed, reopening it resumes that conversation. A conversation is only available under the shopping profile you used for it.
+
+AI Pantry checks for changes when you return to a tab and about once a minute while it is visible. An incoming change won't switch conversations while you're composing a message. Unsent drafts and attachments stay on the current page. The first browser with a saved selection imports it if your account has no assistant preferences yet.
 
 ## Try it
 

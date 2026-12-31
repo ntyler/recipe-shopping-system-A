@@ -768,7 +768,7 @@ function hideAppPageWorkspaces(exceptPage = null) {
             // A late inventory response restores the remembered panel after inserting its markup.
             if (page.id === "storesPage" && !page.hidden) window.storesWorkspace?.leave();
             if (page.id === "mealPlannerPage" && !page.hidden) window.PlannerStream?.leave(page);
-            if (page.dataset.importMode && !page.hidden) window.importWorkspace?.leave(page);
+            if (page.classList.contains("im-page") && !page.hidden) window.importWorkspace?.leave(page, exceptPage);
             if (page.id === "pantryPage" && !page.hidden) {
                 window.pantryWorkspace?.leave();
                 clearRememberedAccountPanelOpen("aiPantry");
@@ -870,7 +870,7 @@ async function openAppPage(pageId, options = {}) {
         if (pending.hidden || pending.dataset.page !== pageId) return false;
         pending.hidden = true;
         page.hidden = false;
-        window.importWorkspace.open(page);
+        window.importWorkspace.open(page, options.importOrigin);
         page.querySelector("h2")?.focus({preventScroll: true});
     }
 
@@ -7652,6 +7652,7 @@ async function retryJobActivityJob(jobId, trigger = null) {
             renderJobActivityPanel([data.job, ...lastJobActivityJobs]);
         }
         scheduleJobActivityPolling(500);
+        return data.job;
     } catch (err) {
         const summary = trigger?.parentElement?.querySelector("p") || jobActivitySummaryElement();
         if (summary) {
@@ -7722,6 +7723,8 @@ async function reopenImportProgressFromJob(jobId) {
         }
 
         const isMenuExtract = jobIsMenuProgressJob(job);
+        const overlay = document.getElementById("extractProgressModalBackdrop");
+        const run = window.importResults.begin(overlay);
         hiddenExtractJobId = null;
         cancelExtractRequested = false;
         renderExtractionProgress(importJobToExtractionProgress(job, urls, isMenuExtract, {
@@ -7730,8 +7733,10 @@ async function reopenImportProgressFromJob(jobId) {
         showExtractionOverlay();
 
         if (jobIsActive(job)) {
+            window.importResults.track(run, jobId);
             waitForJobCompletion(jobId, {
                 onUpdate(updatedJob) {
+                    if (!window.importResults.watching(run)) return;
                     renderExtractionProgress(importJobToExtractionProgress(updatedJob, urls, isMenuExtract, {
                         deferRefresh: isMenuExtract,
                     }));
@@ -7740,9 +7745,13 @@ async function reopenImportProgressFromJob(jobId) {
                 timeoutMs: IMPORT_JOB_COMPLETION_TIMEOUT_MS,
             }).then(finishedJob => {
                 const finalUrls = jobSourceUrls(finishedJob).length ? jobSourceUrls(finishedJob) : urls;
-                renderExtractionProgress(importJobToExtractionProgress(finishedJob, finalUrls, isMenuExtract));
+                if (window.importResults.watching(run)) {
+                    renderExtractionProgress(importJobToExtractionProgress(finishedJob, finalUrls, isMenuExtract));
+                }
                 syncOpenAiUsageDashboardFromResponse(jobResultPayload(finishedJob));
+                window.importResults.finish(run, finishedJob, false);
             }).catch(err => {
+                if (!window.importResults.watching(run)) return;
                 const progress = lastRenderedExtractProgress || {
                     job_id: jobId,
                     active: false,
@@ -7761,8 +7770,9 @@ async function reopenImportProgressFromJob(jobId) {
                     summary: err.message || "Unable to refresh import progress.",
                 });
             });
-        } else if (isMenuExtract) {
-            renderExtractionProgress(importJobToExtractionProgress(job, urls, true));
+        } else if (job.import_summary) {
+            window.importResults.render(overlay.querySelector("[data-import-result]"), job);
+            document.getElementById("redoMissingExtractBtn").style.display = "none";
         }
     } catch (err) {
         const summary = jobActivitySummaryElement();
@@ -10936,6 +10946,7 @@ function hideExtractProgressModal() {
     const modal = document.getElementById("extractProgressModalBackdrop");
 
     if (modal) {
+        window.importResults?.hide(modal);
         hiddenExtractJobId = lastRenderedExtractJobId;
         restoreImportFocus(modal);
         modal.classList.remove("open");
@@ -17125,6 +17136,7 @@ async function submitRecipeMediaUpload(input, manualDescription = "", uploadMode
     setRecipeMediaUploadStatus(`Importing ${fileLabel}...`);
 
     showRecipeFileLoadingOverlay(file.name, sourceTypeLabel, isImageUpload);
+    const run = window.importResults.begin(document.getElementById("recipeFileLoadingOverlay"));
     document.getElementById("recipeFileLoadingTitle").textContent = isMenuExtract ? "Importing menu"
         : !isImageUpload ? "Importing document" : normalizedUploadMode === "read_text" ? "Scanning recipe" : "Generating recipe";
     setRecipeFileManualDescriptionPanelVisible(false);
@@ -17135,6 +17147,7 @@ async function submitRecipeMediaUpload(input, manualDescription = "", uploadMode
     formData.set("ajax", "1");
     formData.set("cookbook_id", destination.cookbookId || "");
     formData.set("cookbook_name", destination.cookbookName || "");
+    formData.set("import_origin", window.importWorkspace?.origin() || "import");
     formData.set("upload_mode", normalizedUploadMode);
     formData.set("import_mode", normalizedImportMode);
     formData.set("extraction_mode", normalizedImportMode);
@@ -17184,7 +17197,7 @@ async function submitRecipeMediaUpload(input, manualDescription = "", uploadMode
 
         const finishedJob = await waitForJobCompletion(jobId, {
             onUpdate(job) {
-                if (!job) {
+                if (!job || !window.importResults.watching(run)) {
                     return;
                 }
                 setRecipeFileLoadingSummary(job.current_step || "Importing file...");
@@ -17208,6 +17221,13 @@ async function submitRecipeMediaUpload(input, manualDescription = "", uploadMode
             ? finishedJob.result_payload
             : {};
         syncOpenAiUsageDashboardFromResponse(data);
+        if (!window.importResults.watching(run)) {
+            window.importResults.finish(run, finishedJob, false);
+            return;
+        }
+        if (finishedJob.import_summary && finishedJob.status !== "completed") {
+            window.importResults.finish(run, finishedJob, false);
+        }
         const uploadedFilePath = String((data && data.uploaded_file_path) || "").trim();
         if (uploadedFilePath) {
             setRecipeMediaUploadPath(uploadedFilePath);
@@ -17247,14 +17267,13 @@ async function submitRecipeMediaUpload(input, manualDescription = "", uploadMode
             updateRecipeFileLoadingStep("save", "done", "Saved");
             setRecipeFileExtractionMode("Menu Extract");
             setRecipeFileLoadingSummary(
-                `Created ${createdCount} menu item recipe${createdCount === 1 ? "" : "s"}. Refreshing...`
+                `Created ${createdCount} menu item recipe${createdCount === 1 ? "" : "s"}.`
             );
             if (status) {
                 status.textContent = `Created ${createdCount} menu item recipe${createdCount === 1 ? "" : "s"}.`;
             }
             await waitForNextPaint();
-            if (fileInput.dataset.reviewCart === "1" && window.recipeLibrary?.queueImport(data)) return;
-            window.location.reload();
+            window.importResults.finish(run, finishedJob, fileInput.dataset.reviewCart === "1");
             return;
         }
 
@@ -17329,7 +17348,7 @@ async function submitRecipeMediaUpload(input, manualDescription = "", uploadMode
             }
         }
 
-        if (fileInput.dataset.reviewCart === "1" && window.recipeLibrary?.queueImport(data)) return;
+        if (window.importResults.finish(run, finishedJob, fileInput.dataset.reviewCart === "1")) return;
         if (isImageEstimate) {
             await openImportedRecipeEditorAfterMediaImport(data, {
                 statusMessage: categoryStatusMessage || "Recipe estimated from uploaded image.",
@@ -18430,6 +18449,7 @@ function showRecipeFileLoadingOverlay(fileName, sourceTypeLabel, showImageAction
                     </div>
                 </div>
                 <div id="recipeFileLoadingSummary" class="recipe-qty-progress-summary">Preparing file...</div>
+                <section data-import-result hidden aria-label="Import summary"></section>
                 <div id="recipeFileImageNextStepsPanel" hidden>
                     <div class="recipe-file-action-title">Next Steps</div>
                     <div class="recipe-file-action-buttons">
@@ -18539,6 +18559,7 @@ function hideRecipeFileLoadingOverlay() {
     const overlay = document.getElementById("recipeFileLoadingOverlay");
 
     if (overlay) {
+        window.importResults?.hide(overlay);
         restoreImportFocus(overlay);
         overlay.classList.remove("open");
         overlay.setAttribute("aria-hidden", "true");
@@ -70276,6 +70297,7 @@ function importJobToExtractionProgress(job, urls, isMenuExtract, options = {}) {
             detail: "",
         }));
     const failureMap = isMenuExtract ? menuFailureMapFromJob(job || {}) : new Map();
+    const failedSources = new Set(job?.result_payload?.failed_source_urls || []);
     const sourceRows = sourceRecords.map((source, index) => {
         let state = "waiting";
         let message = job && job.current_step ? job.current_step : "Queued";
@@ -70309,7 +70331,10 @@ function importJobToExtractionProgress(job, urls, isMenuExtract, options = {}) {
         if (isMenuExtract && active && state === "running") {
             message = appendJobModelReference(message, job);
         }
-        if (itemFailure) {
+        if (failedSources.has(source.url)) {
+            state = "failed";
+            message = job.error_message || job.warning_messages?.[0] || "Import failed.";
+        } else if (itemFailure) {
             state = "failed";
             message = menuFailureMessage(itemFailure);
         }
@@ -70373,7 +70398,8 @@ function importJobToExtractionProgress(job, urls, isMenuExtract, options = {}) {
         active,
         job_id: (job && (job.id || job.job_id)) || lastRenderedExtractJobId || "",
         progress_source: "job",
-        defer_refresh: Boolean(options.deferRefresh),
+        import_summary: job?.import_summary,
+        defer_refresh: Boolean(options.deferRefresh) || ["menu-import", "recipe-import"].includes(job?.job_type),
         status: completed ? "complete" : failed ? "failed" : cancelled ? "cancelled" : cancelRequested ? "cancel_requested" : "running",
         extraction_mode: isMenuExtract ? "menu_extract" : "recipe",
         current_stage: currentStage,
@@ -70398,6 +70424,8 @@ async function startRecipeExtractionUrls(urls, options = {}) {
     lastRecipeUrlExtractionMode = extractionMode;
     const destination = prepareImportCookbookDestination();
     showExtractionOverlay();
+    const run = window.importResults.begin(document.getElementById("extractProgressModalBackdrop"));
+    const origin = window.importWorkspace?.origin() || "import";
     activeExtractProgressDriver = "job";
     hiddenExtractJobId = null;
     lastRenderedExtractJobId = null;
@@ -70462,6 +70490,7 @@ async function startRecipeExtractionUrls(urls, options = {}) {
                 urls,
                 cookbook_id: destination.cookbookId || "",
                 cookbook_name: destination.cookbookName || "",
+                import_origin: origin,
                 extraction_mode: extractionMode,
             },
             creatingText: "Starting...",
@@ -70472,10 +70501,11 @@ async function startRecipeExtractionUrls(urls, options = {}) {
             throw new Error("Unable to start import job.");
         }
 
-        lastRenderedExtractJobId = jobId;
-        renderExtractionProgress(importJobToExtractionProgress(startData.job, urls, isMenuExtract, {
-            deferRefresh: isMenuExtract,
-        }));
+        if (window.importResults.watching(run)) {
+            window.importResults.track(run, jobId);
+            lastRenderedExtractJobId = jobId;
+            renderExtractionProgress(importJobToExtractionProgress(startData.job, urls, isMenuExtract));
+        }
 
         if (button) {
             button.disabled = true;
@@ -70484,9 +70514,9 @@ async function startRecipeExtractionUrls(urls, options = {}) {
 
         const finishedJob = await waitForJobCompletion(jobId, {
             onUpdate(job) {
-                renderExtractionProgress(importJobToExtractionProgress(job, urls, isMenuExtract, {
-                    deferRefresh: isMenuExtract,
-                }));
+                if (window.importResults.watching(run)) {
+                    renderExtractionProgress(importJobToExtractionProgress(job, urls, isMenuExtract));
+                }
             },
             pollMs: 1500,
             timeoutMs: IMPORT_JOB_COMPLETION_TIMEOUT_MS,
@@ -70494,12 +70524,14 @@ async function startRecipeExtractionUrls(urls, options = {}) {
         const finalJob = finishedJob;
         const finalUrls = jobSourceUrls(finalJob).length ? jobSourceUrls(finalJob) : urls;
         const finalProgress = importJobToExtractionProgress(finalJob, finalUrls, isMenuExtract);
-        renderExtractionProgress(finalProgress);
+        if (window.importResults.watching(run)) renderExtractionProgress(finalProgress);
         syncOpenAiUsageDashboardFromResponse(jobResultPayload(finalJob));
-        if (options.reviewCart) window.recipeLibrary?.queueImport(jobResultPayload(finalJob));
+        window.importResults.finish(run, finalJob, options.reviewCart);
     } catch (err) {
+        document.dispatchEvent(new Event("notifications:changed"));
+        if (!window.importResults.watching(run)) return;
         const message = String((err && err.message) || "Unable to start recipe import.").trim();
-        status.textContent = "Import could not start.";
+        status.textContent = lastRenderedExtractJobId ? "Unable to refresh progress. Check Recent Imports." : "Import could not start.";
         summary.textContent = message;
         if (bar) {
             bar.style.width = `${lastRenderedExtractProgress ? backendExtractionPercent(lastRenderedExtractProgress) : 0}%`;
@@ -70507,7 +70539,7 @@ async function startRecipeExtractionUrls(urls, options = {}) {
         updateExtractionPercentElements(
             lastRenderedExtractProgress ? backendExtractionPercent(lastRenderedExtractProgress) : 0
         );
-        updateExtractionActionButtons({
+        lastRenderedExtractProgress = {
             active: false,
             status: "failed",
             extraction_mode: extractionMode,
@@ -70516,7 +70548,8 @@ async function startRecipeExtractionUrls(urls, options = {}) {
                 state: "failed",
                 message: message,
             })),
-        });
+        };
+        updateExtractionActionButtons(lastRenderedExtractProgress);
         if (list) {
             Array.from(list.querySelectorAll(".bulk-skip-reason")).forEach(reason => {
                 reason.textContent = message;
@@ -70657,30 +70690,9 @@ function startExtractionProgressPolling() {
 }
 
 async function recoverActiveImportProgress() {
-    try {
-        const response = await fetch("/api/jobs/recent?limit=25", {
-            cache: "no-store",
-            headers: {
-                "Accept": "application/json",
-                "X-Requested-With": "fetch",
-            },
-        });
-        const data = await response.json();
-        if (!response.ok || !data || data.ok === false) {
-            return false;
-        }
-        const activeImportJob = (data.jobs || []).find(job => {
-            const type = String((job && job.job_type) || "").trim();
-            return ["recipe-import", "menu-import"].includes(type) && jobIsActive(job) && jobSourceUrls(job).length;
-        });
-        if (!activeImportJob) {
-            return false;
-        }
-        await reopenImportProgressFromJob(activeImportJob.id || activeImportJob.job_id);
-        return true;
-    } catch (err) {
-        return false;
-    }
+    // Never open a hidden import or a job from another tab on page startup.
+    const id = window.importResults?.resumeId();
+    if (id) await reopenImportProgressFromJob(id);
 }
 
 function scheduleExtractionProgressPoll(delay = 2000) {
@@ -71902,7 +71914,8 @@ function renderExtractionProgress(progress, options = {}) {
             ? 'Importing<br class="mobile-title-break"> Menu'
             : 'Extracting<br class="mobile-title-break"> Ingredients';
     }
-    status.textContent = progressStatusText(progress);
+    status.textContent = progress.import_summary?.title || progressStatusText(progress);
+    if (title && progress.import_summary) title.textContent = "Import results";
     summary.textContent = progress.summary || (
         isMenuExtract
             ? "Fetching menu, parsing structured items, and saving lightweight menu records."
@@ -71978,6 +71991,8 @@ function progressStatusText(progress) {
 }
 
 function updateExtractionActionButtons(progress) {
+    const spinner = document.getElementById("extractSpinner");
+    if (spinner) spinner.style.display = progress?.active ? "" : "none";
     const cancelBtn = document.getElementById("cancelExtractBtn");
     const redoBtn = document.getElementById("redoMissingExtractBtn");
 

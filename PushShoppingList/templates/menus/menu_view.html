@@ -20,6 +20,7 @@ data-viewer-user-id="{{ current_user.user_id if current_user else '' }}"
 {% set menu = menu_detail.menu %}
 {% set restaurant = menu_detail.restaurant %}
 {% block app_content %}
+    <section data-menu-import-book="{{ menu.cookbook_id }}" data-import-result hidden aria-label="Import summary"></section>
     <header class="restaurant-menu-hero">
         <nav class="restaurant-menu-actions" aria-label="Menu actions">
             <a href="{{ url_for('menu_bp.menus_page') }}">← Menus</a>

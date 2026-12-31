@@ -31,14 +31,29 @@
             else localStorage.setItem(key, value);
         } catch { /* The panel still works without browser persistence. */ }
     }
-    // Carry the selected chat forward from tabs opened before preferences persisted.
-    try {
-        const chat = sessionStorage.getItem(prefix + "chat");
-        if (chat !== null && remember("chat") == null) remember("chat", chat);
-        if (sessionStorage.getItem(prefix + "reopen") && remember("open") == null) remember("open", "yes");
-        sessionStorage.removeItem(prefix + "chat");
-        sessionStorage.removeItem(prefix + "reopen");
-    } catch { /* Session storage may be blocked. */ }
+    const preferences = window.assistantPreferences;
+    const view = preferences?.read() || {};
+    let pendingSync = false;
+    function saveView(changes) {
+        Object.assign(view, changes);
+        if (preferences) preferences.save(changes);
+        else {
+            if ("assistant_open" in changes) remember("open", changes.assistant_open ? "yes" : "no");
+            if ("assistant_chat" in changes) remember("chat", changes.assistant_chat);
+        }
+    }
+    // Only import this browser's legacy selection before the account has a saved view.
+    if (view.assistant_open == null && view.assistant_chat == null) {
+        let opened = remember("open"), chat = remember("chat");
+        try {
+            chat ??= sessionStorage.getItem(prefix + "chat");
+            if (!opened && sessionStorage.getItem(prefix + "reopen")) opened = "yes";
+        } catch { /* Browser storage is optional. */ }
+        const initial = {};
+        if (opened === "yes" || opened === "no") initial.assistant_open = opened === "yes";
+        if (chat === "" || (chat && /^[\w-]{22}$/.test(chat))) initial.assistant_chat = chat;
+        if (Object.keys(initial).length) saveView(initial);
+    }
     const routine = $("[data-routine]");
     routine.checked = remember("routine") === "yes";
     routine.onchange = () => remember("routine", routine.checked ? "yes" : null);
@@ -99,6 +114,7 @@
         $("[type=submit]").disabled = busy || !state || (!input.value.trim() && !file.files.length);
         input.style.height = "auto";
         input.style.height = Math.min(input.scrollHeight, window.innerHeight * .2) + "px";
+        if (pendingSync && !busy && !hasDraft()) restoreView();
     }
     async function run(label, action) {
         if (busy) return;
@@ -178,7 +194,7 @@
         for (const chat of state.chats) {
             const row = element("div","","aa-row");
             const select = button(chat.title, () => run("Opening chat…", async () => {
-                await load(chat.id);
+                await load(chat.id, true);
                 showHistory(false);
                 conversation.scrollTop = conversation.scrollHeight;
             }), "aa-chat");
@@ -187,7 +203,8 @@
                 if (!confirm("Delete this chat? Changes already made in AI Pantry will remain.")) return;
                 run("Deleting chat…", async () => {
                     await request("/forget",{chat:chat.id,confirm:true});
-                    await load(chat.id === state.chat ? "" : state.chat);
+                    if (chat.id === state.chat) await load("", true);
+                    else await load(state.chat);
                 });
             }, "");
             remove.setAttribute("aria-label","Delete chat " + chat.title);
@@ -259,14 +276,14 @@
         }
         conversation.scrollTop = conversation.scrollHeight;
     }
-    async function load(chat) {
+    async function load(chat, select=false) {
         const id = ++version;
+        if (select && chat !== view.assistant_chat) saveView({assistant_chat:chat});
         const args = new URLSearchParams({today:today()});
         if (chat != null) args.set("chat",chat);
         const response = await request("?"+args);
         if (version !== id) return;
         state = response;
-        remember("chat",state.chat);
         draw();
     }
     function clearPhoto() {
@@ -277,22 +294,22 @@
         $("[data-attachment] img").removeAttribute("src");
         ready();
     }
-    function closePanel() {
+    function closePanel(restore=false) {
         recognition?.abort();
         panel.hidden = true;
-        remember("open", "no");
+        if (!restore) saveView({assistant_open:false});
         if (location.hash === "#aiAssistant") {
             history.replaceState(history.state, "", location.pathname + location.search);
         }
         document.body.classList.remove("aa-open");
         triggers.forEach(t => t.setAttribute("aria-expanded","false"));
-        if (opener?.isConnected) opener.focus({preventScroll:true});
+        if (!restore && opener?.isConnected) opener.focus({preventScroll:true});
     }
     function openPanel(trigger, restore=false) {
         if (busy && !panel.hidden) return;
         opener = trigger;
         if (!restore) {
-            remember("open", "yes");
+            saveView({assistant_open:true});
             document.querySelector("[data-app-mobile-nav-close]")?.click();
         }
         document.body.classList.add("aa-open");
@@ -300,11 +317,11 @@
         triggers.forEach(t => t.setAttribute("aria-expanded","true"));
         showHistory(false);
         if (!busy) run("Loading your workspace…", async () => {
-            await load(remember("chat") ?? state?.chat);
+            await load(hasDraft() && state ? state.chat : view.assistant_chat);
         }).then(() => { if (!restore && !panel.hidden && !mobile.matches) input.focus(); });
     }
     triggers.forEach(t => t.addEventListener("click", () => panel.hidden ? openPanel(t) : closePanel()));
-    $("[data-close]").onclick = closePanel;
+    $("[data-close]").onclick = () => closePanel();
     $("[data-history]").onclick = () => showHistory(archive.hidden);
     $("[data-return]").onclick = () => showHistory(false);
     $("[data-new]").onclick = () => run("Starting chat…",async () => {
@@ -312,7 +329,7 @@
         clearPhoto();
         input.value = "";
         showHistory(false);
-        await load("");
+        await load("", true);
     });
     $("[data-photo]").onclick = () => file.click();
     $("[data-remove-photo]").onclick = clearPhoto;
@@ -346,6 +363,7 @@
             };
             listener.onend = () => {
                 recognition = null;
+                ready();
                 voice.setAttribute("aria-pressed","false");
                 voice.setAttribute("aria-label","Dictate a message");
             };
@@ -367,7 +385,7 @@
             const result = await request("/message",data);
             input.value = "";
             clearPhoto();
-            await load(result.chat);
+            await load(result.chat, true);
             if (result.applied) changed(state.turns.at(-1)?.receipt);
             if (result.navigate) navigate(result.navigate);
         }).then(() => {if (!panel.hidden && !mobile.matches) input.focus();});
@@ -392,6 +410,23 @@
         if (location.hash === "#aiAssistant" && panel.hidden) openPanel();
         if (!panel.hidden) prompts();
     });
+    function hasDraft() {
+        return !!(input.value || file.files.length || recognition);
+    }
+    function restoreView() {
+        pendingSync = busy || hasDraft();
+        if (pendingSync) return;
+        if (!view.assistant_open) {
+            if (!panel.hidden) closePanel(true);
+        } else if (panel.hidden || (view.assistant_chat != null && state?.chat !== view.assistant_chat)) {
+            openPanel(null, true);
+        }
+    }
+    panel.addEventListener("assistant:sync", ({detail}) => {
+        if (view.assistant_open === detail.assistant_open && view.assistant_chat === detail.assistant_chat) return;
+        Object.assign(view, detail);
+        restoreView();
+    });
     if (location.hash === "#aiAssistant") openPanel();
-    else if (remember("open") === "yes") openPanel(null, true);
+    else restoreView();
 })();

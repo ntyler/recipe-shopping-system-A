@@ -995,6 +995,9 @@ def job_for_client(job, include_input=False, existing_recipe_urls=None):
         **model_details,
     }
 
+    if status in TERMINAL_JOB_STATUSES and input_payload.get("import_origin"):
+        from .import_result_service import import_summary
+        payload["import_summary"] = import_summary(job)
     if include_input:
         payload["input_payload"] = job.get("input_payload") or {}
 

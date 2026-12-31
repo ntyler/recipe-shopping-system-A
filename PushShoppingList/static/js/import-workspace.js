@@ -6,6 +6,7 @@
     const images = ".jpg,.jpeg,.png,.webp,.gif,.heic,.heif,.bmp,.tiff,.tif,.avif,.mpo";
     const documents = ".pdf,.doc,.docx,.txt,.md";
     let activePage;
+    let origin = "import";
     let selected;
     let previewUrl;
     let busy = false;
@@ -386,14 +387,34 @@
     });
     window.importWorkspace = {
         destinationChanged,
-        open(page) {
-            if (page === home) return refresh();
+        origin: () => origin,
+        open(page, from) {
+            const link = new URL(location.href);
+            const entry = from || link.searchParams.get("import_from");
+            if (entry) origin = ["cookbook", "menus"].includes(entry) ? entry : "import";
+            if (link.searchParams.has("import_from")) {
+                // A standalone cookbook crosses a document boundary. Restore its
+                // explicit destination even when browser storage is unavailable.
+                if (origin === "cookbook" && link.searchParams.has("import_book")) {
+                    setImportCookbookDestination({cookbookId:link.searchParams.get("import_book"),
+                        cookbookName:link.searchParams.get("import_name")});
+                }
+                for (const key of ["import_from", "import_book", "import_name"]) link.searchParams.delete(key);
+                window.history.replaceState(window.history.state, "", link);
+            }
+            if (page === home) {
+                window.importResults?.display(home.querySelector("[data-import-result]"));
+                return refresh();
+            }
             activePage = page;
             page.querySelector("[data-import-destination]")?.append(importCookbookSelector());
             destinationChanged(currentImportCookbookDestination());
             updateButton(page);
         },
-        leave(page) {
+        leave(page, next) {
+            if (!next?.classList.contains("im-page")) origin = "import";
+            if (page === home) return;
+            window.importResults?.leave();
             updateSuggestion = null;
             page.querySelector(".im-restaurant")?.remove();
             if (sheet.open) sheet.close();

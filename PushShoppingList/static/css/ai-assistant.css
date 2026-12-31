@@ -59,7 +59,8 @@
 #aiAssistant .aa-preview li:last-child { border: 0; }
 #aiAssistant :is(.aa-link,.aa-options button) { border: var(--aa-line); padding: 8px 12px; color: var(--app-text-strong); }
 #aiAssistant .aa-options { flex-wrap: wrap; margin-top: 9px; }
-#aiAssistant [role=alert], #aiAssistant .aa-failed { color: var(--app-danger); font-size: 14px; overflow-wrap: anywhere; margin-bottom: 8px; }
+#aiAssistant .pref-status:not(.pref-error) { display: none; }
+#aiAssistant [role=alert], #aiAssistant .aa-failed, #aiAssistant .pref-error { color: var(--app-danger); font-size: 14px; overflow-wrap: anywhere; margin-bottom: 8px; }
 #aiAssistant .aa-applied { color: var(--aa-accent); font-weight: 600; }
 #aiAssistant footer { flex: none; padding: 10px 16px 14px; }
 #aiAssistant form { padding: 10px; border-radius: 14px; border: 1px solid var(--app-border); background: var(--app-surface-soft); }
