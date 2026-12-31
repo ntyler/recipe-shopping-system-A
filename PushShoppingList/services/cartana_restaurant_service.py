@@ -25,6 +25,40 @@ def _obj(value):
     return value if isinstance(value, dict) else {}
 
 
+def _image_url(source, key, image_id):
+    value = str(image_id or "")
+    if not re.fullmatch(r"[\w-]{1,64}", value) or value.lower() in {"null", "none", "0"}:
+        return ""
+    return urljoin(source, "/rs/imageDownloadAction.action") + "?" + urlencode({
+        "imagesListIdIn": value, "restaurantIdIn": key, "imageSize": "large",
+    })
+
+
+def _branches(payload, requested_id):
+    for row in payload.get("restaurantList") or []:
+        obj = _obj(_obj(row).get("resObj"))
+        business = _obj(obj.get("restaurant"))
+        key = str(business.get("restaurantId") or _obj(row).get("restaurantId") or "")
+        if not re.fullmatch(r"RES[\w-]{1,64}", key, re.I) or (requested_id and key != requested_id):
+            continue
+        if not isinstance(business.get("name"), str) or not business["name"].strip() or row.get("restaurantId", key) != key:
+            continue
+        yield key, row, obj, business, _obj(obj.get("restaurantDetail"))
+
+
+def branch_cover_urls(payload, source, requested_id=""):
+    """Only offer the gallery for an unambiguous branch, with the icon last."""
+    branches = list(_branches(payload, requested_id))
+    if len(branches) != 1:
+        return []
+    key, _, _, _, details = branches[0]
+    icon = details.get("iconImage")
+    images = details.get("imageList")
+    gallery = [item for item in images if str(item) != str(icon)] if isinstance(images, list) else []
+    urls = (_image_url(source, key, item) for item in [*gallery, icon])
+    return list(dict.fromkeys(url for url in urls if url))[:8]
+
+
 def _flag(value):
     if isinstance(value, bool):
         return value
@@ -90,15 +124,7 @@ def branch_records(payload, source, requested_id=""):
     for item in payload.get("websiteConfigList") or []:
         config.update(_obj(_obj(_obj(item).get("websiteData")).get("websiteFeatureConfig")))
     records = []
-    for row in payload.get("restaurantList") or []:
-        obj = _obj(_obj(row).get("resObj"))
-        business = _obj(obj.get("restaurant"))
-        details = _obj(obj.get("restaurantDetail"))
-        key = str(business.get("restaurantId") or _obj(row).get("restaurantId") or "")
-        if not re.fullmatch(r"RES[\w-]{1,64}", key, re.I) or (requested_id and requested_id != key):
-            continue
-        if not isinstance(business.get("name"), str) or not business["name"].strip() or row.get("restaurantId", key) != key:
-            continue
+    for key, row, obj, business, details in _branches(payload, requested_id):
         website = str(details.get("websiteUrl") or payload.get("hostName") or "").strip()
         if website and "://" not in website:
             website = "https://" + website
@@ -143,10 +169,8 @@ def branch_records(payload, source, requested_id=""):
             fields[name] = value if value is not None else enabled
             if value is not None and enabled is not None and enabled != value:
                 uncertain.add(name)
-        icon = str(details.get("iconImage") or "")
-        if re.fullmatch(r"[\w-]{1,64}", icon) and icon.lower() not in {"null", "none", "0"}:
-            fields["image_url"] = urljoin(source, "/rs/imageDownloadAction.action") + "?" + urlencode({
-                "imagesListIdIn": icon, "restaurantIdIn": key, "imageSize": "large",
-            })
+        icon = _image_url(source, key, details.get("iconImage"))
+        if icon:
+            fields["image_url"] = icon
         records.append((fields, uncertain))
     return records

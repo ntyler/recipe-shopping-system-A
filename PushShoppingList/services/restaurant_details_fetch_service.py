@@ -1314,11 +1314,10 @@ def _discovery_sources(record):
     return ordered
 
 
-def cartana_locations(html, url, force=False):
-    """Return None for ordinary pages. Never mistake the ordering site's legal text for branch facts."""
+def _cartana_company(html, url, force=False):
     endpoint = cartana_restaurant_service.company_url(html, url)
     if not endpoint:
-        return None
+        return None, ""
     raw, _ = fetch_public_restaurant_page(endpoint, force=force, public_json=True)
     try:
         payload = json.loads(raw)
@@ -1330,6 +1329,27 @@ def cartana_locations(html, url, force=False):
     if not requested:
         selected = re.search(r"""showRestaurantObj\(\s*['"](RES[\w-]+)['"]\s*\)""", html)
         requested = selected.group(1) if selected else ""
+    return payload, requested
+
+
+def cartana_cover_urls(html, url, menu_url):
+    payload, requested = _cartana_company(html, url)
+    if not payload:
+        return []
+    if not requested and menu_url:
+        try:
+            if urlparse(menu_url).hostname == urlparse(url).hostname:
+                requested = extract_cartana_restaurant_id(menu_url)
+        except ValueError:
+            return []
+    return cartana_restaurant_service.branch_cover_urls(payload, url, requested)
+
+
+def cartana_locations(html, url, force=False):
+    """Return None for ordinary pages. Never mistake the ordering site's legal text for branch facts."""
+    payload, requested = _cartana_company(html, url, force)
+    if payload is None:
+        return None
     records = cartana_restaurant_service.branch_records(payload, url, requested)
     if not records:
         raise RestaurantFetchError("no_branch", "The ordering site didn't identify this location. Try a branch link or screenshot.")

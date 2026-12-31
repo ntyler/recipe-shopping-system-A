@@ -131,7 +131,7 @@ def update_banner(cookbook_id, *, favorite=None, cover=None, collage=False):
 def website_cover(source, start):
     """Preview only images discovered on the saved site. Never fetch a client-supplied URL."""
     from bs4 import BeautifulSoup
-    from .restaurant_details_fetch_service import RestaurantFetchError, fetch_public_restaurant_page
+    from .restaurant_details_fetch_service import RestaurantFetchError, cartana_cover_urls, fetch_public_restaurant_page
 
     urls = []
     hero = source.get("hero_image_url")
@@ -141,23 +141,27 @@ def website_cover(source, start):
     if site:
         try:
             html, metadata = fetch_public_restaurant_page(site)
+            base = metadata.get("url") or site
+            for candidate in cartana_cover_urls(html, base, source.get("source_menu_url")):
+                if candidate not in urls and len(urls) < 8:
+                    urls.append(candidate)
         except RestaurantFetchError as exc:
             if not urls:
                 raise ValueError(str(exc)) from exc
         else:
             soup = BeautifulSoup(html, "html.parser")
             for tag in soup.select('meta[property="og:image"], meta[name="twitter:image"]') + soup.select("img"):
+                if len(urls) >= 8:
+                    break
                 src = tag.get("content") or tag.get("data-src") or tag.get("src")
                 if not src or any(word in src.lower() for word in ("logo", "favicon", ".svg", "pixel.gif")):
                     continue
                 try:
-                    url = urljoin(metadata.get("url") or site, src)
+                    url = urljoin(base, src)
                     if urlsplit(url).scheme in ("https", "http") and url not in urls:
                         urls.append(url)
                 except ValueError:
                     continue
-                if len(urls) >= 8:
-                    break
     # Use the same public URL, redirect, size and robots checks as restaurant autofill.
     for index in range(start, min(start + 3, len(urls))):
         try:

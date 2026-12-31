@@ -84,7 +84,45 @@ def test_cover_uses_selected_menu_before_recipes_exist(vel, cover_provider):
     assert "Tom yum" in cover_provider[0][1]
 
 
-def test_zero_recipe_restaurant_in_browser(vel, rules_app, cover_provider, monkeypatch):
+@pytest.fixture
+def gallery(vel, monkeypatch):
+    redirect = '<meta http-equiv="refresh" content="2; URL=../rs/index_home.action?pageType=D">'
+    branches = [dict(restaurantId="RES12", resObj={
+        "restaurant": {"name": "Vel Asian Cuisine"},
+        "restaurantDetail": {"iconImage": "1", "imageList": ["1", "2", "2", "unsafe/id"]},
+    })]
+    original = fetch.fetch_public_restaurant_page
+
+    def dynamic_site(url, **kwargs):
+        if url == SITE:
+            return redirect, {"url": SITE}
+        if url == SITE + "rs/getCompanyInfo_home.action":
+            assert kwargs["public_json"]
+            return json.dumps({"restaurantList": branches}), {"url": url}
+        for key, photo in (("2", "dish.jpg"), ("1", "dinner.jpg")):
+            if url == SITE + f"rs/imageDownloadAction.action?imagesListIdIn={key}&restaurantIdIn=RES12&imageSize=large":
+                return original(SITE + photo, **kwargs)
+        pytest.fail(f"Unexpected gallery request {url}")
+
+    monkeypatch.setattr(fetch, "fetch_public_restaurant_page", dynamic_site)
+    return branches, redirect
+
+
+def test_website_cover_matches_only_one_branch(vel, gallery):
+    branches, redirect = gallery
+    url = vel.get(DETAIL).json["banner"]["website"]
+    first = vel.post(url, json={})
+    assert first.mimetype == "image/webp" and first.headers["X-Next-Image"] == "1"
+    assert vel.post(url, json={"start": 1}).mimetype == "image/webp"
+    branches.append(dict(branches[0], restaurantId="RES13"))
+    assert vel.post(url, json={}).status_code == 422
+    assert not fetch.cartana_cover_urls(redirect, SITE, "https://other.test/rs/menu_home.action?resInput=RES12")
+    photos = fetch.cartana_cover_urls(redirect, SITE, SITE + "rs/menu_home.action?resInput=RES12")
+    assert len(photos) == 2 and "imagesListIdIn=2&restaurantIdIn=RES12" in photos[0]
+    assert not vel.get(DETAIL).json["banner"]["cover"]
+
+
+def test_zero_recipe_restaurant_in_browser(vel, rules_app, cover_provider, monkeypatch, gallery):
     monkeypatch.setattr(accounts, "ADMIN_EMAIL", "user-a@example.com")
     monkeypatch.setattr(routes, "cookbook_thumbnail", lambda *args: {"src": "/static/images/ai-pantry-home-hero__card.webp"})
     cookie = vel.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
