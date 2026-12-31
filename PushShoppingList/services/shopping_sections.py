@@ -240,9 +240,11 @@ def decorate(rows, record, *, project=True):
                 row["section_confirmed"] = True
             if row["name"] in labels:
                 row.update(labels[row["name"]])
-        if overrides or record.get("section_modes") or approved:
+        if overrides or record.get("section_modes") or approved or record.get("preferred_stores"):
             target = dict(row, ids=[row["id"]]) if row.get("id") else row
             key = quantity_key(target, list_id)
+            if key in record.get("preferred_stores", {}):
+                row["store"] = record["preferred_stores"][key]
             if key in approved:
                 row["display_name"] = approved[key][1]
                 row["master_ids"] = [approved[key][0]]
@@ -336,14 +338,19 @@ def apply(record, items, requested):
                 or change.get("suggested") != move["section"]):
             raise ValueError("Review the suggested sections again.")
         targets[move["id"]] = dest
+    place_groups(record, items, targets, plan["sections"])
+
+
+def place_groups(record, items, targets, sections):
     if record["id"] == "current":
         groups = _groups(record, items)
-        by_name = {totals.key(groups[uid]["name"]): dest for uid, dest in targets.items()}
+        by_name = {totals.key(name): dest for uid, dest in targets.items()
+                   for name in groups[uid].get("members", [groups[uid]["name"]])}
         # Move only selected native lines. Avoid sorting unrelated sections,
         # merging duplicate names or moving package labels under a new heading.
         from .shopping_workspace import package_line
         packages = {package_line(p) for p in record.get("packages", {}).values()}
-        rank = {s["key"].casefold(): i for i, s in enumerate(plan["sections"])}
+        rank = {s["key"].casefold(): i for i, s in enumerate(sections)}
         blocks, additions = [("", [])], {}
         for line in items:
             if is_section_header(line):

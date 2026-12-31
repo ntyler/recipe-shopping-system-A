@@ -23947,7 +23947,7 @@ function setCurrentRecipesAiInferredBadgeHidden(hidden, options = {}) {
 
 function restoreCurrentRecipesAiInferredBadgeSetting() {
     return setCurrentRecipesAiInferredBadgeHidden(
-        safeStorageGet(localStorage, CURRENT_RECIPES_HIDE_AI_INFERRED_BADGE_KEY) === "1",
+        safeStorageGet(localStorage, CURRENT_RECIPES_HIDE_AI_INFERRED_BADGE_KEY) !== "0",
         { persist: false }
     );
 }

@@ -340,13 +340,23 @@ def _positive_stock(value):
         return False
 
 
+def project_checks(record, item):
+    item["checked"] = record.get("checked", {}).get(item["id"]) is True
+    if record.get("source_checks") and item.get("sources"):
+        from .shopping_workspace import key
+        flags = [record["source_checks"].get(key("contribution", src["id"], item["id"]), item["checked"])
+                 for src in item["sources"]]
+        item["checked"] = all(flags)
+        if any(flags) and not all(flags):
+            item["mixed"] = True
+
+
 def _list_detail(record):
     items = _aggregate(record.get("contributions", []))
     from PushShoppingList.services.shopping_workspace import package_line
     for row in record.get("packages", {}).values():
         items.append(dict(id=row["id"], name=package_line(row), quantity=str(row["quantity"])+" pkg",
                           sources=[], amount_unspecified=False))
-    checked = record.get("checked", {})
     rules = food.load_food_rules(list_id=record["id"])
     composition = {}
     for source in record.get("contributions", []):
@@ -357,7 +367,7 @@ def _list_detail(record):
             {"ingredient": item["name"], "components": composition.get(item["id"], [])}, rules)["marker"]
         if marker:
             item["rule_warning"] = marker
-        item["checked"] = checked.get(item["id"]) is True
+        project_checks(record, item)
         item["pantry_matches"] = []
     from .shopping_totals import groups, purchase_rows
     from .shopping_sections import decorate
@@ -501,6 +511,10 @@ def set_shopping_plan_item_checked(list_id, item_id, checked):
         if record is None or item_id not in {item["id"] for item in _list_detail(record)["items"]}:
             raise ShoppingPlanError("That shopping-list item was not found.", 404)
         record.setdefault("checked", {})[item_id] = checked
+        if record.get("source_checks"):
+            from .shopping_workspace import key
+            for source in record["contributions"]:
+                record["source_checks"].pop(key("contribution", source["id"], item_id), None)
         _save(stored)
         return _list_detail(record)
 

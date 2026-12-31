@@ -78,7 +78,8 @@
     let state, ticket=0;
     const find=s=>dialog.querySelector(s);
     const checked = name => localStorage.getItem('item-checked:'+name.trim().toLowerCase().replace(/\s+/g,' '))==='1';
-    const rowChecked = row=>!row.purchased && (state.context.list==='current'&&!row.retail?row.members.every(checked):row.checked);
+    const rowChecked = row=>!row.purchased && (state.context.selected || (state.context.list==='current'
+        ? row.retail ? !!row.package_member && checked(row.package_member) : row.members.every(checked) : row.checked));
     function frame(title,content,buttons='',sub=state.data?.title||'') {
         dialog.innerHTML=`<header><div><h2 id="pbHeading">${esc(title)}</h2><small>${esc(sub)}</small></div>
             ${action('close','×','aria-label="Close"')}</header>
@@ -267,6 +268,7 @@
             const result=await api(request);
             updated();
             const event=result.event;
+            if (s.context.selected) window.dispatchEvent(new Event('shopping-selection-purchased'));
             if(s!==state||!dialog.open)return;
             const label={purchase:'Purchases added',cook:'Cooking recorded',correct:'Pantry updated',waste:'Waste recorded',used:'Usage recorded',policy:'Preference updated'}[kind];
             const lines=event.lines.map(item=>`<div class="pb-result"><strong>${esc(item.name)}</strong><span>${esc(item.policy?
@@ -372,5 +374,5 @@
         const list=btn.dataset.list||btn.closest('[data-st-list]')?.dataset.stList;
         if(list)open({list},pb,key);
     });
-    window.PantryShopping={filter,visible,caption,details,cook:ctx=>open(ctx,'cook'),finish:list=>open({list},'finish')};
+    window.PantryShopping={filter,visible,caption,details,cook:ctx=>open(ctx,'cook'),finish:(list,selected)=>open({list,selected},'finish')};
 })();

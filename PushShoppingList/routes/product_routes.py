@@ -48,7 +48,10 @@ def shopping_workspace():
             return jsonify(ok=False, error="Invalid shopping action."), 400
     try:
         view = request.args.get("view") if body is None else ""
-        if body and body.get("action") == "preview_items":
+        if body and body.get("action") in ("selection_index", "selection_review", "selection_apply"):
+            from PushShoppingList.services.shopping_selection import execute
+            data = execute(body, uid)
+        elif body and body.get("action") == "preview_items":
             # Stateless parsing only. Commit rechecks list, revision and duplicates.
             from PushShoppingList.services.shopping_editor import preview_items
             data = preview_items(body)

@@ -289,6 +289,10 @@ def include_current_amounts(rows, *, document=None, editing=False, only=None, in
                 index = next(iter(matches))
             if index in targets:
                 quantities.setdefault(index, []).append(source)
+    if document is None:
+        document = plans.load_shopping_plans()
+    record = next((r for r in document["lists"] if r["id"] == "current"), {})
+    edits = record.get("shopping_source_edits")
     scope = summaries.scope(unit_registry_payload(), repr(YIELDS))
     for index, row in enumerate(rows):
         if index not in targets:
@@ -301,6 +305,9 @@ def include_current_amounts(rows, *, document=None, editing=False, only=None, in
                     sources.append(dict(ingredient=name, quantity=""))
         elif any(s.get("manual") for s in sources):
             sources = [s for s in sources if s.get("manual") or s.get("meal_plan_source_id")]
+        if edits:
+            from .shopping_selection import apply_source_edits
+            sources = apply_source_edits(row, sources, edits)
         # Keep navigation metadata out of quantity hashes and saved estimate versions.
         master_ids = {key for source in sources for key in source.get("master_ids", [])}
         if master_ids:
@@ -348,16 +355,17 @@ def current_item_count(items, item_state):
     return len(shopping_totals.current_groups(items, item_state))
 
 
-def hydrate_cart(data):
+def hydrate_cart(data, inputs=None):
     """Keep native rows for By item and Freehand. Purchase totals are display-only."""
-    inputs = {}
+    if inputs is None:
+        inputs = {}
     rows = data["rows"]
     include_current_amounts(rows, inputs=inputs)
     if any(r.get("extra_number") for r in rows):
         data["purchases"] = shopping_totals.purchase_groups(rows, inputs, products.load_item_state())
 
 
-def workspace(body=None, *, include_amounts=False, review_list=None):
+def workspace(body=None, *, include_amounts=False, review_list=None, selection_inputs=None):
     # Keep lock ordering identical to meal-plan additions and legacy edits.
     with shopping.SHOPPING_LIST_LOCK, plans.SHOPPING_PLAN_LOCK:
         doc = plans.load_shopping_plans()
@@ -422,15 +430,17 @@ def workspace(body=None, *, include_amounts=False, review_list=None):
                 raise
         packages = record.get("packages", {})
         rows = [dict(row, checked=record.get("checked", {}).get(uid, False)) for uid, row in packages.items()]
-        inputs = {} if include_amounts else None
+        inputs = selection_inputs if selection_inputs is not None else ({} if include_amounts else None)
         state = None
         if active == "current":
             state = products.load_item_state()
+            for package in rows:
+                package["package_member"] = package_line(package)
             rows = list(current_rows(items, rows, state))
         else:
             items_for_plan = plans._aggregate(record["contributions"])
             for item in items_for_plan:
-                item["checked"] = record.get("checked", {}).get(item["id"], False)
+                plans.project_checks(record, item)
             rows.extend(shopping_totals.saved_groups(items_for_plan, record["contributions"],
                                                      include_amounts=include_amounts, inputs=inputs))
             if include_amounts:

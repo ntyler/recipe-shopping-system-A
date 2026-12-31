@@ -62,7 +62,7 @@
             ["shoppingTwoFactorPanelReturn", "recipe-edit-page-return-state", "recipe-edit-pending-action",
                 "shopping-post-auth-home-reset", "shopping-auth-collapse-all-active"]
                 .forEach((name) => sessionStorage.removeItem(name));
-            const prefixes = ["extract_closed_", "extract_refreshed_", "item-checked:", "recipe-task-checked:"];
+            const prefixes = ["extract_closed_", "extract_refreshed_", "item-checked:", "shopping-partial:", "recipe-task-checked:"];
             const scoped = Object.keys(localStorage).filter((name) => prefixes.some((p) => name.startsWith(p)));
             ["scrollY", "user-account-open-panel", "user-account-settings-open", "store-open-panels",
                 "shopping-view", "import-recipe-cookbook-destination", "recipe-image-progress-event",

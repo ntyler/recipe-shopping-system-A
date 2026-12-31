@@ -118,7 +118,8 @@
                 aria-label="Edit manual addition of ${esc(source.quantity)} ${esc(row.display_name || row.name)}">Edit</button>` : '';
             const original = source.ingredient && source.ingredient.toLowerCase()!==row.name.toLowerCase();
             const notes = sourceNotes(source);
-            return `<li><span>${link}${editAddition}${original?`<small>${esc(source.ingredient)}</small>`:''}</span>
+            const sourceKey = source.addition?.source || source.plan_ref || source.url || '';
+            return `<li data-pick-ref="${esc(sourceKey)}"><span>${link}${editAddition}${original?`<small>${esc(source.ingredient)}</small>`:''}</span>
                 <span>${esc(source.display_quantity || source.quantity)}${notes?`<small>${esc(notes)}</small>`:''}${source.note?`<em>${esc(source.note)}</em>`:''}</span></li>`;
         }).join('')}</ul>${total}${window.PantryShopping?.details(pantry)||''}</div>`;
         return {amount, details};
@@ -168,7 +169,7 @@
         if (!label) return;
         const checks = [...group.querySelectorAll('input[type=checkbox]')];
         const checked = checks.filter(c=>c.checked).length;
-        const state = checked===checks.length ? 'Checked' : checked ? 'Partly checked' : checks.length+' entries';
+        const state = checked===checks.length ? 'Checked' : checked || checks.some(c=>c.indeterminate) ? 'Partly checked' : checks.length+' entries';
         label.textContent = state + (group.querySelector('.food-rule-marker,.pp-warning') ? ' · Food Review' : '');
     }
     document.addEventListener('change',event=>{
@@ -227,9 +228,9 @@
             const members = row.ids.map(id=>byId.get(id));
             const controls = members.map(i=>renderItem(members.length===1 ?
                 {...list.items[i],master_ids:row.master_ids,has_linked:row.sources?.some(s=>!s.addition)} : list.items[i],i,true)).join('');
-            if (members.length===1) return `<div class="st-group"><div class="st-summary">${controls}${amount}</div>${details}</div>`;
+            if (members.length===1) return `<div class="st-group" data-pick-key="${esc(row.pantry?.key)}"><div class="st-summary">${controls}${amount}</div>${details}</div>`;
             const checked = members.filter(i=>list.items[i].checked).length;
-            return `<div class="st-group"><div class="st-summary"><strong>${window.IngredientLinks?.markup(row.display_name || row.name,row) || esc(row.display_name || row.name)}</strong>${window.ShoppingSections?.marker(row)||''}
+            return `<div class="st-group" data-pick-key="${esc(row.pantry?.key)}"><div class="st-summary"><strong>${window.IngredientLinks?.markup(row.display_name || row.name,row) || esc(row.display_name || row.name)}</strong>${window.ShoppingSections?.marker(row)||''}
                 <small data-st-status>${checked===members.length?'Checked':checked?'Partly checked':members.length+' entries'}</small>${amount}</div>
                 ${details}<div class="st-members">${controls}</div></div>`;
         }

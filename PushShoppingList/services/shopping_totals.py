@@ -364,7 +364,7 @@ def saved_groups(items, contributions, *, include_amounts=True, inputs=None):
         members = group.pop("members")
         group["ids"] = [m["id"] for m in members]
         group["checked"] = all(m.get("checked") for m in members)
-        group["mixed"] = not group["checked"] and any(m.get("checked") for m in members)
+        group["mixed"] = not group["checked"] and any(m.get("checked") or m.get("mixed") for m in members)
         if not include_amounts:
             rows.append(group)
             continue

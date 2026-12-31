@@ -216,6 +216,7 @@
     }
     async function loadLists(s, id = '') {
         s.controller?.abort(); const controller = s.controller = new AbortController();
+        s.dialog.selection?.cancel();
         s.id = id;
         status(s.dialog, '[data-meal-shopping-lists-status]', 'Loading shopping lists…');
         const root = node(s.dialog, '[data-meal-shopping-lists-content]');
@@ -226,7 +227,7 @@
             s.list = data.list || null;
             status(s.dialog, '[data-meal-shopping-lists-status]');
             if (s.list) {
-                const renderItem = (item,index,hasSummary=false) => `<div class="meal-shopping-source">
+                const renderItem = (item,index,hasSummary=false) => `<div class="meal-shopping-source" data-pick-item="${escape(item.id)}">
                         <input type="checkbox" aria-label="${escape(item.display_name || item.name)}" data-shopping-checked="${index}" ${item.checked ? 'checked' : ''}>
                         <span><strong>${window.IngredientLinks?.markup(item.display_name || item.name,item) || escape(item.display_name || item.name)}</strong>${window.ShoppingSections?.marker(item)||''}${hasSummary?'':`<small>${escape(item.quantity || 'As needed')}</small>`}
                         ${item.rule_warning?`<small class="pp-warning">${escape(item.rule_warning)}</small>`:""}</span>
@@ -234,7 +235,7 @@
                 const heading = `<button type="button" data-shopping-list-back>← All saved lists</button><h4>${escape(s.list.name)}</h4>
                     <button type="button" data-shop="edit-list" data-list="${escape(s.list.id)}">Edit list</button>`;
                 if (window.ShoppingTotals) {
-                    root.innerHTML = heading;
+                    root.innerHTML = heading + (window.ShoppingSelection?.startButton || '');
                     window.ShoppingTotals.saved(s.list,renderItem,root);
                 } else {
                     root.innerHTML = heading + '<div class="meal-shopping-list-editor">' +
@@ -259,6 +260,11 @@
         const dialog = document.getElementById('mealPlanShoppingListsDialog'); if (!dialog || listsState?.saving) return;
         listsState?.controller?.abort();
         const s = listsState = {dialog,opener,id};
+        dialog.selection ||= window.ShoppingSelection?.attach(dialog,{
+            cards:'.st-group[data-pick-key], .meal-shopping-list-editor > [data-pick-item]',modal:dialog,
+            list:()=>listsState?.id,mount:bar=>dialog.append(bar),
+            refresh:()=>{if (listsState) void loadLists(listsState,listsState.id);}
+        });
         dialog.onclick = event => {
             if (s.saving) return;
             const entry = event.target.closest('.meal-shopping-source');
@@ -295,6 +301,7 @@
     }
     function closeLists() {
         if (!listsState || listsState.saving) return false;
+        listsState.dialog.selection?.cancel();
         const s = listsState; listsState = null; s.controller?.abort(); s.dialog.close(); s.opener?.focus({preventScroll:true});
         return false;
     }
@@ -306,6 +313,9 @@
         } else void openLists(id,opener);
         return false;
     }
+    global.addEventListener?.('shopping-selection-restored',()=>{
+        if(listsState?.dialog.open && listsState.id) void loadLists(listsState, listsState.id);
+    });
     global.addEventListener?.('pantry-updated',()=>{
         if(listsState?.dialog.open && listsState.id) void loadLists(listsState, listsState.id);
     });

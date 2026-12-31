@@ -48,7 +48,7 @@
         clearTimeout(timer);
         // A modal makes the rest of the document inert, including the normal
         // history notice. Keep this same receipt and action reachable in Discover.
-        const host = find('#recipeDiscovery[open]') || document.body;
+        const host = find('#recipeDiscovery[open], #mealPlanShoppingListsDialog[open]') || document.body;
         if (notice.parentElement !== host) host.append(notice);
         notice.replaceChildren(make('span',text));
         if (run) notice.append(button(names[direction], () => {notice.hidden = true; run();}));
@@ -105,7 +105,8 @@
         return {area, record:area==='shopping' ? 'current' : undefined};
     }
     function draftView() {
-        const name = scope.area==='shopping' && !scope.drawer ? 'checks' : scope.area;
+        const name = scope.area==='shopping' && (!scope.drawer || scope.record==='current' && !adapters.get('shopping')?.()?.active)
+            ? 'checks' : scope.area;
         const data = name === 'recipe' ? window.recipeEditHistory?.workspace?.() : adapters.get(name)?.();
         if (data?.active && (data.exclusive || data.undo.length || data.redo.length || data.busy)) return data;
     }
@@ -246,6 +247,7 @@
         } else if (target.area === 'shopping') {
             window.dispatchEvent(new Event('recipe-cart-changed'));
             if (Number.isInteger(result.list_count)) document.querySelectorAll('[data-shopping-list-count]').forEach(el=>el.textContent=result.list_count);
+            window.dispatchEvent(new Event('shopping-selection-restored'));
             await Promise.all([window.shoppingList?.ready() && window.shoppingList.refresh(), window.shoppingWorkspace?.refresh()]);
         } else if (target.area==='preferences') {
             window.dispatchEvent(new CustomEvent('history-preferences',{detail:result.preferences}));
@@ -437,7 +439,12 @@
         const [,record,id] = marker ? JSON.parse(marker) : [];
         toast(text, "undo", id ? () => moveAddition(id, "undo", record, "planner") : null);
     }
-    window.workspaceHistory = {register,update,move,organized,mealPlanned,plannerSelectionSaved,get busy(){return busy;}};
+    function shoppingSelectionSaved(text, marker) {
+        if (marker === "unavailable") return;
+        const [,record,id] = marker ? JSON.parse(marker) : [];
+        toast(text, "undo", id ? () => moveAddition(id, "undo", record) : null);
+    }
+    window.workspaceHistory = {register,update,move,organized,shoppingSelectionSaved,mealPlanned,plannerSelectionSaved,get busy(){return busy;}};
     for (const btn of group.querySelectorAll('[data-history-step]')) btn.onclick = ()=>move(btn.dataset.historyStep);
     toggle.onclick = () => {
         if (!panel.hidden) return close();

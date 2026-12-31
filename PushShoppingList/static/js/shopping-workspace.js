@@ -90,6 +90,7 @@
         editOptions(false);
         if (!drawer) return;
         if (drawer === review && review.hasAttribute('open')) return;
+        if (drawer===cart) selection.cancel();
         drawer.hidden = true;
         drawer = null;
         opener.setAttribute('aria-expanded','false');
@@ -168,6 +169,7 @@
             e.preventDefault();
             e.stopImmediatePropagation();
             if (editor) return editor.back();
+            if (selection.active()) return selection.cancel();
             close();
         }
         const panel = nav || (!shell.hasAttribute('data-dock') && drawer);
@@ -200,6 +202,11 @@
     product.className = 'shop-ui';
     const viewer = bell.dataset.viewer;
     const home = bell.dataset.home;
+    let filteredKeys = new Set();
+    const selection = window.ShoppingSelection.attach(cart,{
+        cards:'.shop-line[data-pick-key]',list:()=>state.active,
+        filtered:key=>filteredKeys.has(key),mount:bar=>cart.append(bar)
+    });
     const escape = value => String(value??'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
     const btn = (action,label,opts='')=>`<button type="button" data-shop="${action}" ${opts}>${escape(label)}</button>`;
     const heading = (title,symbol,actions="") => `<div class="shop-heading"><h2>${symbol?icon(symbol):''}${escape(title)}</h2>${actions}${btn('close','×','aria-label="Close '+escape(title)+'"')}</div>`;
@@ -254,6 +261,7 @@
                 rows.forEach((row,i)=>row.pantry=data.balances[i]);
             else delete data.balances;
         }
+        if (body?.action==='selection_apply') data.marker=res.headers.get('X-Edit-History');
         if(body?.section_moves) {
             const receipt=res.headers.get('X-Edit-History');
             if(receipt?.startsWith('[')) data.moveReceipt=JSON.parse(receipt)[2];
@@ -290,10 +298,11 @@
         return restore;
     }
     function checkedState(row) {
-        if (row.id || state.active!=='current') return row;
-        const names = row.members || [row.name];
+        if (state.active!=='current') return row;
+        const names = row.id?[row.package_member]:row.members || [row.name];
+        if (!names[0]) return row;
         const count = names.filter(name=>localStorage.getItem('item-checked:'+name.trim().toLowerCase().replace(/\s+/g,' '))==='1').length;
-        return {checked:count===names.length, mixed:count>0 && count<names.length};
+        return {checked:count===names.length, mixed:count>0 && count<names.length || names.some(window.ShoppingSelection.mixed)};
     }
     // Never pass a purchase summary to the editor or quantity correction APIs.
     function shoppingRows(data) {
@@ -319,6 +328,7 @@
             for (const v of data.offers) for (const key of v.ingredients) if (!ingredients.has(key)) ingredients.set(key,v);
             counts = new Map(data.rows.filter(r=>r.id).map(r=>[r.id,r.quantity]));
         }
+        if (state && (data.active!==state.active || changed)) selection.cancel();
         state=data;
         const rows = shoppingRows(state);
         const n = rows.filter(r=>!checkedState(r).checked).length;
@@ -457,7 +467,7 @@
             const image = v && Object.values(v.photos)[0];
             const metadata=[row.variant,row.size,row.label,status.checked?'Checked':status.mixed?'Partly checked':null].filter(Boolean);
             const summary = cartQuantity(row);
-            return header+`<div class="shop-line st-group${row.id?' shop-package':''}">${image?'<img decoding="async" data-cart-photo="'+escape(image)+'" alt="" referrerpolicy="no-referrer">':''}<div>
+            return header+`<div data-pick-key="${escape(row.pantry?.key)}" class="shop-line st-group${row.id?' shop-package':''}">${image?'<img decoding="async" data-cart-photo="'+escape(image)+'" alt="" referrerpolicy="no-referrer">':''}<div>
                 <div class="shop-line-name">${product?btn('product',title,'class="shop-link" data-id="'+product.id+'"')+
                     (row.id?'':window.IngredientLinks?.markup(title,row,'icon')||''):
                     '<strong>'+(window.IngredientLinks?.markup(title,row)||escape(title))+'</strong>'}${window.ShoppingSections.marker(row)}
@@ -485,6 +495,7 @@
                 </div>
             </div>`)+`<div class="shop-scroll" data-st-list="${escape(state.active)}"><div class="shop-controls">
             <select data-shop="list" aria-label="Active shopping list">${state.lists.map(l=>`<option value="${escape(l.id)}" ${l.id===state.active?'selected':''}>${escape(l.name)}</option>`).join('')}</select>
+            ${state.balances?.length?window.ShoppingSelection.startButton:''}
             ${controls||''}
             <button type="button" data-shop="location" class="shop-link shop-place" aria-haspopup="dialog">
                 ${icon('map-pin')}<span>${escape(state.home)} · ${methodName()}${store?'<small>'+escape([store.label,store.address].filter(Boolean).join(' · '))+'</small>':''}</span>
@@ -515,6 +526,8 @@
             }
         }
         const visible=lines.filter(({row})=>window.PantryShopping?.visible(row.pantry,state.active)!==false);
+        filteredKeys = new Set(visible.map(l=>l.row.pantry?.key));
+        selection.render();
         if (!visible.length && lines.length) host.innerHTML='<p class="shop-controls">No items match this filter.</p>';
         window.ShoppingTotals.stream(host,visible,line,()=>{
             for (let el=last?.nextElementSibling || host.firstElementChild; el; el=el.nextElementSibling) {
@@ -720,6 +733,20 @@
         } catch (error) { message(error.message); }
     }
     window.shoppingWorkspace={close,toggle,follow,refresh,
+        selectionMessage:message,
+        async selectionRequest(body) {
+            if (editor || busy) throw Error('Finish your shopping edits first.');
+            if (!state) await refresh();
+            if (!state) throw Error('Reopen the shopping list.');
+            return api('',body);
+        },
+        selectionSaved(data) {
+            channel?.postMessage('changed');
+            refreshFullList();
+            refresh();
+            if (window.workspaceHistory) window.workspaceHistory.shoppingSelectionSaved(data.message,data.marker);
+            else message(data.message);
+        },
         openCurrent() {
             if (drawer !== cart) toggle(cart,cartButton);
             if (state && state.active !== 'current') return write({action:'preferences',list:'current'});
@@ -771,6 +798,7 @@
         }
     });
     async function openEditor(trigger,quick) {
+        selection.cancel();
         if(editor || busy) return;
         const savedDialog=trigger.closest('#mealPlanShoppingListsDialog');
         if(savedDialog) {
@@ -810,7 +838,10 @@
                     if(data.active==='current') {
                         const removed=new Set(body.changes.filter(c=>['remove','manual_remove'].includes(c.kind)).map(c=>c.id));
                         for(const row of snapshot.rows) if(body.clear || removed.has(row.quantity_id)) {
-                            for(const n of row.members||[row.name]) localStorage.removeItem('item-checked:'+n.trim().toLowerCase().replace(/\s+/g,' '));
+                            for (const n of row.members||[row.package_member||row.name]) {
+                                window.ShoppingSelection.clear(n);
+                                localStorage.removeItem('item-checked:'+n.trim().toLowerCase().replace(/\s+/g,' '));
+                            }
                         }
                     }
                     display(data,true);
@@ -936,7 +967,7 @@
         const el=e.target.closest('[data-shop]');
         if (modal.contains(e.target) && e.target.closest('a')) modal.close();
         if (e.target.closest('[data-scan-recipe]')) sessionStorage.setItem('shop-scan:'+viewer,e.target.closest('a').href);
-        if (drawer && !editor && drawer!==review && !drawer.contains(e.target) && !modal.contains(e.target) && !e.target.closest('#notificationBell,.shop-cart,.shop-location,#pantryReconcile')
+        if (drawer && !editor && drawer!==review && !drawer.contains(e.target) && !modal.contains(e.target) && !e.target.closest('#notificationBell,.shop-cart,.shop-location,#pantryReconcile,.pick-dialog')
             && !shell.hasAttribute('data-dock')) close(false);
         if (!product.hidden && e.target.closest('[data-app-nav-link],.app-sidebar a,.app-mobile-bottom-nav a,.app-global-search-dropdown a')) {
             alternatives=null;
@@ -953,7 +984,11 @@
         }
     }
     addEntryPoints();
-    window.addEventListener('shopping-check-changed',()=>{ channel?.postMessage('changed'); refresh(); });
+    window.addEventListener('shopping-check-changed',()=>{
+        channel?.postMessage('changed');
+        if (drawer===cart && state && !editor) display(state,true);
+        refresh();
+    });
     document.addEventListener('change',event=>{
         if (state?.active==='current' && event.target.matches('.item-check')) display(state,true);
     });

@@ -84,7 +84,18 @@ def review(context, inventory):
                     retail=bool(row.get("id")),
                     mixed=row.get("mixed", False), package=row.get("size", "") if row.get("id") else "",
                     barcode=row.get("code", ""), sku=row.get("sku", ""), store=row.get("store", ""))
+        if row.get("id"):
+            line["package_member"] = shop.package_line(row)
         lines.append(line)
+    if "selected" in context:
+        selected = context["selected"]
+        if (cooking or not isinstance(selected, list) or not selected or not all(isinstance(k, str) for k in selected)
+                or len(set(selected)) != len(selected)):
+            raise ValueError("Choose shopping items to review.")
+        keys = set(selected)
+        lines = [line for line in lines if line["key"] in keys]
+        if len(lines) != len(keys) or any(line["purchased"] for line in lines):
+            raise pantry.InventoryConflict("An item changed or was already recorded. Review your purchases.")
     locations = pantry.pantry_storage_location_options_for_view(inventory=inventory)
     result = dict(title=title, lines=lines, lots=balance.lots, locations=locations)
     if cooking:

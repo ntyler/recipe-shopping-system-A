@@ -26,6 +26,7 @@
     const activeKey = scope + "active";
     let active = safeStorageGet(localStorage, activeKey) || "section";
     let data, pending, recipeLoad, editData, prices, markers, controller, epoch = 0;
+    let selection;
     let amountRequest = 0, initialAmounts;
     // The drawer and this page share the current-list projection on first paint.
     // Only hand off one in-flight or just-completed read, never a previous list.
@@ -95,6 +96,14 @@
         const pantry = find(".move-bought-pantry-btn");
         if (pantry) page.querySelector(".sl-tools .view-control-row").append(pantry);
         root.dataset.lazyLoaded = "1";
+        toolsReady.then(()=>{
+            find(".sl-meta span").insertAdjacentHTML("afterend",window.ShoppingSelection.startButton);
+            selection=window.ShoppingSelection.attach(root,{
+                cards:".sl-block, .recipe-ingredient-row[data-key]",list:()=>"current",scroller:scroll,
+                matches:()=>active==="recipe"?null:list(active).matches,
+                mount:bar=>root.append(bar)
+            });
+        });
         search = find("input[type=search]");
         sort = find(".sl-filter select");
         count = find(".sl-meta span");
@@ -174,37 +183,22 @@
         restoreViewBehaviorSettings();
     }
 
-    let checks;
-    function syncChecks(input, replay=false) {
-        const key = input.closest(".row").dataset.key;
-        if (!replay && window.workspaceHistory) {
-            checks ||= createEditHistory({});
-            const name = input.closest(".row").dataset.itemName || key;
-            checks.recordAction({key, checked:input.checked, label:(input.checked?'Check ':'Uncheck ')+name});
-            window.workspaceHistory?.register('checks',()=>({
-                active:root.isConnected && !!root.getClientRects().length && !!(checks.next('undo') || checks.next('redo')),
-                title:'Shopping list · Checkmarks', undo:checks.entries('undo'), redo:checks.entries('redo'),
-                move(direction,entry) {
-                    const action=entry.action;
-                    const row=Array.from(data.elements.get(action.key) || []).find(item=>item.isConnected);
-                    const box=row?.querySelector('.item-check');
-                    const before=direction==='undo'?action.checked:!action.checked;
-                    if (!box || checked(action.key)!==before) return false;
-                    box.checked=!before;
-                    syncChecks(box,true);
-                    checks.move(direction);
-                    window.dispatchEvent(new Event('shopping-check-changed'));
-                    return true;
-                }
-            }));
-        }
-        safeStorageSet(localStorage,"item-checked:"+key,input.checked?"1":"0");
-        for (const el of data.elements.get(key) || []) {
-            const box = el.querySelector(".item-check");
-            box.checked = input.checked;
-            syncItemCheckedState(el, box, el.querySelector(".item-text"));
+    function syncChecks(input) {
+        const row=input.closest(".row");
+        window.ShoppingSelection.single(row.dataset.key,row.dataset.itemName||row.dataset.key,input.checked);
+    }
+    function syncPurchased() {
+        if (!data) return;
+        const sync=(el,key)=>{
+            const box=el.querySelector(".item-check");
+            if (!box) return;
+            box.checked=checked(key);
+            box.indeterminate=window.ShoppingSelection.mixed(key);
+            syncItemCheckedState(el,box,el.querySelector(".item-text"));
             window.ShoppingTotals?.status(el.closest(".st-group"));
-        }
+        };
+        for (const [key,elements] of data.elements) for(const el of elements) sync(el,key);
+        for (const row of root.querySelectorAll(".recipe-ingredient-row")) sync(row,row.dataset.key);
     }
 
     function openActions(button,event) {
@@ -312,6 +306,7 @@
         const box = node("input","item-check");
         box.type = "checkbox";
         box.checked = checked(meta.key);
+        box.indeterminate=!!window.ShoppingSelection?.mixed(meta.key);
         box.dataset.itemCheckStateBound = "1";
         box.setAttribute("aria-label","Check "+(meta.display_name || name));
         const label = node("span","item-text",meta.display_name || name);
@@ -392,7 +387,7 @@
         const id = button.dataset.dept;
         close ? view.closed.add(id) : view.closed.delete(id);
         button.setAttribute("aria-expanded",String(!close));
-        button.nextElementSibling.hidden = close;
+        button.parentElement.nextElementSibling.hidden = close;
     }
     function storeClosed(view) {
         remember(view.name+"-closed",JSON.stringify([...view.closed]));
@@ -417,7 +412,10 @@
                 const heading = node("span","header-title",entry.section || "Other");
                 heading.append(node("span","header-count sl-count","("+view.counts.get(id)+")"));
                 button.append(heading);
-                fragment.append(button,section);
+                const pick=node("div","pick-dept");
+                pick.dataset.pickDept=id;
+                pick.append(button);
+                fragment.append(pick,section);
                 collapse(view,button,view.closed.has(id));
             }
             if (entry.stale) {
@@ -454,7 +452,8 @@
             view.counts.set(id,group.length);
             if (view.order) group.sort((a,b)=>(view.order==="desc"?-1:1)*a.name.localeCompare(b.name));
         }
-        const rows = [...groups.values()].flat();
+        const rows = view.matches = [...groups.values()].flat();
+        selection?.render();
         const filtering=term || rows.length!==view.rows.length;
         count.textContent = !rows.length ? (filtering?"No matching items":"Your list is empty") :
             (filtering?rows.length+" of ":"")+view.rows.length+" items";
@@ -509,7 +508,7 @@
 
     function activate(name) {
         if (!views.has(name)) name = "section";
-        if (name!==active) rememberPosition();
+        if (name!==active) {selection?.cancel();rememberPosition();}
         active = name;
         safeStorageSet(localStorage,activeKey,name);
         const view = list(active);
@@ -671,7 +670,7 @@
         if (pending && !force) return pending;
         if (data && !force) return Promise.resolve(root);
         if (!search) init();
-        if (force) rememberPosition();
+        if (force) {selection?.cancel();rememberPosition();}
         controller?.abort();
         controller = new AbortController();
         const version = ++epoch;
@@ -761,7 +760,10 @@
     window.addEventListener("pageshow",e=>{if(e.persisted && data) refresh();});
     function clearChecked() {
         if (!data) return;
-        for (const meta of Object.values(data.members)) localStorage.removeItem("item-checked:"+meta.key);
+        for (const meta of Object.values(data.members)) {
+            localStorage.removeItem("item-checked:"+meta.key);
+            window.ShoppingSelection.clear(meta.key);
+        }
         for (const elements of data.elements.values()) for (const el of elements) {
             resetItemCheckboxRow(el);
             window.ShoppingTotals?.status(el.closest(".st-group"));
@@ -776,7 +778,7 @@
         view.collection.reveal([...view.el.querySelectorAll("[data-recipe-view-card]")].indexOf(target));
         render(view);
     }
-    window.shoppingList = {open,refresh,takeInitialAmounts,show,reveal,checkedItems,clearChecked,updated,ready:()=>!!data,
+    window.shoppingList = {open,refresh,syncPurchased,takeInitialAmounts,show,reveal,checkedItems,clearChecked,updated,ready:()=>!!data,
         recipes:async()=>{await open();return show("recipe");}};
     if (document.body.hasAttribute("data-shopping-document")) open();
 })();
