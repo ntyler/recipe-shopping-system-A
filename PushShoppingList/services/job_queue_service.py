@@ -1,6 +1,7 @@
 import importlib.metadata
 import importlib.util
 import os
+import sys
 import threading
 from urllib.parse import urlsplit
 from urllib.parse import urlunsplit
@@ -155,7 +156,7 @@ def _missing_dependency_error(module_name, package_name, install_name):
         f"missing_{module_name}_package",
         (
             f"The {package_name} Python package is not installed. "
-            f"Run: C:\\Python39\\python.exe -m pip install -r requirements.txt "
+            f'Run: "{sys.executable}" -m pip install -r requirements.txt '
             f"(missing dependency: {install_name})"
         ),
     )

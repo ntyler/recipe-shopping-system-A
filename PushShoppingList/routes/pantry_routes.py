@@ -65,6 +65,26 @@ def inventory_conflict(error):
     return jsonify(ok=False, error=str(error)), 409
 
 
+@pantry_bp.post("/pantry/selection")
+def pantry_selection_route():
+    from PushShoppingList.services import pantry_selection, user_management_service, storage_service
+    from PushShoppingList.services.shopping_workspace import Changed
+    owner = storage_service.active_user_id()
+    if not owner or request.headers.get("X-Viewer-User-Id") != owner or not user_management_service.valid_token(
+            request.headers.get("X-CSRF-Token")):
+        return jsonify(ok=False, error="Refresh to verify your account."), 403
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify(ok=False, error="Choose a pantry action."), 400
+    try:
+        result = pantry_selection.execute(body, pantry_local_day())
+        return jsonify(ok=True, **result), 200, {"Cache-Control": "private, no-store"}
+    except (InventoryConflict, Changed) as exc:
+        return inventory_conflict(exc)
+    except ValueError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
+
+
 @pantry_bp.post("/pantry/cleanup")
 def cleanup_pantry():
     try:
@@ -167,10 +187,12 @@ def update_pantry_item_route(item_id):
     result = update_pantry_item(item_id, updates, expected_revision=revision)
     if revision and result.get("ok"):
         from PushShoppingList.routes.main_routes import pantry_cards
+        from PushShoppingList.services.pantry_selection import low_stock
         today = pantry_local_day()
         card, = pantry_cards({"items": [result["item"]]}, today)
         response = jsonify(ok=True, message="Pantry item updated.", card=card, today=today.isoformat(),
-                           revision=result["revision"], position=result["position"], locations=result["locations"])
+                           low_stock=low_stock(result["inventory"], today), revision=result["revision"],
+                           position=result["position"], locations=result["locations"])
         response.cache_control.no_store = True
         return response
     pantry_message("success" if result.get("ok") else "error", "Pantry item updated." if result.get("ok") else result.get("error", "Unable to update pantry item."))
@@ -237,7 +259,8 @@ def update_pantry_item_lifecycle_route(item_id):
 
 @pantry_bp.route("/pantry/items/move_selected", methods=["POST"])
 def move_selected_pantry_items_route():
-    result = move_pantry_items(request.form.getlist("pantry_item_id"), request.form.get("storage_location"))
+    result = move_pantry_items(request.form.getlist("pantry_item_id"), request.form.get("storage_location"),
+                               revision=request.headers.get("X-Pantry-Revision"))
     return jsonify(**result, message="Pantry location updated." if result["ok"] else result["error"])
 
 

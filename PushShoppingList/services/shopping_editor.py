@@ -285,7 +285,8 @@ def edit_list(doc, record, items, offers, body):
         if changes or additions or order or body.get("confirm") != list_id:
             raise ValueError("Confirm the selected list before clearing.")
         record.update(contributions=[], packages={}, checked={}, owned_item_keys=[])
-        for field in ("section_placements", "preferred_stores", "shopping_source_edits", "source_checks"):
+        for field in ("section_placements", "preferred_stores", "shopping_source_edits", "source_checks",
+                      "recipe_originals"):
             record.pop(field, None)
         record.pop("section_modes", None)
         decisions.clear()

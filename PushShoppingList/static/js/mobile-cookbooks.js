@@ -368,6 +368,7 @@
         });
         editor.dataset.recipeUrl = row.url;
         options.append(editor);
+        if (!menu.hidden) recommendations?.addOrderAction(row);
         // Preserve the original picker for recipes that require a choice before shopping.
         if (membership.hasChoices(row.url)) {
             const shop = button("Choose ingredient options and add to list", async () => {
@@ -391,6 +392,7 @@
 
     const menu = find(".cb-menu");
     const banner = find(".cb-banner");
+    let recommendations;
 
     function menuDish(row) {
         const item = find("#cbDish").content.firstElementChild.cloneNode(true);
@@ -456,7 +458,8 @@
         menuFrame = requestAnimationFrame(() => {
             menuFrame = null;
             if (menu.hidden || detail.hidden || page.hidden) return;
-            const groups = menu.querySelectorAll("details:not([hidden])");
+            const groups = menu.querySelectorAll(detail.classList.contains("is-selecting")
+                ? "details:not([hidden])" : ".cb-suggestions:not([hidden]), details:not([hidden])");
             if (!groups.length) return;
             const top = menuTop() + 12;
             const atEnd = scroller.scrollTop > 0 && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1;
@@ -465,13 +468,19 @@
                 if (!atEnd && group.getBoundingClientRect().top > top) break;
                 current = group;
                 // A short category near the end may not have room to reach the top.
-                if (atEnd && group.querySelector("summary") === document.activeElement &&
+                if (atEnd && group.querySelector("summary,h3") === document.activeElement &&
                     group.getBoundingClientRect().top >= top - 12) break;
             }
             highlightCategory(current);
         });
     }
     new ResizeObserver(trackMenu).observe(menu);
+
+    function jumpTo(node, focus) {
+        scroller.scrollTop += node.getBoundingClientRect().top - menuTop();
+        focus.focus({preventScroll:true});
+        trackMenu();
+    }
 
     function renderMenu() {
         if (menu.childElementCount) return;
@@ -521,8 +530,7 @@
             };
             section.jump = button(label, () => {
                 group.open = true;
-                scroller.scrollTop += group.getBoundingClientRect().top - menuTop();
-                group.querySelector("summary").focus({preventScroll:true});
+                jumpTo(group, group.querySelector("summary"));
                 highlightCategory(group);
             });
             section.jump.setAttribute("aria-controls", group.id);
@@ -531,7 +539,7 @@
             section.dishes = rows.map(row => {
                 const item = menuDish(row);
                 grid.append(item);
-                return {item, text:normalize([name, row.name, row.description].join(" "))};
+                return {row, item, text:normalize([name, row.name, row.description].join(" "))};
             });
             groups.push(section);
             feed.append(group);
@@ -543,8 +551,15 @@
             status.textContent = "No menu items yet.";
             return;
         }
+        if (data.banner?.ordersUrl) {
+            recommendations = menuRecommendations(data, groups, {
+                feed, nav, find, element, button, modal, options, sheet, alertSheet, externalLink, recipeActions,
+                jumpTo, trackMenu, scroller, menuTop,
+            });
+        }
         filter.oninput = () => {
             const query = normalize(filter.value);
+            recommendations?.filter(!!query);
             let total = 0;
             for (const section of groups) {
                 const {name, group, jump, count, dishes} = section;
@@ -618,6 +633,8 @@
     }
 
     function showDetail() {
+        recommendations?.destroy();
+        recommendations = null;
         selection.enter(current);
         find(".cb-tabs").hidden = !current.menu;
         const holder = find(".cb-recipes");
@@ -662,6 +679,8 @@
                 library.hidden = false;
                 selection.enter(null);
                 current = data = null;
+                recommendations?.destroy();
+                recommendations = null;
                 browser?.destroy();
                 browser = null;
                 find(".cb-recipes").replaceChildren();
@@ -789,6 +808,9 @@
     root.hidden = false;
     window.mobileCookbooks = {
         active: () => true, open, invalidate, create: () => edit(),
-        syncFavorite: (url, favorite) => browser?.syncFavorite(url, favorite),
+        syncFavorite(url, favorite) {
+            browser?.syncFavorite(url, favorite);
+            recommendations?.favoriteChanged(url, favorite);
+        },
     };
 })();

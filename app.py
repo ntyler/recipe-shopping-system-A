@@ -1,35 +1,12 @@
 import os
 import sys
-from pathlib import Path
 
-from PushShoppingList.services.openai_model_service import apply_openai_model_overrides
-
-
-def enforce_required_python_runtime():
-    required_python = Path(os.getenv("SHOPPING_APP_PYTHON_EXE", r"C:\Python39\python.exe"))
-    allow_any_python = os.getenv("SHOPPING_APP_ALLOW_ANY_PYTHON", "").strip().lower() in {"1", "true", "yes"}
-
-    if allow_any_python:
-        return
-
-    try:
-        current_python = Path(sys.executable).resolve()
-        required_python = required_python.resolve()
-    except OSError:
-        current_python = Path(sys.executable)
-
-    if current_python == required_python:
-        return
-
-    if not required_python.is_file():
-        raise SystemExit(f"Required Python executable not found: {required_python}")
-
-    print(f"[startup] Re-executing app with required Python: {required_python}")
-    os.execv(str(required_python), [str(required_python), str(Path(__file__).resolve())])
-
+from app_runtime import enforce_required_python_runtime
 
 if __name__ == "__main__":
-    enforce_required_python_runtime()
+    enforce_required_python_runtime(__file__)
+
+from PushShoppingList.services.openai_model_service import apply_openai_model_overrides
 
 apply_openai_model_overrides()
 
@@ -91,7 +68,7 @@ def run_waitress_server():
     except ImportError as exc:
         raise SystemExit(
             "Waitress is not installed. Run: "
-            "C:\\Python39\\python.exe -m pip install -r requirements.txt"
+            f'"{sys.executable}" -m pip install -r requirements.txt'
         ) from exc
 
     threads = int(os.getenv("SHOPPING_APP_WAITRESS_THREADS", "8"))

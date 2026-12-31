@@ -410,6 +410,8 @@ def format_additions(rows):
         for detail in row.get("sources", []):
             item = detail.get("addition")
             if item and item.get("amount") and item.get("unit"):
+                if item.get("restock_key"):
+                    detail["label"] = "Pantry restocking"
                 amount = _compact(str(item["amount"]))
                 unit = _SHORT.get(item["unit"]) or display_unit(item["unit"], item["amount"])
                 detail["display_quantity"] = f"{amount} {unit}".strip()

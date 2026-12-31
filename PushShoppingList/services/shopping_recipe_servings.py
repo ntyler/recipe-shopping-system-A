@@ -10,7 +10,7 @@ from .ingredient_unit_service import display_unit, normalize_fraction_text
 from .meal_plan_service import normalize_positive_servings
 
 
-def serving_index(inputs, record, scales):
+def serving_index(inputs, record, scales, changes=None):
     """Count a direct addition once and each linked meal once, across all ingredients."""
     groups = defaultdict(list)
     for sources in inputs.values():
@@ -20,18 +20,25 @@ def serving_index(inputs, record, scales):
     meals = {c["id"]: c for c in record.get("contributions", [])}
     result = {}
     for key, sources in groups.items():
+        original = record.get("recipe_originals", {}).get(key, {})
+        # Removing a meal's last ingredient must not reduce the selected yield
+        # while the same recipe still has other items in this cart.
+        saved = original.get("meals", {})
         # Shopping-only ingredients share the recipe's servings. Their own
         # count is needed only if all the original ingredients were removed.
         origins = {s.get("meal_plan_source_id") for s in sources if not s.get("recipe_extra")}
+        origins.update(saved)
+        if original.get("direct") and key in scales:
+            origins.add(None)
         if not origins:
             origins = {sources[0]["meal_plan_source_id"]}
         direct = None in origins
         origins.discard(None)
         base, scale = scales.get(key, (None, 1)) if direct else (None, None)
-        portions = [meals.get(origin, {}).get("servings") for origin in sorted(origins)]
+        portions = [meals.get(origin, saved.get(origin, {})).get("servings") for origin in sorted(origins)]
         # Old recipe baselines can fill gaps in a meal snapshot. Only an
         # explicit cart addition represents extra servings alongside that meal.
-        if direct and (not origins or any(s.get("direct") for s in sources)):
+        if direct and (not origins or original.get("explicit") or any(s.get("direct") for s in sources)):
             portions.append(base * scale if base else None)
         try:
             count = float(f"{math.fsum(normalize_positive_servings(n) for n in portions):.12g}")
@@ -39,9 +46,10 @@ def serving_index(inputs, record, scales):
             count = None
         # When the recipe has no single numeric yield, offer the same multiplier
         # as the recipe library rather than guessing a serving size.
-        multiplier = scale if direct else meals.get(min(origins), {}).get("shopping_scale", 1)
-        version = shop.key(key, base, scale, portions, sources, multiplier)
-        info = dict(servings=count, scale=multiplier, version=version)
+        multiplier = scale if direct else meals.get(min(origins), saved.get(min(origins), {})).get("shopping_scale", 1)
+        differences = (changes or {}).get(key, [])
+        version = shop.key(key, base, scale, portions, sources, multiplier, original, differences)
+        info = dict(servings=count, scale=multiplier, version=version, changes=differences)
         for source in sources:
             result[source["url"]] = info
     return result
@@ -101,14 +109,18 @@ def rescale(body, info, matched, record, prior):
     if factor > 1000 or (unknown_yield and target > 1000):
         raise ValueError("Choose a smaller recipe scale (up to 1000×).")
     origins = {p.get("origin") for p in matched}
+    key = urls.normalize_recipe_url_key(matched[0]["url"])
+    original = record.get("recipe_originals", {}).get(key, {})
+    for meal in original.get("meals", {}).values():
+        _scale_meal(meal, factor, unknown_yield)
     for meal in record["contributions"]:
         if meal["id"] in origins:
             _scale_meal(meal, factor, unknown_yield)
-    if None not in origins:
+    url = next((p["url"] for p in matched if not p.get("origin")), original.get("direct"))
+    if not url:
         return None
 
     from .recipe_edit_service import load_recipe_output, saved_recipe_shopping_selections
-    url = next(p["url"] for p in matched if not p.get("origin"))
     snapshot = prior.get("shopping_preview_recipe")
     recipe = snapshot or load_recipe_output(url)
     if not recipe:

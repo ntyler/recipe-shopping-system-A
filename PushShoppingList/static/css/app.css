@@ -32064,6 +32064,24 @@ html[data-app-resolved-theme="dark"] .app-global-search > :is(input, .app-global
     min-width: 0;
 }
 
+.app-profile-recipe-badges input[type="checkbox"] {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    min-height: 0;
+    margin: 0;
+    accent-color: var(--app-primary);
+    cursor: pointer;
+}
+
+.app-profile-recipe-badges small {
+    display: block;
+    margin-top: 3px;
+    color: var(--app-muted);
+    font-size: 12px;
+    font-weight: 400;
+}
+
 .app-profile-menu-item-chevron {
     flex: 0 0 16px;
     width: 16px;

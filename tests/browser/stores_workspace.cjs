@@ -46,16 +46,46 @@ const base = process.argv[2];
                 await page.locator("#shopProduct [data-shop=back]").tap();
                 await page.locator("#shopProduct").waitFor({state: "hidden"});
             };
-            const checkRecipeSearch = async () => {
+            const checkRecipeSearch = async (expectedBadges = 2) => {
                 await page.locator("[data-app-global-search]:visible").fill("soup");
                 await page.getByText(/Discover more .*soup.* with AI/).tap();
                 const discovery = page.locator("#recipeDiscovery");
                 await discovery.locator("[data-rd=local]").tap();
                 await discovery.locator("[data-rd=submit]").tap();
                 await discovery.getByText("Onion soup", {exact: true}).waitFor();
-                assert.equal(await discovery.getByText("AI-inferred", {exact: true}).count(), 2);
+                assert.equal(await discovery.getByText("AI-inferred", {exact: true}).count(), expectedBadges);
                 await discovery.locator("[data-rd=close]").tap();
             };
+            if (badges === "account") {
+                await hide.uncheck();
+                await page.setViewportSize({width: 1440, height: 900});
+                const menu = page.locator("#appProfileMenu");
+                const account = page.locator(".app-sidebar [data-shop=account]");
+                const accountBadges = menu.getByRole("menuitemcheckbox", {name: "Hide AI-Inferred Recipe badges"});
+                await account.tap();
+                await capture("account-default");
+                assert.ok(await accountBadges.isChecked());
+                await menu.getByRole("menuitem", {name: "My Profile", exact: true}).tap();
+                await page.locator("#userAccountSection").waitFor();
+                await checkRecipeSearch(0);
+                await account.tap();
+                await menu.getByRole("menuitem", {name: "Appearance"}).press("ArrowDown");
+                assert.ok(await accountBadges.evaluate(el => el === document.activeElement));
+                await accountBadges.press("Space");
+                assert.ok(!await accountBadges.isChecked());
+                await page.reload();
+                await page.locator("#userAccountSection").waitFor();
+                await checkRecipeSearch(2);
+                await page.setViewportSize({width: 390, height: 844});
+                await page.locator("#appProfileMenuTrigger").tap();
+                assert.ok(!await accountBadges.isChecked());
+                await menu.getByText("Hide AI-Inferred Recipe badges", {exact: true}).tap();
+                assert.ok(await accountBadges.isChecked());
+                assert.ok(!await stores.locator('[data-recipe-badge-scope]').isChecked());
+                await capture("account-mobile");
+                console.log(JSON.stringify({errors}));
+                return;
+            }
             assert.ok(await hide.isChecked());
             await hide.scrollIntoViewIfNeeded();
             await capture("tools");

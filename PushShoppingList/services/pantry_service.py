@@ -334,6 +334,8 @@ def load_pantry_inventory(user_id=None, guest_session_id=None):
         inventory["cleanup"] = payload["cleanup"]
     if isinstance(payload.get("reconciliation"), dict):
         inventory["reconciliation"] = payload["reconciliation"]
+    if isinstance(payload.get("restock_targets"), dict):
+        inventory["restock_targets"] = payload["restock_targets"]
     inventory.revision = inventory_revision(payload)
     return inventory
 
@@ -357,6 +359,8 @@ def save_pantry_inventory(
             include_defaults=True,
         ),
     }
+    if "restock_targets" in payload:
+        normalized["restock_targets"] = payload["restock_targets"]
     if "cleanup" in payload:
         normalized["cleanup"] = payload["cleanup"]
     if "reconciliation" in payload:
@@ -1142,7 +1146,7 @@ def update_pantry_item(item_id, updates, user_id=None, guest_session_id=None, su
         if expected_revision:
             ordered = sorted(payload["items"], key=pantry_store_section_sort_key)
             return {"ok": True, "item": item, "revision": payload.revision,
-                    "position": ordered.index(item),
+                    "position": ordered.index(item), "inventory": payload,
                     "locations": pantry_storage_location_options_for_view(inventory=payload)}
         return {"ok": True, "item": item}
 
@@ -1201,13 +1205,15 @@ def _selected_pantry_items(items, selected_ids):
     return matches
 
 
-def move_pantry_items(item_ids, location):
+def move_pantry_items(item_ids, location, *, revision=None):
     """Validate the whole selection before persisting one location change."""
     selected = set(item_ids)
     location = clean_storage_location(location)
     if not selected or location not in pantry_storage_locations():
         return {"ok": False, "error": "Select items and a valid location."}
     payload = load_pantry_inventory()
+    if revision is not None and revision != payload.revision:
+        raise InventoryConflict("Inventory changed. Refresh your selection.")
     moving = _selected_pantry_items(payload["items"], selected)
     if not moving:
         return {"ok": False, "error": "The inventory changed. Refresh your selection."}

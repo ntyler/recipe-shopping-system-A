@@ -318,6 +318,7 @@ class Household:
         if label.strip():
             product["ingredients"] = label.strip()
         return {"name": item.get("product_name") or item.get("ingredient_name") or code,
+                "ingredient_name": item.get("ingredient_name", ""),
                 "has_label": bool(label.strip() or item.get("ingredients") or item.get("ingredients_text")),
                 "checks": [{"person": pid, **evaluate_product(product, self.effective([pid]))}
                            for pid in self.expand(self.selection)]}

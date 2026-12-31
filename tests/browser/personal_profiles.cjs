@@ -1,7 +1,7 @@
 const {chromium}=require(process.argv[1]);
 const assert=require("node:assert/strict");
 const fs=require("node:fs");
-const {screens,edit,library}=JSON.parse(fs.readFileSync(0,"utf8"));
+const {screens,edit,library,barcode}=JSON.parse(fs.readFileSync(0,"utf8"));
 (async()=>{
     const browser=await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
     const page=await browser.newPage({viewport:{width:1780,height:940},reducedMotion:"reduce"});
@@ -25,6 +25,40 @@ const {screens,edit,library}=JSON.parse(fs.readFileSync(0,"utf8"));
         await root.waitFor();
     };
     const shot=async key=>{if (screens) await page.screenshot({path:screens+"/"+key+".png"});};
+    async function testBarcode() {
+        await page.evaluate(()=>localStorage.setItem("scan-products.hide-ai-inferred-badge.user-a","0"));
+        const open=()=>page.locator('.app-sidebar [aria-label="Scan Barcode"]').click();
+        const hide=dlg.getByRole("checkbox",{name:"Hide AI-Inferred Recipe badges"});
+        await open();
+        assert(await hide.isChecked());
+        await dlg.locator("[name=barcode]").fill("12345678");
+        await submit();
+        const warning=dlg.getByText(/Avoid · No citric acid/);
+        await warning.waitFor();
+        await dlg.getByText("Recipes using Broth").click();
+        const inferred=dlg.getByRole("link",{name:/Lentil soup/});
+        await inferred.waitFor();
+        assert.equal(await dlg.getByRole("link").count(),2);
+        assert(await dlg.getByRole("link",{name:"Bean soup"}).isVisible());
+        const badge=inferred.getByText("AI-inferred");
+        assert(await badge.isHidden());
+        await shot("barcode-default");
+        await hide.uncheck();
+        assert(await badge.isVisible());
+        assert.equal(await dlg.getByText("AI-inferred",{exact:true}).count(),1);
+        assert(await warning.isVisible());
+        await shot("barcode");
+        await page.reload();
+        await open();
+        assert(!await hide.isChecked());
+        await hide.check();
+        assert.equal(await page.evaluate(()=>localStorage.getItem("scan-products.hide-ai-inferred-badge.user-a")),"0");
+        await dlg.locator("[name=barcode]").fill("98765432");
+        await submit();
+        await dlg.getByText(/Unknown ingredients/).waitFor();
+        assert.equal(await dlg.locator(".pp-recipes").count(),0);
+        console.log(JSON.stringify({errors}));
+    }
     const health=name=>dlg.getByRole("button",{name:"Manage food rules and health for "+name,exact:true});
     async function testLibrary() {
         await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
@@ -258,6 +292,7 @@ const {screens,edit,library}=JSON.parse(fs.readFileSync(0,"utf8"));
     }
     try {
         await page.goto(base+"/test-rules");
+        if (barcode) return await testBarcode();
         if (library) return await testLibrary();
         if (edit) {
             await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
@@ -346,6 +381,7 @@ const {screens,edit,library}=JSON.parse(fs.readFileSync(0,"utf8"));
         await shot("pp-mobile");
         assert(await dlg.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
         await click("barcode");
+        assert(await dlg.getByRole("checkbox",{name:"Hide AI-Inferred Recipe badges"}).isChecked());
         await dlg.locator("textarea").fill("Water, sugar");
         await submit();
         await dlg.locator("[role=status] strong").last().waitFor();

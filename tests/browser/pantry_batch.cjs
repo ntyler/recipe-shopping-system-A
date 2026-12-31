@@ -1,0 +1,97 @@
+const assert = require("node:assert/strict");
+
+module.exports = async ({page,root,panel})=>{
+    const engine = process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome";
+    const shot = async name=>{
+        if (process.env.RECIPE_SCREENSHOTS)
+            await page.screenshot({path:process.env.RECIPE_SCREENSHOTS+"/"+engine+"-"+name+".png"});
+    };
+    const bar = root.locator(".pw-bulk");
+    const select = root.locator(".pw-tools [data-pw=select]");
+    const cmd = key => bar.locator("[data-pw="+key+"]");
+    const option = key => panel.locator("[data-batch="+key+"]");
+    const item = name=>root.locator(".pw-open").filter({hasText:name}).first();
+    const button = name=>panel.getByRole("button",{name,exact:true});
+    const hold = await require("./recipe_hold.cjs")(page,engine);
+    const check = async ()=>{
+        assert.equal(new URL(page.url()).pathname,"/pantry");
+        assert.match(await page.title(),/Pantry/);
+        assert.equal(await page.locator("vite-error-overlay, nextjs-portal [data-nextjs-dialog-overlay]").count(),0);
+        assert(await root.evaluate(el=>el.scrollWidth<=el.clientWidth+2));
+        if (await panel.isVisible()) assert(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+2));
+    };
+    try {
+        await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
+        await item("Limes").waitFor();
+        await root.locator(".pw-open").filter({hasText:"Checking food rules"}).first().waitFor({state:"hidden"});
+        await check();
+        await shot("before");
+        await item("Limes").evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
+        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+        await hold(item("Limes"));
+        await bar.waitFor();
+        await item("Olive oil").tap();
+        assert.equal(await bar.locator("strong").innerText(),"2 selected");
+        await page.waitForTimeout(250);
+        await shot("selection");
+        await cmd("bulkMore").tap();
+        await option("quantity").waitFor();
+        await check();
+        await shot("actions");
+        await option("quantity").tap();
+        await panel.getByLabel("Action").selectOption("multiply");
+        await panel.getByLabel("Multiplier").fill("2");
+        await shot("quantity");
+        await button("Review changes").tap();
+        await button("Apply changes").waitFor();
+        await shot("review");
+        await button("Apply changes").tap();
+        await item("Limes").getByText(/4 pcs/).waitFor();
+        await bar.waitFor({state:"hidden"});
+        await select.tap();
+        await item("Limes").tap();
+        await cmd("restock").tap();
+        await panel.getByLabel("Target").fill("10");
+        await check();
+        await shot("restock");
+        await button("Review changes").tap();
+        await panel.getByText(/Add 6/).waitFor();
+        await shot("restock-review");
+        await button("Confirm restocking").tap();
+        await panel.waitFor({state:"hidden"});
+        await root.locator(".pw-open").filter({hasText:"4 pcs"}).waitFor();
+        await page.waitForFunction(()=>!document.querySelector("#aiPantrySection .pw-body").hasAttribute("aria-busy"));
+        await page.setViewportSize({width:360,height:800});
+        await select.tap();
+        await cmd("bulkMore").tap();
+        await option("low").filter({hasText:"(1)"}).tap();
+        await check();
+        await shot("android");
+        await cmd("move").tap();
+        await button("Counter").waitFor();
+        await shot("move");
+        await page.keyboard.press("Escape");
+        await panel.waitFor({state:"hidden"});
+        await page.setViewportSize({width:820,height:1080});
+        await page.evaluate(()=>window.aiPantryTheme.setPreference("light"));
+        await item("Milk").click();
+        await check();
+        await shot("tablet");
+        await page.setViewportSize({width:1440,height:900});
+        await check();
+        await shot("desktop");
+        await cmd("bulkMore").click();
+        await option("expiration").click();
+        await panel.getByLabel("Action").selectOption("clear");
+        await button("Review changes").click();
+        await button("Apply changes").waitFor();
+        await shot("dates");
+        await button("Back").click();
+        await button("Cancel").click();
+        await cmd("select").click();
+        await bar.waitFor({state:"hidden"});
+    } catch(e) {
+        await shot("failure");
+        throw Error(e.stack+" "+(await panel.textContent({timeout:1000}).catch(()=>"")).slice(0,400));
+    }
+};

@@ -425,6 +425,10 @@ def stage_contributions(destination, review, excluded):
     """Replace only the reviewed sources on a private copy of the list."""
     old_quantities = {item["id"]: item["quantity"] for item in _aggregate(destination.get("contributions", []))}
     source_ids = {source["id"] for source in review["_contributions"]}
+    # A refreshed plan replaces the previous shopping snapshot for that meal.
+    for original in destination.get("recipe_originals", {}).values():
+        for uid in source_ids:
+            original.get("meals", {}).pop(uid, None)
     destination["contributions"] = [source for source in destination.get("contributions", []) if source["id"] not in source_ids]
     for source in review["_contributions"]:
         source = deepcopy(source)
@@ -619,5 +623,7 @@ def prune_current_shopping_contributions(items):
         for source in record.get("contributions", []):
             source["items"] = [row for row in source["items"] if _cart_key(row["name"], keys) in keys]
         record["contributions"] = [source for source in record.get("contributions", []) if source["items"]]
+        if not items:
+            record.pop("recipe_originals", None)
         record["owned_item_keys"] = [key for key in record.get("owned_item_keys", []) if key in keys]
         _save(stored)

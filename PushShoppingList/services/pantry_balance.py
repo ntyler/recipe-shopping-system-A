@@ -151,6 +151,10 @@ def _name(row):
     return row.get("display_name") or row["name"]
 
 
+def linked_source(source):
+    return bool(source.get("url") or source.get("plan_ref") or source.get("kind") in ("recipe_extra", "meal_plan"))
+
+
 class Balance:
     def __init__(self, inventory, sources, rows):
         self.inventory = inventory
@@ -168,6 +172,9 @@ class Balance:
         self.lots, self.stock = {}, {}
         self.reserved = defaultdict(lambda: defaultdict(Fraction))
         self.assigned = defaultdict(Fraction)
+        # Only a recipe or meal uses up stock. An ordinary shopping target
+        # can use the same pantry quantity when calculating a refill.
+        self.linked_assigned = defaultdict(Fraction)
         self.claimed = defaultdict(Fraction)
         self.live = {}
         for uid, item in self.items.items():
@@ -262,8 +269,10 @@ class Balance:
         usable, physical, held, free = [], Fraction(), Fraction(), Fraction()
         extras = Fraction()
         intentions = {}
+        # A refill must not change an existing item's implicit pantry preference.
+        regular_parts = sum(not (s.get("addition") or {}).get("restock_key") for s in parts)
         for sid, addition in manual.items():
-            default = "extra" if addition.get("buy_extra") or addition.get("extra_number") or len(parts)>1 or row.get("extra_number") else "stock"
+            default = "extra" if addition.get("buy_extra") or addition.get("extra_number") or regular_parts>1 or row.get("extra_number") else "stock"
             extra = addition.get("pantry_intent", policy.get(sid, default)) == "extra"
             intentions[sid] = extra
             if extra:
@@ -315,6 +324,13 @@ class Balance:
             capacities[uid] = own + max(0, self.stock[uid]-sum(reserved.values())-self.assigned[uid])
             free += capacities[uid]/factor
         paid = Fraction(self.ledger.get("paid", {}).get(key(token, dim), "0")) / factor
+        # A shopper can explicitly confirm a total even when the pantry unit or
+        # product cannot be matched. Do not consume or credit uncertain stock.
+        confirmed_full = review and pair and not cooking and row.get("primary", {}).get("cart_confirmed")
+        if confirmed_full:
+            need = pair[0]
+            override = True
+            review = False
         protected = need if override else min(need, extras)
         base = need-protected
         from_stock = min(free, base)
@@ -329,6 +345,8 @@ class Balance:
                     self.claimed[uid, ref] += claim
                     used -= claim
                 self.assigned[uid] += used
+                if any(map(linked_source, parts)):
+                    self.linked_assigned[uid] += used
                 if not pending:
                     break
         categories = ["all"]
@@ -344,13 +362,15 @@ class Balance:
             categories.append("enough")
         explanation = ""
         have = label(physical, unit)
-        if review:
+        if review or confirmed_full:
             have = "Unknown"
             if len(matched) == 1:
                 lot = self.lots[matched[0]]
                 have = (lot["amount"]+" "+lot["unit"]).strip()
             if any(self.lots[uid]["expired"] for uid in matched):
                 explanation = "Check the date on the pantry batch. Past-date stock is excluded."
+            elif confirmed_full:
+                explanation = "Using your confirmed amount without deducting unmatched pantry stock."
             elif not pair:
                 explanation = "The list needs a confirmed quantity. Use Set quantity on the shopping list."
             elif any(self.lots[uid]["dimension"] != dim for uid in matched):

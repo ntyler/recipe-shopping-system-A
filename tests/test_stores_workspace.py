@@ -116,7 +116,8 @@ def test_store_scrolling_and_navigation(viewer, rules_app, tmp_path):
     run_stores_browser(viewer, rules_app)
 
 
-def test_store_recipe_badge_preference(viewer, rules_app):
+@pytest.fixture
+def badge_recipes(rules_app):
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"
         product_selection_service.save_product_choices({"items": {"broth": {"candidates": [
@@ -132,4 +133,11 @@ def test_store_recipe_badge_preference(viewer, rules_app):
                 "source_url": url, "recipe_title": title, "ingredients": [{"ingredient": "broth"}], **metadata,
             })
         recipe_url_service.save_recipe_urls(urls)
+
+
+def test_store_recipe_badge_preference(viewer, rules_app, badge_recipes):
     run_stores_browser(viewer, rules_app, badges=True)
+
+
+def test_account_recipe_badge_preference(viewer, rules_app, badge_recipes):
+    run_stores_browser(viewer, rules_app, badges="account")

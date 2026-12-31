@@ -1,10 +1,10 @@
-const {chromium} = require(process.argv[1]);
+const {chromium,webkit} = require(process.argv[1]);
 const assert = require("node:assert/strict");
 const {cookie, scenario} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
 const base = process.argv[2];
 
 (async () => {
-    const browser = await chromium.launch({channel: process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
+    const browser = process.env.AI_PANTRY_BROWSER_CHANNEL === "webkit" ? await webkit.launch() : await chromium.launch({channel: process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
     const page = await browser.newPage({
         viewport: {width: 390, height: 844}, hasTouch: true, isMobile: true, reducedMotion: "reduce"
     });
@@ -30,9 +30,9 @@ const base = process.argv[2];
     const tap = selector => root.locator(selector).first().tap();
     const command = key => tap("[data-pw=" + key + "]");
     try {
-        await page.goto(base + (scenario === "stream" ? "/pantry" : "/#aiPantrySection"));
+        await page.goto(base + (["batch","stream"].includes(scenario) ? "/pantry" : "/#aiPantrySection"));
         await cards.first().waitFor();
-        if (["selection", "cleanup", "stream", "badges"].includes(scenario)) {
+        if (["selection", "cleanup", "stream", "badges", "batch"].includes(scenario)) {
             await require("./pantry_" + scenario + ".cjs")({page, root, panel});
             console.log(JSON.stringify({errors}));
             return;

@@ -179,12 +179,28 @@ def recipes():
 
 def history():
     from PushShoppingList.services import pantry_service as pantry
+    from PushShoppingList.services.recipe_edit_service import recipe_is_ai_inferred
+    from PushShoppingList.services.recipe_ingredient_service import load_recipe_ingredients
+    from PushShoppingList.services.recipe_quantity_service import load_saved_recipe_outputs
+    from PushShoppingList.services.recipe_url_service import normalize_recipe_url_key
     from PushShoppingList.services.shopping_trip_service import load_shopping_trips
     records = []
-    for trip in load_shopping_trips()["trips"]:
-        if trip["status"] == "completed":
-            records.append(dict(date=trip["date"], name=trip["list_name"], store=trip.get("store_label"),
-                                lines=trip.get("purchases", [])))
+    trips = [trip for trip in load_shopping_trips()["trips"] if trip["status"] == "completed"]
+    # Keep the recipes and titles recorded on the trip even if its list has changed.
+    keys = {normalize_recipe_url_key(s.get("recipe_url")) for trip in trips for s in trip.get("sources", [])} - {""}
+    outputs = load_saved_recipe_outputs(keys)
+    metadata = load_recipe_ingredients() if keys else {}
+    for trip in trips:
+        recipes = {}
+        for source in trip.get("sources", []):
+            name = source.get("recipe_name")
+            if not name:
+                continue
+            uid = normalize_recipe_url_key(source.get("recipe_url"))
+            inferred = recipe_is_ai_inferred(outputs.get(uid, {})) or recipe_is_ai_inferred(metadata.get(uid, {}))
+            recipes[uid or name] = dict(name=name, ai_inferred=inferred)
+        records.append(dict(date=trip["date"], name=trip["list_name"], store=trip.get("store_label"),
+                            lines=trip.get("purchases", []), recipes=list(recipes.values())))
     document = pantry.load_pantry_inventory()
     inventory = document["items"]
     for event in document.get("reconciliation", {}).get("events", {}).values():
@@ -323,7 +339,9 @@ def include_current_amounts(rows, *, document=None, editing=False, only=None, in
                                      lambda: shopping_totals.summarize(row["name"], sources)))
     if recipe_servings is not None:
         from .shopping_recipe_servings import serving_index
-        recipe_servings.update(serving_index(inputs, record, options["recipe_scales"]))
+        from .shopping_recipe_reset import change_index
+        scales = options["recipe_scales"]
+        recipe_servings.update(serving_index(inputs, record, scales, change_index(rows, inputs, record, scales)))
     project(rows, "current", document if document is not None else plans.load_shopping_plans(), editing=editing)
     if not editing:
         shopping_totals.format_additions(rows)

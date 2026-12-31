@@ -9,6 +9,7 @@ from PushShoppingList.services import meal_plan_shopping_service as plans
 from PushShoppingList.services import pantry_service as pantry
 from PushShoppingList.services import recipe_url_service as urls
 from PushShoppingList.services import shopping_list_service as shopping
+from PushShoppingList.services import shopping_workspace
 from PushShoppingList.services.recipe_preview_history_service import reverse_shopping_action
 from test_recipe_library_servings import library, recipe_client, reviewed, rules_app, URL
 from test_ingredient_image_lightbox import run_browser
@@ -173,3 +174,154 @@ def test_library_cart_browser(rules_app, library):
     })
     assert result["errors"] == []
 
+
+def test_inline_quantity_review_apply_and_history(rules_app, library):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        # The recipe needs cups, while the pantry counts packages.
+        pantry.save_pantry_inventory(dict(items=[
+            pantry.normalize_pantry_item(dict(ingredient_name="crema", quantity=2, unit="each"))
+        ]))
+        original = edit.load_recipe_output_metadata(URL)
+    recipe = dict(url=URL, action="add")
+    preview = library.post(CART + "/review", json=dict(recipes=[recipe])).json
+    row = next(line for line in preview["lines"] if line["name"] == "crema")
+    assert row["edit"]["value"] == "1 cup"
+    headers = {"X-CSRF-Token": preview["quantity_csrf"]}
+    change_total = dict(id=row["edit"]["id"], version=row["edit"]["version"], entry="1 1/2 cups")
+    body = dict(recipes=[recipe], quantity_changes=[change_total])
+    assert library.post(CART + "/review", json=body).status_code == 403
+    proposed = library.post(CART + "/review", json=body, headers=headers).json
+    assert next(line for line in proposed["lines"] if line["name"] == "crema")["buy"] == "1½ cups"
+    assert not library.get(CART, query_string=dict(recipe_url=URL)).json["lines"]
+    saved = library.post(CART + "/apply", json=dict(body, token=proposed["token"]), headers=headers).json
+    assert saved["ok"]
+    details = library.get(CART, query_string=dict(recipe_url=URL)).json
+    crema = next(line for line in details["lines"] if line["name"] == "crema")
+    assert crema["buy"] == "1½ cups" and crema["edit"]["confirmed"]
+    assert crema["sources"][0]["quantity"] == "1 cup"
+    body["recipes"] = [dict(url=URL, action="quantities")]
+    assert library.post(CART + "/review", json=body, headers=headers).status_code == 409
+    change_total.update(version=crema["edit"]["version"], entry="0 cups")
+    assert library.post(CART + "/review", json=body, headers=headers).status_code == 400
+    change_total.update(entry="2 cups")
+    preview = library.post(CART + "/review", json=body, headers=headers).json
+    changed = library.post(CART + "/apply", json=dict(body, token=preview["token"]), headers=headers).json
+
+    def total():
+        return plans.load_shopping_plans()["quantity_decisions"]["current"][change_total["id"]]["primary"]["display"]
+
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert total() == "2 cups"
+        assert edit.load_recipe_output_metadata(URL) == original
+        reverse_shopping_action(dict(operation_id=changed["operation_id"], direction="undo"))
+        assert total() == "1½ cups"
+        reverse_shopping_action(dict(operation_id=saved["operation_id"], direction="undo"))
+        assert not shopping.load_items()
+        assert not plans.load_shopping_plans()["quantity_decisions"]["current"]
+        reverse_shopping_action(dict(operation_id=saved["operation_id"], direction="redo"))
+        assert total() == "1½ cups"
+
+
+def test_inline_missing_total_uses_matching_stock_and_updates_list(rules_app, library):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        edit.save_recipe_output(URL, dict(edit.load_recipe_output_metadata(URL),
+                                         ingredients=[dict(ingredient="milk")]))
+        pantry.save_pantry_inventory(dict(items=[
+            pantry.normalize_pantry_item(dict(ingredient_name="milk", quantity=1, unit="cup"))
+        ]))
+    change(library, dict(url=URL, action="add"))
+    details = library.get(CART, query_string=dict(recipe_url=URL)).json
+    milk, = details["lines"]
+    assert not milk["buy"] and milk["edit"]["value"] == ""
+    headers = {"X-CSRF-Token": details["quantity_csrf"]}
+    change_total = dict(id=milk["edit"]["id"], version=milk["edit"]["version"], entry="3 cups")
+    body = dict(recipes=[dict(url=URL, action="quantities")], quantity_changes=[change_total])
+    proposal = library.post(CART + "/review", json=body, headers=headers).json
+    assert proposal["lines"][0]["buy"] == "2 cups"
+    saved = library.post(CART + "/apply", json=dict(body, token=proposal["token"]), headers=headers)
+    assert saved.status_code == 200, saved.json
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        row, = shopping_workspace.full_list_rows(shopping.load_items(), {})
+        assert row["primary"]["display"] == "3 cups"
+        assert row["pantry"]["buy"] == "2 cups"
+        assert row["pantry"]["have"] == "1 cup"
+
+
+def test_inline_edits_move_purchases_and_covered_items_together(rules_app, library):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        edit.save_recipe_output(URL, dict(edit.load_recipe_output_metadata(URL), ingredients=[
+            dict(ingredient="milk", quantity="3", unit="cup"),
+            dict(ingredient="butter", quantity="4", unit="ounce"),
+        ]))
+        pantry.save_pantry_inventory(dict(items=[
+            pantry.normalize_pantry_item(dict(ingredient_name="milk", quantity=1, unit="cup")),
+            pantry.normalize_pantry_item(dict(ingredient_name="butter", quantity=6, unit="ounce")),
+        ]))
+    change(library, dict(url=URL, action="add"))
+
+    def details():
+        return library.get(CART, query_string=dict(recipe_url=URL)).json
+
+    def lines(data):
+        return {row["name"]: row for row in data["lines"]}
+
+    original = details()
+    rows = lines(original)
+    assert rows["milk"]["buy"] == "2 cups" and rows["milk"]["edit"]["value"] == "3 cups"
+    assert rows["butter"]["covered"] and rows["butter"]["edit"]["value"] == "4 oz"
+    headers = {"X-CSRF-Token": original["quantity_csrf"]}
+    edits = [dict(id=row["edit"]["id"], version=row["edit"]["version"], entry=entry)
+             for row, entry in [(rows["milk"], "1 cup"), (rows["butter"], "8 oz")]]
+    body = dict(recipes=[dict(url=URL, action="quantities")], quantity_changes=edits)
+    proposal = library.post(CART + "/review", json=body, headers=headers).json
+    assert lines(proposal)["milk"]["covered"] and lines(proposal)["butter"]["buy"] == "2 oz"
+    assert lines(details()) == rows
+    saved = library.post(CART + "/apply", json=dict(body, token=proposal["token"]), headers=headers).json
+    updated = lines(details())
+    assert updated["milk"]["covered"] and updated["butter"]["buy"] == "2 oz"
+    assert updated["milk"]["sources"] == rows["milk"]["sources"]
+    assert updated["butter"]["sources"] == rows["butter"]["sources"]
+    assert library.post(CART + "/review", json=body, headers=headers).status_code == 409
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        reverse_shopping_action(dict(operation_id=saved["operation_id"], direction="undo"))
+    assert lines(details()) == rows
+
+
+def test_inline_shared_total_keeps_meal_plan_contributions(rules_app, library):
+    contributions = [
+        dict(id="dinner", recipe_url=URL, recipe_name="Papas", servings=1,
+             items=[dict(id="planned", name="potato", quantity="2")]),
+        dict(id="lunch", recipe_url=OTHER, recipe_name="Lunch", servings=1,
+             items=[dict(id="second", name="potato", quantity="3")]),
+    ]
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        shopping.save_items(["potato"])
+        plans._save(dict(lists=[dict(id="current", name="Current", checked={}, contributions=contributions)]))
+        pantry.save_pantry_inventory(dict(items=[
+            pantry.normalize_pantry_item(dict(ingredient_name="potato", quantity=1, unit="cup"))
+        ]))
+    details = library.get(CART, query_string=dict(recipe_url=URL)).json
+    potato, = details["lines"]
+    assert potato["sources"] == [dict(planned=True, quantity="2")]
+    assert potato["edit"]["shared"] and potato["edit"]["value"].startswith("5")
+    headers = {"X-CSRF-Token": details["quantity_csrf"]}
+    total = dict(id=potato["edit"]["id"], version=potato["edit"]["version"], entry=potato["edit"]["value"])
+    body = dict(recipes=[dict(url=URL, action="quantities")], quantity_changes=[total])
+    proposal = library.post(CART + "/review", json=body, headers=headers).json
+    assert proposal["lines"][0]["buy"].startswith("5")
+    saved = library.post(CART + "/apply", json=dict(body, token=proposal["token"]), headers=headers)
+    assert saved.status_code == 200, saved.json
+    for url in (URL, OTHER):
+        details = library.get(CART, query_string=dict(recipe_url=url)).json
+        assert details["cart"]["planned"] and not details["cart"]["direct"]
+        assert details["lines"][0]["edit"]["confirmed"]
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert plans.load_shopping_plans()["lists"][0]["contributions"] == contributions

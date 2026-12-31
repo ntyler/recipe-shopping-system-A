@@ -48,7 +48,8 @@ module.exports = async ({page, root, panel}) => {
     await panel.getByRole("button",{name:"Cancel"}).press("Enter");
     assert.equal(await cards.count(),3);
     await root.locator(".pw-tools [data-pw=select]").click();
-    await root.locator("[data-pw=expiredOnly]").click();
+    await root.locator("[data-pw=bulkMore]").click();
+    await panel.locator("[data-batch=expired]").click();
     assert.equal(await root.locator(".pw-open[aria-pressed=true]").count(),1);
     await food("Limes").locator(".pw-open").click();
     await shot("selection",[[320,568],[390,844],[1920,1080]]);
@@ -79,7 +80,8 @@ module.exports = async ({page, root, panel}) => {
     await food("Limes").waitFor();
     await root.locator(".pw-tools [data-pw=select]").tap();
     await root.locator("[data-visible]").check();
-    await root.locator(".pw-bulk [data-pw=waste]").tap();
+    await root.locator("[data-pw=bulkMore]").tap();
+    await panel.locator("[data-batch=waste]").tap();
     await reviews.filter({hasText:"Olive oil"}).locator("input").first().uncheck();
     await footer.tap();
     await root.locator(".pw-undo button").waitFor();

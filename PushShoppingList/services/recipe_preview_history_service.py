@@ -7,6 +7,7 @@ from copy import deepcopy
 from time import time
 
 from PushShoppingList.services import durable_document_runtime_service as documents
+from PushShoppingList.services import meal_plan_shopping_service as plans
 from PushShoppingList.services import recipe_ingredient_service as ingredients
 from PushShoppingList.services import recipe_url_service as urls
 from PushShoppingList.services import shopping_list_service as shopping
@@ -52,6 +53,18 @@ def _slice(state, key):
     }
 
 
+def _save_quantities(changes):
+    """Apply only the affected decisions, including removals during undo/rollback."""
+    document = plans.load_shopping_plans()
+    current = document.setdefault("quantity_decisions", {}).setdefault("current", {})
+    for item, decision in changes.items():
+        if decision is None:
+            current.pop(item, None)
+        else:
+            current[item] = decision
+    plans._save(document)
+
+
 def _save(before, after, path, journal):
     # The existing stores have different backends. Compensate completed writes
     # under the same lock if a later write (including the receipt) fails.
@@ -61,6 +74,8 @@ def _save(before, after, path, journal):
         ("urls", urls.write_recipe_urls),
         ("items", lambda value: shopping.save_items(value, preserve_plan_contributions=True)),
     ]
+    if "quantity_decisions" in after:
+        stores.append(("quantity_decisions", _save_quantities))
     written = []
     try:
         for name, write in stores:
@@ -165,7 +180,8 @@ def reverse_shopping_action(payload):
             raise RecipePreviewError("This shopping list action is unavailable or has expired.", 404)
         if entry.get("batch"):
             from .recipe_library_cart import reverse_batch
-            return reverse_batch(path, journal, entry, undo)
+            with plans.SHOPPING_PLAN_LOCK:
+                return reverse_batch(path, journal, entry, undo)
         key = entry["key"]
         url = entry["after"]["record"]["url"]
         if not load_recipe_output(url):

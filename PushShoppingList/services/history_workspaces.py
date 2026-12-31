@@ -422,6 +422,10 @@ def capture(area, label, before, after, args):
         label = getattr(g, "pantry_change_label", label)
     changed = [(p[0], p[2]) for p, *_ in delta if len(p) >= 3 and p[1] == "rows"]
     rows = {uid: right[k]["rows"].get(uid) or left[k]["rows"][uid] for k, uid in changed}
+    if area == "pantry" and request.endpoint == "pantry_bp.move_selected_pantry_items_route":
+        from .pantry_service import storage_location_label
+        destination = storage_location_label(request.form.get("storage_location"))
+        label = f"Move {len(rows)} item{'s' if len(rows) != 1 else ''} to {destination}"
     if area == "shopping":
         key = args.get("list_id") or body.get("list") or "current"
         # Navigation, store and delivery selection belong to the current view.
@@ -478,6 +482,9 @@ def capture(area, label, before, after, args):
 
 
 def restore(area, key, payload, direction):
+    if area == "pantry" and "restock" in payload:
+        from .pantry_selection import restore as restore_selection
+        return restore_selection(payload, direction == "undo")
     if area == "classifications":
         from . import ingredient_classifications
         return ingredient_classifications.restore(payload, direction)

@@ -228,6 +228,7 @@
             data.items.splice(index,1);
             data.items.splice(result.position,0,result.card);
             data.locations = result.locations;
+            data.low_stock = result.low_stock;
             data.revision = result.revision;
             indexItems();
             const updated = entries.get(result.card.id);
@@ -249,6 +250,8 @@
             try {
                 const headers = {"X-Requested-With":"fetch", "X-Pantry-Workspace":"1"};
                 const previous = data;
+                if (url==="/pantry/selection") Object.assign(headers,await batchHeaders());
+                if (url==="/pantry/items/move_selected") headers["X-Pantry-Revision"]=payload.get("revision");
                 if (url.endsWith("/update") && url.startsWith("/pantry/items/") && data.revision)
                     headers["X-Pantry-Revision"] = data.revision;
                 if (!(payload instanceof FormData)) {
@@ -278,7 +281,11 @@
                 }
                 if (result.message) toast(result.message);
                 if (then) then(result);
-                if (result.shopping_changed) await refreshLazySection("recipe-view", {cacheBust:true});
+                if (result.shopping_changed) {
+                    window.dispatchEvent(new Event("recipe-cart-changed"));
+                    window.dispatchEvent(new Event("pantry-updated"));
+                    await refreshLazySection("recipe-view", {cacheBust:true});
+                }
             } catch (err) {
                 error(err.message);
             } finally {
@@ -429,6 +436,230 @@
             return el;
         }
 
+        function chooseMatching(rows) {
+            selected.clear();
+            anchorId = null;
+            for (const item of rows) selected.add(item.id);
+            close();
+            updateBulk();
+        }
+        function bulkMore() {
+            panel(selected.size + " selected");
+            const group = (title, choices) => {
+                body.append(node("h4",title,"pw-batch-heading"));
+                const grid = node("div",null,"pw-batch-grid");
+                for (const [key,label,run,disabled,danger] of choices) {
+                    const action = btn(label,run,danger ? "pw-danger" : "");
+                    action.disabled = disabled ?? !selected.size;
+                    action.dataset.batch = key;
+                    grid.append(action);
+                }
+                body.append(grid);
+            };
+            const actions = [
+                ["quantity","Adjust quantities"],["expiration","Update expiration"],
+                ["opened","Mark opened"],["frozen","Mark frozen"]
+            ];
+            if (selected.size) {
+                group("Inventory management", [
+                    ...actions.map(([key,label])=>[key,label,()=>batchForm(key,label)]),
+                    ["move","Move to location",commands.move],
+                    ["restock","Add to cart",commands.restock]
+                ]);
+                group("Consumption and cleanup",[
+                    ["used","Used up",commands.used],
+                    ["waste","Throw away",commands.waste,false,true],
+                    ["delete","Remove entry",commands.delete,false,true]
+                ]);
+            }
+            const option=(key,label,rows)=>[key,label+" ("+rows.length+")",()=>chooseMatching(rows),!rows.length];
+            const mounted = visible.filter(item=>items.contains(cards.get(item.id) || null));
+            const low = new Set(data.low_stock);
+            group("Selection",[
+                option("visible","Select visible",mounted),option("all","All matching",visible),
+                option("expired","Expired",visible.filter(isExpired)),option("soon","Expiring soon",visible.filter(isSoon)),
+                option("low","Low stock",visible.filter(i=>low.has(i.id))),["clear","Clear selection",()=>chooseMatching([])]
+            ]);
+            body.append(node("p","All matching includes every page in expanded groups. Set restocking targets under Add to cart."));
+            for (const [key,label] of [["storage_location_label","Location"],["store_section","Store section"]]) {
+                const list = node("details"), grid = node("div",null,"pw-batch-grid");
+                const groups = new Map();
+                for (const item of visible) {
+                    const value = nice(item[key]) || "Unset";
+                    if (!groups.has(value)) groups.set(value,[]);
+                    groups.get(value).push(item);
+                }
+                for (const [title,rows] of groups) {
+                    grid.append(btn(title+" ("+rows.length+")",()=>chooseMatching(rows)));
+                }
+                list.append(node("summary","Select by "+label.toLowerCase()),grid);
+                body.append(list);
+            }
+        }
+        function batchInput(label, value="", type="text") {
+            const wrap=node("label",label), input=node("input");
+            input.type=type;
+            input.value=value;
+            input.autocomplete="off";
+            input.maxLength=60;
+            wrap.append(input);
+            return wrap;
+        }
+        async function batchHeaders() {
+            return {"Content-Type":"application/json", "X-Viewer-User-Id":document.getElementById("notificationBell").dataset.viewer,
+                "X-CSRF-Token":await window.shoppingQuantityToken()};
+        }
+        async function batchRequest(request) {
+            const response=await fetch("/pantry/selection",{method:"POST",headers:await batchHeaders(),body:JSON.stringify(request)});
+            if (response.redirected) throw Error("Sign in and reopen your pantry.");
+            const result=await response.json();
+            if (!response.ok || !result.ok) throw Error(result.error || "Unable to review these items.");
+            return result;
+        }
+        function batchForm(action,title) {
+            const inventory=data;
+            const ids=[...selected];
+            if (!ids.length) return;
+            const version=panel(title);
+            const request={action,ids,revision:data.revision};
+            const fields=node("div",null,"pw-batch-entry");
+            const controls=node("footer",null,"pw-batch-foot");
+            const next=btn("Review changes",review,"pw-primary");
+            controls.append(btn("Cancel",close),next);
+            body.append(node("p",ids.length+" selected · "+(action==="cart"?"Current shopping list":"Each inventory lot stays separate.")),fields,controls);
+            let readOptions;
+            if (action==="cart") {
+                next.disabled=true;
+                fields.append(node("p","Checking inventory and shopping demand…"));
+                batchRequest({...request,stage:"suggest"}).then(result=>{
+                    if (version!==modalVersion) return;
+                    fields.replaceChildren();
+                    readOptions=restockFields(fields,result.lines);
+                    next.disabled=false;
+                }).catch(err=>{ if (version===modalVersion) error(err.message); });
+            } else {
+                const qty=action==="quantity", date=action==="expiration";
+                const choices=qty?[["set","Set quantity"],["increase","Increase by"],["decrease","Decrease by"],
+                    ["multiply","Multiply by"],["individual","Edit individually"]]:
+                    [["set","Set date"],["extend","Extend by days"],["individual","Edit individually"],["clear","Clear expiration"]];
+                const mode=select("Action",choices,"set");
+                const input=batchInput(qty?"Amount":"Date",qty||date?"":data.today,qty?"text":"date");
+                const freezers=data.locations.filter(l=>l.value==="freezer" || l.removable);
+                const location=select("Freezer location",freezers.map(l=>[l.value,l.label]),"freezer");
+                if (date || qty) fields.append(mode);
+                else input.lastChild.max=data.today;
+                fields.append(input);
+                if (action==="frozen") fields.append(location);
+                if (qty) fields.append(node("p","Enter a number to keep existing units, or a compatible amount such as ½ cup. Choose “Used up” to empty a lot."));
+                if (action==="expiration") fields.append(node("p","Changes affect only the recorded use-by date."));
+                const values = new Map();
+                for (const id of ids) {
+                    const item=entries.get(id).item;
+                    const detail=node("div",null,"pw-batch-entry");
+                    const entry=batchInput("New "+(qty?"amount":"date"),qty?item.quantity:item.expiration_date,qty?"text":"date");
+                    const old=qty?amount(item):item[date?"expiration_date":action+"_date"]||"No date";
+                    detail.append(node("strong",name(item)),node("small",[item.storage_location_label,old].filter(Boolean).join(" · ")),entry);
+                    values.set(id,entry);
+                    fields.append(detail);
+                }
+                const sync=()=>{
+                    const choice=mode.lastChild.value;
+                    input.hidden=["individual","clear"].includes(choice);
+                    if (date) {
+                        input.firstChild.textContent=choice==="extend"?"Days":"Expiration date";
+                        input.lastChild.type=choice==="extend"?"number":"date";
+                        input.lastChild.value="";
+                    }
+                    if (qty) input.firstChild.textContent=choice==="multiply"?"Multiplier":"Amount";
+                    for (const field of values.values()) field.hidden=choice!=="individual";
+                };
+                mode.onchange=sync;
+                sync();
+                readOptions=()=>({mode:mode.lastChild.value,value:input.lastChild.value.trim(),location:location.lastChild.value,
+                    values:mode.lastChild.value==="individual"?Object.fromEntries([...values].map(([k,el])=>[k,el.lastChild.value.trim()])):{}});
+            }
+            async function review() {
+                if (data!==inventory) return error("Inventory changed. Close and review your selection.");
+                warning.hidden=true;
+                next.disabled=true;
+                const options=readOptions();
+                fields.inert=true;
+                try {
+                    const result=await batchRequest({...request,stage:"review",options});
+                    if (version!==modalVersion) return;
+                    const summary=node("div");
+                    summary.append(node("h4","Review changes"));
+                    for (const line of result.lines) {
+                        const row=node("div",null,"pw-batch-entry");
+                        row.append(node("strong",line.name));
+                        if (line.product && line.product!==line.name) row.append(node("small",line.product));
+                        row.append(node("small",line.before+" → "+line.after));
+                        if (line.warning) row.append(node("p",line.warning,"pw-review"));
+                        if (action==="cart" && Object.hasOwn(options.values[line.id],"target"))
+                            row.append(node("b",line.target?"Save target · "+line.target+" "+line.unit:"Clear target"));
+                        summary.append(row);
+                    }
+                    const footer=node("footer",null,"pw-batch-foot");
+                    footer.append(btn("Back",()=>{
+                        summary.remove(); footer.remove();
+                        fields.hidden=controls.hidden=false;
+                        warning.hidden=true;
+                        dialog.scrollTop=0;
+                        next.focus({preventScroll:true});
+                    }),btn(action==="cart"?"Confirm restocking":"Apply changes",()=>{
+                        if (data!==inventory) return error("Inventory changed. Close and review your selection.");
+                        submit("/pantry/selection",{...request,options,stage:"apply",token:result.token});
+                    },"pw-primary"));
+                    fields.hidden=controls.hidden=true;
+                    body.append(summary,footer);
+                    dialog.scrollTop=0;
+                    footer.firstChild.focus({preventScroll:true});
+                } catch(err) {
+                    if (version===modalVersion) error(err.message);
+                } finally {fields.inert=false;next.disabled=false;}
+            }
+        }
+        function restockFields(fields,lines) {
+            fields.append(node("p","Targets are optional. Leave Add blank to use the suggested amount, or enter your own. Only the shopping list and saved targets will change."));
+            const read=new Map();
+            for (const line of lines) {
+                const row=node("div",null,"pw-batch-entry");
+                const include=node("label",line.name,"pw-check");
+                const box=node("input");
+                box.type="checkbox"; box.checked=true;
+                include.prepend(box);
+                row.append(include);
+                if (line.product && line.product!==line.name) row.append(node("small",line.product));
+                row.append(node("p","Have "+line.have+" · Available "+line.free),
+                    node("p","In cart "+line.cart+" · List demand "+line.need));
+                if (line.warning) row.append(node("p",line.warning,"pw-review"));
+                const group=node("div",null,"pw-batch-fields");
+                const target=batchInput("Target",line.target);
+                const add=batchInput("Add"+(line.unit?" ("+line.unit+")":""));
+                const unit=batchInput("Unit");
+                if (line.unit) group.append(target);
+                else group.append(unit);
+                group.append(add);
+                const suggestion=node("b");
+                function sync() {
+                    group.hidden=!box.checked;
+                    suggestion.hidden=!box.checked;
+                    const changed=target.lastChild.value.trim()!==line.target;
+                    const auto=changed && target.lastChild.value.trim() && !line.warning;
+                    add.lastChild.placeholder=changed?(auto?"Auto":"Enter amount"):line.suggestion||"Enter amount";
+                    suggestion.textContent=changed?(auto?"Recalculate on review":""):
+                        line.suggestion?"Suggested · "+line.suggestion+" "+line.unit:"";
+                }
+                target.oninput=box.onchange=sync;
+                sync();
+                row.append(group,suggestion);
+                fields.append(row);
+                read.set(line.id,()=>({skip:!box.checked,amount:add.lastChild.value.trim(),unit:unit.lastChild.value.trim(),
+                    ...(target.lastChild.value.trim()!==line.target?{target:target.lastChild.value.trim()}: {})}));
+            }
+            return ()=>({values:Object.fromEntries([...read].map(([id,fn])=>[id,fn()]))});
+        }
+
         function setSelecting(active) {
             selecting = active;
             selectAll(false);
@@ -455,9 +686,10 @@
             updateBulk();
         }
         function updateBulk() {
+            if (selecting) items.closest(".pw-inventory").classList.add("pw-selection-space");
             bulk.hidden = !selecting;
             selectButton.setAttribute("aria-pressed", String(selecting));
-            selectButton.title = selecting ? "Exit selection mode (Esc)" : "Select pantry items to move or remove";
+            selectButton.title = selecting ? "Exit selection mode (Esc)" : "Select pantry items for bulk actions";
             const wasSelecting = items.classList.contains("pw-selecting");
             items.classList.toggle("pw-selecting", selecting);
             if (wasSelecting || selecting) for (const [id,element] of cards) {
@@ -472,8 +704,11 @@
             checkAll.indeterminate = !!selected.size && !checkAll.checked;
             bulk.querySelector("[data-selectable-count]").textContent = visible.length;
             bulk.querySelector("strong").textContent = selected.size + " selected";
-            bulk.querySelector("[data-pw=expiredOnly]").hidden = tab === "expired" || !visible.some(isExpired);
-            bulk.querySelectorAll("button:not([data-pw=select],[data-pw=expiredOnly])").forEach(el => el.disabled = !selected.size);
+            bulk.querySelectorAll(".pw-bulk-actions button").forEach(el => el.disabled = !selected.size);
+            for (const button of items.querySelectorAll(".pw-group-pick")) {
+                const n=button.group.filter(e=>selected.has(e.item.id)).length;
+                button.setAttribute("aria-checked",!n?"false":n===button.group.length?"true":"mixed");
+            }
         }
         checkAll.onchange = () => selectAll(checkAll.checked);
 
@@ -500,7 +735,7 @@
             cancelPress();
             heldButton = null;
             const button = event.target.closest(".pw-open");
-            if (!button || selecting || event.pointerType !== "touch" || !event.isPrimary || event.button !== 0) return;
+            if (!button || selecting || !["touch","pen"].includes(event.pointerType) || !event.isPrimary || event.button !== 0) return;
             press = {id: event.pointerId, x: event.clientX, y: event.clientY};
             press.timer = setTimeout(() => {
                 press = null;
@@ -520,6 +755,9 @@
                 Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) cancelPress();
         };
         items.onpointerup = items.onpointercancel = items.onlostpointercapture = cancelPress;
+        scroller.addEventListener("scroll",cancelPress,{passive:true});
+        document.addEventListener("pointerdown",e=>{ if (press && !e.isPrimary) cancelPress(); },true);
+        window.addEventListener("blur",cancelPress);
         items.oncontextmenu = event => {
             if ((press || heldButton) && event.target.closest(".pw-open")) event.preventDefault();
         };
@@ -565,7 +803,19 @@
                         header.setAttribute("aria-expanded", String(!collapsed.has(label)));
                         container = node("div",null,"pw-group-body");
                         container.hidden = collapsed.has(label);
-                        fragment.append(header,container);
+                        const groupRow=node("div",null,"pw-group-row");
+                        const pick=btn("",()=>{
+                            const on=pick.group.every(e=>selected.has(e.item.id));
+                            for (const entry of pick.group) on?selected.delete(entry.item.id):selected.add(entry.item.id);
+                            anchorId=null;
+                            updateBulk();
+                        },"pw-group-pick");
+                        pick.group=counts.get(label);
+                        pick.disabled=collapsed.has(label);
+                        pick.setAttribute("aria-label","Select "+label+" ("+pick.group.length+")");
+                        pick.setAttribute("role","checkbox");
+                        groupRow.append(pick,header);
+                        fragment.append(groupRow,container);
                     }
                     if (nodes[i]) container.append(nodes[i]);
                 });
@@ -850,14 +1100,16 @@
             }
             const values = new FormData();
             for (const id of ids) values.append("pantry_item_id", id);
+            values.set("revision",data.revision);
             if (location) values.set("storage_location", location);
             submit("/pantry/items/" + action, values);
         }
         function move(ids) {
             if (!ids.length) return;
+            const original=data;
             panel(ids.length === 1 ? "Move to location" : "Move " + ids.length + " items to location");
             for (const location of data.locations) {
-                body.append(btn(location.label, () => submitItems("move_selected", ids, location.value)));
+                body.append(btn(location.label, () => original===data?submitItems("move_selected", ids, location.value):error("Inventory changed. Refresh your selection.")));
             }
         }
         function locations() {
@@ -1024,17 +1276,9 @@
             select: () => {
                 const restoreFocus = bulk.contains(document.activeElement);
                 setSelecting(!selecting);
-                if (selecting && bulk.getBoundingClientRect().bottom > innerHeight - 90) {
-                    bulk.scrollIntoView({block:"center"});
-                }
-                if (restoreFocus) selectButton.focus();
+                if (restoreFocus) selectButton.focus({preventScroll:true});
             },
-            clear: () => selectAll(false),
-            expiredOnly: () => {
-                selectAll(false);
-                visible.filter(isExpired).forEach(item => selected.add(item.id));
-                updateBulk();
-            },
+            bulkMore, restock: () => batchForm("cart","Add to cart"),
             used: () => cleanup.review([...selected],"used"),
             waste: () => cleanup.review([...selected],"waste"),
             delete: () => cleanup.review([...selected],"correction"), move: () => move([...selected]),

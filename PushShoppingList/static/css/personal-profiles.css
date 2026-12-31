@@ -27,6 +27,10 @@
 .pp-dialog .pp-body { overflow:auto; padding:16px 20px; overflow-wrap:anywhere; }
 .pp-dialog .pp-record, .pp-dialog fieldset { display:grid; gap:6px; padding:10px 12px; margin:10px 0; border:1px solid var(--app-border); border-radius:8px; min-width:0; }
 .pp-dialog .pp-person { display:flex; gap:10px; flex-wrap:wrap; align-items:center; padding:8px 4px; cursor:pointer; }
+.pp-recipes summary { cursor:pointer; font-weight:600; }
+.pp-recipes div { display:grid; gap:6px; margin-top:8px; }
+.pp-recipes .shop-inferred { display:inline-block; padding:2px 6px; border-radius:5px; font-size:12px; color:var(--app-primary-hover); background:var(--app-primary-soft); }
+.pp-body:has([name=hideInferred]:checked) .pp-recipes .shop-inferred { display:none; }
 .pp-dialog small { color:var(--app-muted); font-size:12px; }
 .pp-choice { display:flex; gap:10px; align-items:center; }
 .pp-choice label { flex:1; min-width:0; }

@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const base=process.argv[2];
-const {cookie,totals,estimates,mealHtml}=JSON.parse(fs.readFileSync(0,'utf8'));
+const {cookie,totals,estimates,mealHtml,purchaseHistory}=JSON.parse(fs.readFileSync(0,'utf8'));
 (async()=>{
     const browser=await chromium.launch({channel:'chrome'});
     const page=await browser.newPage({viewport:{width:1912,height:914},reducedMotion:'reduce'});
@@ -59,6 +59,36 @@ const {cookie,totals,estimates,mealHtml}=JSON.parse(fs.readFileSync(0,'utf8'));
         return measure;
     }
     try {
+        if (purchaseHistory) {
+            await page.goto(base+'/');
+            await page.evaluate(()=>localStorage.setItem('scan-products.hide-ai-inferred-badge.user-a','0'));
+            const open=()=>click('.app-sidebar [data-shop=history]');
+            const dialog=page.getByRole('dialog',{name:'Purchase History'});
+            const hide=dialog.getByRole('checkbox',{name:'Hide AI-Inferred Recipe badges'});
+            const trip=dialog.locator('details').filter({hasText:'Weekend'});
+            const badges=trip.locator('.shop-inferred:visible');
+            await open();
+            assert(await hide.isChecked());
+            await trip.locator('summary').click();
+            assert.match(await trip.innerText(),/Potatoes · Soup · Salad/);
+            assert.equal(await badges.count(),0);
+            await snap('purchase-history-default');
+            await hide.uncheck();
+            assert.equal(await badges.count(),2);
+            assert(await trip.getByText('Onions').isVisible());
+            await dialog.getByRole('searchbox').fill('Soup');
+            assert.equal(await dialog.locator('details:visible').count(),1);
+            await page.reload();
+            await open();
+            assert(!await hide.isChecked());
+            await trip.locator('summary').click();
+            assert.equal(await badges.count(),2);
+            await hide.check();
+            assert.equal(await badges.count(),0);
+            assert.equal(await page.evaluate(()=>localStorage.getItem('scan-products.hide-ai-inferred-badge.user-a')),'0');
+            console.log(JSON.stringify({errors}));
+            return;
+        }
         await page.goto(base+'/recipe/edit?viewer_user_id=user-a&url='+encodeURIComponent('https://example.com/dish0')+'#recipe-preview');
         await page.evaluate(()=>window.aiPantryTheme.setPreference('dark'));
         await loc('.reading-bulk').waitFor();

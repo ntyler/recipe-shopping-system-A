@@ -5366,6 +5366,8 @@ def recipe_library_cart_status():
             return jsonify(ok=False, error="Choose a recipe."), 400
         cart = recipe_library_cart.status([{"url": url}])[url]
         details = recipe_library_cart.recipe_details(url) if cart["direct"] or cart["planned"] else {"lines": []}
+        if any(line.get("edit") for line in details["lines"]):
+            details["quantity_csrf"] = user_management_service.csrf_token()
         response = jsonify(ok=True, cart=cart, **details)
         response.headers["Cache-Control"] = "private, no-store"
         return response
@@ -5390,12 +5392,17 @@ def recipe_library_cart_action(action):
     if action not in ("review", "apply"):
         abort(404)
     body = request.get_json(silent=True)
+    if isinstance(body, dict) and "quantity_changes" in body:
+        if not user_management_service.valid_token(request.headers.get("X-CSRF-Token")):
+            return jsonify(ok=False, error="Refresh the page to check your account."), 403
     try:
         validate_collection_selection(body, "recipes", "url")
     except ValueError as error:
         return jsonify(ok=False, error=str(error)), 409
     try:
         result = recipe_library_cart.review(body, commit=action == "apply")
+        if action == "review" and any(line.get("edit") for line in result["lines"]):
+            result["quantity_csrf"] = user_management_service.csrf_token()
         if result.get("operation_id"):
             workspace_history.record("shopping", "current", "Current shopping list",
                                      "Update recipe ingredients in cart", {"operation": result["operation_id"]})

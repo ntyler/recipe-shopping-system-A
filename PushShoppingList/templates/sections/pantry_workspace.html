@@ -37,20 +37,16 @@
                 <div class="pw-bulk" role="group" aria-label="Pantry selection" hidden>
                     <div class="pw-selection">
                         <label title="Select all matching items in expanded groups">
-                            <input type="checkbox" data-visible aria-keyshortcuts="Control+A Meta+A">
-                            <span>Select all (<span data-selectable-count></span>)</span>
+                            <input type="checkbox" data-visible aria-label="Select all matching items">
+                            <span class="sr-only">All matching (<span data-selectable-count></span>)</span>
                         </label>
                         <strong aria-live="polite" aria-atomic="true"></strong>
-                        <button type="button" data-pw="clear" title="Deselect items and keep selecting">Clear selection</button>
-                        <button type="button" data-pw="expiredOnly" title="Select expired items in the visible results">Select expired</button>
+                        <button type="button" data-pw="bulkMore" aria-haspopup="dialog">••• More</button>
+                        <button type="button" data-pw="select" aria-keyshortcuts="Escape">Cancel</button>
                     </div>
-                    <span class="pw-range-hint">Shift-click to select a range.</span>
                     <div class="pw-bulk-actions">
-                        <button type="button" data-pw="move" title="Move selected items to a storage location">Move</button>
-                        <button type="button" data-pw="used">Used Up</button>
-                        <button type="button" data-pw="waste" class="pw-danger">Throw Away</button>
-                        <button type="button" data-pw="delete" title="Remove selected entries without recording waste">Remove Entry</button>
-                        <button type="button" data-pw="select" title="Exit selection mode (Esc)" aria-keyshortcuts="Escape">Cancel</button>
+                        {{ action('restock', 'shopping-cart', 'Add to cart', 'pw-primary') }}
+                        {{ action('move', 'map-pin', 'Move to location') }}
                     </div>
                 </div>
                 <span class="sr-only" role="status" data-results></span>

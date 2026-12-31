@@ -288,6 +288,7 @@
             <label>Barcode<input type="text" inputmode="numeric" name="barcode" maxlength="18"></label>
             ${"BarcodeDetector" in window?'<label>Scan a photo<input name="photo" type="file" accept="image/*" capture="environment"></label>':""}
             <label>Ingredients and label claims<textarea name="label" rows="4" maxlength="12000"></textarea></label>
+            <label class="pp-person"><input type="checkbox" name="hideInferred" checked>Hide AI-Inferred Recipe badges</label>
             <div role="status"></div>`,"Check rules",async()=>{
             const result=await request({action:"label",barcode:find("[name=barcode]").value.trim(),label:find("[name=label]").value.trim()});
             find("[role=status]").innerHTML=`<strong>${esc(result.name)}</strong>
@@ -295,8 +296,28 @@
                 ${result.checks.map(c=>`<div class="pp-record"><strong>${esc(name(c.person))}</strong>
                     ${[["Avoid",c.blocked_by],["Missing requirement",c.missing_required],["Review",c.review],["Unknown",c.insufficient],["Preferred",c.preferred]]
                     .filter(([,list])=>list.length).map(([key,list])=>`<div>${key} · ${esc(list.join(", "))}</div>`).join("")}
-                    ${result.has_label&&!c.needs_review?"No restriction found in the supplied text.":""}</div>`).join("")}`;
+                    ${result.has_label&&!c.needs_review?"No restriction found in the supplied text.":""}</div>`).join("")}
+                ${result.ingredient_name && window.shoppingWorkspace?.recipeLinksForIngredient
+                    ? `<details class="pp-recipes"><summary>Recipes using ${esc(result.ingredient_name)}</summary><div></div></details>` : ""}`;
+            const recipes=find(".pp-recipes");
+            if (recipes) recipes.ontoggle=async()=>{
+                const links=recipes.querySelector("div");
+                if (!recipes.open || links.dataset.loaded) return;
+                links.dataset.loaded="true";
+                links.textContent="Loading recipes…";
+                try {
+                    links.innerHTML=await window.shoppingWorkspace.recipeLinksForIngredient(result.ingredient_name)
+                        || "No matching saved recipes.";
+                } catch {
+                    delete links.dataset.loaded;
+                    links.textContent="Couldn’t load saved recipes. Reopen this section to retry.";
+                }
+            };
         });
+        const toggle=find("[name=hideInferred]");
+        const key="scan-barcode.hide-ai-inferred-badge."+viewer;
+        toggle.checked=safeStorageGet(localStorage,key)!=="0";
+        toggle.onchange=()=>safeStorageSet(localStorage,key,toggle.checked?"1":"0");
         const photo=find("[name=photo]");
         if (photo) photo.onchange=()=>run(async()=>{
             const bitmap=await createImageBitmap(photo.files[0]);

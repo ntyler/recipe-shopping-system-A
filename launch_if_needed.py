@@ -4,8 +4,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+from app_runtime import required_python
 
-REQUIRED_PYTHON = Path(os.environ.get("SHOPPING_APP_PYTHON_EXE", r"C:\Python39\python.exe"))
+
+REQUIRED_PYTHON = required_python()
 REPO_DIR = Path(__file__).resolve().parent
 HOST = os.environ.get("SHOPPING_APP_HOST_CHECK", "127.0.0.1")
 PORT = int(os.environ.get("SHOPPING_APP_PORT", "5083"))

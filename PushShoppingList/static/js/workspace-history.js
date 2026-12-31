@@ -254,7 +254,10 @@
         } else if (target.area==='restaurants') {
             window.dispatchEvent(new Event('restaurant-source-saved'));
         } else if (target.area==='stores') window.storesWorkspace?.invalidate();
-        else if (target.area==='pantry' && window.pantryWorkspace?.active()) await window.pantryWorkspace.refresh();
+        else if (target.area==='pantry') {
+            if (result?.cart) await refresh({area:'shopping'},result);
+            if (window.pantryWorkspace?.active()) await window.pantryWorkspace.refresh();
+        }
         else if (target.area==='planner') {
             if (result?.cart) await refresh({area:'shopping'}, result);
             await window.refreshMealPlannerWorkspace?.();

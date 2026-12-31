@@ -493,26 +493,49 @@
         const note=source.note && source.note!=='Check amount or unit' ? `<small>${escape(source.note)}</small>` : '';
         return escape(amount)+note;
     }
-    function recipeIngredient(recipe,row,sources) {
+    const resetIcon='<svg class="app-icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3.5 10a9 9 0 1 1 .7 6"/></svg>';
+    function ingredientChange(recipe,change) {
+        if (!change) return '';
+        const {status,original}=change;
+        const label={added:'Added',removed:'Removed',changed:'Changed'}[status];
+        const action={added:'Undo addition',removed:'Restore',changed:'Reset'}[status];
+        const description=status==='added'?'Undo adding '+change.name+' to '+recipe.label:
+            action+' '+change.name+' for '+recipe.label;
+        const hint=status==='added'?'Remove this shopping-only ingredient':'Restore '+original;
+        return `<dd class="shop-ingredient-change">
+            <span>${label}</span>${status==='changed'?`<small>Was ${escape(original)}</small>`:''}
+            <button type="button" data-shop="ingredient-reset" data-change="${escape(change.id)}"
+                title="${escape(hint)}" aria-label="${escape(description)}">
+                ${resetIcon}${action}
+            </button>
+        </dd>`;
+    }
+    function recipeIngredient(recipe,row,sources,change) {
         const name=escape(row.display_name || row.name);
         const key=row.pantry?.key || row.key;
         const amount=sources.map(recipeAmount).join(' + ');
         if (!key) return `<div><dt>${name}</dt><dd>${amount}</dd></div>`;
         const label=escape(recipe.label);
         const value=sources.length===1 ? `data-value="${escape(sources[0].quantity)}"` : '';
-        return `<div data-ingredient="${escape(key)}"><dt>${name}</dt><dd>
+        return `<div data-ingredient="${escape(key)}" ${change?`data-change-status="${change.status}"`:''}><dt>${name}</dt><dd>
             <button type="button" data-shop="ingredient-quantity" ${value} title="Edit quantity"
                 aria-label="Edit quantity of ${name} for ${label}"><span>${amount}</span>${icon('edit')}</button>
             <button type="button" data-shop="ingredient-remove" title="Remove ingredient"
                 aria-label="Remove ${name} from ${label} on this shopping list">${icon('trash')}</button>
-        </dd></div>`;
+        </dd>${ingredientChange(recipe,change)}</div>`;
     }
     function recipeRow(recipe,index,servings) {
         const open=expandedRecipes.has(recipe.key);
         const id='shopRecipeIngredients-'+index;
         const count=recipe.items.size;
         const label=count+' '+(count===1?'ingredient':'ingredients');
-        const items=[...recipe.items].map(([row,sources])=>recipeIngredient(recipe,row,sources)).join('');
+        const changes=servings?.[recipe.url]?.changes || [];
+        const active=new Map(changes.filter(c=>c.status!=='removed').map(c=>[c.name,c]));
+        const items=[...recipe.items].map(([row,sources])=>
+            recipeIngredient(recipe,row,sources,active.get(row.display_name || row.name))).join('');
+        const removed=changes.filter(c=>c.status==='removed').map(c=>
+            `<div data-change-status="removed"><dt>${escape(c.name)}</dt><dd>${escape(c.original)}</dd>
+                ${ingredientChange(recipe,c)}</div>`).join('');
         return `<li><div>${window.ShoppingTotals.sourceLink(recipe,true)}
             <button type="button" data-shop="recipe-ingredients" data-id="${escape(recipe.key)}"
                 aria-controls="${id}" aria-expanded="${open}" aria-label="${label} for ${escape(recipe.label)}">
@@ -523,10 +546,16 @@
             ${servingControl(recipe,servings?.[recipe.url])}
             <div class="shop-recipe-ingredients" id="${id}" data-url="${escape(recipe.url)}"
                 data-version="${escape(servings?.[recipe.url]?.version)}" ${open?'':'hidden'}>
-                <button type="button" data-shop="ingredient-add" aria-label="Add ingredient to ${escape(recipe.label)}">
-                    ${icon('plus')} Add ingredient
-                </button>
-                <dl>${items}</dl>
+                <span class="shop-recipe-actions">
+                    <button type="button" data-shop="ingredient-add" aria-label="Add ingredient to ${escape(recipe.label)}">
+                        ${icon('plus')} Add ingredient
+                    </button>
+                    <button type="button" data-shop="recipe-reset" aria-label="Reset ingredients for ${escape(recipe.label)}"
+                        title="Restore original ingredients at the current servings">
+                        ${resetIcon} Reset all
+                    </button>
+                </span>
+                <dl>${items}${removed}</dl>
             </div>
         </li>`;
     }
@@ -628,19 +657,73 @@
             next?.focus({preventScroll:true});
         }
     }
+    function recipePortion(recipe) {
+        const serving=recipe.querySelector('.shop-recipe-servings');
+        const count=serving?.querySelector('input').defaultValue;
+        if (!count) return '';
+        return serving.dataset.field==='servings' ? count+(count==='1'?' serving':' servings') : count+'×';
+    }
+    async function resetIngredient(trigger) {
+        if (busy || modal.open) return;
+        const {url,version}=trigger.closest('.shop-recipe-ingredients').dataset;
+        const controls=cart.querySelectorAll('.shop-recipes button:enabled, .shop-recipes input, [data-shop=list]');
+        const name=trigger.closest('[data-change-status]').querySelector('dt').textContent;
+        const content=[...trigger.childNodes];
+        busy=true;
+        generation++;
+        controls.forEach(el=>el.disabled=true);
+        trigger.textContent='Resetting…';
+        try {
+            const saved=await api('',{action:'recipe_ingredient',operation:'reset_ingredient',
+                list:'current',url,version,change:trigger.dataset.change});
+            busy=false;
+            await window.shoppingWorkspace.selectionSaved(saved);
+            const panel=[...cart.querySelectorAll('.shop-recipe-ingredients')].find(el=>el.dataset.url===url);
+            const row=panel && [...panel.querySelectorAll('dt')].find(el=>el.textContent===name);
+            (row?.parentElement.querySelector('button') || panel?.querySelector('[data-shop=ingredient-add]'))?.focus({preventScroll:true});
+        } catch (error) {
+            busy=false;
+            message(error.message);
+            await refresh();
+        } finally {
+            if (trigger.isConnected) trigger.replaceChildren(...content);
+            controls.forEach(el=>el.disabled=false);
+        }
+    }
+    function resetRecipeIngredients(trigger) {
+        if (busy || modal.open) return;
+        const {url,version}=trigger.closest('.shop-recipe-ingredients').dataset;
+        const recipe=trigger.closest('li');
+        const portion=recipePortion(recipe);
+        dialog('Reset ingredients?',`
+            <form class="shop-ingredient-edit">
+                <div><strong>${escape(recipe.querySelector('a').textContent)}</strong></div>
+                <p>Restore the original ingredients and quantities${portion?' for <b>'+escape(portion)+'</b>':''}?</p>
+                <p>This removes ingredients you added here and restores any you removed. Only this recipe’s share of the shopping list changes.</p>
+                <p role="alert"></p>
+                <div class="shop-flex">${btn('close','Cancel')}
+                    <button type="submit" class="shop-primary">Reset ingredients</button>
+                </div>
+            </form>`);
+        const form=modal.querySelector('.shop-ingredient-edit');
+        form.querySelector('[data-shop=close]').focus();
+        form.onsubmit=event=>{
+            event.preventDefault();
+            saveRecipeChange({action:'recipe_ingredient',operation:'reset',list:'current',url,version},
+                form.querySelector('[role=alert]'));
+        };
+    }
     function addRecipeIngredient(trigger) {
         if (busy || modal.open) return;
         const {url,version}=trigger.closest('.shop-recipe-ingredients').dataset;
         const recipe=trigger.closest('li');
-        const serving=recipe.querySelector('.shop-recipe-servings');
-        const count=serving?.querySelector('input').defaultValue;
-        const portion=serving?.dataset.field==='servings' ? count+(count==='1'?' serving':' servings') : count+'×';
+        const portion=recipePortion(recipe);
         dialog('Add ingredient',`
             <form class="shop-ingredient-edit">
                 <div><strong>${escape(recipe.querySelector('a').textContent)}</strong></div>
                 <label>Ingredient name
                     <input name="ingredient" required maxlength="140" placeholder="e.g. Cilantro"></label>
-                <label>Quantity${count?' for '+escape(portion):''}
+                <label>Quantity${portion?' for '+escape(portion):''}
                     <input name="quantity" required maxlength="60" placeholder="e.g. 1/2 cup or 2"></label>
                 <p>This changes only your current shopping list. Your saved recipe stays the same.</p>
                 <p role="alert"></p>
@@ -907,25 +990,30 @@
             <div role="alert"></div>
             <small class="shop-disclaimer">${icon('help')}For planning only. No order will be placed.</small>`, 'map-pin');
     }
+    const badgeOption = '<label class="shop-recipe-badges"><input type="checkbox" checked> Hide AI-Inferred Recipe badges</label>';
+    function bindBadgeOption(scope) {
+        const toggle = modal.querySelector('.shop-recipe-badges input');
+        const key = scope + '.hide-ai-inferred-badge.' + viewer;
+        toggle.checked = safeStorageGet(localStorage,key) !== '0';
+        toggle.onchange = () => safeStorageSet(localStorage,key,toggle.checked?'1':'0');
+    }
     async function picker(scan=false) {
         const data = scan ? (await api('recipes')).recipes : state.offers;
         dialog(scan?'Scan products':'Saved products',`<input type="search" placeholder="Search" aria-label="Search">
             <small>${scan?'Choose a recipe to check packages against its ingredients.':'Choose a package to compare stores.'}</small>
-            ${scan?'<label class="shop-scan-badges"><input type="checkbox" checked> Hide AI-Inferred Recipe badges</label>':''}
+            ${scan?badgeOption:''}
             ${data.map(v=>scan?`<a href="${escape(recipeURL(v))}" data-scan-recipe="${escape(v.name)}">${recipeLabel(v,true)}</a>`:
                 btn('product',[v.name,v.variant,v.size,v.label].filter(Boolean).join(' · '),'data-id="'+v.id+'"')).join('')||
                 (scan?'<a href="'+home+'#recipesPage">Open a recipe to scan its ingredients</a>':'No saved products. Use your existing product search to save choices.') }`);
-        if (scan) {
-            const toggle = modal.querySelector('.shop-scan-badges input');
-            const key = 'scan-products.hide-ai-inferred-badge.' + viewer;
-            toggle.checked = safeStorageGet(localStorage,key) !== '0';
-            toggle.onchange = () => safeStorageSet(localStorage,key,toggle.checked?'1':'0');
-        }
+        if (scan) bindBadgeOption('scan-products');
     }
     async function historyDialog() {
         const {history}=await api('history');
-        dialog('Purchase History',`<input type="search" placeholder="Search purchases" aria-label="Search purchases">${history.map(row=>
+        dialog('Purchase History',`<input type="search" placeholder="Search purchases" aria-label="Search purchases">
+            ${badgeOption}
+            ${history.map(row=>
             `<details><summary>${escape([row.date,row.name,row.store,row.total,row.currency].filter(Boolean).join(' · '))}</summary>
+            ${row.recipes?.length?`<div class="shop-history-recipes"><strong>Recipes</strong> ${row.recipes.map(r=>recipeLabel(r,true)).join(' · ')}</div>`:''}
             ${row.lines.map(line=>{
                 const offer = offerById(line.id) || (line.code && state.offers.find(v=>v.code===line.code));
                 return `<div class="shop-flex">${escape([line.name,line.size].filter(Boolean).join(' '))}
@@ -934,6 +1022,7 @@
             ${row.text?'<p>'+escape(row.text)+'</p>':''}
             ${row.receipt?`<a class="shop-link" href="/pantry/receipts/${encodeURIComponent(row.receipt)}/file" target="_blank" rel="noopener">View receipt ↗</a>`:''}</details>`
         ).join('')||'<p>No completed shopping trips or purchases yet.</p>'}`);
+        bindBadgeOption('purchase-history');
     }
     modal.addEventListener('input',e=>{
         if (e.target.type==='search') for (const row of modal.querySelectorAll('.shop-controls > :is(a,button,details)'))
@@ -1083,6 +1172,12 @@
     }
     window.shoppingWorkspace={close,toggle,follow,refresh,
         selectionMessage:message,
+        async recipeLinksForIngredient(name) {
+            const key = name.trim().toLowerCase().replace(/\s+/g,' ');
+            const {recipes} = await api('recipes');
+            return recipes.filter(r=>r.ingredients.includes(key))
+                .map(r=>`<a href="${escape(recipeURL(r))}">${recipeLabel(r,true)}</a>`).join('');
+        },
         async selectionRequest(body) {
             if (editor || busy) throw Error('Finish your shopping edits first.');
             if (!state) await refresh();
@@ -1266,6 +1361,8 @@
         if (shop==='remove-recipe') return removeRecipe(el);
         if (shop==='recipe-ingredients') return toggleRecipeIngredients(el);
         if (shop==='ingredient-add') return addRecipeIngredient(el);
+        if (shop==='recipe-reset') return resetRecipeIngredients(el);
+        if (shop==='ingredient-reset') return resetIngredient(el);
         if (shop==='ingredient-quantity' || shop==='ingredient-remove') return editRecipeIngredient(el);
         if (shop==='recipe-step') return changeServings(el.closest('.shop-recipe-servings'),Number(el.dataset.delta));
         if (shop==='scan') {

@@ -9835,7 +9835,7 @@ function headerProfileMenuTrigger(menu) {
 function headerProfileMenuItems(menu) {
     const panel = headerProfileMenuPanel(menu);
     return panel
-        ? [...panel.querySelectorAll('[role="menuitem"]')].filter(item => (
+        ? [...panel.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')].filter(item => (
             !item.disabled && item.getAttribute("aria-disabled") !== "true" && !item.closest("[hidden]")
         ))
         : [];
@@ -9974,7 +9974,7 @@ function handleHeaderProfileMenuKeydown(menu, event) {
 
     if (event.key === "Enter" || event.key === " " || event.key === "Spacebar") {
         const item = event.target && event.target.closest
-            ? event.target.closest('[role="menuitem"]')
+            ? event.target.closest('[role="menuitem"], [role="menuitemcheckbox"]')
             : null;
         if (item && items.includes(item)) {
             event.preventDefault();
@@ -10036,6 +10036,13 @@ function bindHeaderProfileMenus() {
         menu.dataset.profileMenuBound = "1";
         closeHeaderProfileMenu(menu);
         bindMobileHeaderActions(menu);
+
+        const badges = panel.querySelector("[data-account-recipe-badges]");
+        if (badges) {
+            const key = "account.hide-ai-inferred-badge." + badges.dataset.accountRecipeBadges;
+            badges.checked = safeStorageGet(localStorage, key) !== "0";
+            badges.addEventListener("change", () => safeStorageSet(localStorage, key, badges.checked ? "1" : "0"));
+        }
 
         menu.addEventListener("pointerenter", event => {
             if (event.pointerType && event.pointerType !== "mouse") {
@@ -10108,7 +10115,7 @@ function bindHeaderProfileMenus() {
 
     document.documentElement.dataset.profileMenuGlobalBound = "1";
     document.addEventListener("click", event => {
-        if (event.target && event.target.closest && event.target.closest("[data-profile-menu]")) {
+        if (event.target?.closest && (event.target.closest("[data-profile-menu]") || event.target.closest('[data-shop="account"]'))) {
             return;
         }
 

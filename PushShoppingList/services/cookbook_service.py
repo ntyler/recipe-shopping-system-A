@@ -3,7 +3,7 @@ import logging
 import re
 import threading
 from collections import Counter
-from datetime import datetime
+from datetime import date, datetime
 from datetime import timezone
 from pathlib import Path
 
@@ -1882,6 +1882,25 @@ def prepare_cookbook_menu_view(view):
     return view
 
 
+def _menu_orders(cookbook, recipes):
+    """Keep the last confirmed date only while the dish belongs to this cookbook."""
+    orders = cookbook.get("menu_orders")
+    if not isinstance(orders, dict) or not orders:
+        return {}
+    keys = {recipe_key(row["url"]): row["url"] for row in recipes}
+    result = {}
+    for url, value in orders.items():
+        if not isinstance(url, str) or not isinstance(value, str):
+            continue
+        dish = keys.get(recipe_key(url))
+        if dish:
+            try:
+                result[dish] = date.fromisoformat(value).isoformat()
+            except ValueError:
+                continue
+    return result
+
+
 def normalize_cookbooks_payload(payload, *, choices_only=False, card_only=False):
     cookbooks = []
     seen_ids = set()
@@ -1930,6 +1949,9 @@ def normalize_cookbooks_payload(payload, *, choices_only=False, card_only=False)
             normalized_cookbook["cover_id"] = cookbook["cover_id"]
         if cookbook.get("favorite") is True:
             normalized_cookbook["favorite"] = True
+        orders = _menu_orders(cookbook, recipes)
+        if orders:
+            normalized_cookbook["menu_orders"] = orders
 
         cookbooks.append(normalized_cookbook)
 
@@ -2230,6 +2252,20 @@ def resolve_cookbook_destination(cookbook_id="", cookbook_name="", create_missin
                 return find_cookbook(saved, new_cookbook["id"]) or new_cookbook
 
         return None
+
+
+def set_menu_order_date(cookbook_id, url, ordered_on):
+    with COOKBOOKS_LOCK:
+        payload = load_cookbooks()
+        book = find_cookbook(payload, cookbook_id)
+        if book is None or not any(row["url"] == url for row in book["recipes"]):
+            raise LookupError("That dish is no longer on this menu.")
+        orders = book.setdefault("menu_orders", {})
+        orders.pop(url, None)
+        if ordered_on is not None:
+            orders[url] = ordered_on.isoformat()
+        save_cookbooks(payload)
+        return orders
 
 
 def cookbook_cover_path(cover_id):

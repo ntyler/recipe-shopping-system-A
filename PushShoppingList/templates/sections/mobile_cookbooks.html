@@ -112,6 +112,30 @@
         <p class="cb-cover-progress" role="status"></p>
     </template>
     <template id="cbNoPhoto"><span class="cb-no-photo" aria-hidden="true">{{ shell.svg_icon("recipes") }}</span></template>
+    <template id="cbSuggestions">
+        <section class="cb-suggestions" hidden>
+            <div class="cb-suggestions-head">
+                <h3 tabindex="-1">{{ shell.svg_icon("clock") }}{{ shell.svg_icon("sparkles") }}<span></span></h3>
+                <button type="button" class="cb-why" aria-haspopup="dialog">Why these?</button>
+                <div class="cb-slide">
+                    <button type="button" aria-label="Previous dishes">{{ shell.svg_icon("chevron-right") }}</button>
+                    <button type="button" aria-label="Next dishes">{{ shell.svg_icon("chevron-right") }}</button>
+                </div>
+            </div>
+            <ul></ul>
+        </section>
+    </template>
+    <template id="cbSuggestion">
+        <li>
+            <button type="button" class="cb-show-dish">
+                <span class="cb-suggestion-image"></span>
+                <strong></strong>
+            </button>
+            <button type="button" class="cb-quick-actions" aria-haspopup="dialog">{{ shell.svg_icon("more") }}</button>
+            <small></small>
+            <div class="cb-suggestion-price"></div>
+        </li>
+    </template>
     <template id="cbMenu">
         <div class="cb-menu-links" hidden></div>
         <div class="cb-menu-layout">

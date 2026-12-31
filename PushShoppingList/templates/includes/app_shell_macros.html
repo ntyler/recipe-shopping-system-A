@@ -686,6 +686,17 @@
                 <span class="app-profile-menu-item-label">Appearance</span>
                 <span class="app-profile-menu-item-chevron" aria-hidden="true">{{ svg_icon("chevron-right") }}</span>
             </a>
+            {% if not is_guest_demo %}
+            <label class="app-profile-menu-item app-profile-recipe-badges">
+                <input type="checkbox" role="menuitemcheckbox" tabindex="-1" checked
+                       data-account-recipe-badges="{{ current_user.user_id }}"
+                       aria-labelledby="accountRecipeBadgeLabel" aria-describedby="accountRecipeBadgeHelp">
+                <span class="app-profile-menu-item-label">
+                    <span id="accountRecipeBadgeLabel">Hide AI-Inferred Recipe badges</span>
+                    <small id="accountRecipeBadgeHelp">For searches from My Profile</small>
+                </span>
+            </label>
+            {% endif %}
             <a class="app-profile-menu-item"
                href="{{ '#notificationsPage' if in_shell else home_href ~ '#notificationsPage' }}"
                role="menuitem"

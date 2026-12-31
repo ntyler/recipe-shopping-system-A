@@ -112,7 +112,7 @@
             data-classify-list="${esc(list)}">Store section</button>` : '';
         const details = caption+`<div class="st-sources" ${open?'':'hidden'}>${section}${tools}${subtotals}${reason}<ul>${(row.sources||[]).map(source=>{
             const prefix = source.kind==='meal_plan' && !/^Meal plan\b/i.test(source.label) ? 'Meal plan · ' : '';
-            const link = source.addition ? 'Manual addition' : prefix+sourceLink(source);
+            const link = source.addition?.restock_key ? 'Pantry restocking' : source.addition ? 'Manual addition' : prefix+sourceLink(source);
             const editAddition = source.addition?.source ?
                 `<button type="button" class="st-edit-addition" data-shop="edit-addition" data-source="${esc(source.addition.source)}" data-list="${esc(list)}"
                 aria-label="Edit manual addition of ${esc(source.quantity)} ${esc(row.display_name || row.name)}">Edit</button>` : '';

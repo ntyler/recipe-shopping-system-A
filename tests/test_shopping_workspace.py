@@ -60,6 +60,31 @@ def shop(packages, monkeypatch, tmp_path):
     return k
 
 
+def test_purchase_history_recipe_badges(shop):
+    from PushShoppingList.services import shopping_trip_service as trips
+
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        editor.save_recipe_output(URL, dict(editor.load_recipe_output(URL), source_type="menu_item_inferred"))
+        soup_url = "https://example.com/soup"
+        ingredients.save_recipe_ingredients({**ingredients.load_recipe_ingredients(), soup_url: {"ai_inferred": True}})
+        sources = [dict(recipe_name="Potatoes", recipe_url=URL), dict(recipe_name="Potatoes", recipe_url=URL),
+                   dict(recipe_name="Soup", recipe_url=soup_url), dict(recipe_name="Salad", recipe_url="saved:salad")]
+        trips._save({"trips": [dict(id="trip", date="2026-12-19", list_name="Weekend", status="completed",
+                                    purchases=[dict(name="Onions")], sources=sources)]})
+
+    history = shop.client.get(API + "&view=history").json["history"]
+    assert history[0]["recipes"] == [{"name": "Potatoes", "ai_inferred": True},
+                                      {"name": "Soup", "ai_inferred": True},
+                                      {"name": "Salad", "ai_inferred": False}]
+    assert history[1]["text"] == "Test purchase" and not history[1].get("recipes")
+    cookie = shop.client.get_cookie(shop.app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).parent / "browser" / "shopping_workspace.cjs"
+    result = run_browser(shop.app, f"require({json.dumps(str(script.resolve()))})",
+                         dict(cookie=dict(name=cookie.key, value=cookie.value), purchaseHistory=True))
+    assert result == {"errors": []}
+
+
 def test_packages_and_inbox(shop):
     c=shop.client
     assert c.get(API.replace('user-a','user-b')).status_code==403

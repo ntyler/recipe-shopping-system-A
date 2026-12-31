@@ -7,6 +7,7 @@ from flask import g
 
 from . import history_workspaces as history, pantry_balance as pantry
 from . import shopping_workspace as shop, shopping_totals as totals, shopping_sections as sections
+from . import shopping_recipe_reset as reset
 from .shopping_editor import _entry, _insert, _text
 from .shopping_estimates import quantity_key
 
@@ -444,6 +445,25 @@ def _ingredient_quantity(body, matched, snapshot, targets, offers, record, doc, 
     _apply(request, snapshot, targets, offers, record, doc, after)
 
 
+def _recipe_keep(record, prior, state, parts, matched):
+    """Protect plain shopping lines that predate a direct or planned addition."""
+    keep = set(prior.get("shopping_keep", []))
+    if "owned_item_keys" in record:
+        owned = set(record["owned_item_keys"])
+        selected = {p["id"] for p in matched}
+        direct = {p["member"] for p in matched if not p.get("origin")}
+        planned = {p["member"] for p in parts if p.get("origin") and not p["manual"] and p["id"] not in selected}
+        for member in {p["member"] for p in matched}:
+            purchase = totals.purchase_mapping_for_item(member, state)["purchase_group_key"]
+            if member not in direct and purchase not in owned:
+                keep.add(member)
+            # Transfer ownership to a later meal so removing it can clear the line.
+            if member in direct and member in planned and member not in keep:
+                owned.add(purchase)
+        record["owned_item_keys"] = sorted(owned)
+    return keep
+
+
 def edit_recipe(body, user):
     """Resolve direct and planned contributions from the current cart only."""
     from . import recipe_ingredient_service as ingredients, recipe_url_service as urls
@@ -483,38 +503,59 @@ def edit_recipe(body, user):
         if ingredient:
             if not info or body.get("version") != info["version"]:
                 raise shop.Changed("The shopping list changed. Check the recipe and try again.")
+            operation = body.get("operation")
+            single = operation == "reset_ingredient"
+            change = None
+            if single:
+                change = next((c for c in info["changes"] if c["id"] == body.get("change")), None)
+                if not change:
+                    raise shop.Changed("This ingredient changed. Review the recipe and try again.")
+                # Removing the last contribution must clean up recipe membership
+                # as well, so a future cart addition starts fresh.
+                if change["status"] == "added" and all(
+                        p.get("recipe_extra") and totals.identity(p["member"]) == change["member"] for p in matched):
+                    operation = "remove"
+            if operation in ("reset", "reset_ingredient"):
+                extras = [p for p in matched if p.get("recipe_extra") and
+                          (not single or totals.identity(p["member"]) == change["member"])]
+                if extras:
+                    keep = _recipe_keep(record, prior, before["state"], parts, extras)
+                    request = dict(ids=[p["id"] for p in extras], operation="remove")
+                    _apply(request, snapshot, targets, offers, record, doc, after, recipe_keep=keep)
+                if single:
+                    reset.restore_one(record, after, key, matched, prior, change)
+                    if len(info["changes"]) == 1:
+                        reset.forget(record, key)
+                else:
+                    reset.restore(record, after, key, matched, prior)
+                if after["items"] != before["items"]:
+                    after["items"] = ingredients.remove_empty_sections(after["items"])
+                if before["items"] == after["items"] and before["plans"] == history._project(doc):
+                    return dict(message="Ingredients already match the recipe.")
+                label = f"Reset {change['name']}" if single else "Reset recipe ingredients"
+                _save_recipe_edit(before, after, doc, index, key, None, label)
+                return dict(message="Ingredient reset." if single else "Recipe ingredients reset.")
             if record not in doc["lists"]:
                 doc["lists"].append(record)
-            if body.get("operation") == "add":
+            if operation == "add":
                 name = _add_ingredient(body, key, info, matched, targets, record, after)
                 _save_recipe_edit(before, after, doc, index, key, None, f"Add {name} to shopping list")
                 return dict(message=f"{name} added to the current shopping list.")
-            name, scope = _ingredient_scope(body, snapshot, matched)
+            name, scope = (change["name"], matched) if single else _ingredient_scope(body, snapshot, matched)
             partial = len(scope) < len(matched)
             matched = scope
             selected = {p["id"] for p in matched}
-            if body.get("operation") == "quantity":
+            if operation == "quantity":
+                reset.remember(record, key, scope, prior)
                 _ingredient_quantity(body, matched, snapshot, targets, offers, record, doc, after)
                 _save_recipe_edit(before, after, doc, index, key, None, f"Adjust {name} quantity")
                 return dict(message="Shopping quantity updated.")
-            if body.get("operation") != "remove":
+            if operation != "remove":
                 raise ValueError("Choose an ingredient action.")
+            if partial:
+                reset.remember(record, key, scope, prior)
 
-        keep = set(prior.get("shopping_keep", []))
-        # A plain shopping line may predate a meal-plan addition.
-        if "owned_item_keys" in record:
-            owned = set(record["owned_item_keys"])
-            direct = {p["member"] for p in matched if not p.get("origin")}
-            planned = {p["member"] for p in parts if p.get("origin") and not p["manual"] and p["id"] not in selected}
-            for member in {p["member"] for p in matched}:
-                purchase = totals.purchase_mapping_for_item(member, before["state"])["purchase_group_key"]
-                if member not in direct and purchase not in owned:
-                    keep.add(member)
-                # If a meal was added after a direct recipe, it now owns the
-                # shared line. Removing that meal later can then clear the line.
-                if member in direct and member in planned and member not in keep:
-                    owned.add(purchase)
-            record["owned_item_keys"] = sorted(owned)
+        keep = _recipe_keep(record, prior, before["state"], parts, matched)
 
         removed, shared = [], []
         for group in snapshot["groups"]:
@@ -543,8 +584,10 @@ def edit_recipe(body, user):
                 edits = record.setdefault("shopping_source_edits", {})
                 for part in matched:
                     member = part["member"]
-                    edits[_excluded_item(key, member)] = dict(removed=True, recipe=key, member=member)
+                    edits[_excluded_item(key, member)] = dict(removed=True, recipe=key, member=member,
+                                                              name=targets[part["id"]]["name"])
         else:
+            reset.forget(record, key)
             edits = record.get("shopping_source_edits", {})
             for uid in list(edits):
                 if edits[uid].get("recipe") == key:
@@ -555,8 +598,7 @@ def edit_recipe(body, user):
                 updated.pop("shopping_keep", None)
         if ingredient:
             _save_recipe_edit(before, after, doc, index, key, updated, f"Remove {name} for {matched[0]['label']}")
-            return dict(message="Ingredient removed from the current shopping list." if removed
-                        else "Recipe contribution removed. Shared quantity updated.")
+            return dict(message="Ingredient removed." if removed else "Shared quantity updated.")
         _save_recipe_edit(before, after, doc, index, key, updated, "Remove recipe from shopping list")
         return dict(message="Recipe removed from the current shopping list.")
 

@@ -8,11 +8,15 @@ See [Shopping performance checks](docs/shopping-performance.md) for reproducible
 
 ## Requirements
 
-Use the same Windows Python/OpenAI environment as the backend OpenAI Vision debug path:
+On Windows, use Python 3.11 in a project virtual environment. Create it once from the repository root, then install the dependencies and run the app.
 
-```bat
-C:\Python39\python.exe app.py
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe app.py
 ```
+
+The app, worker, and Windows launchers prefer `.venv\Scripts\python.exe`. Set `SHOPPING_APP_PYTHON_EXE` to override that choice. Older installations without a local environment fall back to `C:\Python39\python.exe`. On Python 3.9, the project's Selenium and AWS dependencies require incompatible versions of urllib3.
 
 You also need:
 
@@ -22,12 +26,6 @@ You also need:
 - Optional: Cloudflare Tunnel, Tailscale Funnel, ngrok, or another HTTPS tunnel if you want a public HTTPS URL
 
 ## Python 3.11 Libraries
-
-Install the Python dependencies from `requirements.txt`:
-
-```powershell
-C:\Python39\python.exe -m pip install -r requirements.txt
-```
 
 Core libraries used by the project:
 
@@ -245,8 +243,8 @@ Notes:
 - Set `FORCE_OPENAI_RECIPE_EXTRACTION=1` only when you want the OpenAI extractor used even if recipe-card HTML already has enough structured data.
 - `MENU_ITEM_INFERENCE_WORKERS` controls how many restaurant menu item recipe predictions run at once during Menu Extract imports. The default is `8`, and the app clamps it between `1` and `32`.
 - `MENU_RECIPE_BATCH_PROCESSOR_ENABLED=1` keeps Generate Menu Recipes on the app's local parallel batch dispatcher. Set `MENU_RECIPE_FAST_MAX_REQUESTS_PER_MINUTE` / `MENU_RECIPE_FULL_MAX_REQUESTS_PER_MINUTE` and `MENU_RECIPE_FAST_MAX_TOKENS_PER_MINUTE` / `MENU_RECIPE_FULL_MAX_TOKENS_PER_MINUTE` to throttle how quickly a single menu generation job starts OpenAI batches. If those are unset, the dispatcher falls back to the global OpenAI RPM/TPM env vars; `MENU_RECIPE_RATE_LIMIT_HEADROOM` can reserve extra room below the configured limit.
-- Leave `SHOPPING_APP_PORT` unset when running `C:\Python39\python.exe app.py` directly and you want the default port `5000`. The included `start_app.bat` currently sets `SHOPPING_APP_PORT=5083`.
-- `C:\Python39\python.exe app.py` serves through Waitress by default. Set `SHOPPING_APP_SERVER=flask-dev` only if you intentionally need Flask's development server for local debugging.
+- Leave `SHOPPING_APP_PORT` unset when running `.\.venv\Scripts\python.exe app.py` directly to use port `5000`. The included `start_app.bat` sets `SHOPPING_APP_PORT=5083`.
+- The app serves through Waitress by default. Set `SHOPPING_APP_SERVER=flask-dev` only if you intentionally need Flask's development server for local debugging.
 - Set `SHOPPING_APP_PASSWORD_RESET_BASE_URL` to the address users should open from password reset emails and signed-in two-factor disable verification emails, such as your LAN, Tailscale, or public HTTPS URL. If unset, reset emails use the current request host.
 - Set `SHOPPING_APP_ACCOUNT_LINK_BASE_URL` to the trusted public HTTPS origin for local account verification and deletion links. Local verification can also use `SHOPPING_APP_PASSWORD_RESET_BASE_URL` or the development server on port 5083 at localhost or 127.0.0.1.
 - Product lookup uses `OPENAI_API_KEY` for fully loaded product-page analysis and final best-product selection. If no key is set, the app still parses product candidates but skips ChatGPT product analysis.
@@ -269,8 +267,8 @@ From the repo root:
 
 ```powershell
 $env:SHOPPING_APP_ENV="development"
-$env:SHOPPING_APP_SECRET_KEY=(C:\Python39\python.exe -c "import secrets; print(secrets.token_urlsafe(48))")
-C:\Python39\python.exe app.py
+$env:SHOPPING_APP_SECRET_KEY=(.\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(48))")
+.\.venv\Scripts\python.exe app.py
 ```
 
 Set a stable, unique `SHOPPING_APP_SECRET_KEY` anywhere signed-in sessions must
@@ -657,7 +655,7 @@ Temporary local self-signed certificates are still available through Flask's dev
 $env:SHOPPING_APP_SERVER="flask-dev"
 $env:SHOPPING_APP_SSL_ADHOC="1"
 $env:SHOPPING_APP_PORT="5083"
-C:\Python39\python.exe app.py
+.\.venv\Scripts\python.exe app.py
 ```
 
 Then open:
@@ -674,7 +672,7 @@ Your browser will warn because the certificate is self-signed. For the most reli
 $env:SHOPPING_APP_SERVER="flask-dev"
 $env:SHOPPING_APP_SSL_CERT="C:\path\to\cert.pem"
 $env:SHOPPING_APP_SSL_KEY="C:\path\to\key.pem"
-C:\Python39\python.exe app.py
+.\.venv\Scripts\python.exe app.py
 ```
 
 - A trusted HTTPS tunnel such as Tailscale Funnel, Cloudflare Tunnel, or ngrok pointed at `http://127.0.0.1:5000`.

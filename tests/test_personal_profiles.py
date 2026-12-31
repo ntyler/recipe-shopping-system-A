@@ -225,6 +225,31 @@ def test_switcher(rules_app):
     assert result["errors"] == []
 
 
+def test_scan_barcode_recipe_badges(rules_app):
+    from flask import session
+    from PushShoppingList.services import pantry_service, recipe_edit_service, recipe_url_service
+
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        pantry_service.save_pantry_inventory({"items": [
+            dict(barcode="12345678", ingredient_name="Broth", product_name="Vegetable broth",
+                 ingredients="Water, citric acid"),
+        ]})
+        urls = []
+        for title, ingredient, inferred in [("Lentil soup", "broth", True), ("Bean soup", "broth", False),
+                                             ("Tea", "water", True)]:
+            url = f"https://example.com/recipe-{len(urls)}"
+            urls.append(url)
+            recipe_edit_service.save_recipe_output(url, {
+                "source_url": url, "recipe_title": title, "ai_inferred": inferred,
+                "ingredients": [{"ingredient": ingredient}],
+            })
+        recipe_url_service.save_recipe_urls(urls)
+    script = Path(__file__).with_name("browser") / "personal_profiles.cjs"
+    result = run_browser(rules_app, script.read_text(encoding="utf-8"), {"barcode": True, "screens": os.getenv("RULES_QA")})
+    assert result["errors"] == []
+
+
 def test_edit_person_rules_without_switching(client):
     pid = change(client, "create", name="Nate")["people"][-1]["id"]
     change(client, "select", people=["*"])

@@ -9,7 +9,13 @@ module.exports = async ({page, root, panel}) => {
     const select = root.locator(".pw-tools [data-pw=select]");
     const search = root.locator(".pw-search input");
     const action = key => root.locator(".pw-tools [data-pw=" + key + "]").click();
-    const bulk = key => bar.locator("[data-pw=" + key + "]").click();
+    const bulk = async key => {
+        if (["clear","delete"].includes(key)) {
+            await bar.locator("[data-pw=bulkMore]").click();
+            return panel.locator("[data-batch="+key+"]").click();
+        }
+        await bar.locator("[data-pw=" + key + "]").click();
+    };
     const count = async n => {
         assert.equal(await bar.locator("strong").innerText(), n + " selected");
         assert.equal(await selected.count(), n);
@@ -17,7 +23,7 @@ module.exports = async ({page, root, panel}) => {
         assert.equal(await bar.locator("[data-selectable-count]").textContent(), String(total));
         assert.equal(await master.isChecked(), n > 0 && n === total);
         assert.equal(await master.evaluate(el => el.indeterminate), n > 0 && n < total);
-        for (const key of ["move", "delete", "clear"])
+        for (const key of ["move", "restock"])
             assert.equal(await bar.locator("[data-pw=" + key + "]").isDisabled(), !n);
     };
 
@@ -66,9 +72,17 @@ module.exports = async ({page, root, panel}) => {
     await count(6);
     await root.locator(".pw-locations button").first().click();
     await count(6);
+    await bulk("clear");
     await action("filter");
     await panel.getByLabel("Group by").selectOption("location");
     await panel.getByText("Apply filters").click();
+    const group = root.locator(".pw-group-pick").first();
+    await group.click();
+    assert.equal(await group.getAttribute("aria-checked"), "true");
+    await count(6);
+    await food.first().click();
+    assert.equal(await group.getAttribute("aria-checked"), "mixed");
+    await count(5);
     await master.click();
     await count(12);
     await root.locator(".pw-group").first().click();
@@ -134,7 +148,9 @@ module.exports = async ({page, root, panel}) => {
     const box = await bar.boundingBox();
     const nav = await page.locator(".app-mobile-bottom-nav").boundingBox();
     assert.ok(box.y >= 0 && box.y + box.height < nav.y);
+    const scroll = await region.evaluate(el=>el.scrollTop);
     await bar.locator("[data-pw=select]").tap();
+    assert(Math.abs(await region.evaluate(el=>el.scrollTop)-scroll)<5);
     assert.ok(await bar.isHidden());
 
     await select.click();

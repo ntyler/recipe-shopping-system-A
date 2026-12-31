@@ -117,6 +117,26 @@
         & .rl-breakdown { display:grid; gap:5px; padding:12px; margin-bottom:10px; background:var(--panel); border-radius:9px; font-size:13px; color:var(--muted); }
         & .rl-breakdown span { text-align:right; color:var(--ink); }
         & .rl-breakdown p { margin:4px 0 0; font-size:13px; color:var(--app-warning); }
+        & .rl-confirmed { color:var(--green); font-weight:600; }
+        & .rl-total-editor {
+            display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:7px 10px;
+            margin:6px 0 0; padding:12px 0 0; border-top:var(--line);
+        }
+        & .rl-total-editor label { display:grid; gap:5px; margin:0; font-size:13px; color:var(--ink); font-weight:600; }
+        & .rl-total-editor input {
+            min-width:0; width:100%; min-height:44px; margin:0; padding:8px 10px;
+            border:1px solid var(--app-border-strong); background:var(--soft); color:var(--ink);
+            font:inherit; font-size:16px; border-radius:9px;
+        }
+        & .rl-total-editor input[aria-invalid=true] { border-color:var(--app-warning); }
+        & .rl-total-editor button { min-height:44px; font-size:14px; }
+        & .rl-total-editor small { grid-column:1/-1; margin:0; }
+        & .rl-total-editor small:empty, & .rl-removing :is(.rl-total-editor,.rl-edit-hint) { display:none; }
+        & .rl-total-editor .rl-undo-total { justify-self:start; border:0; background:none; color:var(--green); padding-inline:0; }
+        @media (max-width:365px) {
+            & .rl-total-editor { gap:8px; }
+            & .rl-total-editor button { padding-inline:9px; }
+        }
         & [role=status]:empty { display:none; }
         & [role=status] {
             margin:0; padding:10px var(--gutter); border-top:var(--line); font-weight:600;

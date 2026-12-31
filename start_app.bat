@@ -6,7 +6,8 @@ echo Starting shopping app with Waitress...
 
 set SHOPPING_APP_PORT=5083
 set SHOPPING_APP_ENV=development
-set SHOPPING_APP_PYTHON_EXE=C:\Python39\python.exe
+if not defined SHOPPING_APP_PYTHON_EXE if exist "%~dp0.venv\Scripts\python.exe" set "SHOPPING_APP_PYTHON_EXE=%~dp0.venv\Scripts\python.exe"
+if not defined SHOPPING_APP_PYTHON_EXE set "SHOPPING_APP_PYTHON_EXE=C:\Python39\python.exe"
 set OPENAI_RECIPE_MODEL=gpt-4o-mini
 set OPENAI_MENU_MODEL=gpt-5.5
 set OPENAI_VISION_MODEL=gpt-5.5

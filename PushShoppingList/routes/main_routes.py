@@ -63,6 +63,8 @@ from PushShoppingList.services.cookbook_service import merged_cookbook_menu_sect
 from PushShoppingList.services.cookbook_service import duration_minutes
 from PushShoppingList.services.cookbook_service import create_cookbook
 from PushShoppingList.services.cookbook_service import find_cookbook
+from PushShoppingList.services.cookbook_service import set_menu_order_date
+from PushShoppingList.services.menu_recommendations import menu_picks
 from PushShoppingList.services.cookbook_service import find_or_create_cookbook
 from PushShoppingList.services.cookbook_service import is_unclassified_cookbook
 from PushShoppingList.services.cookbook_service import load_cookbooks
@@ -7621,6 +7623,9 @@ def cookbook_banner(book):
     return {
         "url": url_for("main_bp.cookbook_banner_route", **args),
         "generate": url_for("main_bp.generate_cookbook_cover_route", **args),
+        "ordersUrl": url_for("main_bp.cookbook_orders_route", **args),
+        "picksUrl": url_for("main_bp.cookbook_picks_route", **args),
+        "orders": book.get("menu_orders", {}),
         "cover": url_for("main_bp.cookbook_banner_route", **args, v=book["cover_id"]) if book.get("cover_id") else "",
         "favorite": bool(book.get("favorite")),
     }
@@ -7630,6 +7635,39 @@ def require_cookbook_viewer():
     viewer = (current_public_user() or {}).get("user_id")
     if not viewer or request.args.getlist("viewer_user_id") != [viewer]:
         abort(403)
+
+
+@main_bp.get("/api/cookbooks/<cookbook_id>/menu-picks")
+def cookbook_picks_route(cookbook_id):
+    require_cookbook_viewer()
+    book = find_cookbook(cookbook_card_catalog(), cookbook_id)
+    if not book:
+        abort(404)
+    rules = load_food_rules()
+    active = {key: rules.get(key, []) for key in ("avoid", "require", "review")}
+    picks = menu_picks(book, recipe_metadata_reader(len(book["recipes"])), active)
+    return jsonify(picks=picks), 200, {"Cache-Control": "private, no-store"}
+
+
+@main_bp.route("/api/cookbooks/<cookbook_id>/menu-orders", methods=["PUT", "DELETE"])
+def cookbook_orders_route(cookbook_id):
+    require_cookbook_viewer()
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or not isinstance(body.get("url"), str) or not body["url"]:
+        return jsonify(error="Choose a dish from this menu."), 400
+    ordered_on = None
+    if request.method == "PUT":
+        try:
+            ordered_on = date.fromisoformat(body.get("date"))
+        except (ValueError, TypeError):
+            return jsonify(error="Choose the date you ordered this dish."), 400
+        if ordered_on > request_local_calendar_date():
+            return jsonify(error="Choose today or an earlier date."), 400
+    try:
+        orders = set_menu_order_date(cookbook_id, body["url"], ordered_on)
+    except LookupError as exc:
+        return jsonify(error=str(exc)), 404
+    return jsonify(orders=orders), 200, {"Cache-Control": "private, no-store"}
 
 
 @main_bp.route("/api/cookbooks/<cookbook_id>/banner", methods=["GET", "POST", "DELETE", "PATCH"])
@@ -7971,12 +8009,14 @@ def pantry_page():
 
 def pantry_workspace_data(*, progressive=False):
     today = request_local_calendar_date()
+    from PushShoppingList.services.pantry_selection import low_stock
     inventory = pantry_cleanup.maintain()
     # Return usable cards before evaluating the profile against every product.
     deferred = progressive and bool(inventory["items"])
     cards = pantry_cards(inventory, today, progressive=progressive, deferred=deferred)
     return {
         **pantry_cleanup.workspace(inventory), "review_pending": deferred,
+        "low_stock": low_stock(inventory, today),
         "items": cards, "locations": pantry_storage_location_options_for_view(inventory=inventory),
         "sections": pantry_store_sections_for_view(), "today": today.isoformat(),
         "messages": session.pop("pantry_messages", []),
@@ -7990,7 +8030,7 @@ def pantry_cards(inventory, today, *, progressive=True, deferred=False):
         "id", "ingredient_name", "product_name", "quantity", "unit", "store_section", "category",
         "storage_location", "storage_location_label", "source", "source_receipt_id", "purchased_date", "store",
         "expiration_date", "freeze_by_date", "frozen_best_by_date_label", "status", "confidence_label", "image_display_url",
-        "image_srcset", "name_suggestion", "lifecycle_status",
+        "image_srcset", "name_suggestion", "lifecycle_status", "opened_date", "frozen_date",
     )
     cards = []
     for item in items:
