@@ -316,7 +316,7 @@ For production-style background processing, start Redis and run one or more RQ w
 Local Redis with Docker Desktop on Windows:
 
 ```powershell
-docker run --name ai-pantry-redis -p 6379:6379 -d redis:7
+docker run --name ai-pantry-redis -p 127.0.0.1:6379:6379 -d redis:7
 $env:REDIS_URL="redis://localhost:6379/0"
 ```
 
@@ -325,6 +325,17 @@ If the container already exists:
 ```powershell
 docker start ai-pantry-redis
 ```
+
+For local Windows development, `start_app.bat` can start one RQ worker in the same console using the app's interpreter and settings. With Docker Desktop running and Redis started, add these settings to your untracked `local_env.bat`. Use your own Redis URL, including the correct port and credentials if configured.
+
+```bat
+set "REDIS_URL=redis://127.0.0.1:6379/0"
+set "SHOPPING_APP_START_WORKER=1"
+```
+
+Restart the launcher and check for `mode=redis/rq` and a worker listening on `ai-pantry-menu`. The bundled worker uses RQ's SimpleWorker on Windows, so each worker runs one job at a time in its own Python process. Leave `SHOPPING_APP_START_WORKER` unset if you run workers separately. The switch only applies to the development launcher.
+
+To run the app and workers separately, start each in its own terminal.
 
 ```powershell
 $env:REDIS_URL="redis://localhost:6379/0"

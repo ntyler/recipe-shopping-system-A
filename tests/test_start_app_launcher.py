@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import app_runtime
+import worker
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -83,3 +84,44 @@ def test_launcher_preserves_default_browser_and_python_start_paths():
     assert guard_index + 1 == browser_index
     assert browser_index + 1 == skip_index
     assert skip_index < python_index
+
+
+def test_launcher_worker_requires_explicit_local_redis_opt_in():
+    script = LAUNCHER.read_text(encoding="utf-8")
+    guard = ('if /I "%SHOPPING_APP_ENV%"=="development" '
+             'if "%SHOPPING_APP_START_WORKER%"=="1" if defined REDIS_URL (')
+    launch = 'start "" /b "%SHOPPING_APP_PYTHON_EXE%" -u worker.py --local'
+    assert script.count(launch) == 1
+    assert f"{guard}\n    {launch}\n)" in script
+    assert script.index("call local_env.bat") < script.index(guard) < script.index('"%SHOPPING_APP_PYTHON_EXE%" app.py')
+
+
+def test_windows_worker_does_not_require_fork_or_unix_alarms(monkeypatch):
+    from rq import SimpleWorker, Worker
+    from rq.timeouts import TimerDeathPenalty
+
+    monkeypatch.setattr(worker.sys, "platform", "win32")
+    windows_worker = worker.worker_class()
+    assert issubclass(windows_worker, SimpleWorker)
+    assert windows_worker.death_penalty_class is TimerDeathPenalty
+
+    monkeypatch.setattr(worker.sys, "platform", "linux")
+    assert worker.worker_class() is Worker
+
+
+def test_local_worker_only_starts_once_per_jobs_database(monkeypatch, tmp_path):
+    from PushShoppingList.services import job_service
+
+    monkeypatch.setattr(job_service, "JOBS_DB_PATH", tmp_path / "jobs.sqlite3")
+    starts = []
+
+    def start():
+        starts.append(1)
+        if len(starts) == 1:
+            worker.run_local_worker()
+
+    monkeypatch.setattr(worker, "main", start)
+    worker.run_local_worker()
+    assert len(starts) == 1
+    worker.run_local_worker()
+    assert len(starts) == 2

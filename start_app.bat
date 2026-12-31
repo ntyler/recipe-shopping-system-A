@@ -42,6 +42,9 @@ if not exist "%SHOPPING_APP_PYTHON_EXE%" (
     exit /b 1
 )
 
+if /I "%SHOPPING_APP_ENV%"=="development" if "%SHOPPING_APP_START_WORKER%"=="1" if defined REDIS_URL (
+    start "" /b "%SHOPPING_APP_PYTHON_EXE%" -u worker.py --local
+)
 "%SHOPPING_APP_PYTHON_EXE%" app.py
 goto :eof
 
