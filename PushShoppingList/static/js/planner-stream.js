@@ -423,6 +423,7 @@
         }
         const lifetime = new AbortController();
         const options = {signal:lifetime.signal};
+        global.PlannerSelection?.(page, {signal:lifetime.signal, scroller, refresh, shift, monday, dateOf});
         display.value = preference(storageKey) === 'continuous' ? 'continuous' : 'weekly';
         responsive();
         phone.addEventListener('change',responsive,options);

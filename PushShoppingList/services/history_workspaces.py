@@ -491,6 +491,9 @@ def restore(area, key, payload, direction):
             return reverse_shopping_action(dict(direction=direction, operation_id=payload["operation"]))
         except RecipePreviewError as exc:
             raise journal.Conflict(str(exc)) from exc
+    if area == "planner" and ("planner_shopping" in payload or "cooking" in payload):
+        from .meal_plan_selection import restore as restore_selection
+        return restore_selection(payload, direction == "undo")
     if area == "planner" and "cart" in payload:
         from .recipe_library_plan import restore_combined
         return restore_combined(payload, direction == "undo")

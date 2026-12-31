@@ -72,15 +72,20 @@ def test_meal_cards_use_compact_actions_with_correct_ids_and_batch_scope_choices
     assert [card["data-meal-plan-id"] for card in parser.cards] == [standalone["id"], batched["id"]]
     assert [card["data-meal-plan-batch-id"] for card in parser.cards] == ["", batched["batch_id"]]
     for trigger, expected_options in zip(triggers, [
-        ["Edit meal", "Remove this meal"],
-        ["Edit this meal", "Edit entire prep plan", "Shop this prep batch", "Remove this meal", "Remove entire prep batch"],
+        ["Edit meal", "I cooked this", "Remove this meal"],
+        ["Edit this meal", "I cooked this batch", "Edit entire prep plan", "Shop this prep batch",
+         "Remove this meal", "Remove entire prep batch"],
     ]):
         menu = next(menu for menu in parser.menus if menu["id"] == trigger["attrs"]["data-menu-id"])
         assert menu["data-trigger-id"] == trigger["attrs"]["id"]
         assert menu["popover"] == "auto"
         actions = [button for button in parser.buttons if button["menu"] is menu]
         assert [button["text"].strip() for button in actions] == expected_options
-        assert all("runMealPlannerCardAction" in button["attrs"]["onclick"] for button in actions)
+        cook = actions[1]["attrs"]
+        batch_id = trigger["attrs"]["data-batch-id"]
+        assert cook["data-pb"] == "cook"
+        assert cook["data-ref"] == ("batch:" + batch_id if batch_id else "meal:" + trigger["attrs"]["data-meal-id"])
+        assert all("runMealPlannerCardAction" in button["attrs"]["onclick"] for button in actions if button is not actions[1])
         previews = [button["attrs"]["data-meal-action-preview"] for button in actions if "data-meal-action-preview" in button["attrs"]]
         assert previews == (["meal", "batch", "shop", "remove", "remove-batch"] if trigger["attrs"]["data-batch-id"] else ["meal", "remove"])
     assert '<meal>' not in html and '<one>' not in html

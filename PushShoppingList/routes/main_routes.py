@@ -6793,6 +6793,23 @@ def shopping_trip_route(trip_id):
         return jsonify({"ok": False, "error": str(exc)}), getattr(exc, "status", 400)
 
 
+@main_bp.post("/api/meal-plan/selection")
+def meal_plan_selection_route():
+    from PushShoppingList.services import meal_plan_selection, entitlement_service
+    if not current_public_user() and not is_guest_session():
+        abort(403)
+    validate_master_data_viewer_scope()
+    data = request.get_json(silent=True)
+    if isinstance(data, dict) and data.get("action") == "cart":
+        entitlement_service.check_endpoint("main_bp.meal_plan_shopping_add_route")
+    try:
+        return jsonify(meal_plan_selection.submit(data))
+    except (ValueError, OverflowError) as exc:
+        return jsonify(ok=False, error=str(exc)), getattr(exc, "status", 400)
+    except TimeoutError:
+        return jsonify(ok=False, error="The planner is busy. Review your selection again."), 409
+
+
 @main_bp.route("/api/meal-plan/shopping/review", methods=["POST"])
 def meal_plan_shopping_review_route():
     from PushShoppingList.services import meal_plan_shopping_service as service

@@ -248,3 +248,102 @@
     grid-row: 2;
     grid-column: 1 / -2;
 }
+
+/* Selection uses the card menu's grid cell so entering and leaving never reflows a day. */
+#mealPlannerPage #plannerMealsPanel:not(.selecting-meals) .planner-check,
+#mealPlannerPage .selecting-meals [data-meal-card-actions-toggle],
+#mealPlannerPage [data-planner-select][hidden] { display:none; }
+#mealPlannerPage .planner-check input { width:20px; height:20px; margin:0; accent-color:var(--app-primary); cursor:pointer; }
+#mealPlannerPage .app-meal-card.meal-selected, #mealPlannerPage [data-planner-select][aria-pressed=true] {
+    background:color-mix(in srgb,var(--app-primary) 12%,var(--app-surface));
+    box-shadow:inset 0 0 0 2px var(--app-primary);
+}
+#mealPlannerPage .selecting-meals .app-meal-card { cursor:pointer; }
+@media (any-pointer:coarse) {
+    #mealPlannerPage .app-meal-card, #mealPlannerPage .app-meal-card :is(a,img) {
+        -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; -webkit-user-drag:none;
+    }
+}
+#mealPlannerPage .rl-bulk[role=group] {
+    --rl-bar-position:fixed;
+    margin:0; z-index:12; max-width:calc(100vw - 16px);
+}
+#mealPlannerPage .rl-bulk button[data-action=review-selection] {
+    margin-right:auto; padding-inline:2px; border-color:transparent;
+    text-align:left; font-size:14px;
+}
+#mealPlannerPage .rl-bulk .rl-menu button[data-action=remove] { color:var(--app-danger,#de525b); }
+#mealPlannerPage .rl-bulk .rl-menu button:is([data-action=today],[data-action=remove]) {
+    border-top:1px solid var(--app-border); border-radius:0;
+}
+#mealPlannerPage .rl-bulk button:disabled, #plannerBulkReview button:disabled { opacity:.55; cursor:default; }
+#mealPlannerPage:has(.selecting-meals) { padding-bottom:130px; }
+#plannerBulkReview {
+    width:min(520px,100vw - 24px); max-width:none; max-height:calc(100dvh - 32px);
+    margin:auto; padding:0; border:1px solid var(--app-border-strong); border-radius:16px;
+    background:var(--app-surface); color:var(--app-text); box-shadow:0 18px 60px #0005;
+    font-size:15px; line-height:1.45; overflow:hidden;
+    &[open] { display:flex; flex-direction:column; }
+    &::backdrop { background:#05131f99; backdrop-filter:blur(3px); }
+    & * { box-sizing:border-box; min-width:0; }
+    & [hidden] { display:none; }
+    & header, & footer { display:flex; align-items:center; gap:8px; padding:12px 16px; flex:none; }
+    & header { justify-content:space-between; border-bottom:1px solid var(--app-border); }
+    & footer { flex-wrap:wrap; justify-content:flex-end; border-top:1px solid var(--app-border); }
+    & h3, & h4, & p { margin:0; padding:0; }
+    & h3 { font-size:18px; color:var(--app-text-strong); }
+    & h4 { font-size:16px; }
+    & .planner-review-body { overflow:auto; overscroll-behavior:contain; padding:16px; overflow-wrap:anywhere; }
+    & :is(.planner-review-body,form,section,.planner-stock) { display:flex; flex-direction:column; gap:12px; }
+    & section { padding:12px; border:1px solid var(--app-border); border-radius:10px; background:var(--app-surface-soft); gap:4px; }
+    & .planner-stock { border-top:1px solid var(--app-border); padding-top:10px; margin-top:6px; gap:4px; }
+    & details > :is(section,p,small) { display:flex; margin-top:8px; }
+    & summary { font-weight:650; cursor:pointer; color:var(--app-text-strong); }
+    & p, & small, & section > span { font-size:14px; color:var(--app-muted); }
+    & b { color:var(--app-primary-hover); }
+    & [role=status]:empty { display:none; }
+    & [role=status] { flex:1 0 100%; font-size:14px; max-height:14dvh; overflow:auto; }
+    & [role=status], & .planner-caution { color:var(--app-warning); }
+    & .planner-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+    & label { display:grid; gap:5px; font-size:14px; font-weight:600; }
+    & button, & input, & select {
+        min-height:44px; padding:8px 10px; border-radius:8px; border:1px solid var(--app-border-strong);
+        background:var(--app-surface); color:var(--app-text-strong); font:inherit;
+    }
+    & input, & select { width:100%; font-size:16px; }
+    & button { width:auto; font-weight:600; cursor:pointer; }
+    & header button { width:44px; font-size:18px; }
+    & button[data-proceed] { background:var(--app-primary); color:var(--app-on-primary,#071d15); border-color:transparent; }
+    &.planner-remove button[data-proceed] { background:#b32635; color:white; }
+}
+@media (max-width:400px) {
+    #plannerBulkReview .planner-fields { grid-template-columns:1fr; }
+    #plannerBulkReview footer button { flex:1 1 auto; }
+    #mealPlannerPage .rl-bulk button[data-action=review-selection] { font-size:13px; }
+}
+@media print {
+    #mealPlannerPage :is(.rl-bulk,[data-planner-select],.planner-check) { display:none !important; }
+}
+
+#mealPlannerPage .planner-navigation [data-planner-select] {
+    display:inline-flex; align-items:center; justify-content:center; gap:5px;
+    margin:0; padding:6px 10px; min-height:40px; width:auto;
+    color:var(--app-text); border:1px solid var(--app-border); background:var(--app-surface);
+    font-size:14px; font-weight:600; border-radius:8px;
+}
+#mealPlannerPage .planner-navigation [data-planner-select][hidden] { display:none; }
+#mealPlannerPage .planner-navigation [data-planner-select][aria-pressed=true] {
+    color:var(--app-primary-hover); background:color-mix(in srgb,var(--app-primary) 12%,var(--app-surface));
+}
+#mealPlannerPage .planner-navigation [data-planner-select] svg { width:16px; height:16px; }
+@media (max-width:760px) {
+    #mealPlannerPage .planner-navigation [data-planner-select],
+    #mealPlannerPage .planner-navigation a.app-page-secondary-action { min-height:44px; padding-inline:8px; font-size:13px; }
+    #mealPlannerPage .planner-navigation [data-planner-select] svg { display:none; }
+    #mealPlannerPage .selecting-meals .app-meal-card > a { color:var(--app-text-strong); text-decoration:none; }
+}
+
+body:has(#plannerMealsPanel.selecting-meals) > .eh-notice { bottom:128px; }
+@media (max-width:1099px) {
+    body:has(#plannerMealsPanel.selecting-meals) > .eh-notice { bottom:calc(222px + env(safe-area-inset-bottom)); }
+}

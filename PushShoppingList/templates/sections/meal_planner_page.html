@@ -9,6 +9,7 @@
 {% endblock %}
 {% block app_styles %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/family-members.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-membership.bundle.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/planner-stream.css') }}">
 {% endblock %}
 {% block app_body_attributes %}
@@ -18,5 +19,7 @@ data-app-initial-page="mealPlannerPage" data-planner-document
 {% block app_body_start %}{% include "sections/pantry_start.html" %}{% endblock %}
 {% block app_content %}{% include "sections/app_workspaces.html" %}{% endblock %}
 {% block app_scripts %}
+<script src="{{ url_for('static', filename='js/recipe-selection.js') }}"></script>
+<script src="{{ url_for('static', filename='js/planner-selection.js') }}"></script>
 <script src="{{ url_for('static', filename='js/family-members.js') }}" defer></script>
 {% endblock %}

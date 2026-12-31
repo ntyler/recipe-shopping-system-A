@@ -432,7 +432,12 @@
         if (preview) { link.target = '_blank'; link.rel = 'noopener'; }
         notice.append(link);
     }
-    window.workspaceHistory = {register,update,move,organized,mealPlanned,get busy(){return busy;}};
+    function plannerSelectionSaved(text, marker) {
+        if (marker === "unavailable") return;
+        const [,record,id] = marker ? JSON.parse(marker) : [];
+        toast(text, "undo", id ? () => moveAddition(id, "undo", record, "planner") : null);
+    }
+    window.workspaceHistory = {register,update,move,organized,mealPlanned,plannerSelectionSaved,get busy(){return busy;}};
     for (const btn of group.querySelectorAll('[data-history-step]')) btn.onclick = ()=>move(btn.dataset.historyStep);
     toggle.onclick = () => {
         if (!panel.hidden) return close();
