@@ -204,7 +204,41 @@ def test_receipt_survives_consumption(purchases):
     assert groups(c)[-1] == receipt
 
 
-def test_history_browser(purchases):
+@pytest.fixture
+def receipt_history(purchases):
+    with purchases.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        pantry.append_receipt_history(dict(receipt_id="same", store_name="Market", purchase_date="2026-12-20",
+                                           status="added", pasted_text="Same day receipt", currency_code="USD",
+                                           receipt_total="17.35"))
+        pantry.append_receipt_history(dict(receipt_id="nov", store_name="Market", purchase_date="2026-11-30",
+                                           status="added", pasted_text="November purchase"))
+    return purchases
+
+
+def test_purchase_page_and_receipt_links(receipt_history):
+    c = receipt_history.client
+    response = c.get("/purchase-history")
+    assert response.status_code == 200 and response.cache_control.no_store
+    assert b'id="purchaseHistoryPage"' in response.data
+    trip, other = groups(c)[:2]
+    receipt = next(group for group in groups(c) if group.get("text") == "Same day receipt")
+    assert receipt["matches"] == [trip["group"]]
+    request = dict(action="purchase_receipt_link", receipt=receipt["group"], purchase=trip["group"], link=True)
+    post(c, dict(request, purchase=other["group"]), 409)
+    assert c.post(API, json=request).status_code == 403
+    assert post(c, request).json["linked_to"] == trip["group"]
+    post(c, request, 409)
+    assert groups(c)[0]["lines"] == trip["lines"]
+    assert post(c, dict(request, link=False)).json["linked_to"] == ""
+    assert next(g for g in groups(c) if g.get("text") == "Same day receipt") == receipt
+    with c.session_transaction() as auth:
+        auth.clear()
+    assert c.get("/purchase-history").status_code in (302, 303)
+
+
+def test_history_browser(receipt_history):
+    purchases = receipt_history
     cookie = purchases.client.get_cookie(purchases.app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).parent / "browser" / "purchase_history.cjs"
     result = run_browser(

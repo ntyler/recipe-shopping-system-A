@@ -13121,6 +13121,7 @@ def parse_cartana_menu_sections(payload, source_url):
                 "menu_id": menu_id,
                 "menu_order_url": menu_order_url,
                 "deep_link_url": menu_order_url,
+                "has_dish_photo": item_data.get("hasImage") in ("Y", True),
                 "is_spicy": bool(item.get("isSpicy")),
                 "is_veggie": bool(item.get("isVeggie")),
                 "index": item_index,
@@ -17600,6 +17601,13 @@ def extract_menu_stubs_from_url(
             menu_snapshot=menu_snapshot,
             menu_source_pdf=menu_source_pdf,
         )
+        # Keep photo availability outside AI cleanup, which can rename or reorder items.
+        # Some restaurants publish dish photos without marking hasImage.
+        # Only use item IDs supplied directly by the structured Cartana menu.
+        photo_items = [item for section in section_result.get("sections") or []
+                       for item in section.get("items") or []
+                       if "has_dish_photo" in item and item.get("menu_id") and item.get("menu_item_id")]
+        result["dish_photo_ids"] = [(item["menu_id"], item["menu_item_id"]) for item in photo_items]
         cleanup_debug = (
             result.get("debug", {}).get("menu_cleanup")
             if isinstance(result.get("debug"), dict)

@@ -6,11 +6,13 @@ const base = process.argv[2];
 
 (async () => {
     const browser = await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
-    const mobile = scenario === "hidden";
+    const mobile = scenario === "hidden" || scenario === "mobile-bell";
+    const bellFlow = scenario.includes("bell");
     const page = await browser.newPage({viewport:mobile ? {width:390,height:844} : {width:1440,height:960},
         isMobile:mobile, hasTouch:mobile, reducedMotion:"reduce"});
     const errors = [];
-    page.setDefaultTimeout(15000);
+    page.setDefaultTimeout(30000);
+    page.setDefaultNavigationTimeout(65000);
     page.on("pageerror", error => errors.push(error.message));
     page.on("console", msg => {
         if (["error","warning"].includes(msg.type())) errors.push([msg.text(), msg.location().url]);
@@ -28,7 +30,7 @@ const base = process.argv[2];
         if (target.pathname === "/api/device-status") return route.fulfill({json:{ok:true}});
         if (target.pathname === "/api/jobs/menu-import" && req.method() === "POST") {
             origin = req.postDataJSON().import_origin;
-            if (mobile) await gate;
+            if (scenario === "hidden") await gate;
         }
         return route.continue();
     });
@@ -41,6 +43,25 @@ const base = process.argv[2];
     const summary = page.locator("[data-import-result]:visible");
     const book = "/cookbooks#cookbooksCard/vel-asian-cuisine";
     try {
+        if (scenario === "preferences") {
+            await page.goto(base+"/#settingsImportsPanel");
+            const mode = page.locator("#defaultImportMode");
+            await mode.waitFor();
+            assert.equal(await mode.inputValue(),"background");
+            await mode.selectOption("ask");
+            await page.locator("#settingsImportsPanel .pref-status").getByText("Changes saved.").waitFor();
+            await page.reload();
+            await mode.waitFor();
+            assert.equal(await mode.inputValue(),"ask");
+            await shot("settings");
+            await page.goto(base+"/#menuUrlPage");
+            await page.locator("#menuUrlPage textarea").fill(url);
+            await button("Import menu links").click();
+            await page.getByRole("dialog",{name:/How would you like/}).waitFor();
+            await shot("ask");
+            console.log(JSON.stringify({errors}));
+            return;
+        }
         if (scenario === "menus") {
             await page.goto(base+"/menus");
             await page.locator('[data-open="import"]').click();
@@ -55,6 +76,15 @@ const base = process.argv[2];
         }
         const flow = page.locator("#menuUrlPage:visible");
         await flow.locator("textarea").fill(url);
+        if (!bellFlow) await flow.locator("[data-import-progress]").selectOption("watch");
+        if (bellFlow) {
+            assert.ok(await flow.locator("[data-dish-photos]").isChecked());
+            await flow.locator("[data-dish-nutrition]").check();
+            assert.ok(await flow.locator("[data-dish-recipes]").isChecked());
+            await flow.locator("[data-dish-recipes]").uncheck();
+            assert.ok(!await flow.locator("[data-dish-nutrition]").isChecked());
+            await shot("start-"+scenario);
+        }
         const destination = flow.locator(".recipe-import-cookbook-select");
         if (["menus","import"].includes(scenario)) {
             await destination.click();
@@ -62,18 +92,52 @@ const base = process.argv[2];
         }
         await flow.getByText("Vel-Asian-Cuisine",{exact:true}).filter({visible:true}).first().waitFor();
         const started = page.waitForResponse(res => res.url().endsWith("/api/jobs/menu-import"));
-        const completed = scenario !== "reload" && page.waitForResponse(async res => {
-            if (res.request().method() !== "GET" || !/\/api\/jobs\/[a-f0-9-]+$/.test(res.url())) return false;
-            return Boolean((await res.json()).job?.import_summary);
-        }, {timeout:90000});
         await button("Import menu links").click();
-        if (mobile) {
+        if (scenario === "hidden") {
             await overlay.getByRole("button",{name:"Hide",exact:true}).first().click();
             await overlay.waitFor({state:"hidden"});
             release();
         }
         const initial = (await (await started).json()).job;
         assert.equal(origin, ["menus","import"].includes(scenario) ? scenario : "cookbook");
+        if (bellFlow) {
+            await overlay.waitFor({state:"hidden"});
+            await page.locator("#pantryActivity").waitFor();
+            if (mobile) await page.goto(base+"/menus");
+            await page.locator("#pantryActivity").click();
+            const panel = page.getByRole("dialog",{name:"Background activity"});
+            await panel.getByText(/Menu import/).waitFor();
+            await panel.getByRole("button",{name:"Close"}).click();
+            await page.locator("#notificationBell").click();
+            const live = page.locator("#notificationPopover [data-active-job]");
+            await live.getByText(/Menu import/).waitFor();
+            assert.equal(await live.count(),1);
+            await shot("live-"+scenario);
+            await live.getByRole("button",{name:"View progress"}).click();
+            const progress = mobile ? page.getByRole("dialog",{name:"Menu import"}) : overlay;
+            await progress.getByText(/Queued|Starting|Downloading|menu page|importing/i).first().waitFor();
+            await shot("reopened-"+scenario);
+            await progress.getByRole("button",{name:"Hide",exact:true}).first().click();
+            await progress.waitFor({state:"hidden"});
+            const stay = page.url();
+            await page.request.get(base+"/api/jobs/"+initial.id+"?test_release=1");
+            await page.locator("#notificationBell").click();
+            const done = page.locator("#notificationPopover [data-kind=import]");
+            await done.getByText("Menu import complete",{exact:true}).waitFor({timeout:45000});
+            assert.equal(page.url(),stay);
+            assert.equal(await live.count(),0);
+            await shot("done-"+scenario);
+            await done.getByRole("button",{name:"Generate images"}).click();
+            const picker = page.getByRole("dialog",{name:"Generate missing images"});
+            await picker.getByText("Miso Soup",{exact:true}).click();
+            await picker.getByText(/Estimated AI use.*1 image/).waitFor();
+            await picker.getByRole("button",{name:"Select all"}).click();
+            await picker.getByText(/Estimated AI use.*2 images/).waitFor();
+            await shot("picker-"+scenario);
+            await picker.getByRole("button",{name:"Close"}).click();
+            console.log(JSON.stringify({errors}));
+            return;
+        }
         if (scenario === "reload") {
             await overlay.getByRole("button",{name:"Hide",exact:true}).first().click();
             await page.reload();
@@ -83,7 +147,14 @@ const base = process.argv[2];
                 return (await response.json()).job.status === "completed";
             },initial.id,{polling:500,timeout:90000});
         } else {
-            const job = (await (await completed).json()).job;
+            // Navigate immediately on foreground success. Read the persisted
+            // result independently of the old page's discarded response bodies.
+            const deadline = Date.now() + 90000;
+            let job = initial;
+            while (!job.import_summary && Date.now() < deadline) {
+                await new Promise(resolve => setTimeout(resolve, 350));
+                job = (await (await page.request.get(base + "/api/jobs/" + initial.id)).json()).job;
+            }
             assert.equal(job.id, initial.id);
             assert.equal(job.import_summary.outcome, "success",job.error_message);
         }

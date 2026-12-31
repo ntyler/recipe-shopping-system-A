@@ -219,6 +219,7 @@ const SETTINGS_SECTION_TARGETS = {
     screenSettingsCard: "screen-preview",
     settingsScreenPreviewPanel: "screen-preview",
     settingsLanguagePanel: "language",
+    settingsImportsPanel: "imports",
     settingsKeyboardShortcutsPanel: "keyboard-shortcuts",
     settingsDisplayPanel: "display",
     rulesCard: "rules-automation",
@@ -17195,6 +17196,7 @@ async function submitRecipeMediaUpload(input, manualDescription = "", uploadMode
             throw new Error("Unable to start import job.");
         }
 
+        window.importActivity.started(run, jobId, fileInput.dataset.progressMode);
         const finishedJob = await waitForJobCompletion(jobId, {
             onUpdate(job) {
                 if (!job || !window.importResults.watching(run)) {
@@ -70491,6 +70493,7 @@ async function startRecipeExtractionUrls(urls, options = {}) {
                 cookbook_id: destination.cookbookId || "",
                 cookbook_name: destination.cookbookName || "",
                 import_origin: origin,
+                ...options.menuOptions,
                 extraction_mode: extractionMode,
             },
             creatingText: "Starting...",
@@ -70501,6 +70504,7 @@ async function startRecipeExtractionUrls(urls, options = {}) {
             throw new Error("Unable to start import job.");
         }
 
+        window.importActivity.started(run, jobId, options.progressMode);
         if (window.importResults.watching(run)) {
             window.importResults.track(run, jobId);
             lastRenderedExtractJobId = jobId;

@@ -6,7 +6,8 @@ window.RecipeSelection = (() => {
             .some(el => el !== host && el.getClientRects().length);
     }
 
-    function bind(pane, {cards, links, enabled, active, start, toggle, range, cancel, signal, host, scroller}) {
+    function bind(pane, {cards, links, enabled, active, start, toggle, range, cancel, signal, host, scroller,
+                         blocked = () => overlayOpen(host)}) {
         if (!pane) return () => {};
         function selectionCard(target) {
             if (!(target instanceof Element)) return;
@@ -29,12 +30,12 @@ window.RecipeSelection = (() => {
             heldCard = null;
             if (event.pointerType !== "touch" || !event.isPrimary || event.button !== 0) return;
             const card = selectionCard(event.target);
-            if (!card || !enabled(card) || overlayOpen(host)) return;
+            if (!card || !enabled(card) || blocked()) return;
             press = {id:event.pointerId, x:event.clientX, y:event.clientY};
             press.timer = setTimeout(() => {
                 press = null;
                 if (!enabled(card) || document.hidden || !pane.contains(card) || !card.getClientRects().length ||
-                    card.closest("[hidden], [inert]") || overlayOpen(host)) return;
+                    card.closest("[hidden], [inert]") || blocked()) return;
                 heldCard = card;
                 const top = card.getBoundingClientRect().top;
                 start(card);
@@ -78,7 +79,7 @@ window.RecipeSelection = (() => {
         document.addEventListener("keydown", event => {
             if (event.key === "Escape") cancelPress();
             if (!active() || event.defaultPrevented || event.isComposing) return;
-            if (event.key === "Escape" && !overlayOpen(host)) {
+            if (event.key === "Escape" && !blocked()) {
                 event.preventDefault();
                 cancel();
             } else if (event.key === " " && event.target.matches?.(links)) {

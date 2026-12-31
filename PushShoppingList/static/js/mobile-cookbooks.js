@@ -833,6 +833,10 @@
         if (!current) options.append(button("Open cookbook", () => go(book)));
         options.append(button("Add recipes", () => addRecipes(book)), button("Import recipes", () => importRecipes(book)));
         if (book.menu) options.append(button("Restaurant menu", () => go(book, "menu")));
+        if (viewer && book.count) options.append(button("Generate missing images", () => {
+            sheet.close();
+            window.importActivity.images(book.id);
+        }));
         if (viewer && !book.system) {
             if (current && !banner.hidden) {
                 options.append(button("Restaurant info", () => banner.querySelector(".cb-info").click()));
@@ -901,6 +905,7 @@
         }
         const price = item.querySelector(".cb-dish-price");
         if (row.inferred) price.before(element("small", "AI inferred", "cb-inferred"));
+        if (row.aiImage) price.before(element("small", "AI image", "cb-inferred"));
         if (row.description) price.before(element("p", row.description));
         if (row.price) price.append(element("strong", row.price));
         if (row.orderUrl) price.append(externalLink("Order online ↗", row.orderUrl));

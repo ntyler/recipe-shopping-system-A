@@ -84,7 +84,7 @@ MAINTENANCE_TOOLS = ("overview", "pdf", "images", "guests", "log")
 ADMIN_DEFAULTS = {**MANAGEMENT_FILTERS, "maintenance_tool": "overview"}
 DEFAULTS = {"enabled": True, "bindings": BINDINGS, "language": "system",
             "date": "system", "time": "system", "numbers": "system",
-            "hide_ai_inferred_recipe_badges": True, "appearance": "system",
+            "hide_ai_inferred_recipe_badges": True, "appearance": "system", "import_progress": "background",
             **JOB_FILTERS, **TICKET_FILTERS, **ADMIN_DEFAULTS, **ASSISTANT_VIEW}
 # Mod is Ctrl on Windows/Linux and Command on macOS. Avoid browser, editing,
 # and system shortcuts, including switching tabs and closing a window.
@@ -178,7 +178,7 @@ def valid_assistant_view(data):
 def valid_record(data):
     # Older records can predate the display preferences and filters.
     fields = DEFAULTS.keys() | {"revision"}
-    required = (fields - {"hide_ai_inferred_recipe_badges", "appearance"}
+    required = (fields - {"hide_ai_inferred_recipe_badges", "appearance", "import_progress"}
                 - JOB_FILTERS.keys() - TICKET_FILTERS.keys() - ADMIN_DEFAULTS.keys() - ASSISTANT_VIEW.keys())
     if (not isinstance(data, dict) or not required <= data.keys() <= fields
             or not valid_assistant_view(data)
@@ -186,6 +186,7 @@ def valid_record(data):
             or data.get("maintenance_tool", "overview") not in MAINTENANCE_TOOLS
             or type(data.get("hide_ai_inferred_recipe_badges", True)) is not bool
             or data.get("appearance", "system") not in ("system", "light", "dark")
+            or data.get("import_progress", "background") not in ("background", "watch", "ask")
             or type(data["revision"]) is not int or data["revision"] < 1
             or type(data["enabled"]) is not bool or data["date"] not in DATE_FORMATS
             or data["time"] not in TIME_FORMATS

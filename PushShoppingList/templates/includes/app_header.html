@@ -180,6 +180,10 @@
         <button type="button" class="shop-location" data-shop="location" aria-haspopup="dialog" aria-label="Shopping location" title="Shopping location">
             {{ shell.svg_icon("map-pin") }}<span>Location</span>{{ shell.svg_icon("chevron-down") }}
         </button>
+        <button type="button" id="pantryActivity" class="app-toolbar-button app-toolbar-icon-button" hidden
+                aria-label="Background activity" title="Background activity" aria-haspopup="dialog">
+            <span></span>
+        </button>
         <button type="button" class="app-toolbar-button app-toolbar-icon-button" id="notificationBell"
                 aria-expanded="false" aria-controls="notificationPopover" aria-label="Notifications"
                 title="Notifications" data-viewer="{{ search_viewer_user_id }}"

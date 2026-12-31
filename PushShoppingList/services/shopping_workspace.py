@@ -227,6 +227,8 @@ def history(inventory=None):
                             name=info.get("store_name") or "Receipt", store=info.get("store_name") or "", lines=lines,
                             incomplete=len(lines)<int(info.get("added_count") or 0),
                             receipt=rid if info["has_file"] else None,
+                            file_type=info["filename"].rpartition(".")[-1].lower() if info["has_file"] else "",
+                            linked_to=receipt.get("linked_purchase_group", ""),
                             text=receipt.get("pasted_text","") if info["has_text"] else "",
                             total=info.get("receipt_total"), currency=info.get("currency_code")))
     for record in records:

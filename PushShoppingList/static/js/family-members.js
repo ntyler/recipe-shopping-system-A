@@ -311,6 +311,9 @@
 
     function changed(dialog) {
         if (dialog === selection.dialog) return selection.dirty;
+        if (dialog === groupSelection.dialog) return groupSelection.dirty;
+        if (dialog === groupDialog) return [...dialog.querySelectorAll('form input[name=name]')]
+            .some(input => input.value !== input.defaultValue);
         if (dialog === editor && editing) return Object.keys(memberPatch()).length > 0;
         return [...dialog.querySelectorAll('input')].some(input =>
             input.type === 'checkbox' ? input.checked : input.value !== input.defaultValue);
@@ -420,8 +423,19 @@
         message(groupDialog.querySelector('[role=status]'));
         groupRows.replaceChildren(...groups.map(groupRow));
         if (!groups.length) groupRows.textContent = 'Create a group to organize your household members.';
+        groupSelection.reset();
         groupDialog.showModal();
-        createGroup.querySelector('input').focus();
+        (groups.length ? find('#familyGroupsTitle') : createGroup.querySelector('input')).focus({preventScroll:true});
+        window.workspaceHistory?.update();
+    }
+
+    function refreshGroupChoices() {
+        syncGroups();
+        for (const dialog of [editor, bulk]) {
+            if (!dialog.open && !suspended.includes(dialog)) continue;
+            groupChoices(dialog, chosen(dialog));
+            syncForm(dialog);
+        }
     }
 
     function updateGroup(row, archive = false) {
@@ -456,12 +470,9 @@
             }
             const result = archive ? (body.archived ? ' archived.' : ' restored.') : group ? ' saved.' : ' created.';
             message(groupDialog.querySelector('[role=status]'), data.group.name + result);
-            syncGroups();
-            for (const dialog of [editor, bulk]) {
-                if (!dialog.open && !suspended.includes(dialog)) continue;
-                groupChoices(dialog, chosen(dialog));
-                syncForm(dialog);
-            }
+            if (group) groupSelection.sync();
+            else groupSelection.reset();
+            refreshGroupChoices();
         });
     }
 
@@ -549,6 +560,45 @@
         find('.fm-menu:popover-open')?.hidePopover();
     }
     const region = document.querySelector('[data-app-content]');
+    const groupSelection = createFamilyGroupSelection({
+        root, host:groupDialog, list:groupRows, state:()=>({members,groups,shown,busy}),
+        async save(payload, forGroups) {
+            const dialog = groupSelection.dialog;
+            setBusy(true, dialog);
+            try {
+                const result = await request('/bulk', {
+                    method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
+                },forGroups);
+                // Preserve unsaved group names and any unrelated fields in a parent member editor.
+                if (forGroups) {
+                    for (const saved of result.groups) {
+                        const group = groups.find(g=>g.id===saved.id);
+                        group.archived = saved.archived;
+                        const row = [...groupRows.children].find(r=>r.dataset.familyGroupId===group.id);
+                        setBadge(row,group.archived);
+                        row.querySelector('[data-family-group-archive]').textContent = group.archived?'Restore':'Archive';
+                    }
+                } else {
+                    for (const saved of result.members) {
+                        const member = members.find(m=>m.id===saved.id);
+                        if (member===editing) {
+                            for (const box of editor.querySelectorAll('[data-family-choices] input')) {
+                                const checked = saved.group_ids.includes(box.value);
+                                if (member.group_ids.includes(box.value)!==checked) box.checked = checked;
+                            }
+                        }
+                        member.group_ids = saved.group_ids;
+                    }
+                }
+                refreshGroupChoices();
+                selection.preserve(render);
+                message(groupDialog.querySelector('[role=status]'),forGroups ?
+                    (payload.archived?'Groups archived.':'Groups restored.') : 'Memberships updated.');
+            } finally {
+                setBusy(false,dialog);
+            }
+        },
+    });
     const selection = createFamilySelection({
         root, list, region, groupDialog, dismissOverlays,
         state: () => ({members, groups, busy, shown}),
@@ -649,9 +699,10 @@
     root.addEventListener('input', event => {
         const input = event.target;
         const dialog = input.closest('dialog');
-        if (!dialog || dialog === selection.dialog) return;
+        if (!dialog || dialog === selection.dialog || dialog === groupSelection.dialog) return;
         if (dialog === groupDialog) {
             const row = input.closest('form');
+            if (!row) return;
             message(groupDialog.querySelector('[role=status]'));
             message(row.querySelector('.fm-error') || groupDialog.querySelector('.fm-error'));
             if (row !== createGroup) {

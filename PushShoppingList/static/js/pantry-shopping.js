@@ -21,13 +21,13 @@
         return Object.hasOwn(choices,value)?value:'all';
     }
     const visible = (p,id) => !p || p.filters.includes(selected(id));
+    function activeFilterLabel(list) {
+        const value=selected(list);
+        return value==='all'?'':choices[value];
+    }
     const action = (op,title,attrs='',cls='') =>
         `<button type="button" data-pb="${op}" class="${cls}" ${attrs}>${esc(title)}</button>`;
     const option = (key,label,active) => `<option value="${esc(key)}" ${active?'selected':''}>${esc(label)}</option>`;
-    const amountsIcon=`<svg class="app-icon-svg" viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/>
-        <circle cx="12" cy="12" r="3"/><path class="pb-eye-slash" d="M3 3l18 18"/>
-    </svg>`;
     const matchesIcon=`<svg class="app-icon-svg" viewBox="0 0 24 24" aria-hidden="true">
         <circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5M7.5 10.5l2 2 4-4"/>
     </svg>`;
@@ -39,14 +39,14 @@
         const icon=drawer ? document.querySelector('#shopIcons')?.content.querySelector('[data-icon=pantry]')?.innerHTML || '' : '';
         const matches='Check pantry matches ('+counts.check+')';
         const verify=drawer
-            ? `<button type="button" class="le-accent" data-pb="verify">${matchesIcon}<span>${matches}</span></button>`
+            ? `<button type="button" class="shop-control" data-pb="verify">${matchesIcon}<span>${matches}</span></button>`
             : action('verify',matches,'','pb-link');
-        return `<div class="pb-options"><label${drawer?' class="shop-pantry-filter le-accent"':''}>${icon}Pantry<select data-pb-filter aria-label="Pantry filter">
+        return `<div class="pb-options"><label${drawer?' class="shop-pantry-filter shop-control"':''}>${icon}Pantry<select data-pb-filter aria-label="Pantry filter">
             ${Object.entries(choices).map(([k,v])=>option(k,v+' ('+counts[k]+')',k===val)).join('')}</select></label>
             <div class="pb-display">
-                <label${drawer?' class="le-accent"':''}>
+                <label>
                     <input type="checkbox" data-pb-amounts ${showAmounts?'checked':''}>
-                    ${drawer?amountsIcon:''}<span>Show <span>Have / Need</span></span>
+                    <span>Show <span>Have / Need</span></span>
                 </label>
                 ${counts.check?verify:''}
             </div>
@@ -389,5 +389,5 @@
         const list=btn.dataset.list||btn.closest('[data-st-list]')?.dataset.stList;
         if(list)open({list},pb,key);
     });
-    window.PantryShopping={filter,visible,caption,details,cook:ctx=>open(ctx,'cook'),finish:(list,selected)=>open({list,selected},'finish')};
+    window.PantryShopping={filter,activeFilterLabel,visible,caption,details,cook:ctx=>open(ctx,'cook'),finish:(list,selected)=>open({list,selected},'finish')};
 })();

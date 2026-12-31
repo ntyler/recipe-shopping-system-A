@@ -183,6 +183,10 @@ def _import_events(uid):
         book = result["cookbook_id"] if result["saved"] or result["outcome"] == "duplicates" else ""
         yield (dict(id=key, category="import", view="mine", topic="imports", job=job["id"],
                     cookbook_id=book, subject=result["description"], title=result["title"],
+                    images=bool(book and job["result_payload"].get("missing_images") and
+                                not job["result_payload"].get("generate_dish_images")),
+                    recipes=bool(result["menu"] and result["saved"] and not job["result_payload"].get("auto_enrich")
+                                 and job["job_type"] == "menu-import" and job["status"] == "completed"),
                     reference="View cookbook" if book else "Review import",
                     created_at=job["completed_at"], unread=key not in read), None, key)
 
@@ -237,6 +241,8 @@ def inbox(user, *, state="all", view="", topic="", search="", limit=0):
         "unread_ids": [event["id"] for event in unread],
         "views": sorted({e["view"] for e in events}),
     }
+    from .import_activity import active_tasks
+    result["activity"] = active_tasks(user["user_id"])
     if limit:
         query = search.strip().casefold()
         filtered = [

@@ -1,0 +1,58 @@
+{% extends "layouts/app_layout.html" %}
+{% import "includes/app_shell_macros.html" as shell %}
+{% set app_page_title = "Purchase History · AI Pantry" %}
+{% set app_active_nav_item = "purchase-history" %}
+{% set app_shell_mode = "route" %}
+{% set app_search_id = "purchaseHistoryGlobalSearch" %}
+{% set app_content_class = "ph-content" %}
+{% block app_body_attributes %}
+data-user-id="{{ current_user.user_id }}" data-viewer-user-id="{{ current_user.user_id }}"
+{% endblock %}
+{% block app_content %}
+<section id="purchaseHistoryPage" class="shop-ui ph-root" aria-labelledby="phTitle">
+    <div class="ph-main">
+        <h1 id="phTitle">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 3 8M3 5v6h6M12 7v5l3 2"/></svg>
+            Purchase history
+        </h1>
+        <div class="ph-filters" role="search" aria-label="Purchase history">
+            <label>{{ shell.svg_icon('search') }}
+                <input type="search" placeholder="Search items or stores" aria-label="Search items or stores" disabled>
+            </label>
+            <label>{{ shell.svg_icon('stores') }}
+                <select data-filter-store aria-label="Filter by store" disabled><option value="">All stores</option></select>
+                {{ shell.svg_icon('chevron-down') }}
+            </label>
+            <label>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/></svg>
+                <select data-filter-month aria-label="Filter by month" disabled><option value="">All dates</option></select>
+                {{ shell.svg_icon('chevron-down') }}
+            </label>
+        </div>
+        <div class="ph-notice" role="status">Loading purchases…</div>
+        <div class="ph-panes" hidden>
+            <nav class="ph-trips" aria-label="Shopping trips and receipts"></nav>
+            <section class="ph-detail" aria-label="Purchase details">
+                <button type="button" class="shop-link ph-return" data-ph="trips">{{ shell.svg_icon('chevron-right') }} All purchases</button>
+                <div class="ph-list"></div>
+            </section>
+            <div class="ph-bar" role="group" aria-label="Purchase actions">
+                <button type="button" data-ph="review" class="ph-count" aria-live="polite"></button>
+                <button type="button" data-ph="cancel" aria-label="Clear selection" title="Clear selection" class="shop-link" hidden>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+                </button>
+                <button type="button" data-ph="more" aria-label="More actions" title="More actions">{{ shell.svg_icon('more') }}</button>
+                <button type="button" data-ph="cart" class="shop-primary">{{ shell.svg_icon('shopping-cart-plus') }} Add to shopping list</button>
+            </div>
+        </div>
+    </div>
+    <dialog class="ph-view" aria-labelledby="phPanelTitle"></dialog>
+    <template data-ph-icons>
+        <span data-name="receipt"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21ZM9 8h6m-6 4h5"/></svg></span>
+        <span data-name="package"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7ZM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5"/></svg></span>
+        <span data-name="arrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></span>
+        <span data-name="next">{{ shell.svg_icon('chevron-right') }}</span>
+        <span data-name="check">{{ shell.svg_icon('check') }}</span>
+    </template>
+</section>
+{% endblock %}

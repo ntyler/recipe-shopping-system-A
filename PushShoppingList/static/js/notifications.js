@@ -94,6 +94,25 @@
             row.querySelector("[data-notice-source]").textContent = event.reference;
             row.querySelector(".notice-subject").textContent = event.subject;
             if (event.category === "import") {
+                if (event.images || event.recipes) {
+                    const actions = document.createElement("div");
+                    actions.className = "ia-actions";
+                    const add = (label, action) => {
+                        const button = document.createElement("button");
+                        button.type = "button";
+                        button.textContent = label;
+                        button.onclick = () => { close(); action(button); };
+                        actions.append(button);
+                    };
+                    if (event.images) add("Generate images", async () => {
+                        try {
+                            const source = await fetchJobStatus(event.job);
+                            window.importActivity.images(event.cookbook_id, menuEnrichmentRecipeUrls(source));
+                        } catch (err) { alert(err.message); }
+                    });
+                    if (event.recipes) add("Generate recipes", el => window.importActivity.recipes(event.job, el));
+                    row.append(actions);
+                }
                 const job = encodeURIComponent(event.job);
                 link.href = event.cookbook_id
                     ? "/cookbooks?import_job=" + job + "#cookbooksCard/" + encodeURIComponent(event.cookbook_id)
@@ -285,6 +304,7 @@
                 more.hidden = data.items.length >= data.matches;
             }
         }
+        window.importActivity?.update(data.activity || []);
         document.dispatchEvent(new CustomEvent("notifications:updated", {detail:data.unread_tickets}));
 
     }
@@ -520,6 +540,9 @@
         window.addEventListener("storage", e => { if (e.key === syncKey) refresh(); });
     }
     document.addEventListener("notifications:changed", changed);
+    window.setInterval(() => {
+        if (!document.hidden && snapshot?.activity?.length && !loading && !writing) refresh();
+    }, 3000);
     document.addEventListener("visibilitychange", refresh);
     window.addEventListener("focus", refresh);
     // Keep a visible workspace current when the sender is on another account.

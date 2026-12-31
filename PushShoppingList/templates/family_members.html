@@ -162,7 +162,11 @@
     </dialog>
 
     <dialog class="fm-dialog" aria-labelledby="familyGroupsTitle" id="familyGroups">
-        <header><h2 id="familyGroupsTitle">Manage Groups</h2>{{ close_button() }}</header>
+        <header>
+            <h2 id="familyGroupsTitle" tabindex="-1">Manage Groups</h2>
+            <button type="button" data-fg-select aria-pressed="false">{{ shell.svg_icon('check') }} Select</button>
+            {{ close_button() }}
+        </header>
         <div class="fm-body">
             <form data-family-group-create class="fm-line">
                 <input aria-label="New group name" type="text" name="name" placeholder="New group name" maxlength="100" required autocomplete="off">
@@ -170,17 +174,53 @@
             </form>
             <p class="fm-error" role="alert" hidden></p>
             <p role="status" hidden></p>
+            <div class="fg-filters">
+                <label class="fm-search">{{ shell.svg_icon('search') }}
+                    <input type="search" placeholder="Search" aria-label="Search groups" data-fg-search autocomplete="off">
+                </label>
+                <select data-fg-filter aria-label="Filter groups by status">
+                    <option value="all">All groups</option>
+                    <option value="active">Active</option>
+                    <option value="archived">Archived</option>
+                </select>
+            </div>
+            <p data-fg-empty hidden>No matching groups.</p>
             <div data-family-groups></div>
             <template id="familyGroupRow">
                 <form class="fm-group">
-                    <input type="text" maxlength="100" name="name" required data-family-group-name autocomplete="off">
-                    <span class="fm-badge"></span>
-                    <button type="submit" data-family-group-save disabled>Save</button>
-                    <button type="button" data-family-group-archive></button>
+                    <div class="fg-summary">
+                        <span class="fg-icon">{{ shell.svg_icon('users') }}</span>
+                        <button type="button" role="checkbox" aria-checked="false" data-fg-pick hidden></button>
+                        <span data-fg-count></span>
+                        <span class="fm-badge"></span>
+                    </div>
+                    <div class="fg-edit">
+                        <input type="text" maxlength="100" name="name" required data-family-group-name autocomplete="off">
+                        <button type="submit" data-family-group-save disabled>Save</button>
+                        <button type="button" data-family-group-archive></button>
+                    </div>
+                    <strong class="fg-name" hidden></strong>
                     <p class="fm-error" role="alert" hidden></p>
                 </form>
             </template>
         </div>
         <footer><button type="button" data-fm-close>Done</button></footer>
+        <div class="fg-bar" role="group" aria-label="Selected groups" hidden>
+            <div>
+                <strong role="status"></strong>
+                <button type="button" data-fg="more" aria-haspopup="dialog">⋯ More</button>
+                <button type="button" data-fg="cancel">Cancel</button>
+            </div>
+            <div>
+                <button type="button" data-fg="add" class="fm-primary">Add Members</button>
+                <button type="button" data-fg="remove">Remove Members</button>
+            </div>
+        </div>
+    </dialog>
+
+    <dialog class="fm-dialog" aria-labelledby="familyGroupSelectionTitle" id="familyGroupSelection">
+        <header><h2 id="familyGroupSelectionTitle" tabindex="-1"></h2>{{ close_button() }}</header>
+        <div class="fm-body"></div>
+        <footer></footer>
     </dialog>
 </section>

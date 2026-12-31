@@ -822,6 +822,15 @@
 {% endmacro %}
 {% macro import_submit(label) %}
     <div data-import-destination></div>
+    {% if current_user and not is_guest_demo %}
+    <label class="im-progress-choice">Progress
+        <select data-import-progress aria-label="Import progress">
+            <option value="">Use my preference</option>
+            <option value="background">Run in background</option>
+            <option value="watch">Show progress window</option>
+        </select>
+    </label>
+    {% endif %}
     <label class="im-cart"><input type="checkbox" data-import-cart autocomplete="off"> Review ingredients for my cart after import</label>
     <p class="im-note">This may use your AI allowance. Review the imported details for accuracy.</p>
     <button class="im-primary" type="button" data-import-start disabled>{{ label }}</button>
@@ -890,6 +899,14 @@
     {% if can_import_menus %}
         <div class="im-panel">
             {{ url_field("menuUrlsTextarea", true) }}
+            <fieldset class="im-extras">
+                <legend>Menu options</legend>
+                <label><input type="checkbox" data-dish-photos checked> Import available restaurant photos</label>
+                <label><input type="checkbox" data-dish-images> Generate missing dish images with AI</label>
+                <label><input type="checkbox" data-dish-recipes> Generate full recipes</label>
+                <label><input type="checkbox" data-dish-nutrition> Calculate nutrition for generated recipes</label>
+                <small data-dish-estimate>Existing images will be kept. Restaurant photos use no AI.</small>
+            </fieldset>
             {{ import_submit("Import menu links") }}
         </div>
     {% endif %}

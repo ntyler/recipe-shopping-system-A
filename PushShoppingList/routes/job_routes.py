@@ -832,6 +832,29 @@ def start_recipe_category_decision_job_route():
     return create_and_enqueue("recipe-category-decision", payload, total_items=1)
 
 
+@job_bp.route("/api/jobs/dish-images", methods=["GET", "POST"])
+def cookbook_dish_images():
+    from PushShoppingList.services import cookbook_service as books, import_activity
+    if not actor_context()["user_id"]:
+        return jsonify(ok=False, error="Sign in to manage dish images."), 401
+    data = request.args if request.method == "GET" else json_payload()
+    book = books.find_cookbook(books.load_cookbooks(), data.get("cookbook_id"))
+    if not book:
+        return jsonify(ok=False, error="Cookbook not found."), 404
+    items = import_activity.missing_items(book)
+    if request.method == "GET":
+        return jsonify(ok=True, name=book["name"], items=items), 200, {"Cache-Control": "private, no-store"}
+    urls = data.get("recipe_urls")
+    if not isinstance(urls, list) or not urls or not all(isinstance(u, str) for u in urls):
+        return jsonify(ok=False, error="Select one or more dishes."), 400
+    allowed = {row["url"] for row in items}
+    if not set(urls) <= allowed:
+        return jsonify(ok=False, error="Some dishes changed. Reopen the image picker to refresh."), 409
+    urls = list(dict.fromkeys(urls))
+    return create_and_enqueue("dish-images", {"cookbook_id": book["id"], "cookbook_name": book["name"],
+                              "recipe_urls": urls}, total_items=len(urls))
+
+
 @job_bp.route("/api/jobs/<job_id>", methods=["GET"])
 def job_status_route(job_id):
     job, error_response = job_access_or_404(job_id)

@@ -63,6 +63,12 @@ function createMobileRecipeBrowser(root, cookbook) {
         get(".mr-more").onclick = () => cookbook.actions(row);
         if (row.image) {
             get(".mr-photo").append(cookbookImage(row, imageSize()));
+            if (row.aiImage) {
+                const badge = document.createElement("small");
+                badge.className = "ia-ai-image";
+                badge.textContent = "AI image";
+                get(".mr-photo").append(badge);
+            }
         }
         const stars = get(".mr-rating");
         stars.setAttribute("aria-label", row.rating ? row.rating + " out of 5 stars" : "Unrated");

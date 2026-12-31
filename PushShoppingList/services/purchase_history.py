@@ -1,4 +1,4 @@
-"""Purchase history is read-only. Bulk actions create new list sources or inventory lots."""
+"""Purchase history, receipt associations and reviewed additions to lists or inventory."""
 from collections import Counter, defaultdict
 from contextlib import nullcontext
 from copy import deepcopy
@@ -160,6 +160,69 @@ def _matches(product, index):
         else:
             same.append(lot)
     return same, loose
+
+
+def _receipt_matches(groups):
+    """Only dated, itemized purchases can receive a separate receipt. Never use upload day."""
+    purchases = defaultdict(list)
+    receipts = []
+    for group in groups:
+        store = shop.clean(group.get("store")).casefold()
+        day = group.get("purchase_date", group["date"])
+        if not store or not day:
+            continue
+        if group["lines"]:
+            purchases[store, day].append(group["group"])
+        elif group["kind"] == "receipt" and (group["receipt"] or group["text"]):
+            receipts.append((group, (store, day)))
+    for receipt, key in receipts:
+        receipt["matches"] = purchases[key]
+        # An edited or removed trip must never make its receipt disappear.
+        if receipt["linked_to"] not in receipt["matches"]:
+            receipt["linked_to"] = ""
+    return [receipt for receipt, _ in receipts]
+
+
+def for_display():
+    """Enrich only the read model. Photos never affect line IDs or quantity review tokens."""
+    stock = pantry.load_pantry_inventory()
+    groups = shop.history(stock)
+    _receipt_matches(groups)
+    index = _lot_index(stock)
+    recovered, variants = pantry.pantry_card_images(stock["items"])
+    for group in groups:
+        for line in group["lines"]:
+            lots, _ = _matches(_product(line), index)
+            for lot in lots:
+                url = lot.get("image_url") or recovered.get(pantry.pantry_image_file_key(lot), "")
+                if url.startswith("/static/"):
+                    line["thumbnail"] = variants.get(url, {}).get("display_url") or url
+                    break
+    return groups
+
+
+def set_receipt_link(body):
+    """Change only the receipt reference, without rewriting purchases or inventory."""
+    source, target, link = body.get("receipt"), body.get("purchase"), body.get("link")
+    if not isinstance(link, bool) or not isinstance(source, str) or not isinstance(target, str):
+        raise ValueError("Choose a receipt and a purchase.")
+    with trips.SHOPPING_TRIPS_LOCK, pantry_receipts.HISTORY_LOCK:
+        receipts = _receipt_matches(shop.history())
+        receipt = next((r for r in receipts if r["group"] == source), None)
+        if not receipt or target not in receipt["matches"] or receipt["linked_to"] != ("" if link else target):
+            raise shop.Changed("This receipt or purchase changed. Refresh purchase history.")
+        if link and any(r["linked_to"] == target for r in receipts):
+            raise shop.Changed("This purchase already has a linked receipt. Refresh purchase history.")
+        document = pantry.load_receipt_history()
+        for record in document["receipts"]:
+            if shop.key("receipt", record["receipt_id"]) == source:
+                if link:
+                    record["linked_purchase_group"] = target
+                else:
+                    record.pop("linked_purchase_group", None)
+                pantry.save_receipt_history(document)
+                return dict(linked_to=target if link else "")
+        raise shop.Changed("Receipt no longer available.")
 
 
 def _cart_lines(lines, stock, cart, today):

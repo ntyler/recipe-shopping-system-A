@@ -27,19 +27,23 @@
         const buttons = ['Combined','Detailed'].map(label=>{
             const value = label.toLowerCase();
             const icon = drawer ? `<svg class="app-icon-svg" viewBox="0 0 24 24" aria-hidden="true">${modeIcons[value]}</svg>` : '';
-            return `<button type="button" data-st-mode="${value}" aria-pressed="${selected===value}" ${drawer?'class="le-accent"':''}>${icon}${label}</button>`;
+            return `<button type="button" data-st-mode="${value}" aria-pressed="${selected===value}" ${drawer?'class="shop-control"':''}>${icon}${label}</button>`;
         }).join('');
+        const pantry=window.PantryShopping?.filter(list,rows,drawer)||'';
+        const filter=drawer && pantry && window.PantryShopping.activeFilterLabel(list);
         return `<div class="st-actions"><div class="st-switch" role="group" aria-label="Shopping quantities">
             ${buttons}</div>
-            ${window.PantryShopping?.filter(list,rows,drawer)||''}
             ${drawer?`<details class="le-tools" ${sessionStorage.getItem('shop-tools:'+viewer)==='open'?'open':''}>
-                <summary class="le-accent">
+                <summary class="shop-control">
                     <svg class="app-icon-svg" viewBox="0 0 24 24" aria-hidden="true">
                         <path d="M3 7h3M11 7h10M3 17h10M18 17h3"/>
                         <circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>
                     </svg>
-                    Quantity tools
+                    List tools
+                    <small${filter?' class="shop-active-filter"':''}>${filter|| (pantry?'Pantry &amp; quantities':'Quantity tools')}</small>
                 </summary>`:''}
+            ${pantry}
+            ${drawer && pantry?'<strong class="shop-quantity-label">Quantity tools</strong>':''}
             <button type="button" class="st-estimate" data-estimate="bulk" aria-controls="shoppingReview" ${count?'':'hidden'}>
             ${sparkle}<span>Estimate missing quantities (${count})</span></button>
             <button type="button" class="st-fix-units" data-estimate="units" aria-controls="shoppingReview">Fix missing units</button>${drawer?'</details>':''}</div>`;

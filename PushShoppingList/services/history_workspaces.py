@@ -17,7 +17,10 @@ ROUTES = {
         "pantry_bp.update_pantry_item_lifecycle_route": "Adjust pantry item",
         "pantry_bp.move_selected_pantry_items_route": "Move pantry items",
     },
-    "family": {"main_bp.update_meal_plan_members_bulk_route": "Edit family members"},
+    "family": {
+        "main_bp.update_meal_plan_members_bulk_route": "Edit family members",
+        "main_bp.update_meal_plan_groups_bulk_route": "Edit family groups",
+    },
     "planner": {
         "main_bp.add_meal_plan_entry_route": "Add meal",
         "main_bp.delete_meal_plan_entry_route": "Edit meal",
@@ -266,7 +269,9 @@ def read(area):
     if area == "family":
         from .meal_plan_service import load_meal_plan
         fields = ("id", "group_ids", "default_portion", "archived")
-        return {"members": [{k: row[k] for k in fields} for row in load_meal_plan(members_only=True)["members"]]}
+        plan = load_meal_plan(members_only=True)
+        return {"members": [{k: row[k] for k in fields} for row in plan["members"]],
+                "groups": plan["groups"]}
     if area == "pantry":
         from .pantry_service import load_pantry_inventory
         return load_pantry_inventory()
@@ -316,10 +321,17 @@ def _save_shopping(previous, updated):
 
 def _save(area, previous, updated):
     if area == "family":
-        from .meal_plan_service import FamilyEditConflict, update_meal_plan_members_bulk
+        from .meal_plan_service import (FamilyEditConflict, update_meal_plan_members_bulk,
+                                        set_meal_plan_groups_archived)
         # Replay through the same validation, including group availability and archive status.
         changes = list(_changes(_project(previous), _project(updated)))
         try:
+            if changes[0][0][0] == "groups":
+                names = {g["id"]: g["name"] for g in previous["groups"]}
+                set_meal_plan_groups_archived(changes[0][2][0], [
+                    {"id": path[2], "name": names[path[2]]} for path, *_ in changes
+                ])
+                return {}
             update_meal_plan_members_bulk(changes[0][0][-1], [
                 {"id": path[2], "expected": old[0], "value": new[0]} for path, old, new in changes
             ])
@@ -491,7 +503,10 @@ def capture(area, label, before, after, args):
             label += f" ({old[0]} → {new[0]})"
             break
     store_batch = request.endpoint == "store_bp.stores_bulk_enabled"
-    if area == "family":
+    if area == "family" and request.endpoint == "main_bp.update_meal_plan_groups_bulk_route":
+        verb = "Archive" if body["archived"] else "Restore"
+        label = f"{verb} {len(rows)} family group{'s' if len(rows) != 1 else ''}"
+    elif area == "family":
         verb = {"group_ids": "Update groups for", "default_portion": "Adjust portions for",
                 "archived": "Archive" if all(row["archived"] for row in rows.values()) else "Restore"}[body["field"]]
         label = f"{verb} {len(rows)} family member{'s' if len(rows) != 1 else ''}"

@@ -1,9 +1,9 @@
 """Personal import outcomes, using an isolated account and deterministic menu source."""
 import json
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 
-from flask import copy_current_request_context, session
+from flask import copy_current_request_context, request, session
 import pytest
 
 from PushShoppingList.routes import job_routes
@@ -19,6 +19,10 @@ BOOK = "vel-asian-cuisine"
 
 @pytest.fixture
 def vel_import(imports, rules_app, tmp_path, monkeypatch):
+    from PushShoppingList.services import recipe_edit_service as editor
+    # The mobile fixture overrides the editor path. The importer and editor
+    # need to see the same files, as they do in an actual user workspace.
+    monkeypatch.setattr(extract, "OUTPUT_FOLDER", editor.OUTPUT_FOLDER)
     monkeypatch.setattr(feedback_service, "FEEDBACK_FILE", tmp_path / "feedback.json")
     monkeypatch.setenv("OPENAI_MENU_CLEANUP_ENABLED", "0")
     monkeypatch.setenv("IMPORT_MENU_URL_AUTO_ENRICH", "0")
@@ -95,15 +99,96 @@ def test_partial_import_retries_only_failed_source(vel_import):
     assert cancelled["outcome"] == "cancelled" and cancelled["saved"] == 1
 
 
-@pytest.mark.parametrize("scenario", ["foreground", "hidden", "reload", "menus", "import"])
+def test_personal_background_activity(vel_import, rules_app):
+    queued = jobs.create_job("menu-import", user_id="user-a", total_items=222,
+                             input_payload={"import_origin": "cookbook", "cookbook_name": "Vel Asian Cuisine"})
+    jobs.create_job("menu-import", user_id="user-b", input_payload={"cookbook_name": "Private"})
+    jobs.start_job(queued["id"])
+    jobs.update_job_progress(queued["id"], completed_items=134, progress_percent=60)
+    result = vel_import.get("/api/notifications").json
+    live, = result["activity"]
+    assert live["id"] == queued["id"] and live["progress_percent"] == 60
+    assert live["completed_items"] == 134 and live["total_items"] == 222
+    assert not result["unread_count"] and "input_payload" not in live
+    jobs.complete_job(queued["id"], result_payload={"created_count": 222, "missing_images": 189})
+    result = vel_import.get("/api/notifications").json
+    assert not result["activity"] and result["unread_count"] == 1
+    assert result["recent"][0]["job"] == queued["id"]
+
+
+def test_dish_images_owner_selection_and_preservation(vel_import, monkeypatch):
+    from PushShoppingList.services import recipe_edit_service as editor
+    job = submit(vel_import, [VEL])
+    endpoint = "/api/jobs/dish-images"
+    dish_urls = job["result_payload"]["recipe_urls"]
+    response = vel_import.get(endpoint, query_string={"cookbook_id": BOOK})
+    assert {row["url"] for row in response.json["items"]} == set(dish_urls)
+    calls = []
+    monkeypatch.setattr(editor, "generate_recipe_cover_image",
+                        lambda payload: calls.append(payload) or {"ok": True})
+
+    def process(job_id, **kwargs):
+        jobs.start_job(job_id)
+        job_tasks.run_job_task(job_id)
+        return {"ok": True}
+
+    monkeypatch.setattr(job_routes, "enqueue_job", process)
+
+    def generate(urls):
+        return vel_import.post(endpoint, json={"cookbook_id": BOOK, "recipe_urls": urls},
+                               headers={"X-Requested-With": "fetch"})
+
+    assert generate(["https://example.com/not-in-cookbook"]).status_code == 409
+    assert not calls
+    result = generate([dish_urls[0], dish_urls[0]])
+    assert result.status_code == 202
+    assert result.json["job"]["import_summary"]["saved"] == 1
+    assert calls == [{"url": dish_urls[0], "overwrite": False}]
+
+
+def test_cartana_dish_photo_matching_and_options(vel_import, monkeypatch):
+    from PushShoppingList.services import dish_photos
+    from io import BytesIO
+    from PIL import Image
+
+    source = [{"menu": {"menuId": "MEN123", "enMenuTitle": "Soups"},
+               "itemList": [{"menuItemId": "MIT123", "menuItemData": {
+                   "enItemTitle": "Miso Soup", "hasImage": "Y"}}]}]
+    sections = extract.parse_cartana_menu_sections(source, VEL)
+    monkeypatch.setattr(extract, "extract_menu_sections_from_url", lambda *a, **kw: dict(ok=True, sections=sections))
+    photo = BytesIO()
+    Image.new("RGB", (120, 100), "orange").save(photo, format="JPEG")
+    seen = []
+    monkeypatch.setattr(dish_photos, "download", lambda link, **kwargs: seen.append(link) or photo.getvalue())
+    result = submit(vel_import, [VEL])
+    assert seen == ["https://www.velasiancuisine.com/rs/fileDownloadAction.action?fileID=MEN123_MIT123_RES4902"]
+    assert result["result_payload"]["photo_count"] == 1, result["warning_messages"]
+    assert result["result_payload"]["missing_images"] == 0
+    assert not vel_import.get("/api/jobs/dish-images", query_string={"cookbook_id": BOOK}).json["items"]
+    assert submit(vel_import, [VEL])["import_summary"]["outcome"] == "duplicates"
+    assert len(seen) == 1
+
+
+@pytest.mark.parametrize("scenario", ["foreground", "hidden", "reload", "menus", "import", "bell", "mobile-bell", "preferences"])
 def test_vel_import_in_browser(vel_import, rules_app, scenario, monkeypatch):
     # As in the local worker, the POST returns before the import is complete.
     worker_threads = []
     run = job_routes.enqueue_job
+    release = Event()
+    original_status = job_routes.job_access_or_404
+
+    def check_status(job_id):
+        if request.args.get("test_release"):
+            release.set()
+        return original_status(job_id)
+
+    monkeypatch.setattr(job_routes, "job_access_or_404", check_status)
 
     def enqueue(job_id, **kwargs):
         @copy_current_request_context
         def process():
+            if "bell" in scenario:
+                release.wait(75)
             run(job_id)
 
         worker = Thread(target=process)
@@ -119,6 +204,7 @@ def test_vel_import_in_browser(vel_import, rules_app, scenario, monkeypatch):
             "cookie": {"name": cookie.key, "value": cookie.value}, "scenario": scenario, "url": VEL,
         })
     finally:
+        release.set()
         for worker in worker_threads:
             worker.join(timeout=30)
     assert result["errors"] == []

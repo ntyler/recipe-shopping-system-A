@@ -235,6 +235,8 @@
         const urls = field ? checkLinks(page) : null;
         if (field ? !urls.length : !selected) return;
         const reviewCart = page.querySelector("[data-import-cart]")?.checked;
+        const settings = await window.importActivity.options(page, reviewCart);
+        if (!settings || page.hidden || busy) return;
         busy = true;
         start(page).disabled = true;
         const controls = page.querySelectorAll("[data-import-replace], [data-import-remove], [data-import-paste], [data-import-urls], .recipe-import-cookbook-select");
@@ -245,7 +247,7 @@
         try {
             if (field) {
                 await startRecipeExtractionUrls(urls, {
-                    reviewCart,
+                    reviewCart, ...settings,
                     extractionMode: mode(page) === "menu-url" ? "menu_extract" : "recipe",
                     button: start(page),
                 });
@@ -253,6 +255,7 @@
                 const menu = mode(page) === "menu";
                 const input = document.getElementById(menu ? "menuMediaPreviewInput" : "recipeMediaUploadInput");
                 input.dataset.reviewCart = reviewCart ? "1" : "0";
+                input.dataset.progressMode = settings.progressMode;
                 // Keep the original file in the existing form for retry and manual description.
                 const transfer = new DataTransfer();
                 transfer.items.add(selected);
@@ -407,6 +410,7 @@
                 return refresh();
             }
             activePage = page;
+            window.importActivity.setup(page);
             page.querySelector("[data-import-destination]")?.append(importCookbookSelector());
             destinationChanged(currentImportCookbookDestination());
             updateButton(page);

@@ -21,7 +21,8 @@ def import_summary(job):
     duplicates = int(result.get("existing_count") or 0)
     failed = int(job.get("failed_items") or result.get("failed_items") or 0)
     sections = int(result.get("menu_sections_found") or 0)
-    kind = "Menu" if menu else "Recipe"
+    images = job["job_type"] == "dish-images"
+    kind = "Image" if images else "Menu" if menu else "Recipe"
     if status == "cancelled":
         outcome, title = "cancelled", f"{kind} import cancelled"
     elif failed or status == "failed" or result.get("partial_failure"):
@@ -30,14 +31,22 @@ def import_summary(job):
         outcome, title = "duplicates", "Everything was already imported"
     else:
         outcome, title = "success", f"{kind} import complete"
-    unit = "menu item" if menu else "recipe"
+    if images:
+        title = {"success": "Dish images generated", "partial": "Some images failed",
+                 "failed": "Image generation failed", "cancelled": "Image generation cancelled",
+                 "duplicates": "All dishes already have images"}[outcome]
+    unit = "image" if images else "menu item" if menu else "recipe"
     details = [f"{saved} {unit}{'' if saved == 1 else 's'} saved"]
     if sections:
         details.append(f"{sections} section{'' if sections == 1 else 's'}")
     if result.get("linked_count") is not None:
         details.append(f'{result["linked_count"]} linked')
+    if result.get("photo_count"):
+        details.append(f'{result["photo_count"]} restaurant photos')
+    if result.get("missing_images"):
+        details.append(f'{result["missing_images"]} missing images')
     if duplicates:
-        details.append(f"{duplicates} already imported")
+        details.append(f"{duplicates} already imported" if not images else f"{duplicates} skipped")
     if failed or outcome == "partial":
         details.append(f"{failed or 1} failed")
     description = " · ".join(filter(None, [name, *details]))
@@ -63,13 +72,17 @@ def finished_imports(uid):
                            'created_count', coalesce(json_extract(result_payload, '$.created_count'), completed_items),
                            'existing_count', json_extract(result_payload, '$.existing_count'),
                            'linked_count', json_extract(result_payload, '$.linked_count'),
+                           'missing_images', json_extract(result_payload, '$.missing_images'),
+                           'photo_count', json_extract(result_payload, '$.photo_count'),
+                           'auto_enrich', json_extract(result_payload, '$.auto_enrich'),
+                           'generate_dish_images', json_extract(result_payload, '$.generate_dish_images'),
                            'partial_failure', json_extract(result_payload, '$.partial_failure'),
                            'menu_sections_found', json_extract(result_payload, '$.menu_sections_found')
                        ) AS result_payload
                   FROM jobs WHERE user_id=? AND guest_session_id IS NULL AND expires_at>?
-                   AND job_type IN ('menu-import','recipe-import','doc-photo-import')
+                   AND job_type IN ('menu-import','recipe-import','doc-photo-import','dish-images')
                    AND status IN ('completed','failed','cancelled') AND completed_at IS NOT NULL
-                   AND json_extract(input_payload, '$.import_origin') IS NOT NULL
+                   AND (job_type='dish-images' OR json_extract(input_payload, '$.import_origin') IS NOT NULL)
                    AND coalesce(json_extract(input_payload, '$.mute_import'), 0) = 0
                  ORDER BY completed_at DESC, rowid DESC LIMIT 100
             """, (uid, jobs.now_iso())).fetchall()

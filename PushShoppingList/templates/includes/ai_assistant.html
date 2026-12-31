@@ -23,7 +23,7 @@
     <section class="aa-body" data-archive hidden>
         <h3>Chat history</h3>
         <div data-chats></div>
-        <p>Chats are saved for this account and shopping profile. Photos are processed for one message only.</p>
+        <p>Drafts and photos sync across your devices for this account and shopping profile. Photos are removed from the draft when sent.</p>
         <label><input type="checkbox" data-routine> Add single shopping items without a preview</label>
         <p>Only direct requests like “Add milk to my shopping list” qualify. Applies on this device.</p>
         <button type="button" class="aa-link" data-return>Back to chat</button>
@@ -31,19 +31,31 @@
     <footer>
         <div class="pref-status" role="status"></div>
         <div role="alert" data-error hidden></div>
+        <div data-draft-conflict class="aa-preview" hidden>
+            <strong role="alert">Draft changed on another device</strong>
+            <p data-saved-text></p>
+            <div data-saved-photo class="aa-photo" hidden>
+                <img alt="Photo saved on another device"><span></span>
+            </div>
+            <div class="aa-options">
+                <button type="button" data-keep-draft>Keep my draft</button>
+                <button type="button" data-use-draft>Use saved draft</button>
+            </div>
+        </div>
         <form>
-            <div data-attachment hidden>
+            <div data-attachment class="aa-photo" hidden>
                 <img alt="Attached photo"><span></span>
                 <button type="button" data-remove-photo aria-label="Remove photo">{{ svg_icon("x") }}</button>
             </div>
             <textarea rows="2" maxlength="3000" aria-label="Message AI Assistant" placeholder="Ask about your recipes, pantry or plans…"></textarea>
             <div class="aa-tools">
                 <input type="file" accept="image/png,image/jpeg,image/webp" hidden>
-                <button type="button" data-photo aria-label="Attach photo" title="Attach photo">{{ svg_icon('image') }}</button>
+                <button type="button" data-photo aria-label="Attach photo" title="Attach photo and sync with your draft">{{ svg_icon('image') }}</button>
                 <button type="button" data-voice title="Dictate a message" aria-label="Dictate a message" aria-pressed="false">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg>
                 </button>
                 <span data-context></span>
+                <span data-draft-status role="status" hidden></span>
                 <button type="submit" class="aa-primary" aria-label="Send message" title="Send message" disabled>
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
                 </button>

@@ -41,6 +41,22 @@
     </dialog>
 </section>
 
+{% if not is_guest_demo %}
+<section id="settingsImportsPanel" class="settings-panel pref-panel" data-settings-panel="imports" hidden>
+    {{ preference_heading("Import Preferences", "Choose how imports start across your devices. You can change this for any individual import.") }}
+    <div class="pref-fields">
+        <label>Default import behavior
+            <select id="defaultImportMode">
+                <option value="background">Run in background</option>
+                <option value="watch">Show progress window</option>
+                <option value="ask">Ask me each time</option>
+            </select>
+        </label>
+    </div>
+    <p>Use the notification bell to check progress or reopen a running import. Hiding progress keeps the import running.</p>
+    <p class="pref-status" role="status"></p>
+</section>
+{% endif %}
 <section id="settingsLanguagePanel" class="settings-panel pref-panel" data-settings-panel="language" hidden>
     {{ preference_heading("Language", "Choose the interface language and how dates, times, and numbers appear." if is_guest_demo else
         "Your language and format choices sync across devices signed in to your account. System Default follows each device’s settings.") }}

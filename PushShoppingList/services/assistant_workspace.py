@@ -30,26 +30,40 @@ def profile():
     return ", ".join(names), fingerprint([household.selection, household.expand(household.selection)])
 
 
+def pantry_rows(today):
+    """Use the status on each Pantry card, without loading images or receipt details."""
+    return [dict(item, lifecycle_status=pantry.pantry_item_lifecycle_status(item, today))
+            for item in pantry.load_pantry_inventory()["items"]]
+
+
+def pantry_groups(rows):
+    expired = [row for row in rows if row["lifecycle_status"]["urgency"] == "expired"]
+    expired.sort(key=lambda row: row["lifecycle_status"]["sort_key"])
+    soon = pantry.pantry_use_soon_items_for_view(items=rows, limit=len(rows))
+    return expired, soon
+
+
 def _stock(today):
-    inventory = pantry.load_pantry_inventory()
-    rows = [item for item in inventory["items"] if item["status"] != "used" and item["quantity"] > 0]
-    usable = [item for item in rows if pantry.pantry_item_lifecycle_status(item, today)["urgency"] != "expired"]
+    rows = pantry_rows(today)
+    usable = [item for item in rows if item["status"] != "used" and item["quantity"] > 0
+              and item["lifecycle_status"]["urgency"] != "expired"]
     return rows, pantry.pantry_stock(usable)
 
 
 def overview(today):
     label, revision = profile()
-    rows, _ = _stock(today)
-    soon = sorted((row for row in rows if row.get("expiration_date") and
-                   today.isoformat() <= row["expiration_date"] <= (today + timedelta(days=5)).isoformat()),
-                  key=lambda row: row["expiration_date"])
+    expired, soon = pantry_groups(pantry_rows(today))
     suggestions = []
+    if expired:
+        suggestions.append("Which items in my pantry are expired?")
     if soon:
-        suggestions.append("What can I cook with " + soon[0]["ingredient_name"][:48] + " before it expires?")
+        suggestions.append("What is expiring soon?")
     if not any(m["date"] == today.isoformat() and m["meal_type"] == "dinner" for m in planner.load_meal_plan()["meals"]):
         suggestions.append("Plan dinner tonight from my saved recipes")
     return dict(profile=label, revision=revision, suggestions=suggestions,
-                expiring=[dict(name=row["ingredient_name"], date=row["expiration_date"]) for row in soon[:3]])
+                pantry_counts=dict(expired=len(expired), use_soon=len(soon)),
+                expiring=[dict(name=row["ingredient_name"], date=row["lifecycle_status"].get("target_date", ""))
+                          for row in soon[:3]])
 
 
 def library():
@@ -104,12 +118,17 @@ def context(uid, today, page, selected, query):
                             missing_count=match["missing_count"], matched=match["matched_count"],
                             ingredients=[x["name"][:60] for x in details["ingredients"][:18]],
                             servings=planner.planned_servings_from_yield(recipe_base_servings(data))))
-    rows.sort(key=lambda row: row.get("expiration_date") or "9999")
+    expired, soon = pantry_groups(rows)
+    rows.sort(key=lambda row: row["lifecycle_status"]["sort_key"])
     cart = shopping.load_items()
     facts = dict(today=today.isoformat(), page=page, recipes=choices, library_count=len(recipes),
                  pantry_count=len(rows), shopping_count=len(cart), current_shopping_list=cart[:100],
+                 pantry_counts=dict(expired=len(expired), use_soon=len(soon)),
                  pantry=[dict(id=fingerprint(row["id"])[:12],
-                              **{k: row.get(k) for k in ("ingredient_name", "quantity", "unit", "expiration_date", "status")})
+                              lifecycle_status={k: row["lifecycle_status"].get(k) for k in
+                                                ("key", "urgency", "detail", "target_date", "target_label", "days_until")},
+                              **{k: row.get(k) for k in ("ingredient_name", "quantity", "unit", "expiration_date",
+                                                         "freeze_by_date", "status")})
                          for row in rows[:90]],
                  upcoming_meals=[{k: m.get(k) for k in ("date", "meal_type", "recipe_name", "planned_servings")}
                                  for m in sorted(plan["meals"], key=lambda m: m["date"])

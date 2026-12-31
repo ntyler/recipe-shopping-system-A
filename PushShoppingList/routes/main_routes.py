@@ -238,6 +238,7 @@ from PushShoppingList.services.meal_plan_service import update_meal_prep_step
 from PushShoppingList.services.meal_plan_service import FamilyEditConflict
 from PushShoppingList.services.meal_plan_service import update_meal_plan_member
 from PushShoppingList.services.meal_plan_service import update_meal_plan_group
+from PushShoppingList.services.meal_plan_service import set_meal_plan_groups_archived
 from PushShoppingList.services.global_search_service import global_search
 from PushShoppingList.services.global_search_service import ACTUAL_RECORD_GROUPS
 from PushShoppingList.services.global_search_service import DEFAULT_RESULT_LIMIT
@@ -1375,6 +1376,7 @@ def shell_context(active_public_user=None):
         "family_members_css_version": static_asset_version("css/family-members.css"),
         "family_members_js_version": static_asset_version("js/family-members.js"),
         "family_selection_js_version": static_asset_version("js/family-selection.js"),
+        "family_group_selection_js_version": static_asset_version("js/family-group-selection.js"),
         "alias_js": static_asset_version("js/master-data-alias-editor.js"),
     }
 
@@ -7005,7 +7007,7 @@ def update_meal_plan_members_bulk_route():
         return jsonify({"ok": False, "error": "Sign in or start a guest workspace to manage family members."}), 403
     validate_master_data_viewer_scope()
     payload = request.get_json(silent=True)
-    if not isinstance(payload, dict) or set(payload) != {"field", "changes"}:
+    if not isinstance(payload, dict) or set(payload) - {"reviewed_groups"} != {"field", "changes"}:
         return jsonify({"ok": False, "error": "Provide a field and the reviewed changes."}), 400
     try:
         members = update_meal_plan_members_bulk(**payload)
@@ -7047,6 +7049,23 @@ def meal_plan_groups_route():
     except ValueError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
     return jsonify({"ok": True, "group": group}), 201
+
+
+@main_bp.patch("/api/meal-plan/groups/bulk")
+def update_meal_plan_groups_bulk_route():
+    if not current_public_user() and not is_guest_session():
+        return jsonify({"ok": False, "error": "Sign in or start a guest workspace to manage family groups."}), 403
+    validate_master_data_viewer_scope()
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or set(payload) != {"archived", "changes"}:
+        return jsonify({"ok": False, "error": "Provide the reviewed groups and archive status."}), 400
+    try:
+        groups = set_meal_plan_groups_archived(**payload)
+    except FamilyEditConflict as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 409
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    return jsonify({"ok": True, "groups": groups})
 
 
 @main_bp.route("/api/meal-plan/groups/<group_id>", methods=["PATCH"])
@@ -7440,6 +7459,9 @@ def iter_recipe_cards(cookbook=None, menu_store=None, *, discovery=False, only_u
             "calories": float(energy[1]) if energy else None,
             "added": saved.get("created_at") or saved.get("imported_at"),
             "updated": saved.get("updated_at") or saved.get("last_modified"),
+            "aiImage": bool(cover and (saved.get("cover_image_generated_at") or
+                            (saved.get("cover_image") or {}).get("source") in
+                            ("ai_generated_image", "comfyui_generated_image"))),
             "image": cover.get("card_url") or cover.get("thumb_url") or cover.get("src"),
             "srcset": cover.get("srcset"),
         }
@@ -8062,6 +8084,19 @@ def cookbooks_section():
         "sections/cookbooks.html",
         **cookbooks_context(),
     )
+
+
+@main_bp.get("/purchase-history")
+def purchase_history_page():
+    user = current_public_user()
+    if not user or is_guest_session():
+        return redirect(url_for("main_bp.index"))
+    response = make_response(render_template(
+        "sections/purchase_history_page.html", current_user=user, is_guest_demo=False,
+        app_css_version=static_asset_version("css/app.css"), app_js_version=static_asset_version("js/app.js"),
+    ))
+    response.cache_control.no_store = True
+    return response
 
 
 @main_bp.get("/shopping-lists")

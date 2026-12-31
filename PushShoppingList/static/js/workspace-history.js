@@ -93,7 +93,7 @@
                 : {area:'favorites',record:'home',title:'Home · Recent recipes'};
         }
         const area = pages[active?.id] || pages[location.hash.slice(1)] ||
-            ({'/meal-planner':'planner','/pantry':'pantry','/stores':'stores','/shopping-lists':'shopping',
+            ({'/meal-planner':'planner','/pantry':'pantry','/stores':'stores','/shopping-lists':'shopping','/purchase-history':'shopping',
                 '/cookbooks':'cookbooks','/menus':'menus'})[location.pathname] || (page==='menus' ? 'menus' : '');
         if (area === 'menus') {
             const id = location.pathname.match(/^\/menus\/([^/]+)/)?.[1];

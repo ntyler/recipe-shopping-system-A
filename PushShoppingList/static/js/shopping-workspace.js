@@ -570,9 +570,9 @@
         return `<div data-ingredient="${escape(key)}" ${change?`data-change-status="${change.status}"`:''}><dt>${change?resetChoice(recipe,change):name}</dt><dd>
             <button type="button" data-shop="ingredient-quantity" ${value} title="Edit quantity"
                 aria-label="Edit quantity of ${name} for ${label}">
-                <span>${amount}</span><span class="shop-ingredient-icon le-accent" aria-hidden="true">${icon('edit')}</span>
+                <span>${amount}</span><span class="shop-ingredient-icon shop-control" aria-hidden="true">${icon('edit')}</span>
             </button>
-            <button type="button" class="shop-ingredient-icon le-accent" data-shop="ingredient-remove" title="Remove ingredient"
+            <button type="button" class="shop-ingredient-icon shop-control" data-shop="ingredient-remove" title="Remove ingredient"
                 aria-label="Remove ${name} from ${label} on this shopping list">${icon('trash')}</button>
         </dd>${ingredientChange(recipe,change)}</div>`;
     }
@@ -600,9 +600,9 @@
                 <small class="shop-review-portion"></small>
             </div>
             ${servingControl(recipe,info)}
-            <button type="button" class="le-accent" data-shop="remove-recipe" data-url="${escape(recipe.url)}"
+            <button type="button" class="shop-control" data-shop="remove-recipe" data-url="${escape(recipe.url)}"
                 title="Remove from shopping list" aria-label="Remove ${escape(recipe.label)} from current shopping list">${icon('trash')}</button>
-            <button type="button" class="le-accent" data-shop="recipe-ingredients" data-id="${escape(recipe.key)}"
+            <button type="button" class="shop-control" data-shop="recipe-ingredients" data-id="${escape(recipe.key)}"
                 ${summary?`aria-describedby="${id}-changes"`:''}
                 aria-controls="${id}" aria-expanded="${open}" aria-label="${label} for ${escape(recipe.label)}">
                 ${icon('leaf')}<span>${label}${recipe.planned?' · Meal plan':''}</span>
@@ -611,14 +611,14 @@
             <div class="shop-recipe-ingredients" id="${id}" data-url="${escape(recipe.url)}"
                 data-version="${escape(info?.version)}" ${open?'':'hidden'}>
                 <span class="shop-recipe-actions">
-                    <button type="button" class="le-accent" data-shop="ingredient-add" aria-label="Add ingredient to ${escape(recipe.label)}">
+                    <button type="button" class="shop-control shop-primary" data-shop="ingredient-add" aria-label="Add ingredient to ${escape(recipe.label)}">
                         ${icon('plus')} Add ingredient
                     </button>
-                    <button type="button" class="le-accent" data-shop="recipe-reset" aria-label="Reset ingredients for ${escape(recipe.label)}"
+                    <button type="button" class="shop-control" data-shop="recipe-reset" aria-label="Reset ingredients for ${escape(recipe.label)}"
                         title="Restore original ingredients at the current servings">
                         ${resetIcon} Reset all
                     </button>
-                    <button type="button" class="le-accent" data-shop="recipe-category-reset" hidden>
+                    <button type="button" class="shop-control" data-shop="recipe-category-reset" hidden>
                         ${resetIcon} <span></span>
                     </button>
                 </span>
@@ -670,7 +670,7 @@
         toggle.setAttribute('aria-label',action+' ingredients for reset in '+recipeName);
         row.querySelector('span').textContent=action;
         row.querySelector('small').textContent=`${checked} of ${visible.length} selected`;
-        panel.querySelector('.shop-recipe-actions').hidden=!!ids;
+        panel.querySelector('.shop-recipe-actions').hidden=recipeReview ? view!=='changes' : !!ids;
         toolbar.hidden=!ids;
         if (!ids) return;
         const reset=toolbar.querySelector('[data-shop=recipe-selection-reset]');
@@ -846,6 +846,12 @@
     }
     function rememberReviewFocus(trigger) {
         if (!recipeReview) return;
+        if (trigger.dataset.shop==='ingredient-add') {
+            const panel=trigger.closest('.shop-recipe-ingredients');
+            const before=new Set([...panel.querySelectorAll('[data-ingredient]')].map(row=>row.dataset.ingredient));
+            recipeReview.focusAfterEdit={addedTo:panel.dataset.url,before};
+            return;
+        }
         const box=trigger.closest('[data-change-status]')?.querySelector('[data-reset-choice]');
         if (box) recipeReview.focusAfterEdit={id:box.value,index:visibleReviewChoices().indexOf(box)};
     }
@@ -874,14 +880,16 @@
         const action=showingRecipes?'view-shopping-list':'view-recipes';
         const label=showingRecipes?'View shopping list':'View recipes in cart';
         return `<div class="shop-cart-header">
-            <div class="shop-cart-picker le-accent">
-                ${icon('shopping-cart')} My Shopping List ${loading?'':listSelector()}
-            </div>
             <h2>${title} <span class="shop-cart-count ${showingRecipes?'shop-recipe-count':'shop-item-count'}" role="status">${itemCount}</span></h2>
-            <button type="button" class="le-accent" data-shop="close" aria-label="Close ${title}">${icon('x')}</button>
-            <button type="button" class="shop-view-switch le-accent" data-shop="${action}" ${loading?'disabled':''}>
-                ${icon(showingRecipes?'clipboard-checklist':'recipes')}${label}
-            </button>
+            <button type="button" class="shop-control" data-shop="close" aria-label="Close ${title}">${icon('x')}</button>
+            <div class="shop-cart-nav">
+                <div class="shop-cart-picker shop-control">
+                    ${icon('shopping-cart')} My Shopping List ${loading?'':listSelector()}
+                </div>
+                <button type="button" class="shop-view-switch shop-control" data-shop="${action}" ${loading?'disabled':''}>
+                    ${icon(showingRecipes?'clipboard-checklist':'recipes')}${label}
+                </button>
+            </div>
         </div>`;
     }
     async function drawRecipes(loading=false) {
@@ -978,7 +986,18 @@
         if (focusAfterEdit) {
             // A removal can move a row to Removed or drop a shopping-only addition entirely.
             if (recipeReview) delete recipeReview.focusAfterEdit;
-            const {id,index}=focusAfterEdit;
+            const {id,index,addedTo,before}=focusAfterEdit;
+            if (addedTo) {
+                const panel=[...host.querySelectorAll('li:not([hidden]) .shop-recipe-ingredients')]
+                    .find(el=>el.dataset.url===addedTo);
+                if (panel) {
+                    // The shopping list can normalize names when combining a shared ingredient.
+                    const added=[...panel.querySelectorAll('[data-ingredient]:not([hidden])')]
+                        .find(row=>!before.has(row.dataset.ingredient));
+                    (added?.querySelector('[data-shop=ingredient-quantity]') || panel.querySelector('[data-shop=ingredient-add]')).focus();
+                    return;
+                }
+            }
             const choices=visibleReviewChoices();
             const edited=choices.find(box=>box.value===id);
             const quantity=edited?.closest('[data-ingredient]')?.querySelector('[data-shop=ingredient-quantity]');
@@ -996,9 +1015,9 @@
         return `<div class="shop-recipe-servings" data-url="${escape(recipe.url)}" data-version="${escape(info.version)}" data-field="${isScale?'scale':'servings'}">
             <span>${label}${isScale?' (×)':''}</span>
             <div class="shop-step">
-                <button type="button" class="le-accent" data-shop="recipe-step" data-delta="-${step}" aria-label="Decrease ${label.toLowerCase()} for ${name}" ${value<=step?'disabled':''}>${icon('minus')}</button>
+                <button type="button" class="shop-control" data-shop="recipe-step" data-delta="-${step}" aria-label="Decrease ${label.toLowerCase()} for ${name}" ${value<=step?'disabled':''}>${icon('minus')}</button>
                 <input type="number" inputmode="decimal" min="0" step="any" value="${escape(value)}" aria-label="${label} for ${name}">
-                <button type="button" class="le-accent" data-shop="recipe-step" data-delta="${step}" aria-label="Increase ${label.toLowerCase()} for ${name}">${icon('plus')}</button>
+                <button type="button" class="shop-control" data-shop="recipe-step" data-delta="${step}" aria-label="Increase ${label.toLowerCase()} for ${name}">${icon('plus')}</button>
             </div>
             <small role="alert"></small>
         </div>`;
@@ -1226,7 +1245,7 @@
             event.preventDefault();
             saveRecipeChange({action:'recipe_ingredient',operation:'add',list:'current',url,version,
                 name:form.elements.ingredient.value.trim(),value:form.elements.quantity.value.trim()},
-                form.querySelector('[role=alert]'));
+                form.querySelector('[role=alert]'),trigger);
         };
     }
     async function editRecipeIngredient(trigger) {
@@ -1316,7 +1335,7 @@
             for (const el of controls) el.disabled=stale && !el.matches('[data-shop=close]');
         }
         if (!saved) return refresh();
-        if (request.operation==='quantity' || request.operation==='remove') {
+        if (request.operation==='quantity' || request.operation==='remove' || request.operation==='add') {
             retainSelectionsAfterEdit(request.url,request.version);
             rememberReviewFocus(trigger);
         }
@@ -1415,11 +1434,12 @@
             : state.balances || state.rows.some(row=>row.sources?.length) ? window.ShoppingTotals?.switcher(state.active,lines.map(l=>l.row),true)
             : '<button type="button" class="st-fix-units" data-estimate="units" aria-controls="shoppingReview">Fix missing units</button>';
         const savedName=state.active==='current'?'':state.lists.find(list=>list.id===state.active)?.name;
+        const readyToFinish=lines.some(({row,status})=>status.checked && row.pantry && !row.pantry.purchased);
         const restore = preserve(cart,cartHeader({itemCount:lines.length})+`
             <div class="shop-list-actions">
                 ${savedName?`<strong title="${escape(savedName)}">${escape(savedName)}</strong>`:''}
                 ${state.balances?.length?`
-                    <button type="button" class="pick-start le-accent" aria-pressed="false" data-pick="start">
+                    <button type="button" class="pick-start shop-control" aria-pressed="false" data-pick="start">
                         <svg class="app-icon-svg" viewBox="0 0 24 24" aria-hidden="true">
                             <rect x="3" y="3" width="18" height="18" rx="3"/>
                             <path d="m7.5 12 3 3 6-6"/>
@@ -1427,8 +1447,8 @@
                         Select
                     </button>`:''}
                 <div class="le-split">
-                    <button type="button" data-shop="edit-list" class="le-accent">${icon('edit')}Edit</button>
-                    <button type="button" data-shop="edit-options" class="le-accent" aria-controls="shopEditOptions" aria-expanded="false" aria-label="Choose editing mode"></button>
+                    <button type="button" data-shop="edit-list" class="shop-control">${icon('edit')}Edit</button>
+                    <button type="button" data-shop="edit-options" class="shop-control" aria-controls="shopEditOptions" aria-expanded="false" aria-label="Choose editing mode"></button>
                     <div id="shopEditOptions" role="group" aria-label="Edit shopping list" hidden>
                         <button type="button" data-shop="by-item">${window.ShoppingFreehand.icon('items')}By item</button>
                         <button type="button" data-shop="freehand">${window.ShoppingFreehand.icon('text')}Freehand</button>
@@ -1437,7 +1457,7 @@
             </div>
             <div class="shop-scroll" data-st-list="${escape(state.active)}"><div class="shop-controls">
             ${controls||''}
-            <button type="button" data-shop="location" class="shop-place le-accent" aria-haspopup="dialog">
+            <button type="button" data-shop="location" class="shop-place shop-control" aria-haspopup="dialog">
                 ${icon('map-pin')}<span>${escape(state.home)} · ${methodName()}${store?'<small>'+escape([store.label,store.address].filter(Boolean).join(' · '))+'</small>':''}</span>
                 <b>${store?'Change':'Choose store'}</b></button></div>
             <div data-shop-lines></div>
@@ -1445,16 +1465,20 @@
             <div class="shop-foot"><div class="shop-total">${icon('price')}<span>${estimate}</span><strong>${escape(total)}</strong></div>
             ${excluded?'<small>'+excluded+' unpriced or unavailable '+(excluded===1?'item':'items')+' excluded</small>':''}
             <div class="pb-actions">
-                <button type="button" data-shop="quick-add" class="le-accent">${icon('plus')}Add item</button>
+                <button type="button" data-shop="quick-add" class="shop-control${readyToFinish?'':' shop-primary'}">${icon('plus')}Add item</button>
                 ${state.balances?.length?`
-                    <button type="button" data-pb="finish" data-list="${escape(state.active)}" class="le-accent">
+                    <button type="button" data-pb="finish" data-list="${escape(state.active)}" class="shop-control${readyToFinish?' shop-primary':''}">
                         <svg class="app-icon-svg" viewBox="0 0 24 24" aria-hidden="true">
                             <circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>
                         </svg>
                         Finish shopping
                     </button>`:''}
             </div>
-            <button type="button" data-shop="full" class="le-accent">${icon('clipboard-checklist')}Open full shopping list</button></div>`);
+            <button type="button" data-shop="full" class="shop-control">
+                <svg class="app-icon-svg" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M14 4h6v6m0-6-7 7M10 20H4v-6m0 6 7-7"/>
+                </svg>Open full shopping list
+            </button></div>`);
         const host = cart.querySelector('[data-shop-lines]');
         host.closest('[data-st-list]').shoppingRows = state.rows;
         // Drain photos in list order even when the user never scrolls.
@@ -1520,20 +1544,6 @@
             ${data.map(v=>scan?`<a href="${escape(recipeURL(v))}" data-scan-recipe="${escape(v.name)}">${recipeLabel(v)}</a>`:
                 btn('product',[v.name,v.variant,v.size,v.label].filter(Boolean).join(' · '),'data-id="'+v.id+'"')).join('')||
                 (scan?'<a href="'+home+'#recipesPage">Open a recipe to scan its ingredients</a>':'No saved products. Use your existing product search to save choices.') }`);
-    }
-    async function historyDialog() {
-        const {history}=await api('history');
-        window.PurchaseHistory({
-            modal, dialog, groups:history, esc:escape, btn, recipeLabel, offers:state.offers, price,
-            saved:async (data,mode)=>{
-                modal.close();
-                if (mode==='cart') return window.shoppingWorkspace.selectionSaved(data);
-                if (window.workspaceHistory) window.workspaceHistory.shoppingSelectionSaved(data.message,data.marker);
-                else message(data.message);
-                if (window.pantryWorkspace?.active()) await window.pantryWorkspace.refresh();
-                await refresh();
-            }
-        });
     }
     modal.addEventListener('input',e=>{
         if (e.target.type==='search') for (const row of modal.querySelectorAll('.shop-controls > :is(a,button,details)'))
@@ -1922,10 +1932,9 @@
             return;
         }
         if (shop==='back') return history.state?.shop ? history.back() : hideProduct();
-        if (!state||shop==='browse'||shop==='detail'||shop==='history') await refresh();
+        if (!state||shop==='browse'||shop==='detail') await refresh();
         if (!state) return message('Could not load shopping data. Try again.');
         if (shop==='browse') return picker();
-        if (shop==='history') return historyDialog();
         if (shop==='location') return locationDialog(el);
         if (shop==='address') {
             if (window.homeAddressWorkspace?.editing()) return;
@@ -2070,6 +2079,22 @@
         }).observe(watch,{attributes:true,attributeFilter:['hidden']});
     }
     const initialRefresh = window.recipeHeaderReady ? window.recipeHeaderReady.then(refresh) : refresh();
+    const historyPage = find('#purchaseHistoryPage');
+    if (historyPage) {
+        window.PurchaseHistory({
+            root:historyPage, esc:escape, recipeLabel, price,
+            async load() {
+                const [{history}] = await Promise.all([api('history'), initialRefresh]);
+                return {groups:history, offers:state?.offers || []};
+            },
+            saved(data, mode) {
+                if (mode==='cart') return window.shoppingWorkspace.selectionSaved(data);
+                if (window.workspaceHistory) window.workspaceHistory.shoppingSelectionSaved(data.message,data.marker);
+                else message(data.message);
+                return refresh();
+            }
+        });
+    }
     initialRefresh.then(()=>{
         if (state) window.shoppingReview?.restore();
         reflect();

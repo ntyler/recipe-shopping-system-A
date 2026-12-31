@@ -100,6 +100,9 @@
                 link("View menu", destination(job, true));
             }
         }
+        if (saved && result.cookbook_id && data.missing_images && !data.generate_dish_images) {
+            action("Generate images", () => window.importActivity.images(result.cookbook_id, urls));
+        }
         if (saved && jobCanStartMenuEnrichment(job) && !data.auto_enrich) {
             action("Generate recipes", async button => {
                 button.disabled = true;
@@ -113,7 +116,9 @@
                 finally { button.disabled = false; }
             });
         }
-        if (["failed", "partial"].includes(result.outcome)) {
+        if (job.job_type === "dish-images" && ["failed","partial"].includes(result.outcome)) {
+            action("Choose missing images", () => window.importActivity.images(result.cookbook_id));
+        } else if (["failed", "partial"].includes(result.outcome)) {
             action("Retry failed import", async button => {
                 if (!confirm("Retry this import? This may use your AI allowance.")) return;
                 button.disabled = true;
@@ -142,12 +147,14 @@
             host.hidden = true;
             if (host.closest("#extractProgressModalBackdrop")) hideExtractProgressModal();
             if (host.closest("#recipeFileLoadingOverlay")) hideRecipeFileLoadingOverlay();
+            host.closest("dialog.ia-panel")?.close();
         });
         host.replaceChildren(status, note, actions);
         host.hidden = false;
     }
 
     function finish(run, job, reviewCart) {
+        run.hint?.remove();
         const result = job.import_summary;
         if (!result) return false;
         document.dispatchEvent(new Event("notifications:changed"));

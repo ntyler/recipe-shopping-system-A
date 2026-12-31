@@ -1,10 +1,12 @@
 """Assistant integration tests with isolated accounts, real saved recipes and shopping storage."""
+import base64
 from datetime import date, timedelta
 from io import BytesIO
 import json
 import os
 from pathlib import Path
 
+from flask import session
 from PIL import Image
 import pytest
 
@@ -69,6 +71,163 @@ def decide(client, turn, decision="confirm"):
     return client.post(BASE+"/decision", headers=HEADERS, json=dict(id=turn["id"], decision=decision))
 
 
+def test_drafts_are_private_versioned_and_scoped_to_chat_and_profile(chat, monkeypatch):
+    client, calls = chat
+    url = BASE + "/draft"
+    initial = read(client)
+    assert initial["draft"] == {"text": "", "version": 0}
+    data = dict(chat="", profile=initial["revision"], version=0, text="  Soup\nwith rice 🥣 ")
+    assert client.post(url, json=data).status_code == 403
+    for invalid in ({"chat": 1}, {"text": None}, {"text": "a"*3001}, {"version": True}, {"version": -1}):
+        assert client.post(url, headers=HEADERS, json={**data, **invalid}).status_code == 400
+    assert client.post(url, headers=HEADERS, json={**data, "chat": "missing"}).status_code == 404
+    first = client.post(url, headers=HEADERS, json=data)
+    assert first.status_code == 200 and "no-store" in first.headers["Cache-Control"]
+    assert first.json["draft"] == dict(text=data["text"], version=1)
+    assert read(client)["draft"] == first.json["draft"]
+    assert "Soup" not in json.dumps(client.get("/account/preferences").json)
+    assert not read(client)["turns"] and not calls
+    assert client.post(url, headers=HEADERS, json=data).json == first.json
+    stale = client.post(url, headers=HEADERS, json={**data, "text": "Elsewhere"})
+    assert stale.status_code == 409 and stale.json["draft"] == first.json["draft"]
+    existing = send(client, "Take me to my pantry")
+    assert existing["draft"]["text"] == ""
+    row = dict(data, chat=existing["chat"], text="Second draft")
+    assert client.post(url, headers=HEADERS, json=row).status_code == 200
+    assert read(client, row["chat"])["draft"]["text"] == row["text"]
+    assert read(client, "")["draft"]["text"] == data["text"]
+    assert client.post(BASE+"/forget", headers=HEADERS, json=dict(chat=row["chat"],confirm=True)).json["ok"]
+    assert client.post(url, headers=HEADERS, json=row).status_code == 404
+    from PushShoppingList.services import assistant_workspace
+    with monkeypatch.context() as scoped:
+        scoped.setattr(assistant_workspace, "profile", lambda: ("Family", "other"))
+        assert client.post(url, headers=HEADERS, json=data).status_code == 409
+        assert read(client, "")["draft"]["text"] == ""
+    with client.session_transaction() as session:
+        session["user_id"] = "user-b"
+    assert client.get(url, headers=HEADERS, query_string=dict(chat="", profile=initial["revision"])).status_code == 403
+    other = client.get(BASE, headers={**HEADERS,"X-Viewer-User-Id":"user-b"})
+    assert other.json["draft"]["text"] == ""
+
+
+def test_draft_clear_send_and_concurrent_edit(chat, monkeypatch):
+    client, calls = chat
+    url = BASE + "/draft"
+    scope = dict(profile=read(client)["revision"], chat="")
+    def save(text, version):
+        return client.post(url, headers=HEADERS, json=dict(scope, text=text, version=version))
+    def post(text, version):
+        return client.post(BASE+"/message", headers=HEADERS, data=dict(scope, question=text, draft_version=version))
+    assert save("Delete me", 0).status_code == 200
+    assert save("", 1).json["draft"] == dict(text="", version=2)
+    assert save("Late edit", 0).status_code == 409
+    assert save("Suggest\na recipe", 2).status_code == 200
+    assert post("Stale", 1).status_code == 409 and not calls
+    assert post("Suggest\r\na recipe", 3).status_code == 200
+    assert client.get(url, headers=HEADERS, query_string=scope).json["draft"] == dict(text="", version=4)
+    assert save("Late edit", 3).status_code == 409
+    scope["chat"] = read(client)["chat"]
+    assert save("A question", 0).status_code == 200
+    def failed(*args):
+        raise ValueError("Unavailable")
+    monkeypatch.setattr(ai, "respond", failed)
+    assert post("A question", 1).status_code == 400
+    assert read(client)["draft"]["text"] == "A question"
+    def typing_on_phone(*args):
+        assert save("Next question", 1).status_code == 200
+        return dict(answer="Done.")
+    monkeypatch.setattr(ai, "respond", typing_on_phone)
+    assert post("A question", 1).status_code == 200
+    assert read(client)["draft"] == dict(text="Next question", version=2)
+
+
+def draft_image(color="red"):
+    image = BytesIO()
+    photo = Image.new("RGB", (1600, 800), color)
+    exif = Image.Exif()
+    exif[270] = "Private description"
+    photo.save(image, "JPEG", exif=exif)
+    image.seek(0)
+    return image, "photos/meal.jpg"
+
+
+def test_photo_draft_sync_and_send(chat, monkeypatch):
+    client, calls = chat
+    scope = dict(profile=read(client)["revision"], chat="")
+    url = BASE+"/draft"
+    upload = client.post(url, headers=HEADERS, data=dict(scope, version=0, text="", photo=draft_image()))
+    assert upload.status_code == 200
+    saved = upload.json["draft"]
+    assert saved["version"] == 1 and saved["photo"]["name"] == "meal.jpg"
+    assert not calls and "base64" not in json.dumps(saved)
+    phone = client.application.test_client()
+    with phone.session_transaction() as session:
+        session.update(user_id="user-a", admin_csrf="phone")
+    headers = {**HEADERS, "X-CSRF-Token": "phone"}
+    assert phone.get(BASE, headers=headers).json["draft"] == saved
+    args = dict(scope, id=saved["photo"]["id"])
+    preview = phone.get(url+"/photo", query_string=args, headers=headers)
+    assert preview.mimetype == "image/jpeg" and "no-store" in preview.headers["Cache-Control"]
+    with Image.open(BytesIO(preview.data)) as photo:
+        assert photo.size == (1280, 640) and not photo.getexif()
+    assert phone.get(url+"/photo", query_string=args).status_code == 403
+    assert phone.get(url+"/photo", query_string=dict(args, chat="other"), headers=headers).status_code == 404
+    with monkeypatch.context() as scoped:
+        from PushShoppingList.services import assistant_workspace
+        scoped.setattr(assistant_workspace, "profile", lambda: ("Family", "other"))
+        assert phone.get(url+"/photo", query_string=args, headers=headers).status_code == 409
+    with client.session_transaction() as session:
+        session["user_id"] = "user-b"
+    assert client.get(url+"/photo", query_string=args,
+                      headers={**HEADERS,"X-Viewer-User-Id":"user-b"}).status_code == 404
+    assert phone.post(BASE+"/message", headers=headers, data=dict(scope, draft_version=1)).status_code == 409
+    assert not calls
+    sent = phone.post(BASE+"/message", headers=headers,
+                      data=dict(scope, draft_version=1, photo_id=args["id"], question=""))
+    assert sent.status_code == 200
+    assert base64.b64decode(calls[0]["photo"].split(",")[1]) == preview.data
+    assert phone.get(url+"/photo", query_string=args, headers=headers).status_code == 404
+    assert phone.get(url, query_string=scope, headers=headers).json["draft"] == dict(text="",version=2)
+    history = phone.get(BASE, headers=headers).json
+    assert history["turns"][0]["photo"] and "base64" not in json.dumps(history)
+
+
+def test_draft_photo_replacement_removal_and_chat_deletion(chat, monkeypatch):
+    client, calls = chat
+    existing = send(client, "Take me to my pantry")
+    scope = dict(profile=existing["revision"], chat=existing["chat"])
+    url = BASE+"/draft"
+    def attach(version, photo):
+        return client.post(url, headers=HEADERS, data=dict(scope, version=version, text="meal", photo=photo))
+    def preview(photo_id):
+        return client.get(url+"/photo", query_string=dict(scope, id=photo_id), headers=HEADERS)
+    first = attach(0, draft_image()).json["draft"]["photo"]
+    assert attach(1, (BytesIO(b"not a photo"), "oops.png")).status_code == 400
+    assert attach(0, draft_image()).status_code == 409
+    assert read(client)["draft"]["photo"] == first
+    caption = client.post(url, headers=HEADERS, json=dict(scope, version=1, text="new caption"))
+    assert caption.json["draft"]["photo"] == first
+    second = attach(2, draft_image("blue")).json["draft"]["photo"]
+    assert preview(first["id"]).status_code == 404 and preview(second["id"]).status_code == 200
+    stale = client.post(BASE+"/message", headers=HEADERS,
+                        data=dict(scope, draft_version=3, photo_id=first["id"], question="meal"))
+    assert stale.status_code == 409 and not calls
+    removed = client.post(url, headers=HEADERS, json=dict(scope, version=3, text="meal", remove_photo=True))
+    assert removed.json["draft"] == dict(text="meal", version=4)
+    assert preview(second["id"]).status_code == 404
+    third = attach(4, draft_image()).json["draft"]["photo"]
+    def replace_while_sending(*args):
+        assert attach(5, draft_image("green")).status_code == 200
+        return dict(answer="Done.")
+    monkeypatch.setattr(ai, "respond", replace_while_sending)
+    assert client.post(BASE+"/message", headers=HEADERS,
+                       data=dict(scope, draft_version=5, photo_id=third["id"], question="meal")).status_code == 200
+    newer = read(client)["draft"]["photo"]["id"]
+    assert newer != third["id"] and preview(newer).status_code == 200
+    assert client.post(BASE+"/forget", headers=HEADERS, json=dict(chat=scope["chat"], confirm=True)).json["ok"]
+    assert preview(newer).status_code == 404
+
+
 def test_isolation_and_navigation(chat):
     client, calls = chat
     assert client.get(BASE).status_code in (401,403)
@@ -85,6 +244,99 @@ def test_isolation_and_navigation(chat):
         state["user_id"] = "user-b"
     other = client.get(BASE, headers={**HEADERS,"X-Viewer-User-Id":"user-b"}, query_string=dict(chat=first["chat"]))
     assert other.json["turns"] == []
+
+
+def seed_pantry(client, today, items):
+    client.set_cookie("ai_pantry_local_date", today.isoformat())
+    with client.application.test_request_context("/"):
+        session["user_id"] = "user-a"
+        ai.workspace.pantry.save_pantry_inventory({"items": [
+            dict({"id": str(i), "quantity": 1, "storage_location": "fridge"}, **item)
+            for i, item in enumerate(items)
+        ]})
+    return client.get("/sections/pantry?view=items").get_json()["items"]
+
+
+def test_expired_and_disposal_questions_use_the_dashboard(chat, monkeypatch):
+    client, calls = chat
+    today = date(2026, 12, 31)
+    items = [dict(ingredient_name=f"Batch {i:02}", expiration_date="2026-12-12") for i in range(13)]
+    items += [dict(ingredient_name="Pizza", status="frozen", frozen_date="2026-11-30",
+                   expiration_date="2026-12-01", storage_location="freezer"),
+              dict(ingredient_name="Beans", expiration_date="2027-06-28")]
+    cards = seed_pantry(client, today, items)
+    assert sum(row["lifecycle_status"]["urgency"] == "expired" for row in cards) == 13
+    assert read(client)["pantry_counts"] == {"expired":13, "use_soon":0}
+    monkeypatch.delenv("OPENAI_API_KEY")
+    first = send(client, "which items in my pantry are expired")
+    followup = send(client, "what will I have to throw out this week?", first["chat"])
+    for state in (first, followup):
+        turn = state["turns"][-1]
+        assert turn["page"] == "pantry" and turn["state"] == "answered"
+        assert "Expired · 13 items" in turn["answer"]
+        assert all(row["ingredient_name"] in turn["answer"] for row in items[:13])
+        assert "Pizza" not in turn["answer"] and "Beans" not in turn["answer"]
+    assert "2027-01-03" in followup["turns"][-1]["answer"]
+    assert "Use Soon · 0 items" in send(client, "What is expiring soon?")["turns"][0]["answer"]
+    seed_pantry(client, today, [])
+    refreshed = send(client, "which items in my pantry are expired", first["chat"])
+    assert "Expired · 0 items" in refreshed["turns"][-1]["answer"]
+    assert not calls
+
+
+def test_assistant_use_soon_matches_lifecycle_and_local_day(chat):
+    client, calls = chat
+    today = date(2026, 5, 4)
+    cards = seed_pantry(client, today, [
+        dict(ingredient_name="Milk", expiration_date="2026-05-04"),
+        dict(ingredient_name="Eggs", expiration_date="2026-05-07"),
+        dict(ingredient_name="Bread", expiration_date="2026-05-08"),
+        dict(ingredient_name="Pasta", expiration_date="2026-05-11"),
+        dict(ingredient_name="Peas", freeze_by_date="2026-05-05", expiration_date="2026-05-15"),
+        dict(ingredient_name="Fish", freeze_by_date="2026-05-03"),
+        dict(ingredient_name="Soup", freeze_by_date="2026-05-03", expiration_date="2026-05-02"),
+        dict(ingredient_name="Steak", status="frozen", frozen_date="2026-05-03",
+             expiration_date="2026-05-01", storage_location="freezer"),
+        dict(ingredient_name="Salt"),
+        dict(ingredient_name="Used", status="used", expiration_date="2026-05-02"),
+    ])
+    urgent = [row for row in cards if row["lifecycle_status"]["urgency"] in ("soon","urgent")]
+    assert {row["ingredient_name"] for row in urgent} == {"Milk","Eggs","Fish","Steak","Peas"}
+    info = read(client)
+    assert info["pantry_counts"] == {"expired":1, "use_soon":5}
+    assert {row["name"] for row in info["expiring"]} <= {row["ingredient_name"] for row in urgent}
+    result = send(client, "Which items should I use soon?")["turns"][0]["answer"]
+    assert all(row["ingredient_name"] in result for row in urgent)
+    assert "Soup" not in result and "Bread" not in result and "Frozen after" in result
+    expired = send(client, "Show me my expired items")["turns"][0]["answer"]
+    assert "Soup" in expired and "Fish" not in expired and "Steak" not in expired
+    query = send(client, "What expires this week?")
+    this_week = query["turns"][0]["answer"]
+    assert "Bread" in this_week and "Pasta" not in this_week and "Soup" not in this_week
+    assert "Peas — Freeze by 2026-05-05" in this_week
+    tomorrow = send(client, "What about tomorrow?", query["chat"])["turns"][-1]["answer"]
+    assert "Peas" in tomorrow and "Milk" not in tomorrow and "Eggs" not in tomorrow
+    assert "Milk — Use by 2026-05-04 (today)" in send(client, "What expires today?")["turns"][0]["answer"]
+    assert "Pasta" in send(client, "What expires next week?")["turns"][0]["answer"]
+    assert not calls
+    send(client, "Suggest a recipe")
+    facts = calls[0]["facts"]
+    assert facts["pantry_counts"] == info["pantry_counts"]
+    assert {row["ingredient_name"]:row["lifecycle_status"]["urgency"] for row in facts["pantry"]} == {
+        row["ingredient_name"]:row["lifecycle_status"]["urgency"] for row in cards}
+
+
+def test_assistant_expiration_totals_include_unsampled_items(chat):
+    client, calls = chat
+    seed_pantry(client, date(2026, 5, 4), [
+        dict(ingredient_name=f"Item {i}", expiration_date="2026-05-03" if i < 100 else "2026-05-05")
+        for i in range(115)])
+    answer = send(client, "What's expired or expiring soon?")["turns"][0]["answer"]
+    assert "Expired · 100 items" in answer and "Use Soon · 15 items" in answer
+    assert "Item 114" in answer and "first 30" in answer
+    assert not calls
+    send(client, "What can I cook with items expiring soon?")
+    assert calls[0]["facts"]["pantry_counts"] == {"expired":100, "use_soon":15}
 
 
 @pytest.mark.parametrize("text,area", [("Plan dinners and shop","planner"), ("Add apples","pantry"),
@@ -142,6 +394,11 @@ def test_image_and_ticket(chat):
 
 def test_assistant_browser(chat, firebase_web_config_stub):
     client, calls = chat
+    seed_pantry(client, date.today(), [
+        dict(ingredient_name="Test batch " + str(i),
+             expiration_date=(date.today() + timedelta(days=10 if i >= 13 else -5)).isoformat())
+        for i in range(15)
+    ])
     cookie = client.get_cookie(client.application.config["SESSION_COOKIE_NAME"])
     phone = client.application.test_client()
     with phone.session_transaction() as session:
@@ -158,7 +415,7 @@ def test_assistant_browser(chat, firebase_web_config_stub):
         "phoneCookie": dict(name=phone_cookie.key, value=phone_cookie.value),
         "otherCookie": dict(name=other_cookie.key, value=other_cookie.value),
         "screens": os.getenv("ASSISTANT_QA"),
-    }, timeout=150)
+    }, timeout=300)
     assert result["errors"] == [], result["errors"][:3]
     assert any(call["text"] == "Plan dinners and shop" for call in calls)
 

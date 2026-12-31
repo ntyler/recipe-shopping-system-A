@@ -31,6 +31,7 @@ ACTIVE_LIMITS_BY_KEY = {
     "menu-import": 1,
     "menu-ai": 3,
     "menu-heavy": 1,
+    "dish-images": 1,
     "cookbook-routine": 1,
     "recipe-import": 2,
     "recipe-discovery": 1,
@@ -995,7 +996,8 @@ def job_for_client(job, include_input=False, existing_recipe_urls=None):
         **model_details,
     }
 
-    if status in TERMINAL_JOB_STATUSES and input_payload.get("import_origin"):
+    if status in TERMINAL_JOB_STATUSES and (job["job_type"] == "dish-images" or
+            (job["job_type"] in ("menu-import", "recipe-import", "doc-photo-import") and input_payload.get("import_origin"))):
         from .import_result_service import import_summary
         payload["import_summary"] = import_summary(job)
     if include_input:

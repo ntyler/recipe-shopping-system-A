@@ -344,7 +344,7 @@ def queue_name_for_job(job_type, input_payload=None):
         return QUEUE_AI_PANTRY_RECIPE
     if job_type == "doc-photo-import":
         return QUEUE_AI_PANTRY_MENU if import_payload_is_menu(payload) else QUEUE_AI_PANTRY_MEDIA
-    if job_type == "publish-recipe-pdf":
+    if job_type in ("publish-recipe-pdf", "dish-images"):
         return QUEUE_AI_PANTRY_MEDIA
     if job_type == "product-matching":
         return QUEUE_AI_PANTRY_PRODUCT

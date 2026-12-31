@@ -122,7 +122,8 @@
 {% endif %}
 <script src="{{ url_for('static', filename='js/image-viewer.js', v=app_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/app.js', v=app_js_version) }}"></script>
-<script src="{{ url_for('static', filename='js/import-results.js') }}"></script>
+<script src="{{ url_for('static', filename='js/import-results.js', v=app_js_version) }}"></script>
+<script src="{{ url_for('static', filename='js/import-activity.js', v=app_js_version) }}"></script>
 {% block workspace_start %}{% endblock %}
 {% if master_navigation %}
 <script type="application/json" id="masterDataShortcuts" data-owner="{{ master_navigation.owner }}">{{ master_shortcuts | tojson }}</script>

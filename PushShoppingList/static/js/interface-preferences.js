@@ -172,7 +172,18 @@
             toggle.disabled = saving;
         });
     };
+    const importMode = byId("defaultImportMode");
+    window.defaultImportMode = () => preferences.import_progress || "background";
+    if (importMode) {
+        importMode.value = window.defaultImportMode();
+        importMode.onchange = async () => {
+            await save({import_progress:importMode.value}, byId("settingsImportsPanel"));
+            importMode.value = window.defaultImportMode();
+        };
+    }
+
     function syncDisplay() {
+        if (importMode) importMode.value = window.defaultImportMode();
         window.syncRecipeBadgeControls();
         if (!guest) {
             const appearance = pendingDisplay.appearance ?? preferences.appearance;

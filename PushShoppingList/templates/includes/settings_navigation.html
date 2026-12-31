@@ -38,6 +38,9 @@
 
         {{ item("keyboard-shortcuts", "Keyboard Shortcuts", "keyboard", "settingsKeyboardShortcutsPanel") }}
         {{ item("language", "Language", "globe", "settingsLanguagePanel") }}
+        {% if current_user and not is_guest_demo %}
+        {{ item("imports", "Import Preferences", "download", "settingsImportsPanel") }}
+        {% endif %}
 
         {% if current_user and current_user.is_admin and not is_guest_demo %}
         {% if current_user.account_status == "active" %}

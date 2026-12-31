@@ -1,3 +1,32 @@
+// Both directories keep selections by ID, but ranges and Ctrl+A only use filtered rows.
+function bindFamilyDirectory({list, selector, links, scroller, key, cards, selected, available,
+                              active, sync, cancel, blocked = () => RecipeSelection.overlayOpen()}) {
+    let anchor;
+    function toggle(row, range=false) {
+        const id = key(row), ids = cards().map(key);
+        const from = ids.indexOf(anchor), to = ids.indexOf(id);
+        if (to < 0) return;
+        if (range && from >= 0) {
+            for (const item of ids.slice(Math.min(from,to),Math.max(from,to)+1)) selected.add(item);
+        } else if (!selected.delete(id)) selected.add(id);
+        anchor = id;
+        sync();
+    }
+    RecipeSelection.bind(list, {
+        cards:selector, links, enabled:available, active, start:toggle, toggle, range:row=>toggle(row,true),
+        cancel, scroller, blocked,
+    });
+    document.addEventListener('keydown', event => {
+        if (!active() || event.defaultPrevented || event.isComposing || blocked()) return;
+        if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase()!=='a' ||
+            event.target.closest('input,textarea,select,[contenteditable]')) return;
+        event.preventDefault();
+        for (const row of cards()) selected.add(key(row));
+        sync();
+    });
+    return {clear() { selected.clear(); anchor = null; }, get anchor() { return anchor; }};
+}
+
 // A selection belongs to the current directory, including rows hidden by its filters.
 function createFamilySelection(options) {
     'use strict';
@@ -11,7 +40,7 @@ function createFamilySelection(options) {
     const nav = document.querySelector('.app-mobile-bottom-nav');
     const scroller = region || document.scrollingElement;
     const selected = new Set();
-    let picking = false, anchor, draft, choices = [];
+    let picking = false, draft, choices = [];
     const key = row => row.dataset.familyMemberId;
     const cards = () => [...list.children];
     const chosen = () => state().members.filter(m => selected.has(m.id));
@@ -99,10 +128,9 @@ function createFamilySelection(options) {
         position();
     }
     function finish(change) {
-        const focus = visible().find(row => key(row)===anchor) || visible()[0];
+        const focus = visible().find(row => key(row)===directory.anchor) || visible()[0];
         preserve(() => {
-            selected.clear();
-            anchor = null;
+            directory.clear();
             picking = false;
             draft = null;
             root.style.removeProperty('--fm-gap');
@@ -114,32 +142,15 @@ function createFamilySelection(options) {
             (row?.querySelector('[data-family-name]') || start).focus({preventScroll:true});
         }
     }
-    function toggle(row, range=false) {
-        const id = key(row), ids = cards().map(key);
-        const from = ids.indexOf(anchor), to = ids.indexOf(id);
-        picking = true;
-        if (range && from>=0 && to>=0) {
-            for (const item of ids.slice(Math.min(from,to),Math.max(from,to)+1)) selected.add(item);
-        } else if (!selected.delete(id)) selected.add(id);
-        anchor = id;
-        sync();
-    }
     start.addEventListener('click', () => {
         if (!available()) return;
         if (picking) return finish();
         preserve(() => { picking=true; sync(); });
     });
-    RecipeSelection.bind(list, {
-        cards:'[data-family-member-id]', links:'[data-family-name],[data-family-pick]',
-        enabled:available, active, start:toggle, toggle, range:row=>toggle(row,true), cancel:()=>finish(), scroller,
-    });
-    document.addEventListener('keydown', event => {
-        if (!active() || event.defaultPrevented || event.isComposing || RecipeSelection.overlayOpen()) return;
-        if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase()!=='a' ||
-            event.target.closest('input,textarea,select,[contenteditable]')) return;
-        event.preventDefault();
-        for (const row of cards()) selected.add(key(row));
-        sync();
+    const directory = bindFamilyDirectory({
+        list, selector:'[data-family-member-id]', links:'[data-family-name],[data-family-pick]',
+        key, cards, selected, available, active, scroller, cancel:()=>finish(),
+        sync() { picking=true; sync(); },
     });
 
     function show(label, content, actions) {
@@ -390,8 +401,7 @@ function createFamilySelection(options) {
         if (cmd==='more' || cmd==='smart') return menu(cmd==='smart');
         if (cmd==='clear' || cmd.startsWith('pick-')) {
             if (cmd==='clear') {
-                selected.clear();
-                anchor = null;
+                directory.clear();
             } else for (const id of choices[Number(cmd.slice(5))-1]) selected.add(id);
             dialog.close();
             sync();

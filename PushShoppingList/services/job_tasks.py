@@ -46,7 +46,9 @@ def run_job_task(job_id):
     if job_cancelled(job_id):
         return cancel_job(job_id, "Cancelled")
 
+    from . import import_activity
     handlers = {
+        "dish-images": import_activity.generate_images,
         "menu-import": run_menu_import_job,
         "menu-generate-recipes": run_menu_generate_recipes_job,
         "menu-deferred-heavy-tasks": run_menu_deferred_enrichment_job,
@@ -83,7 +85,13 @@ def run_job_task(job_id):
                     from .ingredient_assessment_jobs import release
                     release(job_id, str(exc))
                 return fail_job(job_id, str(exc))
-            result = handler(job_id, job.get("input_payload") or {})
+            payload = job.get("input_payload") or {}
+            result = handler(job_id, payload)
+            # Sequence image work after recipe writes so concurrent workers never
+            # replace a newly saved photo with an older copy of the same dish.
+            if (job["job_type"] == "menu-generate-recipes" and payload.get("generate_dish_images")
+                    and (result or {}).get("status") == "completed" and not job_cancelled(job_id)):
+                import_activity.queue_images(job_id, payload, payload.get("recipe_urls") or [])
         if job_cancelled(job_id):
             return cancel_job(job_id, "Cancelled")
         return result
@@ -4149,6 +4157,7 @@ def run_import_urls_job(job_id, payload, menu_extract=False):
 
     total = len(urls)
     menu_import_started_at = time.perf_counter() if menu_extract else None
+    photo_count = 0
     menu_auto_enrich = import_menu_url_auto_enrich_enabled(payload) if menu_extract else False
     menu_create_source_pdf = import_menu_url_create_source_pdf_enabled(payload) if menu_extract else False
     menu_target_seconds = import_menu_url_target_seconds() if menu_extract else 0
@@ -4409,6 +4418,10 @@ def run_import_urls_job(job_id, payload, menu_extract=False):
                     ]
                 existing_count += int(committed.get("existing_count") or 0)
                 created_urls.extend([item for item in committed_urls if item])
+                if committed_urls and result.get("dish_photo_ids") and payload_bool(payload, "import_dish_photos", True):
+                    from .dish_photos import import_photos
+                    update_job_progress(job_id, completed_items=len(created_urls))
+                    photo_count += import_photos(job_id, committed_urls, set(map(tuple, result["dish_photo_ids"])))
                 if committed.get("partial_failure"):
                     failed_items += 1
                     failed_sources.append(url)
@@ -4564,6 +4577,9 @@ def run_import_urls_job(job_id, payload, menu_extract=False):
     should_enqueue_recipe_inference = False
     if menu_extract:
         should_enqueue_recipe_inference = bool(created_urls and menu_auto_enrich)
+        result_payload["photo_count"] = photo_count
+        result_payload["missing_images"] = max(0, len(created_urls) - photo_count)
+        result_payload["generate_dish_images"] = payload_bool(payload, "generate_dish_images", False)
         result_payload.update(menu_job_stats)
         result_payload.update({
             "stage": "Import complete",
@@ -4629,7 +4645,13 @@ def run_import_urls_job(job_id, payload, menu_extract=False):
                 {
                     "recipe_urls": created_urls,
                     "source_job_id": job_id,
-                    "run_deferred_heavy_tasks": True,
+                    "cookbook_id": (cookbook or {}).get("id"),
+                    "cookbook_name": (cookbook or {}).get("name"),
+                    "mute_import": payload.get("mute_import", False),
+                    "generate_dish_images": result_payload["generate_dish_images"],
+                    **({"enrichment_mode": "full" if payload_bool(payload, "estimate_nutrition") else "fast"}
+                       if "estimate_nutrition" in payload else {}),
+                    "run_deferred_heavy_tasks": "estimate_nutrition" not in payload,
                     "force_reprocess": False,
                 },
                 total_items=len(created_urls),
@@ -4671,6 +4693,10 @@ def run_import_urls_job(job_id, payload, menu_extract=False):
             queued=str(bool(inference_job.get("queued"))).lower(),
         )
         return get_job(job_id) or completed_job
+    if menu_extract and result_payload["generate_dish_images"] and result_payload["missing_images"]:
+        from .import_activity import queue_images
+        queue_images(job_id, {**payload, "cookbook_id": (cookbook or {}).get("id"),
+                              "cookbook_name": (cookbook or {}).get("name")}, created_urls)
     return completed_job
 
 

@@ -22,7 +22,7 @@
         notifications:"settingsNotificationsPanel", billing:"settingsUsageBillingPanel",
         activity:"jobActivitySection", family:"settingsFamilyMembersPanel"
     };
-    let state, busy = false, opener, photoUrl, recognition, version = 0;
+    let state, busy = false, opener, attachment, recognition, version = 0;
     function remember(name, value) {
         const key = prefix + name;
         try {
@@ -100,6 +100,8 @@
             options.method = "POST";
             if (data instanceof FormData) options.body = data;
             else {
+                // Browsers cap keepalive bodies at 64 KiB. Upload photos immediately instead.
+                if (path === "/draft") options.keepalive = true;
                 options.headers["Content-Type"] = "application/json";
                 options.body = JSON.stringify(data);
             }
@@ -107,11 +109,166 @@
         const response = await fetch(endpoint + path, options);
         if (response.redirected) throw Error("Refresh and sign in again.");
         const result = await response.json().catch(() => ({}));
-        if (!response.ok || result.error) throw Error(result.error || "Could not complete this request. Please refresh.");
+        if (!response.ok || result.error) {
+            const err = Error(result.error || "Could not complete this request. Please refresh.");
+            err.status = response.status;
+            if (response.status === 409 && result.draft) err.draft = result.draft;
+            throw err;
+        }
         return result;
     }
+    const conflict = $("[data-draft-conflict]");
+    let draftTimer, writing, checking = false;
+    const previews = new WeakMap();
+    async function previewPhoto(container, photo) {
+        const image = container.querySelector("img"), name = container.querySelector("span");
+        previews.set(container, photo);
+        if (image.src) URL.revokeObjectURL(image.src);
+        image.removeAttribute("src");
+        image.hidden = true;
+        container.hidden = !photo;
+        name.textContent = photo?.name || "";
+        if (!photo) return;
+        if (!photo.blob) {
+            const args = new URLSearchParams({profile:state.revision, chat:state.chat, id:photo.id});
+            try {
+                const response = await fetch(base + "/draft/photo?" + args, {headers, cache:"no-store"});
+                if (!response.ok || response.headers.get("Content-Type") !== "image/jpeg") throw Error();
+                photo.blob = await response.blob();
+            } catch {
+                if (previews.get(container) === photo) name.textContent = "Photo unavailable · " + photo.name;
+                return;
+            }
+        }
+        if (previews.get(container) !== photo) return;
+        image.src = URL.createObjectURL(photo.blob);
+        image.hidden = false;
+        ready();
+    }
+    function setPhoto(photo) {
+        attachment = photo || null;
+        previewPhoto($("[data-attachment]"), attachment);
+    }
+    function draftChanged() {
+        return state && (input.value !== state.draft.text || attachment?.id !== state.draft.photo?.id);
+    }
+    function savedStatus() {
+        draftStatus(input.value || attachment ? "Draft saved" : "");
+    }
+    function draftStatus(message) {
+        const status = $("[data-draft-status]");
+        status.textContent = message;
+        status.hidden = !message;
+        $("[data-context]").hidden = !!message;
+    }
+    function displayDraft(draft) {
+        state.draft = draft;
+        if (input.value !== draft.text) input.value = draft.text;
+        conflict.hidden = true;
+        $("[data-saved-text]").textContent = "";
+        previewPhoto($("[data-saved-photo]"), null);
+        if (attachment?.id !== draft.photo?.id || (attachment && !attachment.blob)) setPhoto(draft.photo);
+        savedStatus();
+        ready();
+    }
+    function draftConflict(saved) {
+        state.draft = saved;
+        showHistory(false);
+        conflict.hidden = false;
+        $("[data-saved-text]").textContent = saved.text || (saved.photo ? "" : "The saved draft was sent or cleared.");
+        previewPhoto($("[data-saved-photo]"), saved.photo);
+        draftStatus("Choose a draft");
+        ready();
+    }
+    function draftEdited() {
+        clearTimeout(draftTimer);
+        if (conflict.hidden) {
+            draftStatus("Saving draft…");
+            draftTimer = setTimeout(flushDraft, 450);
+        }
+        ready();
+    }
+    // Serialize saves. If typing continues during a request, use its new version for the next write.
+    async function writeDraft() {
+        try {
+            while (draftChanged()) {
+                const {chat, revision:profile, draft} = state;
+                const local = attachment;
+                const fields = {chat, profile, version:draft.version, text:input.value, photo_id:draft.photo?.id || ""};
+                let body = fields;
+                if (local && local.id !== draft.photo?.id) {
+                    if (!local.blob) throw Error("Photo unavailable.");
+                    body = new FormData();
+                    for (const [key, value] of Object.entries(fields)) body.set(key, value);
+                    body.set("photo", local.blob, local.name);
+                    draftStatus("Uploading photo…");
+                } else if (!local && draft.photo) fields.remove_photo = true;
+                const result = await request("/draft", body);
+                if (local) local.id = result.draft.photo.id;
+                state.draft = result.draft;
+            }
+            savedStatus();
+            return true;
+        } catch (err) {
+            if (err.draft) draftConflict(err.draft);
+            else if (err.status === 400 || err.status === 413) {
+                setPhoto(state.draft.photo);
+                alertUser(err.message);
+                draftStatus(draftChanged() ? "Draft not saved" : "");
+            }
+            else draftStatus("Draft not saved");
+            return false;
+        }
+    }
+    function flushDraft() {
+        clearTimeout(draftTimer);
+        if (!conflict.hidden) return false;
+        if (!writing && draftChanged()) {
+            writing = writeDraft().finally(() => { writing = null; ready(); });
+        }
+        if (writing) return writing;
+        savedStatus();
+        return true;
+    }
+    $("[data-keep-draft]").onclick = () => {
+        conflict.hidden = true;
+        $("[data-saved-text]").textContent = "";
+        previewPhoto($("[data-saved-photo]"), null);
+        flushDraft();
+        ready();
+    };
+    $("[data-use-draft]").onclick = () => displayDraft(state.draft);
+    async function refreshDraft() {
+        if (checking || busy || panel.hidden || document.hidden || !state || !conflict.hidden || recognition) return;
+        if (writing || draftChanged()) return flushDraft();
+        const current = state, draft = state.draft;
+        checking = true;
+        try {
+            const args = new URLSearchParams({chat:state.chat, profile:state.revision});
+            const result = await request("/draft?" + args);
+            if (current !== state || busy || writing || panel.hidden || !conflict.hidden || recognition ||
+                    state.draft !== draft || draftChanged()) return;
+            if (result.draft.version <= draft.version) {
+                if (attachment && !attachment.blob) setPhoto(draft.photo);
+                return;
+            }
+            displayDraft(result.draft);
+            if (!result.draft.text && !result.draft.photo && !busy) {
+                if (state.chat) run("Refreshing chat…", () => load(state.chat));
+                else preferences?.refresh();
+            }
+        } catch { /* Keep the current text and retry when connectivity returns. */ }
+        finally { checking = false; }
+    }
+    window.addEventListener("pagehide", flushDraft);
+    document.addEventListener("visibilitychange", () => document.hidden ? flushDraft() : refreshDraft());
+    for (const event of ["focus","online","pageshow"]) window.addEventListener(event, refreshDraft);
+    setInterval(refreshDraft, 5000);
+    function canSend() {
+        return !busy && state && conflict.hidden && (attachment ? !!attachment.blob : !!input.value.trim());
+    }
     function ready() {
-        $("[type=submit]").disabled = busy || !state || (!input.value.trim() && !file.files.length);
+        $("[type=submit]").disabled = !canSend();
         input.style.height = "auto";
         input.style.height = Math.min(input.scrollHeight, window.innerHeight * .2) + "px";
         if (pendingSync && !busy && !hasDraft()) restoreView();
@@ -126,7 +283,10 @@
         for (const el of panel.querySelectorAll("button:not([data-close]),textarea,input")) el.disabled = true;
         conversation.scrollTop = conversation.scrollHeight;
         try { await action(); }
-        catch (err) { alertUser(err.message || "Connection failed. Reopen the assistant to check your last request."); }
+        catch (err) {
+            if (err.draft) draftConflict(err.draft);
+            else alertUser(err.message || "Connection failed. Reopen the assistant to check your last request.");
+        }
         finally {
             busy = false;
             working.hidden = true;
@@ -175,13 +335,14 @@
         const items = [...new Set([recipe() ? "What am I missing for this recipe?" : suggestions[page],
             ...state.suggestions, "What can I cook with my pantry?", "Plan five dinners and build a shopping list",
             "Take me to my food rules"].filter(Boolean))].slice(0,4);
-        const recent = state.expiring.map(item => item.name).join(", ");
-        $("[data-situation]").textContent = recent ? "Expiring in the next five days · " + recent :
-            "Ask a question, find a page or plan your next meal.";
+        const counts = state.pantry_counts;
+        $("[data-situation]").textContent = counts && (counts.expired || counts.use_soon)
+            ? "Pantry · " + counts.expired + " expired · " + counts.use_soon + " marked Use Soon"
+            : "Ask a question, find a page or plan your next meal.";
         const container = $("[data-prompts]");
         container.replaceChildren();
         items.forEach((item,i) => {
-            const prompt = button(item, () => { input.value = item; ready(); input.focus(); }, "");
+            const prompt = button(item, () => { input.value = item; draftEdited(); input.focus(); }, "");
             prompt.prepend(icon(["recipe","time","list","ai"][i]));
             prompt.append(icon("more"));
             container.append(prompt);
@@ -202,8 +363,12 @@
             const remove = button("", () => {
                 if (!confirm("Delete this chat? Changes already made in AI Pantry will remain.")) return;
                 run("Deleting chat…", async () => {
+                    if (!await flushDraft()) return;
                     await request("/forget",{chat:chat.id,confirm:true});
-                    if (chat.id === state.chat) await load("", true);
+                    if (chat.id === state.chat) {
+                        resetComposer();
+                        await load("", true);
+                    }
                     else await load(state.chat);
                 });
             }, "");
@@ -277,6 +442,7 @@
         conversation.scrollTop = conversation.scrollHeight;
     }
     async function load(chat, select=false) {
+        if (!await flushDraft()) return;
         const id = ++version;
         if (select && chat !== view.assistant_chat) saveView({assistant_chat:chat});
         const args = new URLSearchParams({today:today()});
@@ -284,18 +450,18 @@
         const response = await request("?"+args);
         if (version !== id) return;
         state = response;
+        displayDraft(state.draft);
         draw();
     }
-    function clearPhoto() {
-        if (photoUrl) URL.revokeObjectURL(photoUrl);
-        photoUrl = null;
-        file.value = "";
-        $("[data-attachment]").hidden = true;
-        $("[data-attachment] img").removeAttribute("src");
-        ready();
+    function resetComposer() {
+        state = null;
+        input.value = "";
+        setPhoto(null);
+        draftStatus("");
     }
     function closePanel(restore=false) {
         recognition?.abort();
+        flushDraft();
         panel.hidden = true;
         if (!restore) saveView({assistant_open:false});
         if (location.hash === "#aiAssistant") {
@@ -307,6 +473,7 @@
     }
     function openPanel(trigger, restore=false) {
         if (busy && !panel.hidden) return;
+        const chat = hasDraft() && state ? state.chat : view.assistant_chat;
         opener = trigger;
         if (!restore) {
             saveView({assistant_open:true});
@@ -317,7 +484,7 @@
         triggers.forEach(t => t.setAttribute("aria-expanded","true"));
         showHistory(false);
         if (!busy) run("Loading your workspace…", async () => {
-            await load(hasDraft() && state ? state.chat : view.assistant_chat);
+            await load(chat);
         }).then(() => { if (!restore && !panel.hidden && !mobile.matches) input.focus(); });
     }
     triggers.forEach(t => t.addEventListener("click", () => panel.hidden ? openPanel(t) : closePanel()));
@@ -326,23 +493,24 @@
     $("[data-return]").onclick = () => showHistory(false);
     $("[data-new]").onclick = () => run("Starting chat…",async () => {
         recognition?.abort();
-        clearPhoto();
-        input.value = "";
         showHistory(false);
         await load("", true);
     });
     $("[data-photo]").onclick = () => file.click();
-    $("[data-remove-photo]").onclick = clearPhoto;
+    $("[data-remove-photo]").onclick = () => {
+        setPhoto(null);
+        flushDraft();
+        ready();
+    };
     file.onchange = () => {
         const photo = file.files[0];
-        if (!photo) return clearPhoto();
-        if (photo.size > 5000000) { clearPhoto(); alertUser("Choose a photo under 5 MB."); return; }
-        if (photoUrl) URL.revokeObjectURL(photoUrl);
-        photoUrl = URL.createObjectURL(photo);
-        $("[data-attachment] img").src = photoUrl;
-        $("[data-attachment] span").textContent = photo.name;
-        $("[data-attachment]").hidden = false;
+        file.value = "";
+        if (!photo || !state) return;
+        if (photo.size > 5000000) { alertUser("Choose a photo under 5 MB."); return; }
         alertUser();
+        // A null ID marks a local file until the server returns its saved attachment ID.
+        setPhoto({id:null, name:photo.name, blob:photo});
+        flushDraft();
         ready();
     };
     const voice = $("[data-voice]");
@@ -354,8 +522,9 @@
             const listener = new Speech();
             listener.lang = document.documentElement.lang || navigator.language;
             listener.onresult = event => {
+                if (listener !== recognition || busy || panel.hidden) return;
                 input.value = (input.value + " " + event.results[0][0].transcript).trim().slice(0,3000);
-                ready();
+                draftEdited();
                 input.focus();
             };
             listener.onerror = event => {
@@ -375,22 +544,23 @@
     };
     form.onsubmit = event => {
         event.preventDefault();
-        if (!state || busy || (!input.value.trim() && !file.files.length)) return;
+        if (!canSend()) return;
         recognition?.abort();
         const data = new FormData();
         for (const [key,value] of Object.entries({chat:state.chat,profile:state.revision,page:context(),
                 recipe:recipe(),question:input.value,today:today(),routine:routine.checked?"yes":"no"})) data.set(key,value);
-        if (file.files.length) data.set("photo",file.files[0]);
         run("Thinking…", async () => {
+            if (!await flushDraft()) return;
+            data.set("draft_version", state.draft.version);
+            if (attachment) data.set("photo_id", attachment.id);
             const result = await request("/message",data);
-            input.value = "";
-            clearPhoto();
+            resetComposer();
             await load(result.chat, true);
             if (result.applied) changed(state.turns.at(-1)?.receipt);
             if (result.navigate) navigate(result.navigate);
         }).then(() => {if (!panel.hidden && !mobile.matches) input.focus();});
     };
-    input.oninput = ready;
+    input.oninput = draftEdited;
     panel.addEventListener("keydown",event => {
         event.stopPropagation();
         if (event.key === "Escape") closePanel();
@@ -411,7 +581,8 @@
         if (!panel.hidden) prompts();
     });
     function hasDraft() {
-        return !!(input.value || file.files.length || recognition);
+        return !!(writing || !conflict.hidden || draftChanged() ||
+                  (!panel.hidden && (input.value || attachment)) || recognition);
     }
     function restoreView() {
         pendingSync = busy || hasDraft();

@@ -334,13 +334,49 @@ def update_meal_plan_member(member_id, name=_UNSET, *, archived=_UNSET, first_na
         return meal_plan_member_summary(member, payload["meals"])
 
 
-def update_meal_plan_members_bulk(field, changes):
+def _reviewed_groups(plan, changes, *, expected_archived):
+    if not isinstance(changes, list) or not changes:
+        raise ValueError("Choose at least one group.")
+    groups = {g["id"]: g for g in plan["groups"]}
+    targets = {}
+    for change in changes:
+        if not isinstance(change, dict) or set(change) != {"id", "name"}:
+            raise ValueError("Provide the reviewed group IDs and names.")
+        uid = change["id"]
+        if not isinstance(uid, str) or uid not in groups or uid in targets:
+            raise ValueError("Choose each group once from this workspace.")
+        group = groups[uid]
+        if group["archived"] != expected_archived or group["name"] != change["name"]:
+            raise FamilyEditConflict("Group details changed. Review the current groups before saving.")
+        targets[uid] = group
+    return targets
+
+
+def set_meal_plan_groups_archived(archived, changes):
+    """Change only the reviewed group statuses. Memberships live on member records."""
+    if not isinstance(archived, bool):
+        raise ValueError("Archived must be true or false.")
+    with MEAL_PLAN_LOCK:
+        plan = load_meal_plan()
+        targets = _reviewed_groups(plan, changes, expected_archived=not archived)
+        for group in targets.values():
+            group["archived"] = archived
+        save_meal_plan(plan)
+        return list(targets.values())
+
+
+def update_meal_plan_members_bulk(field, changes, *, reviewed_groups=None):
     """Apply the reviewed values to one household under the same lock as single edits."""
     if field not in ("default_portion", "group_ids", "archived") or not isinstance(changes, list) or not changes:
         raise ValueError("Choose one supported action and at least one member.")
     with MEAL_PLAN_LOCK:
         plan = load_meal_plan()
         members = {m["id"]: m for m in plan["members"]}
+        targets = None
+        if reviewed_groups is not None:
+            if field != "group_ids":
+                raise ValueError("Groups can only be specified when editing memberships.")
+            targets = _reviewed_groups(plan, reviewed_groups, expected_archived=False)
         updates = {}
         for row in changes:
             if not isinstance(row, dict) or set(row) != {"id", "expected", "value"}:
@@ -364,6 +400,8 @@ def update_meal_plan_members_bulk(field, changes):
                 if not isinstance(previous, list) or not all(isinstance(uid, str) for uid in previous):
                     raise ValueError("Provide the original memberships.")
                 value = validate_member_group_ids(value, plan["groups"], member["group_ids"])
+                if targets is not None and not (set(previous) ^ set(value)) <= targets.keys():
+                    raise ValueError("Only change memberships in the reviewed groups.")
                 if any(g["archived"] and g["id"] in member["group_ids"] and g["id"] not in value
                        for g in plan["groups"]):
                     raise FamilyEditConflict("Group availability changed. Review the current memberships.")
@@ -630,8 +668,12 @@ def load_meal_plan(*, members_only=False):
             member for value in (payload.get("members", []) if isinstance(payload, dict) else [])
             for member in [normalize_member(value)] if member
         ]
+        groups = [
+            group for value in (payload.get("groups", []) if isinstance(payload, dict) else [])
+            for group in [normalize_group(value)] if group
+        ]
         if members_only:
-            return {"members": members}
+            return {"members": members, "groups": groups}
 
         meals = []
         for value in payload.get("meals", []) if isinstance(payload, dict) else []:
@@ -643,10 +685,6 @@ def load_meal_plan(*, members_only=False):
             for value in (payload.get("batches", []) if isinstance(payload, dict) else [])
             for batch in [normalize_meal_prep_batch(value)]
             if batch
-        ]
-        groups = [
-            group for value in (payload.get("groups", []) if isinstance(payload, dict) else [])
-            for group in [normalize_group(value)] if group
         ]
         members_by_id = {member["id"]: member for member in members}
         for meal in meals:

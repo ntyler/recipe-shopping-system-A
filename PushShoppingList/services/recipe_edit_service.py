@@ -8626,7 +8626,7 @@ def save_editable_recipe_ingredient(
     return result
 
 
-def save_recipe_cover_image_upload(original_url, uploaded_file, source_url="", fallback_alt=""):
+def save_recipe_cover_image_upload(original_url, uploaded_file, source_url="", fallback_alt="", *, restaurant_photo=False):
     original_url = str(original_url or "").strip()
     source_url = str(source_url or original_url).strip() or original_url
 
@@ -8673,6 +8673,8 @@ def save_recipe_cover_image_upload(original_url, uploaded_file, source_url="", f
             pass
         return {"ok": False, "error": "Unable to save this title image."}
 
+    if restaurant_photo:
+        cover_image["source"] = "restaurant_menu"
     existing_data["source_url"] = recipe_source_url
     existing_data["cover_image"] = cover_image
     for field in (
@@ -8695,6 +8697,16 @@ def save_recipe_cover_image_upload(original_url, uploaded_file, source_url="", f
 
         remove_new_local_artifact_family(upload_path)
         raise
+
+    if restaurant_photo:
+        # A restaurant cover is a metadata change. Leave shopping selections alone.
+        from .recipe_ingredient_service import save_recipe_ingredients
+        records = load_recipe_ingredients()
+        key = normalize_recipe_url_key(recipe_source_url)
+        if key in records and not records[key].get("cover_image"):
+            records[key]["cover_image"] = cover_image
+            save_recipe_ingredients(records)
+        return {"ok": True, "cover_image": cover_image}
 
     recipe_meta = load_recipe_ingredients().get(normalize_recipe_url_key(recipe_source_url), {})
     quantity = normalize_recipe_quantity(recipe_meta.get("quantity", 1))
@@ -9210,6 +9222,16 @@ def generate_recipe_cover_image(payload):
             "error": "Title image generation did not return an image. Please try again.",
             "error_code": "RECIPE_TITLE_IMAGE_EMPTY",
         }
+
+    if not overwrite:
+        # A user may have edited the recipe or added a photo while the image
+        # provider was working. Never save the old snapshot over those changes.
+        latest = load_recipe_output(recipe_source_url)
+        if not latest:
+            return {"ok": False, "error": "This recipe is no longer available."}
+        if latest.get("cover_image"):
+            return {"ok": False, "error": "A cover was added.", "cover_image": latest["cover_image"]}
+        recipe_data = latest
 
     result = save_generated_recipe_cover_image(
         recipe_source_url,

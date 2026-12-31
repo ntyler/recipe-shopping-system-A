@@ -7,15 +7,17 @@ const base = process.argv[2];
 (async () => {
     const browser = await chromium.launch({channel: process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
     const errors = [];
+    let expectingConflict = false;
     async function device(width, height, session) {
         const context = await browser.newContext({viewport:{width,height}, reducedMotion:"reduce"});
-        context.setDefaultTimeout(20000);
+        context.setDefaultTimeout(30000);
         context.on("page", page => page.on("pageerror", error => errors.push(error.message)));
         context.on("requestfailed", req => {
             if (req.failure().errorText !== "net::ERR_ABORTED")
                 errors.push(req.failure().errorText + " " + new URL(req.url()).pathname);
         });
         context.on("console", msg => {
+            if (expectingConflict && msg.location().url === base+"/api/assistant/draft" && msg.text().includes("409")) return;
             if (["error","warning"].includes(msg.type())) errors.push(msg.text().slice(0,180) + " " + msg.location().url);
         });
         await context.addCookies([{...session,url:base}]);
@@ -47,7 +49,26 @@ const base = process.argv[2];
         const saved = target.page().waitForResponse(res => res.url() === base+"/account/preferences"
             && res.request().method() === "POST" && res.ok());
         await target.click();
-        await saved;
+        await (await saved).finished();
+    }
+    async function typeDraft(target, text) {
+        await target.locator("textarea").fill(text);
+        await target.getByText("Draft saved", {exact:true}).waitFor();
+    }
+    async function expectDraft(devicePage, text) {
+        await devicePage.waitForFunction(value => document.querySelector("#aiAssistant textarea").value === value, text);
+    }
+    async function attach(target, name, buffer) {
+        await target.locator("input[type=file]").setInputFiles({name, mimeType:"image/png", buffer});
+        await target.getByText("Draft saved", {exact:true}).waitFor();
+    }
+    async function expectPhoto(devicePage, name, selector="[data-attachment]") {
+        await devicePage.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await devicePage.waitForFunction(({selector, name}) => {
+            const preview = document.querySelector("#aiAssistant " + selector);
+            return name ? !preview.hidden && preview.querySelector("span").textContent === name
+                && preview.querySelector("img").naturalWidth > 0 : preview.hidden;
+        }, {selector, name});
     }
     const context = await device(1600,960,cookie);
     let page = await context.newPage();
@@ -63,7 +84,7 @@ const base = process.argv[2];
     async function say(text) {
         await panel.locator("textarea").fill(text);
         await button("Send message").click();
-        await panel.getByText(text,{exact:true}).waitFor();
+        await panel.locator(".aa-question").filter({hasText:text}).waitFor();
     }
     try {
         await page.goto(base+"/");
@@ -74,9 +95,19 @@ const base = process.argv[2];
         await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
         await page.locator(".app-sidebar [data-open-assistant]").click();
         await panel.locator(".aa-prompts button").first().waitFor();
+        await panel.getByText("Pantry · 13 expired · 0 marked Use Soon").waitFor();
         await shot("welcome");
         await say("Take me to my pantry");
         await page.locator("#aiPantrySection").waitFor();
+        await page.locator('#aiPantrySection [data-tab="expired"] span').filter({hasText:/^13$/}).waitFor();
+        assert.equal(await page.locator('#aiPantrySection [data-tab="soon"] span').textContent(), "0");
+        await say("which items in my pantry are expired");
+        await panel.locator(".aa-answer").last().filter({hasText:"Expired · 13 items"}).waitFor();
+        await say("what will I have to throw out this week?");
+        await panel.locator(".aa-answer").last().filter({hasText:"Expired · 13 items"}).waitFor();
+        await shot("pantry-dates");
+        await say("What is expiring soon?");
+        await panel.locator(".aa-answer").last().filter({hasText:"Use Soon · 0 items"}).waitFor();
         await say("Plan dinners and shop");
         await button("Confirm").waitFor();
         await shot("plan");
@@ -125,6 +156,54 @@ const base = process.argv[2];
         await panel.getByText("Change undone.").waitFor();
         await phone.evaluate(() => window.assistantPreferences.refresh());
         await companion.locator("[data-turns]").getByText("Plan dinners and shop").waitFor();
+        // Continue a multi-line draft on the other device without sharing browser storage.
+        await typeDraft(panel, "Suggest\na");
+        await expectDraft(phone, "Suggest\na");
+        await typeDraft(companion, "Suggest a recipe");
+        await page.reload();
+        await expectDraft(page, "Suggest a recipe");
+        await companion.getByRole("button", {name:"Send message"}).click();
+        await companion.getByText("Try papas.").waitFor();
+        await panel.getByText("Try papas.").waitFor();
+        await expectDraft(page, "");
+        const full = await page.screenshot();
+        const small = await companion.locator(".aa-mark").screenshot();
+        // Delay the phone's write until the desktop has saved a competing edit.
+        for (const keepMine of [false, true]) {
+            const desktopText = keepMine ? "Desktop revision" : "Desktop draft";
+            const phoneText = keepMine ? "Phone revision" : "Phone draft";
+            let resume;
+            const blocked = new Promise(resolve => { resume = resolve; });
+            const started = phone.waitForRequest(base+"/api/assistant/draft");
+            await phone.route("**/api/assistant/draft", async route => {
+                await blocked;
+                await route.continue();
+            }, {times:1});
+            await companion.locator("textarea").fill(phoneText);
+            await started;
+            await typeDraft(panel, desktopText);
+            const name = keepMine ? "replacement.png" : "meal.png";
+            await attach(panel, name, keepMine ? small : full);
+            expectingConflict = true;
+            resume();
+            await companion.locator("[data-saved-text]").filter({hasText:desktopText}).waitFor();
+            expectingConflict = false;
+            await expectPhoto(phone, name, "[data-saved-photo]");
+            assert.equal(await companion.locator("textarea").inputValue(), phoneText);
+            assert.ok(await companion.getByRole("button", {name:"Send message"}).isDisabled());
+            if (screens && keepMine) await companion.screenshot({path:screens+"/conflict.png"});
+            await companion.locator(keepMine ? "[data-keep-draft]" : "[data-use-draft]").click();
+            await companion.getByText("Draft saved", {exact:true}).waitFor();
+            await expectDraft(phone, keepMine ? phoneText : desktopText);
+            await expectDraft(page, keepMine ? phoneText : desktopText);
+            await expectPhoto(phone, "meal.png");
+            await expectPhoto(page, "meal.png");
+        }
+        await companion.locator("[data-remove-photo]").click();
+        await expectPhoto(page, "");
+        assert.equal(await panel.locator("textarea").inputValue(), "Phone revision");
+        await companion.locator("textarea").fill("");
+        await expectDraft(page, "");
         await companion.locator("[data-history]").click();
         await savedClick(companion.locator(".aa-chat").filter({hasText:"Add milk"}));
         await page.evaluate(() => window.assistantPreferences.refresh());
@@ -154,13 +233,13 @@ const base = process.argv[2];
         assert.equal(await panel.getAttribute("data-user"), "user-b");
         assert.ok(await panel.isHidden());
         assert.equal((await (await imported).json()).preferences.assistant_chat, "");
-        await page.locator(".assistant-shortcut").click();
+        await savedClick(page.locator(".assistant-shortcut"));
         await panel.locator(".aa-prompts button").first().waitFor();
-        await button("Close assistant").click();
+        await savedClick(button("Close assistant"));
         await context.addCookies([{...cookie,url:base}]);
         await page.reload();
         await panel.getByText("Change undone.").waitFor();
-        await button("Close assistant").click();
+        await savedClick(button("Close assistant"));
         await page.reload();
         assert.ok(await panel.isHidden());
         assert.equal(await page.locator(".assistant-shortcut").getAttribute("aria-expanded"), "false");
@@ -172,15 +251,32 @@ const base = process.argv[2];
         await savedClick(button("New chat"));
         await panel.getByText("How can I help?").waitFor();
         await shot("mobile-welcome");
+        await typeDraft(panel, "Unsent first message");
+        await attach(panel, "first.png", full);
         await phone.reload();
         await companion.locator(".aa-prompts button").first().waitFor();
+        await expectDraft(phone, "Unsent first message");
+        await expectPhoto(phone, "first.png");
+        await attach(companion, "second.png", small);
+        await expectPhoto(page, "second.png");
+        await companion.locator("textarea").fill("");
+        await expectDraft(page, "");
+        await expectPhoto(page, "second.png");
+        assert.ok(await button("Send message").isEnabled());
+        if (screens) await shot("synced-photo");
+        await button("Send message").click();
+        await panel.locator(".aa-question").filter({hasText:"What can you tell me about this photo?"}).waitFor();
+        await expectPhoto(page, "");
+        await expectPhoto(phone, "");
+        await savedClick(button("New chat"));
+        await panel.locator(".aa-prompts button").first().waitFor();
         await mobile.close();
         await page.reload();
         await panel.locator(".aa-prompts button").first().waitFor();
-        await button("Close assistant").click();
+        await savedClick(button("Close assistant"));
         await page.goto(base+"/#aiAssistant");
         await panel.locator(".aa-prompts button").first().waitFor();
-        await button("Close assistant").click();
+        await savedClick(button("Close assistant"));
         await page.reload();
         assert.ok(await panel.isHidden());
         console.log(JSON.stringify({errors}));

@@ -260,6 +260,8 @@ def check_job(policy, kind, payload, count):
         urls = payload.get("urls")
         count = max(1, int(count or 0), len(urls) if isinstance(urls, list) else 0)
         enforce(policy, "menus" if menu else "bulk" if count > 1 else "imports", ai=True, imports=count)
+    elif kind == "dish-images":
+        enforce(policy, "tools", ai=True, imports=max(1, int(count or 0)))
     elif kind == "menu-deferred-heavy-tasks":
         enforce(policy, "menus", ai=True)
     elif kind in ("recipe-discovery", "estimate-per-serving", "recipe-category-decision",

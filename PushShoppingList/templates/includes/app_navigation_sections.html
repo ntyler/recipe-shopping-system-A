@@ -135,11 +135,15 @@
 
 <div class="app-nav-section-title">ACCOUNT</div>
 {% if current_user and not is_guest_demo|default(false) %}
-{% for action,label,icon in [('history','Purchase History','clock'), ('account','Account','user')] %}
-<button type="button" class="app-nav-link" data-shop="{{ action }}" aria-label="{{ label }}" title="{{ label }}" data-tooltip="{{ label }}">
-    {{ shell.svg_icon(icon) }}<span class="app-nav-text">{{ label }}</span>
+<a class="app-nav-link{% if active_item == 'purchase-history' %} is-active{% endif %}"
+   href="{{ url_for('main_bp.purchase_history_page') }}" data-purchase-history-link
+   aria-label="Purchase History" title="Purchase History" data-tooltip="Purchase History"
+   {% if active_item == 'purchase-history' %}aria-current="page"{% endif %}>
+    {{ shell.svg_icon('clock') }}<span class="app-nav-text">Purchase History</span>
+</a>
+<button type="button" class="app-nav-link" data-shop="account" aria-label="Account" title="Account" data-tooltip="Account">
+    {{ shell.svg_icon('user') }}<span class="app-nav-text">Account</span>
 </button>
-{% endfor %}
 {% endif %}
 <a class="app-nav-link{% if active_item == 'billing' %} is-active{% endif %}"
    href="{{ '#accountUsageDashboardPanel' if in_shell else home_href ~ '#accountUsageDashboardPanel' }}"

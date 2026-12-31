@@ -61,25 +61,24 @@ const {cookie,totals,estimates,mealHtml,purchaseHistory}=JSON.parse(fs.readFileS
     try {
         if (purchaseHistory) {
             await page.goto(base+'/');
-            const open=()=>click('.app-sidebar [data-shop=history]');
-            const dialog=page.getByRole('dialog',{name:'Purchase History'});
-            const hide=dialog.getByRole('checkbox',{name:'Hide AI-Inferred Recipe badges'});
-            const trip=dialog.locator('details').filter({hasText:'Weekend'});
+            const open=()=>click('.app-sidebar [data-purchase-history-link]');
+            const historyPage=page.locator('#purchaseHistoryPage');
+            const hide=historyPage.getByRole('checkbox',{name:'Hide AI-Inferred Recipe badges'});
+            const trip=historyPage.locator('.ph-detail');
             const badges=trip.locator('.shop-inferred:visible');
             await open();
             assert.equal(await hide.count(), 0);
-            await trip.locator('summary').click();
+            await trip.getByRole('heading',{name:'Weekend'}).waitFor();
             assert.match(await trip.innerText(),/Potatoes · Soup · Salad/);
             assert.equal(await badges.count(),0);
             await snap('purchase-history-default');
             await page.evaluate(() => setRecipeBadgesHidden(false));
             assert.equal(await badges.count(),2);
             assert(await trip.getByText('Onions').isVisible());
-            await dialog.getByRole('searchbox').fill('Soup');
-            assert.equal(await dialog.locator('details:visible').count(),1);
+            await historyPage.getByRole('searchbox').fill('Soup');
+            assert.equal(await historyPage.locator('[data-trip]').count(),1);
             await page.reload();
-            await open();
-            await trip.locator('summary').click();
+            await trip.getByText('Onions').waitFor();
             assert.equal(await badges.count(),2);
             await page.evaluate(() => setRecipeBadgesHidden(true));
             assert.equal(await badges.count(),0);
@@ -118,11 +117,13 @@ const {cookie,totals,estimates,mealHtml,purchaseHistory}=JSON.parse(fs.readFileS
             const {x:left,y:top,height}=title.getBoundingClientRect();
             const {fontSize,fontWeight,letterSpacing}=getComputedStyle(title);
             const badge=getComputedStyle(title.querySelector('.shop-cart-count'));
+            const button=bounds('.shop-view-switch');
             return {x,width,mainWidth:document.querySelector('.app-main-shell').getBoundingClientRect().width,
                 title:{left,top,height,fontSize,fontWeight,letterSpacing},
                 picker:bounds('.shop-cart-picker'),listSelect:bounds('.shop-cart-picker select'),
                 badge:{color:badge.color,background:badge.backgroundColor,radius:badge.borderRadius,fontSize:badge.fontSize},
-                button:bounds('.shop-view-switch'),close:bounds('[data-shop=close]'),icon:bounds('[data-shop=close] svg')};
+                button:{right:button.x+button.width,y:button.y,height:button.height},
+                close:bounds('[data-shop=close]'),icon:bounds('[data-shop=close] svg')};
         });
         const actionStyle=selector=>loc('#shopCart '+selector).evaluate(button=>{
             const {borderTop,color,fontSize,fontWeight}=getComputedStyle(button);
@@ -134,20 +135,24 @@ const {cookie,totals,estimates,mealHtml,purchaseHistory}=JSON.parse(fs.readFileS
             await loc('#shopCart .shop-recipe-count:not(:empty)').waitFor();
             await paint();
             const recipes=await cartLayout();
-            const recipePickerStyle=await actionStyle('.shop-cart-picker');
-            assert.deepEqual(await actionStyle('[data-shop=recipe-ingredients]'),recipePickerStyle,'Ingredients dropdown style at '+width);
-            assert.deepEqual(await actionStyle('[data-shop=view-shopping-list]'),recipePickerStyle,'View shopping list style at '+width);
+            const recipeStyle=await actionStyle('[data-shop=recipe-ingredients]');
+            assert.match(recipeStyle.borderTop,/^0px/,'Borderless ingredient disclosure at '+width);
+            const pickerStyle=await actionStyle('.shop-cart-picker');
+            assert.match(pickerStyle.borderTop,/^0px/);
+            assert.match((await actionStyle('[data-shop=view-shopping-list]')).borderTop,/^0px/);
             assert.equal(recipes.width,expected);
-            assert.equal(recipes.title.left,recipes.button.x);
+            assert.equal(recipes.close.x+recipes.close.width,recipes.button.right);
             assert.equal(recipes.picker.x,recipes.title.left);
-            assert.equal(recipes.picker.width,recipes.button.width);
+            assert.equal(recipes.picker.y,recipes.button.y);
             assert.ok(recipes.listSelect.width>=recipes.picker.width-2 && recipes.listSelect.height>=recipes.picker.height-2);
-            assert.ok(recipes.picker.y+recipes.picker.height<=recipes.title.top);
+            assert.ok(recipes.title.top+recipes.title.height<=recipes.picker.y);
             assert.equal(recipes.close.width,44);
             assert.equal(recipes.close.height,44);
-            const closeStyle={...recipePickerStyle,buttonHeight:44};
-            assert.deepEqual(await actionStyle('[data-shop=close]'),closeStyle,'Recipe cart close style at '+width);
-            assert.deepEqual(await actionStyle('[data-shop=remove-recipe]'),closeStyle,'Recipe trash button style at '+width);
+            const closeStyle=await actionStyle('[data-shop=close]');
+            assert.match(closeStyle.borderTop,/^0px/);
+            const iconStyle=await actionStyle('[data-shop=remove-recipe]');
+            assert.match(iconStyle.borderTop,/^0px/);
+            assert.equal(iconStyle.color,closeStyle.color,'Neutral removal icon at '+width);
             const trash=await loc('#shopCart [data-shop=remove-recipe]').boundingBox();
             assert.equal(trash.width,recipes.close.width);
             assert.ok(trash.x+trash.width<=recipes.close.x+recipes.close.width);
@@ -158,15 +163,16 @@ const {cookie,totals,estimates,mealHtml,purchaseHistory}=JSON.parse(fs.readFileS
             assert.equal(ingredients.x,recipeRow.x);
             assert.equal(ingredients.width,recipeRow.width);
             assert.ok(ingredients.y>=field.y+field.height);
-            assert.equal(await servings.evaluate(el=>getComputedStyle(el).borderTop),closeStyle.borderTop);
+            const servingStyle=await actionStyle('[data-shop=recipe-step]:last-child');
+            assert.equal(await servings.evaluate(el=>getComputedStyle(el).borderTop),servingStyle.borderTop);
             for (const selector of ['[data-shop=recipe-step]:first-child','[data-shop=recipe-step]:last-child']) {
-                assert.deepEqual(await actionStyle(selector),closeStyle,'Serving button style for '+selector+' at '+width);
+                assert.deepEqual(await actionStyle(selector),servingStyle,'Serving button style for '+selector+' at '+width);
                 const step=await loc('#shopCart '+selector).boundingBox();
                 assert.equal(step.width,trash.width);
                 assert.equal(field.width,step.width);
                 assert.equal(field.height,step.height);
                 assert.equal(field.y,step.y);
-                assert.ok(Math.abs(field.x-step.x)>field.width);
+                assert.equal(Math.abs(field.x-step.x),field.width,'Joined serving control at '+width);
                 if (step.y===trash.y) assert.ok(step.x+step.width<=trash.x);
                 else assert.ok(step.y>=trash.y+trash.height);
             }
@@ -178,12 +184,12 @@ const {cookie,totals,estimates,mealHtml,purchaseHistory}=JSON.parse(fs.readFileS
             assert.deepEqual(await actionStyle('[data-shop=close]'),closeStyle,'Shopping list close style at '+width);
             const [select,edit,menu]=await Promise.all(['.pick-start','[data-shop=edit-list]','[data-shop=edit-options]']
                 .map(selector=>loc('#shopCart .shop-list-actions '+selector).boundingBox()));
-            assert.equal(select.x,recipes.button.x);
+            assert.equal(select.x,recipes.title.left);
             assert.equal(select.y,edit.y);
             assert.equal(select.height,edit.height);
             assert.equal(select.width,edit.width+menu.width,'Equal action widths at '+width);
             assert.equal(edit.x+edit.width,menu.x);
-            assert.equal(menu.x+menu.width,recipes.button.x+recipes.button.width);
+            assert.equal(menu.x+menu.width,recipes.button.right);
             const [add,finish]=await Promise.all(['[data-shop=quick-add]','[data-pb=finish]']
                 .map(selector=>loc('#shopCart .pb-actions '+selector).boundingBox()));
             assert.equal(add.x,select.x);
@@ -191,16 +197,19 @@ const {cookie,totals,estimates,mealHtml,purchaseHistory}=JSON.parse(fs.readFileS
             assert.equal(add.width,select.width);
             assert.equal(finish.width,select.width);
             const selectStyle=await actionStyle('.pick-start');
-            assert.deepEqual(recipePickerStyle,selectStyle,'Recipe list picker style at '+width);
-            for (const selector of ['.shop-cart-picker','[data-shop=view-recipes]','[data-shop=edit-list]','[data-st-mode=combined]','[data-st-mode=detailed]',
-                '.shop-pantry-filter','.le-tools summary','.shop-place','[data-shop=quick-add]','[data-pb=finish]','[data-shop=full]']) {
-                assert.deepEqual(await actionStyle(selector),selectStyle,'Matching control style for '+selector+' at '+width);
+            assert.deepEqual(await actionStyle('.shop-cart-picker'),pickerStyle);
+            assert.equal(servingStyle.color,selectStyle.color);
+            assert.equal(servingStyle.borderTop,selectStyle.borderTop);
+            for (const selector of ['[data-shop=edit-list]','[data-pb=finish]','[data-shop=full]']) {
+                assert.deepEqual(await actionStyle(selector),selectStyle,'Neutral action style for '+selector+' at '+width);
             }
-            const pantry=await loc('#shopCart .shop-pantry-filter').boundingBox();
-            for (const selector of ['.shop-cart-picker','.le-tools summary','.shop-place','[data-shop=full]']) {
+            assert.match((await actionStyle('[data-shop=view-recipes]')).borderTop,/^0px/);
+            assert.equal(await loc('#shopCart .pb-actions .shop-primary').getAttribute('data-shop'),'quick-add');
+            assert.ok(await loc('#shopCart .shop-pantry-filter').isHidden());
+            for (const selector of ['.st-switch','.le-tools summary','.shop-place','[data-shop=full]']) {
                 const row=await loc('#shopCart '+selector).boundingBox();
-                assert.equal(row.x,pantry.x);
-                assert.equal(row.width,pantry.width);
+                assert.equal(row.x,select.x);
+                assert.equal(row.x+row.width,recipes.button.right);
             }
             // Click again without letting a locator move the pointer to the new button.
             await page.mouse.down();
@@ -210,15 +219,16 @@ const {cookie,totals,estimates,mealHtml,purchaseHistory}=JSON.parse(fs.readFileS
             assert.deepEqual(await cartLayout(),recipes,'Switching to recipes at '+width);
             const toggle=loc('#shopCart [data-shop=recipe-ingredients]');
             await toggle.press('Enter');
-            const [addIngredient,resetAll]=await Promise.all(['[data-shop=ingredient-add]','[data-shop=recipe-reset]'].map(async selector=>{
-                assert.deepEqual(await actionStyle(selector),selectStyle,'Ingredient action style for '+selector+' at '+width);
-                return loc('#shopCart '+selector).boundingBox();
-            }));
+            const [addIngredient,resetAll]=await Promise.all(['[data-shop=ingredient-add]','[data-shop=recipe-reset]']
+                .map(selector=>loc('#shopCart '+selector).boundingBox()));
+            assert.deepEqual(await actionStyle('[data-shop=recipe-reset]'),selectStyle,'Secondary reset action at '+width);
+            assert.equal(await loc('#shopCart .shop-recipe-actions .shop-primary').getAttribute('data-shop'),'ingredient-add');
+            assert.notEqual((await actionStyle('[data-shop=ingredient-add]')).color,selectStyle.color);
             assert.equal(addIngredient.width,resetAll.width);
             assert.equal(addIngredient.y,resetAll.y);
             assert.ok(addIngredient.x+addIngredient.width<resetAll.x);
             const [pencil,bin]=await Promise.all(['[data-shop=ingredient-quantity] .shop-ingredient-icon','[data-shop=ingredient-remove]'].map(async selector=>{
-                assert.deepEqual(await actionStyle(selector),closeStyle,'Ingredient icon style for '+selector+' at '+width);
+                assert.deepEqual(await actionStyle(selector),iconStyle,'Ingredient icon style for '+selector+' at '+width);
                 return loc('#shopCart '+selector).boundingBox();
             }));
             assert.equal(pencil.width,trash.width);
@@ -402,8 +412,8 @@ const {cookie,totals,estimates,mealHtml,purchaseHistory}=JSON.parse(fs.readFileS
         await click('#shopCart [data-shop=remove]');
         await loc('#shopCart .shop-step').waitFor({state:'hidden'});
         await click('.shop-cart');
-        await click('.app-sidebar [data-shop=history]');
-        await loc('.shop-modal details').waitFor();
+        await click('.app-sidebar [data-purchase-history-link]');
+        await loc('#purchaseHistoryPage .ph-trip').first().waitFor();
         await snap('history');
         await page.keyboard.press('Escape');
         await page.goto(base+'/#shoppingListsPage');
