@@ -57,7 +57,7 @@ ROUTES = {
     "preferences": {"account_bp.interface_preferences": "Change preferences"},
 }
 
-AREAS = set(ROUTES) | {"recipe", "favorites", "classifications"}
+AREAS = set(ROUTES) | {"recipe", "favorites", "classifications", "profiles"}
 
 # Only editor input fields are reversible. Never re-submit a PDF, generated
 # media, source ownership, timestamps or server paths from a previous save.
@@ -527,6 +527,9 @@ def capture(area, label, before, after, args):
 
 
 def restore(area, key, payload, direction):
+    if area == "profiles":
+        from .personal_profile_selection import restore_batch
+        return restore_batch(payload, direction)
     if area == "pantry" and "restock" in payload:
         from .pantry_selection import restore as restore_selection
         return restore_selection(payload, direction == "undo")

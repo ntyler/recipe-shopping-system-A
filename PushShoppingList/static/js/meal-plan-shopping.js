@@ -291,7 +291,9 @@
                     item.mixed=false;
                     input.closest('.meal-shopping-source')?.querySelector('[data-st-partial]')?.remove();
                 }
-                item.checked = checked; status(dialog, '[data-meal-shopping-lists-status]', 'Saved.');
+                item.checked = checked;
+                input.closest('[data-st-list]')?.updateFinishAction?.();
+                status(dialog, '[data-meal-shopping-lists-status]', 'Saved.');
                 window.dispatchEvent?.(new Event('shopping-check-changed'));
             } catch (error) {
                 input.checked = !checked;

@@ -29,6 +29,91 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         if (!Number.isFinite(n) || !/^[A-Z]{3}$/.test(currency || '')) return [amount,currency].filter(Boolean).join(' ');
         return n.toLocaleString(window.interfaceFormats?.numberLocale,{style:'currency',currency});
     }
+    const views=[...root.querySelectorAll('[data-mode]')];
+    const insights=window.PurchaseInsights?.create({esc,icon,photo,day,money,selected});
+    const overview=get('.ph-spending');
+    const spending=window.PurchaseSpending({root:overview,esc,icon,storeMark,locale});
+    let mode='trips', activeProduct, productList=[], preferredProduct, focusTrip;
+    function switchView(next,id) {
+        mode=next;
+        panes.dataset.mode=mode;
+        panes.classList.toggle('ph-open',!!id);
+        for (const view of views) view.setAttribute('aria-pressed',String(view.dataset.mode===mode));
+        const showingSpend=mode==='spending';
+        get('.ph-filters').hidden=showingSpend;
+        overview.hidden=!showingSpend;
+        if (showingSpend) {
+            panes.hidden=notice.hidden=true;
+            return spending.open(buckets,store.value,month.value);
+        }
+        trips.setAttribute('aria-label',mode==='prices'?'Products':'Shopping trips and receipts');
+        get('.ph-return span').textContent=mode==='prices'?'All products':'All purchases';
+        if (id && mode==='trips') focusTrip=lines.get(id).group;
+        if (id && mode==='prices') {
+            const line=lines.get(id), query=normalize(search.value);
+            preferredProduct=window.PurchaseInsights.productKey(line);
+            // A match on the receipt text alone would hide the requested product.
+            if (!line.query.includes(query) && !normalize(line.group.store).includes(query)) search.value='';
+        }
+        filter();
+        if (id && !panes.hidden) {
+            if (mode==='trips') {
+                const row=[...list.querySelectorAll('[data-purchase]')].find(el=>el.dataset.purchase===id);
+                row?.focus({preventScroll:true});
+                row?.scrollIntoView({block:'nearest'});
+            } else get('.ph-heading h2')?.focus({preventScroll:true});
+        }
+    }
+    function showProduct(product,open=false) {
+        activeProduct=product;
+        preferredProduct=product.id;
+        for (const el of trips.querySelectorAll('[data-product]')) {
+            if (el.dataset.product===product.latest.uid) el.setAttribute('aria-current','true');
+            else el.removeAttribute('aria-current');
+        }
+        list.innerHTML=insights.details(product);
+        list.scrollTop=0;
+        if (open) {
+            panes.classList.add('ph-open');
+            if (get('.ph-return').offsetWidth) get('.ph-return').focus({preventScroll:true});
+        }
+    }
+    function empty(message) {
+        panes.hidden=true;
+        notice.hidden=false;
+        const filtered=search.value || store.value || month.value;
+        notice.innerHTML=message+(filtered?' '+button('reset','Clear filters','class="shop-link"'):'');
+    }
+    function drawProducts() {
+        anchor=null;
+        const products=window.PurchaseInsights.products([...matches].map(id=>lines.get(id)));
+        panes.hidden=false;
+        notice.hidden=true;
+        if (mode==='frequent') {
+            const repeated=products.filter(p=>p.count>=2);
+            if (!repeated.length) return empty('No repeat purchases here yet. Items appear after two separate trips.');
+            // Bulk selection reuses exactly one historical line per product.
+            matches.clear();
+            repeated.forEach(p=>matches.add(p.latest.uid));
+            trips.innerHTML='';
+            list.innerHTML=insights.frequent(repeated);
+            list.scrollTop=0;
+            sync();
+        } else {
+            if (!products.length) return empty('No matching items. Price history needs itemized purchases.');
+            productList=products.sort((a,b)=>b.priced.length-a.priced.length);
+            trips.innerHTML=insights.priceList(productList);
+            showProduct(productList.find(p=>p.id===preferredProduct) || productList[0]);
+            trips.querySelector('[aria-current]')?.scrollIntoView({block:'nearest'});
+            bar.hidden=true;
+        }
+    }
+    for (const view of views) view.onclick=()=>switchView(view.dataset.mode);
+    list.addEventListener('change',e=>{
+        if (!e.target.matches('[data-series]')) return;
+        get('.ph-trend').outerHTML=insights.trend(activeProduct,Number(e.target.value));
+        get('[data-series]').focus({preventScroll:true});
+    });
     function indexGroups(groups) {
         const byId=new Map(offers.map(o=>[o.id,o]));
         const byCode=new Map(offers.filter(o=>o.code).map(o=>[o.code,o]));
@@ -75,18 +160,21 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
             <small>${esc(day(group,shortDay))} · ${esc(summary(bucket))}</small></span>
             ${cost?`<b>${esc(cost)}</b>`:''}${icon('next')}</button>`;
     }
+    function photo(line) {
+        const url=line.thumbnail || line.offer?.photos?.Front;
+        return `<span class="ph-photo">${icon('package')}${url?`<img src="${esc(url)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:''}</span>`;
+    }
     function itemHTML(id) {
         const line=lines.get(id);
-        const url=line.thumbnail || line.offer?.photos?.Front;
         const qty=line.amount && line.measure ? line.previous : [line.quantity,line.unit].filter(Boolean).join(' ');
         const paid=money(line.purchase_price,line.currency || line.group.currency);
         const meta=[line.brand,line.size!==qty && line.size].filter(Boolean).join(' · ');
-        return `<button type="button" class="ph-item" data-purchase="${esc(id)}" aria-pressed="${selected.has(id)}">
+        return `<div class="ph-entry"><button type="button" class="ph-item" data-purchase="${esc(id)}" aria-pressed="${selected.has(id)}">
             <span class="ph-mark">${icon('check')}</span>
-            <span class="ph-photo">${icon('package')}${url?`<img src="${esc(url)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:''}</span>
+            ${photo(line)}
             <span class="ph-label">${esc(line.name)}${meta?`<small>${esc(meta)}</small>`:''}</span>
             <span class="ph-qty">${esc(paid)}${qty?`<small>${esc(qty)}</small>`:''}</span>
-        </button>`;
+        </button>${insights?.priceButton(line) || ''}</div>`;
     }
     function receiptBody(group) {
         const url=group.receipt?`/pantry/receipts/${encodeURIComponent(group.receipt)}/file`:'';
@@ -106,7 +194,7 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
             ${icon('receipt')}<span>${linked?'Linked receipt':'Separate receipt from the same day'}${!linked && total(receipt)?' · '+esc(total(receipt)):''}</span>
             <strong>${linked?'View':'Compare'} ${icon('arrow')}</strong></button>`;
     }
-    const visible=()=>current?.keys.filter(id=>matches.has(id)) || [];
+    const visible=()=>mode==='frequent'?[...matches]:current?.keys.filter(id=>matches.has(id)) || [];
     function drawDetail() {
         const {group,keys,linked}=current;
         const ids=visible(), cost=total(current);
@@ -148,34 +236,44 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
             const {group,storeKey,monthKey,context,keys}=bucket;
             bucket.linked=links.get(group.group);
             if (group.matches?.includes(group.linked_to) || store.value && store.value!==storeKey || month.value && month.value!==monthKey) continue;
-            const whole=context.includes(query) || bucket.linked?.context.includes(query);
+            // Receipt text can mention one item. It must not pull the whole basket into trends.
+            const whole=mode==='trips' ? context.includes(query) || bucket.linked?.context.includes(query)
+                : !query || storeKey.includes(query);
             const hits=whole?keys:keys.filter(id=>lines.get(id).query.includes(query));
             if (!whole && !hits.length) continue;
             hits.forEach(id=>matches.add(id));
+            if (mode!=='trips') continue;
             results.push(bucket);
             if (previous!==monthKey) content+=`<h2>${esc(day(group,monthLabel))}</h2>`;
             previous=monthKey;
             content+=tripHTML(bucket);
         }
+        if (mode!=='trips') return drawProducts();
         trips.innerHTML=content;
         trips.scrollTop=0;
         panes.hidden=!results.length;
         notice.hidden=!!results.length;
         if (results.length) {
-            activate(results.includes(current)?current:results[0]);
+            const target=results.find(b=>b.group===focusTrip);
+            focusTrip=null;
+            activate(target || (results.includes(current)?current:results[0]));
             trips.querySelector('[aria-current]')?.scrollIntoView({block:'nearest'});
         } else {
             current=null;
-            notice.innerHTML=buckets.length?'No matching purchases. '+button('reset','Clear filters','class="shop-link"'):
-                'No purchases yet. Completed shopping trips and saved receipts will appear here.';
+            empty(buckets.length?'No matching purchases.':
+                'No purchases yet. Completed shopping trips and saved receipts will appear here.');
         }
     }
     function sync() {
+        if (mode==='prices' || panes.hidden) return;
         const ids=visible();
         for (const row of list.querySelectorAll('[data-purchase]'))
             row.setAttribute('aria-pressed',String(selected.has(row.dataset.purchase)));
         const all=get('[data-ph=all]');
-        if (all) all.textContent=ids.every(id=>selected.has(id))?'Clear all':ids.length===current.keys.length?'Select all':'Select matches';
+        if (all) {
+            const whole=mode==='frequent' || ids.length===current?.keys.length;
+            all.textContent=ids.every(id=>selected.has(id))?'Clear all':whole?'Select all':'Select matches';
+        }
         const hidden=selected.size-ids.filter(id=>selected.has(id)).length;
         bar.hidden=!selected.size && !ids.length;
         const counter=get('[data-ph=review]');
@@ -203,10 +301,12 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         sync();
     }
     trips.onclick=e=>{
+        const item=e.target.closest('[data-product]');
+        if (item) return showProduct(productList.find(p=>p.latest.uid===item.dataset.product),true);
         const trip=e.target.closest('[data-trip]');
         if (trip) activate(buckets.find(b=>b.group.group===trip.dataset.trip),true);
     };
-    list.addEventListener('error',e=>{if(e.target.matches('.ph-photo img')) e.target.remove();},true);
+    root.addEventListener('error',e=>{if(e.target.matches('.ph-photo img')) e.target.remove();},true);
     search.oninput=store.onchange=month.onchange=filter;
     window.RecipeSelection.bind(list,{
         host:root, scroller:list, cards:'[data-purchase]', links:'[data-purchase]',
@@ -218,7 +318,7 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         if (row) toggle(row,e);
     });
     root.addEventListener('keydown',e=>{
-        if (!panel.open && (e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='a' && !e.target.matches('input,select')) {
+        if (mode!=='prices' && !panes.hidden && !panel.open && (e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='a' && !e.target.matches('input,select')) {
             e.preventDefault();
             set(matches);
             sync();
@@ -280,7 +380,7 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
             const data=await load();
             offers=data.offers;
             indexGroups(data.groups);
-            for (const control of [search,store,month]) control.disabled=false;
+            for (const control of [search,store,month,...views]) control.disabled=false;
             filter();
         } catch(e) {
             notice.hidden=false;
@@ -484,6 +584,8 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         if (!el || saving) return;
         const action=el.dataset.ph;
         switch (action) {
+            case 'price-item': switchView('prices',el.dataset.id); break;
+            case 'visit': switchView('trips',el.dataset.id); break;
             case 'retry': start(); break;
             case 'reset':
                 search.value=store.value=month.value='';

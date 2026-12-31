@@ -41,6 +41,7 @@ def receipt_snapshot(item):
         _fields(item),
         id=item["id"],
         name=item.get("product_name") or item["ingredient_name"],
+        store_section=item.get("store_section") or item.get("category") or "",
         quantity=item.get("purchase_quantity") or "",
         unit=item.get("purchase_unit") or "",
     )
@@ -190,9 +191,19 @@ def for_display():
     _receipt_matches(groups)
     index = _lot_index(stock)
     recovered, variants = pantry.pantry_card_images(stock["items"])
+    inferred_sections = {}
     for group in groups:
         for line in group["lines"]:
             lots, _ = _matches(_product(line), index)
+            if line.get("purchase_price") not in (None, "") and not line.get("store_section"):
+                # Old snapshots predate saved sections. Use the original lot when it still exists.
+                section = next((lot.get("store_section") for lot in lots if lot["id"] == line.get("id")), None)
+                name = line.get("ingredient_name") or line["name"]
+                if not section and not line.get("category"):
+                    if name not in inferred_sections:
+                        inferred_sections[name] = pantry.clean_pantry_store_section("", fallback_text=name)
+                    section = inferred_sections[name]
+                line["store_section"] = section or line["category"]
             for lot in lots:
                 url = lot.get("image_url") or recovered.get(pantry.pantry_image_file_key(lot), "")
                 if url.startswith("/static/"):

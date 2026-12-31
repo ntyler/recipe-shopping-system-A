@@ -670,7 +670,7 @@
         toggle.setAttribute('aria-label',action+' ingredients for reset in '+recipeName);
         row.querySelector('span').textContent=action;
         row.querySelector('small').textContent=`${checked} of ${visible.length} selected`;
-        panel.querySelector('.shop-recipe-actions').hidden=recipeReview ? view!=='changes' : !!ids;
+        panel.querySelector('.shop-recipe-actions').hidden=!recipeReview && !!ids;
         toolbar.hidden=!ids;
         if (!ids) return;
         const reset=toolbar.querySelector('[data-shop=recipe-selection-reset]');
@@ -987,7 +987,8 @@
             // A removal can move a row to Removed or drop a shopping-only addition entirely.
             if (recipeReview) delete recipeReview.focusAfterEdit;
             const {id,index,addedTo,before}=focusAfterEdit;
-            if (addedTo) {
+            // Re-adding the last removed ingredient can close the category review.
+            if (addedTo && recipeReview) {
                 const panel=[...host.querySelectorAll('li:not([hidden]) .shop-recipe-ingredients')]
                     .find(el=>el.dataset.url===addedTo);
                 if (panel) {
@@ -1023,6 +1024,8 @@
         </div>`;
     }
     async function changeServings(control,delta=0) {
+        // Disabling a focused number field on Enter can also fire its change event.
+        if (control.getAttribute('aria-busy')==='true') return;
         const input=control.querySelector('input');
         const errorText=control.querySelector('[role=alert]');
         errorText.textContent='';
@@ -1036,7 +1039,7 @@
         input.value=value;
         if (value===previous) return;
         const {url,field,version}=control.dataset;
-        const focused=control.contains(document.activeElement) ? document.activeElement.dataset.delta : null;
+        const focused=control.contains(document.activeElement) ? document.activeElement : null;
         busy=true;
         generation++;
         control.setAttribute('aria-busy','true');
@@ -1044,6 +1047,7 @@
         controls.forEach(el=>el.disabled=true);
         try {
             const saved=await api('',{action:'recipe_servings',list:'current',url,version,[field]:value});
+            retainSelectionsAfterEdit(url,version);
             busy=false;
             await window.shoppingWorkspace.selectionSaved(saved);
         } catch (error) {
@@ -1059,8 +1063,10 @@
         }
         if (focused && document.activeElement===document.body) {
             const row=[...cart.querySelectorAll('.shop-recipe-servings')].find(el=>el.dataset.url===url);
-            const next=row?.querySelector(`[data-delta="${focused}"]:enabled`) || row?.querySelector('input');
-            next?.focus({preventScroll:true});
+            const step=focused.dataset.delta;
+            const button=step && row?.querySelector(`[data-delta="${step}"]:enabled`);
+            (button || row?.querySelector('input'))?.focus({preventScroll:true});
+            if (recipeReview?.filter==='changes') row?.scrollIntoView({block:'nearest'});
         }
     }
     function recipePortion(recipe) {
@@ -1233,7 +1239,9 @@
                     <input name="ingredient" required maxlength="140" placeholder="e.g. Cilantro"></label>
                 <label>Quantity${portion?' for '+escape(portion):''}
                     <input name="quantity" required maxlength="60" placeholder="e.g. 1/2 cup or 2"></label>
-                <p>This changes only your current shopping list. Your saved recipe stays the same.</p>
+                <p>${recipeReview?.filter==='selected'
+                    ? 'New ingredients appear under Added and start unchecked.'
+                    : 'This changes only your current shopping list.'} Your saved recipe stays the same.</p>
                 <p role="alert"></p>
                 <div class="shop-flex">${btn('close','Cancel')}
                     <button type="submit" class="shop-primary">Add ingredient</button>
@@ -1757,6 +1765,10 @@
     });
     cart.addEventListener('keydown',e=>{
         if (!e.target.matches('.shop-recipe-servings input')) return;
+        if (e.key==='Enter' && recipeReview?.filter==='changes') {
+            e.preventDefault();
+            return changeServings(e.target.closest('.shop-recipe-servings'));
+        }
         if (e.key==='Escape') {
             e.stopPropagation();
             e.target.value=e.target.defaultValue;

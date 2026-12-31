@@ -214,7 +214,7 @@
         min-width:26px; padding:3px 8px; text-align:center; font-size:.875rem; letter-spacing:normal;
     }
     #shopCart .shop-cart-count:empty { display:none; }
-    #shopCart {
+    #shopCart, #shoppingListsPage, #mealPlanShoppingListsDialog {
         --shop-control-bg:color-mix(in srgb,var(--app-text) 5%,var(--shop-panel));
         --shop-control-hover:color-mix(in srgb,var(--app-text) 10%,var(--shop-panel));
         --shop-selected:color-mix(in srgb,var(--shop-accent) 16%,var(--shop-panel));
@@ -421,15 +421,16 @@
         box-shadow:-6px 0 var(--shop-selected),6px 0 var(--shop-selected);
     }
     #shopCart .shop-recipes:not([data-recipe-review]) .shop-review-portion,
+    #shopCart [data-recipe-review]:not([data-recipe-review=changes]) .shop-recipe-servings,
     #shopCart [data-recipe-review] :is(button:not([data-shop=ingredient-reset],[data-shop=ingredient-quantity],
-        [data-shop=ingredient-remove],[data-shop=ingredient-add]),
-        .shop-recipe-servings,.shop-recipe-changes,.shop-reset-selection,.shop-reset-tools) {
+        [data-shop=ingredient-remove],[data-shop=ingredient-add],[data-shop=recipe-step]),
+        .shop-recipe-changes,.shop-reset-selection,.shop-reset-tools) {
         display:none;
     }
-    #shopCart [data-recipe-review=changes] [data-shop=ingredient-add] { grid-column:1/-1; }
+    #shopCart [data-recipe-review] [data-shop=ingredient-add] { grid-column:1/-1; }
     @media (max-width:767px) {
         /* Keep Undo clear of the newly added row, even at the end of the list. */
-        body:has(#shopCart:not([hidden]) [data-recipe-review=changes]) > .eh-notice {
+        body:has(#shopCart:not([hidden]) [data-recipe-review]) > .eh-notice {
             top:calc(6px + env(safe-area-inset-top,0px)); bottom:auto;
         }
     }
@@ -440,6 +441,21 @@
         display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:0 8px;
     }
     #shopCart [data-recipe-review] .shop-review-portion { margin:0; }
+    #shopCart .shop-recipes[data-recipe-review=changes] li {
+        grid-template-columns:32px minmax(0,1fr) auto; gap:4px 8px; padding-block:6px;
+    }
+    #shopCart [data-recipe-review=changes] .shop-recipe-title {
+        flex-direction:column; overflow-wrap:anywhere;
+    }
+    /* The review summary already labels the serving count or scale. */
+    #shopCart [data-recipe-review=changes] .shop-recipe-servings > span { display:none; }
+    #shopCart [data-recipe-review=changes] .shop-recipe-servings {
+        grid-column:-2; grid-row:1; align-self:center; flex-direction:column;
+    }
+    @container (max-width:330px) {
+        #shopCart .shop-recipes[data-recipe-review=changes] li { grid-template-columns:minmax(0,1fr) auto; }
+        #shopCart [data-recipe-review=changes] .shop-recipe-photo { display:none; }
+    }
     #shopCart [data-recipe-review=selected] .shop-recipe-ingredients dl > div:has([data-reset-choice]:checked) {
         background:none; box-shadow:none; padding:2px 0 6px;
     }
@@ -1274,20 +1290,21 @@
 #shopCart .pb-options { gap:4px; margin-top:6px; }
 #shopCart .pb-display { display:grid; grid-template-columns:minmax(0,1fr); }
 #shopCart .pb-display label { flex-direction:row-reverse; justify-content:space-between; padding-inline:10px; font-size:.95rem; min-height:44px; }
-#shopCart .pb-display [data-pb-amounts] {
+:is(#shopCart,#shoppingListsPage,#mealPlanShoppingListsDialog) .pb-display [data-pb-amounts] {
+    box-sizing:border-box;
     appearance:none; display:grid; align-items:center; width:38px; height:22px; min-height:0; padding:2px;
     border:1px solid var(--app-border-strong); background:var(--app-border-strong); border-radius:16px;
 }
-#shopCart .pb-display [data-pb-amounts]::before {
+:is(#shopCart,#shoppingListsPage,#mealPlanShoppingListsDialog) .pb-display [data-pb-amounts]::before {
     content:''; width:16px; height:16px; border-radius:50%; background:white; box-shadow:0 1px 3px #0004;
 }
-#shopCart .pb-display [data-pb-amounts]:checked { background:var(--shop-fill); border-color:transparent; }
-#shopCart .pb-display [data-pb-amounts]:checked::before { justify-self:end; background:#032018; }
-#shopCart [data-pb=verify] svg { color:var(--shop-accent); }
+:is(#shopCart,#shoppingListsPage,#mealPlanShoppingListsDialog) .pb-display [data-pb-amounts]:checked { background:var(--shop-fill); border-color:transparent; }
+:is(#shopCart,#shoppingListsPage,#mealPlanShoppingListsDialog) .pb-display [data-pb-amounts]:checked::before { justify-self:end; background:#032018; }
+:is(#shopCart,#shoppingListsPage,#mealPlanShoppingListsDialog) [data-pb=verify] svg { color:var(--shop-accent); }
 @media (forced-colors:active) {
-    #shopCart .pb-display [data-pb-amounts] { appearance:auto; }
-    #shopCart .pb-display [data-pb-amounts]::before { content:none; }
-    #shopCart .st-switch button[aria-pressed=true] { text-decoration:underline; }
+    :is(#shopCart,#shoppingListsPage,#mealPlanShoppingListsDialog) .pb-display [data-pb-amounts] { appearance:auto; }
+    :is(#shopCart,#shoppingListsPage,#mealPlanShoppingListsDialog) .pb-display [data-pb-amounts]::before { content:none; }
+    :is(#shopCart,#shoppingListsPage,#mealPlanShoppingListsDialog) button[aria-pressed=true] { text-decoration:underline; }
 }
 #shopCart .shop-place > span { flex:1; min-width:0; text-align:left; overflow-wrap:anywhere; }
 #shopCart .shop-place b { font-weight:500; flex:none; }

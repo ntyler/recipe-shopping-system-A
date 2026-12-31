@@ -140,21 +140,22 @@
             <button type="button" class="app-page-primary-action" data-shop="edit-list" data-list="current" aria-controls="shopCart">
                 {{ shell.svg_icon("edit") }}<span>Edit list</span>
             </button>
-            <a class="app-page-primary-action" href="{{ url_for('main_bp.index') if shopping_only else '' }}#importPage" data-app-nav-link data-app-nav-action="app-page" data-app-page-target="importPage" data-app-nav-target="importPage">
+            <a class="app-page-secondary-action" href="{{ url_for('main_bp.index') if shopping_only else '' }}#importPage" data-app-nav-link data-app-nav-action="app-page" data-app-page-target="importPage" data-app-nav-target="importPage">
                 {{ shell.svg_icon("plus") }}
                 <span>Import</span>
             </a>
         </div>
     </div>
 
-    <div class="app-page-tabs" aria-label="Shopping list collection">
-        <span class="app-page-tab-label is-active">Current List <span data-shopping-count>{{ shopping_count }}</span></span>
-    </div>
-
-    <div class="app-page-layout">
-        <div class="app-page-main-column">
-<div class="sl-actions">
-<details class="sl-tools"><summary>View &amp; Behavior</summary>
+    <div class="sl-actions">
+        <div class="app-page-tabs" aria-label="Shopping list collection">
+            <span class="app-page-tab-label is-active">Current List <span data-shopping-count>{{ shopping_count }}</span></span>
+        </div>
+        <section class="meal-shopping-saved-section">
+            <button type="button" class="app-page-secondary-action" onclick="return MealPlanShopping.openLists()">{{ shell.svg_icon("folder") }} Saved meal shopping lists</button>
+            <div data-meal-shopping-saved-lists></div>
+        </section>
+<details class="sl-tools"><summary>{{ shell.svg_icon("settings") }} View &amp; Behavior</summary>
 <div class="app-card view-settings-card">
 
     <p class="helper-text">Choose how the list is displayed, how buttons behave, and manage resets.</p>
@@ -187,11 +188,9 @@
 </div>
 
 </details>
-    <section class="meal-shopping-saved-section">
-        <button type="button" class="app-page-secondary-action" onclick="return MealPlanShopping.openLists()">Saved meal shopping lists</button>
-        <div data-meal-shopping-saved-lists></div>
-    </section>
-</div>
+    </div>
+    <div class="app-page-layout">
+        <div class="app-page-main-column">
             {% include "sections/view_behavior.html" %}
             <div id="shoppingViewsSection" data-shopping-stream
                  class="app-card lazy-section-placeholder"

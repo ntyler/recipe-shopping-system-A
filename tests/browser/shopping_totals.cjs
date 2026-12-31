@@ -298,7 +298,9 @@ module.exports = async function shoppingTotals({page,loc,click,snap,paint,errors
     assert.equal(await pane.locator('[data-shop=ingredient-remove]:visible').count(),4);
     assert.equal(await pane.locator('[data-change-status=removed] :is([data-shop=ingredient-quantity],[data-shop=ingredient-remove])').count(),0);
     assert.equal(await pane.locator('[data-shop=ingredient-add]:visible').count(),2);
-    assert.equal(await pane.locator('button:visible:not([data-shop=ingredient-reset],[data-shop=ingredient-quantity],[data-shop=ingredient-remove],[data-shop=ingredient-add])').count(),0);
+    assert.equal(await pane.getByRole('spinbutton').count(),2);
+    assert.equal(await pane.locator('[data-shop=recipe-step]:visible').count(),4);
+    assert.equal(await pane.locator('button:visible:not([data-shop=ingredient-reset],[data-shop=ingredient-quantity],[data-shop=ingredient-remove],[data-shop=ingredient-add],[data-shop=recipe-step])').count(),0);
     await snap('show-all-changes-phone');
     await addToSalad.click();
     assert.match(await ingredientForm.innerText(),/Garden salad/);
@@ -325,7 +327,8 @@ module.exports = async function shoppingTotals({page,loc,click,snap,paint,errors
         assert.equal(await pane.locator('[data-shop=ingredient-reset]:visible').count(),names.length);
         assert.equal(await pane.locator('[data-shop=ingredient-quantity]:visible').count(),status==='removed'?0:names.length);
         assert.equal(await pane.locator('[data-shop=ingredient-remove]:visible').count(),status==='removed'?0:names.length);
-        assert.equal(await pane.locator('button:visible:not([data-shop=ingredient-reset],[data-shop=ingredient-quantity],[data-shop=ingredient-remove])').count(),0);
+        assert.equal(await pane.locator('[data-shop=ingredient-add]:visible').count(),matching.length);
+        assert.equal(await pane.locator('button:visible:not([data-shop=ingredient-reset],[data-shop=ingredient-quantity],[data-shop=ingredient-remove],[data-shop=ingredient-add])').count(),0);
         assert.equal(await totalSelected.isVisible(),false);
         assert.equal(await pane.locator('[data-reset-choice]:checked').count(),0);
         assert.ok(await pane.evaluate(el=>el.scrollTop===0 && el.scrollWidth<=el.clientWidth+1));
@@ -390,16 +393,57 @@ module.exports = async function shoppingTotals({page,loc,click,snap,paint,errors
     await saladCrema.waitFor();
     await page.locator('.eh-notice').getByRole('button',{name:'Undo'}).click();
     await saladCrema.filter({hasText:'1/2 cup'}).waitFor();
+    // Change one recipe's servings without leaving the review or losing picks across recipes.
+    const portions=page.getByRole('spinbutton',{name:'Servings for Lemon chicken'});
+    const adjust=direction=>page.getByRole('button',{name:direction+' servings for Lemon chicken'});
+    const waitForServings=async (n,recipe='Lemon chicken')=>{
+        const label='Servings for '+recipe;
+        await page.locator('#shopCart input[aria-label="'+label+'"][value="'+n+'"]:enabled').waitFor();
+        assert.equal(await page.getByRole('spinbutton',{name:label}).inputValue(),String(n));
+    };
+    await pick('Crema').check();
+    await pick('Garlic').check();
+    await chickenCrema.check();
+    await adjust('Increase').press('Enter');
+    await waitForServings(5);
+    assert.ok(await adjust('Increase').evaluate(el=>el===document.activeElement));
+    assert.deepEqual(await cremaAmounts(),['1/2 cup','2 1/2 cups']);
+    await adjust('Decrease').click();
+    await waitForServings(4);
+    const saladServings=pane.getByRole('spinbutton',{name:'Servings for Garden salad'});
+    await saladServings.fill('8');
+    await saladServings.press('Enter');
+    await waitForServings(8,'Garden salad');
+    assert.ok(await saladServings.evaluate(el=>el===document.activeElement));
+    assert.equal(await showAllChanges.getAttribute('aria-pressed'),'true');
+    assert.deepEqual(await pane.locator('.shop-review-portion:visible').allInnerTexts(),['4 changes · 8 servings','1 change · 4 servings']);
+    assert.deepEqual(await cremaAmounts(),['1 cup','2 cups']);
+    assert.equal(await pane.locator('[data-change-status=removed]:visible dd:first-of-type').innerText(),'20 grams');
+    assert.ok(await pick('Crema').isChecked() && await pick('Garlic').isChecked() && await chickenCrema.isChecked());
+    assert.equal(await totalSelected.locator('b').innerText(),'3 ingredients selected');
+    await snap('servings-in-changes-phone');
+    await clearAll.click();
+    await viewList.click();
+    await first(cart).waitFor();
+    assert.equal((await lines(cart))[7],'5 cups');
+    await viewRecipes.click();
+    await waitForServings(8,'Garden salad');
+    await page.locator('.eh-notice').getByRole('button',{name:'Undo'}).click();
+    await waitForServings(4,'Garden salad');
+    assert.deepEqual(await cremaAmounts(),['1/2 cup','2 cups']);
     // Add to a second recipe while picks in both recipes are pending. The new row starts unchecked.
     await pick('Garlic').check();
     await chickenCrema.check();
     const addToChicken=pane.getByRole('button',{name:'Add ingredient to Lemon chicken'});
-    await addToChicken.press('Enter');
-    assert.match(await ingredientForm.innerText(),/Lemon chicken/);
-    await ingredientForm.getByRole('textbox',{name:'Ingredient name'}).fill('Carrots');
-    await ingredientForm.getByRole('textbox',{name:'Quantity for 4 servings'}).fill('9');
-    await snap('add-in-changes-phone');
-    await ingredientForm.getByRole('button',{name:'Add ingredient'}).click();
+    const addInReview=async (button,name,quantity,snapshot)=>{
+        await button.press('Enter');
+        assert.equal(await ingredientForm.locator('strong').innerText(),button===addToChicken?'Lemon chicken':'Garden salad');
+        await ingredientForm.getByRole('textbox',{name:'Ingredient name'}).fill(name);
+        await ingredientForm.getByRole('textbox',{name:'Quantity for 4 servings'}).fill(quantity);
+        if (snapshot) await snap(snapshot);
+        await ingredientForm.getByRole('button',{name:'Add ingredient'}).click();
+    };
+    await addInReview(addToChicken,'Carrots','9','add-in-changes-phone');
     const carrots=pane.getByRole('button',{name:'Edit quantity of Carrots for Lemon chicken'});
     await carrots.waitFor();
     assert.equal(await carrots.innerText(),'9');
@@ -424,6 +468,45 @@ module.exports = async function shoppingTotals({page,loc,click,snap,paint,errors
     await carrots.waitFor();
     await page.locator('.eh-notice').getByRole('button',{name:'Undo'}).click();
     await carrots.waitFor({state:'detached'});
+    assert.deepEqual((await reviewNames()).sort(),allChangeNames);
+    // Keep the active category and the existing picks, even when the new row belongs in Added.
+    for (const status of ['added','removed','changed']) {
+        await showAcross(status).click();
+        await selectEveryChange();
+        const before=await reviewNames();
+        const button=status==='changed'?addToChicken:addToSalad;
+        await addInReview(button,'Peas','1/2 cup');
+        const peas=pane.locator('[data-shop=ingredient-quantity][aria-label^="Edit quantity of Peas for "]');
+        await peas.waitFor({state:'attached'});
+        assert.equal(await showAcross(status).getAttribute('aria-pressed'),'true');
+        assert.deepEqual(await categoryTools.locator('small').allInnerTexts(),['1 of 2','1 of 1','3 of 3']);
+        assert.equal(await totalSelected.locator('b').innerText(),'5 ingredients selected');
+        if (status==='added') {
+            assert.ok(await peas.evaluate(el=>el===document.activeElement));
+        } else {
+            assert.deepEqual(await reviewNames(),before);
+            assert.ok(await button.evaluate(el=>el===document.activeElement));
+            await showAcross('added').click();
+        }
+        assert.equal(await peas.getAttribute('aria-label'),'Edit quantity of Peas for '+(status==='changed'?'Lemon chicken':'Garden salad'));
+        assert.equal(await peas.innerText(),'1/2 cup');
+        assert.ok(await pick('Crema').isChecked());
+        assert.equal(await pane.getByRole('checkbox',{name:/Select Peas for reset/}).isChecked(),false);
+        await clearAll.click();
+        await page.locator('.eh-notice').getByRole('button',{name:'Undo'}).click();
+        await peas.waitFor({state:'detached'});
+        assert.deepEqual(await reviewNames(),['Crema']);
+    }
+    // Adding back the only removed item at its original amount empties that filter.
+    await showAcross('removed').click();
+    await addInReview(addToSalad,'Garlic','10 g');
+    await showAcross('removed').waitFor({state:'hidden'});
+    assert.equal(await exitCategory.isVisible(),false);
+    assert.ok(await showAllChanges.evaluate(el=>el===document.activeElement));
+    assert.deepEqual(await changeCounts('Garden salad'),['1 added','2 changed']);
+    await page.locator('.eh-notice').getByRole('button',{name:'Undo'}).click();
+    await showAcross('removed').waitFor();
+    await showAllChanges.click();
     assert.deepEqual((await reviewNames()).sort(),allChangeNames);
     // Editing a changed amount back to its original removes only that change and its selection.
     await pick('Garlic').check();
@@ -680,6 +763,37 @@ module.exports = async function shoppingTotals({page,loc,click,snap,paint,errors
         await pick('Lemon juice').uncheck();
         assert.deepEqual(await reviewNames(),['Crema','Garlic','Crema']);
     };
+    // New shopping items don't join the reset selection, even when their recipe is selected.
+    await openMixedSelection();
+    const beforeSelectedAdd=workspacePosts;
+    await addToSalad.click();
+    assert.match(await ingredientForm.innerText(),/Garden salad/);
+    assert.match(await ingredientForm.innerText(),/under Added and start unchecked/);
+    await ingredientForm.getByRole('button',{name:'Cancel'}).click();
+    assert.equal(workspacePosts,beforeSelectedAdd);
+    await addInReview(addToChicken,'Carrots','9','add-in-selected-phone');
+    await pane.locator('[aria-label="Edit quantity of Carrots for Lemon chicken"]').waitFor({state:'attached'});
+    assert.ok(await exitReview.isVisible());
+    assert.ok(await addToChicken.evaluate(el=>el===document.activeElement));
+    assert.deepEqual(await reviewNames(),['Crema','Garlic','Crema']);
+    assert.ok(await pick('Crema').isChecked() && await pick('Garlic').isChecked() && await chickenCrema.isChecked());
+    assert.equal(await totalSelected.locator('b').innerText(),'3 ingredients selected');
+    assert.deepEqual(await categoryTools.locator('small').allInnerTexts(),['1 of 2','1 of 1','1 of 3']);
+    await snap('added-in-selected-phone');
+    await showAcross('added').click();
+    assert.equal(await carrots.innerText(),'9');
+    assert.equal(await pane.getByRole('checkbox',{name:'Select Carrots for reset in Lemon chicken'}).isChecked(),false);
+    await clearAll.click();
+    await viewList.click();
+    await first(cart).waitFor();
+    assert.equal((await lines(cart)).length,initial.length+1);
+    assert.ok((await lines(cart)).includes('9'));
+    await viewRecipes.click();
+    await carrots.waitFor();
+    await page.locator('.eh-notice').getByRole('button',{name:'Undo'}).click();
+    await carrots.waitFor({state:'detached'});
+    assert.deepEqual(await reviewNames(),['Crema']);
+    await exitCategory.click();
     // An added and a changed contribution share a name, but only the edited recipe's amount changes.
     await openMixedSelection();
     const editSelectedCrema=async (button,previous,next)=>{
@@ -864,7 +978,8 @@ module.exports = async function shoppingTotals({page,loc,click,snap,paint,errors
     assert.equal(await pane.locator('[data-shop=ingredient-reset]:visible').count(),3);
     assert.equal(await pane.locator('[data-shop=ingredient-quantity]:visible').count(),2);
     assert.equal(await pane.locator('[data-shop=ingredient-remove]:visible').count(),2);
-    assert.equal(await pane.locator('button:visible:not([data-shop=ingredient-reset],[data-shop=ingredient-quantity],[data-shop=ingredient-remove])').count(),0);
+    assert.equal(await pane.locator('[data-shop=ingredient-add]:visible').count(),2);
+    assert.equal(await pane.locator('button:visible:not([data-shop=ingredient-reset],[data-shop=ingredient-quantity],[data-shop=ingredient-remove],[data-shop=ingredient-add])').count(),0);
     assert.ok(await pane.evaluate(el=>el.scrollTop===0 && el.scrollWidth<=el.clientWidth+1));
     await snap('list-review-phone');
     await showAllChanges.click();
@@ -1292,12 +1407,6 @@ module.exports = async function shoppingTotals({page,loc,click,snap,paint,errors
     await page.locator('.eh-notice').getByRole('button',{name:'Undo'}).click();
     await page.waitForFunction(()=>document.querySelectorAll('#shopCart .st-lines')[7]?.innerText==='4 cups');
     await openRecipes();
-    const portions=page.getByRole('spinbutton',{name:'Servings for Lemon chicken'});
-    const adjust=direction=>page.getByRole('button',{name:direction+' servings for Lemon chicken'});
-    const waitForServings=async n=>{
-        await page.locator('#shopCart input[aria-label="Servings for Lemon chicken"][value="'+n+'"]:enabled').waitFor();
-        assert.equal(await portions.inputValue(),String(n));
-    };
     const resetChicken=page.getByRole('button',{name:'Reset ingredients for Lemon chicken'});
     const resetConfirm=ingredientForm.getByRole('button',{name:'Reset ingredients'});
     await waitForCrema('2 cups');

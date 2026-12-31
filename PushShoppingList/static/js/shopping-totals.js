@@ -20,34 +20,56 @@
         combined: '<path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/>',
         detailed: '<path d="M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1"/>'
     };
+    const toolsKey = list => key(list)+':tools';
     function switcher(list, rows, drawer=false) {
         const count = rows.filter(row=>['partial','review'].includes(row.primary?.status)).length;
         const sparkle = document.querySelector('#shopIcons')?.content.querySelector('[data-icon=sparkles]')?.innerHTML || '';
         const selected = mode(list);
         const buttons = ['Combined','Detailed'].map(label=>{
             const value = label.toLowerCase();
-            const icon = drawer ? `<svg class="app-icon-svg" viewBox="0 0 24 24" aria-hidden="true">${modeIcons[value]}</svg>` : '';
+            const icon = `<svg class="app-icon-svg" viewBox="0 0 24 24" aria-hidden="true">${modeIcons[value]}</svg>`;
             return `<button type="button" data-st-mode="${value}" aria-pressed="${selected===value}" ${drawer?'class="shop-control"':''}>${icon}${label}</button>`;
         }).join('');
         const pantry=window.PantryShopping?.filter(list,rows,drawer)||'';
-        const filter=drawer && pantry && window.PantryShopping.activeFilterLabel(list);
-        return `<div class="st-actions"><div class="st-switch" role="group" aria-label="Shopping quantities">
-            ${buttons}</div>
-            ${drawer?`<details class="le-tools" ${sessionStorage.getItem('shop-tools:'+viewer)==='open'?'open':''}>
-                <summary class="shop-control">
-                    <svg class="app-icon-svg" viewBox="0 0 24 24" aria-hidden="true">
-                        <path d="M3 7h3M11 7h10M3 17h10M18 17h3"/>
-                        <circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>
-                    </svg>
-                    List tools
-                    <small${filter?' class="shop-active-filter"':''}>${filter|| (pantry?'Pantry &amp; quantities':'Quantity tools')}</small>
-                </summary>`:''}
-            ${pantry}
-            ${drawer && pantry?'<strong class="shop-quantity-label">Quantity tools</strong>':''}
+        const filter=pantry && window.PantryShopping.activeFilterLabel(list);
+        const modes=`<div class="st-switch" role="group" aria-label="Shopping quantities">${buttons}</div>`;
+        const tools=`<svg class="app-icon-svg" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 7h3M11 7h10M3 17h10M18 17h3"/>
+                <circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>
+            </svg>List tools`;
+        const hint=pantry?'Pantry &amp; quantities':'Quantity tools';
+        const quantities=`
             <button type="button" class="st-estimate" data-estimate="bulk" aria-controls="shoppingReview" ${count?'':'hidden'}>
             ${sparkle}<span>Estimate missing quantities (${count})</span></button>
-            <button type="button" class="st-fix-units" data-estimate="units" aria-controls="shoppingReview">Fix missing units</button>${drawer?'</details>':''}</div>`;
+            <button type="button" class="st-fix-units" data-estimate="units" aria-controls="shoppingReview">Fix missing units</button>`;
+        if (drawer) return `<div class="st-actions">${modes}
+            <details class="le-tools" ${sessionStorage.getItem('shop-tools:'+viewer)==='open'?'open':''}>
+                <summary class="shop-control">${tools}
+                    <small${filter?' class="shop-active-filter"':''}>${filter||hint}</small>
+                </summary>
+                ${pantry}${pantry?'<strong class="shop-quantity-label">Quantity tools</strong>':''}
+                ${quantities}
+            </details></div>`;
+        const open=sessionStorage.getItem(toolsKey(list))==='open';
+        const panel='st-tools-'+esc(list);
+        return `<div class="st-actions">${modes}
+            <button type="button" data-st-tools aria-expanded="${open}" aria-controls="${panel}">
+                ${tools}<small data-st-hint="${hint}"${filter?' class="shop-active-filter"':''}>${filter||hint}</small>
+            </button>
+            ${pantry?`<button type="button" data-pb="finish">
+                <svg class="app-icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>
+                Finish shopping</button>`:''}
+            <div class="st-tool-panel" id="${panel}" ${open?'':'hidden'}>${pantry}${quantities}</div>
+        </div>`;
     }
+    document.addEventListener('click',event=>{
+        const button=event.target.closest('[data-st-tools]');
+        if (!button) return;
+        const panel=document.getElementById(button.getAttribute('aria-controls'));
+        panel.hidden=!panel.hidden;
+        button.setAttribute('aria-expanded',String(!panel.hidden));
+        sessionStorage.setItem(toolsKey(button.closest('[data-st-list]').dataset.stList),panel.hidden?'closed':'open');
+    });
     document.addEventListener('toggle',e=>{
         if(e.target.matches?.('.le-tools')) sessionStorage.setItem('shop-tools:'+viewer,e.target.open?'open':'closed');
     },true);
@@ -258,6 +280,12 @@
         container.dataset.stList = list.id;
         container.shoppingRows = groups;
         const projected=row=>typeof row==='number'?list.items[row]:row;
+        container.updateFinishAction=()=>container.toggleAttribute('data-ready-to-finish',rows.some(row=>{
+            const pantry=projected(row).pantry;
+            if (!pantry || pantry.purchased) return false;
+            return typeof row==='number' ? list.items[row].checked : row.ids.every(id=>list.items[byId.get(id)].checked);
+        }));
+        container.updateFinishAction();
         container.innerHTML = switcher(list.id,rows.map(projected))+'<div class="meal-shopping-list-editor"></div>';
         root.append(container);
         const host = container.lastElementChild;

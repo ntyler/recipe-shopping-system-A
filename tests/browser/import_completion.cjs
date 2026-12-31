@@ -43,6 +43,31 @@ const base = process.argv[2];
     const summary = page.locator("[data-import-result]:visible");
     const book = "/cookbooks#cookbooksCard/vel-asian-cuisine";
     try {
+        if (scenario === "image-badges") {
+            for (const hidden of [false, true]) {
+                await page.goto(base+"/#settingsDisplayPanel");
+                const toggle = page.locator("#settingsDisplayPanel [data-recipe-badge-toggle]");
+                await toggle.waitFor();
+                assert.equal(await toggle.isChecked(), !hidden);
+                const saved = page.waitForResponse(r => r.url().endsWith("/account/preferences") &&
+                    r.request().method() === "POST");
+                await toggle.setChecked(hidden);
+                assert.equal((await (await saved).json()).preferences.hide_ai_inferred_recipe_badges, hidden);
+
+                await page.goto(base+book);
+                for (const [tab, selector] of [["recipes", ".mr-card"], ["menu", ".cb-dish"]]) {
+                    await detail.locator('[data-cb="'+tab+'"]').click();
+                    const cards = detail.locator(selector);
+                    await cards.nth(1).waitFor();
+                    assert.equal(await cards.locator("img").count(), 2);
+                    const badge = cards.getByText("AI image", {exact:true});
+                    assert.equal(await badge.count(), 1);
+                    assert.equal(await badge.isVisible(), !hidden);
+                }
+            }
+            console.log(JSON.stringify({errors}));
+            return;
+        }
         if (scenario === "preferences") {
             await page.goto(base+"/#settingsImportsPanel");
             const mode = page.locator("#defaultImportMode");

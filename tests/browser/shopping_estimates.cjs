@@ -342,6 +342,7 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
     await snap('detailed');
     await click('#shopCart [data-st-mode=combined]');
     await click('#shopCart [data-shop=full]');
+    await click(full+' [data-st-tools]');
     await button(full,1).waitFor();
     audit.fullTitle=await page.title();
     audit.fullURL=page.url();
@@ -363,6 +364,7 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
     await loc('#shopCart [data-shop=list]').selectOption('second');
     await button(drawer,3).waitFor();
     await click('#shopCart [data-shop=full]');
+    await click(saved+' [data-st-tools]');
     await button(saved,3).waitFor();
     await item(saved,'Garlic').locator('.st-set').click();
     assert.equal(await card('Garlic').locator('.st-origin a').count(),3);

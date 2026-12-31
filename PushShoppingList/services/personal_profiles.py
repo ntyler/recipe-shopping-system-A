@@ -5,6 +5,7 @@ roster remains owned by Meal Planner. Only food labels and terms leave this modu
 for product matching.
 """
 from copy import deepcopy
+from contextlib import nullcontext
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
@@ -177,14 +178,20 @@ class Household:
                     merged=self.merged(), conflicts=conflicting_terms(self.effective()))
 
     def _copy(self, row, target):
-        doc = self.document(target)
-        category = row["category"]
-        if any(r["category"] == category and _terms(r) == _terms(row)
+        if any(r["category"] == row["category"] and _terms(r) == _terms(row)
                and (r["owner"] == target or target in r["recipients"]) for r in self.records()):
             return False
-        doc[category].append({"label": row["label"], "terms": row["terms"]})
-        doc["_dietary"]["rows"][category].append(dict(id=uuid4().hex, independent=True, origin="manual"))
+        self.append_copy(row, target)
         return True
+
+    def append_copy(self, row, target, *, copy_id=None):
+        """Append a duplicate-checked rule without copying the owner's private metadata."""
+        doc = self.document(target)
+        category = row["category"]
+        copy_id = copy_id or uuid4().hex
+        doc[category].append({"label": row["label"], "terms": row["terms"]})
+        doc["_dietary"]["rows"][category].append(dict(id=copy_id, independent=True, origin="manual"))
+        return copy_id
 
     def distribution(self, action, body):
         owner = body.get("owner")
@@ -327,12 +334,16 @@ class Household:
 def handle(body):
     check(isinstance(body, dict))
     action = body.get("action")
-    with workspace_write_lock("food-rules", timeout_seconds=5), family.MEAL_PLAN_LOCK:
+    history = workspace_write_lock("edit-history", timeout_seconds=5) if action == "batch" and "confirm" in body else nullcontext()
+    with history, workspace_write_lock("food-rules", timeout_seconds=5), family.MEAL_PLAN_LOCK:
         workspace = Household(profiles.read_document())
         if body.get("revision") != workspace.revision:
             raise ProfileError("The rules or selection changed. Reload and try again.", 409)
         if action == "label":
             return workspace.check_label(body)
+        if action == "batch":
+            from .personal_profile_selection import apply_batch
+            return apply_batch(workspace, body)
         if action == "select":
             workspace.state["selection"] = workspace.targets(body.get("people"))
         else:

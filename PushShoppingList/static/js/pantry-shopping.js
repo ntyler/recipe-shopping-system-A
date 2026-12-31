@@ -36,11 +36,9 @@
         for (const row of rows) for (const k of row.pantry?.filters||[]) counts[k]++;
         if (!counts.all) return '';
         const val=selected(list);
-        const icon=drawer ? document.querySelector('#shopIcons')?.content.querySelector('[data-icon=pantry]')?.innerHTML || '' : '';
+        const icon=document.querySelector('#shopIcons')?.content.querySelector('[data-icon=pantry]')?.innerHTML || '';
         const matches='Check pantry matches ('+counts.check+')';
-        const verify=drawer
-            ? `<button type="button" class="shop-control" data-pb="verify">${matchesIcon}<span>${matches}</span></button>`
-            : action('verify',matches,'','pb-link');
+        const verify=`<button type="button" class="${drawer?'shop-control':'pb-link'}" data-pb="verify">${matchesIcon}<span>${matches}</span></button>`;
         return `<div class="pb-options"><label${drawer?' class="shop-pantry-filter shop-control"':''}>${icon}Pantry<select data-pb-filter aria-label="Pantry filter">
             ${Object.entries(choices).map(([k,v])=>option(k,v+' ('+counts[k]+')',k===val)).join('')}</select></label>
             <div class="pb-display">
@@ -50,7 +48,7 @@
                 </label>
                 ${counts.check?verify:''}
             </div>
-            ${drawer?'':action('finish','Finish shopping')}</div>`;
+        </div>`;
     }
     function caption(p) {
         if (!p) return '';
@@ -80,6 +78,12 @@
             if(root.dataset.stList!==list)continue;
             const select=root.querySelector('[data-pb-filter]');
             if(select) select.value=selected(list);
+            const hint=root.querySelector('[data-st-hint]');
+            if (hint && select) {
+                const filter=activeFilterLabel(list);
+                hint.textContent=filter||hint.dataset.stHint;
+                hint.classList.toggle('shop-active-filter',!!filter);
+            }
             root.renderPantryFilter?.();
             for(const group of root.querySelectorAll('[data-st-group]'))
                 group.hidden=!visible(JSON.parse(group.dataset.stGroup).pantry,list);

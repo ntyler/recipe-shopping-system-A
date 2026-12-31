@@ -43,6 +43,7 @@ function menuRecommendations(data, groups, ui) {
             if (row.srcset) photo.srcset = row.srcset;
             photo.src = row.image;
             image.append(photo);
+            if (row.aiImage) image.append(element("span", "AI image", "ia-ai-image"));
         } else placeholder();
         show.querySelector("strong").textContent = row.name;
         const actions = card.querySelector(".cb-quick-actions");

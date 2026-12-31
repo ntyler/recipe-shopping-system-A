@@ -4217,7 +4217,7 @@ body {
         [data-appearance-status].pref-error, [data-recipe-badge-status].pref-error { color: var(--app-danger); }
 
         html:not(.show-ai-inferred-recipe-badges) :is(
-            .menu-recipe-status-generated, .rl [data-inferred], .cb-inferred,
+            .menu-recipe-status-generated, .rl [data-inferred], .cb-inferred, .ia-ai-image,
             .ml-inferred, .planner-inferred, .im-inferred, .shop-inferred,
             .rd-inferred, .fra-inferred
         ) {

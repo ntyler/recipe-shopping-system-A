@@ -187,8 +187,15 @@
         const row=input.closest(".row");
         window.ShoppingSelection.single(row.dataset.key,row.dataset.itemName||row.dataset.key,input.checked);
     }
+    function updateFinishAction() {
+        const section=list("section").el;
+        const ready=section.shoppingRows?.some(row=>row.pantry && !row.pantry.purchased &&
+            row.members.every(name=>checked(data.members[name].key)));
+        section.toggleAttribute("data-ready-to-finish",!!ready);
+    }
     function syncPurchased() {
         if (!data) return;
+        updateFinishAction();
         const sync=(el,key)=>{
             const box=el.querySelector(".item-check");
             if (!box) return;
@@ -409,7 +416,11 @@
                 section = node("div","sl-section");
                 const button = node("button",entry.storeRow?"store-section-header":"section-header-row");
                 button.dataset.dept = id;
-                const heading = node("span","header-title",entry.section || "Other");
+                const label=entry.section || "Other";
+                const symbol=/^produce/i.test(label)?"leaf":/^dairy/i.test(label)?"milk":"pantry";
+                const icon=document.getElementById("shopIcons")?.content.querySelector(`[data-icon="${symbol}"] svg`);
+                if (icon) button.append(icon.cloneNode(true));
+                const heading = node("span","header-title",label===label.toUpperCase()?label.toLowerCase():label);
                 heading.append(node("span","header-count sl-count","("+view.counts.get(id)+")"));
                 button.append(heading);
                 const pick=node("div","pick-dept");
@@ -435,7 +446,7 @@
             const matches = term ? cards.filter(card=>card.textContent.toLowerCase().includes(term)) : cards;
             const visible = new Set(view.collection.range(matches,reset,loading).rows);
             for (const card of cards) card.hidden = !visible.has(card);
-            count.textContent = matches.length+" recipes"+(loading?" · Loading…":"");
+            count.textContent = matches.length+(matches.length===1?" recipe":" recipes")+(loading?" · Loading…":"");
             if (top) find(".sl-filter").scrollIntoView({block:"nearest"});
             return;
         }
@@ -456,7 +467,7 @@
         selection?.render();
         const filtering=term || rows.length!==view.rows.length;
         count.textContent = !rows.length ? (filtering?"No matching items":"Your list is empty") :
-            (filtering?rows.length+" of ":"")+view.rows.length+" items";
+            (filtering?rows.length+" of ":"")+view.rows.length+(view.rows.length===1?" item":" items");
         view.mounted = data;
         view.summary = count.textContent;
         view.collection.render(rows,reset,false,null,(subset,nodes)=>groupPage(view,subset,nodes));
@@ -626,6 +637,7 @@
         }
         const section = list("section").el;
         section.shoppingRows = groups;
+        updateFinishAction();
         section.querySelector("[data-st-switch]").innerHTML=ShoppingTotals.switcher("current",groups);
         chunks(changed,quantity);
         const filter=section.querySelector("[data-pb-filter]");

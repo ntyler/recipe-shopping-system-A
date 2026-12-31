@@ -270,9 +270,11 @@ def test_expired_and_disposal_questions_use_the_dashboard(chat, monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY")
     first = send(client, "which items in my pantry are expired")
     followup = send(client, "what will I have to throw out this week?", first["chat"])
+    assert first["turns"][-1]["page"] == "pantry_expired"
+    assert followup["turns"][-1]["page"] == "pantry"
     for state in (first, followup):
         turn = state["turns"][-1]
-        assert turn["page"] == "pantry" and turn["state"] == "answered"
+        assert turn["state"] == "answered"
         assert "Expired · 13 items" in turn["answer"]
         assert all(row["ingredient_name"] in turn["answer"] for row in items[:13])
         assert "Pizza" not in turn["answer"] and "Beans" not in turn["answer"]
@@ -281,6 +283,36 @@ def test_expired_and_disposal_questions_use_the_dashboard(chat, monkeypatch):
     seed_pantry(client, today, [])
     refreshed = send(client, "which items in my pantry are expired", first["chat"])
     assert "Expired · 0 items" in refreshed["turns"][-1]["answer"]
+    assert not calls
+
+
+def test_pantry_tab_requests_and_followups(chat, monkeypatch):
+    client, calls = chat
+    monkeypatch.delenv("OPENAI_API_KEY")
+    profile = read(client)["revision"]
+    conversation = ""
+
+    def ask(text, page, navigate=True):
+        nonlocal conversation
+        response = client.post(BASE+"/message", headers=HEADERS,
+            data=dict(profile=profile, chat=conversation, question=text))
+        assert response.status_code == 200, response.data
+        assert response.json["navigate"] == (page if navigate else ""), text
+        conversation = response.json["chat"]
+        turn = read(client, conversation)["turns"][-1]
+        assert turn["state"] == "answered" and turn["page"] == page, text
+
+    ask("Show me my expired items", "pantry_expired")
+    ask("Please open the Use Soon tab in my Pantry", "pantry_soon")
+    ask("Take me to Expired", "pantry_expired")
+    ask("Can I see what's expiring soon?", "pantry_soon")
+    ask("Which pantry items have expired?", "pantry_expired", False)
+    ask("Show me those items", "pantry_expired")
+    ask("What's expiring soon?", "pantry_soon", False)
+    ask("Open that tab", "pantry_soon")
+    ask("Show me how many items have expired", "pantry_expired", False)
+    ask("Show me items expiring tomorrow", "pantry", False)
+    ask("Show me expired and expiring soon", "pantry", False)
     assert not calls
 
 
@@ -392,7 +424,8 @@ def test_image_and_ticket(chat):
     assert not read(client)["chats"]
 
 
-def test_assistant_browser(chat, firebase_web_config_stub):
+@pytest.mark.parametrize("scenario", ["main", "trash"])
+def test_assistant_browser(chat, firebase_web_config_stub, scenario):
     client, calls = chat
     seed_pantry(client, date.today(), [
         dict(ingredient_name="Test batch " + str(i),
@@ -415,9 +448,13 @@ def test_assistant_browser(chat, firebase_web_config_stub):
         "phoneCookie": dict(name=phone_cookie.key, value=phone_cookie.value),
         "otherCookie": dict(name=other_cookie.key, value=other_cookie.value),
         "screens": os.getenv("ASSISTANT_QA"),
+        "scenario": scenario,
     }, timeout=300)
     assert result["errors"] == [], result["errors"][:3]
-    assert any(call["text"] == "Plan dinners and shop" for call in calls)
+    if scenario == "trash":
+        assert not calls
+    else:
+        assert any(call["text"] == "Plan dinners and shop" for call in calls)
 
 
 def test_family_plan_uses_saved_recipes_with_pantry_coverage(chat):
@@ -479,6 +516,103 @@ def test_pantry_adjustment_and_recoverable_removal(chat, monkeypatch):
     area, record, uid = read(client)["turns"][0]["receipt"]
     assert client.post("/api/edit-history?area="+area, headers=HEADERS,
                        json=dict(direction="undo", record=record, id=uid)).status_code == 200
+
+
+def test_trash_expired_requires_review_and_supports_undo(chat, monkeypatch):
+    client, calls = chat
+    monkeypatch.delenv("OPENAI_API_KEY")
+    today = date(2026, 5, 4)
+    seed_pantry(client, today, [
+        dict(ingredient_name="Milk", quantity=2, unit="L", expiration_date="2026-05-02"),
+        dict(ingredient_name="Eggs", expiration_date="2026-04-29"),
+        dict(ingredient_name="Milk", expiration_date="2026-05-04"),
+        dict(ingredient_name="Peas", freeze_by_date="2026-05-03"),
+        dict(ingredient_name="Bread", expiration_date="2026-05-06"),
+        dict(ingredient_name="Pizza", status="frozen", frozen_date="2026-05-03", expiration_date="2026-05-01"),
+        dict(ingredient_name="Used", status="used", expiration_date="2026-05-01"),
+        dict(ingredient_name="Rice"),
+    ])
+    def pantry():
+        return client.get("/sections/pantry?view=items").get_json()
+
+    before = pantry()
+    state = send(client, "Can you move all expired items in my Pantry to the Trash?", routine="yes")
+    turn = state["turns"][-1]
+    assert turn["state"] == "pending" and turn["preview"]["confirm"] == "Move to Trash"
+    assert "2 expired items" in turn["preview"]["title"]
+    assert len(turn["preview"]["lines"]) == 2
+    assert "Milk · 2 L · Fridge · Use by 2026-05-02" in turn["preview"]["lines"][1]
+    assert str(before["retention_days"]) in turn["preview"]["notice"]
+    assert pantry()["revision"] == before["revision"]
+    assert decide(client, turn, "cancel").json["ok"]
+    assert decide(client, turn).status_code == 409
+    assert pantry()["revision"] == before["revision"]
+
+    report = send(client, "Which items in my pantry are expired?", state["chat"])
+    turn = send(client, "Move them all to Trash", report["chat"])["turns"][-1]
+    assert turn["state"] == "pending" and decide(client, turn).json["applied"]
+    assert decide(client, turn).status_code == 409
+    after = pantry()
+    assert {row["id"] for row in after["items"]} == {str(i) for i in range(2, 8)}
+    assert {row["ingredient_name"] for row in after["trash"]} == {"Milk", "Eggs"}
+    assert all(row["kind"] == "correction" for row in after["trash"])
+    saved = read(client, state["chat"])["turns"][-1]
+    assert saved["state"] == "applied" and saved["page"] == "pantry_trash"
+    area, record, uid = saved["receipt"]
+    assert client.post("/api/edit-history?area="+area, headers=HEADERS,
+                       json=dict(direction="undo", record=record, id=uid)).status_code == 200
+    assert len(pantry()["items"]) == 8 and not pantry()["trash"]
+    assert not calls
+
+
+def test_trash_expired_rechecks_snapshot_and_day(chat):
+    client, calls = chat
+    today = date(2026, 5, 4)
+    command = "Move all of my expired pantry items to Trash"
+    items = [dict(ingredient_name="A", expiration_date="2026-05-04")]
+    seed_pantry(client, today, items)
+    empty = send(client, command)["turns"][-1]
+    assert empty["state"] == "answered" and "no expired items" in empty["answer"] and not empty["preview"]
+    items.append(dict(ingredient_name="B", expiration_date="2026-05-03"))
+    seed_pantry(client, today, items)
+    preview = send(client, command)["turns"][-1]
+    items.append(dict(ingredient_name="C", expiration_date="2026-05-01"))
+    seed_pantry(client, today, items)
+    assert not decide(client, preview).json["applied"]
+    preview = send(client, command)["turns"][-1]
+    client.set_cookie("ai_pantry_local_date", "2026-05-05")
+    assert not decide(client, preview).json["applied"]
+    data = client.get("/sections/pantry?view=items").get_json()
+    assert len(data["items"]) == 3 and not data["trash"] and not calls
+
+
+def test_trash_expired_reviews_all_lots_even_beyond_model_sample(chat):
+    client, calls = chat
+    seed_pantry(client, date(2026, 5, 4), [
+        dict(ingredient_name=f"Batch {i}", expiration_date="2026-05-02") for i in range(110)])
+    turn = send(client, "Trash all expired items")["turns"][-1]
+    assert len(turn["preview"]["lines"]) == 110
+    assert decide(client, turn).json["applied"]
+    data = client.get("/sections/pantry?view=items").get_json()
+    assert not data["items"] and len(data["trash"]) == 110
+    assert not calls
+
+
+def test_trash_expired_requires_explicit_scope(chat, monkeypatch):
+    client, _ = chat
+    seed_pantry(client, date(2026, 5, 4), [dict(ingredient_name="Milk", expiration_date="2026-05-02")])
+    for text in ["Move all expired items in my Pantry to the Trash, with a confirmation first.",
+                 "Please remove all the items in my pantry that have expired",
+                 "Can you put everything that's expired into the trash?"]:
+        assert ai.direct(text)["action"] == {"type":"trash_expired"}
+    for text in ["Don't trash all expired items", "Move all expired items except milk to Trash",
+                 "Move everything to Trash", "Trash all items expiring soon", "Move them all to Trash",
+                 "Move all expired items to the freezer", "How do I move expired items to Trash?"]:
+        assert ai.direct(text) is None
+    monkeypatch.setattr(ai, "generate", lambda *args: dict(answer="", action=dict(type="trash_expired")))
+    result = send(client, "Suggest a recipe")["turns"][-1]
+    assert result["state"] == "answered" and not result["preview"]
+    assert read(client)["pantry_counts"]["expired"] == 1
 
 
 def test_price_scope_and_guidance(chat, monkeypatch):

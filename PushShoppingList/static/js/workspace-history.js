@@ -455,7 +455,16 @@
         await refresh({area},result);
         if (area===scope.area) load();
     }
-    window.workspaceHistory = {register,update,move,organized,shoppingSelectionSaved,mealPlanned,plannerSelectionSaved,refreshArea,get busy(){return busy;}};
+    // The header is inert inside a modal. Expose the same session-bound journal
+    // to its local controls without changing the history scope of the page below.
+    async function profileHistory(direction, entry) {
+        if (!viewer || !token) return;
+        if (direction) return reverse('profiles', '', entry, direction);
+        const response = await fetch(url('profiles',''), {headers, cache:'no-store'});
+        if (!response.ok) throw Error('Profile history is unavailable.');
+        return response.json();
+    }
+    window.workspaceHistory = {register,update,move,organized,shoppingSelectionSaved,mealPlanned,plannerSelectionSaved,refreshArea,profileHistory,get busy(){return busy;}};
     for (const btn of group.querySelectorAll('[data-history-step]')) btn.onclick = ()=>move(btn.dataset.historyStep);
     toggle.onclick = () => {
         if (!panel.hidden) return close();

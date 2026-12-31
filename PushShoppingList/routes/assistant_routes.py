@@ -236,7 +236,7 @@ def message():
             question = "What can you tell me about this photo?"
         if db.execute("SELECT count(*) FROM turns WHERE created>?", (time.time()-60,)).fetchone()[0] >= 20:
             return jsonify(error="Wait a minute before sending more messages."), 429
-    history = [dict(question=t["question"], answer=t["answer"], result=t["outcome"], status=t["state"],
+    history = [dict(question=t["question"], answer=t["answer"], page=t["page"], result=t["outcome"], status=t["state"],
                     preview=(t["preview"] or {}).get("lines", [])[:15]) for t in _with_history(turns[-8:])]
     chat = chat or secrets.token_urlsafe(16)
     key = secrets.token_urlsafe(18)
@@ -276,7 +276,7 @@ def message():
                 db.execute("DELETE FROM draft_photos WHERE profile=? AND chat=? AND id=?", (profile, draft_chat, photo_id))
         db.execute("""DELETE FROM drafts WHERE chat!='' AND NOT EXISTS (
                       SELECT 1 FROM turns WHERE turns.profile=drafts.profile AND turns.chat=drafts.chat)""")
-    if preview and reply.get("routine") and request.form.get("routine") == "yes":
+    if preview and action["type"] == "add_list" and reply.get("routine") and request.form.get("routine") == "yes":
         return _confirm(key, profile, today)
     return jsonify(chat=chat, navigate=reply.get("page") if reply.get("navigate") else "")
 

@@ -1,0 +1,93 @@
+const {chromium,webkit}=require(process.argv[1]);
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const base=process.argv[2];
+const {cookie}=JSON.parse(fs.readFileSync(0,'utf8'));
+(async()=>{
+    const engine=process.env.AI_PANTRY_BROWSER_CHANNEL||'chrome';
+    const browser=engine==='webkit'?await webkit.launch():await chromium.launch({channel:engine});
+    const page=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce',isMobile:true,hasTouch:true});
+    const errors=[], output=process.env.RECIPE_SCREENSHOTS;
+    const paint=()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+    const snap=async name=>{
+        await paint();
+        if(output) await page.screenshot({path:path.join(output,engine+'-'+name+'.png')});
+    };
+    const historyPage=page.locator('#purchaseHistoryPage');
+    const rows=historyPage.locator('[data-purchase]');
+    page.setDefaultTimeout(14000);
+    await page.context().addCookies([{...cookie,url:base}]);
+    page.on('pageerror',err=>errors.push(err.message));
+    await page.route('**/*',r=>{
+        const u=new URL(r.request().url());
+        if(u.origin!==base || u.pathname.endsWith('/firebase-auth.js')) return r.fulfill({contentType:'text/javascript',body:''});
+        if(u.pathname==='/api/device-status') return r.fulfill({json:{ok:true}});
+        return r.continue();
+    });
+    try {
+        await page.goto(base+'/purchase-history');
+        await page.evaluate(()=>window.aiPantryTheme.setPreference('dark'));
+        const mode=name=>historyPage.locator('button[data-mode="'+name+'"]').click();
+        await mode('spending');
+        const view=historyPage.locator('.ph-spending');
+        const field=name=>view.locator('[data-sp="'+name+'"]');
+        const value=()=>view.locator('[data-sp-total]').innerText();
+        const category=name=>view.locator('.sp-categories details').filter({hasText:name});
+        const stores=view.locator('.sp-stores summary');
+        const month=m=>view.locator('[data-sp-month="'+m+'"]');
+        assert.equal(await field('month').inputValue(),'2026-06');
+        assert.equal(await value(),'$18.65');
+        assert.equal(await stores.count(),3);
+        assert.match(await stores.first().innerText(),/Meijer[\s\S]*\$11\.50/);
+        assert.match(await view.locator('.sp-stats').innerText(),/8\.65 more/);
+        assert.match(await category('Produce').innerText(),/6\.15/);
+        assert.match(await category('Unallocated').innerText(),/6\.00/);
+        assert.match(await view.locator('.sp-note summary').innerText(),/1 partial.*1 purchase missing prices.*1 undated/);
+        await category('Produce').locator('summary').click();
+        assert.match(await category('Produce').innerText(),/Apples/);
+        assert.match(await category('Produce').innerText(),/Oranges/);
+        await stores.first().click();
+        assert.match(await view.locator('.sp-stores').innerText(),/Jun 28, 2026/);
+        await snap('spending-expanded');
+        await month('2026-05').click();
+        assert.equal(await value(),'$10.00');
+        assert.match(await category('Adjustments').innerText(),/-\$2\.00/);
+        await field('store').selectOption('kroger');
+        assert.match(await view.innerText(),/No spending recorded/);
+        await field('month').selectOption('2026-06');
+        assert.equal(await value(),'$2.15');
+        assert.equal(await stores.count(),1);
+        await field('store').selectOption('');
+        await view.getByRole('button',{name:'Earlier months'}).click();
+        assert.equal(await value(),'$4.00');
+        await view.getByRole('button',{name:'Later months'}).click();
+        assert.equal(await value(),'$18.65');
+        await field('month').selectOption('');
+        assert.equal(await value(),'$32.65');
+        await field('currency').selectOption('CAD');
+        assert.match(await value(),/44\.00/);
+        await field('currency').selectOption({label:'Currency not recorded'});
+        assert.equal(await value(),'13.00');
+        await field('currency').selectOption('USD');
+        await page.setViewportSize({width:320,height:844});
+        await month('2026-05').click();
+        assert.equal(await value(),'$10.00');
+        await page.evaluate(()=>window.aiPantryTheme.setPreference('light'));
+        for (const width of [320,390,768,1366]) {
+            await page.setViewportSize({width,height:844});
+            await paint();
+            const overflow=await historyPage.evaluate(el=>[el,...el.querySelectorAll('.ph-modes,.ph-spending,.sp-summary,.sp-bars,.sp-header,.sp-panel,.sp-filters')].filter(n=>n.scrollWidth>n.clientWidth+1).map(n=>n.className));
+            assert.deepEqual(overflow,[],'overflow at '+width);
+        }
+        await mode('trips');
+        await rows.first().waitFor();
+        await mode('spending');
+        assert.equal(await value(),'$10.00');
+        console.log(JSON.stringify({errors}));
+    } catch(e) {
+        await snap('spending-test-error');
+        console.error(errors,e.message,(await historyPage.innerText({timeout:800}).catch(()=>'' )).slice(-450));
+        throw e;
+    } finally {await browser.close();}
+})();

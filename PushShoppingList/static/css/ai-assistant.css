@@ -55,6 +55,7 @@
 #aiAssistant .aa-answer > strong { display: flex; color: var(--aa-accent); align-items: center; gap: 7px; font-size: 13px; margin-bottom: 6px; }
 #aiAssistant .aa-preview { padding: 13px; margin-top: 10px; border-radius: 12px; border: var(--aa-line); background: var(--app-surface-soft); }
 #aiAssistant .aa-preview ul { padding: 8px 0; list-style: none; font-size: 14px; }
+#aiAssistant .aa-preview .aa-removals summary { padding: 6px 0 10px; color: var(--aa-accent); cursor: pointer; font-size: 14px; font-weight: 600; }
 #aiAssistant .aa-preview li { padding: 6px 0; border-bottom: var(--aa-line); }
 #aiAssistant .aa-preview li:last-child { border: 0; }
 #aiAssistant :is(.aa-link,.aa-options button) { border: var(--aa-line); padding: 8px 12px; color: var(--app-text-strong); }

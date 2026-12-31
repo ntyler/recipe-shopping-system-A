@@ -33,6 +33,28 @@ account. Reload other open tabs after switching.
   barcode in pantry data. Scanning a photo depends on browser support. This
   feature has no external product database.
 
+## Selecting several people
+
+Open **Shopping for → Manage profiles**, or choose **Personal profiles** from
+Family Members. Hold a profile for half a second or choose **Select**. Tap more
+cards or use Tab and Space. Shift-click selects a range. Search and the status
+filter keep previous selections, including hidden profiles. **More → Select all
+visible profiles** adds all matches. **Select all active profiles** includes
+active people outside the filter. **Cancel** clears the temporary selection.
+
+- **Shopping for** previews the combined active rules before switching.
+  **More → Pin to shopping list** changes the chosen list independently.
+- **Share rules** lets you choose an active owner and saved rules. Sharing
+  adds recipients to each rule without removing earlier assignments. Copies
+  are independent and always active. The review lists skipped matches.
+- **Archive selected** and **Restore selected** also update Family Members.
+  My Profile is protected. If the last named shopper is archived, the selection
+  returns to My Profile. Entire Household continues to follow active members.
+
+After saving, use **Undo** or **Redo** in Personal profiles. The session's
+edit history treats a batch as one change. If the household or rules have
+changed in the meantime, review the current settings before making a new edit.
+
 ## Storage and recovery
 
 Personal profiles use one sign-in and share account access. Family member IDs

@@ -72,9 +72,117 @@
     #sectionView [data-st-switch]:has(.pb-options) {max-width:100%;flex:1 1 280px;}
     /* Keep the first screenful of quantities painted during asynchronous hydration. */
     #sectionView .sl-results .sl-block:nth-child(-n+12):has(.pb-caption) {content-visibility:visible;}
-    #shoppingViewsSection [data-st-switch] .st-actions .pb-options {display:flex;gap:8px 14px;align-items:center;flex-wrap:wrap;order:5;flex:1 0 100%;}
-    #shoppingViewsSection .pb-options > label {flex:1 0 220px;max-width:100%;}
-    #shoppingViewsSection .pb-options button {font-size:.87rem;}
+    /* The full list and saved-list dialog can be much narrower than the viewport. */
+    #sectionView [data-st-switch], #mealPlanShoppingListsDialog [data-st-list] {
+        container:shopping-tools / inline-size; width:100%; min-width:0;
+    }
+    :is(#sectionView,#mealPlanShoppingListsDialog) .st-actions {
+        display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:8px;
+    }
+    :is(#sectionView,#mealPlanShoppingListsDialog) .st-actions button {
+        display:inline-flex; align-items:center; justify-content:center; gap:7px; margin:0; padding:6px 12px;
+        background:var(--shop-control-bg); border:var(--shop-line); border-radius:9px; color:var(--app-text);
+        min-height:40px; width:auto; line-height:1.25; font-size:.9rem; font-weight:600; cursor:pointer;
+    }
+    :is(#sectionView,#mealPlanShoppingListsDialog) .st-actions [hidden] {display:none}
+    :is(#sectionView,#mealPlanShoppingListsDialog) .st-actions .st-switch button {
+        background:none; color:var(--app-muted); border:0; border-radius:0; min-height:38px;
+    }
+    :is(#sectionView,#mealPlanShoppingListsDialog) .st-actions button:hover {background:var(--shop-control-hover)}
+    :is(#sectionView,#mealPlanShoppingListsDialog) .st-actions .st-switch button[aria-pressed=true] {
+        background:var(--shop-selected); color:var(--shop-accent);
+    }
+    :is(#sectionView,#mealPlanShoppingListsDialog) .st-actions [data-st-tools] {
+        background:transparent; border-color:transparent; justify-self:start; flex-wrap:wrap; gap:2px 7px; max-width:100%;
+    }
+    :is(#sectionView,#mealPlanShoppingListsDialog) [data-st-tools]::after {
+        content:""; width:6px; height:6px; border:solid var(--app-muted); border-width:0 2px 2px 0;
+        transform:rotate(45deg); margin:0 2px 4px;
+    }
+    :is(#sectionView,#mealPlanShoppingListsDialog) [data-st-tools][aria-expanded=true]::after {
+        transform:rotate(225deg); margin-bottom:-4px;
+    }
+    :is(#sectionView,#mealPlanShoppingListsDialog) [data-st-hint] {font-size:.84rem; color:var(--app-muted); font-weight:500}
+    :is(#sectionView,#mealPlanShoppingListsDialog) .shop-active-filter {color:var(--shop-accent)}
+    :is(#sectionView,#mealPlanShoppingListsDialog) .st-tool-panel {
+        grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:center; gap:8px;
+        background:var(--shop-control-bg); border:var(--shop-line); border-radius:10px; padding:10px;
+    }
+    :is(#sectionView,#mealPlanShoppingListsDialog) .st-tool-panel .pb-options {
+        display:flex; flex-wrap:wrap; flex:1 1 100%; gap:8px 18px; align-items:center;
+    }
+    :is(#sectionView,#mealPlanShoppingListsDialog) .st-tool-panel .pb-options > label {
+        flex:1 1 245px; min-width:0; color:var(--app-text); font-size:.9rem;
+    }
+    :is(#sectionView,#mealPlanShoppingListsDialog) .st-tool-panel .pb-display {gap:6px 14px}
+    :is(#sectionView,#mealPlanShoppingListsDialog) .st-tool-panel button {background:var(--shop-panel)}
+    :is(#sectionView,#mealPlanShoppingListsDialog) .st-actions .app-icon-svg {width:16px; height:16px; flex:none}
+    #sectionView[data-ready-to-finish] [data-pb=finish],
+    #shoppingListsPage:not(:has(#sectionView[data-ready-to-finish]:not([hidden]) [data-pb=finish])) .app-page-actions [data-shop=edit-list],
+    #mealPlanShoppingListsDialog [data-ready-to-finish] [data-pb=finish],
+    #mealPlanShoppingListsDialog:not(:has([data-ready-to-finish] [data-pb=finish])) [data-meal-shopping-lists-content] [data-shop=edit-list] {
+        background:var(--shop-fill); color:#032018; border-color:transparent;
+    }
+    @container shopping-tools (width < 720px) {
+        [data-st-tools] small:not(.shop-active-filter) {display:none}
+    }
+    @container shopping-tools (width < 580px) {
+        :is(#sectionView,#mealPlanShoppingListsDialog) .st-actions {grid-template-columns:1fr 1fr; gap:5px 4px}
+        :is(#sectionView,#mealPlanShoppingListsDialog) .st-actions .st-switch {grid-column:1/-1}
+        :is(#sectionView,#mealPlanShoppingListsDialog) .st-actions button {min-height:42px; padding:4px; gap:5px}
+        :is(#sectionView,#mealPlanShoppingListsDialog) .st-actions [data-st-tools] {justify-self:stretch}
+        :is(#sectionView,#mealPlanShoppingListsDialog) .st-actions .shop-active-filter {order:1; flex-basis:100%}
+        :is(#sectionView,#mealPlanShoppingListsDialog) .st-tool-panel button,
+        :is(#sectionView,#mealPlanShoppingListsDialog) .st-tool-panel .pb-display {width:100%}
+        :is(#sectionView,#mealPlanShoppingListsDialog) .st-tool-panel .pb-display label {min-height:40px}
+    }
+    @container shopping-tools (width < 310px) {
+        :is(#sectionView,#mealPlanShoppingListsDialog) .st-actions button {font-size:.82rem}
+        :is(#sectionView,#mealPlanShoppingListsDialog) [data-pb=finish] svg {display:none}
+    }
+    #mealPlanShoppingListsDialog {
+        background:var(--shop-panel); color:var(--app-text); border:var(--shop-line); border-radius:14px;
+    }
+    #mealPlanShoppingListsDialog .app-dialog-header {
+        display:flex; flex-flow:row nowrap; justify-content:space-between; align-items:flex-start; gap:12px;
+    }
+    #mealPlanShoppingListsDialog .app-dialog-header h3 {margin:0; color:var(--app-text)}
+    #mealPlanShoppingListsDialog .app-dialog-header p {margin:4px 0 0; color:var(--app-muted); font-size:.9rem}
+    #mealPlanShoppingListsDialog .app-dialog-close {flex:none; color:var(--app-muted); background:none; border:0; margin:0}
+    #mealPlanShoppingListsDialog [data-meal-shopping-lists-content]:has(> h4) {
+        display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:10px 7px;
+    }
+    #mealPlanShoppingListsDialog [data-meal-shopping-lists-content] > :is([data-st-list],.meal-shopping-list-editor,[data-shopping-list-back]) {
+        grid-column:1/-1;
+    }
+    #mealPlanShoppingListsDialog [data-meal-shopping-lists-content] > h4 {
+        margin:0; font-size:1.13rem; overflow-wrap:anywhere; color:var(--app-text);
+    }
+    #mealPlanShoppingListsDialog [data-meal-shopping-lists-content] > :is([data-shop=edit-list],.pick-start),
+    #mealPlanShoppingListsDialog .meal-shopping-saved-row {
+        background:var(--shop-control-bg); color:var(--app-text); border:var(--shop-line); border-radius:9px;
+        min-height:40px; font-size:.9rem; font-weight:600; margin:0;
+    }
+    #mealPlanShoppingListsDialog :is(.meal-shopping-saved-row,.pick-start):hover {background:var(--shop-control-hover)}
+    #mealPlanShoppingListsDialog [data-meal-shopping-lists-content] .pick-start[aria-pressed=true] {background:var(--shop-selected); color:var(--shop-accent)}
+    #mealPlanShoppingListsDialog .meal-shopping-saved-row > span {color:var(--app-muted); flex:none}
+    #mealPlanShoppingListsDialog [data-shopping-list-back] {
+        width:fit-content; background:none; color:var(--app-muted); font-size:.9rem; padding:0; border:0; margin:0;
+    }
+    #mealPlanShoppingListsDialog .meal-shopping-source {
+        align-items:center; padding:6px 0; border:0; background:transparent; font-size:.96rem; gap:9px;
+    }
+    #mealPlanShoppingListsDialog .meal-shopping-source:has([data-shopping-checked]:checked) strong {
+        color:var(--app-muted); text-decoration:line-through;
+    }
+    #mealPlanShoppingListsDialog .meal-shopping-source [data-shopping-checked] {margin:0; accent-color:var(--shop-fill)}
+    :is(#shoppingViewsSection,#mealPlanShoppingListsDialog) .st-group .st-sources {
+        background:var(--shop-control-bg); color:var(--app-text); border-radius:9px;
+    }
+    :is(#shoppingViewsSection,#mealPlanShoppingListsDialog) .st-sources :is([data-pb=adjust],.st-edit-addition) {
+        color:var(--app-text); background:var(--shop-control-bg); border:var(--shop-line);
+    }
+    :is(#shoppingViewsSection,#mealPlanShoppingListsDialog) .st-sources .st-edit-addition {width:auto; justify-self:start; padding-inline:10px}
     #pantryReconcile header h2 {text-align:left;}
     #pantryReconcile .pb-body .pb-pick[hidden] {display:none;}
     #pantryReconcile .pb-result {flex-wrap:wrap;}

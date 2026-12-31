@@ -13,21 +13,25 @@ from . import assistant_workspace as workspace, entitlement_service as entitleme
 from . import meal_plan_service as planner
 from . import openai_usage_service as usage
 
+PANTRY_TABS = {"pantry_expired": "Expired", "pantry_soon": "Use Soon"}
 PAGES = {
     "home": "Home", "recipes": "Recipes", "cookbooks": "Cookbooks", "menus": "Menus",
     "shopping": "Shopping Lists", "pantry": "Pantry", "planner": "Meal Planner", "prices": "Compare Prices",
     "stores": "Stores", "rules": "Food Rules", "import": "Import", "scan": "Scan Products",
     "settings": "Settings", "support": "Feedback & Support", "activity": "Job Activity",
     "notifications": "Notifications", "billing": "Usage & Billing", "family": "Family Members",
+    "pantry_trash": "Pantry Trash", **PANTRY_TABS,
 }
 ALIASES = {"my shopping list": "shopping", "shopping list": "shopping", "cart": "shopping",
-           "meal plan": "planner", "my pantry": "pantry", "price comparison": "prices",
+           "meal plan": "planner", "my pantry": "pantry", "trash": "pantry_trash", "price comparison": "prices",
            "support": "support", "my recipes": "recipes", "my food rules": "rules"}
 _capacity = BoundedSemaphore(4)
 
 SYSTEM = """You are AI Pantry's personal assistant. Speak in the customer's language. Return only JSON:
 {"answer":"short, helpful plain text","page":"","action":null}. No markdown, URLs or HTML.
 Use only the supplied page keys. For an explicit navigation request set page to that destination.
+Pantry has pantry_expired (Expired) and pantry_soon (Use Soon) tabs. Link to the matching tab for
+one of these categories. Use pantry for mixed reports or a different date range.
 Use the current account snapshot for questions and personalized recommendations. Use the selected recipe
 for 'this recipe'. Counts may exceed the supplied sample. Don't claim complete coverage or invent facts.
 Use pantry_counts for exact dashboard totals. Use each item's lifecycle_status instead of inferring
@@ -45,6 +49,8 @@ Only for a clear user request to change something, propose ONE of these action o
 {"type":"pantry","items":[{"name":"rice","quantity":2,"unit":"lb","expiry":"YYYY-MM-DD"}]} to add new lots. Omit unknown expiry.
 {"type":"adjust_pantry","item":"pantry id","quantity":3} to set the final amount in the existing unit.
 {"type":"remove_pantry","item":"pantry id"} moves one requested item to Trash. Ask which lot if ambiguous.
+Never approximate a bulk removal with one lot from the sample. For a full expired-item cleanup,
+suggest the exact command "Move all expired items to Trash" for a reviewable preview.
 {"type":"favorite","recipe":"saved recipe id","value":true} to favorite or false to unfavorite.
 {"type":"ingredients","recipe":"saved recipe id"} adds missing ingredient names from a saved recipe.
 {"type":"plan","meals":[{"recipe":"saved recipe id","date":"YYYY-MM-DD","slot":"dinner","servings":4}],"shop":true}
@@ -166,13 +172,41 @@ def dinner_plan(text, facts, today):
     return dict(type="plan", shop=True, meals=meals)
 
 
-def direct(text):
+_TRASH_REQUEST = re.compile(
+    r"(?:please )?(?:(?:can|could|would|will) you |i (?:want|would like) (?:you )?to )?(?:please )?"
+    r"(?P<verb>move|send|put|trash|remove|delete|clear out) (?P<items>.+?)"
+    r"(?P<destination> (?:to|into|in) (?:the |my )?(?:pantry )?trash(?: bin)?)?"
+    r"(?:,? (?:please|with (?:a )?confirmation(?: first)?|after i confirm))?[.!?]*"
+)
+_EXPIRED_GROUP = re.compile(
+    r"(?:all (?:of )?)?(?:(?:the|my|our) )?"
+    r"(?:expired(?: (?:pantry )?(?:items|foods?|groceries|products|ingredients))?"
+    r"|(?:everything|(?:pantry )?items)(?: that(?:'s| have| are| has| is)?)? expired)"
+)
+
+
+def _trash_expired_request(text, history):
+    """Bulk cleanup requires an explicit command. Never use a sample or model-selected IDs."""
+    request = _TRASH_REQUEST.fullmatch(" ".join(text.casefold().replace("’", "'").split()))
+    if not request or (request["verb"] in {"move", "send", "put"} and not request["destination"]):
+        return False
+    # The source can come before or after "that have expired".
+    items = re.sub(r" (?:in|from) (?:(?:my|our|the) )?pantry\b", "", request["items"], count=1)
+    if _EXPIRED_GROUP.fullmatch(items):
+        return True
+    return bool(history and history[-1].get("page") == "pantry_expired"
+                and re.fullmatch(r"(?:all (?:of )?)?(?:them|those|these)(?: items| all)?", items))
+
+
+def direct(text, history=()):
+    if _trash_expired_request(text, history):
+        return dict(action=dict(type="trash_expired"), page="pantry_expired")
     command = re.fullmatch(r"(?:please )?(?:open|show|go to|navigate to|take me to) (?:the )?(.+?)[.!]?", text, re.I)
     if command:
         destination = command[1].casefold()
         key = ALIASES.get(destination) or next((k for k, label in PAGES.items() if label.lower() == destination), "")
         if key:
-            return dict(answer="Opening " + PAGES[key] + ".", page=key, navigate=True)
+            return _open_page(key)
     addition = re.fullmatch(r"(?:please )?add ([\w -]{1,60}) to (?:the |my )?shopping list[.!]?", text, re.I)
     if addition and not re.search(r"\d|\b(and|or|then|without|except|if|all|everything|ingredients|for|from)\b",
                                   addition[1], re.I):
@@ -180,14 +214,24 @@ def direct(text):
     return None
 
 
+def _open_page(key):
+    label = PAGES[key] + (" in Pantry" if key in PANTRY_TABS else "")
+    return dict(answer=f"Opening {label}.", page=key, navigate=True)
+
+
 # Keep the local shortcut limited to inventory-wide questions. Named foods, locations,
 # recipes and change requests need the regular assistant and its action review.
+_VIEW_REQUEST = re.compile(
+    r"^(?:please )?(?:(?:can|could|would|will) you )?(?:please )?"
+    r"(?:(?:(?:can|could|may) i|i (?:want|would like|d like) to|let me) )?"
+    r"(?:(?P<open>open|go to|navigate to|take me to|switch to)|show(?: me)?|pull up|see|view) "
+)
 _INVENTORY_WORDS = frozenset("""
     a about all already am and any anything are at be by can could currently day days do does
     during for from get give going got has have how i in is it its list many me my need needs
     next now of on or our over please right s should show tell that the their there these this
     to up we were what which will with within you
-    inventory pantry item items food foods groceries ingredient ingredients products stock stuff
+    inventory pantry tab view section item items food foods groceries ingredient ingredients products stock stuff
     date dates due expire expires expired expiring expiration expiry overdue past soon use used
     close near coming bad go freeze throw out away toss discard today tomorrow week seven 7
 """.split())
@@ -229,6 +273,13 @@ def _date_window(query, today):
 def pantry_dates(text, today, history):
     """Answer inventory-wide date questions from the full Pantry view, independent of the model sample."""
     query = " ".join(re.findall(r"\w+", text.casefold()))
+    view = _VIEW_REQUEST.match(query)
+    if view:
+        query = query[view.end():]
+        if history and re.fullmatch(r"(?:them|those|these|that|the)(?: items| tab| list)?(?: in (?:my )?pantry)?", query):
+            last = history[-1].get("page")
+            if last in PANTRY_TABS:
+                return _open_page(last)
     if history and re.fullmatch(r"(?:and )?(?:what about |how about )?(?:this week|today|tomorrow)", query):
         previous = history[-1]["question"].casefold()
         if re.search(r"\b(expir\w*|use soon|throw (?:out|away))\b", previous):
@@ -243,13 +294,20 @@ def pantry_dates(text, today, history):
         return None
     if discard and not re.search(r"\b(what|which|anything|any|how many)\b", query):
         return None
+    # A tab represents a single dashboard category, never a custom date range.
+    window = _date_window(query, today)
+    page = "pantry"
+    if not discard and not window and bool(expired) != bool(soon):
+        page = "pantry_expired" if expired else "pantry_soon"
+    navigate = bool(view and page in PANTRY_TABS and not re.search(r"\bhow\b", query))
+    if navigate and (view["open"] or "tab" in query.split()):
+        return _open_page(page)
     rows = workspace.pantry_rows(today)
     past, upcoming = workspace.pantry_groups(rows)
     sections = []
     if expired or discard:
         sections.append(_date_list("Expired", past))
     if soon or discard:
-        window = _date_window(query, today)
         if window:
             start, end = (d.isoformat() for d in window)
             due = [row for row in rows if start <= row["lifecycle_status"].get("target_date", "") <= end]
@@ -264,11 +322,11 @@ def pantry_dates(text, today, history):
             sections.append(_date_list("Use Soon", upcoming))
     if discard:
         sections.append("These are Pantry date reminders. The dates alone don’t tell me what you need to throw out.")
-    return dict(answer="\n\n".join(sections), page="pantry")
+    return dict(answer="\n\n".join(sections), page=page, navigate=navigate)
 
 
 def respond(uid, today, page, selected, history, text, photo):
-    local = None if photo else direct(text) or pantry_dates(text, today, history)
+    local = None if photo else direct(text, history) or pantry_dates(text, today, history)
     if local:
         return local
     if not os.getenv("OPENAI_API_KEY", "").strip():
@@ -297,6 +355,8 @@ def respond(uid, today, page, selected, history, text, photo):
     action = result.get("action")
     if not isinstance(action, dict):
         action = None
+    elif action.get("type") == "trash_expired":
+        return dict(answer='To review every expired item first, ask “Move all expired items to Trash.”', page="pantry_expired")
     elif combined_plan(text) and not complete_plan(action, text):
         return dict(answer="I couldn't prepare the full schedule and shopping list together. Which saved recipes, dates and servings should I use?", page="planner")
     elif action.get("type") == "ticket" and not re.search(r"support|ticket|report|human|staff", text, re.I):

@@ -187,6 +187,7 @@ def test_receipt_survives_consumption(purchases):
                 purchase_quantity=3,
                 purchase_unit="each",
                 purchase_price="2.50",
+                store_section="PRODUCE",
                 quantity=3,
             ),
             merge_existing=False,
@@ -197,6 +198,7 @@ def test_receipt_survives_consumption(purchases):
     receipt = groups(c)[-1]
     (apple,) = receipt["lines"]
     assert apple["amount"] == "3" and apple["purchase_price"] == "2.50"
+    assert apple["store_section"] == "PRODUCE"
     (row,), apply = review(c, "pantry", apple)
     assert row["status"] == "imported"
     post(c, dict(apply, entries=[lot(row)]), 400)
@@ -295,3 +297,75 @@ def test_pantry_validation_and_batch_details(purchases):
         assert broth["status"] == "frozen" and broth["frozen_date"] == frozen["date"]
         assert broth["store"] == "Market" and broth["history_origin"] == frozen["uid"]
         assert lemon["quantity"] == 4 and lemon["unit"] == "each"
+
+
+def test_purchase_insights_browser(shop):
+    """Use signed-in receipt snapshots, including duplicate lines and incomparable prices."""
+    records, items = [], []
+
+    def receipt(day, store, entries, currency="USD"):
+        rid = f"visit{len(records)}"
+        records.append(dict(receipt_id=rid, store_name=store, purchase_date=day, currency_code=currency,
+                            status="added", added_count=len(entries), pasted_text="Whole Milk and groceries"))
+        for name, qty, price, unit in entries:
+            items.append(dict(id=f"line{len(items)}", ingredient_name=name, product_name=name, quantity=1,
+                              source="receipt", source_receipt_id=rid, purchase_quantity=qty, purchase_unit=unit,
+                              currency=currency, store=store, purchase_price=price))
+
+    receipt("2026-06-28", "Meijer", [("Whole Milk", 2, "6.50", ""), ("Green Onions", 1, "0.89", ""),
+                                     ("Green Onions", 1, "0.79", ""), ("Baked Beans", 3, "5.25", "each")])
+    receipt("2026-06-18", "Kroger", [("Whole Milk", 1, "3.75", ""), ("Green Onions", 1, None, ""),
+                                     ("Honey Ham", 1, None, "")])
+    receipt("2026-05-30", "Meijer", [("whole   milk", 1, "3.50", ""), ("Baked Beans", 2, "3.00", "each")])
+    receipt("2026-05-22", "ALDI", [("Whole Milk", 2, "4.00", "liter"), ("Honey Ham", 2, None, "")])
+    receipt("2026-05-10", "Market", [("Whole Milk", 1, "5.20", "")], currency="CAD")
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        pantry.save_receipt_history({"receipts": records})
+        pantry.save_pantry_inventory({"items": items})
+    cookie = shop.client.get_cookie(shop.app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).parent / "browser" / "purchase_insights.cjs"
+    result = run_browser(shop.app, f"require({json.dumps(str(script.resolve()))})",
+                         dict(cookie=dict(name=cookie.key, value=cookie.value)))
+    assert result == {"errors": []}
+
+
+def test_purchase_spending_browser(shop):
+    """Spending reconciles to dated receipts without mixing currencies, uploads or linked trips."""
+    records, items = [], []
+
+    def receipt(date, store, total, entries, currency="USD"):
+        rid = f"spend{len(records)}"
+        records.append(dict(receipt_id=rid, store_name=store, purchase_date=date, created_at="2026-06-12",
+                            receipt_total=total, currency_code=currency, status="added", added_count=len(entries),
+                            pasted_text=f"Receipt {rid}"))
+        for name, section, amount in entries:
+            items.append(dict(id=f"line{len(items)}", ingredient_name=name, quantity=1, store_section=section,
+                              source="receipt", source_receipt_id=rid, purchase_quantity=2,
+                              currency=currency, store=store, purchase_price=amount))
+
+    receipt("2026-06-28", "Meijer", "11.50", [("Milk", "DAIRY & EGGS", "6.50"), ("Apples", "PRODUCE", "4")])
+    receipt("2026-06-28", "Meijer", "11.50", [])  # Link the scan to its already itemized purchase.
+    receipt("2026-06-24", "Kroger", None, [("Oranges", "PRODUCE", "2.15"), ("Bread", "BAKERY", None)])
+    receipt("2026-06-17", "ALDI", "5.00", [])
+    receipt("2026-06-15", "Market", None, [])
+    receipt("2026-06-09", "Market", "44", [], "CAD")
+    receipt("2026-06-03", "Market", "13", [], "")
+    receipt("2026-05-31", "Meijer", "10", [("Fish", "MEAT & SEAFOOD", "12")])
+    receipt("2025-11-11", "Meijer", "4", [])
+    receipt("", "Market", "99", [])
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        pantry.save_receipt_history({"receipts": records})
+        pantry.save_pantry_inventory({"items": items})
+    c = shop.client
+    with c.session_transaction() as auth:
+        auth.update(user_id="user-a", admin_csrf="test")
+    dataset = groups(c)
+    scan = next(g for g in dataset if g["text"] == "Receipt spend1")
+    post(c, dict(action="purchase_receipt_link", receipt=scan["group"], purchase=scan["matches"][0], link=True))
+    cookie = c.get_cookie(shop.app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).parent / "browser" / "purchase_spending.cjs"
+    result = run_browser(shop.app, f"require({json.dumps(str(script.resolve()))})",
+                         dict(cookie=dict(name=cookie.key, value=cookie.value)))
+    assert result == {"errors": []}

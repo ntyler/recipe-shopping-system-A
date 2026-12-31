@@ -15,6 +15,9 @@ If you edit on two devices at once, review the other device's text and photo, th
 ## Try it
 
 - “Which items in my pantry are expired?”
+- “Show me my expired items.”
+- “Open the Use Soon tab in my pantry.”
+- “Move all expired items in my pantry to Trash.”
 - “What expires this week?”
 - “Take me to my food rules.”
 - “What is expiring soon? What can I make with it?”
@@ -39,6 +42,12 @@ Pending previews expire after 15 minutes or a new message in the same chat. The 
 ## How recommendations work
 
 The assistant uses the same **Expired** and **Use Soon** categories as the Pantry dashboard. It counts the full inventory and lists up to 30 matches per category. Use Soon includes items due today or in the next three days, plus freeze-by reminders and items marked Frozen late. A missed freeze-by date alone does not make an item expired.
+
+Ask to see one category to open its Pantry tab directly. Questions like “What's expiring soon?” keep the current page open and include an **Open Use Soon** button. You can also follow up with “Show me those items.” Reports covering both categories or a specific date range link to Pantry without selecting a tab.
+
+Ask “Move all expired items to Trash” or follow an Expired report with “Move them all to Trash.” The assistant lists every batch on the **Expired** tab, including batches outside your current filters. Review the quantities, storage locations and dates, then choose **Move to Trash** or **Cancel**. This always requires confirmation. If the inventory or local date changes, request a new preview.
+
+The move leaves **Use Soon** items and food-waste totals unchanged. Use **Open Pantry Trash** to restore items within the period shown in the preview. You can also undo the batch from the conversation when **Undo** is available.
 
 For a date range, “this week” means today through Sunday. The assistant lists use-by dates and freeze-by reminders separately. Questions about what to throw out show already expired items separately from upcoming reminders. Asking for this report leaves your inventory unchanged.
 

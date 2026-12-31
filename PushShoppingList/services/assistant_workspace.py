@@ -9,7 +9,7 @@ import re
 from flask import g
 
 from . import entitlement_service as entitlements, food_profiles_service, food_rules_service as food
-from . import history_workspaces as history, meal_plan_service as planner, pantry_service as pantry
+from . import history_workspaces as history, meal_plan_service as planner, pantry_cleanup, pantry_service as pantry
 from . import recipe_edit_service as editor, recipe_library_cart, recipe_library_plan as schedule
 from . import shopping_list_service as shopping, workspace_history
 from .file_lock_service import workspace_write_lock
@@ -30,10 +30,12 @@ def profile():
     return ", ".join(names), fingerprint([household.selection, household.expand(household.selection)])
 
 
-def pantry_rows(today):
+def pantry_rows(today, inventory=None):
     """Use the status on each Pantry card, without loading images or receipt details."""
+    if inventory is None:
+        inventory = pantry.load_pantry_inventory()
     return [dict(item, lifecycle_status=pantry.pantry_item_lifecycle_status(item, today))
-            for item in pantry.load_pantry_inventory()["items"]]
+            for item in inventory["items"]]
 
 
 def pantry_groups(rows):
@@ -240,7 +242,8 @@ def change(action, today, seed, *, expected=None):
     """Recompute previews under the same locks used for saved changes. Never accept a client patch."""
     kind = action.get("type")
     if not isinstance(kind, str) or kind not in {
-            "plan", "add_list", "ingredients", "pantry", "adjust_pantry", "remove_pantry", "favorite", "ticket"}:
+            "plan", "add_list", "ingredients", "pantry", "adjust_pantry", "remove_pantry", "trash_expired",
+            "favorite", "ticket"}:
         raise ValueError("I can guide you through this change in the app.")
     if kind in {"add_list", "ingredients"}:
         entitlements.check_endpoint("main_bp.meal_plan_shopping_add_route")
@@ -291,6 +294,23 @@ def _change(kind, action, today, seed, expected):
                 ingredient_name=name, quantity=count, unit=unit, source="manual", expiration_date=expires)))
             lines.append(f"{name} · {count:g} {unit}".rstrip() + (f" · Expires {expires}" if expires else ""))
         title = "Add pantry items"
+    elif kind == "trash_expired":
+        area, page = "pantry", "pantry_trash"
+        before = history.read(area)
+        removal, _ = pantry_groups(pantry_rows(today, before))
+        if not removal:
+            raise ValueError("There are no expired items in your Pantry to move to Trash.")
+        # Bind confirmation to this exact inventory, local day and set of lots.
+        source = [before.revision, today.isoformat(), [row["id"] for row in removal]]
+        count = len(removal)
+        title = f"Move {count} expired item{'s' if count != 1 else ''} to Trash"
+        lines = []
+        for row in removal:
+            name = row["ingredient_name"] or row.get("product_name") or "Unnamed item"
+            amount = f"{row['quantity']} {row['unit']}".strip()
+            location = pantry.storage_location_label(row["storage_location"])
+            life = row["lifecycle_status"]
+            lines.append(f"{name} · {amount} · {location} · {life['target_label']} {life['target_date']}")
     elif kind in {"adjust_pantry", "remove_pantry"}:
         area, page = "pantry", "pantry"
         before = history.read(area)
@@ -304,6 +324,7 @@ def _change(kind, action, today, seed, expected):
             lines.append("Expires " + item["expiration_date"])
         if kind == "remove_pantry":
             title = "Move pantry item to Trash"
+            removal = [item]
         else:
             title = "Update pantry quantity"
             count = _number(action.get("quantity"))
@@ -323,8 +344,12 @@ def _change(kind, action, today, seed, expected):
         source = None
 
     preview = dict(title=title, lines=lines, page=page, profile=label)
-    if kind == "remove_pantry":
+    if kind in {"remove_pantry", "trash_expired"}:
         preview["confirm"] = "Move to Trash"
+    if kind == "trash_expired":
+        days = pantry_cleanup.RETENTION_DAYS
+        preview["notice"] = (f"Restore from Pantry Trash for {days} day{'s' if days != 1 else ''}. "
+                             "This won’t count as food waste.")
     digest = fingerprint([preview, revision, source, food_profiles_service.read_document()])
     if expected is None:
         return preview, digest
@@ -360,15 +385,16 @@ def _change(kind, action, today, seed, expected):
             result = pantry.update_pantry_item(item["id"], {"quantity": count}, expected_revision=before.revision)
             if not result["ok"]:
                 raise ValueError(result["error"])
-        elif kind == "remove_pantry":
-            from . import pantry_cleanup
+        elif kind in {"remove_pantry", "trash_expired"}:
             pantry_cleanup.apply(dict(action="remove", kind="correction", revision=before.revision,
-                                      items=[dict(id=item["id"], quantity=item["quantity"])]))
+                                      items=[dict(id=row["id"], quantity=row["quantity"]) for row in removal]))
         else:
             shopping.add_items(lines)
         history.capture(area, title, before, history.read(area), {})
     if kind == "plan":
         return "Meal plan saved." + (" Current shopping list updated." if cart is not None else "")
+    if kind == "trash_expired":
+        return f"Moved {count} expired item{'s' if count != 1 else ''} to Pantry Trash."
     return {"pantry": "Added to your pantry.", "favorite": "Favorites updated.",
             "adjust_pantry": "Pantry quantity updated.", "remove_pantry": "Moved to Pantry Trash."}.get(
                 kind, "Added to your current shopping list.")

@@ -39,10 +39,13 @@
         const url=new URL(api+query,location.origin);
         url.searchParams.set("viewer_user_id",viewer);
         const response=await fetch(url,{cache:"no-store",...body&&{
-            method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...body,revision:data.revision})
+            method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({revision:data.revision,...body})
         }});
-        const json=await response.json();
-        if (!response.ok || !json.ok) throw Error(json.error || "Couldn’t load personal profiles.");
+        const json=await response.json().catch(()=>{
+            throw Error("Couldn’t verify the profile request. Check your connection and reopen profiles before retrying.");
+        });
+        if (!response.ok || !json.ok) throw Object.assign(Error(json.error || "Couldn’t load personal profiles."),{status:response.status});
+        if (json.saved && response.headers.get("X-Edit-History")==="unavailable") json.historyUnavailable=true;
         return json;
     }
     function page(title,body,action,submit) {
@@ -55,7 +58,7 @@
             if (submit) run(submit);
         };
         if (!dialog.open) dialog.showModal();
-        else find("header button").focus();
+        else find("header button").focus({preventScroll:true});
     }
     async function run(fn) {
         if (pending) return;
@@ -73,14 +76,18 @@
             pending=false;
         }
     }
-    async function save(payload) {
-        if (hasDraft()) throw Error("Finish or discard your rule edits before switching profiles.");
-        await request(payload);
+    function announceChange() {
         if (window.BroadcastChannel) {
             const channel = new BroadcastChannel("pantry-food-rules");
             channel.postMessage("changed");
             channel.close();
-        } else notifyFoodRuleChange();
+        } else if (typeof notifyFoodRuleChange==="function") notifyFoodRuleChange();
+        else window.dispatchEvent(new Event("pantry-food-rules"));
+    }
+    async function save(payload) {
+        if (hasDraft()) throw Error("Finish or discard your rule edits before switching profiles.");
+        await request(payload);
+        announceChange();
         if (editing && payload.action==="edit") return refreshPicker();
         dialog.close();
         // A full reload would discard unsaved recipe and Quick Edit changes.
@@ -123,6 +130,7 @@
             el.disabled=e.target.checked||el.dataset.fixed==="true";
     });
     function choose(ids=data.selected) {
+        directory?.abort();
         back=null;
         page("Shopping for",`<p>Choose who you're shopping for. Use the pencil to edit a profile or the heart icon to manage food rules and health.</p>
             ${picker(ids,"",true,true)}
@@ -216,17 +224,62 @@
             !window.confirm("Discard unsaved changes to food rules and health?")) return;
         returnToPicker();
     }
-    function manage() {
+    let directory;
+    dialog.addEventListener("close",()=>directory?.abort());
+    function subpage(...args) {
+        const form=find("form"), previous=back, top=find(".pp-body").scrollTop;
+        const focus=document.activeElement;
+        back=()=>{
+            dialog.replaceChildren(form);
+            back=previous;
+            find(".pp-body").scrollTop=top;
+            (form.contains(focus)?focus:find("header button")).focus({preventScroll:true});
+        };
+        page(...args);
+    }
+    async function refreshDirectory(state,notice,operation) {
+        try {
+            if (operation) announceChange();
+            if (["archive","restore"].includes(operation)) {
+                await window.familyMembersSettings?.historyChanged();
+            }
+            data=await request();
+            heading(data);
+            if (document.querySelector("#rulesCard .pp-ready")) {
+                await refreshLazySection("rules",{cacheBust:true});
+            }
+        } catch (error) {
+            if (!operation) throw error;
+            directory.abort();
+            back=null;
+            page("Personal profiles",`<p>${esc(notice)} Reopen Personal profiles to refresh the view.</p>`);
+            return;
+        }
+        manage({...state,notice});
+    }
+    function manage(state={}) {
+        directory?.abort();
+        directory=new AbortController();
         back=choose;
         const owner=person("me");
-        page("Personal profiles",`<p>Family members can have their own rules and private health links. Dietary profiles group a person’s rules.</p>
-            <div class="pp-actions">${button("create","＋ Add person")}<a data-family-settings-link href="/settings/family-members">Family members & portions</a></div>
+        const owned=new Map();
+        for (const rule of data.records) owned.set(rule.owner,(owned.get(rule.owner)||0)+1);
+        const ruleCount=id=>owned.get(id)===1?"1 owned rule":(owned.get(id)||0)+" owned rules";
+        page("Personal profiles",`<div class="pp-actions pp-individual">${button("create","＋ Add person")}<a data-family-settings-link href="/settings/family-members">Family members & portions</a></div>
             ${owner.planner_id?`<p>My Profile in Meal Planner · ${esc(owner.planner_name)} ${button("link","Unlink")}</p>`:""}
-            ${data.people.map(p=>`<div class="pp-record"><strong>${esc(p.avatar||"")} ${esc(p.name)}</strong>
-                <small>${p.archived?"Archived · ":""}${esc(p.relationship||"")} · ${data.records.filter(r=>r.owner===p.id).length} owned rules</small>
-                <div class="pp-actions">${!p.archived?button("use","Switch to",p.id)+button("edit","Edit",p.id)+button("duplicate","Duplicate",p.id):""}
+            <div class="pp-filters"><input type="search" placeholder="Search profiles" aria-label="Search profiles">
+            <select aria-label="Profile status"><option value="all">All profiles</option><option value="active">Active</option><option value="archived">Archived</option></select></div>
+            <div class="pp-result" role="status">${esc(state.notice)}</div>
+            <div class="pp-directory">${data.people.map(p=>`<div class="pp-record" data-profile-id="${esc(p.id)}">
+                <button type="button" role="checkbox" data-pp-pick aria-label="Select ${esc(p.name)}" aria-checked="false" hidden></button>
+                <strong>${esc(p.avatar||"")} ${esc(p.name)}</strong>
+                <small>${[p.archived?"Archived":"",esc(p.relationship),ruleCount(p.id)].filter(Boolean).join(" · ")}</small>
+                <div class="pp-actions pp-individual">${!p.archived?button("use","Switch to",p.id)+button("edit","Edit",p.id)+button("duplicate","Duplicate",p.id):""}
                 ${!owner.planner_id&&!p.archived&&p.id!=="me"&&!data.records.some(r=>r.owner===p.id)&&!p.relationship&&!p.avatar?button("link","This is me",p.id):""}
-                ${p.id==="me"?"":button(p.archived?"restore":"archive",p.archived?"Restore":"Archive",p.id)}</div></div>`).join("")}`);
+                ${p.id==="me"?"":button(p.archived?"restore":"archive",p.archived?"Restore":"Archive",p.id)}</div></div>`).join("")}</div>
+                <p data-pp-empty hidden>No matching profiles.</p>`);
+        bindProfileSelection({dialog,data,state,signal:directory.signal,esc,request,subpage,run,hasDraft,
+            available:()=>!pending && dialog.open,rulePicker,refresh:refreshDirectory});
     }
     function rulePicker(owner,ids) {
         return `<fieldset><legend>Rules</legend>${button("toggle","Select all")}
@@ -328,7 +381,7 @@
             choose();
             if (data.single) startEditing(data.single,"quick-rules");
         },
-        switch:()=>choose(), manage, lists, barcode, assign, inspect,
+        switch:()=>choose(), manage:()=>manage(), lists, barcode, assign, inspect,
         "quick-edit":id=>startEditing(id,"quick-edit"),
         "quick-rules":id=>startEditing(id,"quick-rules"),
         rules:openRules,

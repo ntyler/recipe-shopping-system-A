@@ -1,12 +1,14 @@
 <template id="shoppingListTemplate">
-    <div class="sl-filter">
-        <input type="search" placeholder="Search shopping list" aria-label="Search shopping list">
-        <select aria-label="Sort shopping list"><option value="">List order</option>
-            <option value="asc">Name A–Z</option><option value="desc">Name Z–A</option></select>
-        <span class="sl-display"></span>
+    <div class="sl-search-row">
+        <div class="sl-filter">
+            <label class="sl-search">{{ shell.svg_icon("search") }}<input type="search" placeholder="Search shopping list" aria-label="Search shopping list"></label>
+            <select aria-label="Sort shopping list"><option value="">List order</option>
+                <option value="asc">Name A–Z</option><option value="desc">Name Z–A</option></select>
+            <span class="sl-display"></span>
+        </div>
+        <div class="sl-meta"><span role="status"></span>
+            <button type="button" data-fold>Collapse all</button></div>
     </div>
-    <div class="sl-meta"><span role="status"></span>
-        <button type="button" data-fold>Collapse all</button></div>
     <div class="sl-notices" role="status"></div>
     <div id="sectionView" data-st-list="current" data-st-ready="1">
         <div class="items-title-row">

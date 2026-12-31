@@ -18,6 +18,7 @@
     const pages = {
         recipes:"recipesPage", menus:"menusPage", cookbooks:"cookbooksCard", shopping:"shoppingViewsSection",
         pantry:"aiPantrySection", planner:"mealPlannerPage", stores:"storesPage", prices:"priceComparisonPage",
+        pantry_expired:"aiPantryExpired", pantry_soon:"aiPantryUseSoon", pantry_trash:"aiPantryTrash",
         home:"appPageHeader", import:"importPage", settings:"settingsProfilePanel", support:"settingsFeedbackPanel",
         notifications:"settingsNotificationsPanel", billing:"settingsUsageBillingPanel",
         activity:"jobActivitySection", family:"settingsFamilyMembersPanel"
@@ -68,6 +69,7 @@
     }
     function currentPage() {
         const target = location.hash.slice(1) || document.querySelector(".app-sidebar .app-nav-link.is-active")?.dataset.appNavTarget;
+        if (target?.startsWith("aiPantry")) return "pantry";
         return Object.keys(pages).find(k => pages[k] === target) || (recipe() ? "recipes" : "home");
     }
     function context() {
@@ -303,6 +305,15 @@
         }
         if (!Object.hasOwn(pages, key)) return;
         const target = pages[key];
+        if (key.startsWith("pantry_")) {
+            if (document.getElementById("pantryPage") && typeof openAiPantryPanel === "function") {
+                openAiPantryPanel({targetId:target}).then(context)
+                    .catch(() => alertUser("Couldn't open Pantry. Please try again."));
+            } else {
+                location.assign("/pantry#" + target);
+            }
+            return;
+        }
         const link = document.querySelector('[data-app-nav-target="'+target+'"],[data-settings-target="'+target+'"]');
         if (!reload && link) link.click();
         else if (reload || !document.getElementById(target)) {
@@ -381,14 +392,30 @@
     function preview(turn, answer) {
         const box = element("div","","aa-preview");
         box.append(element("strong",turn.preview.title),element("small","Shopping for " + turn.preview.profile));
-        const list = element("ul");
-        for (const line of turn.preview.lines) list.append(element("li",line));
-        box.append(list);
+        const lines = turn.preview.lines;
+        const list = entries => {
+            const ul = element("ul");
+            for (const line of entries) ul.append(element("li",line));
+            return ul;
+        };
+        if (turn.page === "pantry_trash" && lines.length > 4) {
+            const remaining = lines.length - 4;
+            const more = element("details","","aa-removals");
+            more.append(element("summary", remaining+" more item"+(remaining===1 ? "" : "s")), list(lines.slice(4)));
+            box.append(list(lines.slice(0,4)), more);
+        } else {
+            box.append(list(lines));
+        }
+        if (turn.state === "pending" && turn.preview.notice) box.append(element("small",turn.preview.notice));
         if (turn.state === "pending") {
             const decide = decision => run(decision === "confirm" ? "Applying changes…" : "Cancelling…", async () => {
                 const result = await request("/decision",{id:turn.id, decision, today:today()});
                 await load(state.chat);
-                if (result.applied) changed(state.turns.at(-1)?.receipt);
+                if (result.applied) {
+                    const receipt = state.turns.find(t => t.id === turn.id)?.receipt;
+                    // Large cleanups may exceed the journal limit but still update Pantry.
+                    changed(receipt?.[0] || (turn.page === "pantry_trash" ? "pantry" : ""));
+                }
             });
             const actions = element("div","","aa-options");
             actions.append(button(turn.preview.confirm || (turn.page === "support" ? "Send ticket" : "Confirm"), () => decide("confirm"),"aa-primary"),
@@ -401,12 +428,12 @@
         }
         answer.append(box);
     }
-    function changed(receipt,result) {
+    function changed(area,result) {
         document.dispatchEvent(new Event("notifications:changed"));
         document.dispatchEvent(new Event("assistant:changed"));
         const planner = document.getElementById("mealPlannerPage");
         if (planner) planner.dataset.mealPlannerStale = "1";
-        if (receipt) window.workspaceHistory?.refreshArea?.(receipt[0], result || {cart:receipt[0]==="planner"})
+        if (area) window.workspaceHistory?.refreshArea?.(area, result || {cart:area==="planner"})
             .catch(() => alertUser("Your change was saved. Reopen the page to refresh the view."));
     }
     function draw() {
@@ -433,7 +460,7 @@
                     const [area,record,id] = turn.receipt;
                     const response = await request("?area="+encodeURIComponent(area),{id,record,direction:"undo"},"/api/edit-history");
                     await load(state.chat);
-                    changed(turn.receipt,response.result);
+                    changed(area,response.result);
                 })));
             }
             if (options.childElementCount) answer.append(options);
@@ -556,7 +583,7 @@
             const result = await request("/message",data);
             resetComposer();
             await load(result.chat, true);
-            if (result.applied) changed(state.turns.at(-1)?.receipt);
+            if (result.applied) changed(state.turns.at(-1)?.receipt?.[0]);
             if (result.navigate) navigate(result.navigate);
         }).then(() => {if (!panel.hidden && !mobile.matches) input.focus();});
     };

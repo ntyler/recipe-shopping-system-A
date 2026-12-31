@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {chromium} = require(process.argv[1]);
-const {cookie, phoneCookie, otherCookie, screens} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const {cookie, phoneCookie, otherCookie, screens, scenario} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
 const base = process.argv[2];
 
 (async () => {
@@ -45,9 +45,9 @@ const base = process.argv[2];
         if (url.pathname === "/api/device-status") return route.fulfill({json:{ok:true}});
         return route.continue();
     }
-    async function savedClick(target) {
+    async function savedClick(target, matches = () => true) {
         const saved = target.page().waitForResponse(res => res.url() === base+"/account/preferences"
-            && res.request().method() === "POST" && res.ok());
+            && res.request().method() === "POST" && res.ok() && matches(res.request().postDataJSON().changes));
         await target.click();
         await (await saved).finished();
     }
@@ -86,6 +86,40 @@ const base = process.argv[2];
         await button("Send message").click();
         await panel.locator(".aa-question").filter({hasText:text}).waitFor();
     }
+    async function expectPantryTab(devicePage, tab, hash) {
+        await devicePage.locator('#aiPantrySection [data-tab="'+tab+'"][aria-pressed=true]').waitFor();
+        assert.equal(new URL(devicePage.url()).hash, hash);
+    }
+    async function confirmTrash() {
+        await say("Open the expired tab");
+        await expectPantryTab(page, "expired", "#aiPantryExpired");
+        await say("Move all expired items in my pantry to the trash");
+        await button("Move to Trash").waitFor();
+        assert.equal(await panel.locator(".aa-preview li:visible").count(), 4);
+        const count = (tab,n) => page.locator('#aiPantrySection [data-tab="'+tab+'"] span')
+            .filter({hasText:new RegExp("^"+n+"$")}).waitFor();
+        await count("expired",13);
+        await count("trash",0);
+        await shot("review-trash");
+        await page.setViewportSize({width:390,height:844});
+        await shot("review-trash-mobile");
+        const more = panel.locator(".aa-removals summary");
+        await more.click();
+        assert.equal(await panel.locator(".aa-preview li:visible").count(), 13);
+        await more.click();
+        await page.setViewportSize({width:1600,height:960});
+        await button("Move to Trash").click();
+        await panel.getByText("Moved 13 expired items to Pantry Trash.").waitFor();
+        await count("expired",0);
+        await count("trash",13);
+        await button("Open Pantry Trash").click();
+        await expectPantryTab(page, "trash", "#aiPantryTrash");
+        await shot("moved-to-trash");
+        await button("Undo").click();
+        await panel.getByText("Change undone.").waitFor();
+        await count("expired",13);
+        await count("trash",0);
+    }
     try {
         await page.goto(base+"/");
         await page.locator(".app-sidebar [data-open-assistant]").waitFor();
@@ -96,18 +130,33 @@ const base = process.argv[2];
         await page.locator(".app-sidebar [data-open-assistant]").click();
         await panel.locator(".aa-prompts button").first().waitFor();
         await panel.getByText("Pantry · 13 expired · 0 marked Use Soon").waitFor();
+        if (scenario === "trash") {
+            await confirmTrash();
+            console.log(JSON.stringify({errors}));
+            return;
+        }
         await shot("welcome");
-        await say("Take me to my pantry");
-        await page.locator("#aiPantrySection").waitFor();
+        await say("Show me my expired items");
+        await expectPantryTab(page, "expired", "#aiPantryExpired");
         await page.locator('#aiPantrySection [data-tab="expired"] span').filter({hasText:/^13$/}).waitFor();
         assert.equal(await page.locator('#aiPantrySection [data-tab="soon"] span').textContent(), "0");
+        await shot("open-expired");
+        await say("Open the Use Soon tab in my pantry");
+        await expectPantryTab(page, "soon", "#aiPantryUseSoon");
+        await shot("open-soon");
         await say("which items in my pantry are expired");
         await panel.locator(".aa-answer").last().filter({hasText:"Expired · 13 items"}).waitFor();
+        await expectPantryTab(page, "soon", "#aiPantryUseSoon");
+        await button("Open Expired").last().click();
+        await expectPantryTab(page, "expired", "#aiPantryExpired");
         await say("what will I have to throw out this week?");
         await panel.locator(".aa-answer").last().filter({hasText:"Expired · 13 items"}).waitFor();
         await shot("pantry-dates");
         await say("What is expiring soon?");
         await panel.locator(".aa-answer").last().filter({hasText:"Use Soon · 0 items"}).waitFor();
+        await expectPantryTab(page, "expired", "#aiPantryExpired");
+        await button("Open Use Soon").last().click();
+        await expectPantryTab(page, "soon", "#aiPantryUseSoon");
         await say("Plan dinners and shop");
         await button("Confirm").waitFor();
         await shot("plan");
@@ -124,11 +173,14 @@ const base = process.argv[2];
         await button("Close assistant").click();
         await page.locator(".assistant-shortcut").click();
         await button("Chat history").click();
-        await savedClick(panel.locator(".aa-chat").filter({hasText:"Take me to my pantry"}));
+        await savedClick(panel.locator(".aa-chat").filter({hasText:"Show me my expired items"}));
         await panel.getByText("Change undone.").waitFor();
         // Restore the selected older chat, even though the milk chat is more recent.
         await page.reload();
         await panel.getByText("Change undone.").waitFor();
+        await expectPantryTab(page, "soon", "#aiPantryUseSoon");
+        await button("Open Expired").first().click();
+        await expectPantryTab(page, "expired", "#aiPantryExpired");
         assert.equal(await page.locator(".assistant-shortcut").getAttribute("aria-expanded"), "true");
         assert.equal(await panel.locator("textarea").evaluate(el => el === document.activeElement), false);
         await page.close();
@@ -147,7 +199,9 @@ const base = process.argv[2];
         await phone.goto(base+"/");
         const companion = phone.locator("#aiAssistant");
         await companion.locator("[data-turns]").getByText("Plan dinners and shop").waitFor();
-        await savedClick(companion.locator("[data-close]"));
+        await savedClick(companion.getByRole("button", {name:"Open Expired", exact:true}).first());
+        await expectPantryTab(phone, "expired", "#aiPantryExpired");
+        assert.ok(await companion.isHidden());
         await page.evaluate(() => window.assistantPreferences.refresh());
         assert.ok(await panel.isHidden());
         await page.reload();
@@ -212,7 +266,7 @@ const base = process.argv[2];
         // An incoming chat change must not move a draft to a different conversation.
         await panel.locator("textarea").fill("Unsent draft");
         await companion.locator("[data-history]").click();
-        await savedClick(companion.locator(".aa-chat").filter({hasText:"Take me to my pantry"}));
+        await savedClick(companion.locator(".aa-chat").filter({hasText:"Show me my expired items"}));
         await page.evaluate(() => window.assistantPreferences.refresh());
         assert.ok(await panel.getByText(/Cancelled/).isVisible());
         assert.equal(await panel.locator("textarea").inputValue(), "Unsent draft");
@@ -226,18 +280,23 @@ const base = process.argv[2];
             localStorage.setItem("ai-pantry.assistant.user-b.open", "no");
             localStorage.setItem("ai-pantry.assistant.user-b.chat", "");
         });
+        // Unload the old workspace before replacing its session so deferred
+        // history and pantry requests cannot run under the other account.
+        const returnURL = page.url();
+        await page.goto("about:blank");
         await context.addCookies([{...otherCookie,url:base}]);
         const imported = page.waitForResponse(res => res.url() === base+"/account/preferences"
             && res.request().method() === "POST" && res.request().postDataJSON().changes.assistant_open === false);
-        await page.reload();
+        await page.goto(returnURL);
         assert.equal(await panel.getAttribute("data-user"), "user-b");
         assert.ok(await panel.isHidden());
         assert.equal((await (await imported).json()).preferences.assistant_chat, "");
         await savedClick(page.locator(".assistant-shortcut"));
         await panel.locator(".aa-prompts button").first().waitFor();
         await savedClick(button("Close assistant"));
+        await page.goto("about:blank");
         await context.addCookies([{...cookie,url:base}]);
-        await page.reload();
+        await page.goto(returnURL);
         await panel.getByText("Change undone.").waitFor();
         await savedClick(button("Close assistant"));
         await page.reload();
@@ -268,7 +327,8 @@ const base = process.argv[2];
         await panel.locator(".aa-question").filter({hasText:"What can you tell me about this photo?"}).waitFor();
         await expectPhoto(page, "");
         await expectPhoto(phone, "");
-        await savedClick(button("New chat"));
+        // The photo conversation's preference write may still be finishing.
+        await savedClick(button("New chat"), changes => changes.assistant_chat === "");
         await panel.locator(".aa-prompts button").first().waitFor();
         await mobile.close();
         await page.reload();

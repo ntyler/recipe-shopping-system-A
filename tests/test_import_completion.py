@@ -169,8 +169,23 @@ def test_cartana_dish_photo_matching_and_options(vel_import, monkeypatch):
     assert len(seen) == 1
 
 
-@pytest.mark.parametrize("scenario", ["foreground", "hidden", "reload", "menus", "import", "bell", "mobile-bell", "preferences"])
+@pytest.mark.parametrize("scenario", ["foreground", "hidden", "reload", "menus", "import", "bell", "mobile-bell", "preferences", "image-badges"])
 def test_vel_import_in_browser(vel_import, rules_app, scenario, monkeypatch):
+    if scenario == "image-badges":
+        from io import BytesIO
+        from PIL import Image
+        from PushShoppingList.services import dish_photos, recipe_edit_service as editor
+
+        first, second = submit(vel_import, [VEL])["result_payload"]["recipe_urls"]
+        photo = BytesIO()
+        Image.new("RGB", (120, 100), "orange").save(photo, format="PNG")
+        with rules_app.test_request_context("/"):
+            session["user_id"] = "user-a"
+            assert editor.save_generated_recipe_cover_image(
+                first, editor.load_recipe_output(first), photo.getvalue(), "Soup", "local_comfyui_image", "comfyui"
+            )["ok"]
+            assert dish_photos.save_photo(second, photo.getvalue())
+
     # As in the local worker, the POST returns before the import is complete.
     worker_threads = []
     run = job_routes.enqueue_job
