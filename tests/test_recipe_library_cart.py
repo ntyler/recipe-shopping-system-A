@@ -6,6 +6,7 @@ from flask import session
 from PushShoppingList.services import recipe_ingredient_service as ingredients
 from PushShoppingList.services import recipe_edit_service as edit
 from PushShoppingList.services import meal_plan_shopping_service as plans
+from PushShoppingList.services import pantry_service as pantry
 from PushShoppingList.services import recipe_url_service as urls
 from PushShoppingList.services import shopping_list_service as shopping
 from PushShoppingList.services.recipe_preview_history_service import reverse_shopping_action
@@ -109,6 +110,10 @@ def test_direct_remove_keeps_manual_and_planned_contributions(rules_app, library
     assert status["planned"] and not status["direct"]
     projection = change(library, dict(url=URL, action="add"))
     assert {line["name"]:line["need"] for line in projection["lines"]} == {"potato":"6", "crema":"2 cups"}
+    potato = next(line for line in projection["lines"] if line["name"] == "potato")
+    assert {s["planned"] for s in potato["sources"]} == {True, False}
+    crema = next(line for line in projection["lines"] if line["name"] == "crema")
+    assert [s["quantity"] for s in crema["sources"]] == ["1 cup"]
     change(library, dict(url=URL, action="remove"))
     status = library.get(CART).get_json()["recipes"][URL]
     assert status["planned"] and not status["direct"]
@@ -143,6 +148,24 @@ def test_library_cart_browser(rules_app, library):
         data = ingredients.load_recipe_ingredients()
         data[urls.normalize_recipe_url_key(OTHER)]["library_imported_at"] = datetime.now(timezone.utc).isoformat()
         ingredients.save_recipe_ingredients(data)
+        # Exercise uncertain units, covered stock and ordinary purchases in one dialog.
+        url = "https://example.com/dish5"
+        urls.save_recipe_url_name(url, "Vuelve a la Vida")
+        edit.save_recipe_output(url, dict(edit.load_recipe_output_metadata(url),
+            recipe_title="Vuelve a la Vida", display_name="Vuelve a la Vida", servings="8 servings",
+            cover_image={"url": "/static/images/ai-pantry-home-hero.png"},
+            ingredients=[
+                dict(ingredient="Onion", quantity="1/4", unit="cup"),
+                dict(ingredient="Shrimp", quantity="4", unit="ounce"),
+                dict(ingredient="Calamari rings", quantity="4", unit="ounce"),
+                dict(ingredient="Lemon juice", quantity="1", unit="cup"),
+                dict(ingredient="Fresh orange juice", quantity="2", unit="cup"),
+                dict(ingredient="Salt", quantity="1", unit="teaspoon"),
+            ]))
+        pantry.save_pantry_inventory(dict(items=[
+            pantry.normalize_pantry_item(dict(ingredient_name=name, quantity=2, unit=unit))
+            for name, unit in [("onion","each"), ("shrimp","cup"), ("calamari rings","each"), ("salt","tablespoon")]
+        ]))
     cookie = library.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).with_name("browser") / "recipe_library_cart.cjs"
     result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {

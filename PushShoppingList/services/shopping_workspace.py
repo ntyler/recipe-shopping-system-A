@@ -149,7 +149,7 @@ def locations(home):
 
 def recipes():
     from PushShoppingList.services.recipe_ingredient_service import load_recipe_ingredients
-    from PushShoppingList.services.recipe_edit_service import recipe_output_index
+    from PushShoppingList.services.recipe_edit_service import recipe_is_ai_inferred, recipe_output_index
     from PushShoppingList.services.recipe_url_service import load_recipe_urls_for_owner, normalize_recipe_url_key
     from PushShoppingList.services.storage_service import active_user_id
     index = recipe_output_index()
@@ -172,6 +172,7 @@ def recipes():
             else:
                 names.append(item)
         result.append(dict(url=url, name=recipe.get("display_name") or recipe.get("recipe_title") or record.get("name") or url,
+                           ai_inferred=recipe_is_ai_inferred(recipe) or recipe_is_ai_inferred(record),
                            exact=exact, ingredients=sorted({products.normalize_item_key(n) for n in names if isinstance(n,str)})))
     return result
 
@@ -253,7 +254,8 @@ def current_rows(items, packages, item_state=None):
         yield row
 
 
-def include_current_amounts(rows, *, document=None, editing=False, only=None, inputs=None, projection=None):
+def include_current_amounts(rows, *, document=None, editing=False, only=None, inputs=None, projection=None,
+                            recipe_servings=None):
     """Assign each raw contribution once, even when distinct forms share a buy-as label."""
     from .shopping_estimates import project, quantity_key
     from .shopping_projection_cache import summaries
@@ -276,6 +278,8 @@ def include_current_amounts(rows, *, document=None, editing=False, only=None, in
         return
     quantities = {}
     options = {"projection": projection} if projection is not None else {}
+    if recipe_servings is not None:
+        options["recipe_scales"] = {}
     if document is not None:
         options["plan_document"] = document
     for group in products.load_item_quantity_context(names, for_shopping=True, **options).values():
@@ -317,6 +321,9 @@ def include_current_amounts(rows, *, document=None, editing=False, only=None, in
             inputs[id(row)] = sources
         row.update(summaries.compute(scope, [row["name"], sources],
                                      lambda: shopping_totals.summarize(row["name"], sources)))
+    if recipe_servings is not None:
+        from .shopping_recipe_servings import serving_index
+        recipe_servings.update(serving_index(inputs, record, options["recipe_scales"]))
     project(rows, "current", document if document is not None else plans.load_shopping_plans(), editing=editing)
     if not editing:
         shopping_totals.format_additions(rows)
@@ -360,7 +367,8 @@ def hydrate_cart(data, inputs=None):
     if inputs is None:
         inputs = {}
     rows = data["rows"]
-    include_current_amounts(rows, inputs=inputs)
+    data["recipe_servings"] = {}
+    include_current_amounts(rows, inputs=inputs, recipe_servings=data["recipe_servings"])
     if any(r.get("extra_number") for r in rows):
         data["purchases"] = shopping_totals.purchase_groups(rows, inputs, products.load_item_state())
 

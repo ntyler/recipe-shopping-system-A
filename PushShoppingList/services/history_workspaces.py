@@ -507,7 +507,7 @@ def restore(area, key, payload, direction):
     if area == "planner" and "cart" in payload:
         from .recipe_library_plan import restore_combined
         return restore_combined(payload, direction == "undo")
-    if area == "shopping" and payload.get("recipe_removal"):
+    if area == "shopping" and (payload.get("recipe_cart_edit") or payload.get("recipe_removal")):
         from .recipe_ingredient_service import load_recipe_ingredients
         from .recipe_url_service import url_file_lock
         with lock("shopping"), url_file_lock:

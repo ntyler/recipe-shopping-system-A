@@ -1,6 +1,8 @@
 """Small, read-only projections of the current workspace's restaurant menus."""
 from collections import Counter, defaultdict
+from datetime import datetime
 from urllib.parse import parse_qs, urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import url_for
 
@@ -13,8 +15,10 @@ from PushShoppingList.services.menu_store_service import (
 )
 from PushShoppingList.services.recipe_edit_service import (
     EDITABLE_RESTAURANT_ORDERING_PROVIDER_LABELS, editable_restaurant_ordering_links_from_record,
-    load_recipe_output_metadata, recipe_metadata_reader,
+    editable_restaurant_location, load_recipe_output_metadata, recipe_metadata_reader,
 )
+from PushShoppingList.services.restaurant_hours_service import WEEKDAYS, normalize_weekly_hours, weekly_hours_to_text
+from PushShoppingList.services.recipe_url_service import canonicalize_private_recipe_url
 from PushShoppingList.services.recipe_url_service import load_recipe_urls, normalize_recipe_url_key, recipe_cover_image_url
 
 
@@ -139,6 +143,28 @@ def external_url(value):
         return ""
 
 
+def restaurant_status(weekly, zone):
+    """Report scheduled hours only when we can determine the restaurant's local day."""
+    if not zone or not weekly:
+        return ""
+    try:
+        now = datetime.now(ZoneInfo(str(zone)))
+    except (ZoneInfoNotFoundError, ValueError):
+        return ""
+    time = now.strftime("%H:%M")
+    today = weekly.get(WEEKDAYS[now.weekday()], {})
+    yesterday = weekly.get(WEEKDAYS[now.weekday() - 1], {})
+    for slot in yesterday.get("ranges", []):
+        if slot["closes"] < slot["opens"] and time < slot["closes"]:
+            return "Open now"
+    for slot in today.get("ranges", []):
+        if slot["opens"] <= time and (time < slot["closes"] or slot["closes"] < slot["opens"]):
+            return "Open now"
+    if all(day.get("closed") or day.get("ranges") for day in (today, yesterday)):
+        return "Closed"
+    return ""
+
+
 def cookbook_restaurant(book, store):
     """Only identify a restaurant when the cookbook has a single source."""
     ids = {menu["restaurant_id"] for menu in store.get("menus", [])
@@ -172,10 +198,24 @@ def cookbook_restaurant(book, store):
         label = link.get("provider_name") or EDITABLE_RESTAURANT_ORDERING_PROVIDER_LABELS[link["provider"]]
         links.append({"name": "Order online" if label in ("Other", "Official Online Ordering") else label,
                       "url": url})
+    weekly = normalize_weekly_hours(restaurant.get("weekly_hours"))
+    phone = str(restaurant.get("phone") or "").strip()
+    logo = str(restaurant.get("logo_url") or restaurant.get("logo") or "").strip()
+    state = restaurant.get("state") or restaurant.get("state_or_region")
+    info = {
+        "location": ", ".join(filter(None, [restaurant.get("city"), state])),
+        "address": editable_restaurant_location(restaurant),
+        "phone": phone if sum(c.isdigit() for c in phone) >= 7 else "",
+        "hours": restaurant.get("hours_text") or weekly_hours_to_text(weekly, restaurant.get("hours_notes")),
+        "status": restaurant_status(weekly, restaurant.get("time_zone") or restaurant.get("timezone")),
+        "logo": canonicalize_private_recipe_url(logo) if logo.startswith("/restaurant_source_logo?") else external_url(logo),
+        "hero": external_url(restaurant.get("hero_image_url")),
+    }
     return {
         "name": restaurant.get("restaurant_name") or "",
         "cuisines": clean_text_list(restaurant.get("cuisine_tags")),
         "links": links,
+        **{key: value for key, value in info.items() if value},
     }
 
 

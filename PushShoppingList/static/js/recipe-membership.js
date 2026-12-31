@@ -51,20 +51,38 @@ window.RecipeMembership = (() => {
         const content = dialog.querySelector(".rl-review-body");
         const status = dialog.querySelector('[role="status"]');
         const apply = dialog.querySelector("[data-apply]");
+        const more = dialog.querySelector(".rl-more-actions");
+        const quantity = dialog.querySelector("footer .rl-quantity");
+        const meta = dialog.querySelector(".rl-review-meta");
+        dialog.querySelector("header img")?.remove();
+        more.querySelector("select")?.remove();
+        quantity.replaceChildren();
+        more.hidden = quantity.hidden = meta.hidden = true;
+        content.inert = more.inert = quantity.inert = false;
+        dialog.removeAttribute("data-cart-mode");
         dialog.querySelector("h3").textContent = title;
         content.replaceChildren();
+        content.scrollTop = 0;
         status.textContent = "";
         apply.disabled = true;
+        apply.onclick = null;
         // Recipes reuses this dialog for cart details, bulk changes and cookbook moves.
         apply.hidden = false;
-        dialog.querySelector("[data-open-list]").hidden = true;
-        dialog.querySelector("footer [data-close]").textContent = "Cancel";
+        const open = dialog.querySelector("[data-open-list]");
+        open.hidden = true;
+        open.onclick = null;
+        const cancel = dialog.querySelector("footer [data-close]");
+        cancel.textContent = "Cancel";
+        cancel.hidden = false;
         const closeButtons = dialog.querySelectorAll("[data-close]");
-        for (const close of closeButtons) close.onclick = () => dialog.close();
+        for (const close of closeButtons) {
+            close.disabled = false;
+            close.onclick = () => dialog.close();
+        }
         function busy(value) {
             dialog.oncancel = value ? event => event.preventDefault() : null;
             for (const close of closeButtons) close.disabled = value;
-            content.inert = value;
+            content.inert = more.inert = quantity.inert = value;
             apply.disabled = value;
         }
         const append = (parent, tag, text, cls) => {
@@ -74,48 +92,109 @@ window.RecipeMembership = (() => {
             parent.append(el);
             return el;
         };
-        return {dialog, content, status, apply, busy, append};
+        return {dialog, content, status, apply, busy, append, more, quantity, meta, cancel};
     }
 
     const scoped = url => window.withCanonicalViewerUserId?.(url) || url;
 
-    function cartBreakdown(parent, row, lines, append) {
-        const {direct, planned} = row.cart;
-        const head = append(parent,"div","","rl-contribution");
+    function recipeHeading(dialog, meta, row, caption) {
+        dialog.querySelector("h3").textContent = row.name;
         if (row.image) {
-            const image = append(head,"img");
+            const image = document.createElement("img");
             image.alt = "";
             image.onerror = () => image.remove();
+            dialog.querySelector("header").prepend(image);
             image.src = row.image;
         }
-        const title = append(head,"div");
-        append(title,"strong",row.name);
+        meta.hidden = false;
+        meta.querySelector("[data-caption]").textContent = caption;
         const base = row.base_serving_count;
         const portions = n => formatRecipeScaledNumber(n) + (n === 1 ? " serving" : " servings");
-        if (base) append(title,"small","Original recipe · " + portions(base));
-        if (direct) {
-            append(title,"small","Direct · " + formatRecipeScaledNumber(row.quantity) + "×" +
-                (base ? " · " + portions(base * row.quantity) : ""));
-        }
-        if (planned) {
-            const note = append(parent,"p","Meal plan quantities are protected. ");
-            const link = append(note,"a","Manage in Meal Planner");
-            link.href = scoped("/meal-planner" + (row.meal_plan ? "?meal_week=" + row.meal_plan.next_occurrence.date : ""));
-            link.target = "_blank";
-            link.rel = "noopener";
-        }
-        const details = append(parent,"div","","rl-review-lines");
-        append(details,"h4","Current ingredients");
-        if (!lines.length) append(details,"small","Open the shopping list for the current quantities.");
+        const direct = row.cart?.direct;
+        meta.querySelector("[data-yield]").textContent = base && (!direct || row.quantity !== 1)
+            ? portions(base) + " per batch" : "";
+        meta.querySelector("[data-portions]").textContent = direct
+            ? "Direct · " + formatRecipeScaledNumber(row.quantity) + "×" + (base ? " · " + portions(base * row.quantity) : "")
+            : "";
+    }
+
+    // The pantry service reconciles stock across the whole list. Never scale a
+    // purchase locally or assume that the recipe quantity is the amount to buy.
+    function renderLines(parent, lines, append, projected = false) {
+        const icons = parent.closest("dialog").querySelector("[data-review-icons]").content;
+        const icon = key => icons.querySelector("[data-" + key + "] svg").cloneNode(true);
+        const groups = {check:[], buy:[], covered:[]};
         for (const line of lines) {
-            const item = append(details,"div");
-            append(item,"strong",line.name);
-            append(item,"b",line.buy ? "Buy " + line.buy : "Check amount");
-            append(item,"small",line.sources.map(s =>
-                (s.planned ? "Meal plan" : "Direct") + " · " + (s.quantity || "Check amount")).join("  /  "));
-            append(item,"small",["Cart total", line.have && "Have " + line.have,
-                line.need && "Need " + line.need, line.reason].filter(Boolean).join(" · "));
+            groups[!line.buy ? "check" : line.covered ? "covered" : "buy"].push(line);
         }
+        for (const [kind, title] of [["check","Needs review"],["buy","To buy"],["covered","Already covered"]]) {
+            const rows = groups[kind];
+            if (!rows.length) continue;
+            const group = append(parent,"div","","rl-line-group rl-" + kind);
+            const heading = append(group,"div","","rl-line-heading");
+            const label = append(heading,"h4",title + " (" + rows.length + ")");
+            label.prepend(icon(kind));
+            const checking = kind === "check";
+            const hasSources = rows.some(line => line.sources?.length);
+            append(heading,"span",checking && hasSources ? "This recipe" : "Whole list");
+            if (checking) append(group,"small","Confirm how much to buy on your shopping list.");
+            for (const line of rows) {
+                const item = append(group,"details");
+                const summary = append(item,"summary");
+                const name = append(summary,"span");
+                append(name,"strong",line.name);
+                const sources = line.sources || [];
+                const single = sources.length === 1 && !sources[0].planned && sources[0].quantity;
+                const amount = append(summary,"span","","rl-line-amount");
+                if (checking && single) amount.textContent = single;
+                else {
+                    if (single) append(name,"small",single + " for this recipe");
+                    else for (const source of sources) append(name,"small",
+                        (source.planned ? "Meal plan" : "Direct") + " · " + (source.quantity || "Check amount"));
+                    amount.textContent = checking ? (sources.length ? "" : "Check amount")
+                        : kind === "covered" ? "No purchase needed" : (projected ? "Buy " : "") + line.buy;
+                }
+                amount.append(icon("expand"));
+                const detail = append(item,"div","","rl-breakdown");
+                for (const [key, value] of [["Whole list needs",line.need],["In pantry",line.have],["To buy",line.buy]]) {
+                    if (value) append(append(detail,"div",key),"span",value);
+                }
+                if (line.reason) append(detail,"p",line.reason);
+            }
+        }
+    }
+
+    function quantityControl(container, row, index, append, onInput) {
+        const unit = row.base_serving_count ? "Servings" : "Batches";
+        const label = append(container,"label",unit);
+        const stepper = append(container,"div","","rl-cart-stepper");
+        const dialog = container.closest("dialog");
+        stepper.append(dialog.querySelector("[data-stepper]").content.cloneNode(true));
+        const field = stepper.querySelector("input");
+        field.id = dialog.getAttribute("aria-labelledby") + "-quantity-" + index;
+        label.htmlFor = field.id;
+        field.max = String((row.base_serving_count || 1) * 1000);
+        const buttons = stepper.querySelectorAll("button");
+        function limits() {
+            buttons[0].disabled = !(field.valueAsNumber > 1);
+            buttons[1].disabled = field.valueAsNumber >= Number(field.max);
+        }
+        field.oninput = () => { limits(); onInput(field.valueAsNumber); };
+        for (const button of buttons) {
+            const delta = Number(button.dataset.step);
+            button.setAttribute("aria-label",(delta > 0 ? "Increase " : "Decrease ") + unit.toLowerCase() + " for " + row.name);
+            button.onclick = () => {
+                const next = (field.valueAsNumber || 0) + delta;
+                field.value = formatRecipeScaledNumber(Math.min(Number(field.max), Math.max(0, next)));
+                field.oninput();
+            };
+        }
+        return (value, visible) => {
+            container.hidden = !visible;
+            field.disabled = !visible;
+            field.value = formatRecipeScaledNumber(value);
+            limits();
+        };
     }
 
     function ingredientPicker(item, append, review) {
@@ -175,8 +254,11 @@ window.RecipeMembership = (() => {
         if (!chosen.length || element.open) return;
         const showDetails = action === "details";
         const removing = action === "remove";
-        const {dialog,content,status,apply,busy,append} = dialogFor(element,
+        const single = chosen.length === 1;
+        const {dialog,content,status,apply,busy,append,meta,more,quantity,cancel} = dialogFor(element,
             showDetails ? "In cart" : removing ? "Remove from cart" : action === "add" ? "Add to shopping cart" : "Review shopping cart");
+        const caption = dialog.querySelector("h3").textContent;
+        dialog.dataset.cartMode = single ? "single" : "bulk";
         let timer, token, revision = 0, currentLines;
         const controller = new AbortController();
         dialog.addEventListener("close", () => {
@@ -185,14 +267,14 @@ window.RecipeMembership = (() => {
             controller.abort();
             if (opener?.isConnected) opener.focus({preventScroll:true});
         }, {once:true, signal:controller.signal});
-        apply.onclick = null;
         apply.textContent = removing ? "Remove from cart" : "Update cart";
         const open = dialog.querySelector("[data-open-list]");
         function showReviewOnly(value) {
             if (!showDetails) return;
             open.hidden = !value || chosen[0].chooseIngredients;
             apply.hidden = value;
-            dialog.querySelector("footer [data-close]").textContent = value ? "Close" : "Cancel";
+            cancel.textContent = value ? "Close" : "Cancel";
+            cancel.hidden = !open.hidden && !quantity.hidden;
         }
         if (showDetails) {
             const row = chosen[0];
@@ -228,10 +310,16 @@ window.RecipeMembership = (() => {
             }
         }
         const recipes = [];
+        if (single) recipeHeading(dialog, meta, chosen[0], caption);
         if (!showDetails) append(content, "p", removing
             ? "Only direct recipe quantities will be removed. Your recipes, manual items and meal plans stay saved."
-            : "Review quantities for your current shopping list. Original recipes stay unchanged.");
+            : "Review quantities for your current shopping list. Original recipes stay unchanged.", "rl-review-note");
         const list = append(content, "div", "", "rl-review-recipes");
+        const currentTotals = append(content, "div", "", "rl-review-lines");
+        if (showDetails) {
+            if (currentLines.length) renderLines(currentTotals, currentLines, append);
+            else append(currentTotals,"small","Open the shopping list for the current quantities.","rl-review-note");
+        }
         const totals = append(content, "div", "", "rl-review-lines");
         let picker;
         const payload = () => recipes.filter(r => r.action !== "skip").map(({url,action,quantity}) =>
@@ -247,28 +335,44 @@ window.RecipeMembership = (() => {
             if (!response.ok || !result.ok) throw new Error(result.error || "Unable to update cart.");
             return result;
         }
+        function resetProjection() {
+            totals.replaceChildren();
+            currentTotals.hidden = false;
+            currentTotals.inert = totals.inert = false;
+        }
         function review() {
             const generation = ++revision;
             clearTimeout(timer);
             apply.disabled = true;
-            totals.replaceChildren();
             const active = payload();
             showReviewOnly(!active.length);
-            if (showDetails) apply.textContent = active[0]?.action === "remove" ? "Remove from cart" : "Update cart";
+            const editing = active[0]?.action;
+            if (single && !removing) {
+                apply.textContent = editing === "remove" ? "Remove from cart" : "Update cart";
+                meta.querySelector("[data-caption]").textContent = {
+                    remove:"Remove from cart", another:"Add another batch", add:showDetails ? "Add extra quantity" : caption,
+                    adjust:"Adjust quantity"
+                }[editing] || caption;
+            }
             if (!active.length) {
+                resetProjection();
                 status.textContent = showDetails ? "" : removing ? "No direct quantities to remove." : "Choose a recipe to add or adjust.";
                 return;
             }
             if (active.some(r => !(r.quantity > 0 && r.quantity <= 1000))) {
+                resetProjection();
                 status.textContent = "Choose a positive amount up to 1,000 batches.";
                 return;
             }
+            // Leave rows in place while checking so quick taps don't move the stepper.
+            currentTotals.inert = totals.inert = true;
             status.textContent = "Checking cart and pantry…";
             timer = setTimeout(async () => {
                 try {
                     const result = await send("review",{recipes:active});
                     if (!dialog.open || revision !== generation) return;
                     token = result.token;
+                    resetProjection();
                     if (result.options) {
                         picker.render(result);
                         if (!result.selected_items.length) {
@@ -278,33 +382,35 @@ window.RecipeMembership = (() => {
                         }
                     }
                     if (result.lines.length) {
-                        append(totals, "h4", "Cart totals after changes");
-                        for (const line of result.lines) {
-                            const el = append(totals, "div");
-                            append(el, "strong", line.name);
-                            append(el, "b", line.buy ? "Buy " + line.buy : "Check amount");
-                            append(el, "small", "Have " + line.have + " · Need " + line.need + (line.reason ? " · " + line.reason : ""));
-                        }
+                        currentTotals.hidden = true;
+                        if (!single) append(totals,"h4","Cart totals after changes","rl-review-note");
+                        renderLines(totals,result.lines,append,true);
                     }
                     status.textContent = active.length + (active.length === 1 ? " recipe" : " recipes") +
                         " · " + result.added + (result.added === 1 ? " new item" : " new items") +
                         " · " + result.removed + " removed";
-                    if (showDetails && active[0].action === "remove")
+                    if (single && !removing && editing === "remove")
                         status.textContent = "Only this recipe’s direct quantities will be removed. Other recipes, manual items and meal plans stay in the cart.";
                     apply.disabled = false;
                 } catch (error) {
-                    if (revision === generation) status.textContent = error.message;
+                    if (revision === generation && dialog.open) {
+                        resetProjection();
+                        status.textContent = error.message;
+                    }
                 }
             }, 180);
         }
         for (const row of chosen) {
             const {direct, planned} = row.cart || {};
             const item = append(list,"section");
-            if (showDetails) cartBreakdown(item, row, currentLines, append);
-            else {
-                append(item,"strong",row.name);
-                if (planned) append(item,"small","Meal plan quantities are kept separately.");
-            }
+            if (!single) append(item,"strong",row.name);
+            if (planned && showDetails) {
+                const note = append(item,"p","Meal plan quantities are protected. ");
+                const link = append(note,"a","Manage in Meal Planner");
+                link.href = scoped("/meal-planner" + (row.meal_plan ? "?meal_week=" + row.meal_plan.next_occurrence.date : ""));
+                link.target = "_blank";
+                link.rel = "noopener";
+            } else if (planned) append(item,"small","Meal plan quantities are kept separately.");
             if (removing && !direct) {
                 append(item,"small","No direct quantity to remove.");
                 continue;
@@ -326,28 +432,31 @@ window.RecipeMembership = (() => {
                 append(item,"small","Remove " + formatRecipeScaledNumber(current) + "× from this list");
                 continue;
             }
-            const fields = append(item,"div","","rl-cart-fields");
-            if (showDetails) item.querySelector(".rl-review-lines").before(fields);
+            const fields = single ? more : append(item,"div","","rl-cart-fields");
+            fields.hidden = false;
             const select = append(fields,"select");
             select.setAttribute("aria-label","Shopping action for " + row.name);
+            if (single) select.title = "More shopping actions";
             const choices = direct ? {skip:"Already in cart · Skip",adjust:"Adjust quantity",another:"Add another batch",remove:"Remove from cart"}
                 : {add:planned ? "Add extra quantity" : "Add to cart",skip:planned ? "Meal plan · Skip" : "Skip"};
             if (showDetails) choices.skip = "Review ingredients";
             for (const [value,title] of Object.entries(choices)) select.add(new Option(title,value));
             select.value = entry.action;
-            const label = append(fields,"label",row.base_serving_count ? "Servings" : "Batches");
-            const field = append(label,"input");
-            field.type = "number";
-            field.inputMode = "decimal";
-            field.min = "0";
-            field.step = "any";
-            field.max = String(base*1000);
+            const canAdjust = showDetails && direct;
+            const controls = single ? quantity : append(fields,"div","","rl-quantity");
+            const showQuantity = quantityControl(controls, row, recipes.length, append, value => {
+                entry.quantity = value / base;
+                if (canAdjust) {
+                    const unchanged = value === Number(formatRecipeScaledNumber(current * base));
+                    select.value = entry.action = unchanged ? "skip" : "adjust";
+                }
+                review();
+            });
             function display() {
                 entry.action = select.value;
                 entry.quantity = current + Number(entry.action === "another");
-                field.value = formatRecipeScaledNumber(entry.quantity * base);
-                field.disabled = !["add","adjust"].includes(entry.action);
-                if (showDetails) label.hidden = field.disabled;
+                const adjustable = ["add","adjust"].includes(entry.action) || (canAdjust && entry.action === "skip");
+                showQuantity(entry.quantity * base, adjustable);
             }
             display();
             if (row.chooseIngredients && !direct && chosen.length === 1) {
@@ -359,9 +468,8 @@ window.RecipeMembership = (() => {
                 if (picker) picker.element.hidden = entry.action !== "add";
                 review();
             };
-            field.oninput = () => { entry.quantity = field.valueAsNumber / base; review(); };
         }
-        apply.onclick = async () => {
+        apply.onclick = async function save() {
             busy(true);
             try {
                 const applied = payload();
@@ -371,10 +479,12 @@ window.RecipeMembership = (() => {
                 await Promise.allSettled([onSaved(applied.map(row => row.url)), window.shoppingWorkspace?.refresh(),
                     window.shoppingList?.ready() && window.shoppingList.refresh()]);
             } catch (error) {
-                status.textContent = error.message;
+                if (apply.onclick === save) status.textContent = error.message;
             } finally {
-                busy(false);
-                if (dialog.open) apply.disabled = true;
+                if (apply.onclick === save) {
+                    busy(false);
+                    if (dialog.open) apply.disabled = true;
+                }
             }
         };
         if (!dialog.open) dialog.showModal();

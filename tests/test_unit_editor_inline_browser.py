@@ -31,7 +31,9 @@ def run_registry_browser(unit_registry_app, script):
         result = subprocess.run(
             [node, str(Path(__file__).parent / 'browser' / script), module, f'http://127.0.0.1:{server.server_port}'],
             input=json.dumps(browser_cookie), capture_output=True, text=True,
-            timeout=360 if script == 'units_alias_controls.cjs' else 180,
+            # 84 row checks and 126 real browser zoom cases share this one process.
+            # Playwright still times out individual interactions in 10 seconds.
+            timeout={'units_alias_controls.cjs': 1200, 'units_mobile.cjs': 360}.get(script, 180),
         )
         assert result.returncode == 0, result.stdout + result.stderr
     finally:

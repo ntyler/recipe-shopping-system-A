@@ -28,7 +28,9 @@ def enforce_required_python_runtime():
     os.execv(str(required_python), [str(required_python), str(Path(__file__).resolve())])
 
 
-enforce_required_python_runtime()
+if __name__ == "__main__":
+    enforce_required_python_runtime()
+
 apply_openai_model_overrides()
 
 from PushShoppingList.app import create_app

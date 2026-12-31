@@ -1785,7 +1785,11 @@ def test_menu_batch_prompt_includes_compact_category_prediction_rules():
     assert "Category prediction:" in prompt
     assert "Do not return nutrition estimates." in prompt
     assert "NOODLE_DISH" in prompt
-    assert "For each ingredient, include section as one of:" in prompt
+    fields = next(line for line in prompt.splitlines() if line.startswith("- predicted_ingredients:"))
+    assert ", section," in fields
+    assert 'section "main" for ordinary required items' in prompt
+    assert "optional, garnish, topping, sauce or substitute" in prompt
+    assert "Store section is separate" in prompt
 
 
 def test_menu_batch_inference_result_preserves_category_prediction_metadata():

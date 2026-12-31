@@ -50,11 +50,11 @@ def _target(kind, item):
     return target
 
 
-def _generate(kind, item, recipe, provider, position, allowance_exhausted):
+def _generate(kind, item, recipe, provider, position, allowance_exhausted, cover_prompt=None):
     title = _text(recipe.get("display_name") or recipe.get("recipe_title"))
     servings = _text(recipe.get("servings"))
     if kind == "cover":
-        prompt = editor.build_recipe_cover_image_prompt(recipe, title)
+        prompt = cover_prompt or editor.build_recipe_cover_image_prompt(recipe, title)
         try:
             return editor.generate_recipe_cover_image_bytes_for_provider(provider, recipe, title, prompt)
         except editor.TitleImageGenerationError:
@@ -102,6 +102,27 @@ def _png(raw):
         raise RecipePreviewError("The generated image could not be opened. Please retry.", 502) from exc
 
 
+def generate_preview_image(kind, item, recipe, provider, position, usage, *, cover_prompt=None):
+    """Use the same provider, paid fallback rules and validation for all draft images."""
+    from .entitlement_service import ai_exhausted
+    allowance_exhausted = ai_exhausted(usage)
+    if allowance_exhausted and provider != editor.TITLE_IMAGE_PROVIDER_COMFYUI:
+        raise RecipePreviewError("Your AI allowance is exhausted. Check Usage & Billing before retrying.", 429)
+    try:
+        raw, used, source, fallback, prompt = _generate(
+            kind, item, recipe, provider, position, allowance_exhausted, cover_prompt,
+        )
+    except TimeoutError as exc:
+        raise RecipePreviewError("Image generation timed out. Please retry.", 504) from exc
+    except editor.TitleImageGenerationError as exc:
+        raise RecipePreviewError(exc.user_message, 503) from exc
+    except Exception as exc:
+        message, status = provider_error(exc)
+        current_app.logger.warning("Recipe image request failed (%s)", type(exc).__name__)
+        raise RecipePreviewError(message, status, model_settings=model_configuration_error(exc)) from exc
+    return _png(raw), used, source, fallback, prompt
+
+
 def generate_candidate(data, usage):
     owner = _owner()
     kind = data.get("kind")
@@ -123,21 +144,7 @@ def generate_candidate(data, usage):
         recipe = {**recipe, **{key: draft[key] for key in ("display_name", "servings", "description", "ingredients", "equipment")
                                 if key in draft and isinstance(draft[key], (str, list))}}
     provider = editor.title_image_provider_from_payload(data)
-    from .entitlement_service import ai_exhausted
-    allowance_exhausted = ai_exhausted(usage)
-    if allowance_exhausted and provider != editor.TITLE_IMAGE_PROVIDER_COMFYUI:
-        raise RecipePreviewError("Your AI allowance is exhausted. Check Usage & Billing before retrying.", 429)
-    try:
-        raw, used, source, fallback, prompt = _generate(kind, item, recipe, provider, position, allowance_exhausted)
-    except TimeoutError as exc:
-        raise RecipePreviewError("Image generation timed out. Please retry.", 504) from exc
-    except editor.TitleImageGenerationError as exc:
-        raise RecipePreviewError(exc.user_message, 503) from exc
-    except Exception as exc:
-        message, status = provider_error(exc)
-        current_app.logger.warning("Recipe image request failed (%s)", type(exc).__name__)
-        raise RecipePreviewError(message, status, model_settings=model_configuration_error(exc)) from exc
-    image = _png(raw)
+    image, used, source, fallback, prompt = generate_preview_image(kind, item, recipe, provider, position, usage)
     proof = _signer().dumps({
         "owner": owner, "url": url, "kind": kind, "target": target,
         "sha256": hashlib.sha256(image).hexdigest(), "provider": used, "source": source,

@@ -290,6 +290,7 @@ const results = base+"/search?viewer_user_id=user-a&q=supper";
         await option("matches");
         await selected(55,5);
         await summary.click();
+        await review.getByText("Selected recipes").waitFor();
         assert.equal(await review.locator("li").count(),55);
         await review.locator("footer [data-close]").click();
         await shot("all-matching");

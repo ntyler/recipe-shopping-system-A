@@ -279,7 +279,7 @@ def check_endpoint(endpoint):
         enforce(current_policy(), "pdf")
     elif name in {"menu_import_preview_route", "menu_import_generate_route", "menu_import_recipe_estimate_route"}:
         enforce(current_policy(), "menus", ai=True)
-    elif name == "api_recipe_preview_generate_image":
+    elif name in {"api_recipe_preview_generate_image", "generate_cookbook_cover_route"}:
         # The preview service checks AI usage only for the hosted provider.
         enforce(current_policy(), "tools")
     elif name in {"api_recipe_analyze_steps", "api_recipe_infer_missing_details_route",

@@ -10,7 +10,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/light-mode.css', v=app_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/personal-profile-rules.css', v=personal_rules_css_version) }}">
 </head>
-<body class="pp-rules-page">
+<body class="pp-rules-page" data-user-id="{{ viewer_user_id }}">
     <main id="rulesCard">
         <section class="rules-group food-dashboard">
             {% set impact = "Required and Avoid affect eligibility. Review flags products. Prefer improves their ranking." %}

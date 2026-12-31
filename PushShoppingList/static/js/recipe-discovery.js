@@ -729,7 +729,7 @@ function initRecipeDiscovery(dialog) {
     dialog.addEventListener("discover", event => {
         if (dialog.open) return;
         const preset = event.detail?.preset;
-        showInferredBadges = event.detail?.showInferredBadges === true;
+        showInferredBadges = event.detail?.showInferredBadges ?? window.storesWorkspace?.showInferredBadges?.() ?? false;
         mode = combinedSearch && preset && preset !== "feeling" ? "both" : "focus";
         resetForm();
         if (typeof event.detail === "string") fields.query.value = event.detail;

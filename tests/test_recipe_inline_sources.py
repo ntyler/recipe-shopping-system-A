@@ -49,7 +49,7 @@ def reload_recipe(client):
 
 
 def pdf_bytes():
-    from PyPDF2 import PdfWriter
+    from pypdf import PdfWriter
     pdf = PdfWriter()
     pdf.add_blank_page(width=144, height=144)
     data = io.BytesIO()

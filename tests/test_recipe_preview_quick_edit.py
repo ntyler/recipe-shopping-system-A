@@ -1854,15 +1854,7 @@ def test_pdf_popup_blocked_download_and_retry(monkeypatch, tmp_path):
             return route.fulfill({contentType:'application/pdf',body:'%PDF-test'});
         });
         await page.evaluate(()=>{window.realOpen = window.open; window.open = () => null;});
-        // On phones PDF moves into Preview Options after the viewport changes.
-        const openMobilePdf = async () => {
-            await preview.locator('#recipePreviewOptions [data-preview-action=pdf]').waitFor({state:'attached'});
-            if (await preview.locator('[data-preview-action=options]').getAttribute('aria-expanded') === 'false') {
-                await click('Preview Options', preview.locator('.recipe-preview-heading'));
-            }
-            await button.click();
-        };
-        await openMobilePdf();
+        await button.click();
         await sheet.getByText(/Your browser blocked/).waitFor();
         const link = sheet.getByRole('link', {name:'Open PDF', exact:true});
         assert.equal(await link.getAttribute('target'), '_blank');
@@ -1878,7 +1870,7 @@ def test_pdf_popup_blocked_download_and_retry(monkeypatch, tmp_path):
         assert.equal(requests, 1);
         await click('Cancel',sheet);
         await page.evaluate(()=>{window.open = window.realOpen;});
-        await openMobilePdf();
+        await button.click();
         await sheet.getByText('Rendering failed').waitFor();
         assert.equal(await notice.textContent(), '');
         assert(await link.isHidden());
@@ -1974,7 +1966,7 @@ def test_preview_native_print_and_mobile_pdf_handoff(monkeypatch, tmp_path):
         await click('Preview Options', preview.locator('.recipe-preview-heading'));
         await preview.getByLabel('Print Notes').check();
         await preview.getByLabel('Favorites & Rating').uncheck();
-        await preview.getByLabel('Recipe image').uncheck();
+        await preview.getByRole('checkbox', {name:'Recipe image', exact:true}).uncheck();
         await page.keyboard.press('Escape');
         await click('Larger text');
         await page.setViewportSize({width:390, height:844});
@@ -1991,7 +1983,6 @@ def test_preview_native_print_and_mobile_pdf_handoff(monkeypatch, tmp_path):
                 }},
             });
         });
-        await click('Preview Options');
         await click('Print');
         assert.deepEqual(await page.evaluate(()=>printCalls), [true,true,true]);
         assert(await help.isVisible());
@@ -2279,21 +2270,29 @@ def test_ai_tool_help_is_independent_of_recipe_actions(monkeypatch, tmp_path):
         await render('Cancel', preview.locator('.recipe-preview-heading'));
         await page.setViewportSize({width:320, height:568});
         const content = page.locator('#appContent');
-        await content.evaluate(node => node.scrollTop = 320);
-        await page.waitForFunction(() => document.querySelector('#appContent').scrollTop === 320);
-        const button = await trigger.boundingBox();
-        await page.mouse.click(button.x + 15, button.y + 15);
+        await trigger.click();
         await help('ingredients').click();
         const inspect = panel.getByRole('button', {name:'View highlights'});
         await inspect.click();
         assert(await menu.isHidden() && await impact.count() > 0);
+        // The toolbar scrolls with the recipe. Scroll while inspecting the highlights.
+        await content.evaluate(node => node.scrollTop = 320);
+        await page.waitForFunction(() => document.querySelector('#appContent').scrollTop === 320);
         await panel.getByRole('button', {name:'Back to help'}).click();
         assert(await menu.isVisible());
         assert.equal(await content.evaluate(node => node.scrollTop), 320);
+        await panel.getByRole('button', {name:'Close help'}).click();
+        assert(await focused(help('ingredients')));
+        await press('Escape');
+
+        // A responsive refresh replaces the highlighted elements, so open help on the new layout.
         await page.setViewportSize({width:768, height:390});
+        await trigger.click();
+        await help('ingredients').click();
         await page.waitForFunction(() => {
             const box = document.querySelector('#recipeAiToolHelp').getBoundingClientRect();
-            return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight;
+            return box.width > 0 && box.height > 0 && box.left >= 0 && box.right <= innerWidth &&
+                box.top >= 0 && box.bottom <= innerHeight;
         });
         await panel.getByRole('button', {name:'Close help'}).click();
         assert(await focused(help('ingredients')));
@@ -3144,7 +3143,10 @@ def test_ai_step_analysis_review_and_save(monkeypatch, tmp_path):
         await ready();
         assert.equal(saves,1);
         await page.reload();
-        await page.locator('#recipeEditIngredientCount').filter({hasText:/\(10\)/}).waitFor({state:'attached'});
+await ready();
+await click('Back to Editor');
+await page.locator('[data-recipe-edit-tab=ingredients]').click();
+await page.locator('#recipeEditIngredientCount').filter({hasText:/\(10\)/}).waitFor();
         const steps = JSON.parse(await snapshot()).payload.recipe.instructions;
         assert.equal(steps[2].temperature,'350°F');
         assert.equal(steps[2].time,'36–40 min');
@@ -3968,7 +3970,10 @@ def test_print_substitutes_footer_follows_first_choice_and_undo(monkeypatch, tmp
         const footer = preview.locator('.recipe-preview-ingredient-footer');
         const toolbar = preview.locator('#recipePreviewOptions [data-preview-option=print_substitutes]');
         assert.equal(await footer.count(), 0);
+        const options = preview.locator('[data-preview-action=options]');
+        if (!await toolbar.isVisible()) await options.click();
         await toolbar.check();
+        if (await options.isVisible()) await click('Collapse preview options');
         await click('Add choice group');
         await dialog.locator('[data-choice-label]').fill('Soup base');
         const fields = dialog.locator('[data-choice-field=ingredient]');
@@ -4066,7 +4071,8 @@ def test_preview_swaps_only_show_alternatives_and_keep_stable_ids(monkeypatch, t
         };
         await change('veg', 'row');
         assert.deepEqual(await ids(),['stock','mix','small']);
-        assert.match(await active.innerText(),/^4 cups vegetable broth\s*Optional$/);
+        const selectedIngredient = active.locator('.recipe-task-text');
+        assert.match(await selectedIngredient.innerText(),/^4 cups vegetable broth\s*Optional$/);
         assert.equal(await active.locator('.recipe-preview-ingredient-type').innerText(),'Optional');
         await page.setViewportSize({width:390,height:940});
         await trigger.press('ArrowDown');
@@ -4080,7 +4086,7 @@ def test_preview_swaps_only_show_alternatives_and_keep_stable_ids(monkeypatch, t
         assert(await group.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
         await page.keyboard.press('Escape');
         await change('small');
-        assert.equal(await active.innerText(),'2 cups vegetable broth');
+        assert.equal(await selectedIngredient.innerText(),'2 cups vegetable broth');
         await change('mix');
         const printedHeading = async () => {
             await page.emulateMedia({media:'print'});
@@ -4375,7 +4381,11 @@ def test_quick_add_choice_group_cancel_preserves_draft_and_phone_position(monkey
         await dialog.locator('[data-choice-field=ingredient]').last().fill('sugar');
         await dialog.locator('h2').click();
         await render('Done',dialog);
-        assert.match(await row('ingredient',10).innerText(),/Sweetener/);
+        const added = row('ingredient',10);
+        assert.equal(await added.locator('summary').getAttribute('aria-label'), 'Swap honey');
+        await click('Edit ingredient',added);
+        assert.equal(await dialog.locator('[data-choice-label]').inputValue(),'Sweetener');
+        await click('Cancel',dialog);
         await render('Cancel',preview.locator('.recipe-preview-heading'));
         assert.equal(await snapshot(),draft);
         assert.equal(await add.count(),0);
@@ -4570,8 +4580,9 @@ def test_delayed_nutrition_toggle_respects_newer_actions(monkeypatch, tmp_path):
         });
         await reading.continue();
         await ready();
-        assert.equal(await value('Protein'), '57 g');
-        assert.match(await section.locator('.recipe-preview-print-nutrition').textContent(), /Protein: 57 g/);
+        // START doubles the 12-serving recipe. Both output modes use the scaled yield.
+        assert.equal(await value('Protein'), '114 g');
+        assert.match(await section.locator('.recipe-preview-print-nutrition').textContent(), /Protein: 114 g/);
         assert.equal(await panel.evaluate(el => el.scrollTop), top);
         assert.equal(await section.getByRole('button', {name:'Edit Protein'}).count(), 1);
         assert.equal(await section.getByRole('button', {name:'Add nutrient', exact:true}).count(), 1);

@@ -78,6 +78,13 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
     };
     let sortField="", ascending=true;
     const columnPicker=find("#frColumnPicker"), columnButton=find("[data-fr=columns]");
+    const columnChoices=find("[data-column-choices]");
+    const hideBadges=find("[data-food-rules-inferred-toggle]");
+    const badgeKey="food-rules.hide-ai-inferred-badge."+(document.body.dataset.userId || "guest");
+    try {hideBadges.checked=localStorage.getItem(badgeKey)!=="0";} catch {}
+    hideBadges.addEventListener("change",()=>{
+        try {localStorage.setItem(badgeKey,hideBadges.checked?"1":"0");} catch {}
+    },{signal});
     const columnKey=people?.combined?"pantry.hiddenCombinedRuleColumns":"pantry.hiddenRuleColumns";
     const hiddenColumns=new Set();
     try {
@@ -96,7 +103,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         badge.hidden=allVisible;
         badge.textContent=allVisible?"":fields.length+"/"+available.length;
         if (columnPicker.matches(":popover-open")) {
-            for (const box of columnPicker.querySelectorAll("input")) {
+            for (const box of columnChoices.querySelectorAll("input")) {
                 box.checked=fields.includes(box.value);
                 box.disabled=box.checked && fields.length===1;
             }
@@ -114,18 +121,19 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
     columnPicker.addEventListener("toggle",()=>{
         if (!columnPicker.matches(":popover-open")) return;
         find("[data-fr=restore-health]").hidden=!health.hidden;
-        find("[data-column-choices]").innerHTML=availableColumns().map(k=>
+        columnChoices.innerHTML=availableColumns().map(k=>
             `<label><input type="checkbox" value="${k}">${columns[k][0]}</label>`).join("");
         visibleColumns();
         placePopover(columnPicker,columnButton);
-        columnPicker.querySelector("input:enabled")?.focus({preventScroll:true});
+        columnChoices.querySelector("input:enabled")?.focus({preventScroll:true});
     },{signal});
-    columnPicker.addEventListener("change",event=>{
+    columnChoices.addEventListener("change",event=>{
         const box=event.target;
         if (box.checked) hiddenColumns.delete(box.value);
         else hiddenColumns.add(box.value);
         saveColumns();
     },{signal});
+    columnButton.disabled=false;
     function ordered(items) {
         if (!sortField) return items;
         const value=columns[sortField][1];

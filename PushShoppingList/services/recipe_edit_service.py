@@ -11531,6 +11531,10 @@ def build_recipe_output_index():
     return index
 
 
+def recipe_is_ai_inferred(recipe):
+    return bool(recipe.get("ai_inferred") or recipe.get("source_type") == "menu_item_inferred")
+
+
 def recipe_output_index():
     if has_request_context():
         cached = getattr(g, "_recipe_edit_output_index", None)

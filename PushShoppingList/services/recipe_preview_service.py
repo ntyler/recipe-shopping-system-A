@@ -551,6 +551,7 @@ def project_recipe_preview(payload, url, saved, recipe):
         cuisine = recipe.get("cuisine_tags") or categories.get("cuisine_tags") or cuisine
     view = {
         "title": text(recipe.get("display_name") or recipe.get("recipe_title")) or "Recipe",
+        "ai_inferred": recipe_edit_service.recipe_is_ai_inferred(saved),
         "description": text(recipe.get("description") if "description" in recipe else recipe.get("menu_description")),
         "image_url": image_url,
         "author": text(author),

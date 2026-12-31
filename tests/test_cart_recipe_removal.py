@@ -138,14 +138,14 @@ def test_index_write_failure_rolls_back_items_and_meal_sources(rules_app, librar
         plans._save(dict(lists=[dict(id="current", name="Current", checked={}, contributions=[meal])]))
         before = shopping.load_items(), plans.load_shopping_plans()
         body = dict(action="recipe_remove_review", list="current", url=URL)
-        token = shopping_selection.remove_recipe(body, "user-a")["token"]
+        token = shopping_selection.edit_recipe(body, "user-a")["token"]
 
         def fail_save(data):
             raise OSError("Cannot save recipe index")
 
         monkeypatch.setattr(ingredients, "save_recipe_ingredients", fail_save)
         with pytest.raises(OSError, match="Cannot save recipe index"):
-            shopping_selection.remove_recipe(dict(body, action="recipe_remove_apply", token=token), "user-a")
+            shopping_selection.edit_recipe(dict(body, action="recipe_remove_apply", token=token), "user-a")
         assert (shopping.load_items(), plans.load_shopping_plans()) == before
 
 

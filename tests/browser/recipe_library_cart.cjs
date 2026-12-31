@@ -30,7 +30,7 @@ const cookie = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
         });
     }
     try {
-        await page.goto(base + "/recipes#recipesPage");
+        await page.goto(base + "/recipes#recipesPage", {waitUntil:"domcontentloaded",timeout:30000});
         await view.waitFor();
         assert.match(await page.title(),/Recipes|AI Pantry/);
         assert.equal(await view.inputValue(),"all");
@@ -111,6 +111,51 @@ const cookie = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
         await review.locator("select").selectOption("remove");
         await apply.click();
         await card(1).locator(".rl-cart:not(.in-cart)").waitFor();
+        // Reuse the same dialog after a bulk action. The serving control must
+        // preview the new totals without committing until the shopper applies.
+        await card(5).locator(".rl-cart").click();
+        await apply.click();
+        await card(5).locator(".in-cart").click();
+        await review.locator(".rl-check").waitFor();
+        assert.equal(await review.locator("h3").innerText(),"Vuelve a la Vida");
+        assert.equal(await review.locator(".rl-check details").count(),3);
+        assert.equal(await review.locator(".rl-buy details").count(),2);
+        assert.equal(await review.locator(".rl-covered details").count(),1);
+        const qty = review.locator("footer input");
+        assert.equal(await qty.inputValue(),"8");
+        const increment = review.locator("[data-step='1']");
+        const decrement = review.locator("[data-step='-1']");
+        for (const [width,height] of [[1440,960],[390,844],[320,568],[667,375]]) {
+            await page.setViewportSize({width,height});
+            assert.ok(await review.evaluate(el=>[el,...el.querySelectorAll("header,.rl-review-body,footer")].every(
+                node=>node.scrollWidth<=node.clientWidth+1 && node.getBoundingClientRect().bottom<=innerHeight+1)));
+            if (process.env.RECIPE_SCREENSHOTS) await review.screenshot({
+                path:process.env.RECIPE_SCREENSHOTS+"/cart-"+width+".png", animations:"disabled"
+            });
+        }
+        const first = review.locator(".rl-check details").first();
+        await first.locator("summary").click();
+        assert.match(await first.innerText(),/Whole list needs[\s\S]*In pantry/);
+        const body = review.locator(".rl-review-body");
+        await body.evaluate(el=>el.scrollTop=el.scrollHeight);
+        await increment.tap();
+        await apply.waitFor();
+        assert.equal(await qty.inputValue(),"9");
+        assert.equal(await review.locator("select").inputValue(),"adjust");
+        assert.ok(await review.locator("[data-open-list]").isHidden());
+        await decrement.tap();
+        await review.locator("[data-open-list]").waitFor();
+        assert.ok(await apply.isHidden());
+        await qty.fill("0");
+        await review.getByRole("status").filter({hasText:"positive amount"}).waitFor();
+        assert.ok(await apply.isHidden());
+        await qty.fill("4");
+        await apply.click();
+        await review.waitFor({state:"hidden"});
+        await card(5).locator(".in-cart").click();
+        await review.getByText(/Direct · 0.5× · 4 servings/).waitFor();
+        assert.equal(await qty.inputValue(),"4");
+        await page.keyboard.press("Escape");
         console.log(JSON.stringify({errors}));
     } catch (e) {
         await shot("error");

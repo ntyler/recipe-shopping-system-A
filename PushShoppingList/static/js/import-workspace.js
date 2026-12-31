@@ -227,6 +227,12 @@
         button.className = "im-result";
         const label = document.createElement("strong");
         label.textContent = row.title;
+        if (row.ai_inferred) {
+            const badge = document.createElement("small");
+            badge.className = "im-inferred";
+            badge.textContent = "AI-inferred";
+            label.append(badge);
+        }
         const meta = document.createElement("span");
         meta.textContent = [row.result_note || row.count_text, row.time_label].filter(Boolean).join(" · ");
         label.append(meta);

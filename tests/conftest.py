@@ -6,6 +6,9 @@ import pytest
 
 
 os.environ["SHOPPING_APP_ENV"] = "testing"
+# Keep imports and ranking tests offline even if the shell or .env has a real key.
+# Tests exercising the provider install their own stub key and client.
+os.environ["OPENAI_API_KEY"] = ""
 os.environ["SHOPPING_APP_SECRET_KEY"] = (
     "tests-only-deterministic-session-signing-key-2026-08-04"
 )

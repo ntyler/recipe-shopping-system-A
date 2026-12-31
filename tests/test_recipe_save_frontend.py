@@ -34,7 +34,9 @@ def test_recipe_editor_has_one_authoritative_accessible_save_control():
 
     # The restaurant dialog retains its own required-field contract; novalidate
     # prevents that hidden nested workflow from silently blocking recipe submit.
-    assert 'data-restaurant-edit-field="restaurant_name" required' in form
+    assert '{% include "partials/restaurant_source_editor.html" %}' in form
+    restaurant = read_text("PushShoppingList/templates/partials/restaurant_source_editor.html")
+    assert 'data-restaurant-edit-field="restaurant_name" required' in restaurant
 
 
 def test_save_handler_guards_validates_and_parses_failures_safely():

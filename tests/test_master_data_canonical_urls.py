@@ -856,16 +856,12 @@ def test_cuisine_category_rows_share_unit_usage_and_action_contract(
         mobile,
         ".cuisine-category-master-table [data-cuisine-category-master-row]",
     )
-    assert "grid-template-columns: minmax(0, 1fr);" in mobile_row
+    assert "grid-template-columns: 36px 46px minmax(0, 1fr) auto 44px;" in mobile_row
     mobile_identity = block_from(
         mobile,
-        ".cuisine-category-master-table\n"
-        "        [data-cuisine-category-master-row]\n"
-        "        .cuisine-category-master-identity",
+        "[data-cuisine-category-master-row] .cuisine-category-master-identity",
     )
-    assert "grid-template-columns: 44px 96px minmax(0, 1fr);" in (
-        mobile_identity
-    )
+    assert "display: contents;" in mobile_identity
 
 
 def test_cuisine_category_routes_support_workspace_crud_and_references(
@@ -1541,7 +1537,9 @@ def test_javascript_navigation_keeps_master_data_page_urls_userless():
     )
     units = Path("PushShoppingList/static/js/recipe-preview-unit.js").read_text(encoding="utf-8")
     assert "const registryUrl = '/admin/master-data/units'" in units
-    assert "masterDataViewerUrl(registryUrl)" in units
+    picker = Path("PushShoppingList/static/js/recipe-preview-picker.js").read_text(encoding="utf-8")
+    assert "pickerManagementLink(registryUrl, 'Manage units')" in units
+    assert "link.href = masterDataViewerUrl(path)" in picker
     assert "masterDataViewerUrl(registryUrl, {edit_unit_id:id})" in units
     assert 'href="/admin/master-data/store-sections"' not in app_script
     assert 'href="/admin/master-data/units"' not in app_script

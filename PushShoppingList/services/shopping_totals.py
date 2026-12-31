@@ -253,6 +253,8 @@ def summarize(name, sources, *, buckets=None):
             detail.update(kind="manual", addition=source["addition"])
         elif source.get("manual"):
             detail["kind"] = "manual"
+        elif source.get("recipe_extra"):
+            detail["kind"] = "recipe_extra"
         elif source.get("meal_plan_source_id"):
             detail["kind"] = "meal_plan"
         elif source.get("editor"):

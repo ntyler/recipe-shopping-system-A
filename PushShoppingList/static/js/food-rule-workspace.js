@@ -393,7 +393,7 @@ function assessmentTooltips(box) {
 
 export const packageCameraIcon = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 6h4l2-3h6l2 3h4a1 1 0 0 1 1 1v12H2V7Z"/><circle cx="12" cy="12" r="4"/></svg>';
 
-export function openAssessment({actions, title, focus, sources, recheck, origin, question, edit, reminders, productScan}) {
+export function openAssessment({actions, title, aiInferred, focus, sources, recheck, origin, question, edit, reminders, productScan}) {
     const {report,message} = actions;
     const {matrix,enabled,eligible,ingredients} = report;
     const alternatives = matrix.rows.filter(r=>r.alternative || r.nested);
@@ -407,7 +407,11 @@ export function openAssessment({actions, title, focus, sources, recheck, origin,
     const h = el('h2','','Food Rule Assessment');
     h.id = 'fra-heading';
     const sub = el('div','fra-context');
-    sub.append(el('strong','',title),el('span','','Shopping for · '+matrix.scope));
+    sub.append(el('strong','',title));
+    if (aiInferred && safeStorageGet(localStorage,'food-rules.hide-ai-inferred-badge.' + recipeFavoriteSyncScope()) === '0') {
+        sub.append(el('span','fra-inferred','AI-inferred'));
+    }
+    sub.append(el('span','','Shopping for · '+matrix.scope));
     titleBlock.append(h,sub);
     const controls = el('div','fra-actions');
     const close = btn('×',() => box.close(),'fra-close');

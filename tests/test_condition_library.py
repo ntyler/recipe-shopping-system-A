@@ -202,8 +202,9 @@ def test_condition_picker(rules_app, client, monkeypatch, tmp_path, admin):
         monkeypatch.setattr(accounts, "ADMIN_EMAIL", "user-a@example.com")
     script = Path(__file__).with_name("browser") / "condition_picker.cjs"
     # Avoid passing the browser suite through Windows' command line length limit.
+    # The admin path also exercises the registry, details and six viewport sizes in both themes.
     result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {
-        "screens": os.getenv("RULES_QA"), "admin": admin})
+        "screens": os.getenv("RULES_QA"), "admin": admin}, timeout=360 if admin else 180)
     assert result["errors"] == []
     if not admin:
         stored = draft(client)["dietary"]["conditions"]

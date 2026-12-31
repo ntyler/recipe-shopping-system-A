@@ -130,6 +130,8 @@ const base = process.argv[2];
         await page.locator("#recipeDiscovery").getByRole("button",{name:"Close discovery"}).tap();
         await updates.getByRole("link",{name:"Open Recipes"}).tap();
         await page.locator("#recipesPage").waitFor();
+        // The library becomes visible before its lazy section finishes pushing history.
+        await page.waitForURL(url => url.hash === "#recipesPage");
         await page.goBack();
         await updates.waitFor();
         await updates.getByRole("link",{name:"Feedback & Support"}).tap();

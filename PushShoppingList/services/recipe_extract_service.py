@@ -6464,7 +6464,7 @@ def validate_generated_recipe_pdf(
 
     pdf_text = ""
     try:
-        from PyPDF2 import PdfReader
+        from pypdf import PdfReader
 
         reader = PdfReader(io.BytesIO(pdf_bytes), strict=False)
         result["page_count"] = len(reader.pages)
@@ -6539,7 +6539,7 @@ def validate_generated_recipe_pdf(
 
 def count_pdf_pages_from_bytes(pdf_bytes):
     try:
-        from PyPDF2 import PdfReader
+        from pypdf import PdfReader
 
         reader = PdfReader(io.BytesIO(pdf_bytes))
         return len(reader.pages)
@@ -12430,9 +12430,9 @@ Return ONLY valid JSON in this shape:
 
 def extract_text_from_pdf(upload_path):
     try:
-        from PyPDF2 import PdfReader
+        from pypdf import PdfReader
     except Exception as exc:
-        raise RuntimeError("PDF support requires PyPDF2 to be installed.") from exc
+        raise RuntimeError("PDF support requires pypdf to be installed.") from exc
 
     reader = PdfReader(str(upload_path))
     page_text = []
@@ -14334,7 +14334,7 @@ This is not the restaurant's exact recipe. Mark each result as AI-inferred.
 Return ONLY valid JSON. The top-level object must be keyed by menu_item_id.
 
 For each menu_item_id return:
-- predicted_ingredients: array of ingredient objects with quantity, unit, ingredient, parsed_name, normalized_name, preparation, original_text, confidence, inferred, warning, food_review
+- predicted_ingredients: array of ingredient objects with quantity, unit, ingredient, parsed_name, normalized_name, section, preparation, original_text, confidence, inferred, warning, food_review
 - predicted_equipment: array of equipment objects with name
 - predicted_instructions: array of instruction objects with step and instruction
 - recipe_category: category enum string

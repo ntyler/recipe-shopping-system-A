@@ -40,10 +40,38 @@
         </div>
         <div class="cb-detail-bar">
             <span data-cb-count aria-live="polite"></span>
-            <span class="cb-menu-meta" hidden></span>
             <button type="button" class="cb-select" aria-pressed="false" aria-label="Select recipes" disabled>{{ shell.svg_icon("check") }} Select</button>
             <button type="button" data-cb="add">{{ shell.svg_icon("plus") }} Add recipes</button>
         </div>
+        <section class="cb-banner" aria-labelledby="cbRestaurantName" hidden>
+            <div class="cb-banner-art" aria-hidden="true"></div>
+            <div class="cb-banner-body">
+                <div class="cb-identity">
+                    <img class="cb-logo" alt="" referrerpolicy="no-referrer" hidden>
+                    <div>
+                        <h2 id="cbRestaurantName"></h2>
+                        <div class="cb-location">
+                            <span class="cb-cuisine"></span>
+                            <a target="_blank" rel="noopener noreferrer">{{ shell.svg_icon("map-pin") }}<span></span></a>
+                            <span class="cb-status"></span>
+                        </div>
+                    </div>
+                </div>
+                <div class="cb-banner-count"></div>
+                <div class="cb-restaurant-links">
+                    <a class="cb-order" target="_blank" rel="noopener noreferrer">Order online {{ shell.svg_icon("external-link") }}</a>
+                    <button class="cb-order" type="button" aria-haspopup="dialog">Order online {{ shell.svg_icon("chevron-down") }}</button>
+                    <a class="cb-site" target="_blank" rel="noopener noreferrer">Website {{ shell.svg_icon("external-link") }}</a>
+                    <button type="button" class="cb-info" aria-label="Restaurant info" aria-haspopup="dialog">
+                        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                            <circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.8v.2"/>
+                        </svg><span>Restaurant info</span>
+                    </button>
+                </div>
+            </div>
+            <button type="button" class="cb-favorite" title="Favorite restaurant" aria-label="Favorite restaurant" aria-pressed="false">{{ shell.svg_icon("heart") }}</button>
+            <button type="button" class="cb-change-cover" title="Change cover" aria-label="Change cover" aria-haspopup="dialog">{{ shell.svg_icon("camera") }}<span>Change cover</span></button>
+        </section>
         <div class="cb-tabs" role="group" aria-label="Cookbook view" hidden>
             <button type="button" data-cb="recipes">Recipes</button>
             <button type="button" data-cb="menu">{{ shell.svg_icon("menus") }} Restaurant Menu</button>
@@ -72,6 +100,16 @@
             </a>
             <button type="button" class="cb-more" aria-haspopup="dialog">{{ shell.svg_icon("more") }}</button>
         </article>
+    </template>
+    <template id="cbCoverEditor">
+        <img class="cb-cover-preview" alt="Restaurant cover preview" hidden>
+        <button type="button" class="cb-primary" data-cover="save" hidden>Use cover</button>
+        <button type="button" data-cover="generate">{{ shell.svg_icon("sparkles") }} Generate AI cover</button>
+        <input type="file" accept="image/png,image/jpeg,image/webp" hidden>
+        <button type="button" data-cover="upload">{{ shell.svg_icon("cloud-upload") }} Upload photo</button>
+        <small>Choose a wide JPEG, PNG or WebP up to 10 MB.</small>
+        <button type="button" data-cover="reset">Restore default cover</button>
+        <p class="cb-cover-progress" role="status"></p>
     </template>
     <template id="cbNoPhoto"><span class="cb-no-photo" aria-hidden="true">{{ shell.svg_icon("recipes") }}</span></template>
     <template id="cbMenu">

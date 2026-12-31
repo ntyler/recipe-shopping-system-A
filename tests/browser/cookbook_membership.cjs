@@ -129,6 +129,8 @@ const endpoint = "/api/cookbooks/membership";
         await notice.getByText("Redo").click();
         await cart(3).getByText("In cart").waitFor();
         await root.locator("[data-cb=menu]").tap();
+        // Menu actions mount near the viewport. Scroll past the banner to the fourth dish.
+        await center(menu.getByText("Garden salad", {exact:true}));
         await cart(3,menu).getByText("In cart").waitFor();
         assert.equal(await menu.getByText(/Order online/).first().getAttribute("href"),"https://example.com/order0");
         await menu.getByText("$10.50").waitFor();

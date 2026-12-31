@@ -380,7 +380,8 @@ def product_worker_count(total_downloads=None):
     return configured
 
 
-def load_item_quantity_context(items=None, *, for_shopping=False, projection=None, plan_document=None):
+def load_item_quantity_context(items=None, *, for_shopping=False, projection=None, plan_document=None,
+                               recipe_scales=None):
     """Shopping needs original rows, including unknown amounts, before product formatting."""
     item_state = load_item_state()
     item_keys = {
@@ -398,6 +399,9 @@ def load_item_quantity_context(items=None, *, for_shopping=False, projection=Non
         recipes = [dict(url=url, quantity=recipe_meta.get(normalize_recipe_url_key(url), {}).get("quantity", 1))
                    for url in projection["urls"]]
     recipes = shopping_recipes(recipes, recipe_meta)
+    if recipe_scales is not None:
+        from .recipe_quantity_service import recipe_base_servings
+        from .recipe_nutrition_basis import serving_count
     if for_shopping:
         from .ingredient_unit_service import normalize_fraction_text, unit_registry_payload
         from .shopping_projection_cache import recipe_projections
@@ -557,6 +561,11 @@ def load_item_quantity_context(items=None, *, for_shopping=False, projection=Non
             recipe_data = outputs.get(key) if for_shopping else load_saved_recipe_output(url)
         if not recipe_data:
             continue
+        if recipe_scales is not None:
+            # Reuse the exact saved output or preview snapshot used for this cart.
+            base = serving_count(recipe_base_servings(recipe_data))
+            recipe_scales[key] = (float(base) if base else None,
+                                  effective_recipe_quantity(recipe.get("quantity"), recipe_data, meta))
         selections = {}
         if not snapshot:
             # Always read the current persisted requirements and choices before

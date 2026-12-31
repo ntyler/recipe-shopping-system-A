@@ -77,6 +77,7 @@ def test_ingredient_editor_validates_complete_registry_and_semantic_changes():
         pytest.skip('Node.js is required for ingredient validation')
     source = Path('PushShoppingList/static/js/master-data.js').read_text(encoding='utf-8')
     helpers = source[source.index('    function ingredientText('):source.index('    function ingredientEditorControl(')]
+    helpers += source[source.index('    function relationshipSignature('):source.index('    function relationshipValues(')]
     assertions = r'''const assert = require('node:assert/strict');
 const registry = [{id:1,name:'Tomato',normalized_name:'tomato',aliases:['tomatoes']},
                   {id:2,name:'Carrot',normalized_name:'carrot',aliases:['carrots']}];
@@ -93,8 +94,10 @@ assert(validate({store_section:'INVALID'}).section);
 assert(validate({name:'   '}).name);
 assert.equal(ingredientKey('  Sweet   Potatoes '),'sweet potatoes');
 assert.equal(ingredientDraftSignature(original),ingredientDraftSignature({...original,name:' Tomato ',aliases:[' tomatoes ']}));
-for (const changes of [{name:'Roma tomato'}, {store_section:'DAIRY & EGGS'}, {aliases:[]}, {image_url:''}])
+for (const changes of [{name:'Roma tomato'}, {store_section:'DAIRY & EGGS'}, {aliases:[]}, {image_url:''},
+                       {food_relationships:[{kind:'contains',target:'tomato'}]}])
     assert.notEqual(ingredientDraftSignature(original),ingredientDraftSignature({...original,...changes}));
 '''
-    subprocess.run([node, '-e', helpers + assertions], check=True,
-                   capture_output=True, text=True, encoding='utf-8', timeout=30)
+    result = subprocess.run([node, '-e', helpers + assertions],
+                            capture_output=True, text=True, encoding='utf-8', timeout=30)
+    assert result.returncode == 0, result.stderr

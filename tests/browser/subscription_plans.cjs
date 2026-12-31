@@ -45,7 +45,7 @@ const errors = [];
         await page.goto(base + "/#settingsUsageBillingPanel");
         await usage.waitFor();
         await page.evaluate(() => window.aiPantryTheme.setPreference("dark"));
-        await page.locator("[data-app-sidebar] [data-app-plan-link]").click();
+        await settings.click();
         await expectPlans();
         assert.match(await page.title(), /Choose Your AI Pantry Plan/);
         await capture("desktop");

@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import pytest
@@ -93,7 +94,11 @@ def test_linked_workspace_fails_closed_when_supported(tmp_path):
     try:
         link.symlink_to(outside, target_is_directory=True)
     except (OSError, NotImplementedError):
-        pytest.skip("Directory symlinks are not available on this host.")
+        if os.name != "nt":
+            pytest.skip("Directory symlinks are not available on this host.")
+        # A Windows junction exercises the same outside-root check without symlink privileges.
+        import _winapi
+        _winapi.CreateJunction(str(outside), str(link))
 
     result = cleanup.delete_guest_workspace("expired-guest", base_dir=base)
 

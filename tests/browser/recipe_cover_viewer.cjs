@@ -169,8 +169,10 @@
             }
             if (width === 390) {
                 await shot('mobile');
-                await photo.tap();
-                await photo.tap();
+                // Use the measured center so a second layout check cannot delay the double tap.
+                const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+                await page.touchscreen.tap(x,y);
+                await page.touchscreen.tap(x,y);
                 assert.equal(await zoom.innerText(), '200%');
                 await click('Fit to screen',viewer);
                 const session = await page.context().newCDPSession(page);

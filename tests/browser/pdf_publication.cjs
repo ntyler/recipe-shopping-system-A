@@ -54,6 +54,8 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         const cards = root.locator(".rp-card");
         const target = cards.filter({hasText:"Generated recipe"}).filter({hasText:"fromtherestaurant.com"});
         await target.getByText("Sync failed", {exact:true}).waitFor();
+        // The failing PDF is also in the unfiltered results. Wait for the search to finish.
+        await cards.nth(3).waitFor({state:"detached"});
         assert.equal(await cards.count(),3);
         assert.equal(await root.locator("[data-state=attention] span").textContent(),"1");
         await shot(library,"publication-before");

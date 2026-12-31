@@ -1,8 +1,10 @@
+import json
 from datetime import timedelta
 
 from PushShoppingList.app import create_app
 from PushShoppingList.services import guest_session_service
 from PushShoppingList.services import job_service
+from PushShoppingList.services.recipe_extract_service import persist_recipe_output_document
 from PushShoppingList.services import storage_service
 from PushShoppingList.services import user_account_service
 
@@ -237,6 +239,21 @@ def test_guest_session_hides_move_bought_items_to_pantry_action(monkeypatch, tmp
     assert "move-bought-pantry-btn" not in html
 
 
+def simulated_extractor(title):
+    def extract(url, progress_callback=None):
+        recipe = {
+            "display_name": title,
+            "recipe_title": title,
+            "ingredients": ["1 cup flour"],
+            "source_url": url,
+        }
+        # The extractor writes the full document before returning to the import job.
+        persist_recipe_output_document(url, recipe)
+        return {"ok": True, **recipe}
+
+    return extract
+
+
 def test_guest_session_can_run_recipe_url_import_api(monkeypatch, tmp_path):
     configure_guest_demo_paths(monkeypatch, tmp_path)
 
@@ -246,13 +263,7 @@ def test_guest_session_can_run_recipe_url_import_api(monkeypatch, tmp_path):
     monkeypatch.setattr(
         recipe_routes,
         "extract_recipe_from_url",
-        lambda url, progress_callback=None: {
-            "ok": True,
-            "display_name": "Guest Demo Pretzels",
-            "recipe_title": "Guest Demo Pretzels",
-            "ingredients": ["1 cup flour"],
-            "source_url": url,
-        },
+        simulated_extractor("Guest Demo Pretzels"),
     )
     monkeypatch.setattr(
         recipe_routes,
@@ -296,7 +307,7 @@ def test_guest_session_can_run_recipe_url_import_api(monkeypatch, tmp_path):
     assert result["ok"] is True
     assert result["created_count"] == 1
     assert result["recipe_urls"] == [recipe_url]
-    assert guest_files
+    assert [json.loads(path.read_text(encoding="utf-8"))["source_url"] for path in guest_files] == [recipe_url]
 
 
 def test_registered_session_account_can_run_recipe_url_import_api(monkeypatch, tmp_path):
@@ -317,13 +328,7 @@ def test_registered_session_account_can_run_recipe_url_import_api(monkeypatch, t
     monkeypatch.setattr(
         recipe_routes,
         "extract_recipe_from_url",
-        lambda url, progress_callback=None: {
-            "ok": True,
-            "display_name": "Demo Session Pretzels",
-            "recipe_title": "Demo Session Pretzels",
-            "ingredients": ["1 cup flour"],
-            "source_url": url,
-        },
+        simulated_extractor("Demo Session Pretzels"),
     )
     monkeypatch.setattr(
         recipe_routes,
@@ -371,7 +376,7 @@ def test_registered_session_account_can_run_recipe_url_import_api(monkeypatch, t
     assert result["ok"] is True
     assert result["created_count"] == 1
     assert result["recipe_urls"] == [recipe_url]
-    assert user_files
+    assert [json.loads(path.read_text(encoding="utf-8"))["source_url"] for path in user_files] == [recipe_url]
 
 
 def test_guest_session_still_blocks_account_and_admin_surfaces(monkeypatch, tmp_path):

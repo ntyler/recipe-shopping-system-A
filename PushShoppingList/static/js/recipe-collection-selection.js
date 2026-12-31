@@ -12,6 +12,7 @@ window.RecipeCollectionSelection = function(detail, membership, config) {
     const scroller = page.closest("[data-app-content]");
     const bar = detail.querySelector(".rl-bulk");
     const summary = bar.querySelector("strong");
+    const reviewSelection = bar.querySelector('[data-action="review-selection"]');
     const more = bar.querySelector(".rl-more");
     const options = bar.querySelector("[popover]");
     const warning = document.createElement("span");
@@ -70,6 +71,8 @@ window.RecipeCollectionSelection = function(detail, membership, config) {
 
     function actions() {
         if (!chosen) return;
+        // An unchanged count can still have a pending "select all matches" request.
+        if (reviewSelection) reviewSelection.disabled = !!pending;
         ui.syncBulkButtons(bar, [...chosen.values()].map(row => membership.status(row.url)), !!pending);
         options.querySelector('[data-action="visible"]').disabled = !!pending || !shown.size ||
             (resolve && !all.some(row => shown.has(key(row)) && available(row)));

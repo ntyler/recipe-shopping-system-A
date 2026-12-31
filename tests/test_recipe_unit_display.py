@@ -156,7 +156,7 @@ def test_relevant_pdf_revisions_only_and_shopping_unchanged(recipe, unit_registr
 
 @pytest.mark.skipif(os.getenv("AI_PANTRY_TEST_PDF") != "1", reason="Requires the Chrome PDF renderer")
 def test_downloaded_pdf_respects_display_modes(recipe, unit_registry_app, monkeypatch, tmp_path):
-    from PyPDF2 import PdfReader
+    from pypdf import PdfReader
 
     monkeypatch.setenv("RECIPE_PDF_TEMP_DIR", str(tmp_path))
     recipe["ingredients"] = [

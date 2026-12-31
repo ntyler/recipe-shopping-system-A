@@ -1,7 +1,7 @@
 const {chromium} = require(process.argv[1]);
 const assert = require('node:assert/strict');
 const base = process.argv[2];
-const {retry,inlineWarnings,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+const {retry,inlineWarnings,badges,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
 (async () => {
     const browser = await chromium.launch({channel: process.env.AI_PANTRY_BROWSER_CHANNEL || 'chrome'});
     const context = await browser.newContext({reducedMotion:'reduce',hasTouch:!!inlineWarnings});
@@ -356,6 +356,37 @@ const {retry,inlineWarnings,...cookie} = JSON.parse(require('node:fs').readFileS
                 assets.set(r.url(),r.headers()['cache-control']);
         });
         await page.goto(base+path);
+        if (badges) {
+            const badge = modal.locator('.fra-inferred');
+            const openReview = async () => {
+                await shield.locator('.food-review-count').waitFor({timeout:25000});
+                await shield.click();
+                await modal.waitFor();
+                assert.equal(await modal.locator('.fra-overview-row').count(),10);
+            };
+            await openReview();
+            assert.equal(await badge.count(),0);
+            await button(modal,'Close assessment').click();
+            await page.locator('.app-sidebar [data-person=active-rules]').click();
+            const frame = page.frameLocator('.pp-dialog iframe');
+            const picker = frame.locator('#frColumnPicker');
+            const hide = picker.getByRole('checkbox',{name:'Hide AI-Inferred Recipe badges'});
+            await frame.locator('[data-fr=columns]').click();
+            await picker.locator('input[value=activation]').waitFor();
+            assert.ok(await hide.isChecked());
+            await screenshot('food-rules-badges');
+            await hide.uncheck();
+            await picker.locator('input[value=activation]').uncheck();
+            await picker.locator('[data-fr=show-all]').click();
+            await frame.locator('[data-fr=columns]').click();
+            assert.ok(!await hide.isChecked());
+            await page.reload();
+            await openReview();
+            assert.equal(await badge.innerText(),'AI-inferred');
+            await screenshot('food-rules-assessment');
+            process.stdout.write(JSON.stringify({errors}));
+            return;
+        }
         if (inlineWarnings) {
             await checkInlineWarnings();
             assert.equal(assets.size,4);

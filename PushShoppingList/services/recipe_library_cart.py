@@ -36,7 +36,8 @@ def library_rows(rows):
 def _planned():
     return {key_for(source["recipe_url"]) for record in plans.load_shopping_plans()["lists"]
             if record["id"] == "current" for source in record["contributions"]
-            if source.get("recipe_url") and source.get("items") and not source.get("added_by_user")}
+            if source.get("recipe_url") and source.get("items")
+            and not source.get("added_by_user") and not source.get("recipe_extra")}
 
 
 def _direct(record, items):
@@ -153,6 +154,31 @@ def _purchase_rows(state):
     return rows
 
 
+def _review_quantity(source, name):
+    """Use the list's unit abbreviations, keeping counts and free-form amounts intact."""
+    text = str(source.get("quantity") or "")
+    parsed = shopping_totals._parse(text, name)
+    if parsed and parsed[1] not in ("", "each"):
+        amount, unit = parsed
+        text = shopping_totals._format(unit, amount, [unit])
+    return shopping_totals._compact(text)
+
+
+def _review_line(row, selected):
+    """Keep the selected recipe's quantities separate from the combined list balance."""
+    balance = row["pantry"]
+    line = {field: balance[field] for field in ("need", "have", "buy", "reason")}
+    line.update(name=row["name"], covered="enough" in balance["filters"])
+    if len(selected) == 1:
+        line["sources"] = [
+            dict(planned=bool(source.get("plan_ref") or source.get("kind") == "meal_plan"),
+                 quantity=_review_quantity(source, row["name"]))
+            for source in row.get("sources", [])
+            if source.get("kind") != "manual" and key_for(source.get("url") or "") in selected
+        ]
+    return line
+
+
 def recipe_details(url):
     """Show this recipe's sources alongside the whole list's reconciled totals."""
     key = key_for(url)
@@ -161,22 +187,13 @@ def recipe_details(url):
     record = snapshot["records"].get(key, {})
     recipe = record.get("shopping_preview_recipe") or quantities.load_saved_recipe_output(url) or {}
     count = serving_count(quantities.recipe_base_servings(recipe))
-    lines = []
-    for row in _purchase_rows(snapshot):
-        sources = []
-        for source in row.get("sources", []):
-            if source.get("kind") == "manual" or key_for(source.get("url")) != key:
-                continue
-            planned = bool(source.get("plan_ref") or source.get("kind") == "meal_plan")
-            sources.append(dict(planned=planned, quantity=source.get("quantity", "")))
-        if sources:
-            lines.append(dict(name=row["name"], sources=sources,
-                              **{field: row["pantry"][field] for field in ("need", "have", "buy", "reason")}))
+    lines = [line for row in _purchase_rows(snapshot)
+             if (line := _review_line(row, {key}))["sources"]]
     return dict(base_serving_count=float(count) if count else None, lines=lines)
 
 
 def _lines(state, touched, rows):
-    return [dict(name=row["name"], **{field: row["pantry"][field] for field in ("need", "have", "buy", "reason")})
+    return [_review_line(row, state["selected"])
             for row in rows if touched.intersection(history._item_keys(row.get("members") or [row["name"]]))
             or any(key_for(s.get("url") or "") in state["selected"] for s in row.get("sources", []))]
 

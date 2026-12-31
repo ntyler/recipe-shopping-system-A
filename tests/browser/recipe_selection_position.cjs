@@ -45,9 +45,10 @@ const channel = process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome";
         });
     }
     async function deleteHere(index, total, capture, {fromEditor=false} = {}) {
-        const card = cards.nth(index);
+        // A slot still occupies its grid position while distant cards load on editor return.
+        const card = root.locator(`.rl-grid > .rl-card:nth-child(${index+1})`);
         const deleted = await card.getAttribute("data-recipe-url");
-        const next = await cards.nth(index+1).getAttribute("data-recipe-url");
+        const next = await root.locator(`.rl-grid > .rl-card:nth-child(${index+2})`).getAttribute("data-recipe-url");
         const url = page.url();
         const position = () => card.evaluate(el => {
             const region = el.closest("[data-app-content]");
@@ -66,6 +67,7 @@ const channel = process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome";
         if (fromEditor) await page.locator(".recipe-edit-header-image-menu .delete").click();
         else await card.locator("form[data-removal=purge] button").click();
         assert.ok((await removed).ok());
+        if (fromEditor) await page.waitForURL(url, {waitUntil:"load"});
         await root.locator(".rl-count").filter({hasText:String(total)}).waitFor({state:"attached"});
         await page.waitForFunction(() => !document.querySelector(".rl-slot"));
         await page.evaluate(async () => {

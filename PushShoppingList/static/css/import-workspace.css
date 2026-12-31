@@ -67,7 +67,7 @@
 .im-page .im-icon svg, #importSourceSheet svg { width: 22px; height: 22px; }
 .im-page .im-label { flex: 1; min-width: 0; }
 .im-page .im-label strong { font-size: 16px; font-weight: 720; }
-.im-page .im-label small {
+.im-page .im-label small, .im-page .im-inferred {
     display: inline-block;
     vertical-align: middle;
     padding: 1px 6px;
@@ -100,6 +100,9 @@
 }
 .im-page .im-link svg { width: 16px; height: 16px; }
 .im-page .im-link:hover { text-decoration: underline; }
+.im-page .im-badge-option { display: flex; align-items: center; gap: 8px; min-height: 40px; font-size: 14px; cursor: pointer; }
+.im-page .im-badge-option input { width: 18px; height: 18px; margin: 0; accent-color: var(--app-primary); }
+#importPage:has([data-recipe-badge-scope="import"]:checked) .im-inferred { display: none; }
 .im-page .im-history { padding: 15px; color: var(--app-muted); font-size: 14px; }
 .im-page .im-history:has(.im-item) { padding: 0; }
 .im-page .im-item { padding: 0 14px; }

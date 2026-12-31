@@ -41,7 +41,7 @@ html[data-app-resolved-theme="light"] :is(
 
 html[data-app-resolved-theme="light"] :is(
     .master-data-header p, .master-data-status span,
-    .master-data-filter-form label span, .master-data-filter-form .master-data-user-field-note,
+    .master-data-filter-form label > span, .master-data-filter-form .master-data-user-field-note,
     .master-data-backfill-form div span, .master-data-image-form div span,
     .master-data-results-summary, .master-data-thumbnail-size-label,
     .master-data-store-section-save-panel span,
@@ -505,7 +505,7 @@ html[data-app-resolved-theme="light"] :is(
 }
 
 html[data-app-resolved-theme="light"] .equipment-type-label {
-    --equipment-type-accent: var(--app-primary);
+    --equipment-type-accent: var(--equipment-type-accent-light, #64748b);
 }
 
 html[data-app-resolved-theme="light"] :is(

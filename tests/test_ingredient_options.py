@@ -548,8 +548,9 @@ def test_derived_recipe_record_contains_selected_components_not_group_container(
 
 
 @pytest.mark.parametrize("remove_selected_option", [False, True])
+@pytest.mark.parametrize("shopping_active", [False, True])
 def test_recipe_edit_keeps_shopping_selection_and_index_in_sync(
-    monkeypatch, tmp_path, remove_selected_option,
+    monkeypatch, tmp_path, remove_selected_option, shopping_active,
 ):
     recipe_url = "recipe://shopping-choice-edit"
     list_file = tmp_path / "shopping_list.txt"
@@ -562,7 +563,8 @@ def test_recipe_edit_keeps_shopping_selection_and_index_in_sync(
         recipe_edit_service.recipe_ingredient_requirement_service,
         "recipe_data_with_sql_requirements", lambda _url, recipe: recipe,
     )
-    records = {}
+    key = recipe_edit_service.normalize_recipe_url_key(recipe_url)
+    records = {key: {"url": recipe_url, "ingredients": ["corn"], "shopping_active": shopping_active}}
     monkeypatch.setattr(recipe_edit_service, "load_recipe_ingredients", lambda: records)
     monkeypatch.setattr(recipe_edit_service, "save_recipe_ingredients", lambda payload: records.update(payload))
     monkeypatch.setattr(recipe_edit_service, "sort_ingredients", lambda: None)
@@ -586,8 +588,9 @@ def test_recipe_edit_keeps_shopping_selection_and_index_in_sync(
     recipe_edit_service.update_recipe_ingredient_record(recipe_url, 2, edited, sync_master=False)
     recipe_edit_service.sync_saved_recipe_with_shopping_list(edited, previous_names)
 
-    assert next(iter(records.values()))["ingredients"] == expected_names
-    assert shopping_list_service.load_items() == expected_names
+    assert records[key]["ingredients"] == expected_names
+    assert records[key]["shopping_active"] is shopping_active
+    assert shopping_list_service.load_items() == (expected_names if shopping_active else ["corn"])
     assert shopping_list_service.load_recipe_option_selections(recipe_url) == (
         {} if remove_selected_option else selection
     )

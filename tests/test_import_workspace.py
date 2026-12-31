@@ -3,8 +3,10 @@ import json
 from pathlib import Path
 
 import pytest
+from flask import session
 
 from PushShoppingList.services import job_service as jobs
+from PushShoppingList.services import recipe_edit_service as recipes
 from PushShoppingList.services import user_account_service as accounts
 from test_ingredient_image_lightbox import run_browser
 from test_mobile_recipes import recipe_client, rules_app
@@ -12,7 +14,7 @@ from test_store_permissions import create_user
 
 
 @pytest.fixture
-def imports(monkeypatch, tmp_path, recipe_client):
+def imports(monkeypatch, tmp_path, recipe_client, rules_app):
     monkeypatch.setattr(jobs, "JOBS_DB_PATH", tmp_path / "jobs.sqlite3")
     accounts.save_users({"users": [
         {**create_user("user-a", "user-a@example.com"), "admin_access_enabled": True},
@@ -22,9 +24,13 @@ def imports(monkeypatch, tmp_path, recipe_client):
     def add(kind, data, user="user-a"):
         return jobs.create_job(kind, input_payload=data, user_id=user, total_items=1)["id"]
 
-    for i in range(3):
-        url = "https://example.com/dish" + str(i)
-        jobs.complete_job(add("recipe-import", {"urls": [url]}), {"successful_urls": [url]})
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        for i, metadata in enumerate([{"ai_inferred": True}, {}, {"source_type": "menu_item_inferred"}]):
+            url = "https://example.com/dish" + str(i)
+            if metadata:
+                recipes.save_recipe_output(url, {**recipes.load_recipe_output(url), **metadata})
+            jobs.complete_job(add("recipe-import", {"urls": [url]}), {"successful_urls": [url]})
     jobs.fail_job(add("doc-photo-import", {"filename": "menu.pdf"}), "The PDF could not be read.")
     jobs.complete_job(add("recipe-import", {"urls": ["https://example.com/deleted"]}),
                       {"successful_urls": ["https://example.com/deleted"]})
@@ -42,6 +48,12 @@ def test_personal_import_history(imports, rules_app):
     assert response.cache_control.no_store
     assert len(rows) == 5
     assert rows[0]["recipe_url"] == "https://example.com/dish0"
+    assert {row["recipe_url"]: row["ai_inferred"] for row in rows if row.get("recipe_url")} == {
+        "https://example.com/dish0": True,
+        "https://example.com/dish1": False,
+        "https://example.com/dish2": True,
+    }
+    assert not any(row.get("ai_inferred") for row in rows if not row.get("recipe_url"))
     assert rows[1]["status"] == "completed_recipe_deleted" and not rows[1].get("recipe_url")
     assert rows[2]["status"] == "failed" and not rows[2]["can_retry"]
     assert b"secret.pdf" not in response.data and b"hidden/file" not in response.data

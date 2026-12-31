@@ -270,7 +270,7 @@
         #mobileBookRecipes.mr-list [data-cookbook-membership] { width:46%; margin-right:46px; padding-block:6px; }
     }
 
-    #mobileCookbooks :is(.cb-menu, .cb-menu-meta) a, #mobileCookbooks #cbSheet a { color: var(--cb-accent); font-weight: 650; }
+    #mobileCookbooks .cb-menu a, #mobileCookbooks #cbSheet a { color: var(--cb-accent); font-weight: 650; }
     #mobileCookbooks :is(.cb-error, .cb-empty) { text-align: center; padding: 32px 12px; }
     #mobileCookbooks .cb-empty > svg { width: 42px; height: 42px; color: var(--cb-accent); }
     #mobileCookbooks .cb-skeleton span { aspect-ratio: .9; background: var(--app-surface-soft); }
@@ -450,32 +450,146 @@
 /* Restaurant Menu shares the cookbook controls, but has its own browsing layout. */
 @media screen {
     #mobileCookbooks .cb-detail:has(> .cb-menu:not([hidden])) {
-        & .cb-menu-meta, & .cb-menu-links {
+        & .cb-menu-links {
             display:flex; align-items:center; gap:8px 16px; flex-wrap:wrap;
+            margin-bottom:12px; font-size:14px;
         }
-        & .cb-menu-meta { order:1; width:100%; margin-bottom:4px; }
-        & .cb-menu-meta a { display:inline-flex; align-items:center; min-height:30px; }
-        & .cb-menu-links { margin-bottom:12px; font-size:14px; }
-        & :is(.cb-menu-meta, .cb-menu) a { text-decoration:none; }
-        & :is(.cb-menu-meta, .cb-menu) a:hover { text-decoration:underline; }
+        & .cb-menu a { text-decoration:none; }
+        & .cb-menu a:hover { text-decoration:underline; }
         @media (min-width:370px) {
             & .cb-tabs button { flex:1; }
         }
         & .cb-tabs button[aria-pressed=true], & button[data-cb=add] {
             background:var(--app-primary); color:var(--app-on-primary, #071d15); border-color:transparent;
         }
-        @media (min-width:1100px) {
-            display:grid; grid-template-columns:auto minmax(0,auto) minmax(330px,1fr) auto;
+        &:has(> .cb-banner:not([hidden])) {
+            display:grid; grid-template-columns:auto minmax(0,1fr) auto;
             align-items:center; gap:12px;
             & .cb-heading { display:contents; }
-            & .cb-heading h2 { padding-left:18px; border-left:1px solid var(--app-border-strong); }
-            & .cb-heading button { grid-area:1/4; }
-            & .cb-detail-bar { margin:0; }
-            & [data-cb-count] { margin-right:0; white-space:nowrap; font-size:15px; }
-            & .cb-menu-meta { order:0; width:auto; margin:0 8px; }
-            & .cb-select { margin-left:auto; }
-            & .cb-tabs, & .cb-menu, & .cb-manage, & .rl-bulk { grid-column:1/-1; }
+            & .cb-heading h2, & [data-cb-count] { display:none; }
+            & .cb-heading button { grid-area:1/3; }
+            & .cb-detail-bar { margin:0; justify-content:flex-end; }
+            & .cb-banner, & .cb-tabs, & .cb-menu, & .cb-manage, & .rl-bulk { grid-column:1/-1; }
+            @media (max-width:460px) {
+                gap:8px 5px;
+                & .cb-detail-bar { gap:5px; }
+                & .cb-detail-bar button, & .cb-back { padding-inline:5px; font-size:13px; gap:2px; }
+                & .cb-detail-bar svg { display:none; }
+            }
+            @media (max-width:349px) {
+                & .cb-back { padding:0; }
+                & .cb-back svg { display:none; }
+            }
         }
+    }
+
+    #mobileCookbooks .cb-banner {
+        container:banner / inline-size;
+        position:relative; isolation:isolate; overflow:hidden;
+        border:1px solid var(--app-border); border-radius:16px;
+        background:linear-gradient(108deg,#081a2b 25%,#104447);
+        color:#fff;
+
+        & .cb-banner-art {
+            position:absolute; inset:0 0 0 29%; z-index:-1; display:flex;
+            mask-image:linear-gradient(90deg,transparent, #000b 16%, #000 34%);
+            & img { object-fit:cover; height:100%; min-width:0; flex:1 1 0; }
+        }
+        & .cb-banner-body {
+            display:flex; flex-direction:column; justify-content:center;
+            align-items:flex-start; gap:12px; min-height:clamp(220px,16cqw,250px);
+            padding:26px clamp(24px,3cqw,54px);
+            background:linear-gradient(90deg,#081a2b 12%,#081a2bf2 27%,#081a2b00 55%);
+        }
+        & .cb-identity { display:flex; align-items:center; gap:16px; max-width:56%; }
+        & .cb-logo {
+            flex:none; width:66px; height:66px; padding:4px; object-fit:contain;
+            background:white; border-radius:14px;
+        }
+        & h2 {
+            margin:0; font-size:clamp(34px,3.3cqw,52px); font-weight:800;
+            color:white; line-height:1.08; letter-spacing:-.035em; text-align:start;
+            text-shadow:0 1px 8px #03142350;
+        }
+        & .cb-location {
+            display:flex; flex-wrap:wrap; column-gap:14px; font-size:16px;
+            color:#e2ebf3; font-weight:550; line-height:1.5;
+            & > span:empty { display:none; }
+            & > :not(:empty) { margin-top:5px; }
+            & a {
+                display:inline-flex; align-items:center; gap:5px;
+                color:inherit; text-decoration:none; min-height:0; padding:0;
+                &:hover { text-decoration:underline; }
+            }
+        }
+        & .cb-banner-count { font-size:15px; font-weight:550; color:#d4e2ed; }
+        & .cb-restaurant-links { display:flex; flex-wrap:wrap; gap:9px; margin-top:6px; }
+        & .cb-restaurant-links:not(:has(> :not([hidden]))) { display:none; }
+        & .cb-restaurant-links a, & button {
+            display:inline-flex; align-items:center; justify-content:center; gap:7px;
+            border-radius:10px; border:1px solid #ffffff52; background:#112538db;
+            color:white; text-decoration:none; font-size:15px; font-weight:650;
+            min-height:44px; padding:0 16px; line-height:1.2;
+            &:hover { background:#2a4358; border-color:#ffffffa0; }
+        }
+        & .cb-restaurant-links .cb-order {
+            background:var(--app-primary); color:var(--app-on-primary, #071d15);
+            font-weight:750; border-color:transparent;
+            &:hover { filter:brightness(1.08); }
+        }
+        & button:is(.cb-change-cover,.cb-favorite) {
+            position:absolute; right:16px; background:#04121fd9;
+            backdrop-filter:blur(6px); border-color:#ffffff47;
+            &:hover { background:#122a3e; }
+        }
+        & button.cb-favorite {
+            top:16px; padding:0; border-radius:50%;
+            & svg { width:22px; height:22px; }
+            &[aria-pressed=true] svg { color:#ff737d; fill:currentColor; }
+        }
+        & button.cb-change-cover { bottom:16px; font-size:14px; padding:0 13px; }
+        @container banner (max-width:950px) {
+            & .cb-banner-body {
+                padding:22px; min-height:206px; gap:9px;
+                background:linear-gradient(90deg,#081a2b 16%,#081a2bc9 45%,#081a2b00 86%);
+            }
+            & .cb-identity { max-width:75%; }
+            & .cb-restaurant-links a, & .cb-restaurant-links button { padding-inline:10px; font-size:14px; }
+        }
+        @container banner (max-width:650px) {
+            & .cb-banner-art { left:0; mask-image:none; }
+            & .cb-banner-art img:nth-child(3) { display:none; }
+            & .cb-banner-body {
+                padding:17px 14px 13px; min-height:180px; gap:6px;
+                background:linear-gradient(90deg,#06192eed,#06192e8c 58%,transparent),
+                           linear-gradient(0deg,#06192ee6,transparent 85%);
+            }
+            & .cb-banner-body:has(.cb-restaurant-links > :not([hidden])) { justify-content:flex-end; }
+            & .cb-identity { max-width:calc(100% - 48px); gap:9px; }
+            & .cb-logo { width:44px; height:44px; border-radius:9px; }
+            & h2 { font-size:clamp(26px,8cqw,34px); }
+            & .cb-location, & .cb-banner-count { font-size:14px; }
+            & .cb-restaurant-links { gap:6px; width:calc(100% - 44px); }
+            & .cb-restaurant-links a, & .cb-restaurant-links button {
+                padding-inline:9px; font-size:13px; gap:4px;
+            }
+            & button:is(.cb-change-cover,.cb-favorite) { right:9px; padding:0; }
+            & button.cb-change-cover { bottom:13px; }
+            & button.cb-favorite { top:9px; }
+            & .cb-change-cover span, & .cb-info span { display:none; }
+        }
+        @container banner (max-width:365px) {
+            & .cb-banner-body { padding-inline:11px; }
+            & .cb-restaurant-links { gap:4px; width:calc(100% - 46px); }
+            & .cb-restaurant-links a svg, & .cb-restaurant-links .cb-order svg { display:none; }
+            & .cb-restaurant-links a, & .cb-restaurant-links button { padding-inline:5px; }
+        }
+    }
+    #cbSheet .cb-hours { white-space:pre-line; line-height:1.6; }
+    #cbSheet .cb-cover-preview { width:100%; aspect-ratio:3/1; object-fit:cover; border-radius:10px; }
+    #cbSheet .cb-cover-progress { margin:4px 0; font-size:14px; }
+    @media (min-width:768px) {
+        #mobileCookbooks #cbSheet:has(.cb-cover-progress, .cb-hours) { inset:0; margin:auto; }
     }
 
     #mobileCookbooks .cb-menu {

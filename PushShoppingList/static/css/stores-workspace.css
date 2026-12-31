@@ -89,6 +89,21 @@
     min-height: 30px;
     font-size: inherit;
 }
+.stores-badge-option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    font-size: 13px;
+    cursor: pointer;
+}
+.stores-badge-option input {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    accent-color: var(--app-primary);
+}
 #storesPage .stores-list .store-line [role=switch] {
     gap: 6px;
     color: var(--app-muted);

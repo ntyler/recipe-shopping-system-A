@@ -794,7 +794,7 @@ def test_missing_pdf_offers_creation_without_publishing(monkeypatch, tmp_path):
 @pytest.mark.skipif(os.getenv("AI_PANTRY_TEST_PDF") != "1", reason="Requires the Chrome PDF renderer")
 def test_print_saved_layout(monkeypatch, tmp_path, rules_app):
     from PushShoppingList.services.recipe_preview_service import render_saved_recipe_pdf
-    from PyPDF2 import PdfReader
+    from pypdf import PdfReader
     monkeypatch.setattr(extract, "write_recipe_page_pdf", PRINT)
     monkeypatch.setenv("RECIPE_PDF_TEMP_DIR", str(tmp_path))
     path = tmp_path / "print.pdf"

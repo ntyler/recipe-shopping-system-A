@@ -228,10 +228,9 @@ process.stdout.write(JSON.stringify({initial, current: projection(), dirty, dirt
 
 
 def test_population_refreshes_summary_after_calculating_a_missing_total_time():
-    population = app_function("populateRecipeEditor")
-    start = population.index("    initializeRecipeEditTotalTimeCalculation();")
-    end = population.index("    if (preserveSavedState)", start)
-    metadata_initialization = population[start:end]
+    population = app_function("fillRecipeEditor")
+    assert population.index("initializeRecipeEditTotalTimeCalculation();") < population.index("fillRecipeEditorRows(")
+    assert "syncRecipeEditCompactSummary();" in app_function("fillRecipeEditorRows")
     script = r"""
 setFields({recipeEditDisplayName: 'Recipe with calculated time', recipeEditTotalTime: ''});
 nodes.recipeEditForm = {};
@@ -241,10 +240,10 @@ function parseRecipeEditDurationMinutes(value) { return value ? parseFloat(value
 function formatRecipeEditDurationMinutes(value) { return `${value} min`; }
 function recipeEditDurationMinutesMatch(left, right) { return left !== null && left === right; }
 function syncRecipeEditTotalTimeStatus() {}
-function updateRecipeEditStickyOffsets() {}
-"""
-    script += "\nfunction finishPopulationMetadata() {\n" + metadata_initialization + "\n}\n"
-    script += r"""
+function finishPopulationMetadata() {
+    initializeRecipeEditTotalTimeCalculation();
+    syncRecipeEditCompactSummary();
+}
 finishPopulationMetadata();
 const calculated = projection();
 nodes.recipeEditDisplayName.value = 'Next recipe with a manual total';

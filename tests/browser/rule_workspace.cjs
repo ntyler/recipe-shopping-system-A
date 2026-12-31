@@ -58,9 +58,10 @@ const {screens}=JSON.parse(fs.readFileSync(0,"utf8"));
         await header("terms").click();
         await root.getByRole("button",{name:"Show columns",exact:true}).click();
         await root.getByRole("dialog",{name:"Select columns to show"}).waitFor();
-        assert.deepEqual(await columnPicker.locator("label").allTextContents(),
+        assert.deepEqual(await columnPicker.locator("[data-column-choices] label").allTextContents(),
             ["Food restriction","Matching terms","Rule type","Profile behavior","Dietary profile","Applies to","Reason","Activation"]);
-        assert.equal(await columnPicker.locator("input:checked").count(),8);
+        assert.equal(await columnPicker.locator("[data-column-choices] input:checked").count(),8);
+        assert.ok(await columnPicker.getByRole("checkbox",{name:"Hide AI-Inferred Recipe badges"}).isChecked());
         assert.ok(await btn("show-all").isDisabled());
         await showColumn("terms").uncheck();
         await showColumn("independent").uncheck();

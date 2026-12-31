@@ -390,7 +390,7 @@
     }
 
     const menu = find(".cb-menu");
-    const menuMeta = find(".cb-menu-meta");
+    const banner = find(".cb-banner");
 
     function menuDish(row) {
         const item = find("#cbDish").content.firstElementChild.cloneNode(true);
@@ -484,10 +484,6 @@
         const links = menu.querySelector(".cb-menu-links");
         for (const link of data.links) links.append(externalLink(link.name, link.url));
         links.hidden = !links.childElementCount;
-        menuMeta.replaceChildren();
-        const restaurant = data.restaurant;
-        if (restaurant?.cuisines?.length) menuMeta.append(element("span", restaurant.cuisines.join(", ")));
-        for (const link of restaurant?.links || []) menuMeta.append(externalLink(link.name + " ↗", link.url));
 
         const sections = new Map(data.sections.map(name => [name, []]));
         for (const row of data.cards) {
@@ -540,6 +536,7 @@
             groups.push(section);
             feed.append(group);
         }
+        renderCookbookBanner(banner, data, groups.length, {sheet, options, modal, alertSheet, element, externalLink, recipeCount});
         if (!groups.length) {
             menu.querySelector(".cb-menu-side").hidden = true;
             status.hidden = false;
@@ -616,7 +613,7 @@
         } else {
             counter.textContent = recipeCount(Number(detail.dataset.total));
         }
-        menuMeta.hidden = !showMenu || !!data.complete || !menuMeta.childElementCount;
+        banner.hidden = !showMenu || !!data.complete;
         selection.view();
     }
 

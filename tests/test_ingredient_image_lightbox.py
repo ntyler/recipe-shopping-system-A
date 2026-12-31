@@ -28,7 +28,7 @@ def playwright_runtime():
     return node, module
 
 
-def run_browser(editor_app, scenario, options):
+def run_browser(editor_app, scenario, options, *, timeout=180):
     node, module = playwright_runtime()
     server = make_server("127.0.0.1", 0, editor_app, threaded=True)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -36,7 +36,7 @@ def run_browser(editor_app, scenario, options):
     try:
         result = subprocess.run(
             [node, "-e", scenario, module, f"http://127.0.0.1:{server.server_port}"],
-            input=json.dumps(options), capture_output=True, text=True, encoding="utf-8", timeout=180,
+            input=json.dumps(options), capture_output=True, text=True, encoding="utf-8", timeout=timeout,
         )
         assert result.returncode == 0, result.stdout + result.stderr
         return json.loads(result.stdout)
@@ -149,7 +149,8 @@ const base = process.argv[2];
 (async () => {
     const browser = await chromium.launch({channel: process.env.AI_PANTRY_BROWSER_CHANNEL || 'chrome', headless: true});
     try {
-        const context = await browser.newContext({viewport: options.viewport});
+        const phone = options.viewport.width <= 760;
+        const context = await browser.newContext({viewport: options.viewport, hasTouch: phone, isMobile: phone});
         await context.addCookies([options.cookie]);
         const page = await context.newPage();
         page.setDefaultTimeout(10000);
@@ -363,7 +364,8 @@ const base = process.argv[2];
         await lightbox.waitFor({state: 'visible'});
         page.once('dialog', dialog => dialog.accept());
         await lightbox.getByRole('button', {name: 'Remove Image', exact: true}).click();
-        await imageClose.click();
+        if (phone) await imageClose.tap();
+        else await imageClose.click();
         await unchangedScroll(savedScroll, 'Pending image removal');
         await cancel.click();
         assert.equal(await section.inputValue(), 'DAIRY & EGGS');

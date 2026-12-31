@@ -1,11 +1,35 @@
 {% set review_title_id = review_title_id|default("rl-review-title") %}
     <dialog class="rl-review" aria-labelledby="{{ review_title_id }}">
-        <header><h3 id="{{ review_title_id }}"></h3><button type="button" data-close aria-label="Close review">×</button></header>
+        <header>
+            <div class="rl-review-heading">
+                <h3 id="{{ review_title_id }}"></h3>
+                <div class="rl-review-meta" hidden>
+                    {{ shell.svg_icon("shopping-cart") }}
+                    <span data-caption></span><span data-yield></span><span data-portions></span>
+                </div>
+            </div>
+            <div class="rl-cart-fields rl-more-actions" hidden>{{ shell.svg_icon("more") }}</div>
+            <button type="button" data-close aria-label="Close review" autofocus>{{ shell.svg_icon("x") }}</button>
+        </header>
         <div class="rl-review-body"></div>
         <p role="status"></p>
         <footer>
+            <div class="rl-quantity" hidden></div>
             <button type="button" data-close>Cancel</button>
             <button type="button" class="rl-primary" data-apply></button>
             <button type="button" class="rl-primary" data-open-list hidden>Open shopping list</button>
         </footer>
+        <template data-stepper>
+            <button type="button" data-step="-1">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg>
+            </button>
+            <input type="number" inputmode="decimal" min="0" step="any">
+            <button type="button" data-step="1">{{ shell.svg_icon("plus") }}</button>
+        </template>
+        <template data-review-icons>
+            <span data-check><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5m0 4h.01"/></svg></span>
+            <span data-buy>{{ shell.svg_icon("shopping-cart") }}</span>
+            <span data-covered>{{ shell.svg_icon("check") }}</span>
+            <span data-expand>{{ shell.svg_icon("chevron-down") }}</span>
+        </template>
     </dialog>

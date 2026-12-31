@@ -1,4 +1,5 @@
 import json
+import logging
 import re
 import threading
 from collections import Counter
@@ -17,6 +18,7 @@ from PushShoppingList.services import durable_document_runtime_service as durabl
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 COOKBOOKS_FILE = scoped_package_path("cookbooks.json")
+COOKBOOK_COVERS = scoped_package_path("cookbook_covers")
 COOKBOOKS_LOCK = threading.RLock()
 UNCLASSIFIED_COOKBOOK_NAME = "unclassified"
 COOKBOOK_CATEGORY_FIELDS = (
@@ -1924,6 +1926,10 @@ def normalize_cookbooks_payload(payload, *, choices_only=False, card_only=False)
 
         if menu_section_order:
             normalized_cookbook["menu_section_order"] = menu_section_order
+        if isinstance(cookbook.get("cover_id"), str) and re.fullmatch("[0-9a-f]{32}", cookbook["cover_id"]):
+            normalized_cookbook["cover_id"] = cookbook["cover_id"]
+        if cookbook.get("favorite") is True:
+            normalized_cookbook["favorite"] = True
 
         cookbooks.append(normalized_cookbook)
 
@@ -2226,6 +2232,21 @@ def resolve_cookbook_destination(cookbook_id="", cookbook_name="", create_missin
         return None
 
 
+def cookbook_cover_path(cover_id):
+    if not re.fullmatch("[0-9a-f]{32}", str(cover_id or "")):
+        raise ValueError("Invalid cookbook cover.")
+    return COOKBOOK_COVERS / f"{cover_id}.webp"
+
+
+def remove_cookbook_cover(cover_id, payload):
+    if cover_id and not any(b.get("cover_id") == cover_id for b in payload["cookbooks"]):
+        try:
+            cookbook_cover_path(cover_id).unlink(missing_ok=True)
+        except OSError:
+            # The catalog is already committed. A reader may still have the old file open.
+            logging.getLogger(__name__).warning("Could not remove an obsolete cookbook cover", exc_info=True)
+
+
 def delete_cookbook(cookbook_id):
     with COOKBOOKS_LOCK:
         payload = load_cookbooks()
@@ -2245,7 +2266,9 @@ def delete_cookbook(cookbook_id):
             for cookbook in payload["cookbooks"]
             if cookbook.get("id") != cookbook_id
         ]
-        return save_cookbooks(payload)
+        saved = save_cookbooks(payload)
+        remove_cookbook_cover(target.get("cover_id"), payload)
+        return saved
 
 
 def delete_cookbook_and_purge_recipe_urls(cookbook_id):
@@ -2286,6 +2309,7 @@ def delete_cookbook_and_purge_recipe_urls(cookbook_id):
                 ]
 
         save_cookbooks(payload)
+        remove_cookbook_cover(target.get("cover_id"), payload)
         return purge_urls
 
 

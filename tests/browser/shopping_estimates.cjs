@@ -11,19 +11,24 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
     if (estimates==='display') {
         await page.setViewportSize({width:1440,height:900});
         const first=page.locator('.recipe-preview-ingredients .recipe-task-text').first();
+        const onion=page.locator('.recipe-preview-ingredients .recipe-task-text').filter({hasText:/onion/i});
         assert.ok(await page.title() && page.url().includes('/recipe/edit?'));
         assert.equal(await page.locator('vite-error-overlay,nextjs-portal').count(),0);
         assert.match(await first.innerText(),/2 lemons/i);
         await snap('display-recipe');
         await click('[data-preview-action=edit]');
-        await first.filter({hasText:/2 each lemons/i}).waitFor();
+        // Automatic "each" stays implicit. Quick Edit exposes other stored units.
+        await onion.filter({hasText:/2 pieces of large onion/i}).waitFor();
+        assert.match(await first.innerText(),/2 lemons/i);
         await snap('display-edit');
         await page.evaluate(()=>window.dispatchEvent(new Event('beforeprint')));
         assert.match(await first.innerText(),/2 lemons/i);
+        assert.match(await onion.innerText(),/2 large onions/i);
         await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));
-        assert.match(await first.innerText(),/2 each lemons/i);
+        assert.match(await first.innerText(),/2 lemons/i);
+        assert.match(await onion.innerText(),/2 pieces of large onion/i);
         await page.locator('.recipe-preview-action-label').filter({hasText:/^Cancel$/}).click();
-        await first.filter({hasText:/2 lemons/i}).waitFor();
+        await onion.filter({hasText:/2 large onions/i}).waitFor();
         const [settings] = await Promise.all([
             page.waitForEvent('popup'),
             page.evaluate(() => { window.open('/admin/master-data/units', '_blank'); })

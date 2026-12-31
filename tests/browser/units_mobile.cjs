@@ -41,7 +41,10 @@ const artifacts = process.env.AI_PANTRY_BROWSER_ARTIFACTS;
         const handle = r => r.locator('[data-unit-master-drag-handle]');
         const toggle = r => r.locator('[data-unit-row-toggle]');
         const expanded = async r => await toggle(r).getAttribute('aria-expanded') === 'true';
-        const expand = async r => { if (!await expanded(r)) await toggle(r).tap(); assert(await expanded(r)); };
+        const expand = async r => {
+            if (!await expanded(r)) await toggle(r).tap();
+            await r.locator('[data-unit-row-toggle][aria-expanded="true"]').waitFor();
+        };
         const collapse = async r => { if (await expanded(r)) await toggle(r).tap(); assert(!await expanded(r)); };
         const shot = async file => { if (artifacts) { fs.mkdirSync(artifacts, {recursive: true}); await page.screenshot({path: path.join(artifacts, file)}); } };
         const registry = async () => (await (await context.request.get(base + '/api/master-data/units')).json()).registry;
@@ -200,7 +203,13 @@ const artifacts = process.env.AI_PANTRY_BROWSER_ARTIFACTS;
             const start = await handle(dragRow).boundingBox(), end = await volumeRows.nth(1).boundingBox();
             const touch = await context.newCDPSession(page);
             await touch.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x: start.x + start.width / 2, y: start.y + start.height / 2, id: 1}]});
-            await touch.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [{x: start.x + start.width / 2, y: end.y + end.height - 8, id: 1}]});
+            // Drag in steps. A single jump can start a fling that consumes the following tap.
+            const from = start.y + start.height / 2;
+            for (let step = 1; step <= 8; step++) {
+                const y = from + (end.y + end.height - 8 - from) * step / 8;
+                await touch.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [{x: start.x + start.width / 2, y, id: 1}]});
+                await page.waitForTimeout(25);
+            }
             await page.waitForFunction(() => document.querySelector('.is-row-drop-after, .is-row-drop-before'));
             await touch.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
             await touch.detach();

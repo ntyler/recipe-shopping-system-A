@@ -428,7 +428,8 @@ class ProductSelectionServiceTest(unittest.TestCase):
         css = Path("PushShoppingList/static/css/app.css").read_text(encoding="utf-8")
 
         self.assertIn('class="app-home-dashboard"', index_template)
-        self.assertIn("Current Recipes</span>", index_template)
+        self.assertIn('data-app-nav-lazy-section="current-recipes"', index_template)
+        self.assertIn("<span>My Recipes</span>", index_template)
         self.assertIn("Cookbooks</span>", index_template)
         self.assertIn('id="currentRecipeUrlLogCard"', app_workspaces_template)
         self.assertIn('id="cookbooksCard"', app_workspaces_template)
@@ -1148,7 +1149,8 @@ class ProductSelectionServiceTest(unittest.TestCase):
         self.assertIn('key === "store-options" && isCollapsed', script)
         self.assertIn("inlineCanTakeOver", script)
         self.assertIn('document.querySelector(".store-add-inline-action")', script)
-        self.assertIn("function scrollStoreOptionsIntoView", script)
+        self.assertIn("preserveStoreOptionsStickyPosition(storeOptionsStickyTop)", script)
+        self.assertIn("scrollAppMainBy(0, delta)", script)
         self.assertIn('document.getElementById("storeOptionsSection")', script)
         self.assertIn("scrollIntoView", script)
         self.assertIn("function adjustStoreSearchRadius", script)
@@ -1326,7 +1328,10 @@ class ProductSelectionServiceTest(unittest.TestCase):
         self.assertIn("data-selected-stores-map", store_template)
         self.assertIn("active_store_map_locations", store_template)
         self.assertIn("data-locations", store_template)
-        self.assertIn("leaflet@1.9.4", index_template)
+        self.assertNotIn("leaflet@", index_template)
+        self.assertIn("leaflet@1.9.4/dist/leaflet.js", script)
+        self.assertIn("leaflet@1.9.4/dist/leaflet.css", script)
+        self.assertIn("loadLeafletAssets()", script)
         self.assertIn("function initStoreLocationMaps()", script)
         self.assertIn("function coordinatesMatch", script)
         self.assertIn("function storeHomePinMarkup", script)
@@ -1603,16 +1608,13 @@ class ProductSelectionServiceTest(unittest.TestCase):
         self.assertEqual(saved_payloads[0]["store_locations"]["aldi"]["address"], "Second Aldi")
 
     def test_select_nearby_store_location_route_returns_json(self):
-        from PushShoppingList.app import create_app
-
-        app = create_app()
-        app.config["TESTING"] = True
+        client = self._store_client()
 
         with patch(
             "PushShoppingList.routes.store_routes.select_nearby_store_location",
             return_value={"ok": True, "store_key": "aldi"},
         ) as selector:
-            response = app.test_client().post(
+            response = client.post(
                 "/select_nearby_store_location/aldi",
                 data={"ajax": "1", "nearby_index": "1"},
                 headers={"X-Requested-With": "fetch"},

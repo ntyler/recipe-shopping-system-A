@@ -314,13 +314,15 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 await button(bar,'Check missing composition').click();
                 await bar.locator('.fra-menu').getByText(/ingredient compositions assessed/).waitFor({state:'attached'});
                 await bar.locator('.fra-notice').waitFor({state:'hidden'});
-                await close();
-                await warning.locator('.fra-row-action').click();
+                await bar.locator('.fra-overview-row').filter({hasText:/potatoes/i}).click();
                 await bar.getByText(/potatoes · AI assessed/i).waitFor();
                 assert.match(prompt, notice);
                 assert.equal(requests.filter(a => a === 'bulk').length, 1);
                 assert.equal(await bar.getByText(/Too many custom terms/).count(),0);
                 await shot('composition-complete');
+                await close();
+                await warning.waitFor();
+                await warning.locator('.fra-row-action').waitFor({state:'detached'});
                 await page.goto(base+'/?assessment_settings=1#rulesCard');
                 const settings = page.locator('[data-ingredient-ai-settings]');
                 await settings.getByText('AI on').waitFor();
@@ -1071,6 +1073,8 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 await button(group,'Edit ingredient').click();
                 await label.fill('Soup base for 2');
                 await button(choices,'Done').click();
+        await choices.waitFor({state:'hidden'});
+        if (!await group.locator('details[open]').count()) await group.locator('summary').click();
                 await group.getByRole('radiogroup',{name:'Choose one option for Soup base for 2'}).waitFor();
                 assert.equal(await group.locator('summary .recipe-preview-selection:visible').innerText(),'water');
             } else {

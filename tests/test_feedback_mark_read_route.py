@@ -1,7 +1,7 @@
 import json
 
 from PIL import Image
-from PyPDF2 import PdfWriter
+from pypdf import PdfWriter
 from io import BytesIO
 
 from PushShoppingList.app import create_app

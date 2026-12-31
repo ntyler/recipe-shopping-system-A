@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from PushShoppingList.services import meal_plan_service
-from PushShoppingList.services.user_account_service import load_users
+from PushShoppingList.services import storage_service, user_account_service
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -455,13 +455,14 @@ def test_meal_plan_recipe_thumbnails_use_private_urls_and_preserve_removed_cover
     assert [option["image_url"] for option in options[1:]] == [remote, remote, ""]
 
 
-def test_meal_plan_routes_create_and_delete_real_entries(monkeypatch, isolated_meal_plan):
+def test_meal_plan_routes_create_and_delete_real_entries(monkeypatch, isolated_meal_plan, tmp_path):
     from PushShoppingList.app import create_app
     from PushShoppingList.routes import main_routes
 
-    users = load_users().get("users", [])
-    assert users
-    user_id = users[0]["user_id"]
+    user_id = "meal-planner-test"
+    monkeypatch.setattr(storage_service, "USER_DATA_DIR", tmp_path / "user_data")
+    monkeypatch.setattr(user_account_service, "USERS_FILE", tmp_path / "users.json")
+    user_account_service.save_users({"users": [{"user_id": user_id, "email": "planner@example.com"}]})
     recipe_rows = [
         {"url": f"recipe://filler-{index}", "name": f"Filler {index}"}
         for index in range(8)

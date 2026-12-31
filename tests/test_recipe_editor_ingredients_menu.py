@@ -3020,7 +3020,7 @@ const portaledMenuButton = {
 };
 const directButton = {
     closest(selector) {
-        return selector === movableSelector ? directSourceRow : null;
+        return selector.split(", ").includes(movableSelector) ? directSourceRow : null;
     },
 };
 
@@ -8474,6 +8474,7 @@ def test_master_picker_requires_explicit_keyboard_navigation_before_selection():
         pytest.skip("Node.js is required for the master-picker keyboard contract")
 
     script = (ROOT / "PushShoppingList/static/js/app.js").read_text(encoding="utf-8")
+    script += (ROOT / "PushShoppingList/static/js/editor-utils.js").read_text(encoding="utf-8")
     harness = "\n".join(
         javascript_function_source(script, function_name)
         for function_name in (
@@ -10259,7 +10260,7 @@ def test_recipe_editor_alternatives_use_nested_table_rows_without_losing_edit_fi
 def test_recipe_editor_v46_aligns_expanded_options_to_the_shared_table_grid():
     script = (ROOT / "PushShoppingList/static/js/app.js").read_text(encoding="utf-8")
     css = (ROOT / "PushShoppingList/static/css/app.css").read_text(encoding="utf-8")
-    v46 = css[css.index("/* Ingredient editor v46:"):css.index("/* Ingredient registry:")]
+    v46 = css[css.index("/* Ingredient editor v46:"):css.index("/* Ingredient editor v47:")]
 
     assert css.index("/* Ingredient editor v46:") > css.index("/* Ingredient editor v45:")
     assert "grid-template-columns: var(--recipe-edit-ingredient-grid) !important;" in v46
@@ -10495,7 +10496,8 @@ def test_recipe_editor_alternative_disclosure_opens_populated_and_empty_rows_inl
         script.index("function syncRecipeIngredientSelectedOptionLineItems")
     ]
     assert 'aria-label="Ingredient choice wording"' in editable_title
-    assert 'recipeIngredientDirectField(row, "source_text")' in editable_title
+    assert 'recipeIngredientDirectField(row, "requirement_label")' in editable_title
+    assert 'recipeChoiceSetField(row, "choice_label_mode", "custom")' in editable_title
     assert 'input.addEventListener("input"' in editable_title
     assert 'input.addEventListener("keydown"' in editable_title
     assert 'input.addEventListener("blur"' in editable_title
@@ -11544,6 +11546,7 @@ const calls = {
     status: "",
 };
 const recipeEditIngredientColumnView = {groupByStoreSection: true};
+const document = {getElementById() { return null; }};
 function recipeIngredientMasterTargetRow() { return row; }
 function closeRecipeEditRowMenus() { calls.close += 1; }
 function recipeIngredientDirectField(_row, name) { return fields.get(name) || null; }
@@ -11743,6 +11746,7 @@ class FakeNode {
 }
 const document = {
     activeElement: null,
+    getElementById() { return null; },
     createElement() { return new FakeNode("section-header"); },
 };
 const form = {};
@@ -12702,7 +12706,14 @@ def test_recipe_editor_dropdowns_support_shared_keyboard_typeahead_search():
     assert "delete menu.recipeEditTypeaheadAt;" in close_handler
 
 
-def test_bulk_image_generation_menus_include_title_image_scope():
+def test_bulk_image_generation_menus_include_title_image_scope(monkeypatch, tmp_path):
+    from test_recipe_removal_route import configure_signed_in_user
+
+    with create_app({"TESTING": True}).test_client() as client:
+        configure_signed_in_user(monkeypatch, tmp_path, client)
+        response = client.get("/sections/current-recipes")
+    assert response.status_code == 200
+    library = BeautifulSoup(response.data, "html.parser")
     recipe_view = (ROOT / "PushShoppingList/templates/sections/items.html").read_text(encoding="utf-8")
     current_log = (ROOT / "PushShoppingList/templates/sections/current_recipe_url_log.html").read_text(encoding="utf-8")
     view_behavior = (ROOT / "PushShoppingList/templates/sections/view_behavior.html").read_text(encoding="utf-8")
@@ -12710,8 +12721,12 @@ def test_bulk_image_generation_menus_include_title_image_scope():
 
     assert "generateRecipeImagesFromMenu(this, { imageScope: 'title' })" in recipe_view
     assert "generateRecipeImagesFromMenu(this, { missingOnly: true, imageScope: 'title' })" in recipe_view
-    assert "generateCurrentRecipeImagesFromMenu(this, { imageScope: 'title' })" in current_log
-    assert "generateCurrentRecipeImagesFromMenu(this, { missingOnly: true, imageScope: 'title' })" in current_log
+    actions = [
+        button["onclick"] for button in library.select("template[data-library-card] button[onclick]")
+        if button.string == "Title image only"
+    ]
+    for missing in ("false", "true"):
+        assert f"return generateCurrentRecipeImagesFromMenu(this, {{ missingOnly: {missing}, imageScope: 'title' }})" in actions
     assert "generateRecipeImagesFromEditor(this, { imageScope: 'title' })" in current_log
     assert "generateRecipeImagesFromEditor(this, { missingOnly: true, imageScope: 'title' })" in current_log
     assert "generateAllRecipeImagesFromViewBehavior(this, { imageScope: 'title' })" in view_behavior
@@ -13549,7 +13564,9 @@ def test_recipe_menu_edit_links_to_standalone_editor_page():
     assert "await waitForNextPaint();" in script
     assert "scheduleRecipeImageProgressPoll(750);" in script
     assert "document.body.dataset.recipeEditPage" in script
-    assert "recipe_edit_page_url" in current_recipes
+    library = (ROOT / "PushShoppingList/static/js/recipe-library.js").read_text(encoding="utf-8")
+    assert 'data-edit onclick="return openRecipeEditPageFromMenu(this, event)"' in current_recipes
+    assert 'link.href = row.edit + (link.hasAttribute("data-preview") ? "#recipe-preview" : "#recipe-editor")' in library
     assert "recipe_edit_page_url" in recipe_view
     assert "recipe_edit_page_url" in cookbooks
     assert 'target="_blank"' in current_recipes
@@ -13609,7 +13626,7 @@ def test_standalone_recipe_edit_page_renders_editor(monkeypatch, tmp_path):
     assert home_response.status_code == 200
     assert home_account == edit_account
     assert "Nathaniel Tyler" in edit_account
-    assert "Pro Plan" in edit_account
+    assert BeautifulSoup(edit_account, "html.parser").select_one(".app-account-label small").get_text(strip=True)
     assert "ntylerbert@gmail.com" not in edit_account
     assert 'src="https://example.com/nathaniel-avatar.jpg"' in edit_account
 

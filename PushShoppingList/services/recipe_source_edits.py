@@ -49,7 +49,7 @@ def pdf_name(value):
 
 
 def decode_source_pdf(encoded):
-    from PyPDF2 import PdfReader
+    from pypdf import PdfReader
 
     if not isinstance(encoded, str) or len(encoded) > 4 * ((MAX_SOURCE_BYTES + 2) // 3):
         raise ValueError("Choose a PDF up to 10 MB.")

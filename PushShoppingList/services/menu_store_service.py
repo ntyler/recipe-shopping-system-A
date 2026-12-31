@@ -749,7 +749,7 @@ def latest_menu_pdf_log(menu_id):
 
 def count_pdf_pages(pdf_path):
     try:
-        from PyPDF2 import PdfReader
+        from pypdf import PdfReader
         with Path(pdf_path).open("rb") as handle:
             return len(PdfReader(handle).pages)
     except Exception:

@@ -125,8 +125,12 @@ def trial(tmp_path, monkeypatch):
 
 def test_dry_plan_and_opt_in(trial):
     t = trial
+    original_prompt = t.worker.PROMPT
     assert t.invoke()["mode"] == "dry" and not t.log and not t.args.out.exists()
-    assert t.worker.PROMPT == t.exp.PROMPTS["A"]
+    # Variant A uses the archived baseline even as the production prompt evolves.
+    request = t.exp.body(t.worker, t.exp.select(3)[0], "A", "mini")
+    assert request["messages"][0]["content"] == t.exp.PROMPTS["A"]
+    assert t.worker.PROMPT == original_prompt
     t.args.live = True
     with pytest.raises(ValueError):
         t.invoke()

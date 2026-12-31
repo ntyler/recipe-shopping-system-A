@@ -502,63 +502,38 @@ def test_admin_master_data_page_can_filter_by_user_id(monkeypatch, tmp_path):
     assert 'class="master-data-user-data-cell"' not in filtered_html
     assert '<th scope="rowgroup" colspan="6">Spices</th>' in filtered_html
     assert equipment_response.status_code == 200
-    assert 'data-equipment-master-registry' in equipment_html
-    assert '<span>Workspace registry</span>' in equipment_html
-    assert '<h2 id="equipmentRegistryTitle">Equipment Registry</h2>' in equipment_html
-    assert "Equipment identity and recipe links remain read-only." in equipment_html
-    assert "Customize display names without changing source recipes." in equipment_html
-    assert 'data-equipment-master-read-only' in equipment_html
-    assert "Recipe-derived" in equipment_html
-    assert "Names customizable" in equipment_html
-    assert "data-equipment-master-admin-view" not in equipment_html
+    equipment = BeautifulSoup(equipment_html, "html.parser")
+    registry = equipment.select_one('[data-equipment-master-registry][aria-label="Equipment registry"]')
+    assert registry is not None
+    assert not equipment.select('[name="scope"], [data-equipment-master-admin-view]')
     assert "Viewing all users" not in equipment_html
     assert "Viewing my data" not in equipment_html
-    assert 'name="scope"' not in equipment_html
-    assert 'class="master-data-results-header"' not in equipment_html
-    assert "Showing 1-2 of 2 equipment." in equipment_html
-    assert '<th scope="col">Item</th>' in equipment_html
-    assert '<th scope="col">Equipment Type</th>' not in equipment_html
-    assert '<th scope="col">Used In</th>' in equipment_html
-    assert '<th scope="col">Usage</th>' not in equipment_html
-    assert '<th scope="col">Updated</th>' in equipment_html
-    assert '<th scope="col">Action</th>' in equipment_html
-    assert '<th scope="col">Created At</th>' not in equipment_html
-    assert 'class="master-data-created-cell"' not in equipment_html
-    assert "<code>large pot</code>" not in equipment_html
-    assert "<code>whisk</code>" not in equipment_html
-    assert 'class="master-data-equipment-details"' not in equipment_html
-    assert ">Details</summary>" not in equipment_html
-    assert 'class="master-data-updated-cell"' in equipment_html
-    assert '<th scope="col">Normalized Name</th>' not in equipment_html
-    assert '<th scope="col">Image</th>' not in equipment_html
-    assert '<tbody class="equipment-master-category"' in equipment_html
-    assert '<h3 id="equipmentCategory-1">Cookware</h3>' in equipment_html
-    assert '<h3 id="equipmentCategory-2">Prep Tools</h3>' in equipment_html
-    assert 'aria-label="Cookware equipment"' in equipment_html
-    assert 'aria-label="Prep Tools equipment"' in equipment_html
-    assert 'unit-master-usage-button equipment-master-usage-button' in equipment_html
-    assert 'data-equipment-master-usage-button' in equipment_html
-    assert 'aria-controls="masterDataUsageDialog"' in equipment_html
-    assert 'aria-haspopup="dialog"' in equipment_html
-    assert 'data-master-usage-dialog' in equipment_html
-    assert 'data-master-usage-title' in equipment_html
-    assert 'data-master-usage-summary' in equipment_html
-    assert 'data-master-usage-results' in equipment_html
-    assert 'data-master-usage-close' in equipment_html
-    assert 'data-master-reference-row' not in equipment_html
-    assert '<strong aria-hidden="true">1</strong>' in equipment_html
-    assert "recipe" in equipment_html
-    assert '<strong data-equipment-master-total-count>2</strong>' in equipment_html
-    assert '<strong data-equipment-master-type-count>2</strong>' in equipment_html
-    assert '<strong data-equipment-master-used-count>2</strong>' in equipment_html
-    assert '<strong data-equipment-master-unused-count>0</strong>' in equipment_html
-    assert 'aria-label="Equipment summary"' in equipment_html
+    assert "Showing 1-2 of 2 equipment." in registry.select_one("[data-library-status]").get_text(strip=True)
+    table = registry.select_one("table.master-data-equipment-table")
+    assert [th.get_text(strip=True) for th in table.select("thead th")] == [
+        "Order", "Item", "Aliases", "Equipment Type", "Used In", "Action",
+    ]
+    assert [h.get_text(strip=True) for h in table.select("th[scope=rowgroup] h3")] == ["Cookware", "Prep Tools"]
+    rows = table.select("tr[data-equipment-master-row]")
+    assert {row["data-record-name"] for row in rows} == {"Large pot", "Whisk"}
+    assert {row["data-user-id"] for row in rows} == {"admin-user"}
+    for row in rows:
+        assert row.select_one("[data-equipment-row-name]")["value"] == row["data-record-name"]
+        assert not row.select_one("[data-equipment-row-name]").has_attr("disabled")
+        assert row.select_one("[data-equipment-row-save][hidden]")
+        usage = row.select_one("button.unit-master-usage-button[data-equipment-master-usage-button]")
+        assert usage["aria-controls"] == "masterDataUsageDialog"
+        assert usage["aria-haspopup"] == "dialog"
+        assert usage.get_text(" ", strip=True) == "1 recipe"
+    assert not table.select("details.master-data-equipment-details, [data-master-reference-row]")
+    for part in ("title", "summary", "results", "close"):
+        assert equipment.select_one(f"[data-master-usage-dialog] [data-master-usage-{part}]")
     assert 'aria-current="page"' in equipment_html
     assert "Generate Missing Images" in equipment_html
     assert "Store Sections" in equipment_html
     assert 'name="store_section"' not in equipment_html
     assert 'name="equipment_section"' in equipment_html
-    assert 'class="master-data-filter-form equipment-master-toolbar"' in equipment_html
+    assert registry.select_one('form.master-data-filter-form select[name="equipment_section"]')
     assert 'class="master-data-thumbnail-size-section equipment-master-thumbnail-field"' in equipment_html
     assert "All types" in equipment_html
     assert "COOKWARE" in equipment_html
@@ -730,15 +705,14 @@ def test_equipment_display_name_route_updates_only_the_active_workspace(monkeypa
     assert saved_response.get_json()["record"]["has_display_name_override"] is True
     assert blocked_response.status_code == 404
     assert admin_blocked_response.status_code == 404
-    assert '<strong data-equipment-master-display-name>Family stockpot</strong>' in renamed_html
     assert 'data-current-name="Family stockpot"' in renamed_html
     assert 'data-detected-name="Large pot"' in renamed_html
     assert 'data-equipment-master-display-dialog' not in renamed_html
     renamed_soup = BeautifulSoup(renamed_html, "html.parser")
     row = renamed_soup.select_one('[data-equipment-master-row]')
     assert row.select_one('[data-equipment-row-name]')['value'] == 'Family stockpot'
-    assert row.select_one('[data-equipment-row-reset]').get_text(strip=True) == 'Reset'
-    assert not row.select_one('[data-equipment-row-reset]').has_attr('hidden')
+    assert row.select_one("[data-equipment-master-display-name]").get_text(strip=True) == "Family stockpot"
+    assert row["data-detected-name"] == "Large pot"
     assert row.select_one('[data-equipment-row-save]').has_attr('hidden')
     assert row.select_one('[data-equipment-row-cancel]').has_attr('hidden')
     assert reset_response.status_code == 200
@@ -901,8 +875,8 @@ def test_equipment_master_data_filters_and_groups_by_equipment_type(monkeypatch,
     assert all_response.status_code == 200
     assert 'data-equipment-master-registry' in all_html
     all_page = BeautifulSoup(all_html, "html.parser")
-    assert len(all_page.select('[data-equipment-group] > header.equipment-group-header')) == 2
-    assert len(all_page.select('[data-equipment-group] table thead')) == 2
+    assert len(all_page.select('.master-data-equipment-table th[scope=rowgroup] .equipment-group-header')) == 2
+    assert len(all_page.select('.master-data-equipment-table thead')) == 1
     assert "COOKWARE" in all_html
     assert "PREP TOOLS" in all_html
     assert cookware_response.status_code == 200
@@ -910,8 +884,9 @@ def test_equipment_master_data_filters_and_groups_by_equipment_type(monkeypatch,
     assert "Large pot" in cookware_html
     assert "Whisk" not in cookware_html
     cookware_page = BeautifulSoup(cookware_html, "html.parser")
-    assert len(cookware_page.select('[data-equipment-group]')) == 1
-    heading = cookware_page.select_one('[data-equipment-group] > header.equipment-group-header')
+    headings = cookware_page.select('.master-data-equipment-table th[scope=rowgroup] .equipment-group-header')
+    assert len(headings) == 1
+    heading, = headings
     assert heading.select_one('h3').get_text(strip=True) == 'Cookware'
     assert heading.select_one('[data-equipment-group-count]').get_text(strip=True) == '1 item'
 
@@ -944,7 +919,7 @@ def test_equipment_user_column_never_renders_and_admin_rows_remain_inline_editab
     for soup in (mine_soup, specific_soup, all_soup):
         tables = soup.select('.master-data-equipment-table')
         assert len(tables) == 1
-        labels = ['Item', 'Aliases', 'Used In', 'Updated', 'Action']
+        labels = ['Order', 'Item', 'Aliases', 'Equipment Type', 'Used In', 'Action']
         assert [header.get_text(strip=True) for header in tables[0].select('thead th')] == labels
         rows = tables[0].select('[data-equipment-master-row]')
         assert rows
@@ -954,27 +929,15 @@ def test_equipment_user_column_never_renders_and_admin_rows_remain_inline_editab
             assert row.select_one('[data-equipment-row-save]') is not None
             assert row.select_one('[data-equipment-master-display-edit]') is None
 
-    mine_table = mine_response.get_data(as_text=True).split(
-        '<table class="master-data-table', 1
-    )[1].split("</table>", 1)[0]
-    specific_table = specific_response.get_data(as_text=True).split(
-        '<table class="master-data-table', 1
-    )[1].split("</table>", 1)[0]
-    all_table = all_response.get_data(as_text=True).split(
-        '<table class="master-data-table', 1
-    )[1].split("</table>", 1)[0]
+        assert not tables[0].select('.master-data-user-data-cell, [data-master-reference-row]')
+        assert 'master-data-table--show-user' not in tables[0]['class']
 
-    for single_user_table in (mine_table, specific_table, all_table):
-        assert '<th scope="col">User</th>' not in single_user_table
-        assert 'class="master-data-user-data-cell"' not in single_user_table
-        assert 'data-master-reference-row' not in single_user_table
-        assert "master-data-table--show-user" not in single_user_table
+    def equipment_names(soup):
+        return {row["data-record-name"] for row in soup.select("[data-equipment-master-row]")}
 
-    assert "Large pot" in mine_table
-    for admin_table in (specific_table, all_table):
-        assert "Admin skillet" in admin_table
-        assert "Whisk" not in admin_table
-        assert "Large pot" not in admin_table
+    assert equipment_names(mine_soup) == {"Large pot"}
+    for admin_page in (specific_soup, all_soup):
+        assert equipment_names(admin_page) == {"Admin skillet"}
 
 
 def test_equipment_summary_counts_include_unused_records(monkeypatch, tmp_path):
@@ -1022,23 +985,19 @@ def test_equipment_registry_renders_inline_name_without_metadata_popup_and_unuse
         response = client.get("/admin/master-data/equipment")
 
     html = response.get_data(as_text=True)
-    registry_html = html.split('data-equipment-master-registry', 1)[1].split("</section>", 1)[0]
-
     assert response.status_code == 200
-    assert "Showing 1-1 of 1 equipment." in html
-    assert '<h3 id="equipmentCategory-1">Cookware</h3>' in html
-    assert html.count('<strong data-equipment-master-display-name>Large pot</strong>') == 1
-    assert "<code>large pot</code>" not in html
-    assert '<details class="master-data-equipment-details">' not in html
-    assert 'data-equipment-mobile-toggle' in html
-    assert "<strong>Unused</strong>" in html
-    assert "<small>0 uses</small>" in html
-    assert "equipment-master-usage-button" not in registry_html
-    assert ">Add" not in registry_html
-    assert 'aria-label="Display name for Large pot"' in registry_html
-    assert ">Edit</button>" not in registry_html
-    assert 'data-equipment-row-save hidden' in registry_html
-    assert ">Delete" not in registry_html
+    registry = BeautifulSoup(html, "html.parser").select_one("[data-equipment-master-registry]")
+    assert "Showing 1-1 of 1 equipment." in registry.get_text(" ", strip=True)
+    assert registry.select_one(".equipment-group-title").get_text(strip=True) == "Cookware"
+    row, = registry.select("[data-equipment-master-row]")
+    assert row["data-master-record-unused"] == "true"
+    assert row.select_one("[data-equipment-mobile-toggle] [data-equipment-master-display-name]").get_text(strip=True) == "Large pot"
+    assert not row.select("details.master-data-equipment-details, [data-equipment-master-usage-button]")
+    assert row.select_one(".master-data-usage-empty").get_text(strip=True) == "Unused"
+    assert row.select_one('[data-equipment-row-name][aria-label="Display name for Large pot"]')
+    assert row.select_one("[data-equipment-row-save][hidden][disabled]")
+    assert row.select_one("[data-equipment-row-cancel][hidden]")
+    assert not row.select("[data-equipment-row-confirm-delete]:not([hidden])")
 
 
 def test_master_data_date_label_is_human_readable():
@@ -1878,7 +1837,7 @@ def test_master_data_ingredient_merge_ui_is_wired():
     ):
         assert marker in template
     assert "The duplicate name will remain as an alias" in template
-    assert "function openMasterDataMergeDialog(button)" in script
+    assert "function openMasterDataMergeDialog(button, options = {})" in script
     assert "async function loadMasterDataMergeOptions(options = {})" in script
     assert "async function submitMasterDataMerge(event)" in script
     assert "initMasterDataIngredientMerge();" in script
@@ -1902,16 +1861,11 @@ def test_master_data_mobile_layout_prioritizes_filters_and_results():
     assert "data-master-maintenance open" not in template
     assert "<span>Maintenance tools</span>" in template
     assert 'data-label="Store Section"' in template
-    assert 'class="equipment-master-category"' in template
-    assert ".equipment-master-category-list" in css
-    assert ".equipment-master-category .master-data-record-row" in css
-    assert ".equipment-master-read-only-badge" in css
-    assert ".equipment-master-admin-view" in css
-    assert ".equipment-master-display-dialog" in css
+    assert "data-equipment-master-registry" in template
+    assert "data-equipment-mobile-toggle" in template
+    assert "equipment-group-header" in template
     assert ".equipment-master-action-cell" in css
-    assert ".equipment-master-row-editable" in css
     assert "@media (max-width: 1280px)" in css
-    assert ".equipment-master-category .master-data-equipment-details summary:is(:hover, :focus-visible)" in css
     assert "data-master-mobile-reference-dialog" not in template
     assert "function initMasterDataMaintenance()" in script
     assert 'const pagination = document.querySelector("[data-master-pagination]");' in script
@@ -1947,7 +1901,8 @@ def test_master_data_mobile_layout_prioritizes_filters_and_results():
 
 
     assert "data-ingredient-row-name" in template
-    assert "function initIngredientRegistry()" in script
+    assert "function initIngredientRegistry(newRows = ingredientRows())" in script
+    assert "initIngredientRegistry(event.detail)" in script
 
 def test_equipment_registry_header_uses_the_units_surface_treatment():
     css = Path("PushShoppingList/static/css/app.css").read_text(encoding="utf-8")
@@ -1983,7 +1938,9 @@ def test_equipment_usage_pill_uses_the_complete_units_visual_contract():
     rule_start = css.index(selector)
     rule = css[rule_start:css.index("}", rule_start)]
 
-    assert "unit-master-usage-button equipment-master-usage-button" in template
+    equipment = template[template.index("{% macro render_equipment_master_data_row"):].split("{% endmacro %}", 1)[0]
+    assert 'class="unit-master-usage-button master-data-usage-button"' in equipment
+    assert 'data-equipment-master-usage-button' in equipment
     for declaration in (
         "width: auto;",
         "align-items: baseline;",
@@ -2235,7 +2192,7 @@ def test_master_data_shared_usage_dialog_is_wired():
     assert '<th scope="col">Item</th>' in template
     assert '<th scope="col">Normalized Name</th>' not in template
     assert '<th scope="col">Image</th>' not in template
-    assert "master-data-item-cell" in template
+    assert 'class="ingredient-item-cell" data-label="Item"' in template
     assert "equipment-name-field" in template
     assert "data-master-reference-toggle" in template
     assert "data-master-reference-row" not in template
@@ -2254,7 +2211,7 @@ def test_master_data_shared_usage_dialog_is_wired():
     assert "data-master-thumbnail-size-controls" in template
     assert "data-master-thumbnail-size-decrease" in template
     assert "data-master-thumbnail-size-increase" in template
-    assert "data-master-thumbnail-size-value>{% if master_data.record_type == 'ingredients' %}48{% else %}64{% endif %}px" in template
+    assert "data-master-thumbnail-size-value>48px" in template
     assert "data-full-src=\"{{ row.image_url }}\"" in template
     assert 'class="ingredient-section-summary"' in template
     assert "data-ingredient-row-section" in template

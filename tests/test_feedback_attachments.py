@@ -148,7 +148,9 @@ def test_mixed_fields_share_limits_and_reject_duplicate_content(client, monkeypa
     def entries(n):
         return [file_tuple(f"{i}.txt", str(i).encode() * 10) for i in range(n)]
     assert "50 MB" in submit(client, attachment=entries(6)).json["errors"][0]
-    assert submit(client, attachment=file_tuple("a.txt", b"x"*1100000)).status_code == 413
+    # Werkzeug spools this oversized request to disk before Flask rejects it.
+    with submit(client, attachment=file_tuple("a.txt", b"x"*1100000)) as response, response.request.input_stream:
+        assert response.status_code == 413
     assert not feedback.FEEDBACK_UPLOAD_DIR.exists()
     assert submit(client, attachment=entries(5)).json["ok"]
 

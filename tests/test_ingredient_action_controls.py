@@ -63,7 +63,8 @@ const base = process.argv[2];
 (async () => {
     const browser = await chromium.launch({channel: process.env.AI_PANTRY_BROWSER_CHANNEL || 'chrome', headless: true});
     try {
-        const context = await browser.newContext({viewport: options.viewport});
+        const phone = options.viewport.width <= 760;
+        const context = await browser.newContext({viewport: options.viewport, hasTouch: phone, isMobile: phone});
         await context.addCookies([options.cookie]);
         const page = await context.newPage();
         page.setDefaultTimeout(10000);
@@ -243,7 +244,10 @@ const base = process.argv[2];
         await lightbox.getByRole('button', {name: 'Replace Image', exact: true}).click();
         await (await chooser).setFiles({name: 'celery-preview.png', mimeType: 'image/png', buffer: Buffer.from(options.image, 'base64')});
         await state({dirty: true});
-        await lightbox.getByRole('button', {name: 'Close', exact: true}).click();
+        const closeImage = lightbox.getByRole('button', {name: 'Close', exact: true});
+        // A mouse left over the top-right corner opens the profile menu after the overlay closes.
+        if (phone) await closeImage.tap();
+        else await closeImage.click();
         assert.deepEqual(await visibleActions(), ['Save', 'Cancel', 'Merge duplicate']);
         await alignedActions();
         await cancel.click();

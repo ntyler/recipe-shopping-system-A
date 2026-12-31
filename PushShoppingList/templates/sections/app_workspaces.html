@@ -747,6 +747,11 @@
             <p>Compare prices across enabled stores and prepare a cheaper list.</p>
         </div>
         <div class="app-page-actions">
+            <label class="stores-badge-option">
+                <input type="checkbox" data-recipe-badge-scope="price-comparison" checked>
+                Hide AI-Inferred Recipe badges
+            </label>
+            <button type="button" class="app-page-secondary-action" data-shop="browse">Browse saved products</button>
             <a class="app-page-secondary-action"
                href="#shoppingViewsSection"
                data-app-nav-link
@@ -860,6 +865,10 @@
                 <h3 id="importHistoryHeading">Recent Imports</h3>
                 <button class="im-link" type="button" onclick="openHomeRecentImport()">View all</button>
             </div>
+            <label class="im-badge-option">
+                <input type="checkbox" data-recipe-badge-scope="import" checked>
+                Hide AI-Inferred Recipe badges
+            </label>
             <div class="im-history" data-import-history role="status">Loading recent imports…</div>
             <details class="im-tips">
                 <summary>Import tips</summary>

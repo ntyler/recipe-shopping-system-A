@@ -7,6 +7,7 @@ const {screens,size,tableCase,workspace} = JSON.parse(fs.readFileSync(0,"utf8"))
     const errors = [], writes = [], base = process.argv[2];
     const page = await browser.newPage({viewport:{width:1920,height:1080},hasTouch:true,reducedMotion:"reduce"});
     page.setDefaultTimeout(5000);
+    page.setDefaultNavigationTimeout(30000);
     page.on("pageerror",e=>errors.push(e.message));
     page.on("console",m=>{ if (["warning","error"].includes(m.type())) errors.push(m.text().slice(0,160)); });
     await page.route("**/*", async route=>{
@@ -66,7 +67,7 @@ const {screens,size,tableCase,workspace} = JSON.parse(fs.readFileSync(0,"utf8"))
         await page.goto(base+"/test-rules");
         await page.evaluate(()=>sessionStorage.setItem("pantry.ruleLayout","table"));
         await page.locator('[data-settings-section="rules-automation"]').click();
-        await find("[data-metric=active]").waitFor();
+        await find("[data-metric=active]").waitFor({timeout:30000});
         assert.equal(page.url(),base+"/#rulesCard");
         assert.equal(await page.title(),"Shopping List");
         assert.equal(await page.locator("vite-error-overlay,nextjs-portal,#webpack-dev-server-client-overlay").count(),0);

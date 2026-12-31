@@ -68,9 +68,10 @@ function updateRecipeEditorDirtyState() { dirtyUpdates += 1; }
 """
     harness += "\n" + script
     result = subprocess.run(
-        [node], input=harness, cwd=ROOT, check=True, capture_output=True, text=True,
+        [node], input=harness, cwd=ROOT, capture_output=True, text=True,
         encoding="utf-8",
     )
+    assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
 
 
@@ -296,6 +297,7 @@ def test_choice_editor_uses_each_components_view_thumbnail_and_falls_back_for_ne
 function escapeAttribute(value) { return String(value); }
 function escapeHtml(value) { return String(value); }
 function recipeIngredientViewAmount() { return ''; }
+function recipeIngredientReadingType() { return ''; }
 const values = [
     {ingredient: 'unsalted butter', ingredient_image_url: '/static/generated/butter.png'},
     {ingredient: 'egg', ingredient_image_url: '/static/generated/egg.png'},
@@ -305,7 +307,7 @@ const render = editing => values.map((value, index) =>
     recipeChoiceIngredient(value, editing, index, values.length)).join('');
 process.stdout.write(JSON.stringify({view: render(false), edit: render(true)}));
 """, app_functions=("recipeIngredientImageCandidateUrl", "recipeIngredientImageUrl",
-                    "recipeImageVariantUrl", "recipeEditSvgIcon"))
+                    "recipeImageVariantUrl", "recipeEditSvgIcon", "recipeIngredientMeaningfulBuyAs"))
 
     view = BeautifulSoup(result["view"], "html.parser")
     edit = BeautifulSoup(result["edit"], "html.parser")

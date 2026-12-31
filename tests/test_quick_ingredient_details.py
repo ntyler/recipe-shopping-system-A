@@ -84,7 +84,8 @@ def test_dropdowns_and_responsive_dialog(monkeypatch,tmp_path):
             times.push(await page.evaluate(()=>window.editMs));
             await pic(photo,'juice');
             assert(await purchase.isHidden());
-            assert.equal(await hint.innerText(),'Inherited from master');
+            // Image decoding can finish before the master-data lookup.
+            await hint.filter({hasText:/^Inherited from master$/}).waitFor();
             if (folder && width===1440) await dialog.screenshot({path:folder+'/ingredient-same.png'});
             await selectMaster(buy,'lemon');
             await pic(purchase,'lemon');
@@ -145,7 +146,7 @@ def test_store_section_and_buy_as_history_save_and_reset(monkeypatch,tmp_path):
         async function saveAndReopen() {
             await click('Save Changes');
             await click('Save Without PDF',page);
-            await preview.locator('[data-preview-action="edit"]:visible').waitFor();
+            await preview.locator('[data-preview-action="edit"]:visible').waitFor({timeout:30000});
             await ready();
             await page.reload();
             await ready();

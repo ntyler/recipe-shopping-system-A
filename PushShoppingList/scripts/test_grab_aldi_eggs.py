@@ -5,6 +5,9 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+# This is the ALDI test-grab command. Its helpers are exercised in tests/test_product_selection_service.py.
+__test__ = False
+
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))

@@ -51,9 +51,10 @@ def shopping_workspace():
         if body and body.get("action") in ("selection_index", "selection_review", "selection_apply"):
             from PushShoppingList.services.shopping_selection import execute
             data = execute(body, uid)
-        elif body and body.get("action") in ("recipe_remove_review", "recipe_remove_apply"):
-            from PushShoppingList.services.shopping_selection import remove_recipe
-            data = remove_recipe(body, uid)
+        elif body and body.get("action") in ("recipe_remove_review", "recipe_remove_apply", "recipe_servings",
+                                             "recipe_ingredient"):
+            from PushShoppingList.services.shopping_selection import edit_recipe
+            data = edit_recipe(body, uid)
         elif body and body.get("action") == "preview_items":
             # Stateless parsing only. Commit rechecks list, revision and duplicates.
             from PushShoppingList.services.shopping_editor import preview_items

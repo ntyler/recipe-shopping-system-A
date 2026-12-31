@@ -96,7 +96,7 @@ def valid_content(data, ext):
             image.load()
         return True
     if ext == "pdf":
-        from PyPDF2 import PdfReader
+        from pypdf import PdfReader
         if not data.startswith(b"%PDF-") or not data.rstrip().endswith(b"%%EOF"):
             return False
         if re.search(rb"/(?:JavaScript|JS|Launch|EmbeddedFile)\b", data):

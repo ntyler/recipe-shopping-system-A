@@ -332,6 +332,17 @@ def test_inline_warnings_browser(reference, rules_app):
         assert edit.load_recipe_output(URL) == before
 
 
+def test_food_rule_recipe_badge_preference(reference, rules_app):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        edit.save_recipe_output(URL, dict(edit.load_recipe_output(URL), ai_inferred=True))
+    cookie = reference.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).with_name("browser") / "food_rule_workspace.cjs"
+    result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})",
+                         {"name": cookie.key, "value": cookie.value, "badges": True})
+    assert not result["errors"]
+
+
 def test_workspace_browser(reference, rules_app):
     cookie = reference.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).with_name("browser") / "food_rule_workspace.cjs"

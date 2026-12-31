@@ -1505,7 +1505,10 @@ function initAppShellNavigation() {
             return;
         }
         if (document.body.dataset.appShellMode !== "spa") return;
-        if (document.querySelector("#storesPage:not([hidden])") ||
+        // Returning from a dedicated path such as /recipes can fire only popstate.
+        const destination = appPageFromTargetId(targetIdFromHash());
+        if ((destination && document.getElementById(destination)?.hidden) ||
+            document.querySelector("#storesPage:not([hidden])") ||
                 settingsSectionFromTargetId(targetIdFromHash()) ||
                 document.querySelector("[data-settings-workspace]:not([hidden])") ||
                 targetIdFromHash() === "settingsFamilyMembersPanel" ||
@@ -22514,7 +22517,7 @@ document.getElementById("adminSupportSection")?.addEventListener("submit", async
     let message = "Could not verify the result. Check the Maintenance Log before retrying.";
     let failed = true;
     try {
-        const response = await fetch(form.action, {method: "POST", body, headers: {Accept:"application/json"}});
+        const response = await fetch(formActionUrl(form), {method: "POST", body, headers: {Accept:"application/json"}});
         const data = await response.json();
         failed = !response.ok;
         message = data.error || data.message || message;

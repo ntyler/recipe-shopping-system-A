@@ -90,7 +90,8 @@ def test_standalone_recipe_editor_uses_app_shell_navigation():
     assert "{% include \"sections/current_recipe_url_log.html\" %}" in template
     assert '{% include "includes/app_sidebar.html" %}' in layout
     assert '{% include "includes/app_header.html" %}' in layout
-    assert 'data-app-sidebar-collapse' in sidebar
+    assert 'data-app-sidebar' in sidebar
+    assert 'data-app-sidebar-collapse' in header
     assert 'data-app-header' in header
     assert 'app_search_id = "recipeEditGlobalSearch"' in template
     assert 'onsubmit="return submitGlobalAppSearch(this)"' in header
@@ -278,7 +279,7 @@ def test_recipe_image_card_matches_dark_mockup_without_changing_image_workflows(
         "z-index: var(--app-layer-floating);",
         "width: min(220px, calc(100vw - 16px));",
         "grid-template-columns: minmax(0, 1fr);",
-        "box-shadow: 0 12px 28px rgba(0, 0, 0, .4);",
+        "box-shadow: 0 8px 24px rgba(16, 29, 49, .08);",
     ):
         assert declaration in floating_menu_rule
     assert "position: static;" not in floating_menu_rule
@@ -2081,7 +2082,7 @@ def test_restaurant_source_edit_uses_accessible_modal_and_save_wiring():
     assert template.count('<option value="">Unknown</option>') >= 2
     assert "cancelRecipeRestaurantSourceEdit" in template
     assert "async function saveRecipeRestaurantSource(form, options = {})" in script
-    assert "function editRecipeRestaurantSource(button, event = null, masterRecord = null)" in script
+    assert 'function editRecipeRestaurantSource(button, event = null, masterRecord = null, previewRevision = "")' in script
     assert "event.stopPropagation();" in script
     assert 'if (!restaurantEditor.validate(form)) return false;' in script
     assert 'let endpoint = "/api/recipe/restaurant-source"' in script
@@ -2569,12 +2570,9 @@ def test_new_recipe_ingredient_alternative_opens_as_a_standard_inline_row():
 
     assert "setRecipeIngredientAlternativeEditMode" not in add_alternative
     assert "dataset.newAlternative" not in add_alternative
-    assert (
-        "optionRow.querySelector("
-        "'[data-recipe-ingredient-inline-field=\"ingredient\"]'"
-        ")"
-        in add_alternative
-    )
+    assert "(promotedRow || optionRow)?.querySelector(" in add_alternative
+    assert '[data-recipe-ingredient-inline-field="ingredient"]' in add_alternative
+    assert '[data-field="ingredient"]' in add_alternative
     assert "field.focus({ preventScroll: true });" in add_alternative
 
 
@@ -2597,16 +2595,15 @@ def test_add_ingredient_to_option_opens_standard_inline_component_rows():
         assert "setRecipeIngredientAlternativeEditMode" in add_component
         assert ", true" not in add_component
         assert ", false" in add_component
-        assert (
-            "'[data-recipe-ingredient-inline-field=\"ingredient\"]'"
-            in add_component
-        )
+        assert "promotedRow ||" in add_component
+        assert '[data-recipe-ingredient-inline-field="ingredient"]' in add_component
+        assert '[data-field="ingredient"]' in add_component
         assert "field.focus({ preventScroll: true });" in add_component
 
 
 def test_recipe_editor_expanded_option_rows_share_the_parent_table_grid_without_offsets():
     css = read_text("PushShoppingList/static/css/app.css")
-    expanded_grid_css = css[css.index("/* Ingredient editor v46:"):]
+    expanded_grid_css = css[css.index("/* Ingredient editor v46:"):css.index("/* Ingredient editor v47:")]
 
     assert (
         ".recipe-edit-standalone-page .recipe-edit-ingredient-table-head,\n"
@@ -2702,15 +2699,16 @@ def test_recipe_editor_nested_rows_keep_complete_columns_and_actions_at_the_far_
         'data-ingredient-column="actions"'
     )
     assert "trash" not in summary_markup
-    assert 'editButton.setAttribute("aria-label", "Edit ingredient");' in organize
+    assert "const editButton = createRecipeIngredientEditActionButton();" in organize
+    assert 'button.setAttribute("aria-label", "Edit ingredient");' in script
     assert 'menuButton.setAttribute("aria-label", "Replacement ingredient actions");' in organize
     assert "actions?.append(editButton, menuWrap);" in organize
     assert "Remove replacement ingredient" in organize
     assert "const summary = createRecipeIngredientOptionRowSummary();" in organize
-    assert 'editButton.setAttribute("aria-label", `Edit ${name}`);' in script
-    assert 'editButton.title = `Edit ${name}`;' in script
+    assert 'editButton.setAttribute("aria-label", `Edit ${ingredientName}`);' in script
+    assert "return configureRecipeIngredientEditAction(button);" in script
 
-    default_start = script.index("function createRecipeIngredientDefaultOptionSummary(row)")
+    default_start = script.index("function createRecipeIngredientDefaultOptionSummary(")
     default_end = script.index("function ensureRecipeIngredientChoiceOverview", default_start)
     default_summary = script[default_start:default_end]
     assert (
@@ -2810,8 +2808,12 @@ def test_recipe_editor_expanded_groups_preserve_disclosure_and_option_heading_ac
     alternative_end = script.index("function ensureRecipeIngredientAlternativeCards", alternative_start)
     alternative_option = script[alternative_start:alternative_end]
     for option_markup in (default_option, alternative_option):
-        assert 'role="heading"' in option_markup
-        assert 'aria-level="4"' in option_markup
+        assert "createRecipeIngredientOptionHeader(" in option_markup
+    header = script[script.index("function createRecipeIngredientOptionHeader("):alternative_start]
+    assert 'label.setAttribute("role", "heading")' in header
+    assert 'label.setAttribute("aria-level", "4")' in header
+    assert 'label?.removeAttribute("role")' in default_option
+    assert 'label?.setAttribute("aria-level", "4")' in default_option
 
     nested_css = css[css.index("/* Ingredient editor v45:"):]
     assert ".recipe-edit-alternative-component-edit:is(:hover, :focus-visible)" in nested_css

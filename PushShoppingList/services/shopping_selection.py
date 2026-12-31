@@ -7,7 +7,7 @@ from flask import g
 
 from . import history_workspaces as history, pantry_balance as pantry
 from . import shopping_workspace as shop, shopping_totals as totals, shopping_sections as sections
-from .shopping_editor import _insert, _text
+from .shopping_editor import _entry, _insert, _text
 from .shopping_estimates import quantity_key
 
 
@@ -21,10 +21,19 @@ def _direct_key(row, source):
                     source.get("ref"), source.get("url"), source.get("choice"))
 
 
+def _excluded_item(recipe_key, member):
+    return shop.key("recipe-item", recipe_key, totals.identity(member))
+
+
 def apply_source_edits(row, sources, edits):
     """Direct recipe demand is regenerated. Keep list-only corrections off the recipe."""
+    from .recipe_url_service import normalize_recipe_url_key
     result = []
     for source in sources:
+        if source.get("url") and not source.get("meal_plan_source_id"):
+            recipe = normalize_recipe_url_key(source["url"])
+            if _excluded_item(recipe, source.get("item_key") or row["name"]) in edits:
+                continue
         edit = None if source.get("meal_plan_source_id") else edits.get(_direct_key(row, source))
         if edit:
             if edit.get("removed"):
@@ -38,7 +47,7 @@ def apply_source_edits(row, sources, edits):
 
 def _amount(source):
     if "value" in source:
-        return f"{source['value']} {source.get('unit') or ''}".strip()
+        return f"{source['value']} {source.get('unit') or ''}".strip() if source["value"] not in (None, "") else ""
     return str(source.get("quantity") or "")
 
 
@@ -73,6 +82,7 @@ def _parts(row, raw, record):
             member = row["name"]
         yield dict(id=uid, member=totals.key(member) if current else name,
                    item=item["id"] if item else None, origin=origin, manual=manual,
+                   **({"recipe_extra": True} if source.get("recipe_extra") else {}),
                    label="Added by you" if manual else source.get("label") or "Recipe",
                    url=source.get("url", ""), quantity=_amount(source),
                    checked=record.get("source_checks", {}).get(uid,
@@ -104,7 +114,7 @@ def _snapshot(list_id, record, before, user):
               for k in settings["enabled_stores"]]
     version = shop.key(user, list_id, data["revision"], before["state"], result, stores, data["sections"])
     return dict(active=list_id, revision=data["revision"], groups=result, stores=stores, sections=data["sections"], lists=data["lists"],
-                version=version), targets, {offer["id"]: offer for offer in data["offers"]}
+                recipe_servings=data.get("recipe_servings", {}), version=version), targets, {offer["id"]: offer for offer in data["offers"]}
 
 
 def _quantity(part, name, options):
@@ -145,6 +155,8 @@ def _quantity(part, name, options):
         raise ValueError(f"Keep {name} above zero and within 1,000,000.")
     if part.get("retail") and (unit or n.denominator != 1 or n > 9999):
         raise ValueError("Use a whole package count up to 9999.")
+    if options.get("display_units") and n > 1 and unit and unit != "each":
+        unit = totals.display_unit(unit, str(n))
     return f"{totals.format_fraction(n)} {unit}".strip()
 
 
@@ -302,8 +314,8 @@ def _apply(body, snapshot, targets, offers, record, doc, after, *, recipe_keep=N
                 if source:
                     source["items"].remove(entry)
                 elif recipe_keep is not None:
-                    # Whole-recipe removal disables the recipe itself. A per-line
-                    # exclusion here would also suppress this ingredient on re-add.
+                    # The recipe action manages its own exclusions, including
+                    # cleanup when the recipe leaves the cart.
                     record.get("shopping_source_edits", {}).pop(uid, None)
                 else:
                     record.setdefault("shopping_source_edits", {})[uid] = dict(removed=True, member=part["member"])
@@ -339,7 +351,7 @@ def _apply(body, snapshot, targets, offers, record, doc, after, *, recipe_keep=N
                 record["owned_item_keys"] = [k for k in record["owned_item_keys"] if k not in dead]
             edits = record.get("shopping_source_edits", {})
             for uid in list(edits):
-                if edits[uid]["member"] in dead:
+                if edits[uid]["member"] in dead and not edits[uid].get("recipe"):
                     edits.pop(uid)
         live_rows = {id(row) for k, row in targets.items() if k not in removed}
         if recipe_keep:
@@ -355,22 +367,100 @@ def _apply(body, snapshot, targets, offers, record, doc, after, *, recipe_keep=N
     return preview
 
 
-def remove_recipe(body, user):
-    """Remove one recipe's direct and planned demand from the current cart only."""
-    from . import recipe_ingredient_service as ingredients, recipe_url_service as urls, workspace_history
+def _save_recipe_edit(before, after, doc, index, key, updated, label):
+    from . import workspace_history
+    after["plans"] = history._project(doc)
+    if updated is not None:
+        before["recipe_index"] = index
+        after["recipe_index"] = {**index, key: updated}
+    history._save_shopping(before, after)
+    workspace_history.record("shopping", "current", "Current shopping list", label,
+                             dict(recipe_cart_edit=True, changes=list(history._changes(before, after))))
+
+
+def _add_ingredient(body, key, info, matched, targets, record, after):
+    """Attach shopping demand to the recipe, without creating another serving or meal."""
+    name = _entry(dict(name=body.get("name")))["name"]
+    identity = totals.identity(name)
+    for part in matched:
+        row = targets[part["id"]]
+        if identity in (totals.identity(part["member"]), totals.identity(row["name"])):
+            raise ValueError(f"This recipe already includes {name}. Edit its quantity instead.")
+    quantity = _quantity(dict(quantity=""), name, dict(mode="set", value=body.get("value"), display_units=True))
+    # Reuse the native spelling and section of a shared line, including
+    # recognized singular/plural variants. Never target a retail package.
+    existing = next((row for row in targets.values() if not row.get("id")
+                     and totals.identity(row["name"]) == identity), None)
+    if existing:
+        name = existing["name"]
+    section = existing.get("section") if existing else sections.classify([name])[name]["section"]
+    item = dict(id=shop.key("recipe-item", key, identity), name=name, quantity=quantity, section=section)
+    if not existing:
+        _insert(after["items"], item)
+
+    # Legacy snapshots without ownership information previously treated all
+    # linked lines as owned. Preserve that behavior for their existing lines.
+    def purchase(member):
+        return totals.purchase_mapping_for_item(member, after["state"])["purchase_group_key"]
+
+    if "owned_item_keys" not in record:
+        record["owned_item_keys"] = sorted({purchase(i["name"]) for c in record["contributions"]
+                                            if not c.get("added_by_user") for i in c["items"]})
+    if not existing:
+        record["owned_item_keys"] = sorted(set(record["owned_item_keys"]) | {purchase(name)})
+
+    source_id = shop.key("recipe-extra", key)
+    extra = next((c for c in record["contributions"] if c["id"] == source_id), None)
+    if not extra:
+        source = next((p for p in matched if not p.get("origin")), matched[0])
+        extra = dict(id=source_id, recipe_extra=True, recipe_url=source["url"],
+                     recipe_name=source["label"].removeprefix("Meal plan: "), items=[])
+        record["contributions"].append(extra)
+    extra.update(servings=info["servings"], shopping_scale=info["scale"])
+    extra["items"].append(item)
+    return name
+
+
+def _ingredient_scope(body, snapshot, matched):
+    """Bind the displayed ingredient to this recipe's native shopping sources."""
+    groups = [g for g in snapshot["groups"] if g["key"] == body.get("ingredient")]
+    if len(groups) != 1:
+        raise shop.Changed("The shopping list changed. Check the ingredient and try again.")
+    ids = {p["id"] for p in groups[0]["parts"]}
+    scope = [p for p in matched if p["id"] in ids]
+    if not scope:
+        raise shop.Changed("This recipe no longer contributes that ingredient.")
+    return groups[0]["name"], scope
+
+
+def _ingredient_quantity(body, matched, snapshot, targets, offers, record, doc, after):
+    values = body.get("values")
+    if "value" in body and len(matched) == 1:
+        values = {matched[0]["id"]: body["value"]}
+    if not isinstance(values, dict) or not values or not values.keys() <= {p["id"] for p in matched}:
+        raise ValueError("Choose amounts for this recipe's ingredient only.")
+    options = dict(mode="individual", values=values, display_units=True)
+    request = dict(ids=list(values), operation="quantity", options=options)
+    _apply(request, snapshot, targets, offers, record, doc, after)
+
+
+def edit_recipe(body, user):
+    """Resolve direct and planned contributions from the current cart only."""
+    from . import recipe_ingredient_service as ingredients, recipe_url_service as urls
     from .file_lock_service import workspace_write_lock
 
     if body.get("list") != "current" or not isinstance(body.get("url"), str) or not body["url"].strip():
         raise ValueError("Choose a recipe from the current shopping list.")
     key = urls.normalize_recipe_url_key(body["url"])
-    applying = body["action"] == "recipe_remove_apply"
+    ingredient = body["action"] == "recipe_ingredient"
+    applying = ingredient or body["action"] in ("recipe_remove_apply", "recipe_servings")
     journal_lock = workspace_write_lock("edit-history", timeout_seconds=5) if applying else nullcontext()
     with journal_lock, history.lock("shopping"), urls.url_file_lock:
         before = history.read_shopping()
         after = deepcopy(before)
         doc = history._unproject(after["plans"])
         record = next((r for r in doc["lists"] if r["id"] == "current"),
-                      dict(id="current", contributions=[], checked={}))
+                      dict(id="current", name="Current shopping list", contributions=[], checked={}))
         snapshot, targets, offers = _snapshot("current", record, before, user)
         parts = [p for group in snapshot["groups"] for p in group["parts"]]
         matched = [p for p in parts if not p["manual"] and p.get("url")
@@ -381,6 +471,35 @@ def remove_recipe(body, user):
 
         index = ingredients.load_recipe_ingredients()
         prior = index.get(key, {})
+        info = snapshot["recipe_servings"].get(matched[0]["url"])
+        if body["action"] == "recipe_servings":
+            from .shopping_recipe_servings import rescale
+            updated = rescale(body, info, matched, record, prior)
+            label = "Adjust recipe servings" if info["servings"] else "Adjust recipe scale"
+            _save_recipe_edit(before, after, doc, index, key, updated, label)
+            return dict(message="Shopping quantities updated.")
+
+        partial = False
+        if ingredient:
+            if not info or body.get("version") != info["version"]:
+                raise shop.Changed("The shopping list changed. Check the recipe and try again.")
+            if record not in doc["lists"]:
+                doc["lists"].append(record)
+            if body.get("operation") == "add":
+                name = _add_ingredient(body, key, info, matched, targets, record, after)
+                _save_recipe_edit(before, after, doc, index, key, None, f"Add {name} to shopping list")
+                return dict(message=f"{name} added to the current shopping list.")
+            name, scope = _ingredient_scope(body, snapshot, matched)
+            partial = len(scope) < len(matched)
+            matched = scope
+            selected = {p["id"] for p in matched}
+            if body.get("operation") == "quantity":
+                _ingredient_quantity(body, matched, snapshot, targets, offers, record, doc, after)
+                _save_recipe_edit(before, after, doc, index, key, None, f"Adjust {name} quantity")
+                return dict(message="Shopping quantity updated.")
+            if body.get("operation") != "remove":
+                raise ValueError("Choose an ingredient action.")
+
         keep = set(prior.get("shopping_keep", []))
         # A plain shopping line may predate a meal-plan addition.
         if "owned_item_keys" in record:
@@ -402,28 +521,43 @@ def remove_recipe(body, user):
             if any(p["id"] in selected for p in group["parts"]):
                 remains = any(p["id"] not in selected or p["member"] in keep for p in group["parts"])
                 (shared if remains else removed).append(group["name"])
-        token = shop.key(snapshot["version"], key, prior, sorted(selected), shared, removed)
-        if not applying:
-            return dict(token=token, removed=removed, shared=shared)
-        if body.get("token") != token:
-            raise shop.Changed("Your shopping list changed. Review the recipe again.")
+        if not ingredient:
+            token = shop.key(snapshot["version"], key, prior, sorted(selected), shared, removed)
+            if not applying:
+                return dict(token=token, removed=removed, shared=shared)
+            if body.get("token") != token:
+                raise shop.Changed("Your shopping list changed. Review the recipe again.")
 
         _apply(dict(ids=list(selected), operation="remove"), snapshot, targets, offers, record, doc, after,
                recipe_keep=keep)
         if after["items"] != before["items"]:
             after["items"] = ingredients.remove_empty_sections(after["items"])
-        after["plans"] = history._project(doc)
         # Legacy URL-only recipes can produce a baseline without an index entry.
         # Disable that baseline too, or the remaining shared lines bring it back.
-        if prior or any(urls.normalize_recipe_url_key(url) == key for url in urls.read_recipe_urls()):
-            updated = dict(prior, shopping_active=False)
-            updated.pop("shopping_preview_recipe", None)
-            updated.pop("shopping_keep", None)
-            before["recipe_index"] = index
-            after["recipe_index"] = {**index, key: updated}
-        history._save_shopping(before, after)
-        workspace_history.record("shopping", "current", "Current shopping list", "Remove recipe from shopping list",
-                                 dict(recipe_removal=True, changes=list(history._changes(before, after))))
+        updated = None
+        registered = bool(prior) or any(urls.normalize_recipe_url_key(url) == key for url in urls.read_recipe_urls())
+        if partial:
+            # Keep the line excluded if another recipe adds it later, or a plan
+            # removal exposes a previously hidden direct recipe baseline.
+            if registered and prior.get("shopping_active", True):
+                edits = record.setdefault("shopping_source_edits", {})
+                for part in matched:
+                    member = part["member"]
+                    edits[_excluded_item(key, member)] = dict(removed=True, recipe=key, member=member)
+        else:
+            edits = record.get("shopping_source_edits", {})
+            for uid in list(edits):
+                if edits[uid].get("recipe") == key:
+                    del edits[uid]
+            if registered:
+                updated = dict(prior, shopping_active=False)
+                updated.pop("shopping_preview_recipe", None)
+                updated.pop("shopping_keep", None)
+        if ingredient:
+            _save_recipe_edit(before, after, doc, index, key, updated, f"Remove {name} for {matched[0]['label']}")
+            return dict(message="Ingredient removed from the current shopping list." if removed
+                        else "Recipe contribution removed. Shared quantity updated.")
+        _save_recipe_edit(before, after, doc, index, key, updated, "Remove recipe from shopping list")
         return dict(message="Recipe removed from the current shopping list.")
 
 

@@ -2,7 +2,9 @@ import json
 from pathlib import Path
 
 import pytest
+from flask import session
 
+from PushShoppingList.services import product_selection_service, recipe_edit_service, recipe_url_service
 from PushShoppingList.services import store_settings_service as settings
 from PushShoppingList.services import home_store_location_service as nearby
 from test_ingredient_image_lightbox import run_browser
@@ -100,11 +102,34 @@ def test_location_projection_and_selection(viewer, tmp_path, monkeypatch):
     assert viewer.get(path).get_json()["locations"]["meijer"]["miles"] == 3
 
 
-def test_store_scrolling_and_navigation(viewer, rules_app, tmp_path):
-    seed(tmp_path, 1000)
+def run_stores_browser(viewer, rules_app, **options):
     cookie = viewer.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).with_name("browser") / "stores_workspace.cjs"
     result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {
-        "cookie": {"name": cookie.key, "value": cookie.value},
+        "cookie": {"name": cookie.key, "value": cookie.value}, **options,
     })
     assert result["errors"] == []
+
+
+def test_store_scrolling_and_navigation(viewer, rules_app, tmp_path):
+    seed(tmp_path, 1000)
+    run_stores_browser(viewer, rules_app)
+
+
+def test_store_recipe_badge_preference(viewer, rules_app):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        product_selection_service.save_product_choices({"items": {"broth": {"candidates": [
+            {"id": "broth-1", "store_key": "aldi", "product_name": "Vegetable broth"},
+        ]}}})
+        urls = []
+        for title, metadata in [("Lentil soup", {"ai_inferred": True}),
+                                ("Bean soup", {"source_type": "menu_item_inferred"}), ("Onion soup", {})]:
+            url = f"https://example.com/soup-{len(urls)}"
+            urls.append(url)
+            recipe_url_service.save_recipe_url_name(url, title)
+            recipe_edit_service.save_recipe_output(url, {
+                "source_url": url, "recipe_title": title, "ingredients": [{"ingredient": "broth"}], **metadata,
+            })
+        recipe_url_service.save_recipe_urls(urls)
+    run_stores_browser(viewer, rules_app, badges=True)

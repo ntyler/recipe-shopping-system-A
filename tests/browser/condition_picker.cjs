@@ -284,7 +284,7 @@ async function checkRegistry(tab,name,menu) {
     await pick(tab,field("limit"),"25");
     assert.equal(await rows.count(),25);
     await click("next");
-    assert.match(await tab.locator("[data-page]").innerText(),/Page 2/);
+    assert.match(await tab.locator(".hc-library [data-page]").innerText(),/Page 2/);
     await click("prev");
     for (const value of ["50","100","250","all"]) {
         await pick(tab,field("limit"),value);
@@ -543,7 +543,7 @@ async function checkRegistry(tab,name,menu) {
             await tab.locator("dialog[open]").waitFor();
             assert.equal(tab.url(),base+"/admin/master-data/health-conditions");
             assert.equal(await tab.locator('tr[data-id=hc001] [name="name"]').inputValue(),"Hashimoto’s Disease");
-            await tab.locator("[data-close]").click();
+            await tab.getByRole("button",{name:"Close details",exact:true}).click();
             const nav=tab.getByRole("navigation",{name:"Master data"});
             await tab.setViewportSize({width:1920,height:960});
             for (const label of ["Ingredients","Units","Types","Cuisine Categories","Store Sections"]) {
@@ -585,8 +585,8 @@ async function checkRegistry(tab,name,menu) {
             }
             await tab.locator(".hc-editing [data-new-ref]").click();
             assert.ok(await tab.locator(".hc-editor").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
-            await tab.locator("[data-close]").click();
-            await tab.locator("[data-cancel]").click();
+            await tab.getByRole("button",{name:"Close details",exact:true}).click();
+            await tab.locator(".hc-editing [data-cancel]").click();
             const firstRow=tab.locator(".hc-records tr").first();
             await firstRow.locator("[data-tags=aliases] [data-tag-add]").click();
             await tab.locator("#hcNames input").fill("Sample alias");

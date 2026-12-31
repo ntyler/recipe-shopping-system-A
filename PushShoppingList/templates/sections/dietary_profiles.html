@@ -58,7 +58,7 @@
         <div class="fr-tabs" aria-label="Rules by reason" role="group"></div>
         {% if personal_editor %}<span class="fr-range" role="status"></span>{% endif %}
         <div class="fr-options">
-            <button type="button" data-fr="columns" popovertarget="frColumnPicker" aria-haspopup="dialog">
+            <button type="button" data-fr="columns" popovertarget="frColumnPicker" aria-haspopup="dialog" disabled>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/></svg>
                 Show columns<span hidden aria-hidden="true"></span>
             </button>
@@ -67,6 +67,10 @@
     <div class="fr-column-picker fr-only" id="frColumnPicker" popover="auto" role="dialog" aria-labelledby="frColumnTitle">
         <strong id="frColumnTitle">Select columns to show</strong>
         <div data-column-choices></div>
+        <label title="Hide badges beside recipe names in Food Rule Assessment">
+            <input type="checkbox" data-food-rules-inferred-toggle checked>
+            Hide AI-Inferred Recipe badges
+        </label>
         <button type="button" data-fr="restore-health" hidden>Show health details</button>
         <div class="fr-actions">
             <button type="button" data-fr="show-all">Show all</button>

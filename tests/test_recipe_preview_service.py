@@ -1018,7 +1018,7 @@ def test_pdf_executes_only_repository_renderer_with_authoritative_projection(rec
 @pytest.mark.skipif(os.getenv("AI_PANTRY_TEST_PDF") != "1", reason="Requires the Chrome PDF renderer")
 @pytest.mark.parametrize("combined,details", [(False, True), (False, False), (True, True), (True, False)])
 def test_print_bundle_and_nutrition_fit_one_letter_page(recipe, monkeypatch, tmp_path, combined, details):
-    from PyPDF2 import PdfReader
+    from pypdf import PdfReader
 
     monkeypatch.setenv("RECIPE_PDF_TEMP_DIR", str(tmp_path))
     fixture = Path(__file__).parent / "fixtures" / "corn_spoon_bread_requirements.json"
@@ -1088,7 +1088,7 @@ def test_print_bundle_and_nutrition_fit_one_letter_page(recipe, monkeypatch, tmp
 ])
 def test_print_selected_bundle_title_and_scaled_components_once(
         recipe, monkeypatch, tmp_path, combined, scale, broth, cubes):
-    from PyPDF2 import PdfReader
+    from pypdf import PdfReader
 
     monkeypatch.setenv("RECIPE_PDF_TEMP_DIR", str(tmp_path))
     title = "chicken broth + Bouillon cubes"

@@ -55,7 +55,8 @@ from PushShoppingList.services.food_rules_service import shopping_item_food_rule
 from PushShoppingList.services.food_rules_service import shopping_rules
 from PushShoppingList.services.feedback_service import feedback_dashboard_for_user
 from PushShoppingList.services.guest_session_service import GuestSessionStorageError, is_guest_session
-from PushShoppingList.services.cookbook_service import cookbook_view, cookbook_card_catalog, indexed_menu_store
+from PushShoppingList.services import cookbook_banner_service as cookbook_banners
+from PushShoppingList.services.cookbook_service import cookbook_view, cookbook_card_catalog, cookbook_cover_path, indexed_menu_store
 from PushShoppingList.services.cookbook_service import apply_menu_store_metadata_to_recipe
 from PushShoppingList.services.cookbook_service import category_choice_label
 from PushShoppingList.services.cookbook_service import merged_cookbook_menu_section_choices
@@ -174,7 +175,7 @@ from PushShoppingList.services.recipe_edit_service import PDF_KIND_GENERATED_REC
 from PushShoppingList.services.recipe_edit_service import PDF_KIND_WEBPAGE_BACKUP
 from PushShoppingList.services.recipe_edit_service import normalize_recipe_pdf_storage_metadata
 from PushShoppingList.services.recipe_edit_service import load_recipe_output
-from PushShoppingList.services.recipe_edit_service import load_recipe_output_metadata, recipe_metadata_reader
+from PushShoppingList.services.recipe_edit_service import load_recipe_output_metadata, recipe_is_ai_inferred, recipe_metadata_reader
 from PushShoppingList.services.recipe_edit_service import save_recipe_output
 from PushShoppingList.services.recipe_edit_service import delete_generated_recipe_pdf_for_recipe_deletion
 from PushShoppingList.services.recipe_relationships import discard_purged
@@ -1032,10 +1033,6 @@ def planner_recipes():
     response = jsonify(recipes=rows)
     response.cache_control.no_store = True
     return response
-
-
-def recipe_is_ai_inferred(recipe):
-    return bool(recipe.get("ai_inferred") or recipe.get("source_type") == "menu_item_inferred")
 
 
 def mark_planner_prep_recipes(week):
@@ -5323,6 +5320,8 @@ def recent_imports_route():
             urls = job_recipe_result_urls(job) or [result.get("source_url")]
             if len(urls) == 1:
                 row["recipe_url"] = owned.get(normalize_recipe_url_key(urls[0] or ""), "")
+                if row["recipe_url"]:
+                    row["ai_inferred"] = recipe_is_ai_inferred(load_recipe_output_metadata(row["recipe_url"]) or {})
         row["can_retry"] = row["status"] == "failed" and retryable_job_type(job["job_type"])
         row["updated_at"] = job.get("updated_at")
     response = jsonify(ok=True, imports=summaries)
@@ -7614,6 +7613,81 @@ def mobile_cookbook_library():
     return summaries
 
 
+def cookbook_banner(book):
+    viewer = (current_public_user() or {}).get("user_id")
+    if not viewer:
+        return {}
+    args = {"cookbook_id": book["id"], "viewer_user_id": viewer}
+    return {
+        "url": url_for("main_bp.cookbook_banner_route", **args),
+        "generate": url_for("main_bp.generate_cookbook_cover_route", **args),
+        "cover": url_for("main_bp.cookbook_banner_route", **args, v=book["cover_id"]) if book.get("cover_id") else "",
+        "favorite": bool(book.get("favorite")),
+    }
+
+
+def require_cookbook_viewer():
+    viewer = (current_public_user() or {}).get("user_id")
+    if not viewer or request.args.getlist("viewer_user_id") != [viewer]:
+        abort(403)
+
+
+@main_bp.route("/api/cookbooks/<cookbook_id>/banner", methods=["GET", "POST", "DELETE", "PATCH"])
+def cookbook_banner_route(cookbook_id):
+    from flask import send_file
+
+    require_cookbook_viewer()
+    if request.method in ("GET", "HEAD"):
+        book = find_cookbook(cookbook_card_catalog(), cookbook_id)
+        if not book or not book.get("cover_id") or book["cover_id"] != request.args.get("v"):
+            abort(404)
+        path = cookbook_cover_path(book["cover_id"])
+        if not path.is_file():
+            abort(404)
+        response = send_file(path.path, mimetype="image/webp")
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+
+    try:
+        if request.method == "PATCH":
+            body = request.get_json(silent=True)
+            if not isinstance(body, dict) or not isinstance(body.get("favorite"), bool):
+                abort(400)
+            book = cookbook_banners.update_banner(cookbook_id, favorite=body["favorite"])
+        else:
+            cover = None
+            if request.method == "POST":
+                upload = request.files.get("cover")
+                if not upload:
+                    return jsonify(error="Choose a cover image."), 400
+                cover = cookbook_banners.cover_bytes(upload.read(cookbook_banners.MAX_UPLOAD + 1))
+            book = cookbook_banners.update_banner(cookbook_id, cover=cover)
+    except LookupError:
+        abort(404)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    return jsonify(cookbook_banner(book)), 200, {"Cache-Control": "private, no-store"}
+
+
+@main_bp.post("/api/cookbooks/<cookbook_id>/banner/generate")
+def generate_cookbook_cover_route(cookbook_id):
+    from PushShoppingList.services.recipe_preview_service import RecipePreviewError
+
+    require_cookbook_viewer()
+    if not request.is_json:
+        abort(415)
+    book = find_cookbook(cookbook_card_catalog(), cookbook_id)
+    if not book:
+        abort(404)
+    try:
+        image = cookbook_banners.generate_cover(book, openai_usage_dashboard_for_user(current_public_user()))
+    except RecipePreviewError as exc:
+        return jsonify(error=str(exc)), exc.status
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 422
+    return current_app.response_class(image, mimetype="image/webp", headers={"Cache-Control": "private, no-store"})
+
+
 def mobile_cookbook_detail(book, *, stream=False):
     store = load_menu_store()
     cards = [] if stream else mobile_recipe_cards(book, store)
@@ -7632,6 +7706,7 @@ def mobile_cookbook_detail(book, *, stream=False):
         links.append({"name": (log.get("pdf_title") or log.get("menu_title") or "Menu") + " (PDF)", "url": url})
     detail = {"cards": cards, "links": links, "sections": merged_cookbook_menu_section_choices(book),
             "restaurant": cookbook_restaurant(book, store),
+            "banner": cookbook_banner(book),
             "book": {"id": book["id"], "name": book["name"], "count": len(book["recipes"]),
                      "system": is_unclassified_cookbook(book),
                      "menu": any(row.get("menu_id") or row.get("restaurant_id")

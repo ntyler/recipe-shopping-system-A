@@ -570,7 +570,8 @@ def test_editor_uses_registry_backed_combobox_and_separate_metadata_fields():
     assert "registry.aliases" in units
     assert "unit.abbreviation" in units
     assert "categories.get(unit.category)" in units
-    assert "manage.textContent = 'Manage units'" in units
+    assert "pickerManagementLink(registryUrl, 'Manage units')" in units
+    assert "function pickerManagementLink(" in picker
     assert "const signature = sourceText;" in app_js
     assert 'payload = JSON.parse(sourceText || "{}") || payload;' in app_js
     assert "const units = Array.isArray(payload.units) ? payload.units : [];" in app_js

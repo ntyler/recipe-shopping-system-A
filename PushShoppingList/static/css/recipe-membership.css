@@ -39,34 +39,131 @@
 }
 
 :is(#recipesPage #currentRecipeUrlLogCard.rl, #homeRecentRecipes.rl, #recipePreviewCart, #cookbookCart, #menuCart, #searchCart, #discoveryCart) {
-    & .rl-review {
-        margin:auto; padding:0; width:min(530px,calc(100vw - 24px)); max-width:none;
-        max-height:min(780px,calc(100dvh - 36px)); color:var(--ink); background:var(--panel);
-        border:var(--line); border-radius:16px; box-shadow:0 15px 70px #0005;
+    & dialog.rl-review {
+        --gutter:22px;
+        box-sizing:border-box; margin:auto; padding:0; width:min(530px,100vw - 24px); max-width:none;
+        max-height:min(800px,100dvh - 36px); overflow:hidden; color:var(--ink); background:var(--panel);
+        border:var(--line); border-radius:17px; box-shadow:0 15px 70px #0005;
+        font-size:14px; line-height:1.4; font-variant-numeric:tabular-nums; text-align:left;
+        overflow-wrap:anywhere;
+        &[open] { display:flex; flex-direction:column; }
+        &[data-cart-mode=single] { width:min(488px,100vw - 24px); }
+        &::backdrop { background:#030b16aa; backdrop-filter:blur(3px); }
+        & :is(header,footer) {
+            display:flex; align-items:center; flex:none; gap:10px; padding:16px var(--gutter);
+        }
+        & header { border-bottom:var(--line); }
+        & header img { flex:none; width:50px; height:50px; border-radius:11px; object-fit:cover; margin-right:4px; }
+        & .rl-review-heading { flex:1; min-width:0; max-height:24dvh; overflow:auto; }
+        & h3 { margin:0; color:var(--ink); font-size:19px; font-weight:700; letter-spacing:-.02em; line-height:1.28; }
+        & .rl-review-meta { display:flex; gap:2px 6px; flex-wrap:wrap; align-items:center; margin-top:4px; font-size:12.5px; color:var(--green); font-weight:600; }
+        & .rl-review-meta svg { width:15px; height:15px; }
+        & :is([data-portions],[data-yield]) { color:var(--muted); font-weight:400; }
+        & .rl-review-meta span:empty { display:none; }
+        & [data-caption] { margin-right:2px; }
+        & [data-yield]:not(:empty) + [data-portions] { flex-basis:100%; }
+        & .rl-review-lines[inert] { opacity:.55; }
+        & :is(header button,.rl-more-actions,.rl-cart-stepper button) {
+            display:grid; place-items:center; flex:none; width:44px; height:44px; min-height:44px;
+            background:transparent; color:var(--ink); border:0; border-radius:9px; margin:0; padding:0;
+        }
+        & header button { margin-right:-10px; }
+        & header :is(button,.rl-more-actions) svg { width:21px; height:21px; }
+        & .rl-more-actions { position:relative; margin-right:-10px; }
+        /* Keep the native picker and keyboard navigation behind the compact More icon. */
+        & .rl-more-actions select { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; font-size:16px; }
+        & .rl-more-actions:focus-within, & summary:focus-visible { outline:2px solid var(--green); outline-offset:-2px; }
+        & :is(header button,.rl-more-actions,.rl-cart-stepper button,summary):hover { background:var(--tint); }
+        & .rl-review-body {
+            overflow:auto; overscroll-behavior:contain; min-height:0; padding:16px var(--gutter);
+            background:var(--soft);
+        }
+        &[data-cart-mode] .rl-review-body { padding:0; }
+        & .rl-review-body > label { display:grid; gap:8px; }
+        & .rl-review-body > label, & .rl-review-body li { margin-block:10px; }
+        & .rl-review-body ul { padding-left:18px; }
+        & .rl-review-body select {
+            width:100%; min-width:0; min-height:44px; font-size:16px; padding:7px;
+            background:var(--panel); border:var(--line); border-radius:8px; color:var(--ink);
+        }
+        & .rl-review-note, & .rl-review-recipes section:not(:empty) {
+            display:block; padding:14px var(--gutter); margin:0; border-bottom:var(--line);
+        }
+        & .rl-review-note { color:var(--muted); font-size:13px; }
+        & .rl-review-recipes strong { font-size:16px; }
+        & small { font-size:12.5px; color:var(--muted); display:block; margin-top:3px; line-height:1.4; font-weight:400; }
+        & small.rl-warning, & .rl-check h4 { color:var(--app-warning); }
+        & .rl-review-recipes .rl-cart-fields { display:flex; align-items:flex-end; gap:12px; margin-top:6px; }
+        & .rl-review-recipes .rl-quantity { flex-direction:column; gap:4px; }
+        & .rl-line-group { padding:16px var(--gutter) 6px; }
+        & .rl-line-group + .rl-line-group { border-top:var(--line); }
+        & :is(.rl-line-heading,summary,.rl-breakdown > div) {
+            display:flex; align-items:center; justify-content:space-between; gap:12px;
+        }
+        & .rl-line-heading { color:var(--muted); font-size:12.5px; margin-bottom:4px; }
+        & .rl-line-heading h4 {
+            display:flex; align-items:center; gap:8px; margin:0; font-size:15px; line-height:1.45; font-weight:700;
+        }
+        & .rl-buy h4 { color:var(--green); }
+        & .rl-covered h4 { color:var(--ink); }
+        & details { margin:0; padding:0; border:0; background:none; }
+        & details + details { border-top:var(--line); }
+        & summary { list-style:none; min-height:46px; padding:12px 0; cursor:pointer; }
+        & summary::-webkit-details-marker { display:none; }
+        & summary strong { color:var(--ink); font-size:14px; font-weight:600; }
+        & .rl-line-amount { display:flex; align-items:center; gap:8px; font-weight:650; text-align:right; max-width:47%; flex:none; }
+        & .rl-line-amount svg { color:var(--muted); }
+        & details[open] .rl-line-amount svg { transform:rotate(180deg); }
+        & .rl-breakdown { display:grid; gap:5px; padding:12px; margin-bottom:10px; background:var(--panel); border-radius:9px; font-size:13px; color:var(--muted); }
+        & .rl-breakdown span { text-align:right; color:var(--ink); }
+        & .rl-breakdown p { margin:4px 0 0; font-size:13px; color:var(--app-warning); }
+        & [role=status]:empty { display:none; }
+        & [role=status] {
+            margin:0; padding:10px var(--gutter); border-top:var(--line); font-weight:600;
+            font-size:13px; max-height:20dvh; overflow:auto;
+        }
+        & footer { justify-content:flex-end; border-top:var(--line); padding-bottom:max(16px,env(safe-area-inset-bottom)); }
+        & [role=status]:not(:empty) + footer { border-top:0; padding-top:0; }
+        & footer > button { min-height:46px; font-size:14px; }
+        & footer .rl-primary { flex:1; font-weight:650; }
+        & footer .rl-primary:enabled:hover { background:var(--app-primary-hover); }
+        & .rl-quantity { display:flex; gap:10px; align-items:center; flex:none; }
+        & .rl-quantity label { margin:0; font-size:13px; font-weight:600; color:var(--ink); }
+        & .rl-cart-stepper { display:flex; align-items:center; background:var(--soft); border:var(--line); border-radius:10px; }
+        & .rl-cart-stepper input {
+            appearance:textfield; -moz-appearance:textfield; text-align:center; margin:0; padding:0;
+            width:46px; min-height:44px; border:0; background:transparent; font:inherit; font-size:16px;
+            font-weight:700; color:var(--ink);
+        }
+        & .rl-cart-stepper input::-webkit-inner-spin-button, & .rl-cart-stepper input::-webkit-outer-spin-button { -webkit-appearance:none; margin:0; }
+        @media (max-width:540px) {
+            &[open] {
+                --gutter:16px; margin:auto 0 0; width:100%; max-height:95dvh; border-radius:16px 16px 0 0;
+            }
+            & header { gap:8px; }
+            & h3 { font-size:17px; }
+            & header img { width:44px; height:44px; margin:0; }
+            & footer { gap:6px; padding-top:10px; align-items:flex-end; }
+            & footer > button { font-size:13px; padding-inline:7px; }
+            & .rl-quantity { flex-direction:column; gap:3px; }
+            & .rl-quantity label { font-size:12px; }
+            & .rl-review-recipes .rl-cart-fields { flex-wrap:wrap; align-items:center; }
+            & .rl-review-recipes .rl-quantity { flex-direction:row; justify-content:space-between; width:100%; }
+        }
+        @media (max-width:365px) {
+            &[open] { --gutter:12px; }
+            & header img { width:40px; height:40px; }
+            & .rl-review-meta { font-size:12px; }
+            & .rl-line-amount { gap:3px; }
+            & .rl-cart-stepper input { width:38px; }
+            & footer > button { padding-inline:4px; }
+        }
+        @media (max-height:480px) {
+            &[open] { max-height:100dvh; }
+            & :is(header,footer,[role=status]) { padding-block:6px; }
+            & footer { padding-bottom:max(6px,env(safe-area-inset-bottom)); }
+        }
     }
-    & .rl-review[open] { display:flex; flex-direction:column; }
-    & .rl-review::backdrop { background:#030b16aa; backdrop-filter:blur(3px); }
-    & .rl-review :is(header,footer) { display:flex; align-items:center; gap:10px; padding:12px 18px; flex:none; }
-    & .rl-review header { justify-content:space-between; border-bottom:var(--line); }
-    & .rl-review header button { font-size:20px; padding:0; width:40px; }
-    & .rl-review h3 { font-size:19px; }
-    & .rl-review footer { justify-content:flex-end; padding-top:6px; padding-bottom:max(14px,env(safe-area-inset-bottom)); }
-    & .rl-review footer button { min-height:44px; }
-    & .rl-review [role=status] { border-top:var(--line); padding:12px 18px 6px; font-weight:600; font-size:13px; }
-    & .rl-review-body { overflow:auto; padding:16px 18px; overscroll-behavior:contain; }
-    & .rl-review-body > label { display:grid; gap:8px; }
-    & .rl-review-recipes section { background:var(--soft); border:var(--line); padding:12px; border-radius:10px; margin-top:12px; overflow-wrap:anywhere; }
-    & .rl-review-recipes strong { font-size:16px; }
-    & .rl-review small { font-size:13px; color:var(--muted); display:block; margin-top:4px; }
-    & .rl-review small.rl-warning { color:var(--app-warning); }
-    & .rl-cart-fields { display:grid; grid-template-columns:minmax(0,1fr) 86px; gap:10px; align-items:end; margin-top:6px; }
-    & .rl-cart-fields label { margin:0; display:grid; gap:4px; color:var(--muted); font-size:13px; }
-    & .rl-cart-fields :is(select,input) { width:100%; min-height:44px; font-size:16px; padding:7px; background:var(--panel); border:var(--line); border-radius:8px; color:var(--ink); }
-    & .rl-cart-fields input { text-align:center; }
-    & .rl-review-lines h4 { margin:20px 0 6px; font-size:15px; }
-    & .rl-review-lines div { display:grid; grid-template-columns:1fr auto; border-top:var(--line); padding:10px 0; overflow-wrap:anywhere; }
-    & .rl-review-lines b { color:var(--green); }
-    & .rl-review-lines small { grid-column:1/-1; }
 }
 
 :is(#recipePreviewPage, #cookbooksPage, #menuDishes, #searchResultsPage, #recipeDiscovery, #recipesPage #currentRecipeUrlLogCard.rl, #homeRecentRecipes.rl) .recipe-membership {
@@ -110,32 +207,11 @@
 #recipePreviewPage .recipe-membership, #currentRecipeUrlLogCard .recipe-membership, #homeRecentRecipes .recipe-membership { width:min(100%,328px); }
 :is(#recipePreviewCart, #cookbookCart, #menuCart, #searchCart, #discoveryCart) {
     font-size:14px; line-height:1.4;
-    & .rl-review { box-sizing:border-box; }
     & :is(h3,p) { margin:0; }
     & a { color:var(--green); }
-    & [role=status]:empty { display:none; }
-    & .rl-review-recipes section { margin-top:0; }
-}
-:is(#recipePreviewCart, #cookbookCart, #menuCart, #searchCart, #discoveryCart, #recipesPage #currentRecipeUrlLogCard.rl, #homeRecentRecipes.rl) {
-    & .rl-review .rl-cart-fields:has(label[hidden]) { grid-template-columns:minmax(0,1fr); }
-    & .rl-contribution { display:flex; align-items:center; gap:12px; margin-bottom:12px; }
-    & .rl-contribution img { width:56px; height:56px; object-fit:cover; border-radius:9px; }
-    & .rl-review-lines div { gap:0 10px; }
-    & .rl-review-lines strong { font-size:14px; }
-    & .rl-cart-fields :is(select,input) { min-width:0; }
 }
 @media (max-width:540px) {
     #recipePreviewPage .recipe-membership { width:100%; }
-    :is(#recipePreviewCart, #cookbookCart, #menuCart, #searchCart, #discoveryCart, #recipesPage #currentRecipeUrlLogCard.rl, #homeRecentRecipes.rl) dialog.rl-review[open] {
-        margin:auto 0 0; width:100%; max-height:92dvh; border-radius:16px 16px 0 0;
-    }
-}
-@media (max-width:410px) {
-    :is(#recipePreviewCart, #cookbookCart, #menuCart, #searchCart, #discoveryCart, #recipesPage #currentRecipeUrlLogCard.rl, #homeRecentRecipes.rl) .rl-review {
-        & .rl-cart-fields { grid-template-columns:minmax(0,1fr); }
-        & .rl-cart-fields label { grid-template-columns:1fr 96px; align-items:center; }
-        & footer { padding-inline:12px; gap:6px; }
-    }
 }
 @media screen {
     :is(#cookbooksPage [data-cookbook-membership], #menuDishes [data-menu-membership], #searchResultsPage [data-search-membership], #recipeDiscovery [data-discovery-membership]) {

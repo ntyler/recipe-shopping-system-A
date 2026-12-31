@@ -100,7 +100,7 @@ def test_published_pdf_matches_preview(library, rules_app, monkeypatch, tmp_path
     result = run_browser(rules_app, script.read_text(encoding="utf-8"), {
         "cookie": {"name": cookie.key, "value": cookie.value}, "recipe": URL,
         "publicUrl": next(r["public_url"] for r in library.get(LIBRARY).json["pdfs"] if r["recipe"] == URL),
-    })
+    }, timeout=480)  # Seven real renders plus publication and preview checks.
     assert not result["errors"]
     assert len(documents) == 7 and cloud["uploads"] == 4
     assert path.read_bytes() == cloud["data"] == documents[-1]

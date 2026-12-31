@@ -807,7 +807,7 @@
     },true);
     document.addEventListener('click',event=>{
         if (event.target.closest('[href*="/logout"],[data-sign-out]')) window.shoppingReview.reset();
-        const opener=event.target.closest('[data-estimate]');
+        const opener=event.target.closest('[data-st-list] [data-estimate]');
         if (!opener) return;
         if (session) return resume();
         const root=opener.closest('[data-st-list]');

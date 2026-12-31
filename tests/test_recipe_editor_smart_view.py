@@ -198,6 +198,7 @@ const window = {
 };
 
 function normalizeRecipeEditIngredientView(value) { return value; }
+function recipeEditorIsBehindPreview() { return false; }
 function recipeEditIngredientViewScrollState() { return { top: 120 }; }
 function restoreRecipeEditIngredientViewScroll() {}
 function renderRecipeIngredientRecipeView() { recipeRenderCount += 1; }
@@ -357,7 +358,10 @@ def test_smart_cards_reuse_images_status_store_sections_and_structured_options()
     assert "recipeIngredientStoreSectionIconHtml(storeSection)" in details
     assert '"Preparation"' in details
     assert '"Type"' in details
-    assert "recipeIngredientTypeLabel(values)" in details
+    assert "recipeIngredientReadingType(values)" in details
+    reading_type = _function(script, "recipeIngredientReadingType(values)", "recipeIngredientPluralUnit")
+    assert "showInRecipe" in reading_type
+    assert "recipeIngredientTypeLabel(values)" in reading_type
     assert 'notes || "Click to add notes\\u2026"' in details
 
 
@@ -651,8 +655,9 @@ def test_smart_collapsed_cards_prioritize_units_sizes_and_actionable_statuses():
     assert "recipeIngredientViewNamesDifferOnlyByCount(name, buyAs)" in name
     assert "quantityNumber > 1" in name
     assert "return buyAs;" in name
-    assert "recipeIngredientViewNamesDifferOnlyByCount(ingredient, buyAs)" in buy_as
-    assert 'String(values.ingredient || displayName || "").trim()' in buy_as
+    assert "recipeIngredientMeaningfulBuyAs({...values, ingredient:values.ingredient || displayName})" in buy_as
+    shared_buy_as = _function(script, "recipeIngredientMeaningfulBuyAs(", "recipeIngredientSentenceCase")
+    assert "plural(value) === target || plural(target) === value" in shared_buy_as
 
 
 def test_recipe_view_phone_rows_consolidate_metadata_and_preparation():
@@ -770,6 +775,7 @@ const queuedFrames = [];
 const queuedFrameKinds = [];
 
 const document = {
+    querySelector() { return null; },
     createElement() {
         return {
             className: "",
@@ -1289,8 +1295,10 @@ def test_smart_option_sets_select_through_shared_choice_state_and_support_keyboa
     assert "group => group.alternativeId === normalizedOptionId" in apply_selection
     assert "setRecipeIngredientDefaultOption(" in apply_selection
     assert "group.rows.every(optionRow =>" in apply_selection
-    assert 'String(value.option_type || "").trim() === "original"' in choice_groups
-    assert "recipeIngredientMatchFlag(value.is_default)" not in choice_groups
+    assert "recipeIngredientPresentationModel(" in choice_groups
+    presentation = _function(script, "recipeIngredientPresentationModel(", "recipeIngredientRecipeViewChoiceGroups")
+    assert 'String(value.option_type || "").trim() === "original"' in presentation
+    assert "recipeIngredientMatchFlag(value.is_default)" not in presentation
     assert "updateRecipeIngredientSubstitutionState(row);" in shared_mutation
     assert "updateRecipeIngredientSummary(row);" in shared_mutation
     assert "updateRecipeEditorDirtyState();" in shared_mutation

@@ -556,6 +556,8 @@ def current_shopping_quantity_sources(items, *, components_by_group=None, for_sh
             })
             if contribution.get("added_by_user"):
                 result[key][-1].update(label="Added by you", addition=dict(row, source=contribution["id"]))
+            elif contribution.get("recipe_extra"):
+                result[key][-1].update(label=contribution["recipe_name"], recipe_extra=True)
             if for_shopping:
                 if contribution.get("buy_full"):
                     result[key][-1]["buy_full"] = True
@@ -570,11 +572,21 @@ def current_shopping_quantity_sources(items, *, components_by_group=None, for_sh
 
 def merge_plan_quantity_sources(quantity_sources, planner_sources, *, match_original=False, owned=False):
     """Replace only the same recipe's baseline, retaining unrelated/manual demand."""
+    from .shopping_totals import identity
     result = quantity_sources if owned else deepcopy(quantity_sources)
+    # Restoring a missing shopping line can regenerate its saved recipe amount.
+    # The explicitly entered quantity replaces that amount for this recipe only.
+    extras = {(normalize_recipe_url_key(s["url"]), identity(s["item_key"]))
+              for rows in planner_sources.values() for s in rows if s.get("recipe_extra")}
+    if extras:
+        for key, sources in result.items():
+            result[key] = [s for s in sources if s.get("manual") or not s.get("url") or
+                           (normalize_recipe_url_key(s["url"]), identity(s.get("item_key") or key)) not in extras]
     for key, additions in planner_sources.items():
-        urls = {normalize_recipe_url_key(source["url"]) for source in additions if source["url"]}
+        urls = {normalize_recipe_url_key(source["url"]) for source in additions
+                if source["url"] and not source.get("recipe_extra")}
         if not urls:
-            # Manual demand is additive and cannot replace a recipe baseline.
+            # Only planned meals replace a baseline for an entire purchase group.
             result.setdefault(key, []).extend(additions)
             continue
         for existing_key, sources in result.items():

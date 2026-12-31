@@ -118,6 +118,7 @@ export function createFoodReview(state, signal, initialSession) {
         }
         workspace = openAssessment({
             actions, title:state.model.title, focus, sources, origin, edit,
+            aiInferred:state.model.ai_inferred,
             productScan:{session:productSession, preview:()=>recipePreviewRequest(state), scanNow, reviewId},
             reminders:row=>entries.find(e=>e.assessed===row)?.row.checks.filter(c=>c.shopping) || [],
             question:row=>ask(row && entries.find(e=>e.assessed===row),

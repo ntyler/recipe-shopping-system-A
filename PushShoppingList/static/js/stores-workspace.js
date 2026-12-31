@@ -15,6 +15,15 @@
     const content = page.closest("[data-app-content]");
     const viewer = document.body.dataset.userId;
     const preferences = viewer && "stores.view.v1." + viewer;
+    const badgeOptions = Array.from(document.querySelectorAll("[data-recipe-badge-scope]"));
+    for (const toggle of badgeOptions) {
+        const key = toggle.dataset.recipeBadgeScope + ".hide-ai-inferred-badge." + viewer;
+        toggle.checked = safeStorageGet(localStorage, key) !== "0";
+        toggle.onchange = () => safeStorageSet(localStorage, key, toggle.checked ? "1" : "0");
+    }
+    function showInferredBadges() {
+        return badgeOptions.some(toggle => !toggle.checked && !toggle.closest("[data-app-page-workspace]").hidden);
+    }
     const collator = new Intl.Collator(undefined, {numeric: true, sensitivity: "base"});
     const logos = new Map(Object.entries({
         aldi: "ALDI", kroger: "Kroger", walmart: "Walmart", meijer: "meijer", target: "Target", costco: "Costco",
@@ -653,5 +662,5 @@
     window.addEventListener("pageshow", event => {
         if (event.persisted && !page.hidden) { dirty = true; open(); }
     });
-    window.storesWorkspace = {open, leave, invalidate};
+    window.storesWorkspace = {open, leave, invalidate, showInferredBadges};
 })();

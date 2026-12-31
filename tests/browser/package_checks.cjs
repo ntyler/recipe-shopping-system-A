@@ -204,13 +204,26 @@ const {cookie,files,large,previous,retrySetup,unclear} = JSON.parse(fs.readFileS
                 positions[width] ||= {};
                 positions[width][mode]=await page.evaluate(()=>{
                     const res={};
+                const controls=[];
                     for(const selector of ['.recipe-preview-actions','[data-preview-action=back]','.reading-edit-slot',
                         '[data-recipe-history]','#recipeEditAiToolsButton','[data-preview-action=options]',
                         '.recipe-pdf-control','[data-preview-action=print]','.recipe-preview-card']) {
                         const n=document.querySelector('#recipePreviewPage '+selector);
                         if (!n?.getClientRects().length) continue;
-                        const {x,y,width}=n.getBoundingClientRect();
-                        res[selector]=[x,y,width].map(Math.round);
+                    const box=n.getBoundingClientRect();
+                    const {x,y,width}=box;
+                    // Mobile only reserves space for a status message when one is present.
+                    const status=document.querySelector('#recipePreviewStatus');
+                    const messageHeight=selector==='.recipe-preview-card' && innerWidth<768 && status.offsetHeight
+                        ? status.offsetHeight+parseFloat(getComputedStyle(status).marginBottom) : 0;
+                    res[selector]=[x,y-messageHeight,width].map(Math.round);
+                    if (box.left<0 || box.right>innerWidth+1) throw Error(selector+' outside viewport');
+                    if (selector==='.recipe-preview-actions') continue;
+                    for (const other of controls) {
+                        if (box.left<other.right && box.right>other.left && box.top<other.bottom && box.bottom>other.top)
+                            throw Error(selector+' overlaps another control at '+innerWidth);
+                    }
+                    controls.push(box);
                     }
                     return res;
                 });
@@ -220,7 +233,7 @@ const {cookie,files,large,previous,retrySetup,unclear} = JSON.parse(fs.readFileS
         await measure('initial');
         await btn(preview,'Quick Edit').click();
         await preview.locator('.quick-banner').waitFor();
-        assert.match(await preview.locator('.quick-banner').innerText(), /PDF at 2×/);
+        assert.match(await preview.locator('.quick-banner').innerText(), /Viewing 2× .*Ingredient edits use original quantities/);
         await measure('editing');
         await btn(preview.locator('.recipe-preview-actions'),'Cancel').click();
         await preview.locator('.quick-banner').waitFor({state:'detached'});
@@ -228,7 +241,10 @@ const {cookie,files,large,previous,retrySetup,unclear} = JSON.parse(fs.readFileS
         assert.equal(await scale.getAttribute('aria-pressed'),'true');
         if (output) fs.writeFileSync(path.join(output,'positions.json'),JSON.stringify(positions,null,2));
         for(const [width,states] of Object.entries(positions)) {
-            assert.deepEqual(states.editing,states.initial,'Edit at '+width);
+            // Save and Cancel share a wider slot, and the banner can wrap above the card.
+            assert.deepEqual(states.editing['.recipe-preview-actions'],states.initial['.recipe-preview-actions'],'Toolbar at '+width);
+            assert.deepEqual(states.editing['.reading-edit-slot'].slice(0,2),states.initial['.reading-edit-slot'].slice(0,2),'Edit at '+width);
+            assert.deepEqual(Object.keys(states.editing),Object.keys(states.initial),'Controls at '+width);
             assert.deepEqual(states.cancel,states.initial,'Cancel at '+width);
         }
         await btn(preview,'Bulk scan').click();

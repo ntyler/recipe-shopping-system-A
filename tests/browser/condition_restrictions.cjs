@@ -7,7 +7,7 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
     const page=await browser.newPage({viewport:{width:1920,height:1000}});
     page.setDefaultTimeout(9000);
     const errors=[];
-    page.on("pageerror",e=>errors.push(e.message));
+    page.on("pageerror",e=>errors.push(e.stack || e.message));
     page.on("console",m=>{ if(m.type()==="error") errors.push(m.text()); });
     let decline=false;
     page.on("dialog",d=>decline?d.dismiss():d.accept());
@@ -84,8 +84,8 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
             await page.setViewportSize({width:1440,height:1140});
             await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
             await q("[data-find-evidence]").click();
-            assert.equal(await q("[data-scope]").inputValue(),"food_questions");
-            assert.equal(await q("[data-scope] option:not([hidden])").count(),7);
+            assert.equal(await q("select[data-scope]").inputValue(),"food_questions");
+            assert.equal(await q("select[data-scope] option:not([hidden])").count(),7);
             await q("[name=food_discover_more]").uncheck();
             await q("[name=local_only]").check();
             await q("[data-estimate]").getByText(/No AI charges/).waitFor();
@@ -164,7 +164,7 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
             await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
             const all=q("[data-expand-all]"), other=q("tr[data-id=hc012]");
             const count=async r=>r.locator("[data-food-open]").count();
-            const search=q('[name=query]'), name=second.locator("[name=name]");
+            const search=q('.hc-filters input[name=query]'), name=second.locator("[name=name]");
             let prompts=0;
             page.on("dialog",()=>prompts++);
             assert.equal(await all.innerText(),"Expand all");
@@ -330,7 +330,7 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
                 await link.locator("[data-attach-food]").click();
             } else {
                 await q("[data-verify-food]").click();
-                await q("[data-scope]").selectOption("selected");
+                await q("select[data-scope]").selectOption("selected");
                 await q("[data-select-conditions] [value=hc022]").check();
             }
             assert.equal(await q("[data-mode]").inputValue(),"complete_food");
@@ -409,7 +409,7 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
                 await shot("exception-mobile");
                 await action("ai_evidence").click();
                 assert.equal(await q("[data-mode]").inputValue(),"complete_food");
-                assert.equal(await q("[data-scope]").inputValue(),"selected");
+                assert.equal(await q("select[data-scope]").inputValue(),"selected");
                 assert.ok(await q("[name=food_discover_more]").isChecked());
                 assert.equal(await q("[name=evidence_food]").inputValue(),"Sample spice");
                 await q("[data-estimate]").getByText(/Searching only|Searching for/).waitFor();
@@ -522,10 +522,10 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
             await q("[data-food-batch]").click();
             await advancedMode("general");
             assert.equal(await q("[data-mode]").inputValue(),"general");
-            assert.equal(await q("[data-scope]").inputValue(),"food_missing");
+            assert.equal(await q("select[data-scope]").inputValue(),"food_missing");
             await q("[data-estimate]").getByText(/General AI · /).waitFor();
             await shot("general-mode");
-            await q("[data-scope]").selectOption("selected");
+            await q("select[data-scope]").selectOption("selected");
             await q("[data-select-conditions] input[value=hc005]").check();
             await q("[data-start]:enabled").click();
             await q("[data-food-results]").waitFor();
@@ -732,10 +732,10 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
         await editor.locator("[data-cancel-details]").click();
         await q("[data-food-batch]").click();
         await advancedMode("restrictions");
-        await q("[data-scope]").selectOption("food_matches");
+        await q("select[data-scope]").selectOption("food_matches");
         await q("[data-estimate]").getByText(/Local matching only/).waitFor();
         assert.equal(await q("[data-food-limit]").isVisible(),false);
-        await q("[data-scope]").selectOption("all");
+        await q("select[data-scope]").selectOption("all");
         await q("[data-food-options] [name=derivatives]").check();
         await q("[data-start]:enabled").waitFor();
         await page.setViewportSize({width:390,height:844});
@@ -764,7 +764,7 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
         await list.getByText(/No AI calls/).waitFor();
         await action("resolve").click();
         await q("[data-estimate]").getByText(/stronger evidence for 1 suggestion/).waitFor();
-        assert.ok(await q("[data-scope]").isDisabled());
+        assert.ok(await q("select[data-scope]").isDisabled());
         await q("[data-done]").click();
         await q("[data-queue]").click();
         await list.locator("[data-food-filter]").waitFor();

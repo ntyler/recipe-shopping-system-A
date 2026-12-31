@@ -267,7 +267,7 @@ def choose_repair_source(target_records, by_menu_item):
 
 def inspect_pdf_bytes(pdf_bytes):
     """Extract enough evidence to identify Chrome/net-error PDFs."""
-    from PyPDF2 import PdfReader
+    from pypdf import PdfReader
 
     from PushShoppingList.services.recipe_extract_service import browser_error_page_details
 

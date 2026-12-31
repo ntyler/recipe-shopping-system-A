@@ -136,6 +136,11 @@ const base = process.argv[2], screens = process.env.AI_PANTRY_SOURCE_SCREENSHOTS
         // The mobile options panel animates when crossing the desktop breakpoint.
         await preview.locator('#recipePreviewOptions').evaluate(el =>
             Promise.allSettled(el.getAnimations().map(animation => animation.finished)));
+        if (fits) {
+            // Size the no-scroll case to the actual recipe, including its responsive content.
+            const overflow = await content.evaluate(el => el.scrollHeight - el.clientHeight);
+            if (overflow > 0) await page.setViewportSize({width, height:height + overflow + 32});
+        }
         // On phones the fixed bottom bar can cover an otherwise in-viewport button.
         // Establish the pre-open position after bringing the trigger clear of it.
         if (width <= 600) await sourceButton.evaluate(el =>

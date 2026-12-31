@@ -202,7 +202,10 @@ const {adding,...cookie} = JSON.parse(require("node:fs").readFileSync(0, "utf8")
                 assert.match(await review.innerText(),/Direct · 2× · 8 servings/);
                 assert.match(await review.innerText(),/crema/);
                 await fits(action);
-                await fits(review.locator("footer [data-close]"));
+                await fits(review.locator("header [data-close]"));
+                await fits(review.locator("[data-step='-1']"));
+                await fits(review.locator("[data-step='1']"));
+                assert.equal(await review.locator("input").inputValue(),"8");
                 assert.ok(await review.locator(".rl-review-body").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
                 await fits(review.locator("[data-open-list]"));
                 if (width<=540) assert.equal(Math.round((await review.boundingBox()).width),width);

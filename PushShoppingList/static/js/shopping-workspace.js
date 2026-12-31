@@ -89,6 +89,7 @@
     function dismissRecipeList() {
         if (!showingRecipes) return;
         showingRecipes=false;
+        expandedRecipes.clear();
         cart.replaceChildren();
     }
     function close(restore=true) {
@@ -221,6 +222,8 @@
     const btn = (action,label,opts='')=>`<button type="button" data-shop="${action}" ${opts}>${escape(label)}</button>`;
     const heading = (title,symbol,actions="") => `<div class="shop-heading"><h2>${symbol?icon(symbol):''}${escape(title)}</h2>${actions}${btn('close','×','aria-label="Close '+escape(title)+'"')}</div>`;
     const recipeURL = r=>'/recipe/edit?viewer_user_id='+encodeURIComponent(viewer)+'&url='+encodeURIComponent(r.url)+'#recipe-preview';
+    const recipeLabel = (r, showInferred = window.storesWorkspace?.showInferredBadges?.())=>escape(r.name) + (r.ai_inferred && showInferred
+        ? ' <span class="shop-inferred">AI-inferred</span>' : '');
     const currency = (cents,unit)=>new Intl.NumberFormat('en-US',{style:'currency',currency:unit}).format(cents/100);
     const price = offer=>offer?.cents==null?'Price unknown':currency(offer.cents,offer.currency);
     let offers = new Map(), ingredients = new Map(), counts = new Map();
@@ -271,7 +274,7 @@
                 rows.forEach((row,i)=>row.pantry=data.balances[i]);
             else delete data.balances;
         }
-        if (body?.action==='selection_apply' || body?.action==='recipe_remove_apply')
+        if (['selection_apply','recipe_remove_apply','recipe_servings','recipe_ingredient'].includes(body?.action))
             data.marker=res.headers.get('X-Edit-History');
         if(body?.section_moves) {
             const receipt=res.headers.get('X-Edit-History');
@@ -332,7 +335,8 @@
         const changed = data.revision!==state?.revision;
         const rowsChanged = data.cartLoaded!==state?.cartLoaded || (drawer===cart && data!==state &&
             (JSON.stringify(data.rows)!==JSON.stringify(state?.rows) ||
-             JSON.stringify(data.purchases)!==JSON.stringify(state?.purchases)));
+             JSON.stringify(data.purchases)!==JSON.stringify(state?.purchases) ||
+             JSON.stringify(data.recipe_servings)!==JSON.stringify(state?.recipe_servings)));
         if (data!==state) {
             offers = new Map(data.offers.map(v=>[v.id,v]));
             ingredients = new Map();
@@ -451,6 +455,7 @@
         return {amount:`<span class="st-lines">${lines}${note?`<em>${escape(note)}</em>`:''}</span>`};
     }
     const recipeListOption = '__current_recipes__';
+    const expandedRecipes = new Set();
     function listSelector() {
         const options = state.lists.map(list=>{
             const selected = !showingRecipes && list.id===state.active;
@@ -462,23 +467,77 @@
     function contributingRecipes(rows) {
         const recipes = new Map();
         for (const row of rows) {
-            const counted = new Set();
             for (const source of row.sources || row.parts || []) {
                 const url = window.ShoppingTotals.recipeUrl(source);
                 if (!url || source.manual || source.addition) continue;
                 const parsed = new URL(url);
                 const key = parsed.protocol+'//'+parsed.host+parsed.pathname.replace(/\/+$/,'')+parsed.search;
-                const planned = source.kind==='meal_plan' || !!source.plan_ref || !!source.origin;
+                const extra = source.kind==='recipe_extra' || source.recipe_extra;
+                const planned = !extra && (source.kind==='meal_plan' || !!source.plan_ref || !!source.origin);
                 const label = (planned ? source.label?.replace(/^Meal plan: /,'') : source.label) || 'Untitled recipe';
-                const recipe = recipes.get(key) || {url,label,count:0,planned:false};
-                if (!planned) Object.assign(recipe,{url,label});
+                const recipe = recipes.get(key) || {key,url,label,items:new Map(),planned:false};
+                if (!planned && !extra) Object.assign(recipe,{url,label});
                 if (planned) recipe.planned=true;
-                if (!counted.has(key)) recipe.count++;
-                counted.add(key);
+                // A shopping row can contain several recipes, manual extras and
+                // multiple measurements from the same recipe. Keep only its own.
+                if (!recipe.items.has(row)) recipe.items.set(row,[]);
+                recipe.items.get(row).push(source);
                 recipes.set(key,recipe);
             }
         }
         return [...recipes.values()].sort((a,b)=>a.label.localeCompare(b.label));
+    }
+    function recipeAmount(source) {
+        const amount=String(source.display_quantity || source.quantity || '').trim();
+        if (!amount) return '<span class="shop-unspecified">Amount unspecified</span>';
+        const note=source.note && source.note!=='Check amount or unit' ? `<small>${escape(source.note)}</small>` : '';
+        return escape(amount)+note;
+    }
+    function recipeIngredient(recipe,row,sources) {
+        const name=escape(row.display_name || row.name);
+        const key=row.pantry?.key || row.key;
+        const amount=sources.map(recipeAmount).join(' + ');
+        if (!key) return `<div><dt>${name}</dt><dd>${amount}</dd></div>`;
+        const label=escape(recipe.label);
+        const value=sources.length===1 ? `data-value="${escape(sources[0].quantity)}"` : '';
+        return `<div data-ingredient="${escape(key)}"><dt>${name}</dt><dd>
+            <button type="button" data-shop="ingredient-quantity" ${value} title="Edit quantity"
+                aria-label="Edit quantity of ${name} for ${label}"><span>${amount}</span>${icon('edit')}</button>
+            <button type="button" data-shop="ingredient-remove" title="Remove ingredient"
+                aria-label="Remove ${name} from ${label} on this shopping list">${icon('trash')}</button>
+        </dd></div>`;
+    }
+    function recipeRow(recipe,index,servings) {
+        const open=expandedRecipes.has(recipe.key);
+        const id='shopRecipeIngredients-'+index;
+        const count=recipe.items.size;
+        const label=count+' '+(count===1?'ingredient':'ingredients');
+        const items=[...recipe.items].map(([row,sources])=>recipeIngredient(recipe,row,sources)).join('');
+        return `<li><div>${window.ShoppingTotals.sourceLink(recipe,true)}
+            <button type="button" data-shop="recipe-ingredients" data-id="${escape(recipe.key)}"
+                aria-controls="${id}" aria-expanded="${open}" aria-label="${label} for ${escape(recipe.label)}">
+                ${icon('chevron-right')}<span>${label}${recipe.planned?' · Meal plan':''}</span>
+            </button></div>
+            <button type="button" data-shop="remove-recipe" data-url="${escape(recipe.url)}"
+                aria-label="Remove ${escape(recipe.label)} from current shopping list">Remove</button>
+            ${servingControl(recipe,servings?.[recipe.url])}
+            <div class="shop-recipe-ingredients" id="${id}" data-url="${escape(recipe.url)}"
+                data-version="${escape(servings?.[recipe.url]?.version)}" ${open?'':'hidden'}>
+                <button type="button" data-shop="ingredient-add" aria-label="Add ingredient to ${escape(recipe.label)}">
+                    ${icon('plus')} Add ingredient
+                </button>
+                <dl>${items}</dl>
+            </div>
+        </li>`;
+    }
+    function toggleRecipeIngredients(button) {
+        const open=button.getAttribute('aria-expanded')!=='true';
+        if (open) expandedRecipes.add(button.dataset.id);
+        else expandedRecipes.delete(button.dataset.id);
+        button.setAttribute('aria-expanded',String(open));
+        const items=document.getElementById(button.getAttribute('aria-controls'));
+        items.hidden=!open;
+        if (open) items.firstElementChild.scrollIntoView({block:'nearest'});
     }
     async function drawRecipes() {
         const restore = preserve(cart,heading('Recipes in cart','shopping-cart')+`
@@ -487,11 +546,15 @@
         const host = cart.querySelector('.shop-recipes');
         // Use all rows, independent of the pantry filter. From a saved list,
         // read the current source index without changing the shopping destination.
-        let rows;
-        if (state.active==='current' && state.cartLoaded) rows=shoppingRows(state);
-        else {
+        let rows, servings;
+        if (state.active==='current' && state.cartLoaded && state.recipe_servings) {
+            rows=shoppingRows(state);
+            servings=state.recipe_servings;
+        } else {
             try {
-                rows=(await api('',{action:'selection_index',list:'current'})).groups;
+                const index=await api('',{action:'selection_index',list:'current'});
+                rows=index.groups;
+                servings=index.recipe_servings;
             } catch {
                 if (host.isConnected) host.innerHTML='<p role="alert">Could not load recipes.</p>'+btn('retry-recipes','Retry');
                 return;
@@ -503,13 +566,186 @@
             host.innerHTML='<p role="status">No recipes contribute to the current shopping list.</p>';
             return;
         }
-        host.innerHTML=`<p role="status">${recipes.length} ${recipes.length===1?'recipe':'recipes'} on the current shopping list</p>
-            <ul>${recipes.map(recipe=>`<li><div>${window.ShoppingTotals.sourceLink(recipe,true)}
-                <small>${recipe.count} ${recipe.count===1?'item':'items'}${recipe.planned?' · Meal plan':''}</small></div>
-                <button type="button" data-shop="remove-recipe" data-url="${escape(recipe.url)}"
-                    aria-label="Remove ${escape(recipe.label)} from current shopping list">Remove</button>
-            </li>`).join('')}</ul>`;
+        host.innerHTML=`<p role="status">${recipes.length} ${recipes.length===1?'recipe':'recipes'} on the current shopping list<small>Changes here only affect shopping quantities.</small></p>
+            <ul>${recipes.map((recipe,i)=>recipeRow(recipe,i,servings)).join('')}</ul>`;
         restore();
+    }
+    function servingControl(recipe,info) {
+        if (!info) return '';
+        const isScale=info.servings==null;
+        const value=isScale?info.scale:info.servings;
+        const label=isScale?'Recipe scale':'Servings';
+        const name=escape(recipe.label);
+        const step=isScale?0.5:1;
+        return `<div class="shop-recipe-servings" data-url="${escape(recipe.url)}" data-version="${escape(info.version)}" data-field="${isScale?'scale':'servings'}">
+            <span>${label}${isScale?' (×)':''}</span>
+            <div class="shop-step">
+                <button type="button" data-shop="recipe-step" data-delta="-${step}" aria-label="Decrease ${label.toLowerCase()} for ${name}" ${value<=step?'disabled':''}>−</button>
+                <input type="number" inputmode="decimal" min="0" step="any" value="${escape(value)}" aria-label="${label} for ${name}">
+                <button type="button" data-shop="recipe-step" data-delta="${step}" aria-label="Increase ${label.toLowerCase()} for ${name}">+</button>
+            </div>
+            <small role="alert"></small>
+        </div>`;
+    }
+    async function changeServings(control,delta=0) {
+        const input=control.querySelector('input');
+        const errorText=control.querySelector('[role=alert]');
+        errorText.textContent='';
+        const previous=Number(input.defaultValue);
+        const value=Number((input.valueAsNumber+delta).toPrecision(12));
+        if (busy || !Number.isFinite(value) || value<=0) {
+            input.value=previous;
+            if (!busy) errorText.textContent='Enter a number greater than zero.';
+            return;
+        }
+        input.value=value;
+        if (value===previous) return;
+        const {url,field,version}=control.dataset;
+        const focused=control.contains(document.activeElement) ? document.activeElement.dataset.delta : null;
+        busy=true;
+        generation++;
+        control.setAttribute('aria-busy','true');
+        const controls=cart.querySelectorAll('.shop-recipes button:enabled, .shop-recipes input, [data-shop=list]');
+        controls.forEach(el=>el.disabled=true);
+        try {
+            const saved=await api('',{action:'recipe_servings',list:'current',url,version,[field]:value});
+            busy=false;
+            await window.shoppingWorkspace.selectionSaved(saved);
+        } catch (error) {
+            busy=false;
+            input.value=previous;
+            if (error.status===409) {
+                message(error.message);
+                await refresh();
+            } else errorText.textContent=error.message;
+        } finally {
+            controls.forEach(el=>el.disabled=false);
+            control.removeAttribute('aria-busy');
+        }
+        if (focused && document.activeElement===document.body) {
+            const row=[...cart.querySelectorAll('.shop-recipe-servings')].find(el=>el.dataset.url===url);
+            const next=row?.querySelector(`[data-delta="${focused}"]:enabled`) || row?.querySelector('input');
+            next?.focus({preventScroll:true});
+        }
+    }
+    function addRecipeIngredient(trigger) {
+        if (busy || modal.open) return;
+        const {url,version}=trigger.closest('.shop-recipe-ingredients').dataset;
+        const recipe=trigger.closest('li');
+        const serving=recipe.querySelector('.shop-recipe-servings');
+        const count=serving?.querySelector('input').defaultValue;
+        const portion=serving?.dataset.field==='servings' ? count+(count==='1'?' serving':' servings') : count+'×';
+        dialog('Add ingredient',`
+            <form class="shop-ingredient-edit">
+                <div><strong>${escape(recipe.querySelector('a').textContent)}</strong></div>
+                <label>Ingredient name
+                    <input name="ingredient" required maxlength="140" placeholder="e.g. Cilantro"></label>
+                <label>Quantity${count?' for '+escape(portion):''}
+                    <input name="quantity" required maxlength="60" placeholder="e.g. 1/2 cup or 2"></label>
+                <p>This changes only your current shopping list. Your saved recipe stays the same.</p>
+                <p role="alert"></p>
+                <div class="shop-flex">${btn('close','Cancel')}
+                    <button type="submit" class="shop-primary">Add ingredient</button>
+                </div>
+            </form>`);
+        const form=modal.querySelector('.shop-ingredient-edit');
+        form.elements.ingredient.focus();
+        form.onsubmit=event=>{
+            event.preventDefault();
+            saveRecipeChange({action:'recipe_ingredient',operation:'add',list:'current',url,version,
+                name:form.elements.ingredient.value.trim(),value:form.elements.quantity.value.trim()},
+                form.querySelector('[role=alert]'));
+        };
+    }
+    async function editRecipeIngredient(trigger) {
+        if (busy || modal.open) return;
+        const removing=trigger.dataset.shop==='ingredient-remove';
+        const row=trigger.closest('[data-ingredient]');
+        const name=row.querySelector('dt').textContent;
+        const recipe=row.closest('li').querySelector('a').textContent;
+        const {url,version}=row.closest('.shop-recipe-ingredients').dataset;
+        const request={action:'recipe_ingredient',list:'current',url,version,ingredient:row.dataset.ingredient,
+            operation:removing?'remove':'quantity'};
+        const amount=row.querySelector('[data-shop=ingredient-quantity] span').innerText;
+        dialog(removing?'Remove ingredient?':'Edit shopping quantity',`
+            <form class="shop-ingredient-edit">
+                <div><strong>${escape(name)}</strong><small>${escape(recipe)}</small></div>
+                ${removing?`<p>Remove this amount (${escape(amount)}) from your shopping list? Any amount needed by other recipes will stay.</p>`:
+                    '<div data-amount-fields></div>'}
+                <p>Your saved recipe, scheduled meals and other recipes stay unchanged.</p>
+                <p role="alert"></p>
+                <div class="shop-flex">${btn('close','Cancel')}
+                    <button type="submit" ${removing?'data-confirm-removal':'class="shop-primary"'}>${removing?'Remove ingredient':'Save quantity'}</button>
+                </div>
+            </form>`);
+        const form=modal.querySelector('.shop-ingredient-edit');
+        const submit=form.querySelector('[type=submit]');
+        const fields=form.querySelector('[data-amount-fields]');
+        if (fields) {
+            let parts=[{quantity:trigger.dataset.value}];
+            if (!trigger.hasAttribute('data-value')) {
+                // A meal can contribute several measurements to one editable
+                // entry. Request its native IDs instead of splitting a total.
+                submit.disabled=true;
+                fields.textContent='Loading quantities…';
+                try {
+                    const data=await api('',{action:'selection_index',list:'current'});
+                    if (!form.isConnected || !modal.open) return;
+                    const group=data.groups.find(g=>g.key===request.ingredient);
+                    parts=group?.parts.filter(p=>!p.manual && p.url && data.recipe_servings[p.url]?.version===version);
+                    if (!parts?.length) throw Error('This ingredient changed. Reopen it to see the latest quantities.');
+                } catch (error) {
+                    fields.textContent='';
+                    form.querySelector('[role=alert]').textContent=error.message;
+                    return refresh();
+                }
+            }
+            fields.innerHTML=parts.map((p,i)=>`<label>${parts.length===1?'Quantity':(p.origin?'Meal plan':'Recipe')+' · '+(i+1)}
+                <input type="text" maxlength="60" ${parts.length===1 || p.quantity?'required':''} data-id="${escape(p.id)}"
+                    aria-label="Quantity of ${escape(name)}${parts.length===1?'':' '+(i+1)}"
+                    value="${escape(p.quantity)}" placeholder="e.g. 1 1/2 cups"></label>`).join('');
+            submit.disabled=false;
+            fields.querySelector('input').select();
+        }
+        form.onsubmit=event=>{
+            event.preventDefault();
+            if (busy || submit.disabled) return;
+            if (fields) {
+                const inputs=[...fields.querySelectorAll('input')];
+                const changed=inputs.filter(el=>el.value.trim()!==el.defaultValue.trim());
+                if (!changed.length) return modal.close();
+                if (inputs.length===1) request.value=inputs[0].value.trim();
+                else request.values=Object.fromEntries(changed.map(el=>[el.dataset.id,el.value.trim()]));
+            }
+            saveRecipeChange(request,form.querySelector('[role=alert]'));
+        };
+    }
+    async function saveRecipeChange(request,status) {
+        if (busy) return;
+        busy=true;
+        generation++;
+        const blockCancel = event=>event.preventDefault();
+        modal.addEventListener('cancel',blockCancel);
+        const controls=modal.querySelectorAll('input,button');
+        for (const el of controls) el.disabled=true;
+        status.textContent='Updating shopping list…';
+        let saved, stale=false;
+        try {
+            saved=await api('',request);
+        } catch (error) {
+            status.textContent=error.message;
+            if (error.status===409) {
+                stale=true;
+                status.textContent+=' Close and reopen to review the latest amounts.';
+            }
+        } finally {
+            busy=false;
+            modal.removeEventListener('cancel',blockCancel);
+            for (const el of controls) el.disabled=stale && !el.matches('[data-shop=close]');
+        }
+        if (!saved) return refresh();
+        modal.close();
+        window.shoppingWorkspace.selectionSaved(saved);
     }
     async function removeRecipe(trigger) {
         if (busy || modal.open) return;
@@ -541,28 +777,7 @@
         ].map(([label,items])=>items.length?`<p><b>${label} (${items.length})</b>${escape(items.join(', '))}</p>`:'').join('');
         status.textContent='';
         confirm.disabled=false;
-        confirm.onclick=async ()=>{
-            if (busy) return;
-            busy=true;
-            generation++;
-            const blockCancel = event=>event.preventDefault();
-            modal.addEventListener('cancel',blockCancel);
-            for (const button of modal.querySelectorAll('button')) button.disabled=true;
-            status.textContent='Updating shopping list…';
-            let saved;
-            try {
-                saved=await api('',{...request,action:'recipe_remove_apply',token:review.token});
-            } catch (error) {
-                status.textContent=error.message;
-            } finally {
-                busy=false;
-                modal.removeEventListener('cancel',blockCancel);
-                for (const button of modal.querySelectorAll('[data-shop=close]')) button.disabled=false;
-            }
-            if (!saved) return refresh();
-            modal.close();
-            window.shoppingWorkspace.selectionSaved(saved);
-        };
+        confirm.onclick=()=>saveRecipeChange({...request,action:'recipe_remove_apply',token:review.token},status);
     }
     function drawCart() {
         if (editor) return;
@@ -696,9 +911,16 @@
         const data = scan ? (await api('recipes')).recipes : state.offers;
         dialog(scan?'Scan products':'Saved products',`<input type="search" placeholder="Search" aria-label="Search">
             <small>${scan?'Choose a recipe to check packages against its ingredients.':'Choose a package to compare stores.'}</small>
-            ${data.map(v=>scan?`<a href="${escape(recipeURL(v))}" data-scan-recipe>${escape(v.name)}</a>`:
+            ${scan?'<label class="shop-scan-badges"><input type="checkbox" checked> Hide AI-Inferred Recipe badges</label>':''}
+            ${data.map(v=>scan?`<a href="${escape(recipeURL(v))}" data-scan-recipe="${escape(v.name)}">${recipeLabel(v,true)}</a>`:
                 btn('product',[v.name,v.variant,v.size,v.label].filter(Boolean).join(' · '),'data-id="'+v.id+'"')).join('')||
                 (scan?'<a href="'+home+'#recipesPage">Open a recipe to scan its ingredients</a>':'No saved products. Use your existing product search to save choices.') }`);
+        if (scan) {
+            const toggle = modal.querySelector('.shop-scan-badges input');
+            const key = 'scan-products.hide-ai-inferred-badge.' + viewer;
+            toggle.checked = safeStorageGet(localStorage,key) !== '0';
+            toggle.onchange = () => safeStorageSet(localStorage,key,toggle.checked?'1':'0');
+        }
     }
     async function historyDialog() {
         const {history}=await api('history');
@@ -715,7 +937,7 @@
     }
     modal.addEventListener('input',e=>{
         if (e.target.type==='search') for (const row of modal.querySelectorAll('.shop-controls > :is(a,button,details)'))
-            row.hidden=!row.textContent.toLowerCase().includes(e.target.value.toLowerCase());
+            row.hidden=!(row.dataset.scanRecipe ?? row.textContent).toLowerCase().includes(e.target.value.toLowerCase());
     });
 
     function scanFor(v) {
@@ -762,7 +984,7 @@
             <div class="shop-buy">${step(amount)}${btn('add','Add to list'+(v.cents==null?'':'  ·  '+currency(v.cents*amount,v.currency)), 'class="shop-primary" '+(v.disabled?'disabled':''))}</div>
             <small>${escape(state.lists.find(l=>l.id===state.active)?.name)} · ${escape(state.method)} preference</small>
             </div></div>
-            <div class="shop-used"><h2>Used in</h2>${used.map(r=>`<a class="shop-link" href="${escape(recipeURL(r))}">${escape(r.name)} · ${r.exact.includes(v.candidate)?'selected product':'ingredient match'} →</a>`).join('')||'<small>No linked recipes found.</small>'}</div>`);
+            <div class="shop-used"><h2>Used in</h2>${used.map(r=>`<a class="shop-link" href="${escape(recipeURL(r))}">${recipeLabel(r)} · ${r.exact.includes(v.candidate)?'selected product':'ingredient match'} →</a>`).join('')||'<small>No linked recipes found.</small>'}</div>`);
     }
     let priorNav=[];
     function restoreNav() {
@@ -870,9 +1092,10 @@
         selectionSaved(data) {
             channel?.postMessage('changed');
             refreshFullList();
-            refresh();
+            const refreshed=refresh();
             if (window.workspaceHistory) window.workspaceHistory.shoppingSelectionSaved(data.message,data.marker);
             else message(data.message);
+            return refreshed;
         },
         openCurrent() {
             dismissRecipeList();
@@ -915,6 +1138,24 @@
     document.addEventListener('shopping:scans',e=>{
         scans=e.detail;
         if (!product.hidden) drawProduct();
+    });
+    cart.addEventListener('keydown',e=>{
+        if (!e.target.matches('.shop-recipe-servings input')) return;
+        if (e.key==='Escape') {
+            e.stopPropagation();
+            e.target.value=e.target.defaultValue;
+        }
+        if (e.key==='Enter' || e.key==='Escape') {
+            e.preventDefault();
+            e.target.blur();
+        }
+    });
+    cart.addEventListener('input',e=>{
+        if (e.target.matches('.shop-recipe-servings input'))
+            e.target.closest('.shop-recipe-servings').querySelector('[role=alert]').textContent='';
+    });
+    cart.addEventListener('change',e=>{
+        if (e.target.matches('.shop-recipe-servings input')) changeServings(e.target.closest('.shop-recipe-servings'));
     });
     document.addEventListener('change',e=>{
         const {shop,id}=e.target.dataset;
@@ -1023,6 +1264,10 @@
         if (shop==='retry') return refresh();
         if (shop==='retry-recipes') return drawRecipes();
         if (shop==='remove-recipe') return removeRecipe(el);
+        if (shop==='recipe-ingredients') return toggleRecipeIngredients(el);
+        if (shop==='ingredient-add') return addRecipeIngredient(el);
+        if (shop==='ingredient-quantity' || shop==='ingredient-remove') return editRecipeIngredient(el);
+        if (shop==='recipe-step') return changeServings(el.closest('.shop-recipe-servings'),Number(el.dataset.delta));
         if (shop==='scan') {
             modal.close();
             const scan=find('.recipe-preview-active .reading-bulk:not([hidden])');
@@ -1110,7 +1355,7 @@
         const el=e.target.closest('[data-shop]');
         if (modal.contains(e.target) && e.target.closest('a')) modal.close();
         if (e.target.closest('[data-scan-recipe]')) sessionStorage.setItem('shop-scan:'+viewer,e.target.closest('a').href);
-        if (drawer && !editor && drawer!==review && !drawer.contains(e.target) && !modal.contains(e.target) && !e.target.closest('#notificationBell,.shop-cart,.shop-location,#pantryReconcile,.pick-dialog')
+        if (drawer && !editor && drawer!==review && !drawer.contains(e.target) && !modal.contains(e.target) && !e.target.closest('#notificationBell,.shop-cart,.shop-location,#pantryReconcile,.pick-dialog,.eh-notice')
             && !shell.hasAttribute('data-dock')) close(false);
         if (!product.hidden && e.target.closest('[data-app-nav-link],.app-sidebar a,.app-mobile-bottom-nav a,.app-global-search-dropdown a')) {
             alternatives=null;

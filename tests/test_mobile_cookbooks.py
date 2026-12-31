@@ -1,8 +1,10 @@
 """Phone cookbook library, details, menu and management entry points."""
 import json
+from io import BytesIO
 from pathlib import Path
 
 import pytest
+from PIL import Image
 from flask import session as flask_session
 
 from PushShoppingList.routes import main_routes as routes
@@ -90,6 +92,14 @@ def test_mobile_cookbooks_link_only_the_selected_restaurant_and_its_pdfs(cookboo
         "links": [{"name": "Website", "url": "https://example.com/club"},
                   {"name": "DoorDash", "url": "https://example.com/order"}],
     }
+    store["restaurants"][0].update(
+        phone="(317) 555-0123", city="Indianapolis", state="IN", address_line="42 Market St",
+        hours_text="Monday 10–5", logo_url="javascript:alert(1)", hero_image_url="https://example.com/cover",
+    )
+    info = cookbook_client.get("/sections/cookbooks?view=cards&id=supper").json["restaurant"]
+    assert info["location"] == "Indianapolis, IN" and info["address"] == "42 Market St, Indianapolis, IN"
+    assert info["phone"] == "(317) 555-0123" and info["hours"] == "Monday 10–5"
+    assert info["hero"] == "https://example.com/cover" and "logo" not in info and "status" not in info
     store["menus"].append({"id": "second", "cookbook_id": "supper", "restaurant_id": "other"})
     assert not cookbook_client.get("/sections/cookbooks?view=cards&id=supper").get_json()["restaurant"]
 
@@ -106,7 +116,69 @@ def test_cookbook_library_does_not_cross_workspaces(cookbook_client, rules_app):
             assert client.get(f"/sections/cookbooks?view={view}&id=supper").status_code == 404
 
 
-def test_mobile_cookbook_flows(cookbook_client, rules_app):
+@pytest.fixture
+def cover_provider(monkeypatch):
+    png = BytesIO()
+    Image.new("RGB", (180, 80), "teal").save(png, "PNG")
+    calls = []
+
+    def generate(provider, recipe, title, prompt):
+        calls.append((provider, prompt))
+        return png.getvalue(), provider, "ai_generated_image", False, prompt
+
+    monkeypatch.setattr(routes, "openai_usage_dashboard_for_user", lambda user: {})
+    monkeypatch.setattr(edit, "title_image_provider", lambda: edit.TITLE_IMAGE_PROVIDER_OPENAI)
+    monkeypatch.setattr(edit, "generate_recipe_cover_image_bytes_for_provider", generate)
+    return calls
+
+
+def test_cookbook_banner_preview_and_persistence(cookbook_client, cover_provider, rules_app, monkeypatch):
+    client = cookbook_client
+    detail = "/sections/cookbooks?view=cards&id=supper"
+    data = client.get(detail).json
+    banner = data["banner"]
+    assert not banner["cover"] and not cover_provider
+    assert client.get(banner["url"].replace("user-a", "user-b")).status_code == 403
+    assert client.post(banner["generate"].replace("user-a", "user-b"), json={}).status_code == 403
+    guest = rules_app.test_client()
+    guest.get("/guest/start")
+    assert guest.delete(banner["url"]).status_code == 403
+    assert not cover_provider
+    preview = client.post(banner["generate"], json={"prompt": "untrusted text"})
+    assert preview.status_code == 200 and preview.mimetype == "image/webp" and preview.cache_control.no_store
+    provider, prompt = cover_provider[0]
+    assert provider == edit.TITLE_IMAGE_PROVIDER_OPENAI
+    assert "Papas a la Huancaína" in prompt and "Roast chicken" in prompt
+    assert "untrusted" not in prompt and "notes" not in prompt and "example.com" not in prompt
+    assert not client.get(detail).json["banner"]["cover"]
+
+    def upload(raw):
+        return client.post(banner["url"], data={"cover": (BytesIO(raw), "cover.webp")})
+
+    saved = upload(preview.data).json["cover"]
+    assert client.get(saved).cache_control.no_store
+    assert Image.open(BytesIO(client.get(saved).data)).size == (180, 80)
+    assert upload(b"invalid").status_code == 400
+    assert client.patch(banner["url"], json={"favorite": True}).json["favorite"]
+    other = rules_app.test_client()
+    with other.session_transaction() as session:
+        session["user_id"] = "user-b"
+    assert other.get(saved).status_code == 403
+    assert other.get(saved.replace("user-a", "user-b")).status_code == 404
+    monkeypatch.setattr(routes, "openai_usage_dashboard_for_user", lambda user: {"monthly_tokens_remaining": 0})
+    assert client.post(banner["generate"], json={}).status_code == 429
+    assert len(cover_provider) == 1
+    after = client.get(detail).json
+    assert after["cards"] == data["cards"] and after["banner"]["cover"] == saved
+    assert after["banner"]["favorite"]
+    replacement = upload(preview.data).json["cover"]
+    assert replacement != saved and client.get(saved).status_code == 404
+    assert not client.delete(banner["url"]).json["cover"]
+    assert client.get(replacement).status_code == 404
+    assert not client.get(detail).json["banner"]["cover"]
+
+
+def test_mobile_cookbook_flows(cookbook_client, rules_app, cover_provider):
     cookie = cookbook_client.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).with_name("browser") / "mobile_cookbooks.cjs"
     result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {

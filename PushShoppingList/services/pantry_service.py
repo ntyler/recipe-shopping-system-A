@@ -2752,7 +2752,7 @@ def extract_receipt_text_from_file(path):
 
 def extract_pdf_text(path):
     try:
-        from PyPDF2 import PdfReader
+        from pypdf import PdfReader
     except Exception:
         return ""
 
