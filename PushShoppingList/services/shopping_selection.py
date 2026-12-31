@@ -172,9 +172,9 @@ def _transfer(target, items, row, part, source, item, options, matches):
     name = item["name"] if item else next((n for n in row.get("members", []) if
                                           totals.key(n) == part["member"]), row["name"])
     duplicate = matches.get(totals.identity(name))
-    if duplicate and options.get("duplicates") == "skip":
+    if duplicate and not duplicate.get("incoming") and options.get("duplicates") == "skip":
         return None
-    if duplicate and options.get("duplicates") != "combine":
+    if duplicate and not duplicate.get("incoming") and options.get("duplicates") != "combine":
         raise ValueError(f"{name} is already on the destination list. Choose how to handle duplicates.")
     if part.get("origin"):
         copy = deepcopy(item)
@@ -192,7 +192,12 @@ def _transfer(target, items, row, part, source, item, options, matches):
             raise ValueError(f"Review the matching alias for {name} separately.")
     elif target["id"] == "current":
         _insert(items, copy)
-    matches[totals.identity(name)] = dict(name=name, ids=[copy["id"]])
+    matches[totals.identity(name)] = dict(name=name, ids=[copy["id"]], incoming=True)
+    if target["id"] == "current" and incoming.get("direct_snapshot"):
+        # A returned recipe line may have a regenerated baseline. Count just
+        # the transferred snapshot, even for direct cart additions.
+        target.setdefault("shopping_source_edits", {})[incoming["direct_snapshot"]] = dict(
+            removed=True, member=totals.key(name))
     existing = next((c for c in target["contributions"] if c["id"] == incoming["id"]), None)
     if existing:
         if any(i["id"] == copy["id"] for i in existing["items"]):
@@ -203,13 +208,14 @@ def _transfer(target, items, row, part, source, item, options, matches):
     target.setdefault("checked", {}).setdefault(copy["id"], False)
     return "Combine on " + target["name"] if duplicate else "Move to " + target["name"]
 
+
 def _set_quantity(record, part, row, quantity, offers, items):
     if part.get("retail"):
         shop.update_package(record, items, offers, dict(offer=part["item"], quantity=int(quantity)))
         return
     source, entry = _source(record, part)
     if not source:
-        record.setdefault("shopping_source_edits", {})[part["id"]] = {"quantity": quantity}
+        record.setdefault("shopping_source_edits", {})[part["id"]] = dict(quantity=quantity, member=part["member"])
         return
     entry.update(quantity=quantity, amount_unspecified=False)
     # Keep the component records and their original recipe quantities intact.
@@ -295,7 +301,7 @@ def _apply(body, snapshot, targets, offers, record, doc, after):
                 if source:
                     source["items"].remove(entry)
                 else:
-                    record.setdefault("shopping_source_edits", {})[uid] = dict(removed=True)
+                    record.setdefault("shopping_source_edits", {})[uid] = dict(removed=True, member=part["member"])
         preview.append(dict(name=name, source=part["label"], before=part["quantity"], after=result))
     if skipped == len(scope):
         raise ValueError("Every selected item is already on that list. Choose Combine or another list.")
@@ -325,16 +331,19 @@ def _apply(body, snapshot, targets, offers, record, doc, after):
             items[:] = [n for n in items if totals.key(n) not in dead]
             if "owned_item_keys" in record:
                 record["owned_item_keys"] = [k for k in record["owned_item_keys"] if k not in dead]
-            for p in scope:
-                if totals.key(p["member"]) in dead:
-                    record.get("shopping_source_edits", {}).pop(p["id"], None)
+            edits = record.get("shopping_source_edits", {})
+            for uid in list(edits):
+                if edits[uid]["member"] in dead:
+                    edits.pop(uid)
+        live_rows = {id(row) for k, row in targets.items() if k not in removed}
         for uid in removed:
             row = targets[uid]
-            if all(k in removed for k, candidate in targets.items() if candidate is row):
-                key = quantity_key(row, record["id"])
-                for field in ("section_placements", "section_modes", "preferred_stores"):
-                    record.get(field, {}).pop(key, None)
-                doc.get("quantity_decisions", {}).get(record["id"], {}).pop(key, None)
+            if id(row) in live_rows:
+                continue
+            key = quantity_key(row, record["id"])
+            for field in ("section_placements", "section_modes", "preferred_stores"):
+                record.get(field, {}).pop(key, None)
+            doc.get("quantity_decisions", {}).get(record["id"], {}).pop(key, None)
     return preview
 
 
@@ -370,7 +379,8 @@ def execute(body, user):
             raise shop.Changed("Review the changes again before applying.")
         if before == after:
             raise ValueError("No shopping items would change.")
-        count = sum(any(part["id"] in body["ids"] for part in group["parts"]) for group in snapshot["groups"])
+        selected = set(body["ids"])
+        count = sum(any(part["id"] in selected for part in group["parts"]) for group in snapshot["groups"])
         g.shopping_selection_label = f"{LABELS[body['operation']]} · {count} selected"
         history._save_shopping(before, after)
         return dict(message=g.shopping_selection_label)

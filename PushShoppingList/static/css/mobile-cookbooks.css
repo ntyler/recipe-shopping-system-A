@@ -1,4 +1,5 @@
 #mobileCookbooks[hidden], #mobileCookbooks [hidden], #cbSheet:not([open]) { display: none !important; }
+#mobileCookbooks.cookbooks-hide-ai-inferred .cb-inferred { display: none; }
 
 @media screen {
     #cookbooksPage:has(#mobileCookbooks:not([hidden])) > :is(.app-page-heading-row, .app-page-tabs),

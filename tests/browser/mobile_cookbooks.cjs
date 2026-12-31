@@ -72,11 +72,15 @@ const base = process.argv[2];
         await cards.first().tap();
         await detail.locator(".mr-card").first().waitFor();
         assert.equal(await detail.locator(".mr-card").count(), 2);
+        const cardBadge = detail.locator(".mr-card").getByText("AI inferred");
+        assert.ok(await cardBadge.isHidden());
         await detail.locator("[data-mr-tab=favorites]").tap();
         assert.equal(await detail.locator(".mr-card").count(), 1);
         await detail.getByText("Restaurant Menu").tap();
         const menu = detail.locator(".cb-menu");
         await menu.getByText("$12.50").waitFor();
+        const menuBadge = menu.getByText("AI inferred");
+        assert.ok(await menuBadge.isHidden());
         assert.equal(await menu.getByText("Order online", {exact: false}).getAttribute("href"), "https://example.com/order");
         await page.goBack();
         await library.waitFor();
@@ -118,6 +122,28 @@ const base = process.argv[2];
         await detail.locator("[data-cb=advanced]").tap();
         await page.locator("#cookbookFilterSelect").waitFor();
         assert.equal(await page.locator("#cookbookFilterSelect").inputValue(), "unclassified");
+
+        await page.setViewportSize({width: 1366, height: 900});
+        await page.goto(base + "/cookbooks#cookbooksCard/supper/manage");
+        const book = page.locator('[data-cookbook-card][data-cookbook-id="supper"]');
+        const badge = book.locator(".menu-recipe-status-generated");
+        const hideBadges = page.getByLabel("Hide AI-inferred recipe badges in Supper Club");
+        await book.locator(".cookbook-card-menu-btn").click();
+        assert.ok(await hideBadges.isChecked());
+        assert.equal(await badge.count(), 1);
+        assert.ok(await badge.isHidden());
+        if (process.env.RECIPE_SCREENSHOTS) await page.screenshot({
+            path: process.env.RECIPE_SCREENSHOTS + "/cookbook-badges.png", animations: "disabled"
+        });
+        await hideBadges.uncheck();
+        assert.ok(await badge.isVisible());
+        await page.reload();
+        await badge.waitFor();
+        assert.ok(!await hideBadges.isChecked());
+        await root.locator(".cb-return").tap();
+        await cardBadge.waitFor();
+        await detail.getByText("Restaurant Menu").tap();
+        await menuBadge.waitFor();
         console.log(JSON.stringify({errors}));
     } finally {
         await browser.close();

@@ -10,7 +10,7 @@ const engine=process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome";
     const page=await context.newPage();
     page.setDefaultTimeout(16000);
     await page.clock.setFixedTime(new Date("2035-01-02T12:00:00"));
-    const errors=[],posts=[];
+    const errors=[],writes=[];
     page.on("pageerror",e=>errors.push(e.stack));
     page.on("console",m=>{if (["error","warning"].includes(m.type())) errors.push(m.text()+" "+m.location().url);});
     await context.route("**/*",async route=>{
@@ -18,7 +18,8 @@ const engine=process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome";
         const {origin,pathname}=new URL(req.url());
         if (origin!==base || pathname==="/static/js/firebase-auth.js") return route.fulfill({contentType:"text/javascript",body:""});
         if (pathname==="/api/device-status") return route.fulfill({json:{ok:true}});
-        if (pathname==="/api/meal-plan/selection") posts.push(req.postDataJSON());
+        if (pathname==="/api/shopping/workspace" && req.method()==="POST" &&
+            req.postDataJSON().action==="selection_apply") writes.push(req.postDataJSON());
         await route.continue();
     });
     const shot=async name=>{
@@ -87,6 +88,7 @@ const engine=process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome";
         const before=await top();
         await cmd(full,'cancel').tap();
         assert(Math.abs(before-await top())<3);
+        assert.equal(writes.length,0);
         await page.setViewportSize({width:1440,height:900});
         await cmd(full,'start').click();
         await wait(full,0);
@@ -133,6 +135,8 @@ const engine=process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome";
         await shot('saved');
         await cmd(saved,'cancel').click();
         assert(await saved.isVisible());
+        assert.equal(writes.length,1);
+        assert.equal(writes[0].operation,'quantity');
         assert.deepEqual(errors,[]);
         console.log(JSON.stringify({ok:true}));
     } catch(e) {

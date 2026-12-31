@@ -26,7 +26,7 @@ def cookbook_client(rules_app):
             urls.save_recipe_url_name(url, name)
             edit.save_recipe_output(url, {
                 "source_url": url, "recipe_title": name, "favorite": i == 0,
-                "notes": "personal recipe notes",
+                "notes": "personal recipe notes", "ai_inferred": i == 0,
             })
             rows.append({"url": url, "name": name})
         urls.save_recipe_urls([row["url"] for row in rows])

@@ -122,3 +122,36 @@ def test_saved_partial_check_and_filter(shop):
     apply(c, index(c,"second"), [p["id"] for p in parts], "check")
     row = next(r for r in c.get(CART).json["rows"] if r["name"] == NAME)
     assert row["checked"] and not row["mixed"]
+
+def test_move_round_trip_stays_additive(shop):
+    client = shop.client
+    post(client, recipe_list(shop), additions=[dict(EXTRA, mode="combine")])
+    view = index(client)
+    parts = view["groups"][0]["parts"]
+    assert len(parts) == 2
+    apply(client, view, [p["id"] for p in parts], "move", destination="second", duplicates="skip")
+    assert not client.get(CART).json["rows"]
+    saved = index(client, "second")
+    ids = [p["id"] for g in saved["groups"] for p in g["parts"]]
+    assert len(ids) == 2
+    apply(client, saved, ids, "move", destination="current", duplicates="skip")
+    row, = client.get(CART).json["rows"]
+    assert row["primary"]["display"] == "12 tbsp"
+    assert len(row["sources"]) == 2
+
+
+def test_packages_and_access(shop):
+    client = shop.client
+    state = client.get(CART).json
+    retail = next(o for o in state["offers"] if not o["disabled"])
+    post(client, state, action="quantity", offer=retail["id"], quantity=2)
+    view = index(client)
+    part = next(p for g in view["groups"] for p in g["parts"] if p.get("retail"))
+    ids = [part["id"]]
+    post(client, view, 400, action="selection_review", operation="quantity", ids=ids, version=view["version"],
+         options=dict(mode="set", value="1/2"))
+    apply(client, view, ids, "quantity", mode="multiply", value="2")
+    assert client.get(CART).json["rows"][0]["quantity"] == 4
+    assert client.post(CART, json={"action":"selection_index", "list":"current"}).status_code == 403
+    assert client.post(CART.replace("user-a", "other"), json={"action":"selection_index", "list":"current"},
+                       headers={"X-CSRF-Token":view["csrf"]}).status_code == 403

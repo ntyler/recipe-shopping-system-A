@@ -438,7 +438,7 @@
                     openRecipeEditPageFallback(title, row.url);
                 };
                 body.append(title);
-                if (row.inferred) body.append(element("small", "AI inferred"));
+                if (row.inferred) body.append(element("small", "AI inferred", "cb-inferred"));
                 if (row.description) body.append(element("p", row.description));
                 if (row.orderUrl) body.append(externalLink("Order online ↗", row.orderUrl));
                 const end = element("div");

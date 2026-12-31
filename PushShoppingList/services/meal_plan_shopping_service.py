@@ -597,6 +597,10 @@ def prune_current_shopping_contributions(items):
         record = next((row for row in stored["lists"] if row["id"] == "current"), None)
         if record is None:
             return
+        edits = record.get("shopping_source_edits", {})
+        if edits:
+            retained = {normalize_item_key(name) for name in items}
+            record["shopping_source_edits"] = {k: v for k, v in edits.items() if v["member"] in retained}
         if "packages" in record:
             from PushShoppingList.services.shopping_workspace import package_line
             record["packages"] = {k: v for k, v in record["packages"].items() if package_line(v) in items}

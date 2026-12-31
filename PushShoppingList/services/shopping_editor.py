@@ -132,6 +132,10 @@ def _drop(record, items, row):
     if current:
         items[:] = [n for n in items if totals.key(n) not in names]
         record["owned_item_keys"] = [key for key in record.get("owned_item_keys", []) if key not in names]
+        edits = record.get("shopping_source_edits", {})
+        for uid in list(edits):
+            if edits[uid]["member"] in names:
+                edits.pop(uid)
     for source in record["contributions"]:
         keep = []
         for entry in source["items"]:
@@ -350,6 +354,7 @@ def edit_list(doc, record, items, offers, body):
     for uid in seen - rows.keys():
         record.get("section_placements", {}).pop(uid, None)
         record.get("section_modes", {}).pop(uid, None)
+        record.get("preferred_stores", {}).pop(uid, None)
     # A removed recipe may have been the only remaining evidence for an
     # old generated key. Retain its label on the surviving manual record.
     if existing_extras:

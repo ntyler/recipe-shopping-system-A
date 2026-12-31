@@ -23963,7 +23963,7 @@ function toggleCurrentRecipesAiInferredBadges(input, event = null) {
 function setCookbooksAiInferredBadgeHidden(hidden, options = {}) {
     const shouldHide = Boolean(hidden);
 
-    document.querySelectorAll("#cookbooksCard").forEach(card => {
+    document.querySelectorAll("#cookbooksCard, #mobileCookbooks").forEach(card => {
         card.classList.toggle("cookbooks-hide-ai-inferred", shouldHide);
     });
     document.querySelectorAll("[data-cookbooks-ai-inferred-toggle]").forEach(toggle => {
@@ -23979,7 +23979,7 @@ function setCookbooksAiInferredBadgeHidden(hidden, options = {}) {
 
 function restoreCookbooksAiInferredBadgeSetting() {
     return setCookbooksAiInferredBadgeHidden(
-        safeStorageGet(localStorage, COOKBOOKS_HIDE_AI_INFERRED_BADGE_KEY) === "1",
+        safeStorageGet(localStorage, COOKBOOKS_HIDE_AI_INFERRED_BADGE_KEY) !== "0",
         { persist: false }
     );
 }
