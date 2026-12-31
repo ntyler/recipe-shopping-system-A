@@ -1527,6 +1527,8 @@ def recipe_discovery(job_id=None):
     uid = active_user_id()
     if not uid or is_guest_session() or not current_user():
         return jsonify(error="Sign in to discover recipes with AI."), 401
+    if request.headers.get("X-Discovery-Owner", uid) != uid:
+        return jsonify(error="Account changed. Reopen discovery."), 403
     try:
         data = request.get_json(silent=True) if request.method == "POST" else {}
         if not isinstance(data, dict):
@@ -1539,6 +1541,8 @@ def recipe_discovery(job_id=None):
                 body = discovery.run_local_job(job)
             else:
                 body = discovery.apply_draft(job, data)
+        elif data.get("action") == "copy":
+            body = discovery.copy_to_cookbook(data)
         elif data.get("action") in ("local", "shopping_saved"):
             from PushShoppingList.routes.main_routes import iter_recipe_cards, mobile_recipe_cards
             if data["action"] == "shopping_saved":
@@ -5278,6 +5282,13 @@ def api_recipe_favorite_route():
     if not url:
         return jsonify({"ok": False, "error": "Recipe URL is required."}), 400
 
+    discovery = request.method == "POST" and "discovery_owner" in data
+    if discovery:
+        from PushShoppingList.routes.main_routes import validate_collection_selection
+        try:
+            validate_collection_selection(dict(discovery_owner=data["discovery_owner"], recipes=[data]), "recipes", "url")
+        except ValueError as exc:
+            return jsonify(ok=False, error=str(exc)), 409
     with _RECIPE_OUTPUT_WRITE_LOCK:
         recipe_data = load_recipe_output(url)
         if not recipe_data:
@@ -5286,6 +5297,8 @@ def api_recipe_favorite_route():
         if request.method == "POST":
             if "expected" in data and data["expected"] is not favorite:
                 return jsonify(ok=False, favorite=favorite, error="Favorite changed elsewhere. Refresh before retrying."), 409
+            if discovery and favorite and data.get("favorite") is True:
+                return jsonify(ok=True, favorite=True, url=url, existing=True)
             favorite_value = data.get("favorite")
             previous = favorite
             favorite = not favorite if favorite_value is None else bool(favorite_value)
@@ -5370,7 +5383,7 @@ def recipe_library_cart_status():
 
 @recipe_bp.post("/api/recipe-library/cart/<action>")
 def recipe_library_cart_action(action):
-    from PushShoppingList.routes.main_routes import validate_master_data_viewer_scope, validate_search_selection
+    from PushShoppingList.routes.main_routes import validate_master_data_viewer_scope, validate_collection_selection
     validate_master_data_viewer_scope()
     from PushShoppingList.services import recipe_library_cart, workspace_history
     from PushShoppingList.services.recipe_preview_service import RecipePreviewError
@@ -5378,7 +5391,7 @@ def recipe_library_cart_action(action):
         abort(404)
     body = request.get_json(silent=True)
     try:
-        validate_search_selection(body, "recipes", "url")
+        validate_collection_selection(body, "recipes", "url")
     except ValueError as error:
         return jsonify(ok=False, error=str(error)), 409
     try:

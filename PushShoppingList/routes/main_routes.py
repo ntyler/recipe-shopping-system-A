@@ -6633,17 +6633,23 @@ def search_selection_session(*, create=False):
     return current["id"]
 
 
-def validate_search_selection(body, field, key):
+def validate_collection_selection(body, field, key):
     """Recheck actual operation rows, even if a recipe changed during review."""
-    if not isinstance(body, dict) or "search_session" not in body:
+    if not isinstance(body, dict):
         return
-    if body["search_session"] != search_selection_session():
+    if "discovery_owner" in body:
+        viewer = (current_public_user() or {}).get("user_id")
+        if not viewer or viewer != body["discovery_owner"] or is_guest_session():
+            abort(403)
+    elif "search_session" not in body:
+        return
+    elif body["search_session"] != search_selection_session():
         abort(403)
-    from PushShoppingList.services.recipe_library_cart import verified_search_records
+    from PushShoppingList.services.recipe_library_cart import verified_collection_records
     rows = body.get(field)
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise ValueError("Review the selected recipes again.")
-    verified_search_records((current_public_user() or {}).get("user_id") or "", [row.get(key) for row in rows])
+    verified_collection_records((current_public_user() or {}).get("user_id") or "", [row.get(key) for row in rows])
 
 
 @main_bp.get("/api/search/matching-recipes")
@@ -7076,7 +7082,7 @@ def add_meal_prep_batches_route():
         return jsonify({"ok": False, "error": "Add between 1 and 100 recipe plans to your batch."}), 400
     try:
         if "library_action" in payload:
-            validate_search_selection(payload, "batches", "recipe_url")
+            validate_collection_selection(payload, "batches", "recipe_url")
             from PushShoppingList.services import recipe_library_plan
             try:
                 return recipe_library_plan.submit(payload, prepare_meal_plan_entries, library_planning_recipes,

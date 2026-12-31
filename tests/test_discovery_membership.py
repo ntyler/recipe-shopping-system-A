@@ -142,3 +142,40 @@ def test_discovery_actions_browser(collection, studio, rules_app, monkeypatch):
     })
     assert result["errors"] == []
     assert len(studio.calls) == 2  # one search and one preview
+
+
+def test_discovery_copy_and_owner_checks(collection, rules_app):
+    from PushShoppingList.services import cookbook_service as books
+    links = list(URLS[:2])
+    body = dict(action="copy", urls=links, book="soups")
+    assert collection.post(BASE, json=body, headers={"X-Discovery-Owner":"user-b"}).status_code == 403
+    assert collection.post(BASE, json=dict(body, urls=["missing"])).status_code == 400
+    assert collection.post(BASE, json=dict(body, urls=links*2)).status_code == 400
+    assert collection.post(BASE, json=body).json["added"] == 2
+    assert collection.post(BASE, json=body).json["added"] == 0
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        saved = books.load_cookbooks()
+        for name in ("supper", "soups"):
+            rows = books.find_cookbook(saved, name)["recipes"]
+            assert [row["url"] for row in rows if row["url"] in links] == links
+            assert next(row for row in rows if row["url"] == links[1])["menu_price"] == "$11.50"
+    assert collection.post(BASE, json=dict(body, book="", new_book="My picks")).json["added"] == 2
+    assert collection.post("/api/recipe_favorite", json=dict(url=links[0], favorite=True,
+                                                             discovery_owner="user-b")).status_code == 403
+    for url, data in [
+        ("/api/recipe-library/cart/apply", dict(recipes=[dict(url=links[0], action="add")])),
+        ("/api/meal-plan/batches/bulk", dict(library_action="save", batches=[dict(recipe_url=links[0])])),
+    ]:
+        assert collection.post(url+"?viewer_user_id=user-a", json=dict(data,discovery_owner="user-b")).status_code == 403
+
+
+def test_discovery_selection(collection, studio, rules_app, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "offline-stub")
+    cookie = collection.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).with_name("browser") / "discovery_selection.cjs"
+    result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {
+        "name": cookie.key, "value": cookie.value,
+    })
+    assert result["errors"] == []
+    assert len([call for call in studio.calls if isinstance(call.get("ingredients"), list)]) == 3

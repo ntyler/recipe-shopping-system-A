@@ -171,7 +171,7 @@ window.RecipeMembership = (() => {
         return {element, selection, render};
     }
 
-    async function openCart(element, chosen, action, {onSaved, opener, searchSession}) {
+    async function openCart(element, chosen, action, {onSaved, opener, searchSession, discoveryOwner}) {
         if (!chosen.length || element.open) return;
         const showDetails = action === "details";
         const removing = action === "remove";
@@ -238,6 +238,7 @@ window.RecipeMembership = (() => {
             ({url,action,quantity,...(action === "add" && picker ? picker.selection() : {})}));
         async function send(endpoint, body) {
             if (searchSession) body.search_session = searchSession;
+            if (discoveryOwner) body.discovery_owner = discoveryOwner;
             const response = await fetch(scoped("/api/recipe-library/cart/" + endpoint), {
                 method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body),
                 signal:controller.signal
@@ -363,10 +364,11 @@ window.RecipeMembership = (() => {
         apply.onclick = async () => {
             busy(true);
             try {
-                const result = await send("apply", {recipes:payload(), token});
+                const applied = payload();
+                const result = await send("apply", {recipes:applied, token});
                 dialog.close();
                 for (const badge of document.querySelectorAll("[data-shopping-list-count]")) badge.textContent = result.list_count;
-                await Promise.allSettled([onSaved(), window.shoppingWorkspace?.refresh(),
+                await Promise.allSettled([onSaved(applied.map(row => row.url)), window.shoppingWorkspace?.refresh(),
                     window.shoppingList?.ready() && window.shoppingList.refresh()]);
             } catch (error) {
                 status.textContent = error.message;

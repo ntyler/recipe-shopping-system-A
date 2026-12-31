@@ -322,6 +322,7 @@ def draft(idea):
             "cook_time": f"{cook} min" if cook is not None else "",
             "total_time": f"{prep + cook} min" if None not in (prep, cook) else "",
             "ingredients": idea["ingredients"], "recipe_origin": "AI Generated",
+            "restaurant_inspired": idea.get("restaurant_inspired") is True,
             "instructions": [{"step_number": i, "instruction": step} for i, step in enumerate(idea["steps"], 1)]}
 
 
@@ -449,8 +450,46 @@ def apply_draft(job, data):
         if book:
             cookbook_service.move_recipes_to_cookbook(book, [url])
         job_service.update_job(job["id"], result_payload={**job["result_payload"], "saved_recipe_url": url})
-        return {"url": url, "existing": False}
+        response = {"url": url, "existing": False}
+        if data.get("new_book"):
+            response["book_id"] = book
+        return response
 
+
+def copy_to_cookbook(data):
+    """Add saved recipes without moving other copies or replacing menu metadata."""
+    from .recipe_library_cart import verified_collection_records
+
+    links = data.get("urls")
+    if not isinstance(links, list):
+        raise DiscoveryError("Choose saved recipes.")
+    with cookbook_service.COOKBOOKS_LOCK:
+        try:
+            records = verified_collection_records(active_user_id(), links)
+            book_id = text(data.get("book"))
+            if data.get("new_book"):
+                book_id = cookbook_service.create_cookbook(text(data["new_book"], 80))["id"]
+        except ValueError as exc:
+            raise DiscoveryError(str(exc)) from exc
+        payload = cookbook_service.load_cookbooks()
+        target = cookbook_service.find_cookbook(payload, book_id)
+        if not target or cookbook_service.is_unclassified_cookbook(target):
+            raise DiscoveryError("Choose an available cookbook.")
+        existing = {cookbook_service.recipe_key(row["url"]) for row in target["recipes"]}
+        snapshots = cookbook_service.cookbook_recipe_index()["records_by_key"]
+        added = 0
+        for link in links:
+            identity = cookbook_service.recipe_key(link)
+            if identity in existing:
+                continue
+            url, recipe = records[identity]
+            row = snapshots.get(identity) or cookbook_service.clean_recipe_record(
+                dict(recipe, url=url, name=recipe.get("recipe_title") or url))
+            target["recipes"].append(dict(row))
+            added += 1
+        if added:
+            cookbook_service.save_cookbooks(payload)
+        return {"added": added, "book_id": book_id}
 
 
 def settings():

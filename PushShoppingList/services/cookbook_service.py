@@ -2471,9 +2471,9 @@ def search_move_options(states):
 
 
 def _search_move_sources(viewer, sources, links, payload):
-    from .recipe_library_cart import verified_search_records
+    from .recipe_library_cart import verified_collection_records
 
-    records = verified_search_records(viewer, links)
+    records = verified_collection_records(viewer, links)
     if len(sources) != len(links):
         raise ValueError("Review each source cookbook.")
     origins = {recipe_key(link): source for link, source in zip(links, sources)}

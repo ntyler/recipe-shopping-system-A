@@ -1,9 +1,13 @@
+{% from "includes/recipe_selection.html" import recipe_selection_bar %}
 <dialog id="recipeDiscovery" aria-labelledby="rdTitle" data-owner="{{ current_user.user_id }}"
+        data-gesture-js="{{ url_for('static', filename='js/recipe-selection.js') }}"
+        data-selection-js="{{ url_for('static', filename='js/recipe-discovery-selection.js') }}"
         data-actions-js="{{ url_for('static', filename='js/recipe-membership.bundle.js') }}"
         data-actions-css="{{ url_for('static', filename='css/recipe-membership.bundle.css') }}">
     <header class="rd-bar">
         <button type="button" data-rd="back" hidden aria-label="Back">←</button>
         <h2 id="rdTitle" tabindex="-1">Discover recipes</h2>
+        <button type="button" data-rd="select" aria-pressed="false" aria-label="Select recipes" hidden>{{ shell.svg_icon("check") }} Select</button>
         <button type="button" data-rd="close" aria-label="Close discovery" autofocus>{{ shell.svg_icon("x") }}</button>
     </header>
     <div class="rd-scroll">
@@ -132,6 +136,29 @@
             <button type="button" data-rd="plan" hidden>Save &amp; add to meal plan</button>
             <button type="button" data-rd="cart" hidden>Save &amp; add to cart</button>
             <button type="button" class="rd-primary" data-rd="save" hidden>Save recipe</button>
+        </div>
+    </footer>
+    {{ recipe_selection_bar("discovery") }}
+</dialog>
+<dialog id="rdSelectionReview" aria-labelledby="rdReviewTitle">
+    <header><h3 id="rdReviewTitle">Selected recipes</h3>
+        <button type="button" data-close aria-label="Close review">{{ shell.svg_icon("x") }}</button>
+    </header>
+    <div class="rd-review-body">
+        <p data-counts></p>
+        <ul></ul>
+        <div data-destination hidden>
+            <label><span></span><select aria-label="Destination cookbook"></select></label>
+            <label hidden>New cookbook name<input maxlength="80" autocomplete="off"></label>
+        </div>
+        <p data-disclosure></p>
+    </div>
+    <footer>
+        <div role="status" aria-live="polite"></div>
+        <div class="rd-review-buttons">
+            <button type="button" data-close>Cancel</button>
+            <button type="button" data-ready hidden>Use saved only</button>
+            <button type="button" data-apply></button>
         </div>
     </footer>
 </dialog>

@@ -1792,7 +1792,7 @@ def create_new_recipe(*, initial=None):
 
     if initial:
         for field in ("recipe_title", "servings", "description", "cuisine", "meal_type",
-                      "prep_time", "cook_time", "total_time", "ingredients", "instructions", "recipe_origin"):
+                      "prep_time", "cook_time", "total_time", "ingredients", "instructions", "recipe_origin", "restaurant_inspired"):
             if field in initial:
                 recipe_data[field] = initial[field]
 

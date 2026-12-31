@@ -70,14 +70,14 @@ function initRecipeDiscovery(dialog) {
     };
     const promptBox = get("[data-prompt] textarea");
     let savedLimit = 6;
-    let actions, loadingActions, intent, activeIdea;
+    let actions, loadingActions, intent, activeIdea, selection;
     const previews = new Map();
 
     // The shell also hosts discovery on pages without any other recipe cards.
     // Mount the shared controls on first use, leaving other pages untouched.
     async function ensureActions() {
         if (actions) return;
-        if (!window.RecipeCollectionActions) {
+        if (!loadingActions) {
             const asset = (tag, url) => new Promise((resolve, reject) => {
                 const el = document.createElement(tag);
                 if (tag === "link") {
@@ -91,13 +91,27 @@ function initRecipeDiscovery(dialog) {
                 };
                 document.head.append(el);
             });
-            loadingActions ||= Promise.all([asset("link", dialog.dataset.actionsCss), asset("script", dialog.dataset.actionsJs)]);
-            try { await loadingActions; }
-            finally { loadingActions = null; }
+            const loads = [];
+            if (!window.RecipeCollectionActions)
+                loads.push(asset("link", dialog.dataset.actionsCss), asset("script", dialog.dataset.actionsJs));
+            if (!window.RecipeSelection) loads.push(asset("script", dialog.dataset.gestureJs));
+            if (!window.RecipeDiscoverySelection) loads.push(asset("script", dialog.dataset.selectionJs));
+            loadingActions = Promise.all(loads);
         }
-        const controls = document.getElementById("discoveryControls");
-        if (controls) controls.replaceWith(controls.content);
-        actions ||= window.RecipeCollectionActions(dialog, "discovery");
+        try { await loadingActions; }
+        finally { loadingActions = null; }
+        if (actions) return;
+        const template = document.getElementById("discoveryControls");
+        if (template) template.replaceWith(template.content);
+        actions = window.RecipeCollectionActions(dialog, "discovery", expired => {
+            if (expired) selection.expire();
+            else selection.update();
+        });
+        selection = window.RecipeDiscoverySelection({
+            dialog, results, scroller, actions, previews, api, cancelJob, generateJob, savedDetails, markSaved,
+            books: () => settings.books, loadSettings, busy: () => !!currentRequest,
+            notify(message) { status.textContent = message; controls(); }
+        });
     }
 
     function disclosure(options) {
@@ -117,7 +131,7 @@ function initRecipeDiscovery(dialog) {
         }
         const response = await fetch(endpoint + path, {
             method: body ? "POST" : "GET",
-            headers: {"Content-Type": "application/json", "X-Requested-With": "fetch"},
+            headers: {"Content-Type": "application/json", "X-Requested-With": "fetch", "X-Discovery-Owner": dialog.dataset.owner},
             body: body ? JSON.stringify(body) : undefined,
         });
         const data = await response.json().catch(() => null);
@@ -140,6 +154,7 @@ function initRecipeDiscovery(dialog) {
             button(name).classList.toggle("rd-primary", name === (intent || "save"));
         }
         get("footer").hidden = view === "results" && !busy && !status.textContent;
+        selection?.update();
     }
 
     function show(next, y = 0) {
@@ -151,8 +166,8 @@ function initRecipeDiscovery(dialog) {
         button("retry").hidden = true;
         dialog.dataset.view = view;
         get("h2").textContent = {form: "Discover recipes", results: "Recipe ideas", preview: "Recipe preview"}[view];
-        scroller.scrollTop = y;
         controls();
+        scroller.scrollTop = y;
         get("h2").focus({preventScroll: true});
     }
 
@@ -194,20 +209,27 @@ function initRecipeDiscovery(dialog) {
         }
     }
 
+    // Individual previews and approved bulk previews share the same private jobs,
+    // foreground fallback, allowance checks and cancellation path.
+    async function generateJob(payload, request, active) {
+        let data = await api("", {...payload, consent:true});
+        request.id = data.job;
+        if (!active()) return cancelJob(data.job);
+        if (data.local) data = await api("/" + data.job, {action:"run"});
+        while (["queued", "running"].includes(data.status)) {
+            await new Promise(resolve => setTimeout(resolve, 1100));
+            if (!active()) return;
+            data = await api("/" + data.job);
+        }
+        if (!active()) return;
+        if (data.status !== "completed") throw new Error("Discovery stopped. Please retry.");
+        return data;
+    }
+
     function generate(payload, label, done) {
         return run(label, async request => {
-            let data = await api("", {...payload, consent: true});
-            request.id = data.job;
-            if (request !== currentRequest) return cancelJob(data.job);
-            if (data.local) data = await api("/" + data.job, {action: "run"});
-            while (["queued", "running"].includes(data.status)) {
-                await new Promise(resolve => setTimeout(resolve, 1100));
-                if (request !== currentRequest) return;
-                data = await api("/" + data.job);
-            }
-            if (request !== currentRequest) return;
-            if (data.status !== "completed") throw new Error("Discovery stopped. Please retry.");
-            await done(data, request);
+            const data = await generateJob(payload, request, () => request === currentRequest);
+            if (data && request === currentRequest) await done(data, request);
         }, true);
     }
 
@@ -300,6 +322,7 @@ function initRecipeDiscovery(dialog) {
         lastSearch = payload;
         localPage = local;
         pages = [];
+        results.style.paddingBottom = "";
         grid.replaceChildren();
         savedGrid.replaceChildren();
         flagged.replaceChildren();
@@ -452,6 +475,7 @@ function initRecipeDiscovery(dialog) {
         }
         const target = lastSearch.rules && item.conflicts.length ? flagged : item.is_saved ? savedGrid : grid;
         target.append(article);
+        selection.register(article, item, data.job);
         return article;
     }
 
@@ -491,10 +515,12 @@ function initRecipeDiscovery(dialog) {
         conflicts.querySelector("summary").textContent = "Review potential conflicts (" + flagged.childElementCount + ")";
         button("more").hidden = !ai || !data.has_batch;
         if (!combinedSearch) {
+            selection.update();
             if (empty) get("[data-guidance]").textContent += " No new matches. Try another search.";
             return;
         }
         for (const [index, el] of [...savedGrid.children].entries()) el.hidden = index >= savedLimit;
+        selection.update();
         button("moreSaved").hidden = savedGrid.childElementCount <= savedLimit;
         if (!button("moreSaved").hidden)
             button("moreSaved").textContent = "Show more saved recipes (" + (savedGrid.childElementCount - savedLimit) + " left)";
@@ -523,7 +549,7 @@ function initRecipeDiscovery(dialog) {
     }
 
     function showReview(data) {
-        get("[data-review]").innerHTML = badges(data.ideas[0]) + '<p class="rd-notice">Checked for ' + esc(data.scope) +
+        preview.querySelector("[data-review]").innerHTML = badges(data.ideas[0]) + '<p class="rd-notice">Checked for ' + esc(data.scope) +
             '. Review AI-generated quantities, steps and labels before cooking.</p>';
     }
 
@@ -559,16 +585,16 @@ function initRecipeDiscovery(dialog) {
 
     function openSaved(url) {
         const state = {owner: dialog.dataset.owner, jobs: pages.map(p => p.job), search: lastSearch, selectedUrl: url,
+            selection: selection.snapshot(), expanded:conflicts.open,
             savedLimit, scroll: view === "preview" ? scroll : scroller.scrollTop};
         history.replaceState({...history.state, discovery: state}, "");
         location.assign(recipeEditPageUrl(url) + "#recipe-preview");
     }
 
-    function finishSave(url, next) {
-        const item = detail.ideas[0];
+    function markSaved(idea, item, url, next) {
         item.saved_url = url;
-        const article = [...results.querySelectorAll(".rd-card[data-idea]")].find(el => el.dataset.idea === activeIdea);
-        if (article) {
+        const article = [...results.querySelectorAll(".rd-card[data-idea]")].find(el => el.dataset.idea === idea);
+        if (article && !article.dataset.url) {
             article.dataset.url = url;
             article.querySelector(".rd-tags span").textContent = "Saved Recipe";
             article.querySelector(".rd-save-actions").remove();
@@ -580,8 +606,13 @@ function initRecipeDiscovery(dialog) {
             article.querySelector(".rd-actions").replaceChildren(viewButton);
             const slot = attachMembership(article, item);
             if (next) slot.dataset.afterSave = next;
-            lastFocus = viewButton;
+            return viewButton;
         }
+    }
+
+    function finishSave(url, next) {
+        lastFocus = markSaved(activeIdea, detail.ideas[0], url, next) || lastFocus;
+        selection.promote(activeIdea, url);
         show("results", scroll);
         if (!next) requestAnimationFrame(() => lastFocus?.focus({preventScroll:true}));
         window.dispatchEvent(new Event("recipe-cart-changed"));
@@ -665,6 +696,7 @@ function initRecipeDiscovery(dialog) {
                 detail = current;
                 showReview(current);
             }
+            selection.update();
             scroller.scrollTop = y;
         });
     }
@@ -852,6 +884,8 @@ function initRecipeDiscovery(dialog) {
         }
     };
     dialog.onclose = () => {
+        selection?.reset();
+        previews.clear();
         cancel();
         const notice = get(".eh-notice");
         if (notice) document.body.append(notice);
@@ -888,6 +922,8 @@ function initRecipeDiscovery(dialog) {
             savedLimit = state.savedLimit || 6;
             restored.forEach(addResults);
             updateResults();
+            conflicts.open = state.expanded;
+            await selection.restore(state.selection);
             show("results", state.scroll);
         });
     });

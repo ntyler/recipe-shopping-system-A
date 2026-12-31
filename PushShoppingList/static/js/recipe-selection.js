@@ -1,12 +1,12 @@
 // Share card gestures without coupling the selection or lifetime of different views.
 window.RecipeSelection = (() => {
     "use strict";
-    function overlayOpen() {
-        return document.querySelector("dialog[open], :popover-open") ||
-            [...document.querySelectorAll('[aria-modal=true]')].some(el => el.getClientRects().length);
+    function overlayOpen(host) {
+        return [...document.querySelectorAll('dialog[open], :popover-open, [aria-modal=true]')]
+            .some(el => el !== host && el.getClientRects().length);
     }
 
-    function bind(pane, {cards, links, enabled, active, start, toggle, cancel, signal}) {
+    function bind(pane, {cards, links, enabled, active, start, toggle, cancel, signal, host, scroller}) {
         if (!pane) return () => {};
         function selectionCard(target) {
             if (!(target instanceof Element)) return;
@@ -29,17 +29,17 @@ window.RecipeSelection = (() => {
             heldCard = null;
             if (event.pointerType !== "touch" || !event.isPrimary || event.button !== 0) return;
             const card = selectionCard(event.target);
-            if (!card || !enabled(card) || overlayOpen()) return;
+            if (!card || !enabled(card) || overlayOpen(host)) return;
             press = {id:event.pointerId, x:event.clientX, y:event.clientY};
             press.timer = setTimeout(() => {
                 press = null;
                 if (!enabled(card) || document.hidden || !pane.contains(card) || !card.getClientRects().length ||
-                    card.closest("[hidden], [inert]") || overlayOpen()) return;
+                    card.closest("[hidden], [inert]") || overlayOpen(host)) return;
                 heldCard = card;
                 const top = card.getBoundingClientRect().top;
                 start(card);
                 const delta = card.getBoundingClientRect().top - top;
-                if (delta) card.closest("[data-app-content]")?.scrollBy({top:delta,behavior:"instant"});
+                if (delta) (scroller || card.closest("[data-app-content]"))?.scrollBy({top:delta,behavior:"instant"});
             }, 500);
         }, capture);
         document.addEventListener("pointermove", event => {
@@ -77,7 +77,7 @@ window.RecipeSelection = (() => {
         document.addEventListener("keydown", event => {
             if (event.key === "Escape") cancelPress();
             if (!active() || event.defaultPrevented || event.isComposing) return;
-            if (event.key === "Escape" && !overlayOpen()) {
+            if (event.key === "Escape" && !overlayOpen(host)) {
                 event.preventDefault();
                 cancel();
             } else if (event.key === " " && event.target.matches?.(links)) {

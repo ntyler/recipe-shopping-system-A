@@ -115,7 +115,7 @@ def collection_records(user_id, links, *, include_library=False, cookbook_id=Non
     return requested, records
 
 
-def verified_search_records(viewer, links):
+def verified_collection_records(viewer, links):
     if not links or not all(isinstance(link, str) and link.strip() for link in links):
         raise ValueError("Review the selected recipes again.")
     _, records = collection_records(viewer, links, include_library=True)
