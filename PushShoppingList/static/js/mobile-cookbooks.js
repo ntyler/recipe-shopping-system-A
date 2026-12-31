@@ -544,7 +544,9 @@
             groups.push(section);
             feed.append(group);
         }
-        renderCookbookBanner(banner, data, groups.length, {sheet, options, modal, alertSheet, element, externalLink, recipeCount});
+        renderCookbookBanner(banner, data, groups.length, {
+            sheet, options, modal, alertSheet, element, button, normalize, externalLink, recipeCount,
+        });
         if (!groups.length) {
             menu.querySelector(".cb-menu-side").hidden = true;
             status.hidden = false;

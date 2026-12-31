@@ -246,6 +246,8 @@ def _purchase(inventory, ledger, line, entry, preview, operation):
         before = pb.label(stock, unit)
         after = pb.label(stock if existing else stock+n, unit)
     return dict(name=name, id=item["id"], code=line["barcode"], quantity=format_fraction(n), unit=unit,
+                store=line["store"], sku=line["sku"], source_receipt_id=item.get("source_receipt_id",""),
+                receipt_line_key=item.get("receipt_line_key",""),
                 before=before, after=after,
                 packages=int(count), receipt=receipt, linked=bool(existing), key=line["key"])
 

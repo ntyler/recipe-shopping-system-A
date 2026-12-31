@@ -1,4 +1,16 @@
 {% import "includes/app_shell_macros.html" as shell %}
+{% macro recipe_badge_option(scope, page) %}
+    {% if current_user and not is_guest_demo %}
+    <label class="stores-badge-option">
+        <input type="checkbox" data-recipe-badge-scope="{{ scope }}" checked
+               aria-labelledby="{{ scope }}-badge-label" aria-describedby="{{ scope }}-badge-help">
+        <span>
+            <span id="{{ scope }}-badge-label">Hide AI-Inferred Recipe badges</span>
+            <small id="{{ scope }}-badge-help">For searches from {{ page }}</small>
+        </span>
+    </label>
+    {% endif %}
+{% endmacro %}
 <section id="settingsWorkspaceSection"
          class="settings-workspace-section app-card"
          data-settings-workspace
@@ -68,6 +80,7 @@
                     <div>
                         <h3>Usage &amp; Billing</h3>
                         <p>Membership, monthly activity and estimated AI cost.</p>
+                        {{ recipe_badge_option("usage-billing", "Usage & Billing") }}
                     </div>
                     {% if current_user %}
                         <button type="button"
@@ -211,6 +224,7 @@
                     <div>
                         <h3 id="settingsFeedbackTitle">Feedback &amp; Support</h3>
                         <p>Report an issue, suggest a feature, or review your support requests.</p>
+                        {{ recipe_badge_option("help-support", "Help & Support") }}
                     </div>
                 </div>
                 <div data-settings-host="feedbackSupportSection" data-settings-persistent></div>

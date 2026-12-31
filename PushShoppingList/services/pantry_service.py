@@ -452,7 +452,7 @@ def normalize_pantry_item(item):
         "source_receipt_line": str(item.get("source_receipt_line") or item.get("receipt_raw_line") or "").strip(),
         **{key: item[key] for key in (*PRODUCT_FIELDS, "brand", "batch_id", "purchase_price",
                                       "master_ingredient_id", "ingredient_id", "package_size", "package_unit",
-                                      "receipt_line_key", "purchase_event", "stock_fraction", "sku",
+                                      "receipt_line_key", "purchase_event", "history_origin", "stock_fraction", "sku",
                                       "purchase_quantity", "purchase_unit", "currency") if key in item},
     }
 
@@ -1067,6 +1067,9 @@ def add_or_increment_pantry_item(item, user_id=None, guest_session_id=None, refe
                 save_pantry_inventory(payload, user_id=user_id, guest_session_id=guest_session_id)
                 return {"item": existing, "created": False}
 
+    if receipt_line and incoming.get("source_receipt_id"):
+        from .purchase_history import receipt_snapshot
+        payload["reconciliation"].setdefault("receipt_lines", {})[receipt_line] = receipt_snapshot(incoming)
     incoming["date_added"] = timestamp
     incoming["last_updated"] = timestamp
     payload["items"].append(incoming)

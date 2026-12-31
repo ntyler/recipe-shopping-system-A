@@ -6,8 +6,33 @@ from uuid import uuid4
 from PIL import Image, ImageOps
 
 from . import cookbook_service as books
+from . import menu_store_service as menus
+from .file_lock_service import workspace_write_lock
 
 MAX_UPLOAD = 10 * 1024 * 1024
+
+
+def set_restaurant(cookbook_id, restaurant_id, previous_id):
+    """Change only the cookbook's source, preserving every dish's provenance."""
+    # Match the source directory's lock order so an archive or merge cannot race the assignment.
+    with workspace_write_lock("restaurant-sources"), menus.MENU_STORE_LOCK, books.COOKBOOKS_LOCK:
+        store = menus.load_menu_store()
+        payload = books.load_cookbooks()
+        book = books.find_cookbook(payload, cookbook_id)
+        if not book:
+            raise LookupError("Cookbook not found.")
+        if book.get("restaurant_id", "") != previous_id:
+            raise ValueError("The cookbook link changed. Refresh the cookbook and try again.")
+        if restaurant_id is None:
+            book.pop("restaurant_id", None)
+        else:
+            source = menus.restaurant_for(store, restaurant_id)
+            if not source or source.get("archived_at") or source.get("merged_into"):
+                raise ValueError("This restaurant is unavailable. Choose another restaurant.")
+            book["restaurant_id"] = restaurant_id
+        if previous_id != book.get("restaurant_id", ""):
+            books.save_cookbooks(payload)
+        return book, store
 
 
 def cover_bytes(raw):

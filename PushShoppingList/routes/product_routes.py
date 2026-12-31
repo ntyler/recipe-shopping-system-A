@@ -48,7 +48,11 @@ def shopping_workspace():
             return jsonify(ok=False, error="Invalid shopping action."), 400
     try:
         view = request.args.get("view") if body is None else ""
-        if body and body.get("action") in ("selection_index", "selection_review", "selection_apply"):
+        if body and body.get("action") == "purchase_history":
+            from PushShoppingList.services import purchase_history
+            from PushShoppingList.routes.pantry_routes import pantry_local_day
+            data = purchase_history.execute(body, uid, pantry_local_day())
+        elif body and body.get("action") in ("selection_index", "selection_review", "selection_apply"):
             from PushShoppingList.services.shopping_selection import execute
             data = execute(body, uid)
         elif body and body.get("action") in ("recipe_remove_review", "recipe_remove_apply", "recipe_servings",

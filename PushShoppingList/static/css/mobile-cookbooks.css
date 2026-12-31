@@ -100,7 +100,7 @@
 
     #mobileCookbooks .cb-search { position: relative; }
     #mobileCookbooks .cb-search svg { position: absolute; left: 12px; color: var(--app-muted); }
-    #mobileCookbooks :where(.cb-search, #cbSheet) input:not([type=checkbox]) {
+    #mobileCookbooks :where(.cb-search, #cbSheet) input:not([type=checkbox], [type=radio]) {
         margin: 0;
         width: 100%;
         min-height: 44px;
@@ -586,10 +586,27 @@
         }
     }
     #cbSheet .cb-hours { white-space:pre-line; line-height:1.6; }
+    #cbSheet .cb-source-actions { display:flex; flex-wrap:wrap; gap:8px; }
+    #cbSheet .cb-source-actions button { flex:1 0 auto; }
+    #cbSheet .cb-source-note, #cbSheet .cb-source-list small {
+        display:block; margin:2px 0 6px; color:var(--app-muted); font-size:14px; line-height:1.45;
+    }
+    #cbSheet .cb-source-list {
+        display:grid; gap:5px; max-height:36dvh; overflow-y:auto; overscroll-behavior:contain;
+    }
+    #cbSheet .cb-source-list label {
+        display:flex; align-items:center; margin:0; min-height:46px; padding:9px 12px;
+        border:1px solid var(--app-border); border-radius:10px; cursor:pointer; font-weight:650;
+    }
+    #cbSheet .cb-source-list label:has(:checked) {
+        border-color:var(--app-primary); background:var(--app-primary-soft);
+    }
+    #cbSheet .cb-source-list small { margin-bottom:0; font-weight:400; }
+    #cbSheet .cb-source-list input { flex:none; margin:0; width:18px; height:18px; accent-color:var(--app-primary); }
     #cbSheet .cb-cover-preview { width:100%; aspect-ratio:3/1; object-fit:cover; border-radius:10px; }
     #cbSheet .cb-cover-progress { margin:4px 0; font-size:14px; }
     @media (min-width:768px) {
-        #mobileCookbooks #cbSheet:has(.cb-cover-progress, .cb-hours) { inset:0; margin:auto; }
+        #mobileCookbooks #cbSheet:has(.cb-cover-progress, .cb-hours, .cb-source-actions) { inset:0; margin:auto; }
     }
 
     #mobileCookbooks .cb-menu {

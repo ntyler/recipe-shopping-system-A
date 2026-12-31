@@ -69,6 +69,8 @@ def _index(store, records):
         if not book.get("id"):
             continue
         cookbook_names[book["id"]] = book.get("name")
+        if book.get("restaurant_id"):
+            titles[book["restaurant_id"]].add(book["id"])
         for item in book.get("recipes", []):
             if item.get("restaurant_id"):
                 titles[item["restaurant_id"]].add(book["id"])
@@ -236,7 +238,7 @@ def _merge(store, primary, other, data):
     linked_books = {menu.get("cookbook_id") for menu in moved["menus"] if menu.get("cookbook_id")}
     impact["cookbooks"] = sum(
         1 for book in books.cookbook_recipe_index()["cookbooks"]
-        if book.get("id") in linked_books or any(
+        if book.get("restaurant_id") == second or book.get("id") in linked_books or any(
             item.get("restaurant_id") == second or normalize_recipe_url_key(item.get("url")) in keys
             for item in book.get("recipes", [])
         )
@@ -279,6 +281,9 @@ def _merge(store, primary, other, data):
         if cookbook_path.is_symlink() or not isinstance(cookbook_store, dict):
             raise SourceError("Cannot verify cookbook links.")
         for book in cookbook_store.get("cookbooks", []):
+            if book.get("restaurant_id") == second:
+                book["restaurant_id"] = first
+                changes[cookbook_path] = (original, cookbook_store)
             for entry in book.get("recipes", []):
                 if isinstance(entry, dict) and entry.get("restaurant_id") == second:
                     entry["restaurant_id"] = first

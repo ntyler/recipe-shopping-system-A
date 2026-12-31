@@ -141,12 +141,13 @@ window.RecipeMembership = (() => {
             append(heading,"span",checking && hasSources ? "This recipe" : "Whole list");
             if (group === parent.querySelector(".rl-line-group"))
                 append(group,"small",checking ? "Select an ingredient to confirm or change the list total." :
-                    "Select an ingredient to change its whole-list total.", "rl-edit-hint");
+                    "Select an ingredient to change its total or remove it.", "rl-edit-hint");
             for (const line of rows) {
                 const item = append(group,"details");
                 const summary = append(item,"summary");
                 const name = append(summary,"span");
                 append(name,"strong",line.name);
+                if (line.cart_only) append(name,"small","Added to cart only","rl-confirmed");
                 if (line.edit?.confirmed) {
                     const total = line.need === line.buy ? "" : " · " + line.need + " total";
                     append(name,"small","Confirmed" + total,"rl-confirmed");
@@ -333,12 +334,88 @@ window.RecipeMembership = (() => {
             ? "Only direct recipe quantities will be removed. Your recipes, manual items and meal plans stay saved."
             : "Review quantities for your current shopping list. Original recipes stay unchanged.", "rl-review-note");
         const list = append(content, "div", "", "rl-review-recipes");
+        const tools = append(content,"div","","rl-ingredient-tools");
+        tools.hidden = true;
+        const toolbar = append(tools,"div","","rl-ingredient-bar");
+        append(toolbar,"small","Changes apply to this cart only.");
+        const add = append(toolbar,"button","Add ingredient","rl-add-ingredient");
+        add.type = "button";
+        const removed = append(tools,"div","","rl-removed");
+        let addedIds = new Map();
+        const ingredientEdits = changes => [...changes.values()].filter(change => change.operation);
+        function showRemoved() {
+            removed.replaceChildren();
+            for (const [id, edit] of edits) {
+                if (edit.operation !== "remove") continue;
+                const row = append(removed,"div");
+                append(row,"span",edit.name + " removed");
+                const restore = append(row,"button","Undo");
+                restore.type = "button";
+                restore.setAttribute("aria-label","Undo removal of " + edit.name);
+                restore.onclick = () => {
+                    const candidate = new Map(edits);
+                    if (edit.previous) candidate.set(id,edit.previous);
+                    else candidate.delete(id);
+                    review({candidate,id,invalid:message => status.textContent = message});
+                };
+            }
+        }
         const currentTotals = append(content, "div", "", "rl-review-lines");
         if (showDetails) {
             if (currentLines.length) renderLines(currentTotals, currentLines, append, addEditor);
             else append(currentTotals,"small","Open the shopping list for the current quantities.","rl-review-note");
         }
         const totals = append(content, "div", "", "rl-review-lines");
+        add.onclick = () => {
+            const form = append(tools,"form","","rl-ingredient-form");
+            const name = append(append(form,"label","Ingredient"),"input");
+            const amount = append(append(form,"label","Amount"),"input");
+            name.placeholder = "e.g. Cilantro";
+            amount.placeholder = "e.g. ½ cup";
+            name.maxLength = 140;
+            amount.maxLength = 60;
+            name.required = amount.required = true;
+            const hint = append(form,"small","This amount is for the selected servings. The saved recipe stays unchanged.");
+            const error = append(form,"small","","rl-warning");
+            error.setAttribute("role","alert");
+            const buttons = append(form,"div");
+            const back = append(buttons,"button","Cancel");
+            back.type = "button";
+            const submit = append(buttons,"button","Add","rl-primary");
+            submit.type = "submit";
+            const disabled = apply.disabled;
+            function drafting(value) {
+                toolbar.hidden = value;
+                more.inert = quantity.inert = list.inert = removed.inert = currentTotals.inert = totals.inert = value;
+                apply.disabled = value || disabled;
+                open.disabled = value;
+            }
+            function close() {
+                drafting(false);
+                form.remove();
+                add.focus();
+            }
+            back.onclick = close;
+            form.onsubmit = event => {
+                event.preventDefault();
+                event.stopPropagation();
+                const candidate = new Map(edits);
+                const addition = Symbol();
+                candidate.set(addition,{operation:"add",name:name.value.trim(),value:amount.value.trim()});
+                error.textContent = "";
+                drafting(false);
+                form.remove();
+                review({candidate,addition,invalid(message) {
+                    tools.append(form);
+                    drafting(true);
+                    error.textContent = message;
+                    name.focus();
+                }});
+            };
+            drafting(true);
+            name.focus();
+            form.scrollIntoView({block:"nearest"});
+        };
         let picker;
         function payload(changes) {
             const active = recipes.filter(r => r.action !== "skip").map(({url,action,quantity}) =>
@@ -351,7 +428,11 @@ window.RecipeMembership = (() => {
             const headers = {"Content-Type":"application/json"};
             if (changes.size) {
                 headers["X-CSRF-Token"] = quantityCsrf;
-                body.quantity_changes = [...changes.values()];
+                const quantities = [...changes.values()].filter(change => !change.operation);
+                const ingredients = ingredientEdits(changes);
+                if (quantities.length) body.quantity_changes = quantities;
+                if (ingredients.length) body.ingredient_changes = ingredients.map(change =>
+                    change.operation === "add" ? change : {operation:"remove",id:change.id,version:change.version});
             }
             if (searchSession) body.search_session = searchSession;
             if (discoveryOwner) body.discovery_owner = discoveryOwner;
@@ -392,6 +473,20 @@ window.RecipeMembership = (() => {
             const revert = append(editor,"button","Undo edit","rl-undo-total");
             revert.type = "button";
             revert.hidden = !edits.has(id);
+            const remove = append(editor,"button","Remove ingredient","rl-remove-ingredient");
+            remove.type = "button";
+            remove.hidden = !single || !line.sources?.length;
+            remove.setAttribute("aria-label","Remove " + line.name + " from this cart recipe");
+            remove.onclick = () => {
+                const candidate = new Map(edits);
+                if (addedIds.has(id)) {
+                    candidate.delete(addedIds.get(id));
+                    candidate.delete(id);
+                } else {
+                    candidate.set(id,{operation:"remove",id,version,name:line.name,previous:edits.get(id)});
+                }
+                review({candidate,id,invalid});
+            };
             // A projection replaces all rows. Keep an unfinished value from
             // being lost when another total or the serving count changes.
             let draft;
@@ -399,6 +494,7 @@ window.RecipeMembership = (() => {
                 const changed = field.value.trim() !== value;
                 confirm.textContent = checking && !changed && value ? "Confirm" : "Set total";
                 confirm.disabled = !checking && !changed;
+                remove.hidden = changed || !single || !line.sources?.length;
                 revert.hidden = !changed && !edits.has(id);
                 revert.textContent = changed ? "Cancel edit" : "Undo edit";
                 if (changed === !!draft) return;
@@ -413,7 +509,7 @@ window.RecipeMembership = (() => {
                     open.disabled = false;
                     draft = null;
                 }
-                more.inert = quantity.inert = list.inert = changed;
+                more.inert = quantity.inert = list.inert = tools.inert = changed;
                 for (const other of content.querySelectorAll("[data-quantity-id]")) {
                     if (other !== item) other.inert = changed;
                 }
@@ -459,12 +555,13 @@ window.RecipeMembership = (() => {
         function resetProjection() {
             totals.replaceChildren();
             currentTotals.hidden = false;
-            currentTotals.inert = totals.inert = false;
+            currentTotals.inert = totals.inert = tools.inert = false;
+            showRemoved();
         }
         function summaryFor(parent, id) {
             return [...parent.querySelectorAll("[data-quantity-id]")].find(el => el.dataset.quantityId === id)?.querySelector("summary");
         }
-        function review({candidate,invalid,id,advance} = {}) {
+        function review({candidate,invalid,id,advance,addition} = {}) {
             const generation = ++revision;
             clearTimeout(timer);
             const previousStatus = status.textContent;
@@ -478,6 +575,7 @@ window.RecipeMembership = (() => {
             const active = payload(changes);
             showReviewOnly(!active.length);
             const editing = active[0]?.action;
+            tools.hidden = !single || removing || editing === "remove" || !(showDetails && currentLines.length);
             content.classList.toggle("rl-removing",editing === "remove" && single);
             if (single && !removing) {
                 apply.textContent = editing === "remove" ? "Remove from cart" : "Update cart";
@@ -488,9 +586,10 @@ window.RecipeMembership = (() => {
             }
             if (!active.length) {
                 edits = changes;
+                addedIds.clear();
                 resetProjection();
                 status.textContent = showDetails ? "" : removing ? "No direct quantities to remove." : "Choose a recipe to add or adjust.";
-                if (candidate) summaryFor(currentTotals,id)?.focus();
+                if (candidate) (summaryFor(currentTotals,id) || add).focus();
                 return;
             }
             if (active.some(r => r.action !== "quantities" && !(r.quantity > 0 && r.quantity <= 1000))) {
@@ -499,7 +598,7 @@ window.RecipeMembership = (() => {
                 return;
             }
             // Leave rows in place while checking so quick taps don't move the stepper.
-            currentTotals.inert = totals.inert = true;
+            currentTotals.inert = totals.inert = tools.inert = true;
             status.textContent = "Checking cart and pantry…";
             timer = setTimeout(async () => {
                 try {
@@ -507,6 +606,9 @@ window.RecipeMembership = (() => {
                     if (!dialog.open || revision !== generation) return;
                     token = result.token;
                     edits = changes;
+                    const additions = [...changes.keys()].filter(k => changes.get(k).operation === "add");
+                    addedIds = new Map((result.added_ingredients || []).map((item,i) => [item,additions[i]]));
+                    if (addition) id = [...addedIds].find(([,key]) => key === addition)?.[0];
                     resetProjection();
                     if (result.options) {
                         picker.render(result);
@@ -516,7 +618,9 @@ window.RecipeMembership = (() => {
                             return;
                         }
                     }
-                    if (result.lines.length) {
+                    const ingredients = ingredientEdits(edits);
+                    tools.hidden = !single || removing || editing === "remove" || !(result.lines.length || ingredients.length);
+                    if (result.lines.length || ingredients.length) {
                         currentTotals.hidden = true;
                         if (!single) append(totals,"h4","Cart totals after changes","rl-review-note");
                         renderLines(totals,result.lines,append,addEditor,true);
@@ -526,19 +630,24 @@ window.RecipeMembership = (() => {
                         " · " + result.removed + " removed";
                     if (single && !removing && editing === "remove")
                         status.textContent = "Only this recipe’s direct quantities will be removed. Other recipes, manual items and meal plans stay in the cart.";
-                    if (edits.size) {
+                    if (ingredients.length && !result.lines.length) {
+                        status.textContent = "All ingredients removed. Update cart to remove this recipe from the list.";
+                    } else if (ingredients.length) {
+                        status.textContent = edits.size + (edits.size === 1 ? " change" : " changes") + " · Update cart to save.";
+                    } else if (edits.size) {
                         status.textContent = edits.size + (edits.size === 1 ? " total confirmed" : " totals confirmed") +
                             " · Update cart to save.";
                     } else if (reset) status.textContent += " · Review amounts again for the new quantities.";
                     apply.disabled = false;
                     if (candidate) {
                         const next = advance && totals.querySelector(".rl-check summary");
-                        (next || summaryFor(totals,id) || apply).focus();
+                        (next || summaryFor(totals,id) || removed.querySelector("button") || add).focus();
                     }
                 } catch (error) {
                     if (revision === generation && dialog.open) {
                         if (candidate) {
-                            currentTotals.inert = totals.inert = false;
+                            currentTotals.inert = totals.inert = tools.inert = false;
+                            tools.hidden = false;
                             showReviewOnly(!payload(edits).length);
                             apply.disabled = wasDisabled;
                             status.textContent = previousStatus;

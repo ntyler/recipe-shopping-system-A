@@ -3,6 +3,15 @@
     padding: 0;
     overflow: visible;
 }
+.settings-panel-header .stores-badge-option {
+    width: fit-content;
+    margin-top: 10px;
+}
+.settings-panel-header .stores-badge-option small {
+    display: block;
+    color: var(--app-muted);
+    font-size: 12px;
+}
 .settings-workspace-nav .settings-category-list {
     grid-template-columns: minmax(0, 1fr);
     gap: 2px;

@@ -65,6 +65,23 @@ def _save_quantities(changes):
     plans._save(document)
 
 
+def _save_cart_plan(current):
+    """Replace only the current list, preserving other saved lists and preferences."""
+    document = plans.load_shopping_plans()
+    lists = document["lists"]
+    for i, record in enumerate(lists):
+        if record["id"] == "current":
+            if current is None:
+                lists.pop(i)
+            else:
+                lists[i] = current
+            break
+    else:
+        if current is not None:
+            lists.append(current)
+    plans._save(document)
+
+
 def _save(before, after, path, journal):
     # The existing stores have different backends. Compensate completed writes
     # under the same lock if a later write (including the receipt) fails.
@@ -74,6 +91,8 @@ def _save(before, after, path, journal):
         ("urls", urls.write_recipe_urls),
         ("items", lambda value: shopping.save_items(value, preserve_plan_contributions=True)),
     ]
+    if "cart_plan" in after:
+        stores.append(("cart_plan", _save_cart_plan))
     if "quantity_decisions" in after:
         stores.append(("quantity_decisions", _save_quantities))
     written = []
@@ -100,12 +119,16 @@ def _item_keys(names):
     return {ingredients.ingredient_key(normalize_ingredient_for_shopping_list(name)) for name in names}
 
 
-def _dependencies(records, key, items):
+def _dependencies(records, key, items, *, document=None):
     # Never delete lines another recipe, meal plan or manual quantity still needs.
+    from .shopping_totals import identity
+    current = next((r for r in (document or {}).get("lists", []) if r["id"] == "current"), {})
+    excluded = {(edit["recipe"], identity(edit["member"])) for edit in current.get("shopping_source_edits", {}).values()
+                if edit.get("recipe") and edit.get("removed")}
     needed = _item_keys(name for other, record in records.items() if other != key and record.get("shopping_active", True)
-                        for name in record.get("ingredients", []))
+                        for name in record.get("ingredients", []) if not excluded or (other, identity(name)) not in excluded)
     state = load_item_state()
-    plans = current_shopping_quantity_sources(items)
+    plans = current_shopping_quantity_sources(items, document=document)
     for item in items:
         mapping = purchase_mapping_for_item(item, state)
         keys = (mapping["item_key"], mapping["purchase_group_key"])

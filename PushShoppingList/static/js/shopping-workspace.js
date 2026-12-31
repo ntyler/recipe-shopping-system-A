@@ -455,7 +455,8 @@
         return {amount:`<span class="st-lines">${lines}${note?`<em>${escape(note)}</em>`:''}</span>`};
     }
     const recipeListOption = '__current_recipes__';
-    const expandedRecipes = new Set();
+    // An expanded recipe shows either 'all' ingredients or one change status.
+    const expandedRecipes = new Map();
     function listSelector() {
         const options = state.lists.map(list=>{
             const selected = !showingRecipes && list.id===state.active;
@@ -494,10 +495,24 @@
         return escape(amount)+note;
     }
     const resetIcon='<svg class="app-icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3.5 10a9 9 0 1 1 .7 6"/></svg>';
+    const changeLabels={added:'Added',removed:'Removed',changed:'Changed'};
+    function recipeChangeCounts(changes,id,label) {
+        if (!changes.length) return '';
+        const buttons=Object.keys(changeLabels).map(status=>{
+            const count=changes.filter(c=>c.status===status).length;
+            return count ? `<button type="button" data-shop="recipe-filter" data-change-count="${status}"
+                aria-controls="${id}" aria-pressed="false"
+                aria-label="${count} ${status} ingredient${count===1?'':'s'} for ${escape(label)}">${count} ${status}</button>` : '';
+        }).join(' ');
+        return `<div class="shop-recipe-changes" id="${id}-changes">${buttons}
+            <button type="button" data-shop="recipe-all" aria-controls="${id}"
+                aria-label="Show all ingredients for ${escape(label)}" hidden>Show all</button>
+        </div>`;
+    }
     function ingredientChange(recipe,change) {
         if (!change) return '';
         const {status,original}=change;
-        const label={added:'Added',removed:'Removed',changed:'Changed'}[status];
+        const label=changeLabels[status];
         const action={added:'Undo addition',removed:'Restore',changed:'Reset'}[status];
         const description=status==='added'?'Undo adding '+change.name+' to '+recipe.label:
             action+' '+change.name+' for '+recipe.label;
@@ -530,6 +545,7 @@
         const count=recipe.items.size;
         const label=count+' '+(count===1?'ingredient':'ingredients');
         const changes=servings?.[recipe.url]?.changes || [];
+        const summary=recipeChangeCounts(changes,id,recipe.label);
         const active=new Map(changes.filter(c=>c.status!=='removed').map(c=>[c.name,c]));
         const items=[...recipe.items].map(([row,sources])=>
             recipeIngredient(recipe,row,sources,active.get(row.display_name || row.name))).join('');
@@ -538,11 +554,13 @@
                 ${ingredientChange(recipe,c)}</div>`).join('');
         return `<li><div>${window.ShoppingTotals.sourceLink(recipe,true)}
             <button type="button" data-shop="recipe-ingredients" data-id="${escape(recipe.key)}"
+                ${summary?`aria-describedby="${id}-changes"`:''}
                 aria-controls="${id}" aria-expanded="${open}" aria-label="${label} for ${escape(recipe.label)}">
                 ${icon('chevron-right')}<span>${label}${recipe.planned?' · Meal plan':''}</span>
             </button></div>
             <button type="button" data-shop="remove-recipe" data-url="${escape(recipe.url)}"
                 aria-label="Remove ${escape(recipe.label)} from current shopping list">Remove</button>
+            ${summary}
             ${servingControl(recipe,servings?.[recipe.url])}
             <div class="shop-recipe-ingredients" id="${id}" data-url="${escape(recipe.url)}"
                 data-version="${escape(servings?.[recipe.url]?.version)}" ${open?'':'hidden'}>
@@ -559,14 +577,38 @@
             </div>
         </li>`;
     }
+    function setRecipeView(toggle,view) {
+        const recipe=toggle.closest('li');
+        const panel=recipe.querySelector('.shop-recipe-ingredients');
+        const rows=[...panel.querySelectorAll('dl > div')];
+        // Resetting the last matching ingredient should leave a useful, open list.
+        if (view && view!=='all' && !rows.some(row=>row.dataset.changeStatus===view)) view='all';
+        if (view) expandedRecipes.set(toggle.dataset.id,view);
+        else expandedRecipes.delete(toggle.dataset.id);
+        toggle.setAttribute('aria-expanded',String(!!view));
+        panel.hidden=!view;
+        const filtered=view && view!=='all';
+        for (const row of rows) row.hidden=filtered && row.dataset.changeStatus!==view;
+        for (const button of recipe.querySelectorAll('[data-change-count]')) {
+            button.setAttribute('aria-pressed',String(button.dataset.changeCount===view));
+        }
+        const showAll=recipe.querySelector('[data-shop=recipe-all]');
+        if (showAll) showAll.hidden=!filtered;
+        return panel;
+    }
     function toggleRecipeIngredients(button) {
-        const open=button.getAttribute('aria-expanded')!=='true';
-        if (open) expandedRecipes.add(button.dataset.id);
-        else expandedRecipes.delete(button.dataset.id);
-        button.setAttribute('aria-expanded',String(open));
-        const items=document.getElementById(button.getAttribute('aria-controls'));
-        items.hidden=!open;
-        if (open) items.firstElementChild.scrollIntoView({block:'nearest'});
+        const toggle=button.closest('li').querySelector('[data-shop=recipe-ingredients]');
+        const current=expandedRecipes.get(toggle.dataset.id);
+        const status=button.dataset.changeCount;
+        let view='all';
+        if (button===toggle && current) view=null;
+        else if (status && status!==current) view=status;
+        const panel=setRecipeView(toggle,view);
+        if (button.hidden) toggle.focus({preventScroll:true});
+        if (view) {
+            const target=status ? panel.querySelector('dl > div:not([hidden])') : panel.firstElementChild;
+            target?.scrollIntoView({block:'nearest'});
+        }
     }
     async function drawRecipes() {
         const restore = preserve(cart,heading('Recipes in cart','shopping-cart')+`
@@ -597,6 +639,10 @@
         }
         host.innerHTML=`<p role="status">${recipes.length} ${recipes.length===1?'recipe':'recipes'} on the current shopping list<small>Changes here only affect shopping quantities.</small></p>
             <ul>${recipes.map((recipe,i)=>recipeRow(recipe,i,servings)).join('')}</ul>`;
+        for (const toggle of host.querySelectorAll('[data-shop=recipe-ingredients][aria-expanded=true]')) {
+            const view=expandedRecipes.get(toggle.dataset.id);
+            if (view!=='all') setRecipeView(toggle,view);
+        }
         restore();
     }
     function servingControl(recipe,info) {
@@ -679,8 +725,9 @@
             busy=false;
             await window.shoppingWorkspace.selectionSaved(saved);
             const panel=[...cart.querySelectorAll('.shop-recipe-ingredients')].find(el=>el.dataset.url===url);
-            const row=panel && [...panel.querySelectorAll('dt')].find(el=>el.textContent===name);
-            (row?.parentElement.querySelector('button') || panel?.querySelector('[data-shop=ingredient-add]'))?.focus({preventScroll:true});
+            const row=panel && [...panel.querySelectorAll('dl > div:not([hidden]) dt')].find(el=>el.textContent===name);
+            const filter=panel?.closest('li').querySelector('[data-change-count][aria-pressed=true]');
+            (row?.parentElement.querySelector('button') || filter || panel?.querySelector('[data-shop=ingredient-add]'))?.focus({preventScroll:true});
         } catch (error) {
             busy=false;
             message(error.message);
@@ -1359,7 +1406,7 @@
         if (shop==='retry') return refresh();
         if (shop==='retry-recipes') return drawRecipes();
         if (shop==='remove-recipe') return removeRecipe(el);
-        if (shop==='recipe-ingredients') return toggleRecipeIngredients(el);
+        if (shop==='recipe-ingredients' || shop==='recipe-filter' || shop==='recipe-all') return toggleRecipeIngredients(el);
         if (shop==='ingredient-add') return addRecipeIngredient(el);
         if (shop==='recipe-reset') return resetRecipeIngredients(el);
         if (shop==='ingredient-reset') return resetIngredient(el);

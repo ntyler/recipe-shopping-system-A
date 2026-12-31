@@ -22,7 +22,7 @@
         toggle.onchange = () => safeStorageSet(localStorage, key, toggle.checked ? "1" : "0");
     }
     function showInferredBadges() {
-        return badgeOptions.some(toggle => !toggle.checked && !toggle.closest("[data-app-page-workspace]").hidden);
+        return badgeOptions.some(toggle => !toggle.checked && !toggle.closest("[hidden]"));
     }
     const collator = new Intl.Collator(undefined, {numeric: true, sensitivity: "base"});
     const logos = new Map(Object.entries({

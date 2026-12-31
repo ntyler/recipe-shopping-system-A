@@ -177,7 +177,7 @@ def recipes():
     return result
 
 
-def history():
+def history(inventory=None):
     from PushShoppingList.services import pantry_service as pantry
     from PushShoppingList.services.recipe_edit_service import recipe_is_ai_inferred
     from PushShoppingList.services.recipe_ingredient_service import load_recipe_ingredients
@@ -199,23 +199,29 @@ def history():
             uid = normalize_recipe_url_key(source.get("recipe_url"))
             inferred = recipe_is_ai_inferred(outputs.get(uid, {})) or recipe_is_ai_inferred(metadata.get(uid, {}))
             recipes[uid or name] = dict(name=name, ai_inferred=inferred)
-        records.append(dict(date=trip["date"], name=trip["list_name"], store=trip.get("store_label"),
+        records.append(dict(group=key("trip",trip["id"]),kind="trip",date=trip["date"], name=trip["list_name"], store=trip.get("store_label"),
                             lines=trip.get("purchases", []), recipes=list(recipes.values())))
-    document = pantry.load_pantry_inventory()
-    inventory = document["items"]
-    for event in document.get("reconciliation", {}).get("events", {}).values():
+    from .purchase_history import receipt_lines, identify
+    document = pantry.load_pantry_inventory() if inventory is None else inventory
+    for operation,event in document.get("reconciliation", {}).get("events", {}).items():
         if event["kind"] == "purchase":
-            records.append(dict(date=event["timestamp"][:10], name=event["title"], lines=event["lines"]))
+            records.append(dict(group=key("purchase", operation),kind="purchase",date=event["timestamp"][:10],
+                                name=event["title"],store=event.get("store",""), lines=event["lines"]))
+    receipts = receipt_lines(document)
     for receipt in pantry.load_receipt_history()["receipts"]:
         if receipt.get("status") not in ("added", "completed", "committed", "saved") and not receipt.get("added_count"):
             continue
         info = pantry.receipt_summary(receipt)
-        lines = [dict(name=i.get("product_name") or i.get("ingredient_name"), code=i.get("barcode") or i.get("upc") or i.get("gtin"))
-                 for i in inventory if i.get("source_receipt_id") == info["receipt_id"]]
-        records.append(dict(date=info.get("purchase_date") or str(info.get("created_at"))[:10],
-                            name=info.get("store_name") or "Receipt", receipt=info["receipt_id"] if info["has_file"] else None,
+        rid = info["receipt_id"]
+        lines = list(receipts.get(rid, {}).values())
+        records.append(dict(group=key("receipt",rid), kind="receipt", date=info.get("purchase_date") or str(info.get("created_at"))[:10],
+                            name=info.get("store_name") or "Receipt", store=info.get("store_name") or "", lines=lines,
+                            incomplete=len(lines)<int(info.get("added_count") or 0),
+                            receipt=rid if info["has_file"] else None,
                             text=receipt.get("pasted_text","") if info["has_text"] else "",
-                            total=info.get("receipt_total"), currency=info.get("currency_code"), lines=lines))
+                            total=info.get("receipt_total"), currency=info.get("currency_code")))
+    for record in records:
+        identify(record)
     return sorted(records, key=lambda row: row["date"], reverse=True)
 
 
@@ -271,7 +277,7 @@ def current_rows(items, packages, item_state=None):
 
 
 def include_current_amounts(rows, *, document=None, editing=False, only=None, inputs=None, projection=None,
-                            recipe_servings=None):
+                            recipe_servings=None, recipe_scales=None):
     """Assign each raw contribution once, even when distinct forms share a buy-as label."""
     from .shopping_estimates import project, quantity_key
     from .shopping_projection_cache import summaries
@@ -294,8 +300,8 @@ def include_current_amounts(rows, *, document=None, editing=False, only=None, in
         return
     quantities = {}
     options = {"projection": projection} if projection is not None else {}
-    if recipe_servings is not None:
-        options["recipe_scales"] = {}
+    if recipe_servings is not None or recipe_scales is not None:
+        options["recipe_scales"] = {} if recipe_scales is None else recipe_scales
     if document is not None:
         options["plan_document"] = document
     for group in products.load_item_quantity_context(names, for_shopping=True, **options).values():

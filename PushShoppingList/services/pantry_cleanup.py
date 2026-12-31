@@ -28,7 +28,7 @@ REASONS = {
 HISTORY_FIELDS = ("ingredient_name", "product_name", "barcode", "product_id", "category", "store_section",
                   "store", "unit", "purchased_date", "opened_date", "expiration_date", "storage_location",
                   "source_receipt_id", "source", "batch_id", "purchase_price", "purchase_quantity",
-                  "purchase_unit", "currency")
+                  "purchase_unit", "currency", "history_origin", "receipt_line_key")
 
 
 def _now():

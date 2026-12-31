@@ -1945,6 +1945,8 @@ def normalize_cookbooks_payload(payload, *, choices_only=False, card_only=False)
 
         if menu_section_order:
             normalized_cookbook["menu_section_order"] = menu_section_order
+        if isinstance(cookbook.get("restaurant_id"), str) and cookbook["restaurant_id"].strip():
+            normalized_cookbook["restaurant_id"] = cookbook["restaurant_id"].strip()
         if isinstance(cookbook.get("cover_id"), str) and re.fullmatch("[0-9a-f]{32}", cookbook["cover_id"]):
             normalized_cookbook["cover_id"] = cookbook["cover_id"]
         if cookbook.get("favorite") is True:

@@ -5392,7 +5392,7 @@ def recipe_library_cart_action(action):
     if action not in ("review", "apply"):
         abort(404)
     body = request.get_json(silent=True)
-    if isinstance(body, dict) and "quantity_changes" in body:
+    if isinstance(body, dict) and ("quantity_changes" in body or "ingredient_changes" in body):
         if not user_management_service.valid_token(request.headers.get("X-CSRF-Token")):
             return jsonify(ok=False, error="Refresh the page to check your account."), 403
     try:

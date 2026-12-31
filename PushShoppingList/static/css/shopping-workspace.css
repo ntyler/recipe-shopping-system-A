@@ -204,6 +204,16 @@
     #shopCart [data-shop=recipe-ingredients]:is(:hover,[aria-expanded=true]) { color:var(--shop-accent); }
     #shopCart [data-shop=recipe-ingredients] svg { width:16px; height:16px; flex:none; color:var(--shop-accent); }
     #shopCart [data-shop=recipe-ingredients][aria-expanded=true] svg { transform:rotate(90deg); }
+    #shopCart .shop-recipe-changes {
+        grid-column:1/-1; display:flex; flex-wrap:wrap; gap:6px; margin-top:-6px;
+    }
+    #shopCart .shop-recipe-changes button {
+        min-height:32px; font-weight:650; font-variant-numeric:tabular-nums;
+    }
+    #shopCart [data-shop=recipe-all] {
+        margin-left:auto; padding:3px 4px; border:0; background:none;
+        color:var(--shop-accent); font-size:.85rem; text-decoration:underline; text-underline-offset:3px;
+    }
     #shopCart .shop-recipe-ingredients {
         grid-column:1/-1; margin:0; padding:2px 12px; border-radius:9px; font-size:.92rem;
         background:color-mix(in srgb,var(--shop-accent) 6%,var(--shop-panel));
@@ -230,12 +240,11 @@
     #shopCart .shop-recipe-actions [data-shop=recipe-reset]:hover { color:var(--app-text); }
     #shopCart .shop-recipe-ingredients dl > [data-change-status] {
         display:grid; grid-template-columns:minmax(0,1fr) fit-content(66%); gap:0 8px;
-        padding:5px 0; --change-color:var(--shop-accent);
+        padding:5px 0;
     }
-    #shopCart .shop-recipe-ingredients dl > [data-change-status=changed] { --change-color:var(--shop-warning); }
-    #shopCart .shop-recipe-ingredients dl > [data-change-status=removed] {
-        --change-color:var(--app-danger); padding-top:10px;
-    }
+    #shopCart :is([data-change-status=changed],[data-change-count=changed]) { --change-color:var(--shop-warning); }
+    #shopCart :is([data-change-status=removed],[data-change-count=removed]) { --change-color:var(--app-danger); }
+    #shopCart .shop-recipe-ingredients dl > [data-change-status=removed] { padding-top:10px; }
     #shopCart .shop-recipe-ingredients [data-change-status] dd { max-width:none; min-width:0; }
     #shopCart [data-change-status=removed] :is(dt,dd:first-of-type) {
         color:var(--app-muted); text-decoration:line-through; overflow-wrap:anywhere;
@@ -243,9 +252,16 @@
     #shopCart .shop-recipe-ingredients dd.shop-ingredient-change {
         grid-column:1/-1; gap:7px; text-align:left; font-size:.86rem;
     }
-    #shopCart .shop-ingredient-change > span {
-        color:var(--change-color); background:color-mix(in srgb,var(--change-color) 11%,transparent);
+    #shopCart .shop-ingredient-change > span, #shopCart [data-change-count] {
+        color:var(--change-color,var(--shop-accent)); background:color-mix(in srgb,currentColor 11%,transparent);
         padding:3px 7px; border-radius:5px; line-height:1.3; font-size:.82rem;
+        white-space:nowrap;
+    }
+    #shopCart [data-change-count] { border:1px solid transparent; }
+    #shopCart [data-change-count]:hover { border-color:currentColor; }
+    #shopCart [data-change-count][aria-pressed=true] {
+        border-color:currentColor; background:color-mix(in srgb,currentColor 20%,transparent);
+        box-shadow:inset 0 -2px currentColor;
     }
     #shopCart .shop-ingredient-change small { margin:0; font-size:inherit; font-weight:450; overflow-wrap:anywhere; }
     #shopCart .shop-ingredient-change [data-shop=ingredient-reset] {

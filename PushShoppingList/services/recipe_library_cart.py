@@ -1,5 +1,6 @@
 """Project saved recipes onto the current shopping list without editing recipe files."""
 from copy import deepcopy
+from fractions import Fraction
 import hashlib
 import json
 from time import time
@@ -33,11 +34,27 @@ def library_rows(rows):
     return list(indexed.values())
 
 
-def _planned():
-    return {key_for(source["recipe_url"]) for record in plans.load_shopping_plans()["lists"]
-            if record["id"] == "current" for source in record["contributions"]
-            if source.get("recipe_url") and source.get("items")
-            and not source.get("added_by_user") and not source.get("recipe_extra")}
+def _current(document):
+    return next((r for r in document["lists"] if r["id"] == "current"), None)
+
+
+def _membership(document):
+    current = _current(document) or {}
+    planned, extras = set(), set()
+    for source in current.get("contributions", []):
+        if not source.get("recipe_url") or not source.get("items") or source.get("added_by_user"):
+            continue
+        key = key_for(source["recipe_url"])
+        if source.get("recipe_extra"):
+            original = current.get("recipe_originals", {}).get(key, {})
+            if original.get("meals") and not original.get("direct"):
+                planned.add(key)
+            else:
+                extras.add(key)
+        else:
+            planned.add(key)
+    return planned, {key for key in extras if key not in planned or
+                     current.get("recipe_originals", {}).get(key, {}).get("direct")}
 
 
 def _direct(record, items):
@@ -55,12 +72,12 @@ def _stored_keys(items):
 def status(rows=None, *, items=None):
     records = urls.load_recipe_url_meta()
     items = _stored_keys(shopping.load_items() if items is None else items)
-    planned = _planned()
+    planned, extras = _membership(plans.load_shopping_plans())
     result = {}
     for row in rows if rows is not None else library_rows(urls.recipe_url_rows()):
         key = key_for(row["url"])
         record = records.get(key, {})
-        result[row["url"]] = dict(direct=_direct(record, items), planned=key in planned,
+        result[row["url"]] = dict(direct=key in extras or _direct(record, items), planned=key in planned,
                                   uses=record.get("shopping_uses", 0),
                                   quantity=row["quantity"] if "quantity" in row else urls.recipe_url_quantity(row["url"], records))
     return result
@@ -144,11 +161,12 @@ def collection_membership(user_id, links, today, *, include_library=False, cookb
     return {link: states[records[key][0]] if key in records else None for link, key in requested.items()}
 
 
-def _purchase_rows(state):
+def _purchase_rows(state, *, inputs=None, scales=None):
     # Use the shopping editor's rows in every section. Display-only purchase
     # sums would absorb separate manual extras and lose the editable row ID.
     rows = shopping_totals.current_groups(state["items"], history.load_item_state())
-    shopping_workspace.include_current_amounts(rows, projection=state, editing=True)
+    shopping_workspace.include_current_amounts(rows, projection=state, editing=True, document=state.get("document"),
+                                               inputs=inputs, recipe_scales=scales)
     shopping_totals.format_additions(rows)
     pantry_balance.reconcile(rows, "current")
     return rows
@@ -191,6 +209,9 @@ def _review_line(row, selected):
             for source in row.get("sources", [])
             if source.get("kind") != "manual" and key_for(source.get("url") or "") in selected
         ]
+        if any(source.get("kind") == "recipe_extra" and key_for(source["url"]) in selected
+               for source in row.get("sources", [])):
+            line["cart_only"] = True
     return line
 
 
@@ -234,9 +255,35 @@ def _confirm_quantities(before, after, rows, edits):
         primary["cart_confirmed"] = True
         row["primary"] = primary
         changes[item] = dict(basis=row["_basis"], primary=primary)
-    before["quantity_decisions"] = _decisions(changes)
-    after["quantity_decisions"] = changes
+    before.setdefault("quantity_decisions", {}).update(_decisions(changes))
+    after.setdefault("quantity_decisions", {}).update(changes)
     pantry_balance.reconcile(after["purchases"], "current")
+
+
+def _sync_recipe_edits(plan, key, prior, record, action, old, added, standalone):
+    """Keep shopping-only ingredients with their direct batch across cart changes."""
+    from .shopping_recipe_servings import _scale_meal
+
+    for source in list(plan.get("contributions", [])):
+        if not source.get("recipe_extra") or key_for(source["recipe_url"]) != key:
+            continue
+        names = [item["name"] for item in source["items"]]
+        if action == "remove":
+            old.update(_stored_keys(names))
+            plan["contributions"].remove(source)
+            owned = set(plan.get("owned_item_keys", []))
+            standalone.update(_stored_keys(names) - owned)
+        else:
+            factor = Fraction(str(record["quantity"])) / Fraction(str(prior.get("quantity") or 1))
+            if factor != 1:
+                _scale_meal(source, factor, not source.get("servings"))
+            added.extend(names)
+    if action == "remove":
+        edits = plan.get("shopping_source_edits", {})
+        for uid, edit in list(edits.items()):
+            if edit.get("recipe") == key:
+                del edits[uid]
+        plan.get("recipe_originals", {}).pop(key, None)
 
 
 def _project(before, selections, *, subset=None, offer_selection=False):
@@ -245,7 +292,8 @@ def _project(before, selections, *, subset=None, offer_selection=False):
     after = deepcopy(before)
     after["selected"] = set()
     current = _stored_keys(before["items"])
-    planned = _planned()
+    planned, extras = _membership(after["document"])
+    plan = _current(after["document"]) or {}
     # A pre-existing plain-text line can be a manual item even without a
     # quantity record. Keep that ownership across overlapping recipe additions.
     standalone = current - history._dependencies(before["records"], None, before["items"])
@@ -264,14 +312,14 @@ def _project(before, selections, *, subset=None, offer_selection=False):
             raise RecipePreviewError("Select each recipe only once.")
         after["selected"].add(key)
         prior = before["records"].get(key, {})
-        direct = _direct(prior, current)
+        direct = key in extras or _direct(prior, current)
         action = selection.get("action")
         if action not in ("add", "adjust", "remove", "another"):
             raise RecipePreviewError("Choose a shopping action.")
         if (action == "add") == direct:
             raise RecipePreviewError("Cart membership changed. Reopen the recipe selection.", 409)
         if direct:
-            old.update(history._item_keys(prior["ingredients"]))
+            old.update(history._item_keys(prior.get("ingredients", [])))
         scale = urls.normalize_recipe_quantity(selection.get("quantity", 1), default=None)
         if action == "another":
             scale = urls.normalize_recipe_quantity(prior.get("quantity", 1)) + 1
@@ -318,7 +366,11 @@ def _project(before, selections, *, subset=None, offer_selection=False):
                 record.pop("shopping_preview_recipe", None)
             if key not in registered:
                 after["urls"].append(url)
-            added.extend(names)
+            excluded = {shopping_totals.identity(e["member"]) for e in plan.get("shopping_source_edits", {}).values()
+                        if e.get("recipe") == key and e.get("removed")}
+            added.extend(n for n in names if not excluded or shopping_totals.identity(n) not in excluded)
+        if direct:
+            _sync_recipe_edits(plan, key, prior, record, action, old, added, standalone)
         ingredients.normalize_recipe_fraction_fields(record)
         after["records"][key] = record
         changes.append(dict(url=url, action=action, planned=key in planned, quantity=record.get("quantity"),
@@ -334,7 +386,7 @@ def _project(before, selections, *, subset=None, offer_selection=False):
             record["shopping_active"] = False
             record.pop("shopping_keep", None)
             record.pop("shopping_preview_recipe", None)
-    protected = history._dependencies(after["records"], None, before["items"]) if old else set()
+    protected = history._dependencies(after["records"], None, before["items"], document=after["document"]) if old else set()
     obsolete = old - protected - standalone
     after["items"] = [name for name in before["items"] if ingredients.is_section_header(name)
                       or ingredients.ingredient_key(name) not in obsolete]
@@ -393,10 +445,47 @@ def _ingredient_review(before, selection):
     return after, summary
 
 
+def _stage_ingredients(before, after, changes, summary):
+    from .shopping_selection import stage_cart_ingredients
+
+    document = after["document"]
+    record = _current(document)
+    if record is None:
+        record = dict(id="current", name="Current shopping list", contributions=[], checked={})
+        document["lists"].append(record)
+    inputs, scales = {}, {}
+    rows = _purchase_rows(after, inputs=inputs, scales=scales)
+    after["state"] = history.load_item_state()
+    try:
+        names = stage_cart_ingredients(changes, next(iter(after["selected"])), rows, inputs, scales,
+                                       record, document, after)
+    except shopping_workspace.Changed as exc:
+        raise RecipePreviewError(str(exc), 409) from exc
+    except ValueError as exc:
+        raise RecipePreviewError(str(exc)) from exc
+    # Drop approvals for deleted lines, with the same undo boundary as the cart edit.
+    saved = before["document"].get("quantity_decisions", {}).get("current", {})
+    removed = saved.keys() - document.get("quantity_decisions", {}).get("current", {}).keys()
+    if removed:
+        before["quantity_decisions"] = {item: saved[item] for item in removed}
+        after["quantity_decisions"] = dict.fromkeys(removed)
+    after.update(purchases=_purchase_rows(after), touched=set())
+    extra_ids = {shopping_totals.identity(row["name"]): row["quantity_id"] for row in _review_rows(after)
+                 if any(s.get("kind") == "recipe_extra" for s in row.get("sources", []))}
+    added_ids = [extra_ids.get(shopping_totals.identity(name)) for name in names]
+    if not all(added_ids):
+        raise RecipePreviewError("Could not link this ingredient to the recipe. Check its name and try again.")
+    original, updated = _stored_keys(before["items"]), _stored_keys(after["items"])
+    summary.update(added_ingredients=added_ids, list_count=history._count(after["items"]),
+                   added=len(updated - original), removed=len(original - updated))
+
+
 def _snapshot(state, keys):
     snapshot = dict(recipes={key: history._slice(state, key) for key in keys}, items=state["items"])
     if "quantity_decisions" in state:
         snapshot["quantity_decisions"] = state["quantity_decisions"]
+    if "cart_plan" in state:
+        snapshot["cart_plan"] = state["cart_plan"]
     return snapshot
 
 
@@ -405,21 +494,31 @@ def review(body, *, commit=False):
     if not isinstance(selections, list) or not selections:
         raise RecipePreviewError("Select at least one recipe.")
     edits = body.get("quantity_changes", [])
+    ingredient_changes = body.get("ingredient_changes", [])
+    if not isinstance(ingredient_changes, list) or (ingredient_changes and
+            (len(selections) != 1 or not isinstance(selections[0], dict) or selections[0].get("action") == "remove")):
+        raise RecipePreviewError("Edit ingredients for one recipe at a time.")
     if not isinstance(edits, list):
         raise RecipePreviewError("Review the shopping quantities again.")
     with shopping.SHOPPING_LIST_LOCK, urls.url_file_lock, plans.SHOPPING_PLAN_LOCK:
         path, journal = history._journal()
         before = history.load_shopping_state()
+        before["document"] = plans.load_shopping_plans()
         if len(selections) == 1 and isinstance(selections[0], dict) and selections[0].get("action") == "quantities":
             url = selections[0].get("url")
-            if not edits or not isinstance(url, str) or not url.strip():
+            if not (edits or ingredient_changes) or not isinstance(url, str) or not url.strip():
                 raise RecipePreviewError("Choose a recipe and confirm a shopping quantity.")
             # A quantity-only edit must not re-add a recipe, rescale it, or
             # create a direct contribution for a meal-plan-only recipe.
             key = key_for(url)
-            if not key or not (_direct(before["records"].get(key, {}), _stored_keys(before["items"])) or key in _planned()):
+            planned, extras = _membership(before["document"])
+            if not key or not (key in planned or key in extras or
+                               _direct(before["records"].get(key, {}), _stored_keys(before["items"]))):
                 raise RecipePreviewError("This recipe is no longer in the cart.", 409)
-            after = dict(before, selected={key}, purchases=_purchase_rows(before), touched=set())
+            after = deepcopy(before) if ingredient_changes else dict(before)
+            after.update(selected={key}, touched=set())
+            if not ingredient_changes:
+                after["purchases"] = _purchase_rows(after)
             summary = dict(changes=[], added=0, removed=0, list_count=history._count(before["items"]))
         elif any(isinstance(row, dict) and "ingredient_mode" in row for row in selections):
             if len(selections) != 1:
@@ -429,7 +528,16 @@ def review(body, *, commit=False):
                 raise RecipePreviewError("No ingredients selected. Review your cart again.", 409)
         else:
             after, summary = _project(before, selections)
+        if ingredient_changes:
+            if not after["selected"]:
+                raise RecipePreviewError("Choose ingredients for this recipe first.")
+            _stage_ingredients(before, after, ingredient_changes, summary)
+        if _current(before["document"]) != _current(after["document"]):
+            before["cart_plan"] = _current(before["document"])
+            after["cart_plan"] = _current(after["document"])
         rows = _review_rows(after)
+        if ingredient_changes and not rows and selections[0]["action"] == "add":
+            raise RecipePreviewError("Keep at least one ingredient to add this recipe.")
         if edits:
             _confirm_quantities(before, after, rows, edits)
         selected = after.pop("selected")
@@ -456,6 +564,8 @@ def reverse_batch(path, journal, entry, undo):
     source, target = (entry["after"], entry["before"]) if undo else (entry["before"], entry["after"])
     if "quantity_decisions" in source:
         before["quantity_decisions"] = _decisions(source["quantity_decisions"])
+    if "cart_plan" in source:
+        before["cart_plan"] = _current(plans.load_shopping_plans())
     current = _snapshot(before, entry["batch"])
     if entry["applied"] != undo and current == target:
         return dict(ok=True, list_count=history._count(before["items"]))
@@ -464,6 +574,8 @@ def reverse_batch(path, journal, entry, undo):
     after = deepcopy(before)
     if "quantity_decisions" in target:
         after["quantity_decisions"] = target["quantity_decisions"]
+    if "cart_plan" in target:
+        after["cart_plan"] = target["cart_plan"]
     for key, part in target["recipes"].items():
         if part["record"] is None:
             after["records"].pop(key, None)
@@ -474,7 +586,8 @@ def reverse_batch(path, journal, entry, undo):
                 after["urls"].append(part["url"])
             else:
                 after["urls"].remove(source["recipes"][key]["url"])
-    needed = history._dependencies(after["records"], None, before["items"])
+    document = dict(lists=[after["cart_plan"]] if after.get("cart_plan") else []) if "cart_plan" in after else None
+    needed = history._dependencies(after["records"], None, before["items"], document=document)
     if (_stored_keys(before["items"]) - _stored_keys(target["items"])) & needed:
         raise RecipePreviewError("Another source now needs these items. Refresh and review the cart.", 409)
     after["items"] = target["items"]

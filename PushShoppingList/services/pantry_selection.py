@@ -340,6 +340,7 @@ def _restock(stock, items, cart, options, today, suggest):
                 name=name,
                 product=label,
                 unit=unit,
+                below_target=target is not None and free < target,
                 have=balance.label(available, unit),
                 free=balance.label(free, unit),
                 need=" + ".join(required) or "0",
@@ -356,7 +357,7 @@ def _restock(stock, items, cart, options, today, suggest):
     return lines, additions
 
 
-def _stage_cart(cart, additions):
+def _stage_cart(cart, additions, *, purchase_lines=None):
     draft = deepcopy(cart)
     doc = history._unproject(draft["plans"])
     current = next((r for r in doc["lists"] if r["id"] == "current"), None)
@@ -365,7 +366,9 @@ def _stage_cart(cart, additions):
         doc["lists"].append(current)
     editor.edit_list(doc, current, draft["items"], {}, dict(additions=[a for _, a in additions]))
     for source, (uid, _) in zip(current["contributions"][-len(additions) :], additions):
-        source["recipe_name"] = "Pantry restocking"
+        if purchase_lines:
+            source["items"][0]["purchase_lines"] = purchase_lines[uid]
+        source["recipe_name"] = "Purchase History" if purchase_lines else "Pantry restocking"
         source["items"][0]["restock_key"] = uid
     draft["plans"] = history._project(doc)
     return draft

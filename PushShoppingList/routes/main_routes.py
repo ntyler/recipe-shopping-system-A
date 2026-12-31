@@ -198,7 +198,9 @@ from PushShoppingList.services.openai_throttle_service import throttled_chat_com
 from PushShoppingList.services.openai_usage_service import openai_usage_dashboard_for_user
 from PushShoppingList.services.subscription_service import plan_catalog
 from PushShoppingList.services.openai_usage_service import record_openai_usage
-from PushShoppingList.services.menu_library_service import cookbook_restaurant, cookbook_thumbnail, menu_selection_scope
+from PushShoppingList.services.menu_library_service import (
+    cookbook_restaurant_source, cookbook_thumbnail, menu_selection_scope, restaurant_details,
+)
 from PushShoppingList.services.menu_store_service import menu_pdf_logs_by_cookbook
 from PushShoppingList.services.menu_store_service import load_menu_store, menu_pdf_logs_for_cookbook
 from PushShoppingList.services.menu_store_service import menus_by_cookbook
@@ -7622,6 +7624,7 @@ def cookbook_banner(book):
     args = {"cookbook_id": book["id"], "viewer_user_id": viewer}
     return {
         "url": url_for("main_bp.cookbook_banner_route", **args),
+        "restaurantUrl": url_for("main_bp.cookbook_restaurant_route", **args),
         "generate": url_for("main_bp.generate_cookbook_cover_route", **args),
         "ordersUrl": url_for("main_bp.cookbook_orders_route", **args),
         "picksUrl": url_for("main_bp.cookbook_picks_route", **args),
@@ -7635,6 +7638,57 @@ def require_cookbook_viewer():
     viewer = (current_public_user() or {}).get("user_id")
     if not viewer or request.args.getlist("viewer_user_id") != [viewer]:
         abort(403)
+
+
+@main_bp.route("/api/cookbooks/<cookbook_id>/restaurant", methods=["GET", "PUT", "DELETE"])
+def cookbook_restaurant_route(cookbook_id):
+    from PushShoppingList.services import restaurant_sources_service as sources
+    from PushShoppingList.services.recipe_edit_service import editable_restaurant_location
+
+    require_cookbook_viewer()
+    if request.method in ("GET", "HEAD"):
+        book = find_cookbook(cookbook_card_catalog(), cookbook_id)
+        if not book:
+            abort(404)
+        store = load_menu_store()
+    else:
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or not isinstance(body.get("previous_id"), str):
+            return jsonify(error="The current cookbook link is required."), 400
+        rid = None
+        if request.method == "PUT":
+            rid = body.get("restaurant_id")
+            if not isinstance(rid, str) or not rid.strip():
+                return jsonify(error="Choose a restaurant."), 400
+        try:
+            book, store = cookbook_banners.set_restaurant(cookbook_id, rid, body["previous_id"])
+        except LookupError as exc:
+            return jsonify(error=str(exc)), 404
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 409
+
+    source = cookbook_restaurant_source(book, store)
+    result = dict(restaurant=restaurant_details(source), restaurantId=source.get("id", ""),
+                  linkedId=book.get("restaurant_id", ""))
+    if request.method == "GET":
+        view = request.args.get("view")
+        if view == "choices":
+            result["choices"] = sorted([
+                dict(id=row["id"], name=row.get("restaurant_name") or "Unnamed restaurant",
+                     address=editable_restaurant_location(row), phone=row.get("phone") or "")
+                for row in store.get("restaurants", [])
+                if row.get("id") and not row.get("archived_at") and not row.get("merged_into")
+            ], key=lambda row: (row["name"].casefold(), row["address"]))
+        elif view in ("edit", "create"):
+            if view == "edit":
+                if not source.get("id") or request.args.get("id") != source["id"]:
+                    return jsonify(error="The restaurant changed. Refresh the cookbook and try again."), 409
+                try:
+                    result["editor"] = sources.action({"action": "detail", "id": source["id"]})
+                except sources.SourceError as exc:
+                    return jsonify(error=str(exc)), 409
+            result["html"] = render_template("partials/restaurant_source_editor.html", source_master=True)
+    return jsonify(result), 200, {"Cache-Control": "private, no-store"}
 
 
 @main_bp.get("/api/cookbooks/<cookbook_id>/menu-picks")
@@ -7742,9 +7796,13 @@ def mobile_cookbook_detail(book, *, stream=False):
             if not re.match(r"^https?://", url, re.I):
                 continue
         links.append({"name": (log.get("pdf_title") or log.get("menu_title") or "Menu") + " (PDF)", "url": url})
+    source = cookbook_restaurant_source(book, store)
+    banner = cookbook_banner(book)
+    if banner:
+        banner.update(restaurantId=source.get("id", ""), linkedId=book.get("restaurant_id", ""))
     detail = {"cards": cards, "links": links, "sections": merged_cookbook_menu_section_choices(book),
-            "restaurant": cookbook_restaurant(book, store),
-            "banner": cookbook_banner(book),
+            "restaurant": restaurant_details(source),
+            "banner": banner,
             "book": {"id": book["id"], "name": book["name"], "count": len(book["recipes"]),
                      "system": is_unclassified_cookbook(book),
                      "menu": any(row.get("menu_id") or row.get("restaurant_id")

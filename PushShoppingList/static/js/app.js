@@ -45728,6 +45728,7 @@ function closeRecipeRestaurantSourceModal(options = {}) {
     recipeRestaurantEditTrigger = null;
     trigger?.focus({ preventScroll: true });
     window.workspaceHistory?.update();
+    modal.dispatchEvent(new CustomEvent("restaurant-editor-closed", {detail: options}));
     return false;
 }
 
@@ -46040,7 +46041,7 @@ function selectExistingDuplicateRestaurant(button) {
     const duplicate = duplicates[0];
     closeRecipeRestaurantDuplicatePanel(button);
     if (button.closest("[data-restaurant-master]")) {
-        closeRecipeRestaurantSourceModal();
+        closeRecipeRestaurantSourceModal({duplicates});
         if (recipeRestaurantEditModal()?.hidden) {
             window.dispatchEvent(new CustomEvent("restaurant-source-select", {detail: duplicates}));
         }
@@ -46138,7 +46139,7 @@ async function saveRecipeRestaurantSource(form, options = {}) {
         showRecipeQuantityUpdatedMessage("", "", "", recipeRestaurantEditCreateMode ? "Restaurant created." : "Restaurant changes saved.");
         if (master) {
             delete form.dataset.saving;
-            closeRecipeRestaurantSourceModal({force: true});
+            closeRecipeRestaurantSourceModal({force: true, restaurant: data.restaurant});
             window.dispatchEvent(new CustomEvent("restaurant-source-saved", {detail: data.restaurant}));
             return false;
         }

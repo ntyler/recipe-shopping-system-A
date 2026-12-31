@@ -56,6 +56,37 @@ const base = process.argv[2];
                 assert.equal(await discovery.getByText("AI-inferred", {exact: true}).count(), expectedBadges);
                 await discovery.locator("[data-rd=close]").tap();
             };
+            if (badges === "usage-billing" || badges === "help-support") {
+                const support = badges === "help-support";
+                await hide.uncheck();
+                await page.setViewportSize({width: 1440, height: 900});
+                await page.locator(".app-sidebar").getByRole("link", {name: support ? "Help and Support" : "Usage and Billing"}).tap();
+                const panel = page.locator(support ? "#settingsFeedbackPanel" : "#settingsUsageBillingPanel");
+                const option = panel.getByRole("checkbox", {name: "Hide AI-Inferred Recipe badges"});
+                await panel.locator(support ? "#feedbackSupportSection" : "#accountUsageDashboardPanel").waitFor();
+                assert.ok(await option.isChecked());
+                await capture(support ? "support-default" : "billing-default");
+                await checkRecipeSearch(0);
+                await option.uncheck();
+                await page.reload();
+                assert.ok(!await option.isChecked());
+                await checkRecipeSearch(2);
+                assert.ok(await page.locator("[data-account-recipe-badges]").isChecked());
+                if (support) {
+                    assert.ok(await page.locator('[data-recipe-badge-scope="usage-billing"]').isChecked());
+                    assert.ok(await option.evaluate(input => !input.form));
+                } else {
+                    await panel.locator("[data-usage-dashboard-close]").tap();
+                    await panel.getByRole("button", {name: "Open Details"}).waitFor();
+                }
+                await page.setViewportSize({width: 390, height: 844});
+                assert.ok(!await option.isChecked());
+                await option.check();
+                await capture(support ? "support-mobile" : "billing-summary");
+                assert.ok(!await stores.locator("[data-recipe-badge-scope]").isChecked());
+                console.log(JSON.stringify({errors}));
+                return;
+            }
             if (badges === "account") {
                 await hide.uncheck();
                 await page.setViewportSize({width: 1440, height: 900});

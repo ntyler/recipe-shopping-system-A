@@ -464,6 +464,86 @@ def _recipe_keep(record, prior, state, parts, matched):
     return keep
 
 
+def _after_recipe_removal(key, prior, record, matched, targets, partial):
+    from . import recipe_url_service as urls
+    # Legacy URL-only recipes can produce a baseline without an index entry.
+    # Disable that baseline too, or the remaining shared lines bring it back.
+    updated = None
+    registered = bool(prior) or any(urls.normalize_recipe_url_key(url) == key for url in urls.read_recipe_urls())
+    if partial:
+        # Keep the line excluded if another recipe adds it later, or a plan
+        # removal exposes a previously hidden direct recipe baseline.
+        if registered and prior.get("shopping_active", True):
+            edits = record.setdefault("shopping_source_edits", {})
+            for part in matched:
+                member = part["member"]
+                edits[_excluded_item(key, member)] = dict(removed=True, recipe=key, member=member,
+                                                          name=targets[part["id"]]["name"])
+    else:
+        reset.forget(record, key)
+        edits = record.get("shopping_source_edits", {})
+        for uid in list(edits):
+            if edits[uid].get("recipe") == key:
+                del edits[uid]
+        if registered:
+            updated = dict(prior, shopping_active=False)
+            updated.pop("shopping_preview_recipe", None)
+            updated.pop("shopping_keep", None)
+    return updated
+
+
+def stage_cart_ingredients(changes, key, rows, inputs, scales, record, doc, after):
+    """Use the list editor's recipe operations on a cart preview, without writing it."""
+    from . import recipe_ingredient_service as ingredients, recipe_url_service as urls
+    from .shopping_recipe_servings import serving_index
+
+    targets, parts, matched = {}, [], []
+    for row in rows:
+        for part in _parts(row, inputs.get(id(row), []), record):
+            if part["id"] in targets:
+                continue
+            targets[part["id"]] = row
+            parts.append(part)
+            if not part["manual"] and part.get("url") and urls.normalize_recipe_url_key(part["url"]) == key:
+                matched.append(part)
+    if not matched:
+        raise shop.Changed("This recipe's shopping ingredients changed. Reopen the cart.")
+    prior = after["records"].get(key, {})
+    info = serving_index(inputs, record, scales)[matched[0]["url"]]
+    available = {targets[p["id"]]["quantity_id"]: targets[p["id"]] for p in matched}
+    added, removed = {}, set()
+    for change in changes:
+        if not isinstance(change, dict):
+            raise ValueError("Check the ingredient changes.")
+        if change.get("operation") == "add":
+            name = _add_ingredient(change, key, info, matched, targets, record, after)
+            identity = totals.identity(name)
+            if identity in added:
+                raise ValueError(f"You already added {name}.")
+            added[identity] = name
+        elif change.get("operation") == "remove":
+            item = change.get("id")
+            row = available.get(item) if isinstance(item, str) else None
+            if not row or item in removed or row["quantity_version"] != change.get("version"):
+                raise shop.Changed("This ingredient changed. Reopen the cart to check its quantity.")
+            removed.add(item)
+        else:
+            raise ValueError("Choose an ingredient to add or remove.")
+    if removed:
+        scope = [p for p in matched if targets[p["id"]]["quantity_id"] in removed]
+        partial = bool(added) or len(scope) < len(matched)
+        if partial:
+            reset.remember(record, key, scope, prior)
+        keep = _recipe_keep(record, prior, after["state"], parts, scope)
+        request = dict(ids=[p["id"] for p in scope], operation="remove")
+        _apply(request, dict(groups=[dict(parts=parts)]), targets, {}, record, doc, after, recipe_keep=keep)
+        after["items"] = ingredients.remove_empty_sections(after["items"])
+        updated = _after_recipe_removal(key, prior, record, scope, targets, partial)
+        if updated is not None:
+            after["records"][key] = updated
+    return list(added.values())
+
+
 def edit_recipe(body, user):
     """Resolve direct and planned contributions from the current cart only."""
     from . import recipe_ingredient_service as ingredients, recipe_url_service as urls
@@ -573,29 +653,7 @@ def edit_recipe(body, user):
                recipe_keep=keep)
         if after["items"] != before["items"]:
             after["items"] = ingredients.remove_empty_sections(after["items"])
-        # Legacy URL-only recipes can produce a baseline without an index entry.
-        # Disable that baseline too, or the remaining shared lines bring it back.
-        updated = None
-        registered = bool(prior) or any(urls.normalize_recipe_url_key(url) == key for url in urls.read_recipe_urls())
-        if partial:
-            # Keep the line excluded if another recipe adds it later, or a plan
-            # removal exposes a previously hidden direct recipe baseline.
-            if registered and prior.get("shopping_active", True):
-                edits = record.setdefault("shopping_source_edits", {})
-                for part in matched:
-                    member = part["member"]
-                    edits[_excluded_item(key, member)] = dict(removed=True, recipe=key, member=member,
-                                                              name=targets[part["id"]]["name"])
-        else:
-            reset.forget(record, key)
-            edits = record.get("shopping_source_edits", {})
-            for uid in list(edits):
-                if edits[uid].get("recipe") == key:
-                    del edits[uid]
-            if registered:
-                updated = dict(prior, shopping_active=False)
-                updated.pop("shopping_preview_recipe", None)
-                updated.pop("shopping_keep", None)
+        updated = _after_recipe_removal(key, prior, record, matched, targets, partial)
         if ingredient:
             _save_recipe_edit(before, after, doc, index, key, updated, f"Remove {name} for {matched[0]['label']}")
             return dict(message="Ingredient removed." if removed else "Shared quantity updated.")

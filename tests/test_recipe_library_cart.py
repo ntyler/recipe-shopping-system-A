@@ -325,3 +325,122 @@ def test_inline_shared_total_keeps_meal_plan_contributions(rules_app, library):
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"
         assert plans.load_shopping_plans()["lists"][0]["contributions"] == contributions
+
+
+def test_inline_ingredient_changes_staged_shared_scaled_and_reversible(rules_app, library):
+    change(library, dict(url=URL, action="add"), dict(url=OTHER, action="add"))
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        original = edit.load_recipe_output(URL)
+
+    def cart(url=URL):
+        return library.get(CART, query_string=dict(recipe_url=url)).json
+
+    def items(url=URL):
+        return {row["name"]: row["need"] for row in cart(url)["lines"]}
+
+    initial = cart()
+    headers = {"X-CSRF-Token": initial["quantity_csrf"]}
+    potato = next(row["edit"] for row in initial["lines"] if row["name"] == "potato")
+    changes = [dict(operation="remove", id=potato["id"], version=potato["version"]),
+               dict(operation="add", name="mint", value="1/2 cup"),
+               dict(operation="add", name="milk", value="2 cups")]
+    body = dict(recipes=[dict(url=URL, action="quantities")], ingredient_changes=changes)
+    assert library.post(CART + "/review", json=body).status_code == 403
+    result = library.post(CART + "/review", json=body, headers=headers)
+    assert result.status_code == 200, result.json
+    assert len(result.json["added_ingredients"]) == 2
+    assert items() == {"potato": "8", "crema": "1 cup"}
+    assert items(OTHER) == {"potato": "8", "milk": "1 cup"}
+    saved = library.post(CART + "/apply", json=dict(body, token=result.json["token"]), headers=headers)
+    assert saved.status_code == 200, saved.json
+    assert items() == {"mint": "½ cup", "milk": "3 cups", "crema": "1 cup"}
+    assert items(OTHER) == {"potato": "4", "milk": "3 cups"}
+    assert library.post(CART + "/review", json=body, headers=headers).status_code in (400, 409)
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        reverse_shopping_action(dict(operation_id=saved.json["operation_id"], direction="undo"))
+    assert items() == {"potato": "8", "crema": "1 cup"}
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        reverse_shopping_action(dict(operation_id=saved.json["operation_id"], direction="redo"))
+    change(library, dict(url=URL, action="adjust", quantity=2))
+    assert items() == {"mint": "1 cup", "milk": "5 cups", "crema": "2 cups"}
+    change(library, dict(url=URL, action="remove"))
+    assert items(OTHER) == {"potato": "4", "milk": "1 cup"}
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert "mint" not in shopping.load_items()
+        assert edit.load_recipe_output(URL) == original
+
+
+def test_ingredient_changes_on_first_add_keep_saved_recipe_and_confirmations(rules_app, library):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        original = edit.load_recipe_output(URL)
+    recipe = dict(url=URL, action="add", quantity=2)
+    preview = library.post(CART + "/review", json=dict(recipes=[recipe])).json
+    headers = {"X-CSRF-Token": preview["quantity_csrf"]}
+    rows = {row["name"]: row["edit"] for row in preview["lines"]}
+    remove = dict(operation="remove", id=rows["crema"]["id"], version=rows["crema"]["version"])
+    add = dict(operation="add", name="mint", value="1/2 cup")
+    body = dict(recipes=[recipe], ingredient_changes=[remove, add])
+    for invalid in [dict(add, name="potatoes"), dict(add, value="0"), dict(add, name="=== BAD ===")]:
+        assert library.post(CART + "/review", json=dict(body, ingredient_changes=[invalid]), headers=headers).status_code == 400
+    assert library.post(CART + "/review", json=dict(body, ingredient_changes=[dict(remove, version="old")]),
+                        headers=headers).status_code == 409
+    proposal = library.post(CART + "/review", json=body, headers=headers)
+    assert proposal.status_code == 200, proposal.json
+    added = next(row["edit"] for row in proposal.json["lines"] if row["name"] == "mint")
+    body["quantity_changes"] = [dict(id=added["id"], version=added["version"], entry="1 cup")]
+    proposal = library.post(CART + "/review", json=body, headers=headers)
+    assert proposal.status_code == 200, proposal.json
+    assert not library.get(CART, query_string=dict(recipe_url=URL)).json["lines"]
+    result = library.post(CART + "/apply", json=dict(body, token=proposal.json["token"]), headers=headers)
+    assert result.status_code == 200, result.json
+    details = library.get(CART, query_string=dict(recipe_url=URL)).json
+    assert {row["name"]: row["need"] for row in details["lines"]} == {"potato": "8", "mint": "1 cup"}
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert edit.load_recipe_output(URL) == original
+        reverse_shopping_action(dict(operation_id=result.json["operation_id"], direction="undo"))
+        assert not shopping.load_items()
+        reverse_shopping_action(dict(operation_id=result.json["operation_id"], direction="redo"))
+        assert "mint" in shopping.load_items()
+        assert "crema" not in shopping.load_items()
+
+
+def test_ingredient_changes_current_plan_only_and_last_ingredient(rules_app, library):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        shopping.save_items(["potato"])
+        meal = dict(id="meal:first", recipe_url=URL, recipe_name="Soup", servings=2,
+                    items=[dict(id="potato", name="potato", quantity="2")])
+        weekend = dict(id="weekend", name="Weekend", contributions=[meal], checked={})
+        plans._save(dict(workspace=dict(list="weekend"), lists=[
+            dict(id="current", name="Current", checked={}, contributions=[meal]), weekend]))
+
+    def replace(additions):
+        details = library.get(CART, query_string=dict(recipe_url=URL)).json
+        assert details["cart"]["planned"] and not details["cart"]["direct"]
+        item = details["lines"][0]["edit"]
+        headers = {"X-CSRF-Token": details["quantity_csrf"]}
+        changes = [dict(operation="remove", id=item["id"], version=item["version"]), *additions]
+        body = dict(recipes=[dict(url=URL, action="quantities")], ingredient_changes=changes)
+        preview = library.post(CART + "/review", json=body, headers=headers)
+        assert preview.status_code == 200, preview.json
+        saved = library.post(CART + "/apply", json=dict(body, token=preview.json["token"]), headers=headers)
+        assert saved.status_code == 200, saved.json
+        return saved.json["operation_id"]
+
+    operation = replace([dict(operation="add", name="mint", value="1 cup")])
+    last = replace([])
+    assert not library.get(CART, query_string=dict(recipe_url=URL)).json["lines"]
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert not shopping.load_items()
+        assert plans.load_shopping_plans()["lists"][1] == weekend
+        for op in (last, operation):
+            reverse_shopping_action(dict(operation_id=op, direction="undo"))
+        assert shopping.load_items() == ["potato"]
+        assert plans.load_shopping_plans()["lists"][0]["contributions"] == [meal]

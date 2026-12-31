@@ -96,6 +96,27 @@
         & .rl-review-recipes .rl-cart-fields { display:flex; align-items:flex-end; gap:12px; margin-top:6px; }
         & .rl-review-recipes .rl-quantity { flex-direction:column; gap:4px; }
         & .rl-line-group { padding:16px var(--gutter) 6px; }
+        & .rl-ingredient-tools { padding:8px var(--gutter); border-bottom:var(--line); background:var(--panel); }
+        & :is(.rl-ingredient-bar,.rl-removed > div,.rl-ingredient-form > div) {
+            display:flex; align-items:center; justify-content:space-between; gap:10px;
+        }
+        & .rl-ingredient-tools small { margin:0; }
+        & .rl-ingredient-tools button { min-height:44px; font-size:14px; }
+        & .rl-add-ingredient {
+            flex:none; color:var(--green); background:var(--tint); border:0;
+            padding:8px 11px; font-weight:650;
+        }
+        & .rl-add-ingredient::before { content:"+"; font-size:20px; font-weight:400; }
+        & .rl-removed > div { border-top:var(--line); margin-top:6px; font-size:13px; }
+        & .rl-removed button { background:none; border:0; color:var(--green); }
+        & .rl-ingredient-form {
+            display:grid; grid-template-columns:minmax(0,1.35fr) minmax(0,1fr); gap:10px;
+            margin:0; padding:6px 0; font-size:13px;
+        }
+        & .rl-ingredient-form > :is(small,div) { grid-column:1/-1; }
+        & .rl-ingredient-form > div { justify-content:flex-end; }
+        & .rl-ingredient-form .rl-primary { min-width:95px; }
+        & .rl-ingredient-form small:empty { display:none; }
         & .rl-line-group + .rl-line-group { border-top:var(--line); }
         & :is(.rl-line-heading,summary,.rl-breakdown > div) {
             display:flex; align-items:center; justify-content:space-between; gap:12px;
@@ -122,8 +143,8 @@
             display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:7px 10px;
             margin:6px 0 0; padding:12px 0 0; border-top:var(--line);
         }
-        & .rl-total-editor label { display:grid; gap:5px; margin:0; font-size:13px; color:var(--ink); font-weight:600; }
-        & .rl-total-editor input {
+        & :is(.rl-total-editor,.rl-ingredient-form) label { display:grid; gap:5px; margin:0; font-size:13px; color:var(--ink); font-weight:600; }
+        & :is(.rl-total-editor,.rl-ingredient-form) input {
             min-width:0; width:100%; min-height:44px; margin:0; padding:8px 10px;
             border:1px solid var(--app-border-strong); background:var(--soft); color:var(--ink);
             font:inherit; font-size:16px; border-radius:9px;
@@ -133,6 +154,10 @@
         & .rl-total-editor small { grid-column:1/-1; margin:0; }
         & .rl-total-editor small:empty, & .rl-removing :is(.rl-total-editor,.rl-edit-hint) { display:none; }
         & .rl-total-editor .rl-undo-total { justify-self:start; border:0; background:none; color:var(--green); padding-inline:0; }
+        & .rl-total-editor .rl-remove-ingredient {
+            grid-column:1/-1; justify-self:start; padding-inline:0; border:0; color:var(--app-danger);
+            background:none; font-size:13px;
+        }
         @media (max-width:365px) {
             & .rl-total-editor { gap:8px; }
             & .rl-total-editor button { padding-inline:9px; }

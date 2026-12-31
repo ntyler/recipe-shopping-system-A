@@ -165,8 +165,11 @@ def restaurant_status(weekly, zone):
     return ""
 
 
-def cookbook_restaurant(book, store):
-    """Only identify a restaurant when the cookbook has a single source."""
+def cookbook_restaurant_source(book, store):
+    """A deliberate cookbook assignment takes precedence over imported sources."""
+    if book.get("restaurant_id"):
+        restaurant = restaurant_for(store, book["restaurant_id"])
+        return {} if restaurant.get("archived_at") else restaurant
     ids = {menu["restaurant_id"] for menu in store.get("menus", [])
            if menu.get("cookbook_id") == book["id"] and menu.get("restaurant_id")}
     ids.update(row["restaurant_id"] for row in book["recipes"] if row.get("restaurant_id"))
@@ -185,7 +188,11 @@ def cookbook_restaurant(book, store):
     else:
         return {}
 
-    if not restaurant or restaurant.get("archived_at"):
+    return {} if restaurant.get("archived_at") else restaurant
+
+
+def restaurant_details(restaurant):
+    if not restaurant:
         return {}
     links = []
     website = external_url(restaurant.get("restaurant_website_url"))
