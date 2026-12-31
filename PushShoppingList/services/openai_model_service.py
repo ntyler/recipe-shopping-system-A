@@ -214,7 +214,7 @@ OPENAI_MODEL_SETTINGS = (
         "workload": "focused",
         "feature": "Customer Support",
         "default_model": "gpt-4o-mini",
-        "description": "Select approved replies for support tickets and identify requests requiring human review.",
+        "description": "Write support replies from the customer-visible ticket conversation and identify requests that need staff.",
     },
 )
 

@@ -4,7 +4,7 @@
 <details class="desk-fold" open>
     <summary>AI support summary</summary>
     {% if review.reason %}<div>{{ review.reason }}</div>{% endif %}
-    {% if review.steps %}<small>Already suggested</small>
+    {% if review.steps %}<small>Previous AI replies</small>
     <ol>{% for step in review.steps %}<li>{{ step }}</li>{% endfor %}</ol>
     {% endif %}
     {% if review.draft %}

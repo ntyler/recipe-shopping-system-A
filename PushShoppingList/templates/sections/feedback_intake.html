@@ -97,7 +97,7 @@
                 {{ attachments.picker() }}
                 <p class="intake-reminder">Remove personal information, passwords and payment details from files before sharing.</p>
                 <div class="desk-ai-consent" {% if not feedback_dashboard.ai_enabled %}hidden{% endif %} data-ai-consent>
-                    <p>Our AI assistant can use your ticket text to suggest answers. Attachments go directly to staff. Leave out private information.</p>
+                    <p>Our AI assistant can use the full conversation in this ticket to write replies. Attachments go directly to staff. Leave out private information.</p>
                     <label class="intake-consent"><input type="checkbox" name="human" value="yes"> Request human support instead</label>
                 </div>
                 <details data-technical hidden>

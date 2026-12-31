@@ -43,11 +43,93 @@ def selected_recipe(view, url, *names):
     return dict(url=url, version=info["version"], changes=[ids[name] for name in names])
 
 
-def reset_across_recipes(client, view, recipes, *, status=200, selected="current"):
-    body = dict(action="recipe_ingredient", operation="reset_selections", list=selected, recipes=recipes)
+def reset_across_recipes(client, view, recipes, *, status=200, selected="current", operation="reset_selections",
+                         category=None):
+    body = dict(action="recipe_ingredient", operation=operation, list=selected, recipes=recipes)
+    if category is not None:
+        body["category"] = category
     result = client.post(WORKSPACE, json=body, headers={"X-CSRF-Token": view["csrf"]})
     assert result.status_code == status, result.json
     return result
+
+
+def test_reset_change_category_across_recipes_preserves_other_edits_and_undo(library):
+    change(library, dict(url=URL, action="add"), dict(url=OTHER, action="add"))
+    set_servings(library, URL, 8)
+    ingredient(library, URL, "potato", "quantity", value="1")
+    ingredient(library, OTHER, "potato", "quantity", value="3")
+    for url, removed, added in [(URL, "crema", "1 cup"), (OTHER, "milk", "2 cups")]:
+        ingredient(library, url, removed, "remove")
+        ingredient(library, url, "mint", "add", value=added)
+    before = amounts(library)
+    assert before == {"potato": "4", "mint": "3 cups"}
+    view = index(library)
+    operation = "reset_change_category"
+    added = [selected_recipe(view, url, "mint") for url in (URL, OTHER)]
+    reset_across_recipes(library, view, added, operation=operation, status=400)
+    reset_across_recipes(library, view, added, operation=operation, category="all", status=400)
+    reset_across_recipes(library, view, added, operation=operation, category="removed", status=409)
+    reset_across_recipes(library, view, added[:1], operation=operation, category="added", status=409)
+    reset_across_recipes(library, view, added, operation=operation, category="added", selected="weekend", status=400)
+    assert amounts(library) == before
+    for category, names, expected in [
+        ("added", ("mint", "mint"), {"potato": "4"}),
+        ("removed", ("crema", "milk"), {**before, "crema": "2 cups", "milk": "1 cup"}),
+        ("changed", ("potato", "potato"), {**before, "potato": "12"}),
+    ]:
+        review = index(library)
+        recipes = [selected_recipe(review, URL, names[0]), selected_recipe(review, OTHER, names[1])]
+        receipt = reset_across_recipes(library, review, recipes, operation=operation, category=category)
+        assert f"2 {category} ingredients across 2 recipes" in receipt.json["message"]
+        assert amounts(library) == expected
+        after = index(library)
+        assert after["recipe_servings"][URL]["servings"] == 8
+        for url in (URL, OTHER):
+            assert changes(after, url) == {k: v for k, v in changes(view, url).items() if v[0] != category}
+        reverse(library, receipt)
+        assert amounts(library) == before
+        undone = index(library)
+        for url in (URL, OTHER):
+            assert changes(undone, url) == changes(view, url)
+
+
+def test_reset_all_changes_requires_a_complete_review_and_undoes_together(rules_app, library):
+    change(library, dict(url=URL, action="add"), dict(url=OTHER, action="add"))
+    set_servings(library, URL, 8)
+    original = amounts(library)
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        saved = edit.load_recipe_output(URL)
+    ingredient(library, URL, "potato", "quantity", value="1")
+    ingredient(library, URL, "crema", "remove")
+    ingredient(library, URL, "milk", "add", value="1/2 cup")
+    first_review = index(library)
+    first = selected_recipe(first_review, URL, "potato", "crema", "milk")
+    # The second recipe had no changes when the user opened the review.
+    ingredient(library, OTHER, "potato", "quantity", value="2")
+    view = index(library)
+    before = amounts(library)
+    second = selected_recipe(view, OTHER, "potato")
+    operation = "reset_all_changes"
+    reset_across_recipes(library, first_review, [first], operation=operation, status=409)
+    reset_across_recipes(library, view, [selected_recipe(view, URL, "milk"), second], operation=operation, status=409)
+    assert amounts(library) == before
+    receipt = reset_across_recipes(library, view, [first, second], operation=operation)
+    assert "4 ingredient changes across 2 recipes" in receipt.json["message"]
+    assert amounts(library) == original
+    restored = index(library)
+    assert restored["recipe_servings"][URL]["servings"] == 8
+    assert not changes(restored) and not changes(restored, OTHER)
+    reverse(library, receipt)
+    assert amounts(library) == before
+    undone = index(library)
+    for url in (URL, OTHER):
+        assert changes(undone, url) == changes(view, url)
+    reverse(library, receipt, "redo")
+    assert amounts(library) == original
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert edit.load_recipe_output(URL) == saved
 
 
 def test_reset_across_recipes_validates_all_selections_and_undoes_together(rules_app, library):

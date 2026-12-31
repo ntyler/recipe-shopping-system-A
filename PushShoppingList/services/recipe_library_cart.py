@@ -269,6 +269,52 @@ def recipe_details(url):
                 ingredient_resets=snapshot["ingredient_resets"])
 
 
+def cart_revision():
+    """Check the inputs to the whole-list totals without rebuilding any rows."""
+    from . import application_data_service as app_data
+    from . import durable_document_runtime_service as durable
+    from . import item_state_service, pantry_service, storage_service
+
+    workspace = durable.active_workspace_identity()[0]
+    versions = []
+    # A second recipe can change the amount to buy for a shared ingredient.
+    for path in (shopping.SHOPPING_LIST_FILE, shopping.SHOPPING_LIST_SELECTIONS_FILE,
+                 urls.RECIPE_INGREDIENTS_FILE, plans.SHOPPING_PLAN_FILE, item_state_service.ITEM_STATE_FILE,
+                 pantry_service.PANTRY_INVENTORY_FILE, storage_service.workspace_data_root() / "shopping_preview_history.json"):
+        try:
+            info = path.stat()
+            versions.append((info.st_mtime_ns, info.st_size, info.st_ino))
+        except FileNotFoundError:
+            versions.append(None)
+    if durable.durable_backend_mode() not in ("json", "shadow"):
+        with app_data.existing_application_read_connection() as db:
+            if db is not None and db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='durable_documents'").fetchone():
+                versions.extend(tuple(row) for row in db.execute("""
+                    SELECT domain, document_key, source_sha256 FROM durable_documents
+                    WHERE workspace_id = ? AND (
+                        (domain = 'shopping' AND document_key IN ('recipe_selections','meal_plan_lists','item_state'))
+                        OR (domain = 'recipes' AND document_key = 'ingredients_index')
+                        OR (domain = 'pantry' AND document_key = 'inventory'))
+                    ORDER BY domain, document_key
+                """, (workspace,)))
+    return shopping_workspace.key(workspace, versions)
+
+
+def dialog_snapshot(url, *, live=False):
+    # Match review's lock order. Never label old lines with a newer revision.
+    with shopping.SHOPPING_LIST_LOCK, urls.url_file_lock, plans.SHOPPING_PLAN_LOCK:
+        result = {"cart_revision": cart_revision()} if live else {}
+        cart = status([{"url": url}])[url]
+        result.update(cart=cart, lines=[])
+        if cart["direct"] or cart["planned"]:
+            result.update(recipe_details(url))
+        if live:
+            result["cart_basis"] = shopping_workspace.key(cart, result["lines"], result.get("ingredient_resets"),
+                                                         result.get("base_serving_count"))
+        return result
+
+
 def _review_rows(state):
     return [row for row in state.get("purchases", [])
             if state["touched"].intersection(history._item_keys(row.get("members") or [row["name"]]))

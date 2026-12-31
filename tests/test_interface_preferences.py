@@ -6,6 +6,7 @@ from pathlib import Path
 from bs4 import BeautifulSoup
 
 from PushShoppingList.services import account_runtime_storage_service as runtime
+from PushShoppingList.services import feedback_service as tickets
 from PushShoppingList.services import interface_preferences_service as prefs
 from PushShoppingList.services import user_account_service as accounts
 from test_account_runtime_storage_service import migrate_accounts, account_record
@@ -163,12 +164,50 @@ def test_job_filters_sync_without_replacing_unrelated_preferences(rules_app):
     assert {k: separate[k] for k in fields} == prefs.JOB_FILTERS
 
 
+def test_ticket_preferences_sync_by_account_and_queue(rules_app, monkeypatch, tmp_path):
+    monkeypatch.setattr(accounts, "ADMIN_EMAIL", "user-a@example.com")
+    monkeypatch.setattr(accounts, "SUPPORT_ADMIN_EMAILS", {"user-a@example.com"})
+    monkeypatch.setattr(tickets, "FEEDBACK_FILE", tmp_path / "feedback.json")
+    desktop, phone = signed_in(rules_app), signed_in(rules_app)
+    other = signed_in(rules_app, "user-b")
+    initial = desktop.get(URL).json
+    fields = dict(feedback_mine_scope="closed", feedback_mine_status="Resolved", feedback_mine_sort="asc",
+                  feedback_mine_category=tickets.FEEDBACK_TYPES[0], feedback_mine_priority="High",
+                  feedback_newest_first=False, feedback_admin_agent="user-a", feedback_admin_routing="waiting")
+    assert save(desktop, initial, **fields).status_code == 200
+    synced = phone.get(URL).json
+    assert {k: synced["preferences"][k] for k in fields} == fields
+    assert synced["preferences"]["feedback_admin_scope"] == "open"
+    assert save(phone, synced, feedback_admin_routing="", job_activity_items="failed").status_code == 200
+    updated = desktop.get(URL).json
+    assert updated["preferences"]["feedback_admin_routing"] == ""
+    assert updated["preferences"]["feedback_mine_status"] == "Resolved"
+    for invalid in ({"feedback_admin_agent": "user-b"}, {"feedback_admin_routing": "ai-resolved"},
+                    {"feedback_admin_status": "Submitted", "feedback_admin_routing": "human"}):
+        assert save(desktop, updated, **invalid).status_code == 400
+    separate = other.get(URL).json
+    assert {k: separate["preferences"][k] for k in prefs.TICKET_FILTERS} == prefs.TICKET_FILTERS
+    assert save(other, separate, feedback_admin_sort="asc").status_code == 403
+    assert save(other, separate, feedback_mine_sort="asc").status_code == 200
+
+    endpoint = "/feedback/assistant/settings?viewer_user_id="
+    assert other.get(endpoint + "user-b").status_code == 403
+    assert desktop.get(endpoint + "user-b").status_code == 403
+    response = phone.get(endpoint + "user-a")
+    assert response.json == {"viewer": "user-a", "settings": tickets.agent.settings({})}
+    assert response.cache_control.private and response.cache_control.no_store
+
+
 def test_reject_invalid_and_conflicting_preferences(rules_app):
     client = signed_in(rules_app)
     config = client.get(URL).json
     for changes in ({"bindings": {"search": "Mod+W"}}, {"bindings": {"home": "Mod+K"}},
                     {"bindings": {"home": "K"}}, {"bindings": {"unknown": ""}},
                     {"enabled": 1}, {"language": "es"}, {"numbers": []}, {"date": "invalid"},
+                    {"feedback_mine_status": "Closed"}, {"feedback_mine_sort": "up"},
+                    {"feedback_mine_scope": "any"}, {"feedback_mine_category": []},
+                    {"feedback_mine_priority": "urgent"}, {"feedback_newest_first": 1},
+                    {"feedback_mine_search": "private search"},
                     {"job_activity_active_only": "false"}, {"job_activity_items": "running"},
                     {"job_activity_date_from": "2026-02-29"}, {"job_activity_date_to": []},
                     {"job_activity_date_from": "2026-03-01", "job_activity_date_to": "2026-02-20"},
@@ -186,6 +225,8 @@ def test_guest_preferences_and_admin_visibility(rules_app, monkeypatch):
     client.get("/guest/start")
     config = client.get(URL).json
     assert config["guest"]
+    assert save(client, config, feedback_newest_first=False).status_code == 403
+    assert save(client, config, management_all_sort="name").status_code == 403
     assert not config["import_local_badges"]
     assert not config["import_local_appearance"]
     assert save(client, config, time="24", hide_ai_inferred_recipe_badges=False,
@@ -209,10 +250,11 @@ def test_guest_preferences_and_admin_visibility(rules_app, monkeypatch):
 
 def test_interface_preferences_in_encrypted_profile(rules_app, tmp_path, monkeypatch):
     record = account_record()
+    monkeypatch.setattr(accounts, "ADMIN_EMAIL", record["email"].lower())
     record["interface_preferences"] = {**prefs.DEFAULTS, "revision": 1, "date": "DD/MM/YYYY"}
     del record["interface_preferences"]["hide_ai_inferred_recipe_badges"]  # Pre-sync record
     del record["interface_preferences"]["appearance"]
-    for key in prefs.JOB_FILTERS:
+    for key in prefs.JOB_FILTERS.keys() | prefs.TICKET_FILTERS.keys() | prefs.MANAGEMENT_FILTERS.keys():
         del record["interface_preferences"][key]
     source, _ = migrate_accounts(monkeypatch, tmp_path, [record])
     before = source.read_bytes()
@@ -221,16 +263,21 @@ def test_interface_preferences_in_encrypted_profile(rules_app, tmp_path, monkeyp
     config = client.get(URL).json
     assert config["preferences"]["date"] == "DD/MM/YYYY"
     assert {k: config["preferences"][k] for k in prefs.JOB_FILTERS} == prefs.JOB_FILTERS
+    assert {k: config["preferences"][k] for k in prefs.TICKET_FILTERS} == prefs.TICKET_FILTERS
+    assert {k: config["preferences"][k] for k in prefs.MANAGEMENT_FILTERS} == prefs.MANAGEMENT_FILTERS
     assert config["preferences"]["hide_ai_inferred_recipe_badges"] is True
     assert config["import_local_badges"]
     assert config["import_local_appearance"]
     assert save(client, config, bindings={"home": "Alt+H"}, hide_ai_inferred_recipe_badges=False,
-                appearance="dark", job_activity_items="passed").status_code == 200
+                appearance="dark", job_activity_items="passed", feedback_mine_sort="asc",
+                management_devices_size="50").status_code == 200
     stored = accounts.load_users()["users"][0]
     assert stored["interface_preferences"]["bindings"]["home"] == "Alt+H"
     assert stored["interface_preferences"]["hide_ai_inferred_recipe_badges"] is False
     assert stored["interface_preferences"]["appearance"] == "dark"
     assert stored["interface_preferences"]["job_activity_items"] == "passed"
+    assert stored["interface_preferences"]["feedback_mine_sort"] == "asc"
+    assert stored["interface_preferences"]["management_devices_size"] == "50"
     assert stored["interface_preferences"]["date"] == "DD/MM/YYYY"
     assert stored["two_factor"] == record["two_factor"]
     assert source.read_bytes() == before
@@ -260,6 +307,21 @@ def test_browser_language_sync(rules_app):
 
 def test_browser_job_activity_sync(rules_app):
     run_preference_sync(rules_app, "job_activity_sync.cjs")
+
+
+def test_browser_feedback_sync(rules_app, tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    monkeypatch.setattr(tickets, "FEEDBACK_FILE", tmp_path / "feedback.json")
+    monkeypatch.setattr(tickets, "queue_support_notification", lambda *args: None)
+    monkeypatch.setattr(accounts, "ADMIN_EMAIL", "user-a@example.com")
+    monkeypatch.setattr(accounts, "SUPPORT_ADMIN_EMAILS", {"user-a@example.com"})
+    tickets.save_feedback_payload({"feedback": [{
+        "feedback_id": "FB-1001", "user": {"user_id": "user-a", "display_name": "Tester"},
+        "feedback_type": "Recipe Issue", "subject": "Recipe imports", "description": "I need help with imports.",
+        "status": "In Progress", "priority": "Normal", "admin_notes": "Which import method are you using?",
+        "created_at": "2026-02-01T10:00:00Z", "updated_at": "2026-02-02T10:00:00Z",
+    }]})
+    run_preference_sync(rules_app, "feedback_sync.cjs")
 
 
 def test_browser_preferences(rules_app, monkeypatch):

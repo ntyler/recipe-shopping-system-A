@@ -1,9 +1,10 @@
 """Read models for the administrator directory. Never serialize account records."""
+import hmac
 import re
 import secrets
 from collections import Counter
 
-from flask import session
+from flask import current_app, session
 
 from PushShoppingList.services import admin_support_service as support
 from PushShoppingList.services import entitlement_service as access
@@ -22,6 +23,14 @@ def csrf_token():
 def valid_token(value):
     token = session.get("admin_csrf")
     return bool(token and isinstance(value, str) and value.isascii() and secrets.compare_digest(token, value))
+
+
+def filter_reference(actor, kind, value):
+    """Keep email addresses and device/session identifiers out of account preferences."""
+    secret = current_app.secret_key
+    key = secret.encode() if isinstance(secret, str) else secret
+    label = f"directory:{actor['user_id']}:{kind}:{value}".encode()
+    return hmac.digest(key, label, "sha256")[:16].hex()
 
 
 def ticket_counts():
@@ -164,4 +173,7 @@ def directory(actor):
             elif support.active_admin(user):
                 row["testing_action"] = "grant_testing"
         rows.append(row)
-    return {"users": rows, "owner": owner, "events": activity(owner)}
+    events = activity(owner)
+    actors = {event["actor"] for event in events if event["actor"]}
+    return {"users": rows, "owner": owner, "events": events,
+            "actor_refs": {name: filter_reference(actor, "actor", name) for name in actors}}

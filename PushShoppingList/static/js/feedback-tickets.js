@@ -32,6 +32,8 @@
 
     const defaultScope = "open";
     const statusScope = status => ["Resolved", "Closed"].includes(status) ? "closed" : "open";
+    const preferences = window.feedbackPreferences;
+    const initialRouting = queue?.querySelector("[data-filter=routing]")?.value ?? "";
 
     function setScope(list, scope) {
         list.querySelectorAll("[data-scope]").forEach(button =>
@@ -80,10 +82,56 @@
         tab.querySelector("span").textContent = rows.length;
         tab.classList.toggle("has-unread", !!list.querySelector(".desk-unread:not([hidden])"));
     }
+    // A User Management drill-down temporarily replaces the queue filters.
+    // Never persist its account ID, searches, drafts, or ticket form fields.
+    function saveFilters(list, changed) {
+        if (!preferences || list.dataset.account) return;
+        const prefix = "feedback_" + list.dataset.deskList + "_";
+        const linked = ["scope", "status", "routing"];
+        const include = key => !changed || key === changed || (linked.includes(changed) && linked.includes(key));
+        const patch = {};
+        if (include("scope")) patch[prefix + "scope"] = list.querySelector("[data-scope][aria-pressed=true]").dataset.scope;
+        for (const field of list.querySelectorAll("select[data-filter]")) {
+            if (include(field.dataset.filter)) patch[prefix + field.dataset.filter] = field.value;
+        }
+        preferences.save(patch);
+    }
+    function applyFilters(list, saved, initialize = false) {
+        if (list.dataset.account) return;
+        const prefix = "feedback_" + list.dataset.deskList + "_";
+        const scope = saved[prefix + "scope"];
+        let changed = list.querySelector("[data-scope][aria-pressed=true]")?.dataset.scope !== scope;
+        if (changed) setScope(list, scope);
+        for (const field of list.querySelectorAll("select[data-filter]")) {
+            const value = saved[prefix + field.dataset.filter] ?? initialRouting;
+            if (field.value === value) continue;
+            field.value = value;
+            if (field.selectedIndex < 0) field.value = ""; // Former staff member
+            changed = true;
+        }
+        // Avoid moving rows under a focused preview when acknowledging our own save.
+        if (initialize || changed) filter(list);
+    }
+    function syncPreferences(saved, initialize = false) {
+        for (const list of lists) applyFilters(list, saved, initialize);
+        if (newestFirst !== saved.feedback_newest_first) {
+            newestFirst = saved.feedback_newest_first;
+            const article = thread.querySelector(".desk-ticket");
+            if (article) reverseConversation(article);
+        }
+    }
+    function resetFilters(list) {
+        delete list.dataset.account;
+        const label = list.querySelector("[data-account-filter]");
+        if (label) label.hidden = true;
+        setScope(list, defaultScope);
+        list.querySelectorAll("[data-filter]").forEach(el => { el.value = el.dataset.filter === "sort" ? "desc" : ""; });
+        filter(list);
+    }
     for (const list of lists) {
         window.interfaceFormats?.localizeTimes(list);
         updateTimes(list);
-        filter(list);
+        if (!preferences) filter(list);
         const toggle = list.querySelector("[data-filter-toggle]");
         const refine = list.querySelector(".desk-refine");
         toggle.onclick = () => {
@@ -101,6 +149,7 @@
                 }
                 setScope(list, button.dataset.scope);
                 filter(list);
+                saveFilters(list, "scope");
             };
         });
         list.addEventListener("input", event => {
@@ -114,31 +163,83 @@
                 setScope(list, statusScope(status.value));
             }
             filter(list);
+            if (event.target.matches("select[data-filter]")) saveFilters(list, event.target.dataset.filter);
         });
         list.querySelector("[data-reset]").onclick = () => {
-            delete list.dataset.account;
-            const label = list.querySelector("[data-account-filter]");
-            if (label) label.hidden = true;
-            setScope(list, defaultScope);
-            list.querySelectorAll("[data-filter]").forEach(el => { el.value = el.dataset.filter === "sort" ? "desc" : ""; });
-            filter(list);
+            const temporary = Boolean(list.dataset.account);
+            resetFilters(list);
+            if (temporary && preferences) applyFilters(list, preferences.read());
+            else saveFilters(list);
         };
+    }
+    if (preferences) {
+        syncPreferences(preferences.read(), true);
+        desk.addEventListener("ticket-filters:sync", event => syncPreferences(event.detail));
     }
 
     const config = queue?.querySelector("[data-config]");
+    let refreshSupportSettings;
     if (config) {
         const toggle = queue.querySelector("[data-support-toggle]");
+        const button = config.querySelector('[type="submit"]');
+        const message = config.querySelector("[data-save-result]");
+        const guides = [...config.querySelectorAll("[name=guide]")];
+        const readForm = () => ({
+            mode: config.elements.mode.value,
+            limit: Number(config.elements.limit.value),
+            disabled: guides.filter(el => !el.checked).map(el => el.value),
+        });
+        const signature = ({mode, limit, disabled}) => JSON.stringify([mode, limit, [...disabled].sort()]);
+        let saved = signature(readForm());
+        let requestId = 0;
+        function updateMode(value) {
+            const mode = toggle.querySelector("[data-ai-mode]");
+            if (mode.textContent !== "Unavailable") {
+                mode.textContent = [...config.elements.mode.options].find(option => option.value === value).textContent;
+                intake.querySelector("[data-ai-consent]").hidden = value === "off";
+            }
+        }
+        // These rules are shared by staff, separate from personal account preferences.
+        // Never replace an unsaved edit or accept a read started before a local save.
+        refreshSupportSettings = async () => {
+            if (document.hidden || queue.closest("[hidden]") || button.disabled) return;
+            const id = ++requestId;
+            const viewer = document.body.dataset.userId;
+            const url = new URL(config.action);
+            url.searchParams.set("viewer_user_id", viewer);
+            try {
+                const response = await fetch(url, {cache:"no-store"});
+                if (!response.ok) return;
+                const result = await response.json();
+                if (id !== requestId || result.viewer !== viewer) return;
+                const next = result.settings;
+                if (signature(next) === saved) return;
+                if (signature(readForm()) !== saved) {
+                    message.textContent = "Support settings changed elsewhere. Reload to see them or save to replace them.";
+                    return;
+                }
+                config.elements.mode.value = next.mode;
+                config.elements.limit.value = next.limit;
+                for (const guide of guides) guide.checked = !next.disabled.includes(guide.value);
+                saved = signature(readForm());
+                updateMode(next.mode);
+                message.textContent = "Support settings updated.";
+            } catch { /* Keep the current form until the next refresh. */ }
+        };
+        document.addEventListener("visibilitychange", refreshSupportSettings);
+        for (const event of ["focus", "online", "pageshow"]) window.addEventListener(event, refreshSupportSettings);
+        setInterval(refreshSupportSettings, 60000);
         toggle.onclick = () => {
             config.hidden = !config.hidden;
             toggle.setAttribute("aria-expanded", String(!config.hidden));
+            if (!config.hidden) refreshSupportSettings();
         };
         config.addEventListener("submit", async event => {
             event.preventDefault();
-            const button = config.querySelector('[type="submit"]');
             if (button.disabled) return;
-            const message = config.querySelector("[data-save-result]");
+            requestId++;
             const data = new FormData(config);
-            const selected = config.elements.mode.selectedOptions[0].textContent;
+            const submitted = readForm();
             button.disabled = true;
             message.textContent = "Saving…";
             try {
@@ -148,11 +249,8 @@
                     message.textContent = result.errors.join(" ");
                     return;
                 }
-                const mode = toggle.querySelector("[data-ai-mode]");
-                if (mode.textContent !== "Unavailable") {
-                    mode.textContent = selected;
-                    intake.querySelector("[data-ai-consent]").hidden = data.get("mode") === "off";
-                }
+                saved = signature(submitted);
+                updateMode(submitted.mode);
                 message.textContent = "Settings saved.";
             } catch {
                 message.textContent = "Could not save settings. Please try again.";
@@ -180,6 +278,7 @@
         intake.hidden = detail || view !== "new";
         thread.hidden = !detail;
         if (!detail) updateTimes(desk);
+        if (!detail && view === "admin") refreshSupportSettings?.();
         alert.hidden = true;
     }
     function switchView(view, update = true) {
@@ -329,12 +428,14 @@
     }
 
     function route(target, refreshTicket = false) {
+        preferences?.refresh();
         const match = /^(admin-)?feedback-([a-zA-Z0-9_-]+)$/.exec(target);
         if (match) {
             const view = match[1] ? "admin" : "mine";
             if (refreshTicket || thread.firstElementChild?.id !== target) openTicket(match[2], view);
             else resume();
         } else if (!thread.hidden) switchView(current, false);
+        else if (current === "admin") refreshSupportSettings?.();
     }
     function resume() {
         const article = thread.querySelector(".desk-ticket");
@@ -345,7 +446,7 @@
         if (!queue) return;
         openSettingsSection("feedback-support", {targetId:"settingsFeedbackPanel"});
         switchView("admin", false);
-        queue.querySelector("[data-reset]").click();
+        resetFilters(queue);
         const label = queue.querySelector("[data-account-filter]");
         const assigned = kind === "assigned";
         queue.dataset.account = user.id;
@@ -435,6 +536,7 @@
         if (button.hasAttribute("data-order")) {
             newestFirst = !newestFirst;
             reverseConversation(button.closest(".desk-ticket"));
+            preferences?.save({feedback_newest_first:newestFirst});
         }
         if (button.hasAttribute("data-view-ticket")) {
             const id = button.closest("[data-feedback-ticket]").dataset.ticket;

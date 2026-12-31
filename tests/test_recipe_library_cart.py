@@ -251,6 +251,7 @@ def test_cart_preferences_new_database_workspace(rules_app, tmp_path, monkeypatc
     from PushShoppingList.services import durable_document_runtime_service as runtime
     from PushShoppingList.services import recipe_cart_preferences as preferences
     from PushShoppingList.services import recipe_master_data_service as master
+    from PushShoppingList.services.recipe_library_cart import cart_revision
     from test_durable_document_runtime_service import installed_database
 
     database = installed_database(tmp_path)
@@ -259,13 +260,109 @@ def test_cart_preferences_new_database_workspace(rules_app, tmp_path, monkeypatc
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"
         assert preferences.read(URL) == {}
+        before = cart_revision()
         preferences.update(dict(url=URL, changes=dict(expanded=["added", "changed"])))
         preferences.update(dict(url=URL, changes=dict(selected=[])))
         assert preferences.read(URL) == dict(expanded=["added", "changed"], selected=[])
         assert not preferences._FILE.exists()
+        assert cart_revision() == before
+        plans._save({"lists": []})
+        assert cart_revision() != before
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-b"
         assert preferences.read(URL) == {}
+
+
+def test_live_cart_snapshot_tracks_commits_and_shared_totals(rules_app, library):
+    change(library, dict(url=URL, action="add"))
+    tablet = rules_app.test_client()
+    with tablet.session_transaction() as state:
+        state["user_id"] = "user-a"
+    initial = tablet.get(CART, query_string=dict(recipe_url=URL)).json
+    endpoint = CART + "/preferences"
+    params = dict(recipe_url=URL, cart_revision=initial["cart_revision"])
+    first = tablet.get(endpoint, query_string=params)
+    assert first.json["cart_revision"] == initial["cart_revision"]
+    assert "lines" not in first.json
+    headers = {"If-None-Match":first.headers["ETag"]}
+    library.post(CART + "/review", json=dict(recipes=[dict(url=URL, action="adjust", quantity=2)]))
+    assert tablet.get(endpoint, query_string=params, headers=headers).status_code == 304
+    change(library, dict(url=OTHER, action="add"))
+    shared = tablet.get(endpoint, query_string=params, headers=headers).json
+    assert shared["cart_revision"] != params["cart_revision"]
+    assert shared["lines"] != initial["lines"]
+    assert shared["lines"] == tablet.get(CART, query_string=dict(recipe_url=URL)).json["lines"]
+    params["cart_revision"] = shared["cart_revision"]
+    change(library, dict(url=URL, action="adjust", quantity=2))
+    adjusted = tablet.get(endpoint, query_string=params).json
+    assert adjusted["cart"]["quantity"] == 2
+    params["cart_revision"] = adjusted["cart_revision"]
+    removed = change(library, dict(url=URL, action="remove"))
+    empty = tablet.get(endpoint, query_string=params).json
+    assert not empty["cart"]["direct"] and empty["lines"] == []
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        reverse_shopping_action(dict(operation_id=removed["operation_id"], direction="undo"))
+    params["cart_revision"] = empty["cart_revision"]
+    assert tablet.get(endpoint, query_string=params).json["lines"] == adjusted["lines"]
+    with tablet.session_transaction() as state:
+        state["user_id"] = "user-b"
+    assert tablet.get(endpoint, query_string=dict(params, viewer_user_id="user-a")).status_code == 403
+    assert tablet.get(endpoint, query_string=params).json["lines"] == []
+
+
+def test_live_drafts_are_private_temporary_and_never_apply(rules_app, library, monkeypatch):
+    from PushShoppingList.services import recipe_cart_preferences as preferences
+    change(library, dict(url=URL, action="add"))
+    device = rules_app.test_client()
+    with device.session_transaction() as state:
+        state["user_id"] = "user-a"
+
+    def details(client, url=URL):
+        return client.get(CART, query_string=dict(recipe_url=url)).json
+
+    before = details(library)
+    headers = {"X-CSRF-Token": before["quantity_csrf"]}
+    endpoint = CART + "/draft"
+    selection = dict(action="adjust", quantity=1.5, edits=[dict(operation="add", name="Mint", value="1 cup")],
+                     field=dict(kind="add", name="Basil", value="1/"))
+    body = dict(url=URL, cart_revision=before["cart_revision"], basis=before["cart_basis"],
+                previous=None, state=selection)
+    assert library.post(endpoint, json=body).status_code == 403
+    assert library.post(endpoint + "?viewer_user_id=user-b", json=body, headers=headers).status_code == 403
+    for bad in (dict(quantity=-1), dict(edits=[dict(operation="apply")]), dict(field={"kind":"total"}),
+                dict(field=dict(kind="add", name="A" * 141, value="")), dict(token="bad")):
+        invalid = dict(body, state={**selection, **bad})
+        assert library.post(endpoint, json=invalid, headers=headers).status_code == 400
+    draft = library.post(endpoint, json=body, headers=headers).json["draft"]
+    assert draft["state"] == selection
+    assert details(device)["draft"] == draft
+    assert details(device, OTHER)["draft"] is None
+    watch = device.get(CART + "/preferences", query_string=dict(recipe_url=URL, cart_revision=body["cart_revision"]))
+    assert watch.json["draft"] == draft and "lines" not in watch.json
+    assert library.post(CART + "/preferences", json=dict(url=URL, changes=dict(expanded=["added"])),
+                        headers=headers).status_code == 200
+    after = details(device)
+    for name in ("cart_revision", "cart", "lines", "ingredient_resets", "cart_basis"):
+        assert after[name] == before[name]
+    assert after["draft"] == draft
+    stale = library.post(endpoint, json=dict(body, state=dict(selection, quantity=2)), headers=headers).json
+    assert stale["conflict"] and stale["draft"] == draft
+    with device.session_transaction() as state:
+        state["user_id"] = "user-b"
+    assert details(device)["draft"] is None
+    cleared = library.post(endpoint, json=dict(body, previous=draft["id"], state=None), headers=headers).json
+    assert cleared["draft"] is None and details(library)["draft"] is None
+    assert library.post(endpoint, json=body, headers=headers).json["draft"]
+    request = dict(recipes=[dict(url=URL, action="adjust", quantity=1.5)],
+                   ingredient_changes=selection["edits"])
+    review = library.post(CART + "/review", json=request, headers=headers).json
+    # The cart token is still valid, but the user cleared and restarted the draft.
+    save = dict(request, token=review["token"], draft_id=draft["id"])
+    assert library.post(CART + "/apply", json=save, headers=headers).status_code == 409
+    assert details(library)["cart"] == before["cart"]
+    monkeypatch.setattr(preferences, "time", lambda: draft["expires"] + 60)
+    assert details(library)["draft"] is None
 
 
 def _cart_with_changes(rules_app, library):
@@ -297,10 +394,7 @@ def _cart_with_changes(rules_app, library):
     return url, original
 
 
-def test_cart_preferences_sync_between_devices(rules_app, library):
-    url, _ = _cart_with_changes(rules_app, library)
-    before = library.get(CART, query_string=dict(recipe_url=url)).json
-    cilantro = next(item for item in before["ingredient_resets"] if item["name"] == "Cilantro")
+def _two_cart_devices(rules_app, library, url, **options):
     phone = rules_app.test_client()
     with phone.session_transaction() as state:
         state["user_id"] = "user-a"
@@ -309,10 +403,29 @@ def test_cart_preferences_sync_between_devices(rules_app, library):
         return {"name": cookie.key, "value": cookie.value}
     script = Path(__file__).with_name("browser") / "recipe_cart_preferences.cjs"
     result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {
-        "desktop": credentials(library), "phone": credentials(phone),
-        "url": url, "legacy": [[cilantro["quantity_id"], cilantro["status"]]],
+        "desktop": credentials(library), "phone": credentials(phone), "url": url, **options,
     })
     assert not result["errors"]
+
+
+def test_live_cart_changes_between_devices(rules_app, library):
+    url, original = _cart_with_changes(rules_app, library)
+    _two_cart_devices(rules_app, library, url, liveCart=True)
+    after = library.get(CART, query_string=dict(recipe_url=url)).json
+    assert after["draft"] is None
+    assert after["cart"]["quantity"] == 1.5
+    assert {row["name"] for row in after["lines"]} == {
+        "Shrimp", "Mint", "Fresh orange juice", "Calamari rings", "Lemon juice"}
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert edit.load_recipe_output(url) == original
+
+
+def test_cart_preferences_sync_between_devices(rules_app, library):
+    url, _ = _cart_with_changes(rules_app, library)
+    before = library.get(CART, query_string=dict(recipe_url=url)).json
+    cilantro = next(item for item in before["ingredient_resets"] if item["name"] == "Cilantro")
+    _two_cart_devices(rules_app, library, url, legacy=[[cilantro["quantity_id"], cilantro["status"]]])
     after = library.get(CART, query_string=dict(recipe_url=url)).json
     assert after["reset_preferences"] == dict(expanded=[], selected=[])
     for field in ("cart", "lines", "ingredient_resets"):

@@ -5361,14 +5361,18 @@ def _attach_cart_preferences(result, url):
     from PushShoppingList.services import recipe_cart_preferences
     if active_user_id() and not is_guest_session():
         try:
-            result["reset_preferences"] = recipe_cart_preferences.read(url)
+            if result.get("cart_basis"):
+                result.update(recipe_cart_preferences.read_dialog(url))
+            else:
+                result["reset_preferences"] = recipe_cart_preferences.read(url)
             result["quantity_csrf"] = user_management_service.csrf_token()
         except (OSError, RuntimeError, ValueError):
             current_app.logger.warning("Unable to read cart preferences", exc_info=True)
 
 
+@recipe_bp.post("/api/recipe-library/cart/draft", defaults={"draft": True})
 @recipe_bp.route("/api/recipe-library/cart/preferences", methods=["GET", "POST"])
-def recipe_library_cart_preferences():
+def recipe_library_cart_preferences(draft=False):
     from PushShoppingList.routes.main_routes import validate_master_data_viewer_scope
     from PushShoppingList.services import recipe_cart_preferences
     validate_master_data_viewer_scope()
@@ -5378,12 +5382,23 @@ def recipe_library_cart_preferences():
         if request.method == "POST":
             if not user_management_service.valid_token(request.headers.get("X-CSRF-Token")):
                 return jsonify(ok=False, error="Refresh the page to check your account."), 403
-            saved = recipe_cart_preferences.update(request.get_json(silent=True))
-            response = jsonify(ok=True, reset_preferences=saved)
+            body = request.get_json(silent=True)
+            if draft:
+                response = jsonify(ok=True, **recipe_cart_preferences.update_draft(body))
+            else:
+                response = jsonify(ok=True, reset_preferences=recipe_cart_preferences.update(body))
         else:
+            from PushShoppingList.services import recipe_library_cart
+            url = request.args.get("recipe_url")
+            revision = request.args.get("cart_revision")
             previous = request.if_none_match
-            saved, version = recipe_cart_preferences.watch(request.args.get("recipe_url"), previous)
-            response = Response(status=304) if previous.contains(version) else jsonify(ok=True, reset_preferences=saved)
+            state, version = recipe_cart_preferences.watch(
+                url, previous, cart_revision=recipe_library_cart.cart_revision if revision else None)
+            if revision and revision != state["cart_revision"]:
+                state.update(recipe_library_cart.dialog_snapshot(url, live=True))
+                response = jsonify(ok=True, **state)
+            else:
+                response = Response(status=304) if previous.contains(version) else jsonify(ok=True, **state)
             response.set_etag(version)
     except ValueError as error:
         return jsonify(ok=False, error=str(error)), 400
@@ -5405,12 +5420,11 @@ def recipe_library_cart_status():
         url = request.args["recipe_url"].strip()
         if not url:
             return jsonify(ok=False, error="Choose a recipe."), 400
-        cart = recipe_library_cart.status([{"url": url}])[url]
-        details = recipe_library_cart.recipe_details(url) if cart["direct"] or cart["planned"] else {"lines": []}
+        details = recipe_library_cart.dialog_snapshot(url, live=bool(active_user_id() and not is_guest_session()))
         _attach_cart_preferences(details, url)
         if any(line.get("edit") for line in details["lines"]):
             details["quantity_csrf"] = user_management_service.csrf_token()
-        response = jsonify(ok=True, cart=cart, **details)
+        response = jsonify(ok=True, **details)
         response.headers["Cache-Control"] = "private, no-store"
         return response
     # Before the library mounts, the dashboard only displays the first four recipes.
@@ -5429,12 +5443,12 @@ def recipe_library_cart_status():
 def recipe_library_cart_action(action):
     from PushShoppingList.routes.main_routes import validate_master_data_viewer_scope, validate_collection_selection
     validate_master_data_viewer_scope()
-    from PushShoppingList.services import recipe_library_cart, workspace_history
+    from PushShoppingList.services import recipe_cart_preferences, recipe_library_cart, workspace_history
     from PushShoppingList.services.recipe_preview_service import RecipePreviewError
     if action not in ("review", "apply"):
         abort(404)
     body = request.get_json(silent=True)
-    if isinstance(body, dict) and ("quantity_changes" in body or "ingredient_changes" in body):
+    if isinstance(body, dict) and ("quantity_changes" in body or "ingredient_changes" in body or "draft_id" in body):
         if not user_management_service.valid_token(request.headers.get("X-CSRF-Token")):
             return jsonify(ok=False, error="Refresh the page to check your account."), 403
     try:
@@ -5442,12 +5456,18 @@ def recipe_library_cart_action(action):
     except ValueError as error:
         return jsonify(ok=False, error=str(error)), 409
     try:
-        result = recipe_library_cart.review(body, commit=action == "apply")
+        if action == "apply" and isinstance(body, dict) and "draft_id" in body:
+            if not active_user_id() or is_guest_session() or not current_public_user():
+                abort(403)
+            result = recipe_cart_preferences.apply_draft(body)
+        else:
+            result = recipe_library_cart.review(body, commit=action == "apply")
         if action == "review" and body.get("include_reset_preferences") and len(body["recipes"]) == 1:
             _attach_cart_preferences(result, body["recipes"][0]["url"])
         if action == "review" and any(line.get("edit") for line in result["lines"]):
             result["quantity_csrf"] = user_management_service.csrf_token()
         if result.get("operation_id"):
+            recipe_cart_preferences.notify_cart_change()
             workspace_history.record("shopping", "current", "Current shopping list",
                                      "Update recipe ingredients in cart", {"operation": result["operation_id"]})
         return jsonify(result)

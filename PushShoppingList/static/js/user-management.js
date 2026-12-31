@@ -24,6 +24,7 @@
     const devices = find("[data-devices]");
     const support = find("[data-support]");
     const account = support.querySelector("select");
+    const preferences = window.managementPreferences;
     let deviceRequest, destination;
     const size = 10;
     let data, selected, action, loading, saving;
@@ -344,6 +345,68 @@
         showFilters(false);
     }
     const deviceField = selector => devices.querySelector(selector);
+    // Only fields declared in the account preference schema can be synced.
+    // Navigation, searches and the contents of an account review stay local.
+    function viewPreferences() {
+        const prefix = "management_" + view + "_";
+        return Object.entries(preferences?.read() || {})
+            .filter(([key]) => key.startsWith(prefix))
+            .map(([key, value]) => ({
+                key, value, name:key === "management_devices_only" ? "devices" : key.slice(prefix.length),
+            }));
+    }
+    function preferenceField(name) {
+        if (view === "devices") {
+            if (name === "size") return deviceField("[data-device-size]");
+            return deviceField("[data-device-controls]")?.elements.namedItem(name);
+        }
+        return name === "sort" ? sort : filters.querySelector('[data-key="' + name + '"]');
+    }
+    function saveFilters(changed) {
+        if (!preferences || scopedReview) return;
+        const changes = {};
+        for (const {key, name, value} of viewPreferences()) {
+            if (changed && changed !== name) continue;
+            const field = preferenceField(name);
+            if (!field) continue;
+            const next = name === "actor" || name === "account"
+                ? field.selectedOptions[0]?.dataset.ref || "" : field.value;
+            if (value !== next) changes[key] = next;
+        }
+        // Selecting a guest session clears the account type and vice versa.
+        // Keep the pair together when rebasing a save from a different device.
+        if ("management_devices_type" in changes || "management_devices_guest" in changes) {
+            changes.management_devices_type = preferenceField("type").value;
+            changes.management_devices_guest = preferenceField("guest").value;
+        }
+        if (Object.keys(changes).length) preferences.save(changes);
+    }
+    function applyFilters() {
+        if (!preferences || scopedReview) return false;
+        let changed = false;
+        for (const {name, value} of viewPreferences()) {
+            const field = preferenceField(name);
+            if (!field) continue;
+            const next = name === "actor" || name === "account"
+                ? [...field.options].find(option => option.dataset.ref === value)?.value || "" : value;
+            if (field.value === next) continue;
+            const previous = field.value;
+            field.value = next;
+            if (field.selectedIndex === -1) field.value = "";
+            if (field.value !== previous) changed = true;
+        }
+        return changed;
+    }
+    root.addEventListener("management-filters:sync", () => {
+        if (!data || scopedReview) return;
+        const changed = applyFilters();
+        if (view === "devices") {
+            if (!root.hidden && (changed || !deviceField("[data-device-controls]"))) loadDevices(1);
+        } else if (changed) {
+            page = 0;
+            render();
+        }
+    });
     const chips = {
         devices:["devices","1"], active:["activity","active"], inactive:["activity","inactive"],
         registered:["type","registered"], guest:["type","guest"], expired:["guest","expired"],
@@ -370,8 +433,10 @@
     function deviceQuery(nextPage) {
         const params = new URLSearchParams();
         const controls = deviceField("[data-device-controls]");
-        if (!controls) return params;
-        for (const [key, value] of new FormData(controls)) {
+        // Send the saved filters with the first request, before the form has loaded.
+        const fields = controls ? new FormData(controls) :
+            viewPreferences().map(({name, value}) => [name === "account" ? "account_ref" : name, value]);
+        for (const [key, value] of fields) {
             if (!value) continue;
             if (key.endsWith("_from") || key.endsWith("_until")) {
                 const midnight = new Date(value + "T00:00:00");
@@ -379,8 +444,8 @@
                 if (Number.isFinite(+midnight)) params.set(key, midnight.toISOString());
             } else params.set(key, value);
         }
-        params.set("page", nextPage ?? deviceField("[data-device-results]").dataset.currentPage);
-        params.set("size", deviceField("[data-device-size]").value);
+        params.set("page", nextPage ?? deviceField("[data-device-results]")?.dataset.currentPage ?? 1);
+        if (controls) params.set("size", deviceField("[data-device-size]").value);
         return params;
     }
     function markDeviceFilters(params) {
@@ -424,8 +489,11 @@
                 }
                 deviceField("[data-device-status-filter-count]").textContent = reports.querySelector("[data-device-status-filter-count]").textContent;
                 deviceField("[data-device-results]").replaceWith(reports.querySelector("[data-device-results]"));
-            } else devices.replaceChildren(reports);
-            markDeviceFilters(params);
+            } else {
+                devices.replaceChildren(reports);
+                applyFilters();
+            }
+            markDeviceFilters(deviceQuery());
             formatDeviceTimes();
             initGuestCountdowns();
             if (moveFocus) {
@@ -461,6 +529,7 @@
         const fields = deviceField("[data-device-controls]").elements;
         if (target.name === "guest" && target.value) fields.type.value = "";
         if (target.name === "type") fields.guest.value = "";
+        saveFilters(target.hasAttribute("data-device-size") ? "size" : target.name);
         loadDevices(1, target.hasAttribute("data-device-size"));
     });
     devices.addEventListener("click", async event => {
@@ -485,6 +554,7 @@
             controls.elements.sort.value = order;
             const filter = chips[btn.dataset.deviceChip];
             if (filter) controls.elements[filter[0]].value = filter[1];
+            saveFilters();
             loadDevices(1);
         } else if (btn.dataset.devicePage) {
             loadDevices(btn.dataset.devicePage, true);
@@ -535,13 +605,15 @@
         accountFilter.hidden = !review;
         find("[data-filter-target]").textContent = review ? "Activity for " + review.user.name : "";
     }
-    function choose(key, review = null) {
+    function choose(key, review = null, clear = false) {
         setAccountScope(review);
         message.textContent = "";
         reset();
         view = ["active","inactive","pending"].includes(key) ? "all" : key;
         if (key !== view) find('[data-key="state"]').value = key;
         find('[data-key="sources"] option[value="User"]').disabled = view === "admins";
+        if (clear) saveFilters();
+        else applyFilters();
         const events = view === "events" || view === "support";
         const reports = view === "devices";
         sort.hidden = find("[data-users]").hidden = find(".um-key").hidden = events || reports;
@@ -594,7 +666,7 @@
             if (btn.firstElementChild) btn.firstElementChild.textContent = counts[btn.dataset.view];
         }
         refine.querySelector("span").textContent = keys.length || "";
-        find("[data-clear]").hidden = !query && !keys.length;
+        find("[data-clear]").hidden = !query && !keys.length && sort.value === "login";
         if (view === "devices") {
             find("[data-directory] > .um-pages").hidden = true;
             return;
@@ -634,6 +706,7 @@
     }
     async function refresh(note = "") {
         if (loading) return;
+        preferences?.refresh();
         loading = true;
         find("[data-refresh]").disabled = true;
         directory.inert = true;
@@ -648,11 +721,14 @@
                 const value = select.value;
                 select.length = 1;
                 for (const option of [...new Set(data.events.map(e => e[key]))].filter(Boolean).sort()) {
-                    select.add(new Option(option,option));
+                    const item = new Option(option,option);
+                    if (key === "actor") item.dataset.ref = data.actor_refs[option];
+                    select.add(item);
                 }
                 select.value = value;
                 if (select.selectedIndex < 0) select.value = "";
             }
+            if (applyFilters()) page = 0;
             if (view === "support") filterAccounts();
             if (view === "devices") loadDevices();
             else devices.replaceChildren();
@@ -730,6 +806,7 @@
     };
     find("[data-remove-account]").onclick = () => {
         setAccountScope(null);
+        applyFilters();
         page = 0;
         render();
         search.focus();
@@ -750,10 +827,16 @@
         if (root.hidden && scopedReview) setAccountScope(null);
     }).observe(root, {attributes:true, attributeFilter:["hidden"]});
     all("[data-close]").forEach(btn => btn.onclick = () => btn.closest("dialog").close());
-    all("[data-summary],[data-view]").forEach(btn => btn.onclick = () => choose(btn.dataset.summary || btn.dataset.view));
+    all("[data-summary]").forEach(btn => btn.onclick = () => choose(btn.dataset.summary, null, true));
+    all("[data-view]").forEach(btn => btn.onclick = () => choose(btn.dataset.view));
     refine.onclick = () => showFilters(filters.hidden);
-    find("[data-clear]").onclick = () => choose(view, scopedReview);
-    search.oninput = sort.onchange = filters.onchange = () => { page = 0; render(); };
+    find("[data-clear]").onclick = () => choose(view, scopedReview, true);
+    search.oninput = () => { page = 0; render(); };
+    sort.onchange = filters.onchange = event => {
+        page = 0;
+        render();
+        saveFilters(event.target === sort ? "sort" : event.target.dataset.key);
+    };
     all("[data-page]").forEach(btn => btn.onclick = () => {
         page += Number(btn.dataset.page);
         render();

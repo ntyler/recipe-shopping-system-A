@@ -319,13 +319,8 @@ function bindCookbookRestaurantInfo(info, data, ui, onChange) {
         }
     }
 
-    async function readSource(view, endpoint = restaurantUrl) {
-        const url = new URL(endpoint, document.baseURI);
-        if (view) url.searchParams.set("view", view);
-        if (restaurantId) url.searchParams.set("id", restaurantId);
-        const result = await (await cookbookRequest(url, "GET")).json();
-        if (result.linkedId !== linkedId) throw new Error("The cookbook link changed. Refresh and try again.");
-        return {result, url};
+    function readSource(view, endpoint = restaurantUrl) {
+        return readCookbookRestaurantSource(endpoint, restaurantId, linkedId, view);
     }
 
     async function loadSource(source, title, show) {
@@ -359,7 +354,11 @@ function bindCookbookRestaurantInfo(info, data, ui, onChange) {
         options.append(status);
         // Share one read-only preview per opening. Confirmation still rechecks its revision.
         let preview = readSource("", applyRestaurantUrl);
-        const applyAll = () => previewAssignment(preview);
+        const applyAll = () => previewCookbookAssignment(ui, data.book, settings, {
+            preview, back:showInfo, onChange:result => {
+                if (info.onclick === showInfo) onChange(result);
+            },
+        });
         const apply = button("Apply to all recipes", applyAll);
         apply.hidden = !data.book.count;
         options.append(apply);
@@ -455,7 +454,7 @@ function bindCookbookRestaurantInfo(info, data, ui, onChange) {
             for (const {check} of rows) check.checked = false;
             syncSelection();
         });
-        selectAll.title = "Select all recipes matching the search, link status and menu category";
+        selectAll.title = "Select all recipes matching the search, link statuses and menu categories";
         clear.title = "Clear all selections, including hidden recipes";
         actions.append(selectAll, clear);
         const empty = element("span", "No matching recipes.");
@@ -470,60 +469,68 @@ function bindCookbookRestaurantInfo(info, data, ui, onChange) {
             heading.textContent = shown + (selected.length ? " · " + selected.length + " selected" : "");
             changeSelection(selected);
         }
-        const filters = element("div", null, "cb-link-filters");
-        function dropdown(label, choices) {
-            const select = element("select");
-            select.setAttribute("aria-label", label);
-            for (const [value, text] of choices) select.add(new Option(text, value));
-            select.onchange = filterRows;
-            const counts = new Map();
-            return {
-                select,
-                count(value) {
-                    counts.set("", (counts.get("") || 0) + 1);
-                    counts.set(value, (counts.get(value) || 0) + 1);
-                },
-                update() {
-                    choices.forEach(([value, text], index) => {
-                        select.options[index].textContent = text + " (" + (counts.get(value) || 0) + ")";
-                    });
-                    counts.clear();
-                },
-            };
-        }
-        const status = dropdown("Restaurant link status", [
-            ["", "All statuses"], ["assign", "No restaurant"],
-            ["replace", "Different restaurant"], ["sync", "Needs syncing"],
-        ]);
-        const categories = [...new Set(rows.map(row => row.category))];
-        const category = dropdown("Menu category", [
-            ["", "All categories"], ...categories.map(name => [name, name]),
-        ]);
         const search = element("input");
         if (unlinked.length > 6) {
             search.type = "search";
             search.placeholder = "Find a recipe to review";
             search.setAttribute("aria-label", search.placeholder);
             search.oninput = filterRows;
-            filters.append(search);
+            details.append(search);
         }
-        filters.append(status.select, category.select);
-        details.append(filters, actions, empty, list);
+        function addFilter(label, className, choices) {
+            const group = element("div", null, "cb-link-filters " + className);
+            group.setAttribute("role", "group");
+            group.setAttribute("aria-label", label);
+            const active = new Set();
+            const buttons = choices.map(([value, text]) => {
+                const toggle = button(null, () => {
+                    if (!value) active.clear();
+                    else if (active.has(value)) active.delete(value);
+                    else active.add(value);
+                    filterRows();
+                });
+                group.append(toggle);
+                return {value, text, toggle};
+            });
+            details.append(group);
+            return {
+                matches: value => !active.size || active.has(value),
+                update(counts) {
+                    for (const {value, text, toggle} of buttons) {
+                        toggle.textContent = text + " (" + (counts.get(value) || 0) + ")";
+                        toggle.setAttribute("aria-pressed", String(value ? active.has(value) : !active.size));
+                    }
+                },
+            };
+        }
+        const statuses = addFilter("Restaurant link statuses", "cb-link-statuses", [
+            ["", "All statuses"], ["assign", "No restaurant"],
+            ["replace", "Different restaurant"], ["sync", "Needs syncing"],
+        ]);
+        const sections = [...new Set(rows.map(row => row.category))];
+        const categories = addFilter("Menu categories", "cb-link-categories", [
+            ["", "All categories"], ...sections.map(name => [name, name]),
+        ]);
+        details.append(actions, empty, list);
+        function count(counts, value) {
+            counts.set("", (counts.get("") || 0) + 1);
+            counts.set(value, (counts.get(value) || 0) + 1);
+        }
         function filterRows() {
             const query = normalize(search.value);
-            const reason = status.select.value;
-            const section = category.select.value;
+            const statusCounts = new Map();
+            const categoryCounts = new Map();
             for (const row of rows) {
                 const matches = row.text.includes(query);
-                const inStatus = !reason || row.dish.reason === reason;
-                const inCategory = !section || row.category === section;
-                // Each dropdown counts the matches available under the other filters.
-                if (matches && inCategory) status.count(row.dish.reason);
-                if (matches && inStatus) category.count(row.category);
+                const inStatus = statuses.matches(row.dish.reason);
+                const inCategory = categories.matches(row.category);
+                // Each group counts matches under the search and the other group's filters.
+                if (matches && inCategory) count(statusCounts, row.dish.reason);
+                if (matches && inStatus) count(categoryCounts, row.category);
                 row.item.hidden = !(matches && inStatus && inCategory);
             }
-            status.update();
-            category.update();
+            statuses.update(statusCounts);
+            categories.update(categoryCounts);
             syncSelection();
         }
         filterRows();
@@ -578,59 +585,6 @@ function bindCookbookRestaurantInfo(info, data, ui, onChange) {
         back.focus();
     }
 
-    function previewAssignment(source = readSource("", applyRestaurantUrl)) {
-        loadSource(source, "Apply to all recipes", ({restaurant, summary, revision}, url) => {
-            const {total, assign, replace, sync, unchanged, shared, entriesOnly} = summary;
-            const target = restaurant.name || name;
-            const note = text => options.append(element("p", text, "cb-source-note"));
-            options.append(element("strong", [target, restaurant.address || restaurant.location].filter(Boolean).join(" · ")));
-            if (total === unchanged && linkedId) {
-                note("All recipes in this cookbook already use this restaurant.");
-                options.append(button("Done", () => sheet.close(), "cb-primary"));
-                return;
-            }
-            note(linkedId ? "Review the recipe links in " + data.book.name + "." :
-                "This will also save the restaurant link for the " + data.book.name + " cookbook.");
-            const counts = element("dl", null, "cb-source-counts");
-            for (const [label, number] of [
-                ["New restaurant links", assign], ["Recipes switching restaurants", replace],
-                ["Matching links to sync", sync], ["Already linked", unchanged],
-            ]) {
-                if (number) counts.append(element("dt", label), element("dd", number));
-            }
-            options.append(counts);
-            if (shared) note(recipeCount(shared) + (shared === 1 ? " is" : " are") +
-                " shared with other cookbooks. The recipe source will change there too.");
-            if (entriesOnly) note("Menu entries without a saved recipe will update in this cookbook only (" + entriesOnly + ").");
-            note("Dish prices, ordering links and recipe instructions will stay the same.");
-            const actions = element("div", null, "cb-source-actions");
-            const confirm = button("Apply to " + recipeCount(total), async () => {
-                modal("Applying restaurant…");
-                const progress = element("p", "Updating " + recipeCount(total) + "…", "cb-source-note");
-                progress.setAttribute("role", "status");
-                options.append(progress);
-                try {
-                    const response = await cookbookRequest(url, "POST", JSON.stringify({confirmed:true, revision}));
-                    const result = await response.json();
-                    if (info.onclick !== showInfo) return;
-                    onChange(result);
-                    globalThis.invalidateRecipeEditorCache?.();
-                    if (!sheet.open || !options.contains(progress)) return;
-                    modal("Restaurant applied");
-                    options.append(element("strong", target + " is linked to " + recipeCount(total) + "."),
-                        button("Done", () => sheet.close(), "cb-primary"));
-                } catch (error) {
-                    if (!sheet.open || !options.contains(progress)) return;
-                    modal("Apply to all recipes");
-                    alertSheet(error.message);
-                    options.append(button("Review again", () => previewAssignment()), button("Cancel", showInfo));
-                }
-            }, "cb-primary");
-            actions.append(button("Cancel", showInfo), confirm);
-            options.append(actions);
-        });
-    }
-
     function chooseRestaurant() {
         loadSource(readSource("choices"), linkedId ? "Change restaurant" : "Link restaurant", ({choices, autoAssignRestaurant}) => {
             const save = button("Link to cookbook", () => saveLink(selected), "cb-primary");
@@ -668,6 +622,105 @@ function bindCookbookRestaurantInfo(info, data, ui, onChange) {
             });
         });
     }
+}
+
+async function readCookbookRestaurantSource(endpoint, restaurantId, linkedId, view) {
+    const url = new URL(endpoint, document.baseURI);
+    if (view) url.searchParams.set("view", view);
+    if (restaurantId) url.searchParams.set("id", restaurantId);
+    const result = await (await cookbookRequest(url, "GET")).json();
+    if (result.linkedId !== linkedId) throw new Error("The cookbook link changed. Refresh and try again.");
+    return {result, url};
+}
+
+// The card has already saved the cookbook link. Only explicit confirmation can update recipes.
+async function previewCookbookAssignment(ui, book, settings, {preview, back, onChange} = {}) {
+    const {sheet, options, modal, alertSheet, element, button, recipeCount} = ui;
+    const {restaurantId, linkedId, applyRestaurantUrl} = settings;
+    const fromCard = !back;
+    const title = fromCard ? "Restaurant linked" : "Apply to all recipes";
+    const cancel = () => button(fromCard ? "Keep recipes as is" : "Cancel", back || (() => sheet.close()));
+    const active = node => sheet.open && options.contains(node);
+    function retry(error) {
+        modal(title);
+        alertSheet(error.message);
+        options.append(cancel(), button("Review again", () => previewCookbookAssignment(ui, book, settings, {back, onChange})));
+    }
+    modal(title);
+    const loading = element("div", "Checking recipe links…", "cb-source-actions");
+    loading.setAttribute("role", "status");
+    options.append(loading);
+    let source;
+    try {
+        source = await (preview || readCookbookRestaurantSource(applyRestaurantUrl, restaurantId, linkedId));
+    } catch (error) {
+        if (active(loading)) retry(error);
+        return;
+    }
+    if (!active(loading)) return;
+    loading.remove();
+    const {restaurant, summary, revision} = source.result;
+    const {total, assign, replace, sync, unchanged, shared, entriesOnly} = summary;
+    const target = restaurant.name || book.name;
+    const note = text => options.append(element("p", text, "cb-source-note"));
+    if (fromCard && total === unchanged) {
+        sheet.close();
+        showRecipeQuantityUpdatedMessage("", "", "", total ? "All recipes already use " + target + "." : "Restaurant linked.");
+        return;
+    }
+    if (fromCard) {
+        const scope = total === 1 ? "the recipe" : total === 2 ? "both recipes" : "all " + recipeCount(total);
+        const question = element("strong", "Apply " + target + " to " + scope + " in " + book.name + "?", "cb-apply-question");
+        question.setAttribute("role", "status");
+        options.append(question);
+    } else {
+        options.append(element("strong", [target, restaurant.address || restaurant.location].filter(Boolean).join(" · ")));
+        if (total === unchanged && linkedId) {
+            note("All recipes in this cookbook already use this restaurant.");
+            options.append(button("Done", () => sheet.close(), "cb-primary"));
+            return;
+        }
+        note(linkedId ? "Review the recipe links in " + book.name + "." :
+            "This will also save the restaurant link for the " + book.name + " cookbook.");
+    }
+    const counts = element("dl", null, "cb-source-counts");
+    for (const [label, number] of [
+        ["New restaurant links", assign], ["Recipes switching restaurants", replace],
+        ["Matching links to sync", sync], ["Already linked", unchanged],
+    ]) {
+        if (number) counts.append(element("dt", label), element("dd", number));
+    }
+    options.append(counts);
+    if (shared) note(recipeCount(shared) + (shared === 1 ? " is" : " are") +
+        " shared with other cookbooks. The recipe source will change there too.");
+    if (entriesOnly) note("Menu entries without a saved recipe will update in this cookbook only (" + entriesOnly + ").");
+    note("Dish prices, ordering links and recipe instructions will stay the same.");
+    const actions = element("div", null, "cb-source-actions");
+    const confirm = button("Apply to " + recipeCount(total), async () => {
+        modal("Applying restaurant…");
+        const progress = element("p", "Updating " + recipeCount(total) + "…", "cb-source-note");
+        progress.setAttribute("role", "status");
+        options.append(progress);
+        try {
+            const response = await cookbookRequest(source.url, "POST", JSON.stringify({confirmed:true, revision}));
+            const result = await response.json();
+            globalThis.invalidateRecipeEditorCache?.();
+            onChange?.(result);
+            if (!active(progress)) return;
+            const message = target + " is linked to " + recipeCount(total) + ".";
+            if (fromCard) {
+                sheet.close();
+                showRecipeQuantityUpdatedMessage("", "", "", message);
+                return;
+            }
+            modal("Restaurant applied");
+            options.append(element("strong", message), button("Done", () => sheet.close(), "cb-primary"));
+        } catch (error) {
+            if (active(progress)) retry(error);
+        }
+    }, "cb-primary");
+    actions.append(cancel(), confirm);
+    options.append(actions);
 }
 
 function openCookbookRestaurantEditor(sheet, trigger, result, suggestion, createLabel, done, fail) {
@@ -716,6 +769,7 @@ async function cookbookRequest(url, method, body) {
 function cookbookRestaurantChoices(host, ui, source, actions) {
     const {element, button, normalize} = ui;
     const {choices, restaurantId, linkedId} = source;
+    const immediate = actions.inline || actions.quick;
     const search = element("input");
     search.type = "search";
     search.placeholder = "Search by restaurant or location";
@@ -724,26 +778,36 @@ function cookbookRestaurantChoices(host, ui, source, actions) {
     const list = element("div", null, "cb-source-list");
     const rows = [];
     const add = (item, detail, checked) => {
+        const text = element("span", item.name);
+        if (detail) text.append(element("small", detail));
+        const key = normalize(item.name + " " + detail);
+        if (actions.quick) {
+            // Card choices save immediately. Arrow keys only move focus.
+            const row = button(null, () => actions.select(item));
+            row.setAttribute("aria-pressed", String(checked));
+            row.append(text);
+            list.append(row);
+            rows.push({row, item, key});
+            return;
+        }
         const row = element("label");
         const radio = element("input");
         radio.type = "radio";
         radio.name = "cbRestaurant";
         radio.value = item.id;
         radio.checked = checked;
-        const text = element("span", item.name);
-        if (detail) text.append(element("small", detail));
         row.append(radio, text);
         list.append(row);
         radio.onchange = () => actions.select(item);
-        rows.push({row, radio, item, key: normalize(item.name + " " + detail)});
+        rows.push({row, radio, item, key});
     };
-    if (linkedId) add({id:"", name:actions.inline ? "Remove restaurant" : "Use menu source"},
+    if (linkedId && !actions.quick) add({id:"", name:actions.inline ? "Remove restaurant" : "Use menu source"},
         "Remove the saved link and match automatically.", false);
     for (const item of choices) {
         const current = item.id === restaurantId;
-        const status = current ? (linkedId ? (actions.inline ? "Selected" : "Linked") : "Menu match") : "";
+        const status = current ? (linkedId ? (immediate ? "Selected" : "Linked") : "Menu match") : "";
         add(item, [item.address || item.phone, status].filter(Boolean).join(" · "),
-            actions.inline ? item.id === linkedId : current);
+            immediate ? item.id === linkedId : current);
     }
     const empty = element("p", "", "cb-source-note");
     list.append(empty);
@@ -753,9 +817,24 @@ function cookbookRestaurantChoices(host, ui, source, actions) {
         for (const {row, key} of rows) row.hidden = !key.includes(query);
         empty.hidden = rows.some(({row}) => !row.hidden);
         empty.textContent = query ? "No matching restaurants." : "No saved restaurants yet.";
-        if (!actions.inline) actions.select(rows.find(({row, radio}) => !row.hidden && radio.checked)?.item);
+        if (!immediate) actions.select(rows.find(({row, radio}) => !row.hidden && radio.checked)?.item);
     }
     search.oninput = filter;
+    if (actions.quick) {
+        search.onkeydown = list.onkeydown = event => {
+            if (!["ArrowDown", "ArrowUp", "Enter"].includes(event.key)) return;
+            const visible = rows.filter(({row}) => !row.hidden);
+            if (event.key === "Enter" && event.target === search && visible.length === 1) {
+                event.preventDefault();
+                return visible[0].row.click();
+            }
+            if (event.key === "Enter") return;
+            event.preventDefault();
+            const index = visible.findIndex(({row}) => row === event.target);
+            const next = index + (event.key === "ArrowDown" ? 1 : -1);
+            (visible[next]?.row || search).focus();
+        };
+    }
     filter();
-    search.focus({preventScroll:true});
+    if (!actions.quick || !matchMedia("(pointer: coarse)").matches) search.focus({preventScroll:true});
 }

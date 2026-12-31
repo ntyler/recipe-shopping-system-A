@@ -1,6 +1,6 @@
 # AI support in Feedback & Support
 
-New tickets and new customer messages on existing open tickets use autonomous support when AI Pantry has its OpenAI key configured. Opening an old ticket does not trigger a reply. In **Settings → Feedback & Support → Admin Ticket Queue**, open **AI support** to switch to private drafts or human support only, set the maximum number of AI replies, and select approved answers. **AI Model Management → Customer Support** selects the model. Changes apply to subsequent requests. Turning automation off does not close tickets or send messages.
+New tickets and new customer messages on existing open tickets use autonomous support when AI Pantry has its OpenAI key configured. Opening an old ticket does not trigger a reply. In **Settings → Feedback & Support → Admin Ticket Queue**, open **AI support** to switch to private drafts or human support only, set the maximum number of AI replies, and choose optional product references. **AI Model Management → Customer Support** selects the model. Changes apply to subsequent requests. Turning automation off does not close tickets or send messages.
 
 ## Customer workflow
 
@@ -16,7 +16,11 @@ The in-app bell uses **New tickets** for human handoffs. Staff see one notificat
 
 ## Routing and data
 
-The model selects a reviewed answer from `PushShoppingList/services/support_agent.py`. The server rejects unknown, repeated or low-confidence choices. The model gets the category, redacted subject and description, selected form details, optional device type, previous answer identifiers and latest customer message. Redaction is best effort. Customers should leave private information out of the text. Account records, private notes and attachments are excluded.
+The assistant writes a new reply or draft using the full customer-visible conversation in chronological order. This includes the opening description, earlier customer messages, public staff updates and resolutions, prior AI replies and the latest customer message. Product references provide facts about AI Pantry. Clearing every reference still allows responses based on the conversation. Disabling a reference removes it from the product notes. Earlier messages that mention it remain part of the conversation.
+
+The model also receives the category, subject, selected form details and optional device type. The app strips author metadata and excludes other tickets, account records, private notes, unsent drafts, status events and attachments. It attempts to redact links, email addresses, long numbers and tokens in message text before sending it. Redaction is best effort. Customers should leave private information out of the text.
+
+The server accepts only complete, high-confidence replies of up to 1,200 characters. It checks for repeated answers, links, requests for credentials and unsupported claims of actions. Failed checks route the ticket to staff. A conversation over 96,000 characters goes to staff so the model never receives a shortened history. The assistant cannot call tools or resolve a ticket.
 
 Direct handoffs include requests for a person, sensitive issues, attachments, reports of widespread failures, repeated matching issue subjects from three customers within an hour, unsupported questions, exhausted attempts and provider errors. The default is two AI replies. The next unresolved reply goes to staff. With no configured key, new tickets use the original human queue.
 

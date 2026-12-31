@@ -15,9 +15,9 @@
 </div>
 <form id="supportConfig" class="desk-config" data-config method="post" action="{{ url_for('feedback_bp.support_settings_route') }}" hidden>
     <input type="hidden" name="csrf" value="{{ session.get('admin_csrf', '') }}">
-    <strong>AI support settings</strong>
+    <strong>AI support for new tickets and customer replies</strong>
     {% if not panel.available %}<p role="status">The model is unavailable. New tickets go directly to staff.</p>{% endif %}
-    <p class="desk-sub">Autonomous support sends approved answers directly. Drafts stay private until a staff member sends a reply. Sensitive issues, attachments and uncertain answers always go to staff.</p>
+    <p class="desk-sub">AI writes each reply using the full conversation visible to the customer. Autonomous mode sends replies directly. Drafts stay private for staff review. Sensitive issues, attachments and uncertain answers go to staff.</p>
     <div class="desk-config-fields">
         <label>Response mode
             <select name="mode">{% for key, title in panel.modes.items() %}
@@ -32,7 +32,8 @@
         </label>
     </div>
     <details class="desk-fold">
-        <summary>Approved answers</summary>
+        <summary>Product references</summary>
+        <p class="desk-sub">Choose which product details to share with the assistant. It can still answer from the conversation when none are selected.</p>
         {% for key, entry in panel.guides.items() %}
         <label class="desk-answer">
             <input type="checkbox" name="guide" value="{{ key }}" {% if key not in panel.disabled %}checked{% endif %}>

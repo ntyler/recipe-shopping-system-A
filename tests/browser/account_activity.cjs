@@ -18,7 +18,7 @@ const base = process.argv[2];
         const {origin, pathname} = new URL(req.url());
         if (origin !== base || pathname === "/static/js/firebase-auth.js")
             return route.fulfill({contentType:"text/javascript",body:""});
-        if (req.method() === "POST") {
+        if (req.method() === "POST" && pathname !== "/account/preferences") {
             if (pathname !== "/account/user-management") return route.fulfill({json:{success:true}});
             reviews.push(req.postDataJSON());
         }

@@ -603,7 +603,7 @@ def stage_cart_ingredients(changes, key, rows, inputs, scales, record, doc, afte
     return list(added.values())
 
 
-def _selected_resets(requests, parts, snapshot):
+def _selected_resets(requests, parts, snapshot, *, scope):
     """Validate every recipe and change ID against one locked cart before applying any reset."""
     from .recipe_url_service import normalize_recipe_url_key
 
@@ -626,6 +626,13 @@ def _selected_resets(requests, parts, snapshot):
             raise shop.Changed("The shopping list changed. Review your selections and try again.")
         changes = reset.selection(dict(operation="reset_selected", changes=request.get("changes")), info["changes"])
         resets[key] = matched, changes, info["changes"]
+    if scope != "selected":
+        # A previously untouched recipe may have acquired edits since the confirmation opened.
+        current = {c["id"] for info in snapshot["recipe_servings"].values() for c in info["changes"]
+                   if scope == "all" or c["status"] == scope}
+        reviewed = {c["id"] for _, changes, _ in resets.values() for c in changes.values()}
+        if reviewed != current:
+            raise shop.Changed("The ingredient changes no longer match the review.")
     return resets
 
 
@@ -635,7 +642,8 @@ def edit_recipe(body, user):
     from .file_lock_service import workspace_write_lock
 
     ingredient = body["action"] == "recipe_ingredient"
-    batch = ingredient and body.get("operation") == "reset_selections"
+    operation = body.get("operation") if ingredient else None
+    batch = operation in ("reset_selections", "reset_all_changes", "reset_change_category")
     if body.get("list") != "current" or (not batch and (not isinstance(body.get("url"), str) or not body["url"].strip())):
         raise ValueError("Choose a recipe from the current shopping list.")
     applying = ingredient or body["action"] in ("recipe_remove_apply", "recipe_servings")
@@ -650,12 +658,18 @@ def edit_recipe(body, user):
         parts = [p for group in snapshot["groups"] for p in group["parts"]]
         index = ingredients.load_recipe_ingredients()
         if batch:
-            resets = _selected_resets(body.get("recipes"), parts, snapshot)
+            scope = "all" if operation == "reset_all_changes" else "selected"
+            if operation == "reset_change_category":
+                scope = body.get("category")
+                if scope not in ("added", "removed", "changed"):
+                    raise ValueError("Choose added, removed or changed ingredients.")
+            resets = _selected_resets(body.get("recipes"), parts, snapshot, scope=scope)
             updates = _stage_resets(resets, index, snapshot, targets, record, doc, after)
             if after["items"] != before["items"]:
                 after["items"] = ingredients.remove_empty_sections(after["items"])
             count = sum(len(changes) for _, changes, _ in resets.values())
-            label = (f"Reset {count} selected ingredient{'s' if count != 1 else ''} "
+            noun = "ingredient change" if scope == "all" else f"{scope} ingredient"
+            label = (f"Reset {count} {noun}{'s' if count != 1 else ''} "
                      f"across {len(resets)} recipe{'s' if len(resets) != 1 else ''}")
             _save_recipe_edits(before, after, doc, index, updates, label)
             return dict(message=label + ".")
@@ -680,7 +694,6 @@ def edit_recipe(body, user):
         if ingredient:
             if not info or body.get("version") != info["version"]:
                 raise shop.Changed("The shopping list changed. Check the recipe and try again.")
-            operation = body.get("operation")
             if operation in ("reset", "reset_ingredient", "reset_category", "reset_selected"):
                 changes = reset.selection(body, info["changes"])
                 updates = _stage_resets({key: (matched, changes, info["changes"])}, index, snapshot,

@@ -520,7 +520,7 @@ def feedback_view(item, current_user=None, include_user=False):
     view = ticket_summary(item, current_user, include_user)
     staff = view["staff"]
     if staff and item.get("agent"):
-        view["ai_review"] = agent.review(item["agent"])
+        view["ai_review"] = agent.review(item)
     if staff and item.get("intake"):
         view["intake_sections"] = intake.staff_sections(item["intake"])
         view["suggested_priority"] = clean_priority(item["intake"].get("suggested_priority"))
@@ -604,6 +604,23 @@ def feedback_view(item, current_user=None, include_user=False):
         all_files=[file for row in messages for file in row["files"]],
     )
     return view
+
+
+def support_conversation(item, pending_reply):
+    """Use the customer view's ordering, visibility and legacy update deduplication."""
+    turns = []
+    for message in feedback_view(item)["messages"]:
+        if message["role"] == "user":
+            role = "customer"
+        elif message["role"] == "support":
+            role = "assistant" if message["automated"] else "staff"
+        else:
+            continue
+        if message["body"]:
+            turns.append((role, message["body"]))
+    # The new reply is committed only after the model returns and ownership is rechecked.
+    turns.append(("customer", pending_reply))
+    return turns
 
 
 def ticket_for_reader(user, feedback_id, staff=False):
@@ -759,7 +776,8 @@ def create_feedback(user, form, files):
         decision = agent.Decision(reason="requested")
     elif config["mode"] != "off" and agent.available():
         request = dict(feedback_type=feedback_type, subject=subject, description=description, intake=details)
-        decision = agent.triage(snapshot, user["user_id"], request, config, files=has_uploads(files))
+        decision = agent.triage(snapshot, user["user_id"], request, config,
+                                conversation=[("customer", description)], files=has_uploads(files))
     return _create_ticket(user, feedback_type, subject, description, details, files, config, decision)
 
 
@@ -843,7 +861,7 @@ def apply_agent_decision(payload, item, decision):
     if decision.reason:
         state.update(state="escalated", reason=decision.reason)
         if decision.reason == "review":
-            state["draft"] = agent.GUIDES[decision.topic][1]
+            state["draft"] = decision.reply
         if decision.reason in {"sensitive", "impact"} and item["priority"] not in {"High", "Critical"}:
             item["priority"] = "High"
             append_timeline_event(item, "Priority Changed", agent.IDENTITY, "support", now)
@@ -853,9 +871,9 @@ def apply_agent_decision(payload, item, decision):
     else:
         state["state"] = "active"
         state.pop("reason", None)
-        state["steps"].append(decision.topic)
         change_status(item, "Awaiting Customer", agent.IDENTITY, "support", now)
-        append_feedback_comment(item, agent.IDENTITY, agent.GUIDES[decision.topic][1], "support", now)
+        comment = append_feedback_comment(item, agent.IDENTITY, decision.reply, "support", now)
+        state["steps"].append(comment["commentId"])
         append_timeline_event(item, "Support Update Added", agent.IDENTITY, "support", now)
         notify_ticket_owner(payload, item, agent.IDENTITY["user_id"], now)
 
@@ -903,8 +921,8 @@ def save_agent_settings(user, form):
     mode = form.get("mode")
     limit = form.get("limit")
     enabled = set(form.getlist("guide"))
-    if mode not in agent.MODES or limit not in {"1", "2"} or enabled - agent.GUIDES.keys() or not enabled:
-        return {"ok": False, "errors": ["Choose a support mode, reply limit and at least one approved answer."]}
+    if mode not in agent.MODES or limit not in {"1", "2"} or enabled - agent.GUIDES.keys():
+        return {"ok": False, "errors": ["Choose a valid support mode, reply limit and product references."]}
     payload = load_feedback_payload()
     payload["support_settings"] = dict(mode=mode, limit=int(limit), disabled=sorted(agent.GUIDES.keys() - enabled))
     save_feedback_payload(payload)
@@ -1105,7 +1123,8 @@ def add_feedback_comment(user, feedback_id, comment_text, files=None):
             and agent.can_follow_up(item)
             and (item.get("agent", {}).get("state") == "active"
                  or (config["mode"] != "off" and agent.available()))):
-        decision = agent.triage(snapshot, user["user_id"], item, config, reply=comment_text, files=has_uploads(files))
+        decision = agent.triage(snapshot, user["user_id"], item, config,
+                                conversation=support_conversation(item, comment_text), files=has_uploads(files))
     return _save_comment(user, feedback_id, comment_text, files, config, decision, item and item["updated_at"])
 
 

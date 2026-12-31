@@ -120,25 +120,37 @@ const {cookie,totals,estimates,mealHtml,purchaseHistory}=JSON.parse(fs.readFileS
             const badge=getComputedStyle(title.querySelector('.shop-cart-count'));
             return {x,width,mainWidth:document.querySelector('.app-main-shell').getBoundingClientRect().width,
                 title:{left,top,height,fontSize,fontWeight,letterSpacing},
-                picker:bounds('.shop-cart-picker select'),
+                picker:bounds('.shop-cart-picker'),listSelect:bounds('.shop-cart-picker select'),
                 badge:{color:badge.color,background:badge.backgroundColor,radius:badge.borderRadius,fontSize:badge.fontSize},
                 button:bounds('.shop-view-switch'),close:bounds('[data-shop=close]'),icon:bounds('[data-shop=close] svg')};
+        });
+        const actionStyle=selector=>loc('#shopCart '+selector).evaluate(button=>{
+            const {borderTop,color,fontSize,fontWeight}=getComputedStyle(button);
+            const {width,height}=button.querySelector('svg').getBoundingClientRect();
+            return {borderTop,color,fontSize,fontWeight,width,height,buttonHeight:button.offsetHeight};
         });
         for (const [width,expected,height=914] of [[320,320,568],[390,390],[844,460,390],[1339,460],[1340,440],[1500,450],[1912,480]]) {
             await page.setViewportSize({width,height});
             await loc('#shopCart .shop-recipe-count:not(:empty)').waitFor();
             await paint();
             const recipes=await cartLayout();
+            const recipePickerStyle=await actionStyle('.shop-cart-picker');
+            assert.deepEqual(await actionStyle('[data-shop=view-shopping-list]'),recipePickerStyle,'View shopping list style at '+width);
             assert.equal(recipes.width,expected);
             assert.equal(recipes.title.left,recipes.button.x);
             assert.equal(recipes.picker.x,recipes.title.left);
+            assert.equal(recipes.picker.width,recipes.button.width);
+            assert.ok(recipes.listSelect.width>=recipes.picker.width-2 && recipes.listSelect.height>=recipes.picker.height-2);
             assert.ok(recipes.picker.y+recipes.picker.height<=recipes.title.top);
             assert.equal(recipes.close.width,44);
             assert.equal(recipes.close.height,44);
+            const closeStyle={...recipePickerStyle,buttonHeight:44};
+            assert.deepEqual(await actionStyle('[data-shop=close]'),closeStyle,'Recipe cart close style at '+width);
             await click('#shopCart [data-shop=view-shopping-list]');
             await loc('#shopCart [data-shop=view-recipes]').waitFor();
             await paint();
             assert.deepEqual(await cartLayout(),recipes,'Switching to ingredients at '+width);
+            assert.deepEqual(await actionStyle('[data-shop=close]'),closeStyle,'Shopping list close style at '+width);
             const [select,edit,menu]=await Promise.all(['.pick-start','[data-shop=edit-list]','[data-shop=edit-options]']
                 .map(selector=>loc('#shopCart .shop-list-actions '+selector).boundingBox()));
             assert.equal(select.x,recipes.button.x);
@@ -147,17 +159,20 @@ const {cookie,totals,estimates,mealHtml,purchaseHistory}=JSON.parse(fs.readFileS
             assert.equal(select.width,edit.width+menu.width,'Equal action widths at '+width);
             assert.equal(edit.x+edit.width,menu.x);
             assert.equal(menu.x+menu.width,recipes.button.x+recipes.button.width);
-            const actionStyle=selector=>loc('#shopCart '+selector).evaluate(button=>{
-                const {borderTop,color,fontSize,fontWeight}=getComputedStyle(button);
-                const {width,height}=button.querySelector('svg').getBoundingClientRect();
-                return {borderTop,color,fontSize,fontWeight,width,height,buttonHeight:button.offsetHeight};
-            });
+            const [add,finish]=await Promise.all(['[data-shop=quick-add]','[data-pb=finish]']
+                .map(selector=>loc('#shopCart .pb-actions '+selector).boundingBox()));
+            assert.equal(add.x,select.x);
+            assert.equal(finish.x,edit.x);
+            assert.equal(add.width,select.width);
+            assert.equal(finish.width,select.width);
             const selectStyle=await actionStyle('.pick-start');
-            for (const selector of ['[data-shop=edit-list]','[data-st-mode=combined]','[data-st-mode=detailed]','.shop-pantry-filter','.le-tools summary','.shop-place']) {
+            assert.deepEqual(recipePickerStyle,selectStyle,'Recipe list picker style at '+width);
+            for (const selector of ['.shop-cart-picker','[data-shop=view-recipes]','[data-shop=edit-list]','[data-st-mode=combined]','[data-st-mode=detailed]',
+                '.shop-pantry-filter','.le-tools summary','.shop-place','[data-shop=quick-add]','[data-pb=finish]','[data-shop=full]']) {
                 assert.deepEqual(await actionStyle(selector),selectStyle,'Matching control style for '+selector+' at '+width);
             }
             const pantry=await loc('#shopCart .shop-pantry-filter').boundingBox();
-            for (const selector of ['.le-tools summary','.shop-place']) {
+            for (const selector of ['.shop-cart-picker','.le-tools summary','.shop-place','[data-shop=full]']) {
                 const row=await loc('#shopCart '+selector).boundingBox();
                 assert.equal(row.x,pantry.x);
                 assert.equal(row.width,pantry.width);

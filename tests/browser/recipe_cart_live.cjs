@@ -1,0 +1,134 @@
+const assert = require("node:assert/strict");
+
+module.exports = async function liveCart(desktop,phone) {
+    const line = (device,name) => device.dialog.locator("details:visible").filter({
+        has:device.page.getByText(name,{exact:true})
+    });
+    const servings = device => device.dialog.locator("footer .rl-quantity input");
+    const ready = device => device.dialog.locator("[data-apply]:visible:enabled").waitFor();
+    async function save(device) {
+        await device.dialog.locator("[data-apply]:visible:enabled").tap();
+        await device.dialog.waitFor({state:"hidden"});
+    }
+    async function scale(device,value) {
+        await device.dialog.locator("[data-cart-scale]").tap();
+        await device.dialog.locator('[data-scale="'+value+'"]').tap();
+        await ready(device);
+    }
+    async function edit(device,name,value) {
+        const item = line(device,name);
+        if (!await item.evaluate(el=>el.open)) await item.locator("summary").tap();
+        const input = item.locator("input");
+        await input.fill(value);
+        return input;
+    }
+    await desktop.open();
+    await phone.open();
+    // Cancel on the recipient clears the shared preview without changing the cart.
+    await scale(phone,2);
+    await desktop.dialog.locator("[data-servings]").filter({hasText:"16 servings"}).waitFor();
+    await ready(desktop);
+    await desktop.close();
+    await desktop.open();
+    await ready(desktop);
+    assert.equal(await servings(desktop).inputValue(),"16");
+    await desktop.dialog.locator("footer [data-close]").tap();
+    await phone.button("Open shopping list").waitFor();
+    assert.equal(await servings(phone).inputValue(),"4");
+    await desktop.open();
+    // Observe a reset and the next update while there are no reset groups.
+    await desktop.button("Reset recipe").tap();
+    await ready(desktop);
+    await line(phone,"Onion").waitFor();
+    await ready(phone);
+    assert.equal(await phone.dialog.locator(".rl-reset-toggle").count(),0);
+    await save(desktop);
+    await phone.button("Open shopping list").waitFor();
+    await line(phone,"Onion").waitFor();
+    assert.equal(await phone.dialog.locator(".rl-reset-toggle").count(),0);
+    assert.equal(await servings(phone).inputValue(),"4");
+    await desktop.open();
+    await scale(desktop,1);
+    await phone.dialog.locator("[data-servings]").filter({hasText:"8 servings"}).waitFor();
+    await desktop.dialog.locator(".rl-add-ingredient").tap();
+    const form = desktop.dialog.locator(".rl-ingredient-form");
+    await form.getByLabel("Ingredient").fill("Mint");
+    await form.getByLabel("Amount").fill("1 cup");
+    await phone.dialog.locator(".rl-draft-hint").filter({hasText:"Mint · 1 cup"}).waitFor();
+    await phone.shot("unfinished-phone");
+    await form.getByRole("button",{name:"Add",exact:true}).tap();
+    await ready(desktop);
+    await line(desktop,"Onion").locator("summary").tap();
+    await desktop.button("Remove Onion from this cart recipe").tap();
+    await ready(desktop);
+    await line(phone,"Mint").waitFor();
+    await phone.button("Reset all removed ingredients (1)").waitFor();
+    await ready(phone);
+    assert.equal(await servings(phone).inputValue(),"8");
+    assert.equal(await line(phone,"Onion").count(),0);
+    await phone.shot("unsaved-phone");
+    await save(phone);
+    await desktop.button("Open shopping list").waitFor();
+    await line(desktop,"Mint").waitFor();
+    assert.equal(await line(desktop,"Onion").count(),0);
+    assert.equal(await servings(desktop).inputValue(),"8");
+    await desktop.button("Reset all removed ingredients (1)").waitFor();
+    // A recipient can edit the refreshed rows using their new quantity versions.
+    await phone.open();
+    await line(desktop,"Shrimp").locator("summary").tap();
+    await edit(phone,"Shrimp","9 oz");
+    await desktop.dialog.locator(".rl-draft-hint").filter({hasText:"Shrimp · 9 oz"}).waitFor();
+    await desktop.button("Continue").tap();
+    assert.equal(await line(desktop,"Shrimp").locator("input").inputValue(),"9 oz");
+    await line(desktop,"Shrimp").getByRole("button",{name:"Set total"}).tap();
+    await ready(desktop);
+    await save(desktop);
+    await phone.dialog.locator(".rl-cart-update").filter({hasText:"Cart updated elsewhere"}).waitFor();
+    await phone.button("Load latest").tap();
+    await desktop.open();
+    const updated = line(desktop,"Shrimp");
+    await updated.locator("summary").tap();
+    await updated.locator("summary").filter({hasText:"9 oz"}).waitFor();
+    assert.ok(await updated.evaluate(el=>el.open));
+    await updated.locator("input").waitFor();
+    assert.equal(await updated.locator("input").inputValue(),"9 oz");
+    await desktop.shot("quantity-desktop");
+    // A new save must not overwrite a total still being typed.
+    const typed = await edit(desktop,"Shrimp","13 oz");
+    await phone.dialog.locator(".rl-draft-hint").filter({hasText:"13 oz"}).waitFor();
+    await scale(phone,1.5);
+    await desktop.dialog.locator(".rl-cart-update").filter({hasText:"Draft changed elsewhere"}).waitFor();
+    assert.equal(await typed.inputValue(),"13 oz");
+    await save(phone);
+    const notice = desktop.dialog.locator(".rl-cart-update");
+    await notice.filter({hasText:"Cart updated elsewhere"}).waitFor();
+    assert.equal(await typed.inputValue(),"13 oz");
+    assert.ok(await typed.evaluate(el=>el===document.activeElement));
+    assert.equal(await servings(desktop).inputValue(),"8");
+    await desktop.shot("draft-desktop");
+    await desktop.button("Load latest").tap();
+    await notice.waitFor({state:"hidden"});
+    assert.equal(await servings(desktop).inputValue(),"12");
+    assert.equal(await desktop.dialog.locator("[data-multiplier]").textContent(),"1.5×");
+    assert.ok(await desktop.dialog.evaluate(el=>el.open && el.scrollWidth<=el.clientWidth+1));
+    await desktop.shot("servings-desktop");
+    // Canceling a draft also catches up, including on a small phone.
+    await phone.page.setViewportSize({width:320,height:568});
+    await phone.open();
+    await phone.dialog.locator(".rl-add-ingredient").tap();
+    const draft = phone.dialog.locator(".rl-ingredient-form");
+    await draft.getByLabel("Ingredient").fill("Basil");
+    await desktop.dialog.locator(".rl-draft-hint").filter({hasText:"Basil"}).waitFor();
+    await edit(desktop,"Shrimp","10 oz");
+    await line(desktop,"Shrimp").getByRole("button",{name:"Set total"}).tap();
+    await save(desktop);
+    const warning = phone.dialog.locator(".rl-cart-update");
+    await warning.filter({hasText:"Cart updated elsewhere"}).waitFor();
+    assert.equal(await draft.getByLabel("Ingredient").inputValue(),"Basil");
+    assert.ok(await warning.evaluate(el=>el.scrollWidth<=el.clientWidth+1 && el.getBoundingClientRect().bottom<=innerHeight));
+    await phone.shot("draft-phone");
+    await draft.getByRole("button",{name:"Cancel"}).tap();
+    await warning.waitFor({state:"hidden"});
+    await line(phone,"Shrimp").locator("summary").filter({hasText:"10 oz"}).waitFor();
+    assert.equal(await line(phone,"Basil").count(),0);
+};

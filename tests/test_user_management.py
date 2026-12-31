@@ -8,6 +8,7 @@ from PushShoppingList.services import admin_support_service as support
 from PushShoppingList.services import feedback_service as feedback
 from PushShoppingList.services import user_account_service as accounts
 from test_ingredient_image_lightbox import run_browser
+from test_interface_preferences import run_preference_sync, save
 from test_rules_editor import rules_app
 
 
@@ -74,6 +75,43 @@ def signed_in(app, uid):
 
 def post(client, token, action, uid, reason="Support rotation"):
     return client.post(URL, headers={"X-CSRF-Token": token}, json={"action": action, "id": uid, "reason": reason})
+
+
+def test_directory_preferences_are_personal_and_admin_only(rules_app, directory):
+    url = "/account/preferences"
+    desktop = signed_in(rules_app, "user-a")
+    phone = signed_in(rules_app, "user-a")
+    other = signed_in(rules_app, "granted")
+    ordinary = signed_in(rules_app, "user-b")
+    initial = desktop.get(url).json
+    stale = phone.get(url).json
+    filters = dict(management_all_sort="name", management_admins_sources="Granted Admin",
+                   management_all_mfa="false", management_events_from="2026-01-01",
+                   management_support_through="2026-12-31", management_devices_size="10",
+                   management_devices_guest="expired")
+    assert save(desktop, initial, **filters).status_code == 200
+    assert save(phone, stale, management_all_verified="true").status_code == 409
+    synced = phone.get(url).json
+    assert {k: synced["preferences"][k] for k in filters} == filters
+    assert other.get(url).json["preferences"]["management_all_sort"] == "login"
+    assert save(other, other.get(url).json, management_all_sort="status").status_code == 200
+    assert save(ordinary, ordinary.get(url).json, management_all_sort="name").status_code == 403
+    for invalid in ({"management_admins_sources": "User"}, {"management_all_mfa": True},
+                    {"management_all_sort": []}, {"management_events_action": "unknown"},
+                    {"management_events_actor": "user-a@example.com"}, {"management_devices_account": "guest:abc"},
+                    {"management_devices_size": "1000"}, {"management_devices_type": "registered"},
+                    {"management_events_through": "2025-12-31"}, {"management_support_from": "2026-02-29"},
+                    {"management_devices_last_active_at_until": "yesterday"},
+                    {"management_all_search": "private"}, {"management_support_reason": "private"}):
+        assert save(phone, synced, **invalid).status_code == 400
+    assert desktop.get(url).json["preferences"] == synced["preferences"]
+    assert not support.load_audit_entries() and not directory
+    # Recheck the current role on every save, even from an already open page.
+    before = other.get(url).json
+    payload = accounts.load_users()
+    next(u for u in payload["users"] if u["user_id"] == "granted")["admin_access_enabled"] = False
+    accounts.save_users(payload)
+    assert save(other, before, management_all_sort="created").status_code == 403
 
 
 def test_permissions_and_history(rules_app, directory):
@@ -278,6 +316,20 @@ def test_legacy_support_and_admin_link(rules_app, directory):
     assert owner.get(URL).json["previous"]["user_id"] == "user-b"
     assert "previous" not in owner.get(URL).json
     assert directory == ["user-b"]
+
+
+def test_directory_sync_browser(rules_app, directory, monkeypatch):
+    owner = accounts.find_user_by_id("user-a")
+    support.record_support_access(owner, owner, "Existing review")
+    monkeypatch.setattr("PushShoppingList.routes.main_routes.device_status_summary", lambda: [
+        {"device_id": f"device-{uid}", "device_label": label, "user_id": uid,
+         "account_type": "registered", "device_filter_key": f"account:{uid}", "device_filter_label": label,
+         "account_display_name": label, "activity_key": "active", "activity_label": "Recently active",
+         "first_seen_at": "2026-03-02T10:00:00Z", "last_active_at": "2026-12-01T10:00:00Z"}
+        for uid, label in (("user-a", "Morgan Reed"), ("user-b", "Taylor Brooks"))
+    ])
+    run_preference_sync(rules_app, "user_management_sync.cjs")
+    assert len(support.load_audit_entries()) == 1 and not directory
 
 
 def test_activity_drawer_browser(rules_app, directory):

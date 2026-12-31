@@ -205,6 +205,15 @@ def update_feedback_admin_route(feedback_id):
     return feedback_response(result, "Feedback updated.", f"admin-feedback-{feedback_id}")
 
 
+@feedback_bp.get("/feedback/assistant/settings")
+def read_support_settings_route():
+    user = current_public_user()
+    if not tickets.is_feedback_admin(user) or request.args.getlist("viewer_user_id") != [user["user_id"]]:
+        return jsonify(ok=False), 403
+    settings = tickets.agent.settings(tickets.load_feedback_payload())
+    return jsonify(viewer=user["user_id"], settings=settings), 200, {"Cache-Control": "private, no-store"}
+
+
 @feedback_bp.post("/feedback/assistant/settings")
 def support_settings_route():
     user = current_public_user()

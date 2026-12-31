@@ -3,6 +3,7 @@ import json
 from io import BytesIO
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
+from types import SimpleNamespace
 
 import pytest
 
@@ -12,18 +13,26 @@ from test_feedback_mark_read_route import make_user
 from test_notification_inbox import inbox
 
 
+FIRST_REPLY = "For your website recipe, open Import and paste the recipe link under Website URL."
+NEXT_REPLY = "Since the link failed, what error did Job Activity show for this recipe?"
+
+
+def answer(text):
+    return {"action": "reply", "confidence": "high", "reply": text}
+
+
 @pytest.fixture
 def support(desk, monkeypatch):
     client, events = desk
     requests = []
 
-    def select(context, options):
-        requests.append((context, options))
-        key = "import_failed" if context["previous_steps"] else "import_link"
-        return {"topic": key, "confidence": "high"}, "support-model", {"totalTokens": 42, "rawCostUsd": 0.001}
+    def generate(context, references):
+        requests.append((context, references))
+        tried = any(turn["role"] == "assistant" for turn in context["conversation"])
+        return answer(NEXT_REPLY if tried else FIRST_REPLY), "support-model", {"totalTokens": 42, "rawCostUsd": 0.001}
 
     monkeypatch.setattr(agent, "available", lambda: True)
-    monkeypatch.setattr(agent, "_select", select)
+    monkeypatch.setattr(agent, "_generate", generate)
     return client, requests
 
 
@@ -56,11 +65,16 @@ def test_autonomous_followup_then_one_handoff(support):
     path = submit(client)
     assert latest()["status"] == "Awaiting Customer"
     assert latest()["comments"][0]["authorName"] == "AI Pantry Assistant"
-    assert "Website URL" in client.get(path + "/thread").json["html"]
+    opening = {"role": "customer", "text": "How can I import a recipe from a website?"}
+    assert requests[0][0]["conversation"] == [opening]
+    assert FIRST_REPLY in client.get(path + "/thread").json["html"]
     assert inbox(client)["items"][0]["title"] == "AI assistant replied"
     assert not staff_alerts(client)
     assert post(client, path + "/comment", commentText="That failed. What next?").json["ok"]
-    assert requests[-1][0]["previous_steps"] == ["import_link"]
+    assert requests[-1][0]["conversation"] == [
+        opening, {"role": "assistant", "text": FIRST_REPLY}, {"role": "customer", "text": "That failed. What next?"},
+    ]
+    assert latest()["comments"][-1]["commentText"] == NEXT_REPLY
     assert not staff_alerts(client)
     assert post(client, path + "/comment", commentText="Still broken").json["ok"]
     record = latest()
@@ -70,7 +84,10 @@ def test_autonomous_followup_then_one_handoff(support):
     assert "troubleshooting limit" not in client.get(path + "/thread").json["html"]
     sign_in(client, "admin-1")
     html = client.get(path + "/thread?view=admin").json["html"]
-    assert "troubleshooting limit" in html and "Import a recipe link" in html
+    assert "troubleshooting limit" in html and "Previous AI replies" in html
+    assert tickets.feedback_view(record, make_user("admin-1", "admin@example.com"), True)["ai_review"]["steps"] == [
+        FIRST_REPLY, NEXT_REPLY,
+    ]
     assert "support-model" in html
     assert post(client, path + "/admin", action="reply", support_comment="I can help.").json["ok"]
     sign_in(client, "user-1")
@@ -100,18 +117,67 @@ def test_direct_handoff_skips_model(support, fields, reason):
         assert latest()["priority"] == "High"
 
 
-@pytest.mark.parametrize("choice", [None, {"topic": "invented", "confidence": "high"},
-                                    {"topic": "shopping", "confidence": "low"}, TimeoutError()])
+@pytest.mark.parametrize("choice", [
+    None, {"topic": "shopping", "confidence": "high"}, TimeoutError(),
+    dict(answer("A guess"), confidence="low"), dict(answer("Staff only"), action="escalate"),
+    answer(None), answer(["wrong type"]), answer("  "), answer("A " * 700),
+    answer("Open <script>alert(1)</script>"), answer("Visit https://example.com"),
+    answer("Please provide your password"), answer("I've already fixed this."), answer("A refund is on the way."),
+])
 def test_invalid_or_failed_completion_never_generates_public_text(support, monkeypatch, choice):
     client, _ = support
 
-    def select(*args):
+    def generate(*args):
         if isinstance(choice, Exception):
             raise choice
         return choice, "model", {}
-    monkeypatch.setattr(agent, "_select", select)
+    monkeypatch.setattr(agent, "_generate", generate)
     submit(client)
     assert not latest()["comments"] and len(staff_alerts(client)) == 1
+
+
+@pytest.mark.parametrize("finish,refusal,content", [
+    ("length", None, json.dumps(answer("Truncated"))),
+    ("stop", "Refused", json.dumps(answer("Do not use"))),
+    ("stop", None, "not JSON"),
+    ("stop", None, json.dumps(answer("You mentioned a handwritten recipe."))),
+])
+def test_provider_only_accepts_complete_json(monkeypatch, finish, refusal, content):
+    from PushShoppingList.services import openai_model_service, openai_throttle_service
+    from PushShoppingList.services import openai_usage_service, recipe_extract_service
+
+    monkeypatch.setenv("OPENAI_API_KEY", "mock")
+    monkeypatch.setattr(openai_model_service, "model_value_for_env", lambda _: ("gpt-4o-mini", None))
+    monkeypatch.setattr(recipe_extract_service, "get_openai_client",
+                        lambda: SimpleNamespace(with_options=lambda **_: None))
+    context = {"conversation": [{"role": "customer", "text": "What did I mention?"}]}
+
+    def completion(client, payload, **kwargs):
+        system, request = payload["messages"]
+        assert "Product notes\nRecipe scans" in system["content"]
+        assert request["role"] == "user" and json.loads(request["content"]) == context
+        assert payload["store"] is False and "tools" not in payload
+        message = SimpleNamespace(content=content, refusal=refusal)
+        return SimpleNamespace(choices=[SimpleNamespace(finish_reason=finish, message=message)])
+
+    monkeypatch.setattr(openai_throttle_service, "throttled_chat_completion", completion)
+    monkeypatch.setattr(openai_usage_service, "record_openai_usage", lambda *_, **kwargs: kwargs)
+    result, _, usage = agent._generate(context, {"scan": "Recipe scans"})
+    assert usage["user_id"] == "system-support-ai"
+    if finish == "stop" and not refusal and content.startswith("{"):
+        assert result == answer("You mentioned a handwritten recipe.")
+    else:
+        assert result is None
+
+
+def test_model_recognized_request_for_a_person_stops_automation(support, monkeypatch):
+    client, _ = support
+    monkeypatch.setattr(agent, "_generate", lambda *_: ({"action": "human", "reply": ""}, "model", {}))
+    path = submit(client, description="¿Puedo hablar con una persona?")
+    assert latest()["agent"]["reason"] == "requested"
+    assert post(client, path + "/comment", commentText="Anyone there?").json["ok"]
+    assert len(latest()["agent"]["calls"]) == 1
+    assert all(turn["authorType"] == "user" for turn in latest()["comments"])
 
 
 def test_reopening_alerts_staff_and_next_customer_message_can_get_help(support):
@@ -137,6 +203,82 @@ def test_reopening_alerts_staff_and_next_customer_message_can_get_help(support):
 LEGACY = "/feedback/FB-1001"
 
 
+def test_generates_from_conversation_without_any_product_references(support, monkeypatch):
+    client, _ = support
+    sign_in(client, "admin-1")
+    assert post(client, "/feedback/assistant/settings", csrf=inbox(client)["csrf"], mode="auto", limit="2").json["ok"]
+    sign_in(client, "user-1")
+    original = "My sourdough starter is called Willow."
+    question = "What did I name it?"
+
+    def generate(context, references):
+        assert not references
+        assert context["conversation"][-1] == {"role": "customer", "text": question}
+        name = context["conversation"][0]["text"].split()[-1]
+        return answer("You named your starter " + name), "model", {}
+
+    monkeypatch.setattr(agent, "_generate", generate)
+    payload = tickets.load_feedback_payload()
+    payload["feedback"][0]["description"] = original
+    tickets.save_feedback_payload(payload)
+    assert post(client, LEGACY + "/comment", commentText=question).json["ok"]
+    assert latest()["comments"][-1]["commentText"] == "You named your starter Willow."
+
+
+def test_legacy_and_generated_turns_sorted_deduplicated_and_redacted(support):
+    client, requests = support
+    payload = tickets.load_feedback_payload()
+    ticket = payload["feedback"][0]
+    ticket["agent"] = {"state": "active", "steps": ["import_link"], "calls": [], "draft": "Not public"}
+    ticket["description"] = "First detail. " + "I tried the recipe. " * 350 + "Last detail."
+    ticket["resolution_notes"] = "Earlier resolution"
+    ticket["resolution_at"] = "2026-06-04T16:00:00Z"
+    tickets.append_feedback_comment(ticket, agent.IDENTITY, FIRST_REPLY, "support", "2026-06-04T17:00:00Z")
+    tickets.append_feedback_comment(ticket, {"user_id": "admin-1"}, "Earlier resolution", "support",
+                                    ticket["resolution_at"], kind="resolution")
+    tickets.append_feedback_comment(ticket, {"user_id": "user-1"}, "Try https://example.org/recipe",
+                                    "user", "2026-06-04T14:00:00Z")
+    tickets.append_feedback_comment(ticket, {"user_id": "admin-1"}, "Check chef@example.org",
+                                    "support", "2026-06-04T15:00:00Z")
+    tickets.save_feedback_payload(payload)
+    question = "It failed. Where do I look next?"
+    assert post(client, LEGACY + "/comment", commentText=question).json["ok"]
+    context = requests[0][0]
+    assert context["conversation"] == [
+        {"role": "customer", "text": ticket["description"]},
+        {"role": "staff", "text": "Looking into it."},
+        {"role": "customer", "text": "Try [removed]"},
+        {"role": "staff", "text": "Check [removed]"},
+        {"role": "staff", "text": "Earlier resolution"},
+        {"role": "assistant", "text": FIRST_REPLY},
+        {"role": "customer", "text": question},
+    ]
+    assert not any(value in json.dumps(context) for value in ["user-1", "admin-1", "example.", "Not public"])
+    assert agent.review(latest())["steps"] == ["Import a recipe link", NEXT_REPLY]
+
+
+@pytest.mark.parametrize("prior,reason", [
+    ("A billing problem", "sensitive"),
+    ("Long history " * 7500, "length"),
+], ids=["sensitive", "oversized"])
+def test_staff_handles_sensitive_or_oversized_history_without_sending_partial_text(support, prior, reason):
+    client, requests = support
+    payload = tickets.load_feedback_payload()
+    tickets.append_feedback_comment(payload["feedback"][0], {"user_id": "user-1"}, prior, "user")
+    tickets.save_feedback_payload(payload)
+    assert post(client, LEGACY + "/comment", commentText="Can you help now?").json["ok"]
+    assert not requests and latest()["agent"]["reason"] == reason
+
+
+def test_repeated_answer_escalates_instead_of_posting_it_twice(support, monkeypatch):
+    client, _ = support
+    path = submit(client)
+    monkeypatch.setattr(agent, "_generate", lambda *_: (answer(FIRST_REPLY.upper().replace(" ", "  ")), "model", {}))
+    assert post(client, path + "/comment", commentText="That did not work").json["ok"]
+    assert latest()["agent"]["reason"] == "repeat"
+    assert len(latest()["comments"]) == 2 and len(staff_alerts(client)) == 1
+
+
 def test_old_unassigned_thread_starts_only_on_new_customer_message(support):
     client, requests = support
     payload = tickets.load_feedback_payload()
@@ -156,9 +298,16 @@ def test_old_unassigned_thread_starts_only_on_new_customer_message(support):
     sign_in(client, "user-1")
     question = "How can I import a recipe from a link?"
     assert post(client, LEGACY + "/comment", commentText=question).json["ok"]
-    assert requests[0][0]["latest_reply"] == question and len(requests) == 1
-    assert "Private staff text" not in json.dumps(requests) and "Old staff reply" not in json.dumps(requests)
-    assert latest()["agent"]["steps"] == ["import_link"] and latest()["status"] == "Awaiting Customer"
+    assert len(requests) == 1
+    assert requests[0][0]["conversation"] == [
+        {"role": "customer", "text": "Mark read fails."},
+        {"role": "staff", "text": "Looking into it."},
+        {"role": "staff", "text": "Old staff reply"},
+        {"role": "customer", "text": question},
+    ]
+    assert "Private staff text" not in json.dumps(requests)
+    assert latest()["agent"]["steps"] == [latest()["comments"][-1]["commentId"]]
+    assert latest()["status"] == "Awaiting Customer"
     assert latest()["comments"][-1]["authorUid"] == agent.IDENTITY["user_id"]
     assert staff_alerts(client) == original
     assert inbox(client)["items"][0]["title"] == "AI assistant replied"
@@ -242,9 +391,12 @@ def test_draft_and_off_modes_and_private_data(support):
     assert not latest()["comments"]
     assert set(requests[0][1]) == {"import_link", "shopping"}
     assert "example.com" not in json.dumps(requests)
-    assert "Private draft" not in client.get(path + "/thread").json["html"]
+    assert latest()["agent"]["draft"] == FIRST_REPLY
+    customer = client.get(path + "/thread").json["html"]
+    assert "Private draft" not in customer and FIRST_REPLY not in customer
     sign_in(client, "admin-1")
-    assert "Private draft" in client.get(path + "/thread?view=admin").json["html"]
+    staff = client.get(path + "/thread?view=admin").json["html"]
+    assert "Private draft" in staff and FIRST_REPLY in staff
     fields["mode"] = "off"
     assert post(client, settings, csrf=inbox(client)["csrf"], **fields).json["ok"]
     sign_in(client, "user-1")
@@ -264,9 +416,9 @@ def test_human_reply_wins_while_model_is_running(support, monkeypatch, legacy):
         requests.append((context, options))
         started.set()
         proceed.wait(30)
-        return {"topic": "import_failed", "confidence": "high"}, "model", {}
+        return answer(NEXT_REPLY), "model", {}
 
-    monkeypatch.setattr(agent, "_select", slow)
+    monkeypatch.setattr(agent, "_generate", slow)
     with ThreadPoolExecutor() as pool:
         result = pool.submit(tickets.add_feedback_comment, make_user("user-1", "a@example.com"),
                              latest()["feedback_id"], "What if that fails?")

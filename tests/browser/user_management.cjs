@@ -31,7 +31,8 @@ const base = process.argv[2];
             return route.fulfill({contentType:"text/javascript", body:names.map(n=>"export function "+n+"(){return {}}").join("\n")});
         }
         if (origin !== base) return route.fulfill({body:""});
-        if (pathname === "/api/device-status" || (req.method() === "POST" && pathname !== "/account/user-management"))
+        if (pathname === "/api/device-status" || (req.method() === "POST" &&
+                !["/account/user-management", "/account/preferences"].includes(pathname)))
             return route.fulfill({json:{success:true}});
         return route.continue();
     });
@@ -93,6 +94,8 @@ const base = process.argv[2];
         assert.equal(await rows.count(), 1);
         await panel.locator("[data-clear]").click();
         await panel.locator("[data-view=all]").click();
+        assert.equal(await panel.locator("[data-key=state]").inputValue(), "pending");
+        await panel.locator("[data-clear]").click();
         await search.fill("user-b@");
         assert.equal(await rows.count(), 1);
         await doAction("Grant admin access", "Support rotation");

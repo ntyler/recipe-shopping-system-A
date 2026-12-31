@@ -248,7 +248,7 @@ const base = process.argv[2];
         await cards.last().scrollIntoViewIfNeeded();
         const scroll = await region.evaluate(el => el.scrollTop);
         assert.ok(scroll > 0);
-        await cards.last().tap();
+        await cards.last().getByRole("link").tap();
         await detail.waitFor();
         await detail.locator(".cb-back").tap();
         await page.waitForFunction(y => document.querySelector("[data-app-content]").scrollTop === y, scroll);
@@ -383,51 +383,97 @@ const base = process.argv[2];
         await page.emulateMedia({colorScheme:"dark"});
         await page.goto(base + "/cookbooks#cookbooksCard/set9/menu");
         await banner.getByText("Garden Cafe", {exact:true}).waitFor();
+        assert.equal(page.url(), base + "/cookbooks#cookbooksCard/set9/menu");
+        assert.match(await page.title(), /Cookbooks/i);
         await info.tap();
         await choose("0 of 7 recipes linked");
         const reviewSearch = sheet.getByRole("searchbox", {name:"Find a recipe to review"});
-        const status = sheet.getByRole("combobox", {name:"Restaurant link status"});
-        const category = sheet.getByRole("combobox", {name:"Menu category"});
+        const statuses = sheet.getByRole("group", {name:"Restaurant link statuses"});
+        const status = name => statuses.getByRole("button", {name});
+        const activeStatuses = () => statuses.getByRole("button", {pressed:true}).allTextContents();
+        const categories = sheet.getByRole("group", {name:"Menu categories"});
+        const category = name => categories.getByRole("button", {name});
+        const activeCategories = () => categories.getByRole("button", {pressed:true}).allTextContents();
         const visibleNames = () => unlinked.getByRole("checkbox").evaluateAll(checks =>
             checks.map(check => check.labels[0].querySelector("span").firstChild.textContent));
-        assert.deepEqual(await category.locator("option").allTextContents(),
+        assert.deepEqual(await categories.getByRole("button").allTextContents(),
             ["All categories (7)", "Appetizers (3)", "Entrées (3)", "Misc (1)"]);
-        await category.selectOption("Entrées");
-        assert.deepEqual(await visibleNames(), ["Tacos", "Stew", "Wrap"]);
-        assert.deepEqual(await status.locator("option").allTextContents(),
-            ["All statuses (3)", "No restaurant (1)", "Different restaurant (1)", "Needs syncing (1)"]);
+        assert.deepEqual(await activeCategories(), ["All categories (7)"]);
+        assert.deepEqual(await activeStatuses(), ["All statuses (7)"]);
+        await status("No restaurant").tap();
+        await status("Needs syncing").press("Space");
+        assert.deepEqual(await activeStatuses(), ["No restaurant (4)", "Needs syncing (1)"]);
+        assert.deepEqual(await visibleNames(), ["Tomato soup", "Salad", "Stew", "Wrap", "Pie"]);
+        assert.deepEqual(await categories.getByRole("button").allTextContents(),
+            ["All categories (5)", "Appetizers (2)", "Entrées (2)", "Misc (1)"]);
         await selectAll.tap();
-        await category.selectOption("Misc");
+        assert.equal(await unlinked.getByRole("checkbox", {checked:true}).count(), 5);
+        await sheet.getByRole("button", {name:"Apply to selected (5)"}).scrollIntoViewIfNeeded();
+        if (process.env.RECIPE_SCREENSHOTS) await sheet.screenshot({
+            path: process.env.RECIPE_SCREENSHOTS + "/cookbook-statuses-desktop.png", animations: "disabled"
+        });
+        await choose("Apply to selected (5)");
+        assert.equal(await selectedRecipes.getByRole("listitem").count(), 5);
+        assert.doesNotMatch(await selectedRecipes.innerText(), /Onion soup|Tacos/);
+        await choose("Cancel");
+        assert.deepEqual(await activeStatuses(), ["No restaurant (4)", "Needs syncing (1)"]);
+        await status("No restaurant").press("Enter");
+        assert.deepEqual(await visibleNames(), ["Stew"]);
+        await status("Needs syncing").tap();
+        assert.deepEqual(await activeStatuses(), ["All statuses (7)"]);
+        assert.equal(await unlinked.getByRole("checkbox", {checked:true}).count(), 5);
+        await clearSelection.tap();
+        await category("Entrées").tap();
+        assert.deepEqual(await visibleNames(), ["Tacos", "Stew", "Wrap"]);
+        assert.deepEqual(await statuses.getByRole("button").allTextContents(),
+            ["All statuses (3)", "No restaurant (1)", "Different restaurant (1)", "Needs syncing (1)"]);
+        await category("Appetizers").press("Space");
+        assert.deepEqual(await activeCategories(), ["Appetizers (3)", "Entrées (3)"]);
+        assert.deepEqual(await visibleNames(), ["Tomato soup", "Onion soup", "Salad", "Tacos", "Stew", "Wrap"]);
+        assert.deepEqual(await statuses.getByRole("button").allTextContents(),
+            ["All statuses (6)", "No restaurant (3)", "Different restaurant (2)", "Needs syncing (1)"]);
+        await status("Different restaurant").tap();
+        assert.deepEqual(await visibleNames(), ["Onion soup", "Tacos"]);
+        await reviewSearch.fill("taco");
+        assert.deepEqual(await visibleNames(), ["Tacos"]);
+        assert.deepEqual(await activeCategories(), ["Appetizers (0)", "Entrées (1)"]);
+        await reviewSearch.clear();
+        await status("All statuses").tap();
+        assert.deepEqual(await activeCategories(), ["Appetizers (3)", "Entrées (3)"]);
+        await category("Appetizers").press("Enter");
+        await selectAll.tap();
+        await category("Entrées").tap();
+        assert.deepEqual(await activeCategories(), ["All categories (7)"]);
+        await category("Misc").tap();
         assert.deepEqual(await visibleNames(), ["Pie"]);
         await choose("Apply to selected (3)");
         assert.match(await selectedRecipes.innerText(), /Tacos/);
         assert.doesNotMatch(await selectedRecipes.innerText(), /Pie/);
         await choose("Cancel");
-        assert.equal(await category.inputValue(), "Misc");
+        assert.deepEqual(await activeCategories(), ["Misc (1)"]);
         await clearSelection.tap();
-        await category.selectOption("");
-        assert.deepEqual(await status.locator("option").allTextContents(),
+        await category("All categories").tap();
+        assert.deepEqual(await statuses.getByRole("button").allTextContents(),
             ["All statuses (7)", "No restaurant (4)", "Different restaurant (2)", "Needs syncing (1)"]);
-        await status.selectOption("sync");
-        assert.deepEqual(await visibleNames(), ["Stew"]);
-        await status.selectOption("replace");
-        assert.deepEqual(await visibleNames(), ["Onion soup", "Tacos"]);
-        await status.selectOption("assign");
+        await status("No restaurant").tap();
         assert.deepEqual(await visibleNames(), ["Tomato soup", "Salad", "Wrap", "Pie"]);
         await unlinked.getByRole("checkbox", {name:/Salad/}).check();
+        await status("Needs syncing").tap();
         await reviewSearch.fill("SOUP");
-        await category.selectOption("Entrées");
+        await category("Entrées").tap();
         await sheet.getByText("No matching recipes.").waitFor();
         assert.ok(await selectAll.isDisabled());
-        await category.selectOption("Appetizers");
+        await category("Appetizers").tap();
         assert.deepEqual(await visibleNames(), ["Tomato soup"]);
-        assert.deepEqual(await category.locator("option").allTextContents(),
+        assert.deepEqual(await categories.getByRole("button").allTextContents(),
             ["All categories (1)", "Appetizers (1)", "Entrées (0)", "Misc (0)"]);
-        assert.deepEqual(await status.locator("option").allTextContents(),
+        assert.deepEqual(await statuses.getByRole("button").allTextContents(),
             ["All statuses (2)", "No restaurant (1)", "Different restaurant (1)", "Needs syncing (0)"]);
+        assert.deepEqual(await activeStatuses(), ["No restaurant (1)", "Needs syncing (0)"]);
         await selectAll.press("Enter");
         assert.equal(await unlinked.getByRole("checkbox", {checked:true}).count(), 1);
-        await status.selectOption("replace");
+        await status("All statuses").tap();
+        await status("Different restaurant").tap();
         assert.deepEqual(await visibleNames(), ["Onion soup"]);
         assert.equal(await unlinked.getByRole("checkbox", {checked:true}).count(), 0);
         await selectAll.tap();
@@ -439,10 +485,11 @@ const base = process.argv[2];
         assert.equal(await selectedRecipes.getByRole("listitem").count(), 3);
         assert.match(await selectedRecipes.innerText(), /Salad/);
         await choose("Cancel");
-        assert.equal(await status.inputValue(), "replace");
-        assert.equal(await category.inputValue(), "Appetizers");
+        assert.deepEqual(await activeStatuses(), ["Different restaurant (1)"]);
+        assert.deepEqual(await activeCategories(), ["Appetizers (1)", "Entrées (0)"]);
         assert.equal(await reviewSearch.inputValue(), "SOUP");
-        await status.selectOption("sync");
+        await status("Different restaurant").tap();
+        await status("Needs syncing").tap();
         await sheet.getByText("No matching recipes.").waitFor();
         assert.ok(await selectAll.isDisabled());
         await reviewSearch.fill("missing");
@@ -451,26 +498,48 @@ const base = process.argv[2];
         assert.ok(await clearSelection.isDisabled());
         assert.equal(await reviewSearch.inputValue(), "missing");
         await reviewSearch.clear();
-        await status.selectOption("");
-        await category.selectOption("");
+        await status("All statuses").tap();
+        await category("All categories").tap();
         assert.equal(await unlinked.getByRole("checkbox", {checked:true}).count(), 0);
-        await category.selectOption("Appetizers");
+        await category("Appetizers").tap();
+        await category("Entrées").tap();
         await selectAll.tap();
-        await choose("Apply to selected (3)");
-        await choose("Apply to 3 recipes");
-        await sheet.getByRole("button", {name:"3 of 7 recipes linked"}).waitFor();
-        assert.deepEqual(await visibleNames(), ["Tacos", "Stew", "Wrap", "Pie"]);
-        assert.deepEqual(await category.locator("option").allTextContents(),
-            ["All categories (4)", "Entrées (3)", "Misc (1)"]);
-        assert.deepEqual(await status.locator("option").allTextContents(),
-            ["All statuses (4)", "No restaurant (2)", "Different restaurant (1)", "Needs syncing (1)"]);
+        assert.equal(await unlinked.getByRole("checkbox", {checked:true}).count(), 6);
+        if (process.env.RECIPE_SCREENSHOTS) await sheet.screenshot({
+            path: process.env.RECIPE_SCREENSHOTS + "/cookbook-categories-desktop.png", animations: "disabled"
+        });
         await page.setViewportSize({width:320,height:740});
-        await category.selectOption("Entrées");
-        await status.selectOption("replace");
-        assert.deepEqual(await visibleNames(), ["Tacos"]);
+        await category("Entrées").tap();
+        assert.equal(await unlinked.getByRole("checkbox", {checked:true}).count(), 3);
+        await category("Entrées").tap();
+        assert.equal(await unlinked.getByRole("checkbox", {checked:true}).count(), 6);
+        await clearSelection.tap();
+        await status("No restaurant").tap();
+        await status("Needs syncing").tap();
+        assert.deepEqual(await visibleNames(), ["Tomato soup", "Salad", "Stew", "Wrap"]);
+        await selectAll.tap();
+        assert.deepEqual(await activeStatuses(), ["No restaurant (3)", "Needs syncing (1)"]);
         assert.ok(await sheet.evaluate(el => el.scrollWidth <= el.clientWidth));
+        await sheet.getByRole("button", {name:"Apply to selected (4)"}).scrollIntoViewIfNeeded();
         if (process.env.RECIPE_SCREENSHOTS) await page.screenshot({
             path: process.env.RECIPE_SCREENSHOTS + "/cookbook-link-status-mobile.png", animations: "disabled"
         });
+        await choose("Apply to selected (4)");
+        assert.equal(await selectedRecipes.getByRole("listitem").count(), 4);
+        assert.doesNotMatch(await selectedRecipes.innerText(), /Onion soup|Tacos|Pie/);
+        await choose("Apply to 4 recipes");
+        await sheet.getByRole("button", {name:"4 of 7 recipes linked"}).waitFor();
+        assert.deepEqual(await visibleNames(), ["Onion soup", "Tacos", "Pie"]);
+        assert.deepEqual(await activeStatuses(), ["All statuses (3)"]);
+        await category("Appetizers").tap();
+        await category("Entrées").tap();
+        await selectAll.tap();
+        await choose("Apply to selected (2)");
+        await choose("Apply to 2 recipes");
+        await sheet.getByRole("button", {name:"6 of 7 recipes linked"}).waitFor();
+        assert.deepEqual(await visibleNames(), ["Pie"]);
+        assert.deepEqual(await categories.getByRole("button").allTextContents(), ["All categories (1)", "Misc (1)"]);
+        assert.deepEqual(await statuses.getByRole("button").allTextContents(),
+            ["All statuses (1)", "No restaurant (1)", "Different restaurant (0)", "Needs syncing (0)"]);
     }
 })().catch(error => {console.error(error); process.exitCode = 1;});

@@ -71,6 +71,9 @@
                 {% endif %}
                 <button type="button" class="desk-primary" data-desk-tab="new" aria-pressed="false">{{ svg_icon("plus") }} Submit Ticket</button>
             </nav>
+            {% if not is_guest_demo %}
+                <p class="pref-status" role="status" data-ticket-preference-status>Ticket filters and message order sync across your devices.</p>
+            {% endif %}
             <div class="desk-alert" role="alert" hidden></div>
             <div data-desk-thread hidden></div>
             {% for view, rows in [("mine", feedback_dashboard.my_feedback), ("admin", feedback_dashboard.admin_feedback)] %}

@@ -177,7 +177,7 @@ const base = process.argv[2];
         await back();
         await page.locator('.app-mobile-bottom-nav').getByRole('button', {name:'Open all navigation'}).click();
         await page.locator('#appMobileNavigationDrawer [data-app-page-target="cookbooksPage"]').click();
-        await page.locator(".cb-card .cb-restaurant", {hasText:"Restaurant info"}).waitFor();
+        await page.locator(".cb-card .cb-restaurant", {hasText:"Pisco Mar"}).waitFor();
         await page.locator("#mobileCookbooks [data-cb=import]").click();
         await home.waitFor();
         await open("recipeUrlsPage");

@@ -1,8 +1,11 @@
-"""Account-scoped display preferences, independent of shopping state and its undo history."""
+"""Account-scoped dialog preferences and temporary drafts, separate from the shopping list."""
 import json
+import logging
 import os
 import re
 import threading
+from time import time
+from uuid import uuid4
 
 from . import durable_document_runtime_service as durable
 from . import storage_service as storage
@@ -32,7 +35,21 @@ def _load():
         workspace_id, _, _ = durable.active_workspace_identity()
         if durable.database_document_state(workspace_id=workspace_id, **_DOCUMENT) == "absent":
             return {}
-    return durable.load_json_document(legacy, **_DOCUMENT).get("recipes", {})
+    return durable.load_json_document(legacy, **_DOCUMENT)
+
+
+def _save(document, recipe):
+    now = time()
+    if "drafts" in document:
+        document["drafts"] = {k: v for k, v in document["drafts"].items() if v["expires"] > now}
+    durable.save_json_document(
+        document, lambda value: durable.atomic_write_json(_FILE, value),
+        db_preferred_create_if_legacy_missing=lambda: not _FILE.exists(), **_DOCUMENT)
+    channel = _channel(recipe)
+    with _waiters_lock:
+        for event, target in _waiters.items():
+            if channel == target:
+                event.set()
 
 
 def _recipe(url):
@@ -43,17 +60,48 @@ def _recipe(url):
 
 def read(url):
     recipe = _recipe(url)
-    return _load().get(recipe, {})
+    return _load().get("recipes", {}).get(recipe, {})
+
+
+def _draft(document, recipe):
+    draft = document.get("drafts", {}).get(recipe)
+    if draft and draft["expires"] > time():
+        return draft
+    return None
+
+
+def read_dialog(url):
+    recipe = _recipe(url)
+    document = _load()
+    return dict(reset_preferences=document.get("recipes", {}).get(recipe, {}), draft=_draft(document, recipe))
 
 
 def _channel(recipe):
     return durable.active_workspace_identity()[0], recipe
 
 
-def watch(url, previous):
+def notify_cart_change():
+    """Wake open recipes for this shopper, including recipes with shared totals."""
+    workspace = durable.active_workspace_identity()[0]
+    with _waiters_lock:
+        for event, (owner, _) in _waiters.items():
+            if owner == workspace:
+                event.set()
+
+
+def watch(url, previous, *, cart_revision=None):
     """Wake on a local commit, periodically rechecking storage across processes."""
     recipe = _recipe(url)
     channel = _channel(recipe)
+
+    def snapshot():
+        document = _load()
+        state = {"reset_preferences": document.get("recipes", {}).get(recipe, {})}
+        if cart_revision:
+            state["cart_revision"] = cart_revision()
+            state["draft"] = _draft(document, recipe)
+        return state, key(channel, state)
+
     event = threading.Event()
     with _waiters_lock:
         waiting = bool(previous) and len(_waiters) < _MAX_WAITERS
@@ -61,11 +109,9 @@ def watch(url, previous):
             _waiters[event] = channel
     try:
         # Register before reading so a commit between read and wait isn't lost.
-        value = _load().get(recipe, {})
-        version = key(channel, value)
+        value, version = snapshot()
         if waiting and previous.contains(version) and event.wait(timeout=2):
-            value = _load().get(recipe, {})
-            version = key(channel, value)
+            value, version = snapshot()
         return value, version
     finally:
         if waiting:
@@ -117,7 +163,8 @@ def update(body):
     if not changes and not defaults:
         raise ValueError("Choose a cart display preference.")
     with workspace_write_lock("recipe-cart-preferences"):
-        recipes = _load()
+        document = _load()
+        recipes = document.setdefault("recipes", {})
         previous = recipes.get(recipe, {})
         # Browser-only preferences can fill missing fields, never overwrite
         # a choice (including an explicit clear) already made on another device.
@@ -128,12 +175,127 @@ def update(body):
         _validate(merged)
         if merged != previous:
             recipes[recipe] = merged
-            durable.save_json_document(
-                {"recipes": recipes}, lambda value: durable.atomic_write_json(_FILE, value),
-                db_preferred_create_if_legacy_missing=lambda: not _FILE.exists(), **_DOCUMENT)
-            channel = _channel(recipe)
-            with _waiters_lock:
-                for event, target in _waiters.items():
-                    if channel == target:
-                        event.set()
+            _save(document, recipe)
         return merged
+
+
+def _identifier(value):
+    return isinstance(value, str) and bool(re.fullmatch(r"[0-9a-f]{32}", value))
+
+
+def _amount(value):
+    return type(value) in (int, float) and 0 < value <= 1000
+
+
+def _text(value, limit=60):
+    return isinstance(value, str) and len(value) <= limit
+
+
+def _total(edit):
+    return (isinstance(edit, dict) and set(edit) == {"id", "version", "entry"}
+            and _identifier(edit["id"]) and _identifier(edit["version"]) and _text(edit["entry"]))
+
+
+def _valid_edit(edit):
+    if not isinstance(edit, dict):
+        return False
+    operation = edit.get("operation")
+    if operation == "reset":
+        return set(edit) == {"operation"}
+    if operation == "reset_ingredient":
+        return set(edit) == {"operation", "change"} and _identifier(edit["change"])
+    if operation == "add":
+        return (not set(edit) - {"operation", "name", "value", "scale"}
+                and _text(edit.get("name"), 140) and _text(edit.get("value"))
+                and ("scale" not in edit or _amount(edit["scale"])))
+    if operation == "remove":
+        return (not set(edit) - {"operation", "id", "version", "name", "previous"}
+                and _identifier(edit.get("id")) and _identifier(edit.get("version"))
+                and _text(edit.get("name"), 512)
+                and (edit.get("previous") is None or _total(edit["previous"])))
+    return _total(edit)
+
+
+def _validate_draft(state):
+    # Store only editable values. Review tokens, totals and row HTML are never
+    # transferred between sessions. Each recipient requests its own preview.
+    if (not isinstance(state, dict) or set(state) != {"action", "quantity", "edits", "field"}
+            or state["action"] not in ("skip", "adjust", "another", "add", "remove")
+            or not _amount(state["quantity"]) or not isinstance(state["edits"], list)
+            or len(state["edits"]) > 512 or not all(_valid_edit(edit) for edit in state["edits"])
+            or len(json.dumps(state)) > 60000):
+        raise ValueError("Invalid cart draft.")
+    field = state["field"]
+    if field is None:
+        return
+    if not isinstance(field, dict) or not _text(field.get("value")):
+        raise ValueError("Invalid draft field.")
+    if field.get("kind") == "add" and set(field) == {"kind", "name", "value"} and _text(field["name"], 140):
+        return
+    if (field.get("kind") == "total" and set(field) == {"kind", "name", "value", "id"}
+            and _identifier(field["id"]) and _text(field["name"], 512)):
+        return
+    raise ValueError("Invalid draft field.")
+
+
+def update_draft(body):
+    from .recipe_library_cart import cart_revision
+
+    if (not isinstance(body, dict) or set(body) != {"url", "basis", "cart_revision", "previous", "state"}
+            or not _identifier(body["basis"]) or not _identifier(body["cart_revision"])
+            or (body["previous"] is not None and not _identifier(body["previous"]))):
+        raise ValueError("Invalid draft request.")
+    recipe = _recipe(body["url"])
+    state = body["state"]
+    if state is not None:
+        _validate_draft(state)
+    with workspace_write_lock("recipe-cart-preferences"):
+        document = _load()
+        drafts = document.setdefault("drafts", {})
+        prior = _draft(document, recipe)
+        if prior and prior["basis"] != body["basis"]:
+            prior = None
+        # Delayed edits must never overwrite another device's newer draft.
+        if state is not None and body["cart_revision"] != cart_revision():
+            return dict(outdated=True)
+        if (prior or {}).get("state") == state:
+            return dict(draft=prior)
+        if (prior or {}).get("id") != body["previous"]:
+            return dict(conflict=True, draft=prior)
+        draft = None
+        if state is None:
+            drafts.pop(recipe, None)
+        else:
+            draft = dict(id=uuid4().hex, basis=body["basis"], state=state, expires=int(time()) + 86400)
+            drafts[recipe] = draft
+        _save(document, recipe)
+        return dict(draft=draft)
+
+
+def apply_draft(body):
+    """Check for a last-moment edit before applying the normal reviewed cart."""
+    from . import recipe_library_cart
+    from .recipe_preview_service import RecipePreviewError
+
+    rows = body.get("recipes")
+    if (not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict)
+            or not _identifier(body["draft_id"])):
+        raise RecipePreviewError("Invalid shared draft.")
+    try:
+        recipe = _recipe(rows[0].get("url"))
+    except ValueError as exc:
+        raise RecipePreviewError(str(exc)) from exc
+    with workspace_write_lock("recipe-cart-preferences"):
+        document = _load()
+        draft = _draft(document, recipe)
+        if not draft or draft["id"] != body["draft_id"]:
+            raise RecipePreviewError("The draft changed on another device. Review the latest changes.", 409)
+        result = recipe_library_cart.review(body, commit=True)
+        del document["drafts"][recipe]
+        try:
+            _save(document, recipe)
+        except (OSError, RuntimeError, ValueError):
+            # The shopping transaction already succeeded. The old draft no
+            # longer matches the saved cart and must not trigger a second save.
+            logging.exception("Could not clear the applied recipe draft")
+        return result

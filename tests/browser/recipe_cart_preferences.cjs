@@ -39,7 +39,7 @@ const data = JSON.parse(require("node:fs").readFileSync(0,"utf8"));
             row=>row.getAttribute("aria-expanded")==="true"));
         async function open() {
             await card.tap();
-            await button("Reset all added ingredients (2)").waitFor();
+            await dialog.locator(".rl-add-ingredient").waitFor();
         }
         async function close() {
             await dialog.locator("header [data-close]").tap();
@@ -60,6 +60,18 @@ const data = JSON.parse(require("node:fs").readFileSync(0,"utf8"));
     try {
         const desktop = await device(data.desktop,1440,960);
         const phone = await device(data.phone,390,844);
+        if (data.liveCart) {
+            try {
+                await require("./recipe_cart_live.cjs")(desktop,phone);
+            } catch (error) {
+                for (const [name,device] of Object.entries({desktop,phone})) {
+                    if (await device.dialog.isVisible()) await device.shot("error-" + name);
+                }
+                throw error;
+            }
+            console.log(JSON.stringify({errors}));
+            return;
+        }
         await desktop.page.evaluate(({url,legacy})=>{
             const scope = JSON.stringify(["user-a",url]);
             localStorage.setItem("recipe-cart-groups:"+scope,JSON.stringify(["added"]));

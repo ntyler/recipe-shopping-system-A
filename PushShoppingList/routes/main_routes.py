@@ -268,7 +268,7 @@ from PushShoppingList.services import admin_support_service as admin_support
 from PushShoppingList.services import device_status_service as device_status
 from PushShoppingList.services.guest_session_service import guest_session_is_valid
 from PushShoppingList.services import ingredient_links
-from PushShoppingList.services.user_management_service import csrf_token as admin_csrf_token, valid_token
+from PushShoppingList.services.user_management_service import csrf_token as admin_csrf_token, filter_reference, valid_token
 from PushShoppingList.services.admin_support_service import support_access_notices_for_user
 from PushShoppingList.services.device_status_service import device_status_summary
 from PushShoppingList.services.device_status_service import record_device_status_event
@@ -7507,9 +7507,18 @@ def current_recipes_section():
 
 @main_bp.route("/sections/user-devices")
 def user_devices_section():
-    if not admin_support.active_admin(current_public_user()):
+    actor = current_public_user()
+    if not admin_support.active_admin(actor):
         abort(403)
-    page = device_status.device_report_page(device_status_summary(), request.args)
+    records = device_status_summary()
+    params = request.args.to_dict()
+    # A saved selection can only match an option in the current admin's live report.
+    if params.get("account_ref"):
+        params["account"] = next((option["key"] for option in device_status.device_status_filter_options(records)
+                                  if filter_reference(actor, "account", option["key"]) == params["account_ref"]), "")
+    page = device_status.device_report_page(records, params)
+    for option in page["filters"]:
+        option["reference"] = filter_reference(actor, "account", option["key"])
     return render_template("sections/user_devices.html", **page), {
         "Cache-Control": "private, no-store",
     }

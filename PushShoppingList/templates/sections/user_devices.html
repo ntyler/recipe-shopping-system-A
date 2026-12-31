@@ -39,7 +39,7 @@
         <div id="deviceFilters" class="um-filters" hidden>
             <label>Account / device<select name="account" data-device-status-filter>
                 <option value="">All accounts</option>
-                {% for option in filters %}<option value="{{ option.key }}">{{ option.label }}</option>{% endfor %}
+                {% for option in filters %}<option value="{{ option.key }}" data-ref="{{ option.reference }}">{{ option.label }}</option>{% endfor %}
             </select></label>
             <label>Account type<select name="type" data-device-status-account-type-filter>
                 <option value="">All account types</option><option value="registered">Registered</option>

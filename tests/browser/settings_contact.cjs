@@ -59,7 +59,8 @@ const base = process.argv[2];
             }
             if (pathname === "/account/notifications" && failSave)
                 return route.fulfill({json: {success:false, errors:["Could not save preferences."]}});
-            if (pathname !== "/account/notifications" && pathname !== "/api/notifications" && !pathname.startsWith("/feedback/"))
+            if (pathname !== "/account/notifications" && pathname !== "/account/preferences" &&
+                    pathname !== "/api/notifications" && !pathname.startsWith("/feedback/"))
                 return route.fulfill({json:{success:true}});
         }
         return route.continue();

@@ -102,6 +102,7 @@ window.RecipeMembership = (() => {
     const resetGroupLabels = new Map([["added","Added"],["removed","Removed"],["changed","Modified"]]);
     const temporaryPreferences = new Map();
     const preferenceWrites = new Map();
+    const draftWrites = new Map();
 
     function resetPreferences(url) {
         const {viewerUserId,userId} = document.body.dataset;
@@ -135,7 +136,7 @@ window.RecipeMembership = (() => {
         const expanded = new Set(validGroups(layout) ? layout : ["removed"]);
         let selected = validSelection(read(selectionKey));
         let csrf, timer, defaults = {}, changes = {}, base = {}, warning, baseline = {};
-        let render, tag, generation = 0, retrySave = false;
+        let render, tag, cartRevision, generation = 0, draftGeneration = 0, retrySave = false, watching = false;
         const pending = () => (read(pendingKey) || []).filter(pair => Array.isArray(pair) && pair.length === 3 &&
             (pair[0] === "expanded" || pair[0] === "selected") && Array.isArray(pair[1]));
         const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
@@ -225,6 +226,7 @@ window.RecipeMembership = (() => {
         function connect(data) {
             if (!scope || !data.reset_preferences || !data.quantity_csrf) return;
             csrf = data.quantity_csrf;
+            cartRevision = data.cart_revision;
             // Older browsers may have only local preferences. Offer those as
             // defaults once. Explicitly empty account settings take precedence.
             const remote = data.reset_preferences;
@@ -232,11 +234,9 @@ window.RecipeMembership = (() => {
             if (!remote.selected && selected.length) defaults.selected = selected;
             reconcile(remote);
         }
-        function watch(signal,update) {
-            if (!csrf || signal.aborted) return;
-            const started = !!render;
-            render = update;
-            if (started) return;
+        function watch(signal,updateCart) {
+            if (!csrf || signal.aborted || watching) return;
+            watching = true;
             const source = scoped("/api/recipe-library/cart/preferences?recipe_url=" + encodeURIComponent(url));
             let next, request, delay = 0;
             function stop() {
@@ -249,25 +249,29 @@ window.RecipeMembership = (() => {
                 if (!signal.aborted && !document.hidden) next = setTimeout(check,ms);
             }
             async function check() {
-                if (preferenceWrites.has(scope) || Object.keys(changes).length) return schedule(250);
+                if (preferenceWrites.has(scope) || draftWrites.has(scope) || Object.keys(changes).length) return schedule(250);
                 const version = generation;
+                const draftVersion = draftGeneration;
                 const start = performance.now();
                 const controller = request = new AbortController();
                 const timeout = setTimeout(() => controller.abort(),10000);
                 try {
-                    const response = await fetch(source,{
+                    const target = cartRevision ? source + "&cart_revision=" + encodeURIComponent(cartRevision) : source;
+                    const response = await fetch(target,{
                         cache:"no-store", signal:controller.signal, headers:tag ? {"If-None-Match":tag} : {}
                     });
                     const data = response.status === 304 ? null : await response.json();
                     // A response started before a local tap must never roll it back.
-                    if (request !== controller || version !== generation) return;
+                    if (request !== controller || version !== generation || draftVersion !== draftGeneration) return;
                     if (data && (!response.ok || !data.ok || !data.reset_preferences)) throw Error();
                     delay = 0;
                     if (warning) warning.hidden = true;
                     if (data) {
-                        tag = response.headers.get("ETag");
                         if (retrySave) reconcile(data.reset_preferences);
                         else receive(data.reset_preferences);
+                        if (data.cart_revision) cartRevision = data.cart_revision;
+                        if (updateCart && data.cart_revision) updateCart(data);
+                        if (generation === version && draftVersion === draftGeneration) tag = response.headers.get("ETag");
                     }
                 } catch {
                     if (request !== controller) return;
@@ -295,7 +299,28 @@ window.RecipeMembership = (() => {
         }
         return {
             expanded, connect, flush, watch,
-            waiting: preferenceWrites.get(scope),
+            onChange(callback) { render = callback; },
+            waiting: Promise.all([preferenceWrites.get(scope),draftWrites.get(scope)]),
+            finishDraft: () => draftWrites.get(scope),
+            writeDraft(work) {
+                if (!csrf || !cartRevision) return;
+                draftGeneration++;
+                tag = null;
+                const task = Promise.resolve(draftWrites.get(scope)).then(() => work(async draft => {
+                    const response = await fetch(scoped("/api/recipe-library/cart/draft"), {
+                        method:"POST", keepalive:true, signal:AbortSignal.timeout(10000),
+                        headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},
+                        body:JSON.stringify({url,cart_revision:cartRevision,...draft})
+                    });
+                    const result = await response.json();
+                    if (!response.ok || !result.ok) throw Error("Unable to share this draft.");
+                    return result;
+                })).finally(() => {
+                    if (draftWrites.get(scope) === task) draftWrites.delete(scope);
+                });
+                draftWrites.set(scope,task);
+                return task;
+            },
             warnIn(element) { warning = element; },
             saveLayout(before) {
                 write(layoutKey,[...expanded]);
@@ -348,7 +373,7 @@ window.RecipeMembership = (() => {
 
     // The pantry service reconciles stock across the whole list. Never scale a
     // purchase locally or assume that the recipe quantity is the amount to buy.
-    function renderLines(parent, lines, append, addEditor, projected = false) {
+    function renderLines(parent, lines, append, addEditor, projected = false, expandedRows) {
         const icons = parent.closest("dialog").querySelector("[data-review-icons]").content;
         const icon = key => icons.querySelector("[data-" + key + "] svg").cloneNode(true);
         const groups = {check:[], buy:[], covered:[]};
@@ -397,10 +422,13 @@ window.RecipeMembership = (() => {
                 if (line.reason) append(detail,"p",line.reason);
                 if (line.edit) {
                     item.dataset.quantityId = line.edit.id;
+                    let restoring = expandedRows?.has(line.edit.id);
+                    if (restoring) item.open = true;
                     item.ontoggle = () => {
-                        if (!item.open) return;
+                        if (!item.open || !item.isConnected) return;
                         if (!detail.querySelector(".rl-total-editor")) addEditor(item, detail, line);
-                        item.scrollIntoView({block:"nearest"});
+                        if (!restoring) item.scrollIntoView({block:"nearest"});
+                        restoring = false;
                     };
                 }
             }
@@ -508,9 +536,20 @@ window.RecipeMembership = (() => {
             showDetails ? "In cart" : removing ? "Remove from cart" : action === "add" ? "Add to shopping cart" : "Review shopping cart");
         const caption = dialog.querySelector("h3").textContent;
         dialog.dataset.cartMode = single ? "single" : "bulk";
-        let timer, token, revision = 0, currentLines, quantityCsrf;
+        let timer, token, revision = 0, currentLines, quantityCsrf, pendingCart, updateNotice;
         let edits = new Map();
         let initialResets = [], resetOptions = [];
+        let snapshot, restoreControls, sharedDraft, draftTimer, queuedDraft, draftHint, reviewingRemote = false;
+        let draftSequence = 0;
+        function useSnapshot(data) {
+            snapshot = data;
+            const row = chosen[0];
+            row.cart = data.cart;
+            row.quantity = data.cart.quantity;
+            row.base_serving_count = data.base_serving_count;
+            currentLines = data.lines;
+            initialResets = resetOptions = data.ingredient_resets || [];
+        }
         const preferences = resetPreferences(single ? chosen[0].url : null);
         let requestPreferences = single && !showDetails && !removing;
         const controller = new AbortController();
@@ -527,7 +566,7 @@ window.RecipeMembership = (() => {
         function showReviewOnly(value) {
             if (!showDetails) return;
             open.hidden = !value || chosen[0].chooseIngredients;
-            apply.hidden = value;
+            apply.hidden = value || !!pendingCart;
             cancel.textContent = value ? "Close" : "Cancel";
             cancel.hidden = !open.hidden && !quantity.hidden;
         }
@@ -557,12 +596,8 @@ window.RecipeMembership = (() => {
                     onSaved();
                     return;
                 }
-                row.cart = data.cart;
-                row.quantity = data.cart.quantity;
-                row.base_serving_count = data.base_serving_count;
-                currentLines = data.lines;
+                useSnapshot(data);
                 quantityCsrf = data.quantity_csrf;
-                initialResets = data.ingredient_resets || [];
                 preferences.connect(data);
             } catch (error) {
                 if (!controller.signal.aborted) status.textContent = "Couldn’t load quantities. Reopen the cart to retry.";
@@ -588,12 +623,13 @@ window.RecipeMembership = (() => {
         groups.setAttribute("role","group");
         groups.setAttribute("aria-label","Reset by group");
         const removed = append(tools,"div","","rl-removed");
-        const syncWarning = append(tools,"small","Preferences couldn’t sync. Retrying automatically…","rl-warning");
+        const syncWarning = append(tools,"small","Couldn’t sync this cart. Retrying automatically…","rl-warning");
         syncWarning.hidden = true;
         preferences.warnIn(syncWarning);
         // Only persist changes that exist in the saved cart. A draft addition
         // or removal vanishes when the dialog closes without an update.
-        const savedGroups = new Map(initialResets.map(option => [option.quantity_id || option.id,option.status]));
+        const savedGroupMap = () => new Map(initialResets.map(option => [option.quantity_id || option.id,option.status]));
+        let savedGroups = savedGroupMap();
         const remembered = showDetails ? preferences.loadSelection() : new Map();
         const stillEligible = ([id,kind]) => savedGroups.get(id) === kind;
         const selectedResets = new Map([...remembered].filter(stillEligible));
@@ -683,6 +719,7 @@ window.RecipeMembership = (() => {
             };
         }
         function showResetGroups(entries,lines) {
+            preferences.onChange(null);
             groups.replaceChildren();
             // Previews may hide a checked ingredient. Leave its saved selection
             // intact until the preview is applied or the user changes the checks.
@@ -809,7 +846,7 @@ window.RecipeMembership = (() => {
                 overview.querySelector("input").focus();
             };
             resetSelected.onclick = () => restoreIngredients(entries.filter(entry => selectedResets.has(entry.id)),"Selected");
-            preferences.watch(controller.signal,selectionChanged => {
+            preferences.onChange(selectionChanged => {
                 if (!dialog.open || !overview.isConnected) return;
                 syncExpansion();
                 if (!selectionChanged) return;
@@ -824,6 +861,7 @@ window.RecipeMembership = (() => {
                 syncSelection();
                 if (!tools.inert && !content.inert) showResetActions();
             });
+            if (!showDetails) preferences.watch(controller.signal);
             syncExpansion();
             syncSelection();
         }
@@ -845,10 +883,12 @@ window.RecipeMembership = (() => {
             }
         }
         const currentTotals = append(content, "div", "", "rl-review-lines");
-        if (showDetails) {
-            if (currentLines.length) renderLines(currentTotals, currentLines, append, addEditor);
+        function renderCurrent(expandedRows) {
+            currentTotals.replaceChildren();
+            if (currentLines.length) renderLines(currentTotals,currentLines,append,addEditor,false,expandedRows);
             else append(currentTotals,"small","Open the shopping list for the current quantities.","rl-review-note");
         }
+        if (showDetails) renderCurrent();
         const totals = append(content, "div", "", "rl-review-lines");
         add.onclick = () => {
             const form = append(tools,"form","","rl-ingredient-form");
@@ -878,8 +918,12 @@ window.RecipeMembership = (() => {
                 drafting(false);
                 form.remove();
                 add.focus();
+                stageField(null);
+                catchUp();
             }
             back.onclick = close;
+            name.oninput = amount.oninput = () => stageField(name.value || amount.value ?
+                {kind:"add",name:name.value,value:amount.value} : null);
             form.onsubmit = event => {
                 event.preventDefault();
                 event.stopPropagation();
@@ -912,7 +956,8 @@ window.RecipeMembership = (() => {
         }
         async function send(endpoint, body, changes) {
             const headers = {"Content-Type":"application/json"};
-            if (changes.size) {
+            if (endpoint === "apply" && sharedDraft) body.draft_id = sharedDraft.id;
+            if (changes.size || body.draft_id) {
                 headers["X-CSRF-Token"] = quantityCsrf;
                 const quantities = [...changes.values()].filter(change => !change.operation);
                 const ingredients = ingredientEdits(changes);
@@ -1008,6 +1053,7 @@ window.RecipeMembership = (() => {
                 for (const other of content.querySelectorAll("[data-quantity-id]")) {
                     if (other !== item) other.inert = changed;
                 }
+                if (!changed) queueMicrotask(catchUp);
             }
             function cancelEdit() {
                 field.value = value;
@@ -1030,6 +1076,7 @@ window.RecipeMembership = (() => {
                 error.textContent = "";
                 field.removeAttribute("aria-invalid");
                 updateDraft();
+                stageField(draft ? {kind:"total",id,name:line.name,value:field.value} : null);
             };
             editor.onsubmit = event => {
                 event.preventDefault();
@@ -1057,8 +1104,11 @@ window.RecipeMembership = (() => {
         function summaryFor(parent, id) {
             return [...parent.querySelectorAll("[data-quantity-id]")].find(el => el.dataset.quantityId === id)?.querySelector("summary");
         }
-        function review({candidate,invalid,id,advance,addition,rescale,restoring,groupMessage} = {}) {
+        function review({candidate,invalid,id,advance,addition,rescale,restoring,groupMessage,remote=false} = {}) {
             const generation = ++revision;
+            reviewingRemote = remote;
+            clearTimeout(draftTimer);
+            queuedDraft = undefined;
             clearTimeout(timer);
             const previousStatus = status.textContent;
             const wasDisabled = apply.disabled;
@@ -1087,10 +1137,13 @@ window.RecipeMembership = (() => {
                 resetOptions = initialResets;
                 resetProjection();
                 status.textContent = showDetails ? "" : removing ? "No direct quantities to remove." : "Choose a recipe to add or adjust.";
-                if (candidate) (summaryFor(currentTotals,id) || add).focus();
+                if (candidate && !remote) (summaryFor(currentTotals,id) || add).focus();
                 if (restoring) status.textContent = groupMessage || "Original ingredients restored for the selected servings.";
                 previewStatus = status.textContent;
                 showResetActions();
+                if (!remote) publishPreview();
+                reviewingRemote = false;
+                catchUp();
                 return;
             }
             if (active.some(r => r.action !== "quantities" && !(r.quantity > 0 && r.quantity <= 1000))) {
@@ -1164,16 +1217,20 @@ window.RecipeMembership = (() => {
                         status.textContent = edits.size + (edits.size === 1 ? " total confirmed" : " totals confirmed") +
                             " · Update cart to save.";
                     } else if (reset) status.textContent += " · Review amounts again for the new quantities.";
+                    if (remote && sharedDraft) status.textContent = "Shared draft · " + status.textContent;
                     previewStatus = status.textContent;
                     showResetActions();
                     apply.disabled = false;
-                    if (candidate) {
+                    if (!remote) publishPreview();
+                    reviewingRemote = false;
+                    if (candidate && !remote) {
                         const next = groupMessage ? groups.querySelector("button:enabled") :
                             advance && totals.querySelector(".rl-check summary");
                         (next || summaryFor(totals,id) || removed.querySelector("button") || add).focus();
                     }
                 } catch (error) {
                     if (revision === generation && dialog.open) {
+                        reviewingRemote = false;
                         if (candidate) {
                             currentTotals.inert = totals.inert = tools.inert = false;
                             tools.hidden = false;
@@ -1189,7 +1246,9 @@ window.RecipeMembership = (() => {
                 }
             }, 180);
         }
-        for (const row of chosen) {
+        const presets = meta.querySelector(".rl-scale-presets");
+        if (presets) controller.signal.addEventListener("abort",() => { presets.onclick = null; },{once:true});
+        function configureRecipe(row) {
             const {direct, planned} = row.cart || {};
             const item = append(list,"section");
             if (!single) append(item,"strong",row.name);
@@ -1202,11 +1261,11 @@ window.RecipeMembership = (() => {
             } else if (planned) append(item,"small","Meal plan quantities are kept separately.");
             if (removing && !direct) {
                 append(item,"small","No direct quantity to remove.");
-                continue;
+                return;
             }
             if (!removing && !direct && !(row.has_ingredients ?? Object.keys(row.ingredients || {}).length)) {
                 append(item,"small","No ingredients available. Complete this recipe first.");
-                continue;
+                return;
             }
             if (row.review && !removing) append(item,"small","Food Review · " + row.review +
                 " to check" + (row.conflicts ? " · " + row.conflicts + " conflicts" : ""), "rl-warning");
@@ -1219,7 +1278,7 @@ window.RecipeMembership = (() => {
             recipes.push(entry);
             if (removing) {
                 append(item,"small","Remove " + formatRecipeScaledNumber(current) + "× from this list");
-                continue;
+                return;
             }
             const fields = single ? more : append(item,"div","","rl-cart-fields");
             fields.hidden = false;
@@ -1242,14 +1301,13 @@ window.RecipeMembership = (() => {
                 review({rescale:true});
             });
             if (single && direct) {
-                const presets = meta.querySelector(".rl-scale-presets");
-                presets.addEventListener("click", event => {
+                presets.onclick = event => {
                     const preset = event.target.closest("[data-scale]");
                     if (!preset) return;
                     presets.hidePopover();
                     stepper.setValue(base * Number(preset.dataset.scale));
                     meta.querySelector("[data-cart-scale]").focus({preventScroll:true});
-                }, {signal:controller.signal});
+                };
             }
             function display() {
                 entry.action = select.value;
@@ -1258,6 +1316,12 @@ window.RecipeMembership = (() => {
                 stepper.show(entry.quantity * base, adjustable);
             }
             display();
+            if (showDetails) restoreControls = state => {
+                select.value = state.action;
+                display();
+                entry.quantity = state.quantity;
+                stepper.show(state.quantity * base,!controls.hidden);
+            };
             if (row.chooseIngredients && !direct && chosen.length === 1) {
                 picker = ingredientPicker(item, append, review);
                 picker.element.hidden = entry.action !== "add";
@@ -1268,11 +1332,270 @@ window.RecipeMembership = (() => {
                 review();
             };
         }
+        for (const row of chosen) configureRecipe(row);
+        // A draft contains only the editable inputs to review(). Every device
+        // obtains its own calculated rows and apply token from that endpoint.
+        function draftState(field = null) {
+            const {action,quantity} = recipes[0];
+            return field || action !== "skip" || edits.size ?
+                {action,quantity,edits:[...edits.values()],field} : null;
+        }
+        function publishPreview() {
+            if (!snapshot?.cart_basis || pendingCart || !recipes.length) return;
+            draftHint.hidden = true;
+            queuedDraft = draftState();
+            flushDraft();
+        }
+        function stageField(field) {
+            if (!snapshot?.cart_basis || pendingCart || !recipes.length) return;
+            draftHint.hidden = true;
+            queuedDraft = draftState(field);
+            clearTimeout(draftTimer);
+            draftTimer = setTimeout(flushDraft,250);
+        }
+        function flushDraft() {
+            clearTimeout(draftTimer);
+            if (queuedDraft === undefined || pendingCart) return;
+            const state = queuedDraft;
+            queuedDraft = undefined;
+            const basis = snapshot.cart_basis;
+            const sequence = ++draftSequence;
+            preferences.writeDraft(async sendDraft => {
+                if (pendingCart || basis !== snapshot.cart_basis || (!state && !sharedDraft)) return;
+                try {
+                    const result = await sendDraft({basis,state,previous:sharedDraft?.id || null});
+                    if (result.conflict) {
+                        deferDraft(result.draft);
+                    } else if (result.outdated) {
+                        // Refresh the cart revision before retrying a shared-list change.
+                        if (sequence === draftSequence && queuedDraft === undefined) queuedDraft = state;
+                    } else {
+                        sharedDraft = result.draft;
+                        syncWarning.hidden = true;
+                    }
+                } catch {
+                    syncWarning.hidden = false;
+                    if (sequence === draftSequence && queuedDraft === undefined && !controller.signal.aborted) {
+                        queuedDraft = state;
+                        draftTimer = setTimeout(flushDraft,2500);
+                    }
+                }
+            });
+        }
+        function deferDraft(draft) {
+            if (controller.signal.aborted || !dialog.open) return;
+            pendingCart = {...snapshot,draft,draftConflict:true};
+            updateNotice.firstElementChild.textContent = "Draft changed elsewhere. Loading it will replace your edits.";
+            updateNotice.hidden = false;
+            draftHint.hidden = apply.hidden = true;
+        }
+        function showField(field) {
+            draftHint.hidden = !field;
+            if (!field) return;
+            const description = field.kind === "add" ? "Add " + (field.name || "ingredient") : field.name;
+            draftHint.firstElementChild.textContent = "Draft · " + description + (field.value ? " · " + field.value : "");
+            draftHint.lastElementChild.onclick = () => {
+                if (tools.inert || quantity.inert || content.inert) return;
+                if (field.kind === "add") {
+                    add.click();
+                    const [name,amount] = tools.querySelectorAll(".rl-ingredient-form input");
+                    name.value = field.name;
+                    amount.value = field.value;
+                    (name.value ? amount : name).focus();
+                } else {
+                    const parent = currentTotals.hidden ? totals : currentTotals;
+                    const item = summaryFor(parent,field.id)?.parentElement;
+                    if (!item) return;
+                    const fill = () => {
+                        const input = item.querySelector(".rl-total-editor input");
+                        if (!input) return;
+                        input.value = field.value;
+                        input.oninput();
+                        input.focus();
+                    };
+                    if (item.open) fill();
+                    else {
+                        item.addEventListener("toggle",fill,{once:true});
+                        item.open = true;
+                    }
+                }
+                draftHint.hidden = true;
+            };
+        }
+        function receiveDraft(draft) {
+            if (!snapshot?.cart_basis || !recipes.length) return;
+            if (draft?.basis !== snapshot.cart_basis) draft = null;
+            if (draft?.id === sharedDraft?.id) return;
+            if (quantity.inert || (tools.inert && !reviewingRemote) || queuedDraft !== undefined || pendingCart) {
+                deferDraft(draft);
+                return;
+            }
+            const previous = sharedDraft?.state;
+            sharedDraft = draft;
+            const state = draft?.state;
+            showField(state?.field);
+            // Typing alone should not move the other device's focus or rebuild its rows.
+            const projection = value => value && (value.action !== "skip" || value.edits.length)
+                ? JSON.stringify([value.action,value.quantity,value.edits]) : "";
+            if (projection(previous) === projection(state)) return;
+            restoreControls(state || {action:"skip",quantity:chosen[0].quantity});
+            const candidate = new Map();
+            for (const edit of state?.edits || []) {
+                const id = edit.operation === "add" ? Symbol() : edit.operation === "reset" ? "reset" :
+                    edit.operation === "reset_ingredient" ? "reset:" + edit.change : edit.id;
+                candidate.set(id,edit);
+            }
+            if (!candidate.size && (!state || state.action === "skip")) {
+                for (const [id,kind] of preferences.loadSelection()) {
+                    if (savedGroups.get(id) === kind) selectedResets.set(id,kind);
+                }
+            }
+            review({candidate,remote:true,invalid:message => {
+                apply.disabled = true;
+                status.textContent = message;
+            }});
+        }
+        // Keep one dialog, subscription and set of close handlers. Rebuild the
+        // editable rows only when this recipe's saved projection really changed.
+        function receiveCart(data) {
+            if (!data.cart || data.cart_basis === snapshot.cart_basis) {
+                if (pendingCart && !pendingCart.draftConflict && data.cart) {
+                    pendingCart = null;
+                    updateNotice.hidden = true;
+                    showReviewOnly(!payload(edits).length);
+                }
+                if (pendingCart && !pendingCart.draftConflict) {
+                    pendingCart.draft = data.draft;
+                    return;
+                }
+                receiveDraft(data.draft);
+                if (queuedDraft !== undefined && !pendingCart) flushDraft();
+                return;
+            }
+            pendingCart = data;
+            updateNotice.firstElementChild.textContent = "Cart updated elsewhere. Loading it will discard your draft.";
+            draftHint.hidden = true;
+            catchUp();
+        }
+        function catchUp() {
+            if (!pendingCart || !dialog.open || controller.signal.aborted || content.inert) return;
+            // Protect typing, a pending preview and any staged changes. A stale
+            // preview can't be applied on top of another device's changes.
+            if (quantity.inert || (tools.inert && !reviewingRemote) || queuedDraft !== undefined ||
+                (payload(edits).length && (!sharedDraft || pendingCart.draftConflict))) {
+                updateNotice.hidden = false;
+                apply.hidden = true;
+                return;
+            }
+            loadLatest();
+        }
+        function loadLatest() {
+            if (!pendingCart || !dialog.open || content.inert || controller.signal.aborted) return;
+            const data = pendingCart;
+            const row = chosen[0];
+            const membershipChanged = row.cart.direct !== data.cart.direct || row.cart.planned !== data.cart.planned ||
+                row.quantity !== data.cart.quantity;
+            const scroll = content.scrollTop;
+            const expandedRows = new Set([...currentTotals.querySelectorAll("details[open][data-quantity-id]")]
+                .map(item => item.dataset.quantityId));
+            const focused = document.activeElement;
+            const focusedId = focused?.closest("[data-quantity-id]")?.dataset.quantityId;
+            const focusedLabel = focused?.getAttribute("aria-label");
+            const servingFocus = quantity.contains(focused);
+            pendingCart = null;
+            sharedDraft = null;
+            queuedDraft = undefined;
+            clearTimeout(draftTimer);
+            draftHint.hidden = true;
+            updateNotice.hidden = true;
+            clearTimeout(timer);
+            revision++;
+            token = null;
+            edits.clear();
+            addedIds.clear();
+            tools.querySelector(".rl-ingredient-form")?.remove();
+            more.inert = quantity.inert = meta.inert = list.inert = removed.inert = false;
+            currentTotals.inert = totals.inert = tools.inert = open.disabled = false;
+            useSnapshot(data);
+            savedGroups = savedGroupMap();
+            selectedResets.clear();
+            for (const [id,kind] of preferences.loadSelection()) {
+                if (savedGroups.get(id) === kind) selectedResets.set(id,kind);
+            }
+            recipes.length = 0;
+            list.replaceChildren();
+            more.querySelector("select")?.remove();
+            quantity.replaceChildren();
+            quantity.hidden = more.hidden = true;
+            presets.onclick = null;
+            toolbar.hidden = groups.hidden = false;
+            resetSelected.hidden = clearSelection.hidden = true;
+            meta.hidden = !data.cart.direct && !data.cart.planned;
+            if (meta.hidden) {
+                preferences.onChange(null);
+                currentTotals.replaceChildren();
+                totals.replaceChildren();
+                tools.hidden = true;
+                showReviewOnly(true);
+                status.textContent = "This recipe is no longer in your cart.";
+            } else {
+                configureRecipe(row);
+                renderCurrent(expandedRows);
+                review({remote:true});
+                receiveDraft(data.draft);
+            }
+            content.scrollTop = scroll;
+            const matching = focusedLabel && [...dialog.querySelectorAll("[aria-label]")].find(
+                el => el.getAttribute("aria-label") === focusedLabel && el.getClientRects().length);
+            const next = matching || (focusedId && summaryFor(currentTotals,focusedId)) ||
+                (servingFocus && quantity.querySelector("input"));
+            if (next) next.focus({preventScroll:true});
+            else if (!focused?.isConnected || updateNotice.contains(focused))
+                dialog.querySelector("header [data-close]").focus({preventScroll:true});
+            if (membershipChanged) onSaved?.([row.url]);
+        }
+        if (showDetails) {
+            updateNotice = document.createElement("div");
+            updateNotice.className = "rl-cart-update";
+            updateNotice.hidden = true;
+            updateNotice.setAttribute("aria-live","polite");
+            append(updateNotice,"span","Cart updated elsewhere. Loading it will discard your draft.");
+            const latest = append(updateNotice,"button","Load latest");
+            latest.type = "button";
+            latest.onclick = loadLatest;
+            status.before(updateNotice);
+            draftHint = document.createElement("div");
+            draftHint.className = "rl-draft-hint";
+            draftHint.hidden = true;
+            append(draftHint,"span");
+            append(draftHint,"button","Continue").type = "button";
+            status.before(draftHint);
+            controller.signal.addEventListener("abort",() => {
+                clearTimeout(draftTimer);
+                draftHint.remove();
+                updateNotice.remove();
+            },{once:true});
+            window.addEventListener("pagehide",flushDraft,{signal:controller.signal});
+            dialog.addEventListener("close",flushDraft,{once:true});
+            cancel.onclick = () => {
+                if (!pendingCart && snapshot.cart_basis) {
+                    queuedDraft = null;
+                    flushDraft();
+                }
+                dialog.close();
+            };
+            preferences.watch(controller.signal,receiveCart);
+        }
         apply.onclick = async function save() {
+            if (pendingCart) return;
             busy(true);
             try {
+                await preferences.finishDraft();
+                if (pendingCart) return;
                 const applied = payload(edits);
                 const result = await send("apply", {recipes:applied, token}, edits);
+                sharedDraft = null;
+                queuedDraft = undefined;
                 preferences.saveSelection([]);
                 dialog.close();
                 for (const badge of document.querySelectorAll("[data-shopping-list-count]")) badge.textContent = result.list_count;
@@ -1284,11 +1607,13 @@ window.RecipeMembership = (() => {
                 if (apply.onclick === save) {
                     busy(false);
                     if (dialog.open) apply.disabled = true;
+                    catchUp();
                 }
             }
         };
         if (!dialog.open) dialog.showModal();
-        review();
+        review({remote:true});
+        if (showDetails) receiveDraft(snapshot.draft);
     }
 
     // Only use the clicked card's saved recipe, including when inside a different preview.

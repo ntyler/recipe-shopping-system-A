@@ -69,6 +69,14 @@ const cookie = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
         await review.getByText("Direct · 1.5× · 6 servings",{exact:true}).waitFor();
         assert.ok(await presets.isHidden());
         assert.ok(await review.locator("[data-yield]").isHidden());
+        await review.locator("footer input").fill("11");
+        for (const width of [320,365,366]) {
+            await page.setViewportSize({width,height:568});
+            await review.locator(".rl-direct-label").waitFor({state:width <= 365 ? "hidden" : "visible"});
+            assert.equal(await review.locator("[data-portions]").innerText(),
+                width <= 365 ? "2.75× · 11 servings" : "Direct · 2.75× · 11 servings");
+        }
+        await page.setViewportSize({width:390,height:844});
         await review.locator("footer input").fill("12");
         await scale.press("Enter");
         assert.equal(await selected.innerText(),"3×");

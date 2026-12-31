@@ -57,6 +57,8 @@
         gap: 10px;
     }
     & [data-message]:not(:empty) { padding-block: 0 14px; }
+    & .pref-status { color: var(--app-muted); font-size: 13px; margin-bottom: 12px; }
+    & .pref-status.pref-error { color: var(--app-danger); }
     & .um-summary { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 14px; }
     & .um-summary button {
         display: grid;

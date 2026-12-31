@@ -19,8 +19,13 @@ def test_autonomous_ticket_workflow(rules_app, tmp_path, monkeypatch, firebase_w
         "status": "Awaiting Support", "admin_notes": "Which import method are you using?",
         "created_at": "2026-02-01T10:00:00Z", "updated_at": "2026-02-02T10:00:00Z",
     }]})
-    monkeypatch.setattr(agent, "_select", lambda *args: (
-        {"topic": "import_link", "confidence": "high"}, "support-model", {"totalTokens": 120}))
+    def generate(context, references):
+        turns = context["conversation"]
+        reply = ("For the link you mentioned, use Website URL under Import → Recipes."
+                 if len(turns) > 1 else "Choose Website URL under Import → Recipes, then paste the recipe link.")
+        return {"action": "reply", "reply": reply, "confidence": "high"}, "support-model", {"totalTokens": 120}
+
+    monkeypatch.setattr(agent, "_generate", generate)
     cookies = {}
     for uid in ("user-a", "user-b"):
         client = rules_app.test_client()

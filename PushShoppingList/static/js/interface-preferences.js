@@ -9,8 +9,7 @@
     const form = byId("languagePreferences");
     const formatKeys = ["language", "date", "time", "numbers"];
     const panel = byId("settingsKeyboardShortcutsPanel");
-    const jobs = byId("jobActivitySection");
-    const jobKeys = Object.keys(defaults).filter(key => key.startsWith("job_activity_"));
+    const filterPanels = new Map();
     const dialog = byId("shortcutDialog");
     const registry = Object.fromEntries(commands.flatMap(([, actions]) => actions));
     const mac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -18,8 +17,6 @@
     const alt = mac ? "Option" : "Alt";
     const display = chord => chord.replace("Mod", mod).replace("Alt", alt).split("+").join(" + ");
     let saving = false;
-    let savingFilters = null;
-    let queuedFilters = null;
 
     // Dates in forms, sort keys and stored data always retain their original values.
     function formats(options) {
@@ -73,7 +70,7 @@
     async function save(changes, container) {
         if (saving) return false;
         saving = true;
-        const jobSave = jobs && container === jobs;
+        const filterSave = filterPanels.has(container);
         const report = (message, error) => {
             if (container) return status(container.querySelector(".pref-status"), message, error);
             if ("appearance" in changes) {
@@ -84,7 +81,7 @@
             }
         };
         const controls = [...document.querySelectorAll("[data-recipe-badge-toggle], [data-app-theme-choice]")];
-        if (container && !jobSave) controls.push(...container.querySelectorAll("button:enabled, select, input"));
+        if (container && !filterSave) controls.push(...container.querySelectorAll("button:enabled, select, input"));
         const focused = document.activeElement;
         controls.forEach(el => el.disabled = true);
         report("Saving…");
@@ -97,7 +94,7 @@
             const revision = preferences.revision;
             let response = await send();
             // Filter changes contain only the edited fields. Retry once on the latest account revision.
-            if (jobSave && response.status === 409) {
+            if (filterSave && response.status === 409) {
                 await refreshPreferences();
                 if (preferences.revision > revision) response = await send();
             }
@@ -109,7 +106,7 @@
             }
             if (result.preferences.revision >= preferences.revision) Object.assign(preferences, result.preferences);
             window.dispatchEvent(new Event('preferences-saved'));
-            report(jobSave ? (guest ? "Filters saved for this guest session." : "Filters saved to your account.") :
+            report(filterSave ? filterPanels.get(container).savedMessage :
                 !container || container.matches("dialog") ? "" : "Changes saved.");
             return true;
         } catch {
@@ -119,36 +116,47 @@
             saving = false;
             controls.forEach(el => el.disabled = false);
             if (document.activeElement === document.body && controls.includes(focused)) focused.focus({preventScroll: true});
-            if (!jobSave) flushJobFilters();
+            if (!filterSave) flushFilters();
         }
     }
 
-    // Keep the controls responsive while a previous filter or another preference is saving.
-    function currentJobFilters() {
-        return {...Object.fromEntries(jobKeys.map(key => [key, preferences[key]])), ...savingFilters, ...queuedFilters};
-    }
-    function syncJobFilters() {
-        jobs?.dispatchEvent(new CustomEvent("job-filters:sync", {detail: currentJobFilters()}));
-    }
-    async function flushJobFilters() {
-        if (saving || savingFilters || !queuedFilters) return;
-        savingFilters = queuedFilters;
-        queuedFilters = null;
-        await save(savingFilters, jobs);
-        savingFilters = null;
-        syncJobFilters();
-        flushJobFilters();
-    }
-    if (jobs) {
-        window.jobActivityPreferences = {
-            read: currentJobFilters,
+    // Queue rapid edits per panel. Incoming account changes must preserve unsaved fields.
+    function filterPreferences(container, prefix, eventName, savedMessage) {
+        if (!container) return;
+        const keys = Object.keys(defaults).filter(key => key.startsWith(prefix));
+        const group = {container, keys, savedMessage, pending: null, queued: null};
+        const read = () => ({
+            ...Object.fromEntries(keys.map(key => [key, preferences[key]])),
+            ...group.pending, ...group.queued,
+        });
+        group.sync = () => container.dispatchEvent(new CustomEvent(eventName, {detail: read()}));
+        filterPanels.set(container, group);
+        return {
+            read,
             save(changes) {
-                queuedFilters = {...queuedFilters, ...changes};
-                flushJobFilters();
+                group.queued = {...group.queued, ...changes};
+                flushFilters();
             },
             refresh: refreshPreferences,
         };
     }
+    async function flushFilters() {
+        if (saving) return;
+        const group = [...filterPanels.values()].find(item => item.queued);
+        if (!group) return;
+        group.pending = group.queued;
+        group.queued = null;
+        await save(group.pending, group.container);
+        group.pending = null;
+        group.sync();
+        flushFilters();
+    }
+    window.jobActivityPreferences = filterPreferences(byId("jobActivitySection"), "job_activity_", "job-filters:sync",
+        guest ? "Filters saved for this guest session." : "Filters saved to your account.");
+    window.feedbackPreferences = filterPreferences(!guest && document.querySelector("[data-ticket-workspace]"),
+        "feedback_", "ticket-filters:sync", "Ticket preferences saved to your account.");
+    window.managementPreferences = filterPreferences(!guest && byId("settingsUserManagementPanel"),
+        "management_", "management-filters:sync", "Directory preferences saved to your account.");
 
     // Display options apply immediately, including in sections mounted during a save.
     let pendingDisplay = {};
@@ -196,7 +204,9 @@
         const previous = {...preferences};
         Object.assign(preferences, next);
         syncDisplay();
-        if (jobKeys.some(key => preferences[key] !== previous[key])) syncJobFilters();
+        for (const group of filterPanels.values()) {
+            if (group.keys.some(key => preferences[key] !== previous[key])) group.sync();
+        }
         if (updateShortcuts) renderShortcuts();
         if (formatKeys.some(key => preferences[key] !== previous[key])) {
             applyFormats();
@@ -236,7 +246,7 @@
         document.addEventListener("visibilitychange", refreshPreferences);
         window.addEventListener("online", refreshPreferences);
         window.addEventListener("focus", () => {
-            if (jobs && !jobs.closest("[hidden]")) refreshPreferences();
+            if ([...filterPanels.keys()].some(el => !el.closest("[hidden]"))) refreshPreferences();
         });
         setInterval(refreshPreferences, 60000);
     }

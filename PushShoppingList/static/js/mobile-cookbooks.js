@@ -14,6 +14,14 @@
     const options = find(".cb-options");
     const counter = find("[data-cb-count]");
     const viewer = document.body.dataset.viewerUserId;
+    // One shared popover keeps the picker outside the clipped, virtualized cards.
+    const picker = element("div", null, "cb-card-picker");
+    picker.id = "cbCardRestaurantPicker";
+    picker.setAttribute("role", "dialog");
+    picker.setAttribute("popover", "manual");
+    picker.hidden = true;
+    root.append(picker);
+    let closePicker;
     const restaurantUI = {sheet, options, modal, alertSheet, element, button, normalize, externalLink, recipeCount,
         restaurantChanged, assignmentChanged(id, enabled) {
             if (current?.id === id) current.autoAssignRestaurant = enabled;
@@ -140,8 +148,21 @@
     }
 
     function restaurantButton(control, book) {
+        const onCard = !!control.closest(".cb-card") && !!viewer;
         const name = book.restaurantName;
-        control.hidden = !name;
+        control.hidden = !name && !onCard;
+        if (onCard) {
+            const label = name || "Select restaurant";
+            control.querySelector("span").textContent = label;
+            control.classList.toggle("cb-unassigned", !name);
+            control.title = (name && !book.linkedId ? "Menu match · " : "") + label;
+            control.setAttribute("aria-label", "Restaurant for " + book.name + ", " + label);
+            control.setAttribute("aria-controls", picker.id);
+            control.setAttribute("aria-expanded", "false");
+            control.onclick = () => control.getAttribute("aria-expanded") === "true"
+                ? closePicker() : pickRestaurant(book, control);
+            return;
+        }
         if (!name) return;
         const key = text => normalize(text).replace(/[^\p{L}\p{N}]+/gu, "");
         control.querySelector("span").textContent = key(name) === key(book.name) ? "Restaurant info" : name;
@@ -149,6 +170,162 @@
         control.setAttribute("aria-label", "Restaurant info for " + name);
         control.disabled = !viewer;
         control.onclick = () => openRestaurant(book, control);
+    }
+
+    function indexBook(book) {
+        book.search = normalize([book.name, book.restaurantName, ...book.titles].join(" "));
+    }
+
+    async function pickRestaurant(book, control) {
+        closePicker?.();
+        const endpoint = "/api/cookbooks/" + encodeURIComponent(book.id) + "/restaurant";
+        const url = viewerUrl(endpoint);
+        const events = new AbortController();
+        const {signal} = events;
+        const status = element("div", "Loading restaurants…", "cb-picker-status");
+        status.setAttribute("role", "status");
+        picker.replaceChildren(status);
+        picker.setAttribute("aria-label", "Restaurant for " + book.name);
+        picker.hidden = false;
+        picker.showPopover?.({source:control});
+        control.setAttribute("aria-expanded", "true");
+
+        function close(focus = false) {
+            if (signal.aborted) return;
+            events.abort();
+            closePicker = null;
+            picker.hidePopover?.();
+            picker.hidden = true;
+            control.setAttribute("aria-expanded", "false");
+            if (focus) control.focus({preventScroll:true});
+        }
+        closePicker = close;
+        function position() {
+            const rect = control.getBoundingClientRect();
+            const viewport = window.visualViewport;
+            const top = (viewport?.offsetTop || 0) + 8;
+            const bottom = top + (viewport?.height || innerHeight) - 16;
+            if (!rect.width) return close();
+            // On phones the keyboard can push the card outside the visible viewport.
+            const keyboard = viewport?.height < innerHeight && picker.contains(document.activeElement);
+            if (!keyboard && (rect.bottom < top || rect.top > bottom)) return close();
+            const left = Math.min(rect.left, innerWidth - picker.offsetWidth - 8);
+            const below = bottom - rect.bottom - 6;
+            const above = rect.top - top - 6;
+            const flip = below < 320 && above > below;
+            picker.style.maxHeight = Math.min(bottom - top, Math.max(150, flip ? above : below)) + "px";
+            picker.style.left = Math.max(8, left) + "px";
+            const y = flip ? rect.top - picker.offsetHeight - 6 : rect.bottom + 6;
+            picker.style.top = Math.max(top, Math.min(y, bottom - picker.offsetHeight)) + "px";
+        }
+        const dismiss = event => {
+            if (!picker.contains(event.target) && !control.contains(event.target)) close();
+        };
+        document.addEventListener("pointerdown", dismiss, {signal, capture:true});
+        document.addEventListener("focusin", dismiss, {signal});
+        scroller.addEventListener("scroll", position, {signal, passive:true});
+        window.addEventListener("resize", position, {signal});
+        window.visualViewport?.addEventListener("resize", position, {signal});
+        window.visualViewport?.addEventListener("scroll", position, {signal});
+        document.addEventListener("keydown", event => {
+            if (event.key === "Escape") {
+                event.preventDefault();
+                close(true);
+            }
+        }, {signal});
+        position();
+
+        function error(message) {
+            if (signal.aborted) return;
+            status.textContent = message;
+            status.setAttribute("role", "alert");
+            picker.replaceChildren(status, button("Try again", () => pickRestaurant(book, control)));
+            position();
+        }
+        function offerRecipeUpdate() {
+            if (!book.count || page.hidden || library.hidden || sheet.open || closePicker) return;
+            previewCookbookAssignment(restaurantUI, book, {
+                restaurantId:book.linkedId, linkedId:book.linkedId, applyRestaurantUrl:viewerUrl(endpoint + "/recipes"),
+            });
+        }
+        async function save(id, created = false) {
+            if (control.disabled) return;
+            // Reselecting a restaurant lets someone apply it after previously skipping the prompt.
+            if (id === book.linkedId) {
+                close(true);
+                if (id) offerRecipeUpdate();
+                return;
+            }
+            control.disabled = true;
+            control.setAttribute("aria-busy", "true");
+            if (!signal.aborted) {
+                status.textContent = "Saving restaurant…";
+                picker.replaceChildren(status);
+                position();
+            }
+            try {
+                const response = await cookbookRequest(url, id ? "PUT" : "DELETE",
+                    JSON.stringify({restaurant_id:id, previous_id:book.linkedId}));
+                const result = await response.json();
+                Object.assign(book, {restaurantName:result.restaurant.name, restaurantId:result.restaurantId,
+                    linkedId:result.linkedId, autoAssignRestaurant:result.autoAssignRestaurant});
+                indexBook(book);
+                control.disabled = false;
+                const ask = id && book.count && (created || !signal.aborted);
+                close(true);
+                restaurantButton(control, book);
+                if (search.value && !library.hidden) renderLibrary();
+                if (ask) return offerRecipeUpdate();
+                const removed = book.restaurantName ? "Link removed. Showing menu match · " + book.restaurantName :
+                    "Restaurant link removed.";
+                showRecipeQuantityUpdatedMessage("", "", "", id ? "Restaurant linked." : removed);
+            } catch (err) {
+                if (signal.aborted) showRecipeQuantityUpdatedMessage("", "", "", err.message);
+                else error(err.message);
+            } finally {
+                control.disabled = false;
+                control.removeAttribute("aria-busy");
+            }
+        }
+        async function create(query) {
+            try {
+                const result = await (await cookbookRequest(url + "&view=create", "GET")).json();
+                if (signal.aborted) return;
+                close(true);
+                openCookbookRestaurantEditor(null, control, result, query, "Create and link", detail => {
+                    if (!control.isConnected || library.hidden || page.hidden) return;
+                    const id = recipeRestaurantRecordId(detail.restaurant);
+                    if (id) save(id, true);
+                    else pickRestaurant(book, control);
+                }, err => { modal("Add restaurant"); alertSheet(err.message); });
+            } catch (err) { error(err.message); }
+        }
+        try {
+            const source = await (await cookbookRequest(url + "&view=choices", "GET")).json();
+            if (signal.aborted) return;
+            if (source.linkedId !== book.linkedId) {
+                status.textContent = "This cookbook changed. Refresh to see the latest restaurant.";
+                picker.append(button("Refresh", () => invalidate()));
+                position();
+                return;
+            }
+            picker.replaceChildren();
+            cookbookRestaurantChoices(picker, restaurantUI, source, {
+                quick:true, create, select:item => save(item.id),
+            });
+            if (source.restaurant.name) {
+                const info = button("Restaurant info", () => {
+                    close(true);
+                    openRestaurant(book, info);
+                });
+                picker.append(info);
+            }
+            if (source.linkedId) picker.append(button("Remove restaurant link", () => save(""), "cb-unlink"));
+            position();
+            const observer = new ResizeObserver(position);
+            observer.observe(picker);
+            signal.addEventListener("abort", () => observer.disconnect());
+        } catch (err) { error(err.message); }
     }
 
     async function openRestaurant(book, control, choose = false) {
@@ -193,6 +370,7 @@
     }
 
     function renderLibrary(reset = false) {
+        closePicker?.();
         if (!books) return;
         const query = normalize(search.value);
         const shown = books.filter(book => !query || book.search.includes(query));
@@ -520,7 +698,11 @@
             } else {
                 const control = (current ? detail : book.node).querySelector(".cb-restaurant");
                 options.append(button(book.linkedId ? "Change restaurant" : "Link restaurant",
-                    () => openRestaurant(book, control, true)));
+                    () => {
+                        if (current) return openRestaurant(book, control, true);
+                        sheet.close();
+                        control.click();
+                    }));
             }
         }
         if (!book.system) options.append(button("Rename cookbook", () => edit(book)));
@@ -842,6 +1024,7 @@
     }
 
     async function open() {
+        closePicker?.();
         window.workspaceHistory?.update();
         const ticket = ++revision;
         const [, rawId, mode] = location.hash.split("/");
@@ -887,7 +1070,7 @@
                     const response = await libraryRequest;
                     if (ticket !== revision) return;
                     books = response.books;
-                    for (const book of books) book.search = normalize([book.name, book.restaurantName, ...book.titles].join(" "));
+                    for (const book of books) indexBook(book);
                 }
                 if (rebuild) renderLibrary();
                 if (!page.hidden) scroller.scrollTop = Number(safeStorageGet(sessionStorage,

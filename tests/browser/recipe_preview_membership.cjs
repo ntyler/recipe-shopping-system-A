@@ -199,7 +199,8 @@ const {adding,...cookie} = JSON.parse(require("node:fs").readFileSync(0, "utf8")
                 await action.waitFor();
                 assert.equal(await action.inputValue(),"skip");
                 assert.equal(await apply.count(),0);
-                assert.match(await review.innerText(),/Direct · 2× · 8 servings/);
+                assert.equal(await review.locator("[data-portions]").innerText(),
+                    width <= 365 ? "2× · 8 servings" : "Direct · 2× · 8 servings");
                 assert.match(await review.innerText(),/crema/);
                 await fits(action);
                 await fits(review.locator("header [data-close]"));

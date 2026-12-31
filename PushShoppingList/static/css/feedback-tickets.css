@@ -1,4 +1,12 @@
 /* Ticket lists, conversation and staff tools share the Settings theme. */
+#settingsFeedbackPanel [data-ticket-preference-status] {
+    margin: -6px 0 14px;
+    font-size: 13px;
+    color: var(--app-muted);
+}
+#settingsFeedbackPanel [data-ticket-preference-status].pref-error {
+    color: var(--app-danger);
+}
 #settingsFeedbackPanel [data-account-filter] {
     margin-top: 12px;
     padding: 8px 12px;

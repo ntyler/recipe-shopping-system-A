@@ -13,6 +13,7 @@
     </div>
     <div role="status" data-message>Loading accounts…</div>
     <div data-directory hidden>
+        <div role="status" class="pref-status">Filters and sorting sync across your devices.</div>
         <div class="um-summary">
             {% for key, title in [('all','Total Users'), ('admins','Administrators'), ('active','Active Accounts'), ('pending','Pending Verification'), ('inactive','Inactive Accounts')] %}
             <button type="button" data-summary="{{ key }}" aria-pressed="false">
