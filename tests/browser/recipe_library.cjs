@@ -33,7 +33,7 @@ const cookie = JSON.parse(fs.readFileSync(0, "utf8"));
         }
         if (pathname === "/purge_recipe") {
             purged.push(route.request().postDataJSON().url);
-            return route.fulfill({json:{ok:true}});
+            return route.continue();
         }
         if (pathname === "/remove_recipe" || pathname === "/api/recipe_urls/clear" || pathname.startsWith("/api/jobs/create")) {
             errors.push("Unexpected write " + pathname);
@@ -203,9 +203,17 @@ const cookie = JSON.parse(fs.readFileSync(0, "utf8"));
         assert.match(messages.pop(),/Permanently purge 2.*1 outside/);
         assert.equal(purged.length,0);
         confirm = true;
+        const currentUrl = page.url();
         await click(".rl-bulk [popovertarget=rl-tools]");
-        await Promise.all([page.waitForEvent("load"),action("purge")]);
+        await action("purge");
+        await count(1);
+        assert.equal(page.url(),currentUrl);
         assert.deepEqual(purged,[baseUrl(1),baseUrl(24)]);
+        assert.equal(await first.getAttribute("data-recipe-url"),baseUrl(26));
+        assert.equal(await root.locator(".rl-pagination span").innerText(),"Page 2 of 2");
+        assert.equal(await root.locator(".rl-count").innerText(),"25");
+        assert.ok(await root.locator(".rl-bulk").isHidden());
+        assert.equal(await root.locator(".rl-ingredients button").first().locator("span").innerText(),"25");
         console.log(JSON.stringify({errors}));
     } catch (error) {
         await shot("failure");

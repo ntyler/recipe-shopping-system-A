@@ -66,10 +66,16 @@ def test_mobile_cookbooks_load_one_collection_at_a_time(cookbook_client, monkeyp
 
 
 def test_mobile_cookbooks_link_only_the_selected_restaurant_and_its_pdfs(cookbook_client, monkeypatch):
-    monkeypatch.setattr(routes, "load_menu_store", lambda: {"menus": [
-        {"id": "dinner", "cookbook_id": "supper", "menu_title": "Dinner"},
+    store = {"menus": [
+        {"id": "dinner", "cookbook_id": "supper", "menu_title": "Dinner", "restaurant_id": "club"},
         {"id": "dessert", "cookbook_id": "other", "menu_title": "Dessert"},
-    ]})
+    ], "restaurants": [{
+        "id": "club", "restaurant_name": "Club Kitchen", "cuisine_tags": ["Peruvian"],
+        "restaurant_website_url": "https://example.com/club", "phone": "private",
+        "ordering_links": [{"url": "https://example.com/order", "provider": "doordash"},
+                           {"url": "javascript:alert(1)"}, {"url": "https://example.com/old", "active": False}],
+    }]}
+    monkeypatch.setattr(routes, "load_menu_store", lambda: store)
     monkeypatch.setattr(routes, "menu_pdf_logs_for_cookbook", lambda book_id: [
         {"id": "first", "menu_id": "dinner", "local_pdf_path": "/private/menu.pdf"},
         {"id": "second", "menu_id": "dinner", "cloudflare_pdf_url": "https://example.com/supper.pdf"},
@@ -79,6 +85,13 @@ def test_mobile_cookbooks_link_only_the_selected_restaurant_and_its_pdfs(cookboo
     assert [link["url"] for link in response.get_json()["links"]] == [
         "/menus/dinner", "/menus/dinner/pdf/first", "https://example.com/supper.pdf",
     ]
+    assert response.get_json()["restaurant"] == {
+        "name": "Club Kitchen", "cuisines": ["Peruvian"],
+        "links": [{"name": "Website", "url": "https://example.com/club"},
+                  {"name": "DoorDash", "url": "https://example.com/order"}],
+    }
+    store["menus"].append({"id": "second", "cookbook_id": "supper", "restaurant_id": "other"})
+    assert not cookbook_client.get("/sections/cookbooks?view=cards&id=supper").get_json()["restaurant"]
 
 
 def test_cookbook_library_does_not_cross_workspaces(cookbook_client, rules_app):
@@ -100,6 +113,30 @@ def test_mobile_cookbook_flows(cookbook_client, rules_app):
         "name": cookie.key, "value": cookie.value,
     })
     assert result["errors"] == []
+
+
+def test_imported_menu_header_uses_the_restaurant_not_the_first_dish(cookbook_client, rules_app, monkeypatch):
+    with rules_app.test_request_context("/"):
+        flask_session["user_id"] = "user-a"
+        catalog = cookbook_service.load_cookbooks()
+        dish = catalog["cookbooks"][0]["recipes"][0]
+        dish["menu_mega_snapshot_id"] = "imported"
+        cookbook_service.save_cookbooks(catalog)
+        edit.save_recipe_output(dish["url"], {
+            "source_url": dish["url"], "source_menu_url": "https://example.com/menu",
+            "restaurant_name": "Imported name", "cuisine_tags": ["Dish only"],
+            "restaurant_website_url": "javascript:alert(1)",
+        })
+    store = {"restaurants": []}
+    monkeypatch.setattr(routes, "load_menu_store", lambda: store)
+    endpoint = "/sections/cookbooks?view=cards&id=supper"
+    assert cookbook_client.get(endpoint).get_json()["restaurant"] == {
+        "name": "Imported name", "cuisines": [], "links": [],
+    }
+    store["restaurants"].append({"source_menu_url": "https://example.com/menu",
+                                 "restaurant_name": "Updated name", "cuisine_tags": ["Peruvian"]})
+    first = cookbook_client.get(endpoint, headers={"Accept": "application/x-ndjson"}).data.splitlines()[0]
+    assert json.loads(first)["restaurant"] == {"name": "Updated name", "cuisines": ["Peruvian"], "links": []}
 
 
 def test_cookbook_stream_is_ordered_private_and_complete(cookbook_client, rules_app):

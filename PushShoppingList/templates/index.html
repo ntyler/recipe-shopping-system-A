@@ -225,8 +225,13 @@ data-app-menus-path="{{ url_for('menu_bp.menus_page') }}"
                        data-app-page-target="recipesPage"
                        data-app-nav-target="recipesPage"
                        data-app-nav-lazy-section="current-recipes">View all</a>
+                    <button type="button" popovertarget="recent-recipe-tools"
+                            aria-label="Recent Recipes display options" title="Recent Recipes display options">{{ shell.svg_icon("more") }}</button>
                 </div>
                 <div id="homeRecentRecipes" class="rl"{% if not recent_recipe_cards %} hidden{% endif %}>
+                    <div id="recent-recipe-tools" class="rl-menu" popover aria-label="Recent Recipes display options">
+                        <label><input type="checkbox" data-home-ai-inferred-toggle checked> Hide AI-Inferred Recipe badges</label>
+                    </div>
                     <script type="application/json" data-today="{{ recent_today }}" data-recent-index>{{ recent_recipe_cards|default([])|tojson }}</script>
                     {% with recent_cards_only=true %}
                         {% include "sections/current_recipe_url_log.html" %}

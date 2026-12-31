@@ -375,7 +375,7 @@ def _saved_cards(matcher, cards):
         per_serving = key(row["calorie_basis"]) in {"perserving", "oneserving", "1serving", "serving"}
         card = {field: row[field] for field in (
             "description", "image", "category", "cuisine", "book", "favorite", "profiles", "search_terms",
-            "prep_minutes", "cook_minutes",
+            "prep_minutes", "cook_minutes", "ai_inferred",
         )}
         card.update(title=row["name"], saved_url=row["url"], is_saved=True,
                     servings=int(serving[1]) if serving else None, total_minutes=total_minutes(row),

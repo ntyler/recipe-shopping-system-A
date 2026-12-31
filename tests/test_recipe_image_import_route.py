@@ -50,6 +50,27 @@ def valid_png_bytes():
     return output.getvalue()
 
 
+@pytest.mark.parametrize("image_format", ["PNG", "JPEG", "GIF", "BMP", "TIFF", "WEBP"])
+def test_detect_image_mime_type_from_extensionless_upload(tmp_path, image_format):
+    upload = tmp_path / "upload"
+    Image.new("RGB", (2, 2)).save(upload, format=image_format)
+
+    assert recipe_extract_service.detect_image_mime_type(upload) == f"image/{image_format.lower()}"
+
+
+def test_detect_image_mime_type_preserves_metadata_priority_and_fallback(tmp_path):
+    # Keep the declared type, filename and contents distinct to check precedence.
+    upload = tmp_path / "upload.tiff"
+    upload.write_bytes(valid_png_bytes())
+    detect = recipe_extract_service.detect_image_mime_type
+
+    assert detect(upload, " IMAGE/GIF; charset=binary") == "image/gif"
+    assert detect(upload) == "image/tiff"
+    unreadable = tmp_path / "unknown"
+    unreadable.write_bytes(b"not an image")
+    assert detect(unreadable) == "image/jpeg"
+
+
 def test_prepare_image_bytes_converts_small_non_openai_image(tmp_path):
     image_path = tmp_path / "phone-upload.bmp"
     Image.new("RGB", (2, 2), color=(255, 255, 255)).save(image_path, format="BMP")

@@ -125,6 +125,10 @@ window.recipeLibrary = (() => {
         return card;
     }
 
+    function atBottom() {
+        return scroller.scrollTop > 0 && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1;
+    }
+
     function progress() {
         frame = 0;
         if (!grid?.isConnected || document.hidden || tab.hidden) return;
@@ -132,6 +136,7 @@ window.recipeLibrary = (() => {
         if (rangeDirty) updateRange();
         // Preserve the reader's current row when earlier slots change height.
         const top = pendingCards.size && first > 0 ? grid.children[first]?.getBoundingClientRect().top : null;
+        const keepBottom = top != null && atBottom();
         const deadline = performance.now() + 5;
         while (pendingCards.size) {
             const i = nextIndex(pendingCards);
@@ -139,7 +144,9 @@ window.recipeLibrary = (() => {
             fillSlot(i);
             if (performance.now() >= deadline) break;
         }
-        if (top != null) {
+        if (keepBottom) {
+            scroller.scrollTo({top:scroller.scrollHeight, behavior:"instant"});
+        } else if (top != null) {
             const delta = grid.children[first].getBoundingClientRect().top - top;
             if (delta) scroller.scrollBy({top:delta, behavior:"instant"});
         }
@@ -177,8 +184,9 @@ window.recipeLibrary = (() => {
         const index = visible.findIndex(row => row.url === url);
         const anchor = index < 0 ? first : index;
         const state = JSON.stringify({
-            filters, page, order, selecting, selected: [...selected], expanded: [...expanded],
-            scroll: scroller?.scrollTop, anchor:visible[anchor]?.url,
+            filters, filtersOpen:!get("#recipeBrowseFilters").hidden, page, order, selecting,
+            selected: [...selected], expanded: [...expanded],
+            scroll: scroller?.scrollTop, anchor:visible[anchor]?.url, slot:anchor,
             offset:grid?.children[anchor]?.getBoundingClientRect().top - scroller?.getBoundingClientRect().top,
             at: Date.now()
         });
@@ -331,7 +339,7 @@ window.recipeLibrary = (() => {
                 order = saved.order || "manual";
             } catch { /* Ignore unavailable storage. */ }
         }
-        const filtersOpen = root?.querySelector("#recipeBrowseFilters")?.hidden === false;
+        const filtersOpen = position?.filtersOpen ?? (root?.querySelector("#recipeBrowseFilters")?.hidden === false);
         root = section;
         layoutSelectionActions();
         cardTemplate = get("[data-library-card]").content.firstElementChild;
@@ -408,14 +416,25 @@ window.recipeLibrary = (() => {
         };
         overview();
         renderRecent(rows);
-        render(position?.anchor);
+        render(position?.anchor, position?.slot);
         if (!tab.hidden) reviewImports();
-        if (scroll && scroller) requestAnimationFrame(() => {
-            const i = visible.findIndex(row => row.url === position.anchor);
-            scroller.scrollTop = i >= 0 ? scroller.scrollTop + grid.children[i].getBoundingClientRect().top -
+        if (!scroll || !scroller) return;
+        const restorePosition = () => requestAnimationFrame(() => {
+            if (root !== section || tab.hidden) return;
+            // Deleting in the editor removes the original anchor. Its neighbor
+            // now occupies the same slot, even if earlier rows changed height.
+            const found = visible.findIndex(row => row.url === position.anchor);
+            const i = found >= 0 ? found : Math.min(position.slot ?? -1, visible.length - 1);
+            const top = i >= 0 ? scroller.scrollTop + grid.children[i].getBoundingClientRect().top -
                 scroller.getBoundingClientRect().top - position.offset : scroll;
+            scroller.scrollTo({top, behavior:"instant"});
             viewportChanged();
         });
+        // The browser scrolls to #recipesPage during navigation. Restore the
+        // editor position after that jump, not while parsing the initial grid.
+        if (position.anchor && document.readyState !== "complete")
+            window.addEventListener("pageshow",restorePosition,{once:true});
+        else restorePosition();
     }
 
     function endDrag() {
@@ -509,7 +528,7 @@ window.recipeLibrary = (() => {
     }
 
     function overview() {
-        const totals = {manual:0, ai:0, imported:0, assigned:0, unclassified:0, image:0, pdf:0, favorites:0, review:0};
+        const totals = {all:rows.length, manual:0, ai:0, imported:0, assigned:0, unclassified:0, image:0, pdf:0, favorites:0, review:0};
         const popular = new Map();
         for (const row of rows) {
             totals[row.origin]++;
@@ -526,6 +545,7 @@ window.recipeLibrary = (() => {
         }
         all("[data-total]").forEach(el => el.textContent = totals[el.dataset.total] ?? "");
         const box = get(".rl-ingredients");
+        box.replaceChildren(box.querySelector("h3"));
         box.hidden = !popular.size;
         for (const [id,item] of [...popular].sort((a,b) =>
             b[1].count-a[1].count || collator.compare(a[1].name,b[1].name)).slice(0,5)) {
@@ -653,7 +673,10 @@ window.recipeLibrary = (() => {
         viewportChanged();
         syncSelection();
         get(".rl-empty").hidden = !!visible.length;
-        if (!visible.length && rows.length) get(".rl-empty h3").textContent =
+        get(".rl-empty button").hidden = !rows.length;
+        for (const el of all(".rl-empty p, .rl-empty a")) el.hidden = !!rows.length;
+        if (!visible.length) get(".rl-empty h3").textContent =
+            !rows.length ? "No recipes yet" :
             filters.favorites && !rows.some(r => r.favorite) ? "No favorites yet" :
             entries.length === 1 && filters.collection ? ({
                 cart:"No recipes in your cart yet", outside:"Every recipe is in your cart",
@@ -1033,6 +1056,26 @@ window.recipeLibrary = (() => {
         }
     }
 
+    // A deleted or filtered-out recipe has no card to return to. Keep the
+    // first visible grid slot at its previous offset, even in a long list.
+    function renderInPlace() {
+        const active = document.activeElement;
+        updateRange();
+        const slot = Math.min(first, visible.length - 1);
+        const top = grid.children[slot]?.getBoundingClientRect().top;
+        const keepBottom = atBottom();
+        render(visible[slot]?.url, slot);
+        if (!tab.hidden && top != null && visible.length) {
+            const replacement = grid.children[Math.min(slot, visible.length - 1)];
+            if (keepBottom) scroller.scrollTo({top:scroller.scrollHeight, behavior:"instant"});
+            else scroller.scrollBy({top:replacement.getBoundingClientRect().top - top, behavior:"instant"});
+            viewportChanged();
+        }
+        if (!visible.length && !tab.hidden && get(".rl-empty").getBoundingClientRect().top < scroller.getBoundingClientRect().top)
+            get(".rl-empty").scrollIntoView({block:"center"});
+        if (active && !active.isConnected) get("[data-collection]").focus({preventScroll:true});
+    }
+
     let cartRevision = 0, refreshTimer;
     function queueRefresh() {
         if (!root?.isConnected && !recentByUrl.size) return;
@@ -1082,20 +1125,7 @@ window.recipeLibrary = (() => {
             if (recentSelection) syncRecentSelection();
             if (!library) return;
             if (changed) {
-                const active = document.activeElement;
-                // The card being edited can leave the filter. Preserve its grid slot.
-                updateRange();
-                const slot = Math.min(first, visible.length - 1);
-                const top = grid.children[slot]?.getBoundingClientRect().top;
-                render(visible[slot]?.url, slot);
-                if (!tab.hidden && top != null && visible.length) {
-                    const replacement = grid.children[Math.min(slot, visible.length - 1)];
-                    scroller.scrollTop += replacement.getBoundingClientRect().top - top;
-                    viewportChanged();
-                }
-                if (!visible.length && !tab.hidden && get(".rl-empty").getBoundingClientRect().top < scroller.getBoundingClientRect().top)
-                    get(".rl-empty").scrollIntoView({block:"center"});
-                if (active && !active.isConnected) get("[data-collection]").focus({preventScroll:true});
+                renderInPlace();
             } else {
                 updateCollection();
                 for (const card of all(".rl-card")) bindMembership(card, byUrl.get(card.dataset.recipeUrl));
@@ -1368,6 +1398,25 @@ window.recipeLibrary = (() => {
         return outside ? " Includes " + outside + (pageSize ? " outside the current page." : " outside the current results.") : "";
     }
 
+    function removeRecipes(urls) {
+        for (const url of urls) {
+            byUrl.delete(url);
+            selected.delete(url);
+            expanded.delete(url);
+            invalidateRecipeEditorCache(url);
+        }
+        rows = rows.filter(row => byUrl.has(row.url));
+        rows.forEach((row, i) => row.position = i);
+        if (!selected.size) selecting = false;
+        overview();
+        renderRecent(rows);
+        renderInPlace();
+        window.dispatchEvent(new Event("recipe-cart-changed"));
+        window.shoppingWorkspace?.refresh();
+        refreshLazySection("recipe-view");
+        refreshLazySection("cookbooks");
+    }
+
     async function purge() {
         const urls = batch({selectedOnly:true});
         if (!urls.length || purging || !confirm("Permanently purge " + urls.length +
@@ -1387,7 +1436,6 @@ window.recipeLibrary = (() => {
                 const result = await response.json();
                 if (!response.ok || !result.ok) throw new Error(result.error || "Unable to purge recipe.");
                 completed++;
-                selected.delete(url);
                 warnings.push(...(result.warnings || []));
                 get(".rl-bulk strong").textContent = "Purged " + completed + " of " + urls.length;
             }
@@ -1395,8 +1443,9 @@ window.recipeLibrary = (() => {
             warnings.push("Stopped after " + completed + " of " + urls.length + ". " + error.message);
         } finally {
             purging = false;
+            if (completed) removeRecipes(urls.slice(0,completed));
+            else syncSelection();
             if (warnings.length) alert(warnings.join("\n"));
-            location.reload();
         }
     }
 
@@ -1453,6 +1502,10 @@ window.recipeLibrary = (() => {
     }
     if (recentGrid) {
         const index = home.querySelector("[data-recent-index]");
+        const hideBadges = home.querySelector("[data-home-ai-inferred-toggle]");
+        const badgeKey = key + ":home-hide-ai-inferred-badge";
+        hideBadges.checked = safeStorageGet(localStorage, badgeKey) !== "0";
+        hideBadges.onchange = () => safeStorageSet(localStorage, badgeKey, hideBadges.checked ? "1" : "0");
         bindCardActions(home);
         home.addEventListener("change", change);
         recentSelect?.addEventListener("click", () => {
@@ -1473,5 +1526,5 @@ window.recipeLibrary = (() => {
         }).observe(home.parentElement, {attributes:true, attributeFilter:["class"]});
         index.remove();
     }
-    return {mount,batch,syncFavorite,reveal,selectionWarning,invalidate,remember,returnToCard,syncQuantity,pendingScale,queueImport};
+    return {mount,batch,removeRecipes,syncFavorite,reveal,selectionWarning,invalidate,remember,returnToCard,syncQuantity,pendingScale,queueImport};
 })();

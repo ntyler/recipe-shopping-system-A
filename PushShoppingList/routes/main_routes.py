@@ -195,7 +195,7 @@ from PushShoppingList.services.openai_throttle_service import throttled_chat_com
 from PushShoppingList.services.openai_usage_service import openai_usage_dashboard_for_user
 from PushShoppingList.services.subscription_service import plan_catalog
 from PushShoppingList.services.openai_usage_service import record_openai_usage
-from PushShoppingList.services.menu_library_service import cookbook_thumbnail, menu_selection_scope
+from PushShoppingList.services.menu_library_service import cookbook_restaurant, cookbook_thumbnail, menu_selection_scope
 from PushShoppingList.services.menu_store_service import menu_pdf_logs_by_cookbook
 from PushShoppingList.services.menu_store_service import load_menu_store, menu_pdf_logs_for_cookbook
 from PushShoppingList.services.menu_store_service import menus_by_cookbook
@@ -1034,6 +1034,25 @@ def planner_recipes():
     return response
 
 
+def recipe_is_ai_inferred(recipe):
+    return bool(recipe.get("ai_inferred") or recipe.get("source_type") == "menu_item_inferred")
+
+
+def mark_planner_prep_recipes(week):
+    steps = [step for day in week["prep_steps_by_day"].values() for step in day]
+    steps.extend(week.get("unscheduled_prep_batches", []))
+    if not steps:
+        return
+    # Prep can fall in a different week than the meal. Read each missing recipe once.
+    inferred = {meal["recipe_url"]: meal.get("ai_inferred", False) for meal in week.get("meals", [])}
+    metadata = recipe_metadata_reader(len(steps))
+    for step in steps:
+        url = step["recipe_url"]
+        if url not in inferred:
+            inferred[url] = recipe_is_ai_inferred(metadata(url) or {})
+        step["ai_inferred"] = inferred[url]
+
+
 def planner_week_context():
     """Render a calendar without preparing the Home dashboard or the recipe editor."""
     today = request_local_calendar_date()
@@ -1042,21 +1061,24 @@ def planner_week_context():
     except OverflowError:
         abort(400)
     urls = {normalize_recipe_url_key(row["url"]): row["url"] for row in recipe_url_rows() if row.get("url")}
-    covers = {}
+    cards = {}
     metadata = recipe_metadata_reader(len(week["meals"]))
     for meal in week["meals"]:
         url = urls.get(normalize_recipe_url_key(meal["recipe_url"]))
         if not url:
             meal.update(edit_url="", cover_image={})
             continue
-        if url not in covers:
+        if url not in cards:
             saved = metadata(url) or {}
             cover = saved.get("cover_image") or {}
             cover = cover if isinstance(cover, dict) else {}
             src = recipe_cover_image_url(url, variant="thumb") if cover.get("path") else recipe_cover_image_src(url, cover)
-            covers[url] = {"src": src, "thumb_url": src}
-        meal.update(edit_url=recipe_edit_page_url(url), cover_image=covers[url])
-    thumbnails = [item["src"] for item in covers.values() if (item["src"] or "").startswith("/recipe_cover_image?")]
+            cards[url] = dict(edit_url=recipe_edit_page_url(url), cover_image={"src": src, "thumb_url": src},
+                              ai_inferred=recipe_is_ai_inferred(saved))
+        meal.update(cards[url])
+    mark_planner_prep_recipes(week)
+    thumbnails = [card["cover_image"]["src"] for card in cards.values()
+                  if (card["cover_image"]["src"] or "").startswith("/recipe_cover_image?")]
     return dict(meal_plan=week, planner_only=True, planner_dynamic=True, planner_has_recipes=bool(urls),
                 planner_thumbnails=thumbnails[:4], meal_plan_recipe_options=[], initial_app_page="mealPlannerPage")
 
@@ -1156,8 +1178,11 @@ def meal_workspace_context(local_calendar_date, requested_meal_week, *, include_
     for meal in meals:
         preview = recipe_preview_by_key.get(normalize_recipe_url_key(meal["recipe_url"]), {})
         meal["cover_image"] = preview.get("cover_image") or {}
+        meal["ai_inferred"] = recipe_is_ai_inferred(preview)
         linked_recipe_url = str(preview.get("url") or "").strip()
         meal["edit_url"] = recipe_edit_page_url(linked_recipe_url)
+    if meal_plan:
+        mark_planner_prep_recipes(meal_plan)
 
     return {
         "home_today": local_calendar_date.isoformat(),
@@ -6749,9 +6774,11 @@ def planning_week_route():
         return jsonify({"ok": False, "error": "Sign in or start a guest workspace to view your plan."}), 403
     validate_master_data_viewer_scope()
     try:
-        response = jsonify({"ok": True, **service.planning_week(
-            request.args.get("week_start"), reference_date=request_local_calendar_date(), view=request.args.get("view"),
-        )})
+        view = request.args.get("view")
+        week = service.planning_week(request.args.get("week_start"), reference_date=request_local_calendar_date(), view=view)
+        if view == "prep":
+            mark_planner_prep_recipes(week)
+        response = jsonify({"ok": True, **week})
         response.cache_control.no_store = True
         return response
     except ValueError as exc:
@@ -7413,6 +7440,7 @@ def iter_recipe_cards(cookbook=None, menu_store=None, *, discovery=False, only_u
                     "unit": recipe_base_ingredient_unit(item, source),
                 })
             card.update(
+                ai_inferred=recipe_is_ai_inferred(saved) or recipe_is_ai_inferred(record),
                 _food_scope=food_answers.source_key(saved, url) if saved else "",
                 _food_context=rule_analysis.culinary_context(saved or source),
                 ingredients=rows_for_matching, servings=recipe_base_servings(source),
@@ -7603,6 +7631,7 @@ def mobile_cookbook_detail(book, *, stream=False):
                 continue
         links.append({"name": (log.get("pdf_title") or log.get("menu_title") or "Menu") + " (PDF)", "url": url})
     detail = {"cards": cards, "links": links, "sections": merged_cookbook_menu_section_choices(book),
+            "restaurant": cookbook_restaurant(book, store),
             "book": {"id": book["id"], "name": book["name"], "count": len(book["recipes"]),
                      "system": is_unclassified_cookbook(book),
                      "menu": any(row.get("menu_id") or row.get("restaurant_id")

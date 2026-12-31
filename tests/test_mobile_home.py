@@ -15,7 +15,7 @@ from PushShoppingList.services import cookbook_service, recipe_edit_service, rec
 def test_mobile_home_layout_and_navigation(rules_app, tmp_path, monkeypatch):
     original = main_routes.meal_plan_home_preview
     recipes = [
-        dict(name=name, url=f"https://example.com/dish{i}", cover_image={})
+        dict(name=name, url=f"https://example.com/dish{i}", cover_image={}, meal_type="Appetizer")
         for i, name in enumerate(("Papas a la Huancaína", "Milk Bread", "Chocolate Cake", "Tacos", "Soup"))
     ]
     output = data_dir(tmp_path) / "output"

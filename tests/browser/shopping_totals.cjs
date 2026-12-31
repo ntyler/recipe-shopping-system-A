@@ -36,6 +36,13 @@ module.exports = async function shoppingTotals({page,loc,click,snap,paint,errors
     await snap('drawer');
     const selector = loc('#shopCart [data-shop=list]');
     const recipes = page.locator('#shopCart .shop-recipes a');
+    const preferences = [];
+    page.on('request',request=>{
+        if (request.method()==='POST' && new URL(request.url()).pathname==='/api/shopping/workspace') {
+            const body=request.postDataJSON();
+            if (body.action==='preferences') preferences.push(body.list);
+        }
+    });
     const openRecipes = async () => {
         await selector.selectOption({label:'Current recipe list'});
         await recipes.first().waitFor();
@@ -46,7 +53,7 @@ module.exports = async function shoppingTotals({page,loc,click,snap,paint,errors
     assert.match(audit.title,/Papas a la Huancaína/);
     assert.equal(new URL(audit.url).pathname,'/recipe/edit');
     assert.equal(await page.locator('vite-error-overlay, nextjs-portal [data-nextjs-dialog-overlay]').count(),0);
-    await resize(1920,915);
+    await resize(1920,1032);
     await openRecipes();
     await snap('recipe-list');
     const [preview] = await Promise.all([page.waitForEvent('popup'),recipes.last().click()]);
@@ -56,8 +63,34 @@ module.exports = async function shoppingTotals({page,loc,click,snap,paint,errors
     await resize(390,844);
     assert.ok(await loc('#shopCart .shop-scroll').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     await snap('recipe-list-phone');
+    const remove = loc('#shopCart [data-shop=remove-recipe][data-url="https://example.com/dish0"]');
+    const confirm = loc('.shop-modal[open] [data-confirm-removal]:enabled');
+    await remove.click();
+    await confirm.waitFor();
+    const impact = loc('.shop-modal[open] [data-impact]');
+    assert.match(await impact.innerText(),/Chicken broth/i);
+    assert.match(await impact.innerText(),/Keep and recalculate[^]*Lemon/i);
+    await snap('recipe-remove-phone');
+    await page.getByRole('button',{name:'Cancel',exact:true}).filter({visible:true}).first().click();
+    assert.equal(await recipes.count(),3);
+    await resize(1920,1032);
+    await remove.click();
+    await confirm.waitFor();
+    await snap('recipe-remove');
+    await confirm.click();
+    await remove.waitFor({state:'detached'});
+    assert.deepEqual(await recipes.allTextContents(),['Garden salad','Lemon chicken']);
+    await selector.selectOption('current');
+    assert.equal((await lines(cart))[4],'3');
+    assert.equal((await lines(cart)).length,10);
+    await snap('recipe-removed');
+    await page.locator('.eh-notice').getByRole('button',{name:'Undo'}).click();
+    await page.waitForFunction(()=>document.querySelectorAll('#shopCart .st-lines').length===11);
+    assert.deepEqual(await lines(cart),initial);
+    await openRecipes();
     await selector.selectOption('current');
     assert.deepEqual(await lines(cart),initial);
+    assert.deepEqual(preferences,[]);
     await resize(1920,1080);
     const lemon = buttons.nth(4);
     await lemon.press('Space');
@@ -133,6 +166,7 @@ module.exports = async function shoppingTotals({page,loc,click,snap,paint,errors
     await openRecipes();
     await selector.selectOption('second');
     await loc('#shopCart [data-st-list=second] .st-toggle').waitFor();
+    assert.deepEqual(preferences,['second']);
     assert.equal((await lines(cart))[0],'7');
     assert.equal(await loc('#shopCart .st-set b').innerText(),'Set quantity');
     assert.equal(await loc('#shopCart .st-set .st-warning').count(),1);

@@ -239,7 +239,8 @@ const endpoint = "/api/cookbooks/membership";
         assert.equal(await root.locator(".rl-cart:visible,.rl-scheduled:visible").count(),0);
         // Reopen via Home and exercise progressive mounting without persisting hundreds of test recipes.
         const large = Array.from({length:550},(_,i)=>({
-            name:"Soup "+i, url:url(i), saved_recipe:true, rating:4, profiles:[], category:"Soup"
+            name:"Soup "+i, url:url(i), saved_recipe:true, rating:4, profiles:[], category:"Soup",
+            section:"Course "+Math.floor(i/25)
         }));
         await page.route("**/sections/cookbooks?view=cards&id=supper",r=>{
             const parts = [{cards:large.slice(0,16),book:{name:"Supper Club",id:"supper",count:large.length},
@@ -265,6 +266,21 @@ const endpoint = "/api/cookbooks/membership";
         await reachable(plan(549));
         assert.ok(batches.slice(start).flat().length<60);
         assert.ok(batches.every(b=>b.length<=24 && new Set(b).size===b.length));
+        await root.locator("[data-cb=menu]").tap();
+        await menu.locator("article").first().waitFor();
+        const nav = menu.getByRole("navigation", {name:"Menu categories"});
+        for (const [width,columns] of [[390,1],[1366,2],[1920,3]]) {
+            await page.setViewportSize({width,height:844});
+            assert.equal(await menu.locator(".cb-dishes").first().evaluate(el =>
+                getComputedStyle(el).gridTemplateColumns.split(" ").length), columns);
+            assert.ok(await menu.evaluate(el => el.scrollWidth<=el.clientWidth+1));
+            const jump = nav.getByText("Course 3", {exact:true});
+            await jump.click();
+            await nav.locator('[aria-current="location"]').filter({hasText:"Course 3"}).waitFor();
+            await reachable(cart(75,menu));
+            await center(slot(135,menu));
+            await nav.locator('[aria-current="location"]').filter({hasText:"Course 5"}).waitFor();
+        }
         assert.equal(await page.locator("vite-error-overlay,nextjs-portal").count(),0);
         console.log(JSON.stringify({errors}));
     } catch (e) {

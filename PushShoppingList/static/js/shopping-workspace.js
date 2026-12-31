@@ -86,6 +86,11 @@
             }
         }
     }
+    function dismissRecipeList() {
+        if (!showingRecipes) return;
+        showingRecipes=false;
+        cart.replaceChildren();
+    }
     function close(restore=true) {
         if (editor) return editor.exit(true);
         editOptions(false);
@@ -93,10 +98,7 @@
         if (drawer === review && review.hasAttribute('open')) return;
         if (drawer===cart) {
             selection.cancel();
-            if (showingRecipes) {
-                showingRecipes=false;
-                cart.replaceChildren();
-            }
+            dismissRecipeList();
         }
         drawer.hidden = true;
         drawer = null;
@@ -116,6 +118,7 @@
         if (drawer===panel) return close();
         if (drawer) {
             drawer.hidden = true;
+            if (drawer===cart) dismissRecipeList();
             if (drawer===cart && panel===review) cart.replaceChildren();
             opener.setAttribute('aria-expanded','false');
         }
@@ -268,7 +271,8 @@
                 rows.forEach((row,i)=>row.pantry=data.balances[i]);
             else delete data.balances;
         }
-        if (body?.action==='selection_apply') data.marker=res.headers.get('X-Edit-History');
+        if (body?.action==='selection_apply' || body?.action==='recipe_remove_apply')
+            data.marker=res.headers.get('X-Edit-History');
         if(body?.section_moves) {
             const receipt=res.headers.get('X-Edit-History');
             if(receipt?.startsWith('[')) data.moveReceipt=JSON.parse(receipt)[2];
@@ -382,7 +386,8 @@
         if (drawer===cart && pending) pending.textContent='Loading quantities…';
         try {
             const data=await readDrawer();
-            if (generation===id) display(data);
+            // Changes to a recipe can leave every line in the active saved list unchanged.
+            if (generation===id) display(data,showingRecipes && data.active!=='current');
         } catch (error) {
             if (generation!==id) return;
             if (!state) cart.innerHTML=heading('Shopping list')+'<div class="shop-controls">Unable to load your list.'+btn('retry','Retry')+'</div>';
@@ -445,11 +450,12 @@
         const note = row.qualification || (lines?'':'Amount unspecified');
         return {amount:`<span class="st-lines">${lines}${note?`<em>${escape(note)}</em>`:''}</span>`};
     }
+    const recipeListOption = '__current_recipes__';
     function listSelector() {
         const options = state.lists.map(list=>{
             const selected = !showingRecipes && list.id===state.active;
             const option = `<option value="${escape(list.id)}" ${selected?'selected':''}>${escape(list.name)}</option>`;
-            return list.id==='current' ? option+`<option value="__current_recipes__" ${showingRecipes?'selected':''}>Current recipe list</option>` : option;
+            return list.id==='current' ? option+`<option value="${recipeListOption}" ${showingRecipes?'selected':''}>Current recipe list</option>` : option;
         });
         return `<select data-shop="list" aria-label="Active shopping list">${options.join('')}</select>`;
     }
@@ -463,7 +469,7 @@
                 const parsed = new URL(url);
                 const key = parsed.protocol+'//'+parsed.host+parsed.pathname.replace(/\/+$/,'')+parsed.search;
                 const planned = source.kind==='meal_plan' || !!source.plan_ref || !!source.origin;
-                const label = planned ? source.label.replace(/^Meal plan: /,'') : source.label;
+                const label = (planned ? source.label?.replace(/^Meal plan: /,'') : source.label) || 'Untitled recipe';
                 const recipe = recipes.get(key) || {url,label,count:0,planned:false};
                 if (!planned) Object.assign(recipe,{url,label});
                 if (planned) recipe.planned=true;
@@ -475,7 +481,7 @@
         return [...recipes.values()].sort((a,b)=>a.label.localeCompare(b.label));
     }
     async function drawRecipes() {
-        const restore = preserve(cart,heading('Recipes in cart','meal')+`
+        const restore = preserve(cart,heading('Recipes in cart','shopping-cart')+`
             <div class="shop-controls">${listSelector()}</div>
             <div class="shop-scroll shop-recipes"><p role="status">Loading recipes…</p></div>`);
         const host = cart.querySelector('.shop-recipes');
@@ -498,10 +504,65 @@
             return;
         }
         host.innerHTML=`<p role="status">${recipes.length} ${recipes.length===1?'recipe':'recipes'} on the current shopping list</p>
-            <ul>${recipes.map(recipe=>`<li>${window.ShoppingTotals.sourceLink(recipe,true)}
-                <small>${recipe.count} ${recipe.count===1?'item':'items'}${recipe.planned?' · Meal plan':''}</small>
+            <ul>${recipes.map(recipe=>`<li><div>${window.ShoppingTotals.sourceLink(recipe,true)}
+                <small>${recipe.count} ${recipe.count===1?'item':'items'}${recipe.planned?' · Meal plan':''}</small></div>
+                <button type="button" data-shop="remove-recipe" data-url="${escape(recipe.url)}"
+                    aria-label="Remove ${escape(recipe.label)} from current shopping list">Remove</button>
             </li>`).join('')}</ul>`;
         restore();
+    }
+    async function removeRecipe(trigger) {
+        if (busy || modal.open) return;
+        const name = trigger.closest('li').querySelector('a').textContent;
+        const request = {list:'current',url:trigger.dataset.url};
+        dialog('Remove from shopping list?',`
+            <div class="shop-recipe-removal">
+                <strong>${escape(name)}</strong>
+                <p>Your saved recipe and scheduled meals will stay unchanged.</p>
+                <div data-impact></div>
+                <p role="status">Checking ingredients…</p>
+                <div class="shop-flex">${btn('close','Cancel')}
+                    <button type="button" data-confirm-removal disabled>Remove recipe</button>
+                </div>
+            </div>`);
+        const panel = modal.querySelector('.shop-recipe-removal');
+        const status = panel.querySelector('[role=status]');
+        const confirm = panel.querySelector('[data-confirm-removal]');
+        let review;
+        try {
+            review = await api('',{...request,action:'recipe_remove_review'});
+        } catch (error) {
+            status.textContent=error.message;
+            return;
+        }
+        if (!modal.open || !panel.isConnected) return;
+        panel.querySelector('[data-impact]').innerHTML = [
+            ['Remove',review.removed],['Keep and recalculate',review.shared]
+        ].map(([label,items])=>items.length?`<p><b>${label} (${items.length})</b>${escape(items.join(', '))}</p>`:'').join('');
+        status.textContent='';
+        confirm.disabled=false;
+        confirm.onclick=async ()=>{
+            if (busy) return;
+            busy=true;
+            generation++;
+            const blockCancel = event=>event.preventDefault();
+            modal.addEventListener('cancel',blockCancel);
+            for (const button of modal.querySelectorAll('button')) button.disabled=true;
+            status.textContent='Updating shopping list…';
+            let saved;
+            try {
+                saved=await api('',{...request,action:'recipe_remove_apply',token:review.token});
+            } catch (error) {
+                status.textContent=error.message;
+            } finally {
+                busy=false;
+                modal.removeEventListener('cancel',blockCancel);
+                for (const button of modal.querySelectorAll('[data-shop=close]')) button.disabled=false;
+            }
+            if (!saved) return refresh();
+            modal.close();
+            window.shoppingWorkspace.selectionSaved(saved);
+        };
     }
     function drawCart() {
         if (editor) return;
@@ -814,11 +875,9 @@
             else message(data.message);
         },
         openCurrent() {
-            if (showingRecipes) {
-                showingRecipes=false;
-                drawCart();
-            }
+            dismissRecipeList();
             if (drawer !== cart) toggle(cart,cartButton);
+            else if (!cart.childElementCount && state) drawCart();
             if (state && state.active !== 'current') return write({action:'preferences',list:'current'});
             return refresh();
         },
@@ -861,7 +920,8 @@
         const {shop,id}=e.target.dataset;
         if (shop==='list') {
             const list = e.target.value;
-            showingRecipes = list==='__current_recipes__';
+            if (showingRecipes) cart.querySelector('.shop-recipes')?.scrollTo(0,0);
+            showingRecipes = list===recipeListOption;
             if (showingRecipes || list===state.active) {
                 selection.cancel();
                 drawCart();
@@ -877,7 +937,6 @@
     async function openEditor(trigger,quick) {
         selection.cancel();
         if(editor || busy) return;
-        showingRecipes=false;
         const savedDialog=trigger.closest('#mealPlanShoppingListsDialog');
         if(savedDialog) {
             window.MealPlanShopping.closeLists();
@@ -885,6 +944,10 @@
         }
         const opening=drawer!==cart;
         if(opening) toggle(cart,cartButton);
+        if(showingRecipes) {
+            showingRecipes=false;
+            drawCart();
+        }
         const requested=trigger.dataset.list;
         if(!state) await refresh();
         if(requested && requested!==state?.active && state)
@@ -959,6 +1022,7 @@
         }
         if (shop==='retry') return refresh();
         if (shop==='retry-recipes') return drawRecipes();
+        if (shop==='remove-recipe') return removeRecipe(el);
         if (shop==='scan') {
             modal.close();
             const scan=find('.recipe-preview-active .reading-bulk:not([hidden])');

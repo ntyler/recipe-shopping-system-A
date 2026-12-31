@@ -12,7 +12,8 @@ function cookbookRecipeSelection(detail, membership, destinations, moved) {
     function view() {
         if (menu.hidden) return selection.results(matches, visible, loading);
         const dishes = selector => Array.from(menu.querySelectorAll(selector), card => rows.get(card));
-        selection.results(dishes("[data-selectable-url]"), dishes("details[open] [data-selectable-url]"), loading);
+        const match = "[data-selectable-url]:not([hidden])";
+        selection.results(dishes(match), dishes("details[open] " + match), loading);
     }
     return {
         ...selection, view,

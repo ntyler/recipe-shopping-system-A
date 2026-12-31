@@ -187,7 +187,11 @@
     #shopCart .shop-recipes { padding:0 20px 16px; }
     #shopCart .shop-recipes p { margin:4px 0 12px; color:var(--app-muted); font-size:.92rem; }
     #shopCart .shop-recipes ul { list-style:none; margin:0; padding:0; }
-    #shopCart .shop-recipes li { padding:12px 0; border-top:var(--shop-line); position:relative; }
+    #shopCart .shop-recipes li {
+        display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:12px;
+        padding:12px 0; border-top:var(--shop-line);
+    }
+    #shopCart .shop-recipes li > div { position:relative; }
     #shopCart .shop-recipes a {
         display:block; min-height:0; padding:0; border:0; background:none;
         color:var(--shop-accent); font-size:1.03rem; line-height:1.35;
@@ -195,6 +199,18 @@
     #shopCart .shop-recipes a::after { content:""; position:absolute; inset:0; }
     #shopCart .shop-recipes a:hover { text-decoration:underline; }
     #shopCart .shop-recipes small { margin-top:3px; }
+    #shopCart [data-shop=remove-recipe] { font-size:.87rem; padding:6px 10px; }
+    #shopCart [data-shop=remove-recipe]:hover, .shop-recipe-removal [data-confirm-removal] {
+        color:var(--app-danger); border-color:currentColor;
+        background:color-mix(in srgb,var(--app-danger) 8%,transparent);
+    }
+    .shop-recipe-removal { display:grid; gap:12px; padding-block:6px; }
+    .shop-recipe-removal strong { font-size:1.1rem; }
+    .shop-recipe-removal [data-impact] { display:grid; gap:10px; }
+    .shop-recipe-removal [data-impact] p { border-top:var(--shop-line); padding-top:10px; }
+    .shop-recipe-removal b { display:block; margin-bottom:4px; }
+    .shop-recipe-removal [role=status]:empty { display:none; }
+    .shop-recipe-removal .shop-flex { justify-content:flex-end; padding-top:4px; }
     #shopCart .shop-place, .shop-address {
         display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:10px;
         font-size:1rem; color:var(--app-text);
@@ -930,7 +946,7 @@ select:has(option[value=separate]:checked) + .le-separate-help { display:block; 
 @media (max-width:420px) {
     #shopCart .shop-heading { padding:8px 12px; }
     #shopCart .shop-heading h2 { font-size:1.08rem; }
-    #shopCart .shop-controls, #shopCart .shop-foot { padding-inline:14px; }
+    #shopCart .shop-controls, #shopCart .shop-foot, #shopCart .shop-recipes { padding-inline:14px; }
     #shopCart .le-panel .shop-scroll { padding-inline:13px; }
     #shopCart .le-pair button { padding-inline:4px; }
 }

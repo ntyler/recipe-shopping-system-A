@@ -7,7 +7,6 @@ import contextvars
 import io
 import hashlib
 import mimetypes
-import imghdr
 import shutil
 import subprocess
 import sys
@@ -8415,15 +8414,6 @@ def detect_image_mime_type(image_path, mime_type=""):
     extension_mime = mimetypes.guess_type(path.name or str(path))[0]
     if extension_mime:
         return extension_mime.lower()
-
-    try:
-        detected = imghdr.what(str(path))
-        if detected:
-            if detected == "jpeg":
-                return "image/jpeg"
-            return f"image/{detected.lower()}"
-    except Exception:
-        pass
 
     try:
         from PIL import Image

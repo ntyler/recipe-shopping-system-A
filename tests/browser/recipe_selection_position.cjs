@@ -1,4 +1,4 @@
-// Cancel should release selection where the user is reading, including in a long collection.
+// Canceling selection and deleting recipes should keep the reader's place.
 const {chromium, webkit} = require(process.argv[1]);
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -43,6 +43,41 @@ const channel = process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome";
                 await new Promise(requestAnimationFrame);
             }
         });
+    }
+    async function deleteHere(index, total, capture, {fromEditor=false} = {}) {
+        const card = cards.nth(index);
+        const deleted = await card.getAttribute("data-recipe-url");
+        const next = await cards.nth(index+1).getAttribute("data-recipe-url");
+        const url = page.url();
+        const position = () => card.evaluate(el => {
+            const region = el.closest("[data-app-content]");
+            return {top:el.getBoundingClientRect().top,scroll:region.scrollTop,max:region.scrollHeight-region.clientHeight};
+        });
+        const before = await position();
+        assert.ok(before.scroll > 400);
+        await shot(capture + "-before");
+        await card.locator("[data-menu=actions]").click();
+        if (fromEditor) {
+            await card.locator("[data-popup=actions] [data-edit]").click();
+            await page.locator(".recipe-edit-header-menu-btn").click();
+        }
+        page.once("dialog", dialog => dialog.accept());
+        const removed = page.waitForResponse(r => r.url().endsWith("/purge_recipe"));
+        if (fromEditor) await page.locator(".recipe-edit-header-image-menu .delete").click();
+        else await card.locator("form[data-removal=purge] button").click();
+        assert.ok((await removed).ok());
+        await root.locator(".rl-count").filter({hasText:String(total)}).waitFor({state:"attached"});
+        await page.waitForFunction(() => !document.querySelector(".rl-slot"));
+        await page.evaluate(async () => {
+            for (let i=0; i<6; i++) await new Promise(requestAnimationFrame);
+        });
+        assert.equal(page.url(),url);
+        assert.equal(await card.getAttribute("data-recipe-url"),next);
+        assert.equal(await page.evaluate(url=>window.recipeLibrary.batch().includes(url),deleted),false);
+        const after = await position();
+        assert.ok(Math.abs(after.top-before.top)<=2 || (after.top>before.top && Math.abs(after.scroll-after.max)<=1),
+            JSON.stringify({before,after}));
+        await shot(capture + "-after");
     }
     async function exit(card, method, {capture, atBottom=false} = {}) {
         if (capture) await shot(capture + "-selected");
@@ -123,6 +158,11 @@ const channel = process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome";
         });
         await exit(cards.last(),"cancel",{atBottom:true});
 
+        await page.setViewportSize({width:1600,height:960});
+        await align(cards.nth(84));
+        await deleteHere(84,87,"delete-grid");
+        await page.setViewportSize({width:390,height:844});
+
         // Keep selection and expanded details independent of filters and paging.
         await page.evaluate(()=>window.aiPantryTheme.setPreference("light"));
         await root.locator("[data-view=list]").tap();
@@ -149,6 +189,14 @@ const channel = process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome";
             await exit(row,method);
             assert.equal(await row.locator("[data-action=details]").getAttribute("aria-expanded"),"true");
         }
+        await align(row);
+        await deleteHere(12,86,"delete-list");
+        await deleteHere(12,85,"delete-editor",{fromEditor:true});
+        assert.equal(await root.locator("[name=query]").inputValue(),"Recipe");
+        assert.equal(await root.locator("[data-order]").inputValue(),"rating");
+        assert.equal(await root.locator("[data-collection]").inputValue(),"unplanned");
+        assert.match(await root.locator(".rl-pagination span").textContent(),/Page 2 of/);
+        assert.ok(await root.evaluate(el=>el.classList.contains("rl-list")));
         console.log(JSON.stringify({errors}));
     } catch (error) {
         await shot("selection-error");

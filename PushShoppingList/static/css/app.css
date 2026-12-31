@@ -4220,6 +4220,10 @@ body {
             display: none;
         }
 
+        body.shopping-hide-ai-inferred #recipeView .menu-recipe-status-generated {
+            display: none;
+        }
+
         #currentRecipeUrlLogCard,
         #jobActivitySection,
         #cookbooksCard,

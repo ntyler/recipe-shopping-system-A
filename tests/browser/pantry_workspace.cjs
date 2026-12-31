@@ -32,7 +32,7 @@ const base = process.argv[2];
     try {
         await page.goto(base + (scenario === "stream" ? "/pantry" : "/#aiPantrySection"));
         await cards.first().waitFor();
-        if (["selection", "cleanup", "stream"].includes(scenario)) {
+        if (["selection", "cleanup", "stream", "badges"].includes(scenario)) {
             await require("./pantry_" + scenario + ".cjs")({page, root, panel});
             console.log(JSON.stringify({errors}));
             return;

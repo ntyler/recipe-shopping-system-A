@@ -42,6 +42,28 @@ const base = process.argv[2];
         assert.equal(await search.inputValue(), 'Entry 109');
         assert(await groups.first().getByRole('checkbox').first().isChecked());
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth > innerWidth), false);
+        await page.locator('#recipeViewBtn').click();
+        const badge = page.locator('#recipeView .menu-recipe-status-generated');
+        const actions = page.getByRole('button', {name:'View actions', exact:true});
+        const hideBadges = page.getByRole('button', {name:'Hide AI-Inferred Recipe badges', exact:true});
+        await badge.waitFor({state:'attached'});
+        assert.ok(await badge.isHidden());
+        await actions.click();
+        assert.equal(await hideBadges.getAttribute('aria-pressed'), 'true');
+        await hideBadges.scrollIntoViewIfNeeded();
+        if (process.env.RECIPE_SCREENSHOTS) await page.screenshot({
+            path:process.env.RECIPE_SCREENSHOTS + '/shopping-badge-setting.png', animations:'disabled'
+        });
+        await hideBadges.click();
+        await page.keyboard.press('Escape');
+        await badge.waitFor();
+        await page.setViewportSize({width:1440, height:900});
+        await page.reload();
+        await badge.waitFor();
+        await actions.click();
+        assert.equal(await hideBadges.getAttribute('aria-pressed'), 'false');
+        await hideBadges.click();
+        assert.ok(await badge.isHidden());
         console.log(JSON.stringify({errors}));
     } finally {
         await browser.close();

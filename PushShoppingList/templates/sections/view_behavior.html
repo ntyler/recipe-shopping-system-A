@@ -100,6 +100,13 @@
             <div class="overflow-menu-section recipe-view-menu-section">
                 <div class="overflow-menu-section-title recipe-view-menu-section-title">Recipe Details</div>
                 <button type="button"
+                        class="recipe-view-behavior-toggle"
+                        data-view-behavior-input="hideShoppingAiInferredToggle"
+                        aria-pressed="true"
+                        onclick="return toggleViewBehaviorMenuSetting(this)">
+                    Hide AI-Inferred Recipe badges
+                </button>
+                <button type="button"
                         onclick="return setAllRecipeViewEverythingCollapsed(false)">
                     Expand all recipe details
                 </button>

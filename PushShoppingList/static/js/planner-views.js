@@ -110,10 +110,14 @@
     function editPrepButton(batchId, mealId, name) {
         return mealId ? `<button type="button" data-planner-action="edit-prep" data-batch-id="${escape(batchId)}" data-meal-id="${escape(mealId)}" data-meal-name="${escape(name)}">Edit prep plan</button>` : '';
     }
+    function prepTitle(recipe) {
+        return `<strong class="planner-card-title">${escape(recipe.recipe_name)}</strong>` +
+            (recipe.ai_inferred ? '<span class="planner-inferred">AI-inferred</span>' : '');
+    }
     function prepCard(step,data) {
         const mealId = step.meal_id || data.meals?.find(meal => meal.batch_id === step.batch_id)?.id;
         return `<article class="planner-prep-card${step.completed ? ' is-complete' : ''}" data-meal-prep-step>
-            <strong class="planner-card-title">${escape(step.recipe_name)}</strong>
+            ${prepTitle(step)}
             <label><input type="checkbox" data-batch-id="${escape(step.batch_id)}" data-step-id="${escape(step.id)}" ${step.completed ? 'checked' : ''}> <span>${escape(step.instruction)}</span></label>
             <p data-meal-prep-status role="status" hidden></p>
             <div class="planner-card-actions">${editPrepButton(step.batch_id,mealId,step.recipe_name)}</div></article>`;
@@ -140,7 +144,7 @@
             <div class="planner-week-grid">${data.days.map(day => `<section class="planner-day${day.is_today ? ' is-today' : ''}"><h3>${escape(day.weekday)} <span>${escape(day.day_label)}</span></h3><div class="planner-day-cards">
                 ${(groups[day.date] || []).map(item => prep ? prepCard(item,data) : tripCard(item)).join('') || `<p class="planner-empty">${prep ? 'No prep tasks' : 'No trips'}</p>`}
                 ${prep ? '' : `<button type="button" class="planner-add-trip" data-planner-action="add-trip" data-date="${escape(day.date)}">+ Trip</button>`}</div></section>`).join('')}</div>
-            ${prep && data.unscheduled_prep_batches?.length ? `<section class="planner-unscheduled"><h3>Needs a prep date</h3><p>These batches serve meals this week. Open a prep plan to add dated prep tasks.</p><div class="planner-unscheduled-cards">${data.unscheduled_prep_batches.map(batch => `<article class="planner-prep-card"><strong class="planner-card-title">${escape(batch.recipe_name)}</strong><p class="planner-card-meta">${escape(batch.batch_servings)} prepared servings</p><div class="planner-card-actions">${editPrepButton(batch.id,batch.meal_id || batch.allocations?.[0]?.id,batch.recipe_name)}<button type="button" data-planner-action="shop-batch" data-batch-id="${escape(batch.id)}">Shop batch</button></div></article>`).join('')}</div></section>` : ''}`;
+            ${prep && data.unscheduled_prep_batches?.length ? `<section class="planner-unscheduled"><h3>Needs a prep date</h3><p>These batches serve meals this week. Open a prep plan to add dated prep tasks.</p><div class="planner-unscheduled-cards">${data.unscheduled_prep_batches.map(batch => `<article class="planner-prep-card">${prepTitle(batch)}<p class="planner-card-meta">${escape(batch.batch_servings)} prepared servings</p><div class="planner-card-actions">${editPrepButton(batch.id,batch.meal_id || batch.allocations?.[0]?.id,batch.recipe_name)}<button type="button" data-planner-action="shop-batch" data-batch-id="${escape(batch.id)}">Shop batch</button></div></article>`).join('')}</div></section>` : ''}`;
         root.querySelectorAll('[data-step-id]').forEach(input => {
             input.onchange = async () => {
                 await global.toggleMealPlannerPrepStep(input);

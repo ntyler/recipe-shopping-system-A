@@ -167,6 +167,7 @@
         <input type="checkbox" id="hideCheckedItemsToggle" onchange="saveHideCheckedItemsSetting()">
         <input type="checkbox" id="compactModeToggle" onchange="saveCompactModeSetting()">
         <input type="checkbox" id="showImagesByDefaultToggle" checked onchange="saveShowImagesByDefaultSetting()">
+        <input type="checkbox" id="hideShoppingAiInferredToggle" checked onchange="saveHideShoppingAiInferredSetting()">
     </div>
 
     <div class="view-control-section">
@@ -283,6 +284,10 @@
             <p data-planner-description>Plan meals for the week using recipes already saved in AI Pantry.</p>
         </div>
         <div class="app-page-actions">
+            <label class="planner-badge-toggle">
+                <input type="checkbox" data-planner-ai-inferred-toggle checked>
+                Hide AI-Inferred Recipe badges
+            </label>
             <button type="button"
                     class="app-page-primary-action"
                     data-planner-add-meal
@@ -352,6 +357,7 @@
                             <article class="app-meal-prep-step{% if step.completed %} is-complete{% endif %}" data-meal-prep-step data-meal-prep-batch-id="{{ step.batch_id }}">
                                 <span class="app-meal-action-preview-label" aria-hidden="true"></span>
                                 <a href="{{ recipe_edit_page_url(step.recipe_url) }}" data-recipe-url="{{ step.recipe_url }}" onclick="return openRecipeEditPageFromMenu(this, event)">{{ step.recipe_name }}</a>
+                                {% if step.ai_inferred %}<span class="planner-inferred">AI-inferred</span>{% endif %}
                                 <label>
                                     <input type="checkbox"
                                            data-batch-id="{{ step.batch_id }}"
@@ -410,6 +416,7 @@
                                             <button type="button" class="is-danger" data-meal-action-preview="remove" onclick="return runMealPlannerCardAction(this, 'remove')">Remove this meal</button>
                                             {% if meal.batch_id %}<button type="button" class="is-danger" data-meal-action-preview="remove-batch" onclick="return runMealPlannerCardAction(this, 'remove-batch')">Remove entire prep batch</button>{% endif %}
                                         </div>
+                                        {% if meal.ai_inferred %}<span class="planner-inferred">AI-inferred</span>{% endif %}
                                         {% if meal.planned_servings or meal.batch_id %}<p class="app-meal-plan-details">
                                             {% if meal.planned_servings %}<span>{{ '%g' | format(meal.planned_servings | float) }} {{ 'serving' if meal.planned_servings == 1 else 'servings' }}</span>{% endif %}
                                             {% if meal.batch_id %}<span class="app-meal-batch-label">Prep batch</span>{% endif %}

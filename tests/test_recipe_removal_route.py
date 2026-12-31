@@ -1,4 +1,7 @@
 from pathlib import Path
+from unittest.mock import create_autospec
+
+from bs4 import BeautifulSoup
 
 from PushShoppingList.app import create_app
 from PushShoppingList.routes import main_routes
@@ -96,16 +99,24 @@ def test_regular_remove_recipe_form_still_redirects(monkeypatch, tmp_path):
     assert response.headers["Location"] == "/"
 
 
-def test_current_recipe_menu_has_clear_selected_recipes_action():
-    template = Path("PushShoppingList/templates/sections/current_recipe_url_log.html").read_text(
-        encoding="utf-8",
-    )
-    script = Path("PushShoppingList/static/js/app.js").read_text(encoding="utf-8")
+def test_recipe_library_separates_clearing_selection_from_deleting_recipes(monkeypatch, tmp_path):
+    app = create_app()
+    app.config.update(TESTING=True)
+    with app.test_client() as client:
+        configure_signed_in_user(monkeypatch, tmp_path, client)
+        response = client.get("/sections/current-recipes")
 
-    assert "Clear selected recipes" in template
-    assert "clearSelectedCurrentRecipes(this)" in template
-    assert '"Select at least one recipe to clear."' in script
-    assert 'body: JSON.stringify({ recipe_urls: urls })' in script
+    assert response.status_code == 200
+    library = BeautifulSoup(response.data, "html.parser")
+    clear = library.select_one('.rl-bulk button[data-action="clear-selection"]')
+    assert clear.get_text(strip=True) == "Clear selection"
+    assert clear["type"] == "button"
+    assert not clear.has_attr("data-endpoint")
+    assert "clearSelectedCurrentRecipes" not in response.get_data(as_text=True)
+
+    delete = library.select_one('#rl-tools button[data-selected][data-action="purge"]')
+    assert delete.get_text(strip=True) == "Delete selected recipes from library and cookbooks"
+    assert delete["data-endpoint"] == "/purge_recipe"
 
 
 def test_cookbook_menu_has_selected_delete_actions():
@@ -644,28 +655,11 @@ def test_fetch_remove_selected_cookbook_recipes_reuses_batch_removal(monkeypatch
 def test_fetch_move_selected_cookbook_recipes_reuses_bulk_move_route(monkeypatch, tmp_path):
     app = create_app()
     app.config.update(TESTING=True)
-    calls = []
-
-    def fake_move_recipes_to_cookbook(
-        cookbook_id,
-        recipe_urls,
-        recipe_rows,
-        overwrite_existing=False,
-        insert_before_recipe_url="",
-        insert_after_recipe_url="",
-    ):
-        calls.append({
-            "cookbook_id": cookbook_id,
-            "recipe_urls": list(recipe_urls),
-            "recipe_rows": recipe_rows,
-            "overwrite_existing": overwrite_existing,
-            "insert_before_recipe_url": insert_before_recipe_url,
-            "insert_after_recipe_url": insert_after_recipe_url,
-        })
+    move = create_autospec(cookbook_service.move_recipes_to_cookbook)
 
     monkeypatch.setattr(main_routes, "recipe_url_rows", lambda: ["stub-row"])
     monkeypatch.setattr(main_routes, "recipe_view_rows", lambda rows: ["recipe-row"])
-    monkeypatch.setattr(main_routes, "move_recipes_to_cookbook", fake_move_recipes_to_cookbook)
+    monkeypatch.setattr(main_routes, "move_recipes_to_cookbook", move)
 
     with app.test_client() as client:
         configure_signed_in_user(monkeypatch, tmp_path, client)
@@ -684,14 +678,17 @@ def test_fetch_move_selected_cookbook_recipes_reuses_bulk_move_route(monkeypatch
 
     assert response.status_code == 200
     assert response.get_json() == {"ok": True}
-    assert calls == [{
-        "cookbook_id": "dinner",
-        "recipe_urls": ["https://example.com/chili", "https://example.com/soup"],
-        "recipe_rows": ["recipe-row"],
-        "overwrite_existing": True,
-        "insert_before_recipe_url": "",
-        "insert_after_recipe_url": "",
-    }]
+    move.assert_called_once_with(
+        "dinner",
+        ["https://example.com/chili", "https://example.com/soup"],
+        ["recipe-row"],
+        overwrite_existing=True,
+        insert_before_recipe_url="",
+        insert_after_recipe_url="",
+        source_cookbook_id="",
+        menu_selection=None,
+        search_selection=None,
+    )
 
 
 def test_fetch_purge_selected_cookbook_recipes_reuses_recipe_cleanup(monkeypatch, tmp_path):

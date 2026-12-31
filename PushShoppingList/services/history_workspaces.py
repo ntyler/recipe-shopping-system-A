@@ -253,6 +253,13 @@ def lock(area, restoring=False):
         yield
 
 
+def read_shopping():
+    """Preserve the stored document exactly for multi-file edits and rollback."""
+    from . import shopping_list_service as shopping, meal_plan_shopping_service as plans, item_state_service
+    return {"items": shopping.load_items(), "plans": _project(plans.load_shopping_plans()),
+            "state": item_state_service.load_item_state()}
+
+
 def read(area):
     if area == "pantry":
         from .pantry_service import load_pantry_inventory
@@ -267,13 +274,11 @@ def read(area):
         from .store_settings_service import load_store_settings
         return {"enabled": load_store_settings(include_credentials=False)["enabled_stores"]}
     if area == "shopping":
-        from . import shopping_list_service as shopping, meal_plan_shopping_service as plans, item_state_service
-        document = plans.load_shopping_plans()
+        snapshot = read_shopping()
         # A first edit creates this shared map. Record only the edited list's
         # entry so edits to a different list can subsequently be made safely.
-        document.setdefault("quantity_decisions", {})
-        return {"items": shopping.load_items(), "plans": _project(document),
-                "state": item_state_service.load_item_state()}
+        snapshot["plans"].setdefault("quantity_decisions", {})
+        return snapshot
     if area in ("menus", "restaurants"):
         from .menu_store_service import load_menu_store
         return load_menu_store()
@@ -288,6 +293,9 @@ def _save_shopping(previous, updated):
     from . import shopping_list_service as shopping, meal_plan_shopping_service as plans, item_state_service
     stores = (("items", lambda value: shopping.save_items(value, preserve_plan_contributions=True)),
               ("plans", lambda value: plans._save(_unproject(value))), ("state", item_state_service.save_item_state))
+    if "recipe_index" in previous:
+        from .recipe_ingredient_service import save_recipe_ingredients
+        stores += (("recipe_index", save_recipe_ingredients),)
     done = []
     try:
         for name, save in stores:
@@ -499,6 +507,13 @@ def restore(area, key, payload, direction):
     if area == "planner" and "cart" in payload:
         from .recipe_library_plan import restore_combined
         return restore_combined(payload, direction == "undo")
+    if area == "shopping" and payload.get("recipe_removal"):
+        from .recipe_ingredient_service import load_recipe_ingredients
+        from .recipe_url_service import url_file_lock
+        with lock("shopping"), url_file_lock:
+            current = dict(read_shopping(), recipe_index=load_recipe_ingredients())
+            _save_shopping(current, _apply(current, payload["changes"], direction == "undo"))
+            return {}
     with lock(area, restoring=True):
         if area == "recipe":
             if "ingredient_index" in payload:

@@ -4,10 +4,17 @@ from urllib.parse import parse_qs, urlsplit
 
 from flask import url_for
 
-from PushShoppingList.services.cookbook_service import cookbook_card_catalog, cookbook_recipe_index
+from PushShoppingList.services.cookbook_service import (
+    cookbook_card_catalog, cookbook_menu_snapshot_ids, cookbook_recipe_index,
+)
 from PushShoppingList.services.image_variant_service import local_static_image_variants, remote_cover_card_path
-from PushShoppingList.services.menu_store_service import get_menu, load_menu_store
-from PushShoppingList.services.recipe_edit_service import recipe_metadata_reader
+from PushShoppingList.services.menu_store_service import (
+    clean_text_list, find_restaurant, get_menu, load_menu_store, restaurant_for,
+)
+from PushShoppingList.services.recipe_edit_service import (
+    EDITABLE_RESTAURANT_ORDERING_PROVIDER_LABELS, editable_restaurant_ordering_links_from_record,
+    load_recipe_output_metadata, recipe_metadata_reader,
+)
 from PushShoppingList.services.recipe_url_service import load_recipe_urls, normalize_recipe_url_key, recipe_cover_image_url
 
 
@@ -130,6 +137,46 @@ def external_url(value):
         return value if parts.scheme in ("http", "https") and parts.hostname else ""
     except ValueError:
         return ""
+
+
+def cookbook_restaurant(book, store):
+    """Only identify a restaurant when the cookbook has a single source."""
+    ids = {menu["restaurant_id"] for menu in store.get("menus", [])
+           if menu.get("cookbook_id") == book["id"] and menu.get("restaurant_id")}
+    ids.update(row["restaurant_id"] for row in book["recipes"] if row.get("restaurant_id"))
+    if len(ids) == 1:
+        restaurant = restaurant_for(store, ids.pop())
+    elif not ids and len(cookbook_menu_snapshot_ids(book)) == 1:
+        # URL imports can have a snapshot but no saved menu or restaurant ID.
+        row = next(row for row in book["recipes"] if row.get("menu_mega_snapshot_id")
+                   or row.get("parent_menu_snapshot_id") or row.get("menu_snapshot_id"))
+        saved = load_recipe_output_metadata(row["url"]) or {}
+        restaurant = find_restaurant(store, source_url=saved.get("source_menu_url")) or {
+            "restaurant_name": saved.get("restaurant_name"),
+            "restaurant_website_url": saved.get("restaurant_website_url"),
+            "cuisine_tags": saved.get("restaurant_cuisine_tags"),
+        }
+    else:
+        return {}
+
+    if not restaurant or restaurant.get("archived_at"):
+        return {}
+    links = []
+    website = external_url(restaurant.get("restaurant_website_url"))
+    if website:
+        links.append({"name": "Website", "url": website})
+    for link in editable_restaurant_ordering_links_from_record(restaurant):
+        url = external_url(link["url"])
+        if not link["is_active"] or not url or url == website:
+            continue
+        label = link.get("provider_name") or EDITABLE_RESTAURANT_ORDERING_PROVIDER_LABELS[link["provider"]]
+        links.append({"name": "Order online" if label in ("Other", "Official Online Ordering") else label,
+                      "url": url})
+    return {
+        "name": restaurant.get("restaurant_name") or "",
+        "cuisines": clean_text_list(restaurant.get("cuisine_tags")),
+        "links": links,
+    }
 
 
 def _dish_identity(url, record):

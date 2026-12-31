@@ -6,7 +6,7 @@ from flask import session
 
 from test_shopping_workspace import (
     shop, packages, matrix, label, kitchen, studio, wheat_recipe, rules_app,
-    reviewed, recipe_client, run_browser, shopping,
+    reviewed, recipe_client, run_browser, shopping, editor, URL as RECIPE_URL,
 )
 from PushShoppingList.services import shopping_workspace
 from PushShoppingList.services.item_state_service import save_item_manual_qty
@@ -59,6 +59,10 @@ def test_streamed_warnings_match_full_profile_review(shop):
 
 def test_stream_list_browser(shop):
     seed(shop)
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        recipe = editor.load_recipe_output_metadata(RECIPE_URL)
+        editor.save_recipe_output(RECIPE_URL, dict(recipe, ai_inferred=True))
     cookie = shop.client.get_cookie(shop.app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).with_name("browser") / "shopping_stream.cjs"
     result = run_browser(shop.app, f"require({json.dumps(str(script.resolve()))})",

@@ -389,71 +389,185 @@
         return link;
     }
 
+    const menu = find(".cb-menu");
+    const menuMeta = find(".cb-menu-meta");
+
+    function menuDish(row) {
+        const item = find("#cbDish").content.firstElementChild.cloneNode(true);
+        const title = item.querySelector(".cb-dish-title");
+        title.textContent = row.name;
+        title.href = recipeEditPageUrl(row.url);
+        title.dataset.recipeUrl = row.url;
+        title.onclick = event => {
+            if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+            event.preventDefault();
+            openRecipeEditPageFallback(title, row.url);
+        };
+        const price = item.querySelector(".cb-dish-price");
+        if (row.inferred) price.before(element("small", "AI inferred", "cb-inferred"));
+        if (row.description) price.before(element("p", row.description));
+        if (row.price) price.append(element("strong", row.price));
+        if (row.orderUrl) price.append(externalLink("Order online ↗", row.orderUrl));
+
+        const placeholder = () => find("#cbNoPhoto").content.cloneNode(true);
+        const photo = cookbookImage(row, "196px");
+        if (photo) {
+            photo.loading = "lazy";
+            photo.onerror = () => photo.replaceWith(placeholder());
+            if (row.srcset) photo.srcset = row.srcset;
+            photo.src = row.image;
+        }
+        const tools = item.querySelector(".cb-dish-tools");
+        tools.before(photo || placeholder());
+        const more = tools.querySelector("button");
+        more.setAttribute("aria-label", "Actions for " + row.name);
+        more.onclick = () => recipeActions(row);
+        membership.addActions(tools, row);
+        tools.append(more);
+        selection.add(item, row);
+        return item;
+    }
+
+    // The app shell owns scrolling. Only the horizontal category bar covers the feed.
+    function menuTop() {
+        const side = menu.querySelector(".cb-menu-side");
+        const stacked = side.offsetWidth === side.parentElement.clientWidth;
+        return scroller.getBoundingClientRect().top + (stacked ? side.offsetHeight : 0);
+    }
+
+    function highlightCategory(group) {
+        const nav = menu.querySelector("nav");
+        const active = nav.querySelector("[aria-current]");
+        const target = nav.querySelector('[aria-controls="' + group.id + '"]');
+        if (active === target) return;
+        active?.removeAttribute("aria-current");
+        target.setAttribute("aria-current", "location");
+        const bounds = nav.getBoundingClientRect();
+        const rect = target.getBoundingClientRect();
+        if (rect.top < bounds.top) nav.scrollTop += rect.top - bounds.top;
+        else if (rect.bottom > bounds.bottom) nav.scrollTop += rect.bottom - bounds.bottom;
+        if (rect.left < bounds.left) nav.scrollLeft += rect.left - bounds.left;
+        else if (rect.right > bounds.right) nav.scrollLeft += rect.right - bounds.right;
+    }
+
+    let menuFrame;
+    function trackMenu() {
+        if (menuFrame || menu.hidden || detail.hidden || page.hidden) return;
+        menuFrame = requestAnimationFrame(() => {
+            menuFrame = null;
+            if (menu.hidden || detail.hidden || page.hidden) return;
+            const groups = menu.querySelectorAll("details:not([hidden])");
+            if (!groups.length) return;
+            const top = menuTop() + 12;
+            const atEnd = scroller.scrollTop > 0 && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1;
+            let current = groups[0];
+            for (const group of groups) {
+                if (!atEnd && group.getBoundingClientRect().top > top) break;
+                current = group;
+                // A short category near the end may not have room to reach the top.
+                if (atEnd && group.querySelector("summary") === document.activeElement &&
+                    group.getBoundingClientRect().top >= top - 12) break;
+            }
+            highlightCategory(current);
+        });
+    }
+    new ResizeObserver(trackMenu).observe(menu);
+
     function renderMenu() {
-        const menu = find(".cb-menu");
         if (menu.childElementCount) return;
         const sectionKey = scope + "sections:" + current.id;
         let collapsed;
         try { collapsed = new Set(JSON.parse(safeStorageGet(sessionStorage, sectionKey) || "[]")); }
         catch { collapsed = new Set(); }
-        for (const link of data.links) menu.append(externalLink(link.name, link.url));
+
+        menu.append(find("#cbMenu").content.cloneNode(true));
+        const links = menu.querySelector(".cb-menu-links");
+        for (const link of data.links) links.append(externalLink(link.name, link.url));
+        links.hidden = !links.childElementCount;
+        menuMeta.replaceChildren();
+        const restaurant = data.restaurant;
+        if (restaurant?.cuisines?.length) menuMeta.append(element("span", restaurant.cuisines.join(", ")));
+        for (const link of restaurant?.links || []) menuMeta.append(externalLink(link.name + " ↗", link.url));
+
         const sections = new Map(data.sections.map(name => [name, []]));
         for (const row of data.cards) {
             const name = row.section || row.category || "Menu";
             if (!sections.has(name)) sections.set(name, []);
             sections.get(name).push(row);
         }
+        const filter = menu.querySelector("input[type=search]");
+        const nav = menu.querySelector("nav");
+        const feed = menu.querySelector(".cb-menu-sections");
+        const status = feed.querySelector(".cb-menu-status");
+        const groups = [];
         for (const [name, rows] of sections) {
             if (!rows.length) continue;
-            const group = element("details");
-            group.open = !collapsed.has(name);
+            const group = find("#cbMenuSection").content.firstElementChild.cloneNode(true);
+            const label = name === name.toUpperCase()
+                ? name.toLowerCase().replace(/(^|\s)\p{L}/gu, c => c.toUpperCase()) : name;
+            group.id = "cb-menu-section-" + groups.length;
+            group.querySelector("summary span").textContent = label;
+            const count = group.querySelector("summary small");
+            count.textContent = rows.length;
+            const section = {name, group, count, open:!collapsed.has(name)};
+            group.open = section.open;
             group.ontoggle = () => {
-                // Setting the initial open state also queues a toggle event.
-                if (!group.isConnected || group.open === !collapsed.has(name)) return;
-                if (group.open) collapsed.delete(name);
-                else collapsed.add(name);
-                safeStorageSet(sessionStorage, sectionKey, JSON.stringify([...collapsed]));
+                if (!group.isConnected || group.open === section.open) return;
+                section.open = group.open;
+                // Search temporarily expands matches without changing saved section preferences.
+                if (!normalize(filter.value)) {
+                    if (group.open) collapsed.delete(name);
+                    else collapsed.add(name);
+                    safeStorageSet(sessionStorage, sectionKey, JSON.stringify([...collapsed]));
+                }
                 if (!menu.hidden) selection.view();
+                trackMenu();
             };
-            group.append(element("summary", name + " · " + rows.length));
-            for (const row of rows) {
-                const item = element("article");
-                const placeholder = () => find("#cbNoPhoto").content.cloneNode(true);
-                const photo = image(row);
-                if (photo) {
-                    photo.sizes = "110px";
-                    photo.loading = "lazy";
-                    if (row.srcset) photo.srcset = row.srcset;
-                    photo.src = row.image;
-                    photo.onerror = () => photo.replaceWith(placeholder());
-                    item.append(photo);
-                } else item.append(placeholder());
-                const body = element("div");
-                const title = element("a", row.name);
-                title.href = recipeEditPageUrl(row.url);
-                title.dataset.recipeUrl = row.url;
-                title.onclick = event => {
-                    if (event.metaKey || event.ctrlKey || event.shiftKey) return;
-                    event.preventDefault();
-                    openRecipeEditPageFallback(title, row.url);
-                };
-                body.append(title);
-                if (row.inferred) body.append(element("small", "AI inferred", "cb-inferred"));
-                if (row.description) body.append(element("p", row.description));
-                if (row.orderUrl) body.append(externalLink("Order online ↗", row.orderUrl));
-                const end = element("div");
-                end.className = "cb-menu-tools";
-                if (row.price) end.append(element("strong", row.price));
-                const more = button("•••", () => recipeActions(row));
-                more.setAttribute("aria-label", "Actions for " + row.name);
-                end.append(more);
-                item.append(body, end);
-                addActions(item, row);
-                group.append(item);
-            }
-            menu.append(group);
+            section.jump = button(label, () => {
+                group.open = true;
+                scroller.scrollTop += group.getBoundingClientRect().top - menuTop();
+                group.querySelector("summary").focus({preventScroll:true});
+                highlightCategory(group);
+            });
+            section.jump.setAttribute("aria-controls", group.id);
+            nav.append(section.jump);
+            const grid = group.querySelector(".cb-dishes");
+            section.dishes = rows.map(row => {
+                const item = menuDish(row);
+                grid.append(item);
+                return {item, text:normalize([name, row.name, row.description].join(" "))};
+            });
+            groups.push(section);
+            feed.append(group);
         }
-        if (!menu.childElementCount) menu.append(element("p", "No menu items yet."));
+        if (!groups.length) {
+            menu.querySelector(".cb-menu-side").hidden = true;
+            status.hidden = false;
+            status.textContent = "No menu items yet.";
+            return;
+        }
+        filter.oninput = () => {
+            const query = normalize(filter.value);
+            let total = 0;
+            for (const section of groups) {
+                const {name, group, jump, count, dishes} = section;
+                let matches = 0;
+                for (const {item, text} of dishes) {
+                    item.hidden = !text.includes(query);
+                    if (!item.hidden) matches++;
+                }
+                group.hidden = jump.hidden = !matches;
+                section.open = query ? !!matches : !collapsed.has(name);
+                group.open = section.open;
+                count.textContent = matches;
+                total += matches;
+            }
+            status.hidden = !!total;
+            status.textContent = total ? "" : "No matching dishes. Try another name, description or category.";
+            scroller.scrollTop += Math.min(0, feed.getBoundingClientRect().top - menuTop());
+            selection.view();
+            trackMenu();
+        };
     }
 
     function go(book, mode = "") {
@@ -488,24 +602,26 @@
         scroller.scrollTop = 0;
     }
 
-    function selectView(menu) {
-        find(".cb-recipes").hidden = menu;
-        find(".cb-menu").hidden = !menu;
+    function selectView(showMenu) {
+        find(".cb-recipes").hidden = showMenu;
+        menu.hidden = !showMenu;
+        find(".cb-detail h2").textContent = (showMenu && data.restaurant?.name) || current.name;
         for (const tab of find(".cb-tabs").children) {
-            tab.setAttribute("aria-pressed", String(tab.dataset.cb === (menu ? "menu" : "recipes")));
+            tab.setAttribute("aria-pressed", String(tab.dataset.cb === (showMenu ? "menu" : "recipes")));
         }
-        if (menu) {
+        if (showMenu) {
             if (!data.complete) renderMenu();
+            trackMenu();
             counter.textContent = recipeCount(current.count);
         } else {
             counter.textContent = recipeCount(Number(detail.dataset.total));
         }
+        menuMeta.hidden = !showMenu || !!data.complete || !menuMeta.childElementCount;
         selection.view();
     }
 
     function showDetail() {
         selection.enter(current);
-        find(".cb-detail h2").textContent = current.name;
         find(".cb-tabs").hidden = !current.menu;
         const holder = find(".cb-recipes");
         browser?.destroy();
@@ -669,6 +785,7 @@
         (detail.hidden ? search : find(".cb-detail .cb-back")).focus({preventScroll:true});
     };
     scroller.addEventListener("scroll", () => {
+        trackMenu();
         topButton.hidden = page.hidden || scroller.scrollTop < scroller.clientHeight * 1.5;
     }, {passive:true});
     window.addEventListener("pageshow", event => { if (event.persisted) invalidate(); });

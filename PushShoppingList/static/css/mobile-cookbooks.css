@@ -124,7 +124,7 @@
         gap: 14px 10px;
     }
 
-    #mobileCookbooks :is(.cb-card, .cb-insights, .cb-menu details, .cb-skeleton span) {
+    #mobileCookbooks :is(.cb-card, .cb-insights, .cb-skeleton span) {
         background: var(--app-surface);
         border-radius: 13px;
         border: 1px solid var(--app-border);
@@ -270,22 +270,7 @@
         #mobileBookRecipes.mr-list [data-cookbook-membership] { width:46%; margin-right:46px; padding-block:6px; }
     }
 
-    #mobileCookbooks .cb-menu { display: grid; gap: 12px; margin-top: 12px; }
-    #mobileCookbooks .cb-menu article {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 12px;
-        align-items: start;
-        padding: 14px 10px;
-        border-top: 1px solid var(--app-border);
-    }
-    #mobileCookbooks .cb-menu article > div:first-of-type { flex: 1; min-width: 0; }
-    #mobileCookbooks .cb-menu .cb-menu-tools { display: grid; gap: 8px; text-align: center; }
-    #mobileCookbooks .cb-menu img { width: 22%; max-width: 110px; aspect-ratio: 1; object-fit: cover; border-radius: 8px; }
-    #mobileCookbooks .cb-menu a, #mobileCookbooks #cbSheet a { color: var(--cb-accent); font-weight: 650; }
-    #mobileCookbooks .cb-menu article div > a:first-child { display: block; font-size: 16px; color: var(--app-text-strong); text-decoration: none; }
-    #mobileCookbooks .cb-menu p { margin: 5px 0; }
-    #mobileCookbooks .cb-menu article > div > small { color: var(--app-warning); }
+    #mobileCookbooks :is(.cb-menu, .cb-menu-meta) a, #mobileCookbooks #cbSheet a { color: var(--cb-accent); font-weight: 650; }
     #mobileCookbooks :is(.cb-error, .cb-empty) { text-align: center; padding: 32px 12px; }
     #mobileCookbooks .cb-empty > svg { width: 42px; height: 42px; color: var(--cb-accent); }
     #mobileCookbooks .cb-skeleton span { aspect-ratio: .9; background: var(--app-surface-soft); }
@@ -417,7 +402,6 @@
         gap: 8px;
     }
     #mobileCookbooks :is(#cbSheet,#mobileBookSheet) { margin: auto; border-radius: 16px; }
-    #mobileCookbooks .cb-menu { grid-template-columns: repeat(auto-fit, minmax(390px, 1fr)); align-items: start; }
 }
 
 @media screen {
@@ -428,7 +412,6 @@
     }
     #mobileCookbooks .cb-select:disabled { opacity:.55; cursor:default; }
     #mobileCookbooks .cb-detail .rl-select { display:none; }
-    #mobileCookbooks .cb-menu article { position:relative; }
     #mobileCookbooks .cb-no-photo {
         display:grid; place-items:center; width:44px; height:44px; border-radius:8px;
         background:var(--app-surface-muted); color:var(--app-muted);
@@ -448,7 +431,7 @@
         }
         & .rl-select:has(:focus-visible) { outline:2px solid var(--app-focus); outline-offset:-3px; }
         & .rl-select input { margin:0; width:19px; height:19px; accent-color:var(--app-primary); cursor:pointer; }
-        & .cb-menu .rl-select { left:10px; top:14px; }
+        & .cb-menu .rl-select { left:auto; right:4px; top:4px; }
         & #mobileBookRecipes:not(.mr-list) [data-selectable-url] .mr-more { left:auto; right:1px; }
         & #mobileBookRecipes:not(.mr-list) [data-selectable-url] .mr-heart { right:45px; }
     }
@@ -461,5 +444,177 @@
     @media (max-width:369px) {
         #mobileCookbooks .cb-detail-bar { gap:5px; font-size:13px; }
         #mobileCookbooks .cb-detail-bar button { padding-inline:6px; font-size:13px; gap:3px; }
+    }
+}
+
+/* Restaurant Menu shares the cookbook controls, but has its own browsing layout. */
+@media screen {
+    #mobileCookbooks .cb-detail:has(> .cb-menu:not([hidden])) {
+        & .cb-menu-meta, & .cb-menu-links {
+            display:flex; align-items:center; gap:8px 16px; flex-wrap:wrap;
+        }
+        & .cb-menu-meta { order:1; width:100%; margin-bottom:4px; }
+        & .cb-menu-meta a { display:inline-flex; align-items:center; min-height:30px; }
+        & .cb-menu-links { margin-bottom:12px; font-size:14px; }
+        & :is(.cb-menu-meta, .cb-menu) a { text-decoration:none; }
+        & :is(.cb-menu-meta, .cb-menu) a:hover { text-decoration:underline; }
+        @media (min-width:370px) {
+            & .cb-tabs button { flex:1; }
+        }
+        & .cb-tabs button[aria-pressed=true], & button[data-cb=add] {
+            background:var(--app-primary); color:var(--app-on-primary, #071d15); border-color:transparent;
+        }
+        @media (min-width:1100px) {
+            display:grid; grid-template-columns:auto minmax(0,auto) minmax(330px,1fr) auto;
+            align-items:center; gap:12px;
+            & .cb-heading { display:contents; }
+            & .cb-heading h2 { padding-left:18px; border-left:1px solid var(--app-border-strong); }
+            & .cb-heading button { grid-area:1/4; }
+            & .cb-detail-bar { margin:0; }
+            & [data-cb-count] { margin-right:0; white-space:nowrap; font-size:15px; }
+            & .cb-menu-meta { order:0; width:auto; margin:0 8px; }
+            & .cb-select { margin-left:auto; }
+            & .cb-tabs, & .cb-menu, & .cb-manage, & .rl-bulk { grid-column:1/-1; }
+        }
+    }
+
+    #mobileCookbooks .cb-menu {
+        container:menu / inline-size;
+        margin-top:8px;
+        min-width:0;
+    }
+    #mobileCookbooks .cb-menu-layout {
+        display:grid;
+        grid-template-columns:minmax(0, 1fr);
+        align-items:start;
+        & .cb-menu-side[hidden] + .cb-menu-sections { grid-column:1/-1; }
+    }
+    #mobileCookbooks .cb-menu-side {
+        position:sticky; top:calc(-1 * var(--app-content-padding-block-start, 0px)); z-index:3;
+        display:grid; gap:8px;
+        min-width:0; padding:8px 0;
+        background:var(--app-bg);
+        border-bottom:1px solid var(--app-border);
+        & nav { display:flex; gap:4px; overflow:auto; scrollbar-width:thin; }
+        & nav button {
+            justify-content:flex-start;
+            padding-inline:12px; flex:none;
+            background:transparent; border:0; border-radius:7px;
+            font-size:14px; text-align:start; color:var(--app-text);
+        }
+        & nav button:hover { background:var(--app-surface); }
+        & nav button[aria-current] {
+            color:var(--cb-accent); background:var(--app-primary-soft);
+            box-shadow:inset 0 -3px var(--app-primary);
+        }
+    }
+    @container menu (min-width:960px) {
+        #mobileCookbooks .cb-menu-layout {
+            grid-template-columns:clamp(190px,14cqi,235px) minmax(0,1fr);
+            gap:clamp(16px,1.6cqi,30px);
+        }
+        #mobileCookbooks .cb-menu-side {
+            border:0; border-right:1px solid var(--app-border);
+            padding:4px 14px 12px 0; gap:14px;
+            max-height:calc(100dvh - 165px);
+            grid-template-rows:auto minmax(0,1fr);
+            & nav { flex-direction:column; gap:2px; }
+            & nav button {
+                min-width:0; font-size:15px; font-weight:550; white-space:normal;
+                overflow-wrap:anywhere; padding:8px 12px;
+            }
+            & nav button[aria-current] { box-shadow:inset 4px 0 var(--app-primary); font-weight:700; }
+        }
+    }
+    #mobileCookbooks .cb-menu-sections {
+        container:sections / inline-size;
+        min-width:0;
+        & details + details { margin-top:20px; }
+        & summary {
+            display:flex; align-items:center; gap:12px;
+            min-height:44px; padding:6px 0; list-style:none;
+            color:var(--app-text-strong); font-size:clamp(20px,2cqi,25px); line-height:1.25;
+        }
+        & summary::-webkit-details-marker { display:none; }
+        & details[open] summary svg { transform:rotate(90deg); }
+        & summary small { color:var(--app-muted); font-size:16px; font-weight:500; }
+        & .cb-menu-status { padding:20px 0; font-size:16px; }
+        & .cb-dishes {
+            display:grid; grid-template-columns:minmax(0,1fr); margin-top:10px; gap:14px;
+            @container sections (min-width:690px) { grid-template-columns:repeat(2,minmax(0,1fr)); }
+            @container sections (min-width:1090px) { grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; }
+        }
+    }
+
+    #mobileCookbooks .cb-menu .cb-dish {
+        container:dish / inline-size;
+        position:relative;
+        display:grid;
+        grid-template-columns:minmax(0,1fr) clamp(88px,38%,196px);
+        gap:10px 14px;
+        padding:12px 12px 4px 16px;
+        border:1px solid var(--app-border);
+        border-radius:13px;
+        background:var(--app-surface);
+        &:has(.cb-dish-title:is(:hover,:focus-visible)) { border-color:var(--app-primary); }
+        & .cb-dish-main { align-self:center; min-width:0; }
+        & .cb-dish-title {
+            color:var(--app-text-strong); font-size:clamp(16px,4.3cqi,19px);
+            font-weight:750; line-height:1.25; letter-spacing:-.015em;
+        }
+        /* Stretch only the recipe link, leaving ordering and shopping independently actionable. */
+        & .cb-dish-title::after { content:""; position:absolute; inset:0; border-radius:13px; }
+        & .cb-inferred { margin-left:6px; color:var(--app-warning); }
+        & p {
+            display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden;
+            margin:6px 0 0; font-size:14px; line-height:1.38;
+        }
+        & .cb-dish-price:not(:empty) {
+            margin-top:9px; display:flex; align-items:center; flex-wrap:wrap; gap:4px 14px;
+            color:var(--app-text-strong); font-size:16px;
+        }
+        & .cb-dish-price a { position:relative; display:inline-flex; align-items:center; min-height:24px; font-size:14px; }
+        & img, & .cb-no-photo {
+            width:100%; aspect-ratio:1; height:auto; object-fit:cover; border-radius:10px;
+            grid-area:1/2; align-self:center;
+        }
+        & .cb-no-photo { width:54px; justify-self:center; }
+        &:has(.cb-no-photo) { grid-template-columns:minmax(0,1fr) 54px; }
+        & .cb-dish-tools {
+            position:relative; grid-column:1/-1; display:flex; align-items:center;
+            justify-content:flex-end; border-top:1px solid var(--app-border); min-height:45px;
+        }
+        & .cb-dish-tools > button { padding:0; background:transparent; border:none; color:var(--app-muted); }
+        & .cb-dish-tools > button:hover { color:var(--app-text-strong); background:var(--app-surface-soft); }
+        & .cb-dish-tools > button svg { stroke-width:3; }
+        @container dish (min-width:402px) {
+            & img, & .cb-no-photo { grid-row:1/3; margin-bottom:8px; }
+            & .cb-dish-main { align-self:start; }
+            & .cb-dish-tools { grid-column:1; align-self:end; margin-inline:-6px; }
+            & .cb-dish-price:not(:empty) { flex-direction:column; align-items:flex-start; }
+        }
+        @container dish (max-width:300px) {
+            & .cb-dish-main { margin-right:-5px; }
+            & p { font-size:13px; }
+        }
+    }
+    #cookbooksPage #mobileCookbooks .cb-menu .cb-dish-tools {
+        & [data-cookbook-membership]:empty::before { height:44px; }
+        & .recipe-membership[data-collection-actions] {
+            grid-template-columns:1.3fr 1fr; gap:0; min-height:44px; padding:0;
+            & button:is(.rl-cart,.rl-scheduled) {
+                min-height:44px; padding:3px; border:0; border-radius:6px;
+                background:transparent; font-size:13px;
+            }
+            & button.rl-scheduled { flex-direction:column; }
+            & button.rl-cart { box-shadow:inset 1px 0 var(--app-border), inset -1px 0 var(--app-border); border-radius:0; }
+            & button.rl-scheduled:enabled:hover { background:color-mix(in srgb,var(--blue) 10%,var(--panel)); }
+            & button.rl-cart:enabled:hover { background:var(--tint); }
+            @container recipe-actions (width < 246px) {
+                & button:is(.rl-cart,.rl-scheduled) { font-size:12px; gap:3px; padding-inline:1px; }
+                & .rl-scheduled span { gap:3px; }
+                & svg { width:15px; height:15px; }
+            }
+        }
     }
 }

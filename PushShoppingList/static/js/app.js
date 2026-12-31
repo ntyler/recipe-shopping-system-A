@@ -19617,6 +19617,10 @@ function saveShowImagesByDefaultSetting() {
     applyRecipeImageDefaultVisibility();
 }
 
+function saveHideShoppingAiInferredSetting() {
+    saveToggleSetting("hideShoppingAiInferredToggle", "shopping-hide-ai-inferred-badge", "shopping-hide-ai-inferred");
+}
+
 function saveToggleSetting(inputId, storageKey, bodyClass, invertBodyClass = false) {
     const input = document.getElementById(inputId);
 
@@ -19675,6 +19679,7 @@ function restoreViewBehaviorSettings() {
     restoreToggleSetting("hideCheckedItemsToggle", "hide-checked-items", false, "hide-checked-items");
     restoreToggleSetting("compactModeToggle", "compact-mode", false, "compact-mode");
     restoreToggleSetting("showImagesByDefaultToggle", "show-images-by-default", true);
+    restoreToggleSetting("hideShoppingAiInferredToggle", "shopping-hide-ai-inferred-badge", true, "shopping-hide-ai-inferred");
     applyRecipeImageDefaultVisibility();
     syncViewBehaviorMenuToggles();
 
@@ -24074,6 +24079,12 @@ async function handleRecipeRemovalFormSubmit(form, submitter = null) {
             throw new Error(message);
         }
 
+        if (form.closest("[data-current-recipe-row]") && window.recipeLibrary) {
+            if (!payload?.ok) throw new Error("Unable to confirm recipe deletion.");
+            window.recipeLibrary.removeRecipes([form.elements.url.value]);
+            if (payload.warnings?.length) window.alert(payload.warnings.join("\n"));
+            return;
+        }
         window.location.href = (payload && payload.redirect_url) || "/";
     } catch (err) {
         console.warn("Unable to delete recipe.", err);
@@ -59671,7 +59682,8 @@ async function confirmDeleteRecipeFromEditor(button, event = null) {
             window.alert(data.warnings.join("\n"));
         }
 
-        window.location.href = data.redirect_url || "/";
+        const returnUrl = recipeEditPageReturnUrlFromState() || "/recipes#recipesPage";
+        globalThis.recipeEditGuard.discardAndNavigate(() => window.location.replace(returnUrl));
     } catch (err) {
         console.warn("Unable to delete recipe from editor.", err);
         setRecipeEditStatus(err.message || "Unable to delete recipe.", true);
@@ -62814,6 +62826,8 @@ async function saveRecipeEditor(event, previewImages = [], previewSave = null) {
             } else if (categoryResult.skipped) {
                 updateRecipeSaveProgressItem(categoryProgressIndex, "done", "No cookbook");
             } else {
+                // The recipe response was cached before the separate cookbook category save.
+                invalidateRecipeEditorCache(sourceUrl);
                 updateRecipeSaveProgressItem(categoryProgressIndex, "done", "Saved");
                 savedBaselineSnapshot = rememberRecipeEditorSubmittedState(form, submittedSnapshot, savedIdentity);
                 rememberRecipeEditorSubmittedCategories(form, submittedSnapshot);

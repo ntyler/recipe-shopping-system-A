@@ -40,6 +40,7 @@
         </div>
         <div class="cb-detail-bar">
             <span data-cb-count aria-live="polite"></span>
+            <span class="cb-menu-meta" hidden></span>
             <button type="button" class="cb-select" aria-pressed="false" aria-label="Select recipes" disabled>{{ shell.svg_icon("check") }} Select</button>
             <button type="button" data-cb="add">{{ shell.svg_icon("plus") }} Add recipes</button>
         </div>
@@ -73,6 +74,37 @@
         </article>
     </template>
     <template id="cbNoPhoto"><span class="cb-no-photo" aria-hidden="true">{{ shell.svg_icon("recipes") }}</span></template>
+    <template id="cbMenu">
+        <div class="cb-menu-links" hidden></div>
+        <div class="cb-menu-layout">
+            <div class="cb-menu-side">
+                <label class="cb-search">{{ shell.svg_icon("search") }}
+                    <input type="search" aria-label="Search menu" placeholder="Search menu" autocomplete="off">
+                </label>
+                <nav aria-label="Menu categories"></nav>
+            </div>
+            <div class="cb-menu-sections">
+                <p class="cb-menu-status" role="status" hidden></p>
+            </div>
+        </div>
+    </template>
+    <template id="cbMenuSection">
+        <details>
+            <summary>{{ shell.svg_icon("chevron-right") }}<span></span><small></small></summary>
+            <div class="cb-dishes"></div>
+        </details>
+    </template>
+    <template id="cbDish">
+        <article class="cb-dish">
+            <div class="cb-dish-main">
+                <a class="cb-dish-title"></a>
+                <div class="cb-dish-price"></div>
+            </div>
+            <div class="cb-dish-tools">
+                <button type="button" aria-haspopup="dialog">{{ shell.svg_icon("more") }}</button>
+            </div>
+        </article>
+    </template>
     <template id="cbBrowser">
         <div id="mobileBookRecipes">
             {% set sheet_id = "mobileBookSheet" %}

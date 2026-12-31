@@ -168,7 +168,7 @@
     <script type="application/json" data-today="{{ library_today }}" data-library-index>{{ current_urls|tojson }}</script>
     <header class="rl-heading">
         <div>
-            <h2 id="rl-title">Recipes <span class="rl-count">{{ current_urls|length }}</span></h2>
+            <h2 id="rl-title">Recipes <span class="rl-count" data-total="all">{{ current_urls|length }}</span></h2>
             <p>Browse, search, and manage your recipes.</p>
         </div>
         <button type="button" class="rl-primary app-recipes-add-action" onclick="return createNewRecipe(this)">{{ shell.svg_icon("plus") }} Add Recipe</button>
@@ -186,7 +186,7 @@
                         {% endfor %}
                     </select>
                 </label>
-                <button type="button" data-recipe-tab="all" aria-pressed="true">All <span>{{ current_urls|length }}</span></button>
+                <button type="button" data-recipe-tab="all" aria-pressed="true">All <span data-total="all">{{ current_urls|length }}</span></button>
                 <button type="button" data-recipe-tab="favorites" aria-pressed="false">{{ shell.svg_icon("heart") }} Favorites <span data-total="favorites"></span></button>
                 {% if current_user and current_user.is_admin %}
                 <button type="button" data-open-pdfs onclick="return openSharedRecipePdfsPanel()">{{ shell.svg_icon("document") }} Recipe PDFs</button>
@@ -257,14 +257,10 @@
             </div>
             <div class="rl-grid" aria-label="Recipe collection"></div>
             <div class="rl-empty" hidden>
-                {% if current_urls %}
-                <h3>No matching recipes</h3>
-                <button type="button" data-action="reset">View All Recipes</button>
-                {% else %}
                 <h3>No recipes yet</h3>
+                <button type="button" data-action="reset">View All Recipes</button>
                 <p>Add your first recipe or import one from a website or document.</p>
                 <a href="#importPage" data-app-nav-link data-app-nav-action="app-page" data-app-page-target="importPage" data-app-nav-target="importPage">Import recipes</a>
-                {% endif %}
             </div>
             <nav class="rl-pagination" aria-label="Recipe pages" hidden>
                 <button type="button" data-action="previous">Previous</button>
@@ -276,7 +272,7 @@
         <aside aria-label="Recipe summary">
             <section>
                 <h3>Recipe Overview</h3>
-                <div class="rl-total">{{ shell.svg_icon("recipes") }} <strong>{{ current_urls|length }}</strong> Total recipes</div>
+                <div class="rl-total">{{ shell.svg_icon("recipes") }} <strong data-total="all">{{ current_urls|length }}</strong> Total recipes</div>
                 {% for key, label in [('manual','Created by you'),('ai','AI-inferred'),('imported','Imported'),('favorites','Favorites')] %}
                 <button type="button" data-quick="{{ key }}">{{ label }} <span data-total="{{ key }}"></span></button>
                 {% endfor %}

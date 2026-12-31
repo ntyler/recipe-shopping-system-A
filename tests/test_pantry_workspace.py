@@ -6,7 +6,7 @@ import pytest
 from flask import session
 
 from PushShoppingList.routes import main_routes
-from PushShoppingList.services import pantry_service as pantry
+from PushShoppingList.services import pantry_service as pantry, recipe_edit_service, recipe_url_service
 from test_ingredient_image_lightbox import run_browser
 from test_rules_editor import rules_app
 
@@ -147,3 +147,23 @@ def test_pantry_navigation_and_editing(rules_app, inventory):
     lime = inventory.get(VIEW + "item&id=lime").get_json()["item"]
     assert lime["quantity"] == 5
     assert lime["notes"] == "private note"
+
+
+def test_pantry_recipe_badge_preference(rules_app, inventory):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        urls = []
+        for title, metadata in [
+            ("Lime pie", {"ai_inferred": True}),
+            ("Lime tart", {"source_type": "menu_item_inferred"}),
+            ("Limeade", {}),
+        ]:
+            url = f"https://example.com/lime-{len(urls)}"
+            urls.append(url)
+            recipe_url_service.save_recipe_url_name(url, title)
+            recipe_edit_service.save_recipe_output(url, {
+                "source_url": url, "recipe_title": title, "ingredients": [{"ingredient": "Limes"}],
+                **metadata,
+            })
+        recipe_url_service.save_recipe_urls(urls)
+    run_pantry_browser(rules_app, inventory, "badges")

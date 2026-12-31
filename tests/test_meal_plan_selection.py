@@ -7,6 +7,7 @@ from flask import session
 
 from PushShoppingList.services import meal_plan_service as plans, pantry_service as pantry
 from PushShoppingList.services import meal_plan_shopping_service as shopping
+from PushShoppingList.services import recipe_edit_service as editor
 from test_recipe_library_servings import library, reviewed, recipe_client, rules_app, URL
 from test_ingredient_image_lightbox import run_browser
 
@@ -129,7 +130,30 @@ def test_guards(planner):
     assert planner.post(API,json=dict(body,stage="apply",review_token=review.json["review_token"])).status_code == 409
 
 
+def test_inferred_badges_for_prep_outside_meal_week_and_undated_batches(planner, rules_app):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        recipe = editor.load_recipe_output_metadata(URL)
+        editor.save_recipe_output(URL, dict(recipe, source_type="menu_item_inferred"))
+        plan = plans.load_meal_plan()
+        plan["batches"][0]["prep_steps"][0]["date"] = "2034-12-31"
+        plans.save_meal_plan(plan)
+    week = planner.get("/api/meal-plan/calendar?meal_week=2034-12-31")
+    assert week.data.count(b'class="planner-inferred"') == 1
+    prep = planner.get("/api/planning/week?view=prep&week_start=2034-12-25").get_json()
+    assert prep["prep_steps_by_day"]["2034-12-31"][0]["ai_inferred"]
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        plan["batches"][0]["prep_steps"] = []
+        plans.save_meal_plan(plan)
+    prep = planner.get("/api/planning/week?view=prep&week_start=2035-01-01").get_json()
+    assert prep["unscheduled_prep_batches"][0]["ai_inferred"]
+
+
 def test_browser(planner, rules_app):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        editor.save_recipe_output(URL, dict(editor.load_recipe_output_metadata(URL), ai_inferred=True))
     cookie = planner.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).with_name("browser") / "planner_selection.cjs"
     result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})",
