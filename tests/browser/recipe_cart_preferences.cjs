@@ -62,9 +62,11 @@ const data = JSON.parse(require("node:fs").readFileSync(0,"utf8"));
     try {
         const desktop = await device(data.desktop,1440,960);
         const phone = await device(data.phone,390,844);
-        if (data.liveCart) {
+        if (data.liveCart || data.liveScroll || data.liveRows) {
             try {
-                await require("./recipe_cart_live.cjs")(desktop,phone);
+                if (data.liveRows) await liveRows(desktop,phone);
+                else if (data.liveScroll) await liveScroll(desktop,phone);
+                else await require("./recipe_cart_live.cjs")(desktop,phone);
             } catch (error) {
                 for (const [name,device] of Object.entries({desktop,phone})) {
                     if (await device.dialog.isVisible()) await device.shot("error-" + name);
@@ -141,3 +143,124 @@ const data = JSON.parse(require("node:fs").readFileSync(0,"utf8"));
         console.log(JSON.stringify({errors}));
     } finally { await browser.close(); }
 })();
+
+async function liveRows(desktop,phone) {
+    const row = (device,group,name) => device.dialog.locator(".rl-" + group + " details:visible")
+        .filter({has:device.page.getByText(name,{exact:true})});
+    const onion = device => row(device,"check","Onion");
+    const lemon = device => row(device,"buy","Lemon juice");
+    const salt = device => row(device,"covered","Salt");
+    const toggle = item => item.locator("summary").tap();
+    async function expectOpen(device,item,open=true) {
+        const el = await item.elementHandle();
+        await device.page.waitForFunction(({el,open})=>el.isConnected && el.open===open,{el,open});
+        if (open) await item.locator(".rl-total-editor input").waitFor();
+    }
+    await desktop.open();
+    await phone.open();
+    await toggle(onion(desktop));
+    await expectOpen(phone,onion(phone));
+    assert.equal(phone.writes(),0);
+    // Independent simultaneous changes must merge across sections.
+    await Promise.all([toggle(lemon(desktop)),toggle(salt(phone))]);
+    for (const device of [desktop,phone]) {
+        for (const item of [onion,lemon,salt]) await expectOpen(device,item(device));
+    }
+    await phone.shot("open-rows-phone");
+    await desktop.shot("open-rows-desktop");
+    await onion(phone).locator("summary").press("Space");
+    await expectOpen(desktop,onion(desktop),false);
+    await toggle(salt(desktop));
+    await expectOpen(phone,salt(phone),false);
+    // Closing a row on the other device must preserve an unfinished amount.
+    await lemon(desktop).locator("input").fill("2/");
+    await phone.page.waitForFunction(el=>el.value==="2/" && el===document.activeElement,
+        await lemon(phone).locator("input").elementHandle());
+    await toggle(lemon(phone));
+    await expectOpen(desktop,lemon(desktop),false);
+    await desktop.close();
+    await desktop.open();
+    await expectOpen(desktop,lemon(desktop),false);
+    await toggle(lemon(desktop));
+    await expectOpen(phone,lemon(phone));
+    for (const device of [desktop,phone]) assert.equal(await lemon(device).locator("input").inputValue(),"2/");
+    await lemon(phone).getByRole("button",{name:"Cancel edit"}).tap();
+    await desktop.page.waitForFunction(el=>el.value!=="2/",await lemon(desktop).locator("input").elementHandle());
+    await toggle(salt(phone));
+    await phone.close();
+    await expectOpen(desktop,salt(desktop));
+    await phone.open();
+    await expectOpen(phone,salt(phone));
+    await expectOpen(phone,lemon(phone));
+    await expectOpen(phone,onion(phone),false);
+}
+
+async function liveScroll(desktop,phone) {
+    const body = device => device.dialog.locator(".rl-review-body");
+    const serving = device => device.dialog.locator("footer .rl-quantity input");
+    const group = device => device.dialog.locator('[data-cart-anchor="changed"]');
+    const line = device => device.dialog.locator("details[data-quantity-id]:visible").nth(2);
+    const move = (row,offset) => row.evaluate((el,offset) => {
+        const container = el.closest(".rl-review-body");
+        container.scrollTop += el.getBoundingClientRect().top - container.getBoundingClientRect().top + offset;
+    },offset);
+    async function aligned(device,row,offset) {
+        const el = await row.elementHandle();
+        await device.page.waitForFunction(({el,offset}) => Math.abs(el.getBoundingClientRect().top -
+            el.closest(".rl-review-body").getBoundingClientRect().top + offset) <= 2,{el,offset});
+    }
+    async function edge(device,bottom) {
+        const el = await body(device).elementHandle();
+        await device.page.waitForFunction(({el,bottom}) => Math.abs(el.scrollTop -
+            (bottom ? el.scrollHeight - el.clientHeight : 0)) <= 1,{el,bottom});
+    }
+    await phone.page.setViewportSize({width:320,height:568});
+    await desktop.open();
+    await phone.open();
+    await desktop.button("Expand all").tap();
+    await phone.check("Shrimp").waitFor();
+    // Reopening a shared serving preview rebuilds the ingredient rows
+    // asynchronously. Its scroll should be restored after those rows exist.
+    await serving(desktop).fill("6");
+    await phone.dialog.locator("[data-apply]:visible:enabled").waitFor();
+    await move(line(desktop),9);
+    await aligned(phone,line(phone),9);
+    await phone.close();
+    await phone.open();
+    await phone.dialog.locator("[data-apply]:visible:enabled").waitFor();
+    await aligned(phone,line(phone),9);
+    assert.equal(await serving(phone).inputValue(),"6");
+    await phone.dialog.locator("footer [data-close]").tap();
+    await desktop.button("Open shopping list").waitFor();
+    await phone.open();
+    // The desktop may still have focus from entering the preview above.
+    const selected = phone.page.waitForResponse(response => response.url().endsWith("/cart/draft") &&
+        response.request().postDataJSON().cursor?.field === "servings" && response.ok());
+    await serving(phone).selectText();
+    await selected;
+    await desktop.page.waitForFunction(input=>input===document.activeElement &&
+        input.selectionStart===0 && input.selectionEnd===1,await serving(desktop).elementHandle());
+    const phoneWrites = phone.drafts();
+    await move(group(desktop),7);
+    await aligned(phone,group(phone),7);
+    await move(line(desktop),12);
+    await aligned(phone,line(phone),12);
+    assert.equal(phone.drafts(),phoneWrites);
+    assert.ok(await serving(phone).evaluate(el=>el===document.activeElement && el.selectionEnd===1));
+    await phone.shot("scroll-phone");
+    await desktop.shot("scroll-desktop");
+    const desktopWrites = desktop.drafts();
+    await body(phone).evaluate(el=>el.scrollTop=el.scrollHeight);
+    await edge(desktop,true);
+    assert.equal(desktop.drafts(),desktopWrites);
+    // Close the sender immediately after a move, then reopen it with both
+    // the original serving selection and the new ingredient in view.
+    await move(line(phone),5);
+    await phone.close();
+    await aligned(desktop,line(desktop),5);
+    await phone.open();
+    await aligned(phone,line(phone),5);
+    assert.ok(await serving(phone).evaluate(el=>el===document.activeElement && el.selectionEnd===1));
+    await body(desktop).evaluate(el=>el.scrollTop=0);
+    await edge(phone,false);
+}

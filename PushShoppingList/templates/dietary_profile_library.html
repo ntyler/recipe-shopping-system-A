@@ -5,6 +5,8 @@
 {% set app_content_class = "master-data-app-content" %}
 {% set rules_url = url_for('main_bp.index', _anchor='rulesCard') %}
 {% block app_styles %}
+<link data-master-style rel="stylesheet" href="{{ url_for('static', filename='css/rule-selection.css') }}">
+<link data-master-style rel="stylesheet" href="{{ url_for('static', filename='css/profile-selection.css') }}">
 <link data-master-style rel="stylesheet" href="{{ url_for('static', filename='css/dietary-profile-library.css', v=library_css) }}">
 {% endblock %}
 {% block library_content %}
@@ -33,8 +35,16 @@
                 <option value="active">Active</option>
                 <option value="inactive">Inactive</option>
             </select>
+            <button type="button" data-profile-select aria-pressed="false">Select</button>
             <span id="dietCount"></span>
             <button type="button" id="dietPrivacy" hidden>Show health details</button>
+        </div>
+        <div id="dietDraft" hidden>
+            <strong>Profile draft</strong>
+            <button type="button" data-move="undo">Undo</button>
+            <button type="button" data-move="redo">Redo</button>
+            <button type="button" id="dietDiscard">Discard</button>
+            <button type="button" id="dietCommit" class="diet-primary">Save Changes</button>
         </div>
         <div role="status" id="dietMessage"></div>
         <table aria-label="Dietary profiles">
@@ -73,6 +83,10 @@
 {% if library.person %}
 <script type="application/json" id="dietaryLibraryData">{{ library|tojson }}</script>
 <script type="application/json" id="dietHealthPatterns">{{ health_patterns|tojson }}</script>
+<script src="{{ url_for('static', filename='js/recipe-selection.js') }}"></script>
+<script src="{{ url_for('static', filename='js/edit-history.js') }}"></script>
+<script src="{{ url_for('static', filename='js/dietary-conflicts.js') }}"></script>
+<script src="{{ url_for('static', filename='js/profile-selection.js') }}"></script>
 <script data-master-init src="{{ url_for('static', filename='js/dietary-profile-library.js', v=library_js) }}"></script>
 {% endif %}
 {% endblock %}

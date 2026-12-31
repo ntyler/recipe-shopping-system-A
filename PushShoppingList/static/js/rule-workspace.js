@@ -1029,5 +1029,5 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
     window.addEventListener("beforeunload",e=>{
         if (editor?.dirty) {e.preventDefault();e.returnValue=true;}
     },{signal});
-    return {quality,layout,reset,filter,draw,reveal,menuOptions,rowCommand,clearSort(){if(personal) sortField="";},get compact(){return compact;}};
+    return {quality,layout,reset,filter,draw,reveal,menuOptions,rowCommand,editRule:(r,trigger)=>open(r,trigger,false),clearSort(){if(personal) sortField="";},get compact(){return compact;}};
 }

@@ -832,12 +832,34 @@ def update_mega_menu_json_with_cleanup(mega_json, cleaned_sections, cleanup_debu
     return validate_mega_menu_json(mega_json)
 
 
-def load_menu_mega_json_snapshot(snapshot_id):
+def _snapshot_path(snapshot_id):
     snapshot_id = clean_text(snapshot_id)
     if not snapshot_id or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", snapshot_id):
         return None
-    path = snapshot_dir() / f"{snapshot_id}.json"
-    if not path.exists():
+    return snapshot_dir() / f"{snapshot_id}.json"
+
+
+def linked_menu_cookbooks(snapshot_index, *, cookbook_id=None):
+    """Find saved imports explicitly attached to a cookbook without reading every menu."""
+    linked = set()
+    summaries = snapshot_index.get("snapshots")
+    for summary in summaries if isinstance(summaries, list) else []:
+        if not isinstance(summary, dict):
+            continue
+        target = clean_text(summary.get("cookbook_id"))
+        if not target or target in linked or (cookbook_id and target != cookbook_id):
+            continue
+        if summary.get("extraction_status") != "saved" or safe_int(summary.get("item_count")) < 1:
+            continue
+        path = _snapshot_path(summary.get("id") or summary.get("snapshot_id"))
+        if path and path.is_file():
+            linked.add(target)
+    return linked
+
+
+def load_menu_mega_json_snapshot(snapshot_id):
+    path = _snapshot_path(snapshot_id)
+    if not path or not path.exists():
         return None
     try:
         record = json.loads(path.read_text(encoding="utf-8"))

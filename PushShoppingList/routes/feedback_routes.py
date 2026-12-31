@@ -194,9 +194,11 @@ def submit_feedback_route():
 
 @feedback_bp.route("/feedback/<feedback_id>/admin", methods=["POST"])
 def update_feedback_admin_route(feedback_id):
-    if request.form.get("action") in {"takeover", "hand_back"} and not management.valid_token(request.form.get("csrf")):
+    action = request.form.get("action")
+    if action in {"takeover", "hand_back", "ai_reply"} and not management.valid_token(request.form.get("csrf")):
         abort(403)
-    result = update_feedback_as_admin(
+    update = tickets.request_ai_reply if action == "ai_reply" else update_feedback_as_admin
+    result = update(
         current_public_user(),
         feedback_id,
         request.form,

@@ -76,17 +76,49 @@
         </div>
         <div class="recipe-edit-restaurant-modal-body">
             <section id="restaurant-panel-overview" role="tabpanel" aria-labelledby="restaurant-tab-overview" data-r-panel="overview">
+                <section class="rs-autofill" aria-label="Autofill restaurant details">
+                    <div class="rs-scan-heading">
+                        <strong>Autofill restaurant details</strong>
+                        <span>Paste a link or screenshot here. Only empty fields will be filled.</span>
+                    </div>
+                    <div class="rs-scan-actions">
+                        <input type="text" inputmode="url" autocomplete="off" spellcheck="false" data-r-source
+                               placeholder="Website or menu URL" aria-label="Website or menu URL for autofill">
+                        <button type="button" data-r-scan>Scan URL</button>
+                        <button type="button" data-r-paste title="Paste a screenshot or link from the clipboard">Paste</button>
+                        <button type="button" data-r-camera>{{ shell.svg_icon("camera") }} Take photo</button>
+                        <button type="button" data-r-upload>{{ shell.svg_icon("cloud-upload") }} Image or PDF</button>
+                        <input type="file" accept="image/*" capture="environment" data-r-camera-file hidden>
+                        <input type="file" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,image/avif,application/pdf" data-r-upload-file hidden>
+                    </div>
+                    <div class="rs-scan-meta">
+                        <span>AI may read uploads and public page text. Check details before saving.</span>
+                        <label><input type="checkbox" data-r-enrich checked> Check websites found in uploads</label>
+                    </div>
+                    <div class="rs-scan-feedback">
+                        <span role="status" aria-live="polite" data-r-result></span>
+                        <button type="button" data-r-stop hidden>Stop scan</button>
+                    </div>
+                    <div data-r-branches hidden></div>
+                    <p data-r-duplicate hidden></p>
+                    <details data-r-review hidden>
+                        <summary>Review scan</summary>
+                        <div data-r-findings></div>
+                    </details>
+                </section>
                 <section class="recipe-edit-restaurant-primary-column">
                     <h3>{{ shell.svg_icon("stores") }} Restaurant details</h3>
                     <label class="recipe-edit-restaurant-form-wide"><span>Restaurant name</span><input type="text" data-restaurant-edit-field="restaurant_name" required></label>
                     <label><span>Phone</span><input type="tel" data-restaurant-edit-field="restaurant_phone"></label>
                     <fieldset class="recipe-edit-restaurant-rating-editor recipe-edit-rating-field">
-                        <legend>Rating</legend>
+                        <legend>My rating</legend>
                         <input type="hidden" data-rating-input data-restaurant-edit-field="restaurant_rating">
                         {{ shell.rating_control("recipeEditRestaurantRatingStars", "Restaurant rating", mode="restaurant") }}
                     </fieldset>
                     <label class="recipe-edit-restaurant-form-wide"><span>Website</span><input type="url" data-restaurant-edit-field="restaurant_website_url"></label>
                     <label class="recipe-edit-restaurant-form-wide"><span>Menu URL</span><input type="url" data-restaurant-edit-field="source_menu_url"></label>
+                    <label><span>Public rating / 5</span><input type="number" step="any" min="0" max="5" data-restaurant-edit-field="restaurant_public_rating"></label>
+                    <label><span>Public reviews</span><input type="number" step="1" min="0" max="999999999999" data-restaurant-edit-field="restaurant_public_rating_count"></label>
                     {% if not source_master %}<label class="recipe-edit-restaurant-form-wide"><span>Menu item URL</span><input type="url" data-restaurant-edit-field="menu_item_url"></label>{% endif %}
                 </section>
                 <section class="rs-location">

@@ -298,10 +298,16 @@ def normalize_restaurant_fields(raw_restaurant, source_url=""):
         "rewards_text": clean_nullable_text(raw_restaurant.get("rewards_text") or raw_restaurant.get("rewards")),
         "promotions": clean_text_list(raw_restaurant.get("promotions")),
         "logo_url": clean_nullable_text(raw_restaurant.get("logo_url") or raw_restaurant.get("logo")),
-        "rating": clean_nullable_text(
-            raw_restaurant.get("rating")
+        "public_rating": clean_nullable_text(
+            raw_restaurant.get("public_rating")
+            or raw_restaurant.get("restaurant_public_rating")
+            or raw_restaurant.get("rating")
             or raw_restaurant.get("restaurant_rating")
             or raw_restaurant.get("average_rating")
+        ),
+        "public_rating_count": clean_nullable_text(
+            raw_restaurant.get("public_rating_count") or raw_restaurant.get("restaurant_public_rating_count")
+            or raw_restaurant.get("rating_count") or raw_restaurant.get("review_count")
         ),
         "hero_image_url": clean_nullable_text(raw_restaurant.get("hero_image_url")),
     }

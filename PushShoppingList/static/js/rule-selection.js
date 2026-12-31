@@ -1,5 +1,5 @@
 // Selection belongs to the mounted, editable person and never to a rendered row index.
-function createRuleSelection({root,list,signal,draft,health,workspace,titles,effects,data,people,draftModel,model,render}) {
+function createRuleSelection({root,list,signal,draft,health,workspace,titles,effects,data,people,draftModel,model,render,onStart}) {
     const cards = ".fr-record[data-fr-id],tr.fd-rule[data-rid]";
     const key = el=>el.dataset.frId || el.dataset.rid;
     const rows = ()=>[...list.querySelectorAll(cards)];
@@ -120,6 +120,7 @@ function createRuleSelection({root,list,signal,draft,health,workspace,titles,eff
         const id = key(row);
         const order = range ? rows().filter(el=>el.getClientRects().length) : [];
         const i = order.findIndex(el=>key(el)===anchor), j = order.indexOf(row);
+        if (!picking) onStart?.();
         picking = true;
         if (i>=0 && j>=0) add(order.slice(Math.min(i,j),Math.max(i,j)+1).map(key));
         else {
@@ -131,6 +132,7 @@ function createRuleSelection({root,list,signal,draft,health,workspace,titles,eff
     }
     for (const el of starts) el.addEventListener("click",()=>{
         if (picking) return cancel();
+        onStart?.();
         picking = true;
         sync();
     },{signal});

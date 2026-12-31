@@ -18,3 +18,13 @@ function dietaryConflict(rule, other) {
     if (same || overlap) return rule.key === other.key ? "Similar rule" : "Overlapping terms";
     return "";
 }
+
+// A pause always wins, even for independent rules or overlapping profiles.
+function dietaryActiveIds(profiles, rules) {
+    const active = new Set(profiles.filter(p=>p.enabled).flatMap(p=>p.rule_ids));
+    for (const r of rules) {
+        if (r.paused) active.delete(r.id);
+        else if (r.independent) active.add(r.id);
+    }
+    return active;
+}

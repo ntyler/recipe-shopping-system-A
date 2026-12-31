@@ -241,6 +241,9 @@ def _review_line(row, selected):
                             confirmed=bool(primary.get("cart_confirmed")))
         if not balance["required"]:
             line["reason"] = primary.get("explanation") or "Enter the total needed for this list."
+    else:
+        # Read-only rows still have a disclosure in the recipe dialog.
+        line["row_id"] = shopping_estimates.quantity_key(row, "current")
     if len(selected) == 1:
         line["sources"] = [
             dict(planned=bool(source.get("plan_ref") or source.get("kind") == "meal_plan"),

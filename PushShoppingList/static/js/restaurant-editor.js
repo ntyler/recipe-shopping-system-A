@@ -285,6 +285,7 @@ window.restaurantEditor = (() => {
         const controller = new AbortController();
         const options = {signal: controller.signal};
         sessions.set(form, {controller, scroll: {}});
+        restaurantAutofill.bind(form, controller.signal);
         const fetchButton = form.querySelector("[data-restaurant-fetch-button]");
         fetchButton.removeAttribute("aria-busy");
         fetchButton.removeAttribute("aria-label");

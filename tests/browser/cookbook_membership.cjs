@@ -245,8 +245,8 @@ const endpoint = "/api/cookbooks/membership";
             section:"Course "+Math.floor(i/25)
         }));
         await page.route("**/sections/cookbooks?view=cards&id=supper",r=>{
-            const parts = [{cards:large.slice(0,16),book:{name:"Supper Club",id:"supper",count:large.length},
-                sections:[],links:[]}];
+            const parts = [{cards:large.slice(0,16),book:{name:"Supper Club",id:"supper",count:large.length,menu:true},
+                sections:[],links:[{name:"Dinner",url:"/menus/dinner"}]}];
             for (let i=16;i<large.length;i+=96) parts.push(large.slice(i,i+96));
             return r.fulfill({contentType:"application/x-ndjson",body:parts.map(p=>JSON.stringify(p)+"\n").join("")});
         });

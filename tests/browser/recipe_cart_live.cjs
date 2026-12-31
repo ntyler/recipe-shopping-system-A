@@ -180,7 +180,6 @@ module.exports = async function liveCart(desktop,phone) {
     await phone.button("Open shopping list").waitFor();
     await desktop.open();
     const updated = line(desktop,"Shrimp");
-    await updated.locator("summary").tap();
     await updated.locator("summary").filter({hasText:"9 oz"}).waitFor();
     assert.ok(await updated.evaluate(el=>el.open));
     await updated.locator("input").waitFor();

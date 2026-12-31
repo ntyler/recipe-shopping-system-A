@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from flask import url_for
 
 from PushShoppingList.services.cookbook_service import (
-    cookbook_card_catalog, cookbook_menu_snapshot_ids, cookbook_recipe_index,
+    cookbook_card_catalog, cookbook_menu_snapshot_ids, cookbook_recipe_index, is_unclassified_cookbook,
 )
 from PushShoppingList.services.image_variant_service import local_static_image_variants, remote_cover_card_path
 from PushShoppingList.services.menu_store_service import (
@@ -184,6 +184,8 @@ def cookbook_restaurant_index(store, metadata):
 
 def cookbook_restaurant_source(book, store, *, directory=None, menu_ids=None, metadata=None):
     """A deliberate cookbook assignment takes precedence over imported sources."""
+    if is_unclassified_cookbook(book):
+        return {}
     if book.get("restaurant_id"):
         ids = {book["restaurant_id"]}
     else:
@@ -302,7 +304,6 @@ def menu_selection_scope(menu_key):
 
 def menu_move_sources(menu_key, viewer, links, catalog):
     """Revalidate at commit and only remove the copy belonging to this menu."""
-    from .cookbook_service import is_unclassified_cookbook
     from .recipe_library_cart import collection_records
 
     menu, allowed = menu_selection_scope(menu_key)

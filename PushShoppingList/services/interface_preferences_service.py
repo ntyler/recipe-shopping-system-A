@@ -43,7 +43,7 @@ TICKET_FILTERS = {
     for name, value in {"scope": "open", "sort": "desc", "status": "", "priority": "", "category": ""}.items()
 }
 # None keeps the queue's initial routing choice. An empty string explicitly selects All tickets.
-TICKET_FILTERS.update(feedback_admin_agent="", feedback_admin_routing=None,
+TICKET_FILTERS.update(feedback_admin_tab="mine", feedback_admin_agent="", feedback_admin_routing=None,
                       feedback_admin_ai_expanded=False, feedback_newest_first=True)
 # Each view keeps its own filters. The first option is the default.
 MANAGEMENT_CHOICES = {
@@ -142,6 +142,7 @@ def valid_ticket_filters(data):
     agent = data.get("feedback_admin_agent", "")
     routing = data.get("feedback_admin_routing")
     if (not isinstance(agent, str) or len(agent) > 256
+            or data.get("feedback_admin_tab", "mine") not in ("mine", "admin")
             or routing not in (None, "", "human", "ai", "waiting", "ai-resolved")
             or type(data.get("feedback_admin_ai_expanded", False)) is not bool
             or type(data.get("feedback_newest_first", True)) is not bool):

@@ -672,6 +672,10 @@
     #cbSheet .cb-hours { white-space:pre-line; line-height:1.6; }
     #cbSheet .cb-source-actions { display:flex; flex-wrap:wrap; gap:8px; }
     #cbSheet .cb-source-actions button { flex:1 0 auto; }
+    #mobileCookbooks #cbSheet .cb-source-actions:has(.cb-clear-visible:not([hidden])) {
+        display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
+        & button { padding:6px 8px; white-space:normal; text-wrap:balance; }
+    }
     #cbSheet .cb-apply-question { line-height:1.4; text-wrap:balance; overflow-wrap:anywhere; }
     #mobileCookbooks #cbSheet button:is(.cb-auto-assign, .cb-selected-only) {
         justify-content:space-between; width:100%; text-align:start; white-space:normal;
@@ -723,6 +727,17 @@
         }
         & button:enabled:hover { background:var(--app-primary-soft); }
         & button:disabled { color:var(--app-muted); opacity:1; }
+        & strong button {
+            min-height:28px; margin-block:-4px; padding:0 2px; white-space:nowrap;
+            font:inherit; vertical-align:baseline; text-decoration:underline; text-underline-offset:3px;
+        }
+    }
+    #mobileCookbooks #cbSheet button.cb-back-to-filters {
+        justify-content:flex-start; gap:10px; color:var(--cb-accent);
+        &::before {
+            content:""; width:8px; height:8px; border:solid currentColor;
+            border-width:0 0 2px 2px; transform:rotate(45deg);
+        }
     }
     #cbSheet .cb-link-details input[type=search] { min-width:0; }
     #cbSheet .cb-link-statuses {
@@ -759,7 +774,7 @@
             list-style:none; padding:0; margin:0; max-height:30dvh; overflow-y:auto;
             overscroll-behavior:contain; scrollbar-gutter:stable;
         }
-        & .cb-selected-only[aria-checked=true] ~ ul { max-height:45dvh; }
+        & :is(.cb-selected-only[aria-checked=true], .cb-selected-only[hidden]) ~ ul { max-height:45dvh; }
         & li { padding:8px 0; font-weight:650; color:var(--app-text-strong); }
         & li + li { border-top:1px solid var(--app-border); }
         & li:last-child { padding-bottom:0; }

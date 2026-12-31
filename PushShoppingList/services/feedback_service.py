@@ -44,6 +44,7 @@ TIMELINE_EVENTS = [
     "Priority Changed",
     "Assignment Changed",
     "Escalated to support",
+    "AI reply requested",
     "Human takeover",
     agent.HAND_BACK_EVENT,
     "Human support requested",
@@ -59,6 +60,7 @@ TIMELINE_EVENTS = [
 # Feedback is one shared document. Serialize read/modify/write operations across
 # Waitress workers so simultaneous submissions cannot claim the same ticket.
 _write_lock = RLock()
+_pending_ai_requests = set()
 
 
 def serialize_update(fn):
@@ -547,6 +549,8 @@ def feedback_view(item, current_user=None, include_user=False):
     automatic = {c["createdAt"] for c in item["comments"] if c["visibility"] == "public"}
     for entry in item["timeline"]:
         event = entry["event"]
+        if event == "AI reply requested" and not staff:
+            continue
         timeline.append({
             "event": event, "display_date": format_display_datetime(entry["timestamp"]),
             "display_actor": (agent.IDENTITY["first_name"] if entry["actorUid"] == agent.IDENTITY["user_id"]
@@ -610,10 +614,12 @@ def feedback_view(item, current_user=None, include_user=False):
     return view
 
 
-def support_conversation(item, pending_reply):
+def support_conversation(messages, pending_reply=None):
     """Use the customer view's ordering, visibility and legacy update deduplication."""
     turns = []
-    for message in feedback_view(item)["messages"]:
+    for message in messages:
+        if message["kind"] == "note":
+            continue
         if message["role"] == "user":
             role = "customer"
         elif message["role"] == "support":
@@ -623,8 +629,26 @@ def support_conversation(item, pending_reply):
         if message["body"]:
             turns.append((role, message["body"]))
     # The new reply is committed only after the model returns and ownership is rechecked.
-    turns.append(("customer", pending_reply))
+    if pending_reply is not None:
+        turns.append(("customer", pending_reply))
     return turns
+
+
+def ai_followup_enabled(item, config):
+    return config["mode"] != "off" and agent.available() and agent.can_follow_up(item)
+
+
+def ai_reply_target(item, config, messages):
+    """Only the latest public turn can be answered, including the opening description."""
+    if item["feedback_type"] == "Account & Billing" or agent.reply_limit_reached(item, config):
+        return ""
+    for message in reversed(messages):
+        if message["role"] == "system" or message["kind"] == "note":
+            continue
+        if message["role"] == "user" and message["body"] and not message["files"]:
+            return message["id"]
+        break
+    return ""
 
 
 def ticket_for_reader(user, feedback_id, staff=False):
@@ -636,10 +660,12 @@ def ticket_for_reader(user, feedback_id, staff=False):
         return None
     result = feedback_view(item, user, include_user=staff)
     config = agent.settings(payload)
-    result["ai_followup"] = config["mode"] != "off" and agent.available() and agent.can_follow_up(item)
+    result["ai_followup"] = ai_followup_enabled(item, config)
     if staff:
         result["can_hand_back"] = agent.can_hand_back(item, config)
         result["draft_mode"] = config["mode"] == "draft"
+        if result["ai_followup"]:
+            result["ai_reply_target"] = ai_reply_target(item, config, result["messages"])
     if is_feedback_admin(user) and item["user"]["user_id"] == user["user_id"]:
         result["other_row"] = ticket_summary(item, user, include_user=not staff)
     return result
@@ -857,7 +883,7 @@ def change_status(item, status, user, role, timestamp):
         append_timeline_event(item, status, user, role, timestamp=timestamp)
 
 
-def apply_agent_decision(payload, item, decision):
+def apply_agent_decision(payload, item, decision, *, notify_staff=True):
     # Preserve these timeline positions for read cursors, even after handoff.
     item["timeline"][-1]["aiHandled"] = True
     state = item.setdefault("agent", {"steps": [], "calls": []})
@@ -873,8 +899,9 @@ def apply_agent_decision(payload, item, decision):
             item["priority"] = "High"
             append_timeline_event(item, "Priority Changed", agent.IDENTITY, "support", now)
         change_status(item, "Awaiting Support", agent.IDENTITY, "support", now)
-        append_timeline_event(item, "Escalated to support", agent.IDENTITY, "support", now)
-        record_staff_event(payload, item, "new_tickets")
+        if notify_staff:
+            append_timeline_event(item, "Escalated to support", agent.IDENTITY, "support", now)
+            record_staff_event(payload, item, "new_tickets")
     else:
         state["state"] = "active"
         state.pop("reason", None)
@@ -941,6 +968,60 @@ def public_notification(item, event):
     queue_support_notification({
         key: item[key] for key in ("feedback_id", "user", "subject", "status", "updated_at")
     }, event)
+
+
+def _requested_conversation(item, config, form):
+    # Bind the action to what the admin saw. In particular, a draft button must
+    # never publish a reply if someone enabled autonomous mode in another tab.
+    if (not item or form.get("revision") != item["staff_updated_at"]
+            or form.get("mode") != config["mode"] or not ai_followup_enabled(item, config)):
+        return None
+    messages = feedback_view(item)["messages"]
+    target = ai_reply_target(item, config, messages)
+    if target and target == form.get("message_id"):
+        return support_conversation(messages)
+    return None
+
+
+def request_ai_reply(admin_user, feedback_id, form, files):
+    if not is_feedback_admin(admin_user) or not admin_user.get("user_id"):
+        return {"ok": False, "errors": ["Administrator access required."]}
+    if has_uploads(files) or any(form.get(key) for key in ("support_comment", "admin_notes", "resolution_notes")):
+        return {"ok": False, "errors": ["Send replies and files separately."]}
+
+    changed = {"ok": False, "errors": ["AI cannot reply to this message. Reopen the ticket to check its current status."]}
+    with _write_lock:
+        snapshot = load_feedback_payload()
+        item = find_feedback_in_payload(snapshot, feedback_id)
+        config = agent.settings(snapshot)
+        conversation = _requested_conversation(item, config, form)
+        if not conversation:
+            return changed
+        key = item["feedback_id"]
+        if key in _pending_ai_requests:
+            return {"ok": False, "errors": ["AI is already working on this ticket."]}
+        _pending_ai_requests.add(key)
+
+    try:
+        # Keep the ticket writable during generation. A newer reply, takeover,
+        # customer opt-out or settings change invalidates the result.
+        decision = agent.triage(snapshot, item["user"]["user_id"], item, config, conversation=conversation)
+        with _write_lock:
+            payload = load_feedback_payload()
+            current = find_feedback_in_payload(payload, key)
+            if (config != agent.settings(payload)
+                    or _requested_conversation(current, config, form) != conversation):
+                return changed
+            already_escalated = current.get("agent", {}).get("state") == "escalated"
+            append_timeline_event(current, "AI reply requested", admin_user, "support")
+            apply_agent_decision(payload, current, decision, notify_staff=not already_escalated)
+            save_feedback_payload(payload)
+        if not decision.reason:
+            public_notification(current, "support_update_added")
+        return {"ok": True, "feedback_id": key}
+    finally:
+        with _write_lock:
+            _pending_ai_requests.discard(key)
 
 
 @serialize_update
@@ -1150,8 +1231,9 @@ def add_feedback_comment(user, feedback_id, comment_text, files=None):
             and agent.can_follow_up(item)
             and (item.get("agent", {}).get("state") in {"active", "ready"}
                  or (config["mode"] != "off" and agent.available()))):
+        conversation = support_conversation(feedback_view(item)["messages"], comment_text)
         decision = agent.triage(snapshot, user["user_id"], item, config,
-                                conversation=support_conversation(item, comment_text), files=has_uploads(files))
+                                conversation=conversation, files=has_uploads(files))
     return _save_comment(user, feedback_id, comment_text, files, config, decision, item and item["updated_at"])
 
 

@@ -21,6 +21,7 @@ COOKBOOKS_FILE = scoped_package_path("cookbooks.json")
 COOKBOOK_COVERS = scoped_package_path("cookbook_covers")
 COOKBOOKS_LOCK = threading.RLock()
 UNCLASSIFIED_COOKBOOK_NAME = "unclassified"
+UNCLASSIFIED_RESTAURANT_ERROR = "Unclassified cannot be linked to a restaurant."
 COOKBOOK_CATEGORY_FIELDS = (
     "meal_type",
     "cuisine",
@@ -1945,11 +1946,13 @@ def normalize_cookbooks_payload(payload, *, choices_only=False, card_only=False)
 
         if menu_section_order:
             normalized_cookbook["menu_section_order"] = menu_section_order
-        if isinstance(cookbook.get("restaurant_id"), str) and cookbook["restaurant_id"].strip():
-            normalized_cookbook["restaurant_id"] = cookbook["restaurant_id"].strip()
-        # Existing linked cookbooks inherit by default. Keep an opt-out across link changes.
-        if cookbook.get("auto_assign_restaurant") is False:
-            normalized_cookbook["auto_assign_restaurant"] = False
+        # Discard legacy links on the catch-all cookbook, preserving each recipe's source.
+        if not is_unclassified_cookbook(normalized_cookbook):
+            if isinstance(cookbook.get("restaurant_id"), str) and cookbook["restaurant_id"].strip():
+                normalized_cookbook["restaurant_id"] = cookbook["restaurant_id"].strip()
+            # Existing linked cookbooks inherit by default. Keep an opt-out across link changes.
+            if cookbook.get("auto_assign_restaurant") is False:
+                normalized_cookbook["auto_assign_restaurant"] = False
         if isinstance(cookbook.get("cover_id"), str) and re.fullmatch("[0-9a-f]{32}", cookbook["cover_id"]):
             normalized_cookbook["cover_id"] = cookbook["cover_id"]
         if cookbook.get("favorite") is True:
@@ -2192,6 +2195,8 @@ def create_cookbook(name, *, restaurant_id=""):
             "recipes": [],
         }
         if restaurant_id:
+            if is_unclassified_cookbook(new_cookbook):
+                raise ValueError(UNCLASSIFIED_RESTAURANT_ERROR)
             new_cookbook["restaurant_id"] = restaurant_id
         payload["cookbooks"].append(new_cookbook)
 
@@ -2434,6 +2439,8 @@ def rename_cookbook(cookbook_id, name, *, restaurant_id=None, previous_id=None):
             else:
                 target.pop("restaurant_id", None)
         target["name"] = name
+        if target.get("restaurant_id") and is_unclassified_cookbook(target):
+            raise ValueError(UNCLASSIFIED_RESTAURANT_ERROR)
         return save_cookbooks(payload)
 
 

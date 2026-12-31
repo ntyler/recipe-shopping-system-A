@@ -224,7 +224,7 @@
 #settingsFeedbackPanel .desk-priority:is([data-priority=High],[data-priority=Critical]) { color: var(--app-danger); background: var(--app-danger-soft); }
 #settingsFeedbackPanel .desk-unread { font-size: 11px; }
 #settingsFeedbackPanel .desk-heading { gap: 6px 14px; padding-bottom: 18px; }
-#settingsFeedbackPanel :is(.desk-routing,.desk-queue-tools,.desk-config-fields,.desk-ai-feedback) {
+#settingsFeedbackPanel :is(.desk-routing,.desk-queue-tools,.desk-config-fields,.desk-ai-feedback,.desk-agent-actions) {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -232,6 +232,7 @@
     margin-bottom: 14px;
 }
 #settingsFeedbackPanel :is(.desk-routing,.desk-queue-tools) { justify-content: space-between; }
+#settingsFeedbackPanel .desk-agent-actions { margin-bottom: 0; }
 #settingsFeedbackPanel :is(.desk-routing,.desk-config,.desk-ai-consent) {
     padding: 12px 14px;
     border-radius: 8px;

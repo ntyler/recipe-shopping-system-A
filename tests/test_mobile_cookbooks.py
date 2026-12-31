@@ -9,6 +9,7 @@ from flask import session as flask_session
 
 from PushShoppingList.routes import main_routes as routes
 from PushShoppingList.services import cookbook_service
+from PushShoppingList.services import menu_mega_json_service as snapshots
 from PushShoppingList.services import menu_store_service as menus
 from PushShoppingList.services import recipe_edit_service as edit
 from PushShoppingList.services import recipe_url_service as urls
@@ -36,6 +37,9 @@ def cookbook_client(rules_app):
         rows[0].update(menu_section="Starters", menu_price="$12.50",
                        menu_order_url="https://example.com/order")
         rows[1].update(menu_section="Mains", menu_order_url="javascript:void(0)")
+        snapshots.save_menu_mega_json_snapshot({"menu": {"sections": [
+            {"section_name": row["menu_section"], "items": [{"item_name": row["name"]}]} for row in rows[:2]
+        ]}}, cookbook_id="supper", cookbook_name="Supper Club")
         cookbook_service.save_cookbooks({"cookbooks": [
             {"id": "supper", "name": "Supper Club", "recipes": rows[:2]},
             {"id": "bread", "name": "Breads", "recipes": rows[2:]},
@@ -66,6 +70,45 @@ def test_mobile_cookbooks_load_one_collection_at_a_time(cookbook_client, monkeyp
     assert second["orderUrl"] == ""
     choices = cookbook_client.get("/sections/cookbooks?view=choices&id=supper").get_json()["choices"]
     assert [row["name"] for row in choices] == ["Challah"]
+
+
+def test_only_saved_menu_imports_for_this_cookbook_qualify(cookbook_client, rules_app):
+    def check(expected):
+        books = cookbook_client.get("/sections/cookbooks?view=library").json["books"]
+        assert next(book for book in books if book["id"] == "bread")["menu"] is expected
+        detail = cookbook_client.get("/sections/cookbooks?view=cards&id=bread").json
+        assert detail["book"]["menu"] is expected
+
+    with rules_app.test_request_context("/"):
+        flask_session["user_id"] = "user-a"
+        menu = {"menu": {"sections": [{"section_name": "Brunch", "items": [{"item_name": "Challah"}]}]}}
+        # Neither matching names nor a recipe moved from another menu link this cookbook.
+        other = snapshots.save_menu_mega_json_snapshot(menu, cookbook_id="elsewhere", cookbook_name="Breads")
+        catalog = cookbook_service.load_cookbooks()
+        cookbook_service.find_cookbook(catalog, "bread")["recipes"][0]["menu_mega_snapshot_id"] = other["id"]
+        cookbook_service.save_cookbooks(catalog)
+        snapshots.save_menu_mega_json_snapshot({}, cookbook_id="bread")
+    check(False)
+    with rules_app.test_request_context("/"):
+        flask_session["user_id"] = "user-a"
+        menu.pop("snapshot_id")
+        saved = snapshots.save_menu_mega_json_snapshot(menu, cookbook_id="bread")
+        path = snapshots.snapshot_dir() / (saved["id"] + ".json")
+    check(True)
+    path.unlink()
+    check(False)
+
+
+def test_menu_pdf_needs_a_usable_link(cookbook_client, rules_app):
+    for url, expected in [("", False), ("javascript:void(0)", False), ("https://example.com/menu.pdf", True)]:
+        with rules_app.test_request_context("/"):
+            flask_session["user_id"] = "user-a"
+            menus.save_menu_store({"pdf_logs": [{"id": "pdf", "cookbook_id": "bread", "cloudflare_pdf_url": url}]})
+        books = cookbook_client.get("/sections/cookbooks?view=library").json["books"]
+        assert next(book for book in books if book["id"] == "bread")["menu"] is expected
+        detail = cookbook_client.get("/sections/cookbooks?view=cards&id=bread").json
+        assert detail["book"]["menu"] is expected
+        assert bool(detail["links"]) is expected
 
 
 def test_mobile_cookbooks_link_only_the_selected_restaurant_and_its_pdfs(cookbook_client, monkeypatch):
@@ -197,6 +240,7 @@ def test_filtered_restaurant_selection(cookbook_client, rules_app):
     with rules_app.test_request_context("/"):
         flask_session["user_id"] = "user-a"
         menus.save_menu_store({
+            "menus": [{"id": "lunch", "cookbook_id": "set9", "restaurant_id": "garden"}],
             "restaurants": [
                 {"id": "garden", "restaurant_name": "Garden Cafe"},
                 {"id": "harbor", "restaurant_name": "Harbor Bistro"},

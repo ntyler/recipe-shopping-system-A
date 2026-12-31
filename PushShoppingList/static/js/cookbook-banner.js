@@ -533,9 +533,24 @@ function renderCookbookRecipeChoices(ui, source, {details, apply, applyAll, name
         const heading = element("strong");
         heading.setAttribute("aria-live", "polite");
         heading.setAttribute("aria-atomic", "true");
-        let selectedOnly = false;
+        let view = "filtered";
+        let filteredScroll = 0;
+        const showHidden = button(null, () => {
+            filteredScroll = list.scrollTop;
+            view = "hidden";
+            syncSelection();
+            list.scrollTop = 0;
+            backToFilters.focus();
+        });
+        showHidden.title = "Show selected recipes hidden by the current filters";
+        const backToFilters = button("Back to filters", () => {
+            view = "filtered";
+            syncSelection();
+            list.scrollTop = filteredScroll;
+            showHidden.focus();
+        }, "cb-back-to-filters");
         const showSelected = button(manage ? "Show changes only" : "Show selected only", () => {
-            selectedOnly = !selectedOnly;
+            view = view === "selected" ? "filtered" : "selected";
             syncSelection();
             list.scrollTop = 0;
         }, "cb-selected-only");
@@ -544,7 +559,7 @@ function renderCookbookRecipeChoices(ui, source, {details, apply, applyAll, name
             "Review all checked recipes, including those hidden by filters";
         showSelected.append(element("span", null, "cb-switch-track"));
         const clearFilters = button("Clear all filters", () => {
-            selectedOnly = false;
+            view = "filtered";
             search.value = "";
             statuses.reset();
             categories.reset();
@@ -564,7 +579,7 @@ function renderCookbookRecipeChoices(ui, source, {details, apply, applyAll, name
             check.type = "checkbox";
             check.defaultChecked = dish.reason === "linked";
             check.onchange = () => {
-                const usingKeyboard = selectedOnly && check.matches(":focus-visible");
+                const usingKeyboard = view !== "filtered" && check.matches(":focus-visible");
                 syncSelection();
                 if (usingKeyboard && item.hidden) {
                     const next = rows.find((row, i) => i > index && !row.item.hidden)
@@ -583,29 +598,48 @@ function renderCookbookRecipeChoices(ui, source, {details, apply, applyAll, name
             for (const {item, check} of rows) if (!item.hidden) check.checked = true;
             syncSelection();
         });
-        const clear = button(manage ? "Reset changes" : "Clear selection", () => {
-            for (const {check} of rows) check.checked = check.defaultChecked;
+        function resetSelection(items) {
+            for (const {check} of items) check.checked = check.defaultChecked;
             syncSelection();
-        });
+        }
+        const clear = button(manage ? "Reset changes" : "Clear selection", () => resetSelection(rows));
+        const clearVisible = button("Clear visible selections", () => {
+            resetSelection(rows.filter(row => row.matchesFilters && row.check.checked));
+            selectAll.focus({preventScroll:true});
+        }, "cb-clear-visible");
+        const clearHidden = button("Clear hidden selections", null);
         selectAll.title = "Select all recipes matching the search, link statuses and menu categories";
         clear.title = manage ? "Undo all unsaved changes" : "Clear all selections, including hidden recipes";
-        actions.append(selectAll, clear);
+        clearVisible.title = "Deselect only checked recipes matching your current filters";
+        clearHidden.title = "Deselect only checked recipes excluded by your current filters";
+        actions.append(backToFilters, selectAll, clear, clearVisible, clearHidden);
         const empty = element("span", "No matching recipes.");
         function syncSelection() {
             const changed = row => row.check.checked !== row.check.defaultChecked;
-            const selected = rows.filter(changed).map(row => row.dish);
-            if (!selected.length) selectedOnly = false;
+            const selected = rows.filter(changed);
+            // Membership in the hidden subset depends on the saved filters, not the current view.
+            const hidden = selected.filter(row => !row.matchesFilters);
+            if (!selected.length || (view === "hidden" && !hidden.length)) view = "filtered";
+            const selectedOnly = view === "selected";
+            const hiddenOnly = view === "hidden";
+            showSelected.hidden = selectAll.hidden = clear.hidden = hiddenOnly;
+            backToFilters.hidden = !hiddenOnly;
+            clearHidden.hidden = manage || selectedOnly || !hidden.length;
+            clearVisible.hidden = hiddenOnly || clearHidden.hidden;
+            clearVisible.disabled = selected.length === hidden.length;
+            clearHidden.onclick = () => {
+                resetSelection(hidden);
+                if (hiddenOnly) list.scrollTop = filteredScroll;
+                (showSelected.disabled ? clearFilters : showSelected).focus();
+            };
             showSelected.disabled = !selected.length;
             showSelected.setAttribute("aria-checked", String(selectedOnly));
             const hasFilters = search.value || statuses.isActive || categories.isActive;
-            filters.hidden = selectedOnly;
-            clearFilters.disabled = !selectedOnly && !hasFilters;
-            let hiddenSelected = 0;
-            for (const row of rows) {
-                row.item.hidden = selectedOnly ? !changed(row) : !row.matchesFilters;
-                if (row.item.hidden && changed(row)) hiddenSelected++;
-            }
-            const visible = rows.filter(row => !row.item.hidden);
+            filters.hidden = view !== "filtered";
+            clearFilters.disabled = !filters.hidden && !hasFilters;
+            const visible = hiddenOnly ? hidden : selectedOnly ? selected : rows.filter(row => row.matchesFilters);
+            const visibleRows = new Set(visible);
+            for (const row of rows) row.item.hidden = !visibleRows.has(row);
             selectAll.disabled = visible.every(row => row.check.checked);
             clear.disabled = !selected.length;
             empty.hidden = visible.length > 0;
@@ -614,14 +648,19 @@ function renderCookbookRecipeChoices(ui, source, {details, apply, applyAll, name
             if (manage) {
                 const count = rows.filter(row => row.check.checked).length;
                 heading.textContent = count + " of " + recipeCount(rows.length) + " linked";
+            } else if (hiddenOnly) {
+                heading.replaceChildren(hidden.length + " hidden · ", element("span", selected.length + " selected in total"));
             } else if (selectedOnly) {
                 heading.textContent = recipeCount(selected.length) + " selected" + (hasFilters ? " · Filters paused" : "");
             } else {
                 heading.textContent = shown;
                 if (selected.length) heading.append(" · ", element("span", selected.length + " selected"));
-                if (hiddenSelected) heading.append(" · ", element("span", hiddenSelected + " hidden"));
+                if (hidden.length) {
+                    showHidden.textContent = hidden.length + " hidden";
+                    heading.append(" · ", showHidden);
+                }
             }
-            changeSelection(selected);
+            changeSelection(selected.map(row => row.dish));
         }
         const filters = element("div", null, "cb-review-filters");
         const search = element("input");

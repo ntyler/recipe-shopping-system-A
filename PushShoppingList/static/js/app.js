@@ -43082,6 +43082,8 @@ function recipeRestaurantRecordValue(record, field) {
         restaurant_name: ["restaurant_name", "name"],
         restaurant_logo_url: ["restaurant_logo_url", "logo_url", "logo"],
         restaurant_rating: ["restaurant_rating", "rating"],
+        restaurant_public_rating: ["restaurant_public_rating", "public_rating"],
+        restaurant_public_rating_count: ["restaurant_public_rating_count", "public_rating_count"],
         restaurant_rating_count: ["restaurant_rating_count", "rating_count"],
         restaurant_phone: ["restaurant_phone", "phone"],
         restaurant_website_url: ["restaurant_website_url", "website_url"],
@@ -44731,8 +44733,8 @@ const recipeRestaurantFetchFieldDefinitions = {
     rewards_promotions: { label: "Rewards program", field: "restaurant_rewards_program" },
     image_url: { label: "Restaurant logo / image", field: "restaurant_logo_url" },
     current_status: { label: "Business status", field: "restaurant_current_status" },
-    rating: { label: "Rating", field: "restaurant_rating" },
-    rating_count: { label: "Rating count" },
+    rating: { label: "Public rating", field: "restaurant_public_rating" },
+    rating_count: { label: "Public reviews", field: "restaurant_public_rating_count" },
     online_payment: { label: "Online payment", field: "restaurant_online_payment_available" },
     online_ordering: { label: "Online ordering", field: "restaurant_online_ordering_available" },
     pickup: { label: "Pickup", field: "restaurant_pickup_available" },
@@ -45171,14 +45173,15 @@ function updateRecipeRestaurantScanActionLabel(record = recipeRestaurantEditSele
         ? "Refresh Restaurant Information"
         : "Scan Restaurant Information";
     label.textContent = recipeRestaurantEditCreateMode ? "Scan info" : "Refresh info";
-    label.closest("button").disabled = !recipeRestaurantRecordId(record) || recipeRestaurantEditCreateMode;
+    label.closest("button").disabled = !recipeRestaurantRecordId(record) && !recipeRestaurantEditCreateMode;
 }
 
 async function fetchRecipeRestaurantDetails(button, force = false) {
     const form = button?.closest("[data-restaurant-edit-form]") || recipeRestaurantEditForm();
     const restaurantId = recipeRestaurantRecordId(recipeRestaurantEditSelection);
     if (!form || button?.disabled) return false;
-    if (!restaurantId || recipeRestaurantEditCreateMode) {
+    if (recipeRestaurantEditCreateMode) return restaurantAutofill.start(form);
+    if (!restaurantId) {
         setRecipeRestaurantFetchError("Select an existing normalized restaurant before fetching details.");
         return false;
     }
@@ -45611,7 +45614,7 @@ function updateRecipeRestaurantEditState(form = recipeRestaurantEditForm()) {
     const canNormalizeFallback = recipeRestaurantEditCreateMode
         && !recipeRestaurantOriginalRestaurantId
         && Boolean(form.querySelector('[data-restaurant-edit-field="restaurant_name"]')?.value.trim());
-    if (save && !form.dataset.saving) save.disabled = !changed && !canNormalizeFallback;
+    if (save && !form.dataset.saving) save.disabled = Boolean(form.dataset.scanning) || (!changed && !canNormalizeFallback);
     restaurantEditor.sync(form);
     updateRecipeRestaurantEditLogo(form);
     updateRecipeRestaurantRatingEditor(form);
@@ -46065,7 +46068,7 @@ function createDuplicateRestaurantAnyway(button) {
 }
 
 async function saveRecipeRestaurantSource(form, options = {}) {
-    if (!form || form.dataset.saving) return false;
+    if (!form || form.dataset.saving || form.dataset.scanning) return false;
     const values = recipeRestaurantEditValues(form);
     const error = form.querySelector("[data-restaurant-edit-error]");
     const save = form.querySelector("[data-restaurant-edit-save]");

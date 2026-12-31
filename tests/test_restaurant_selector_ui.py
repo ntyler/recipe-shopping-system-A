@@ -329,7 +329,8 @@ def test_restaurant_scan_fields_have_editable_form_destinations():
     assert 'ordering_provider_urls: { label: "Ordering & delivery links", field: "restaurant_ordering_links" }' in script
     assert 'social_urls: { label: "Social links", field: "restaurant_social_links" }' in script
     assert 'restaurant_note: { label: "Restaurant note", field: "restaurant_note_text" }' in script
-    assert 'rating_count: { label: "Rating count" }' in script
+    assert 'rating_count: { label: "Public reviews", field: "restaurant_public_rating_count" }' in script
+    assert 'rating: { label: "Public rating", field: "restaurant_public_rating" }' in script
     assert 'data-restaurant-edit-field="restaurant_rating_count"' not in template
     assert 'pickup: { label: "Pickup", field: "restaurant_pickup_available" }' in script
     assert 'promotions: { label: "Promotions", field: "restaurant_active_promotions" }' in script

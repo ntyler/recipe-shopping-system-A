@@ -171,7 +171,10 @@ async function refreshSavedRules(section, title) {
         fields.scrollTop=0;
         if (asking && tool.master) session.guide.begin(tool.master.name,"review",tool.master.guide_kind || tool.master.kind);
         else if (asking) root.querySelector("[data-intake]").focus();
-        else if (command==="profiles") fields.querySelector(".dp-panel button").focus();
+        else if (command==="profiles") {
+            tool.attachProfilePicker?.(dialog,fields,finish,button);
+            fields.querySelector(".dp-panel button").focus({preventScroll:true});
+        }
         else profiles.command(command,target);
     });
 
@@ -380,7 +383,7 @@ async function refreshSavedRules(section, title) {
 
     fields.addEventListener("focusin", () => { session.group = {}; });
     fields.addEventListener("input", event => {
-        if (event.target.closest(".dp-flow")) return;
+        if (session.tool || event.target.closest(".dp-flow")) return;
         if (!event.target.closest("[data-guide]") && !event.target.matches("[data-rules-food-prompt]")) record("Edit rule", event.target.type !== "checkbox");
     });
     // Keep Tab within the active dialog even at the browser chrome boundary.

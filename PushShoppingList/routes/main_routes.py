@@ -202,6 +202,7 @@ from PushShoppingList.services.openai_usage_service import record_openai_usage
 from PushShoppingList.services.menu_library_service import (
     cookbook_restaurant_index, cookbook_restaurant_source, cookbook_thumbnail, menu_selection_scope, restaurant_details,
 )
+from PushShoppingList.services import menu_mega_json_service
 from PushShoppingList.services.menu_store_service import menu_pdf_logs_by_cookbook
 from PushShoppingList.services.menu_store_service import load_menu_store, menu_pdf_logs_for_cookbook
 from PushShoppingList.services.menu_store_service import menus_by_cookbook
@@ -7594,6 +7595,21 @@ def cookbooks_page():
     return response
 
 
+def cookbook_menu_pdf_url(log):
+    if log.get("local_pdf_path") and log.get("menu_id") and log.get("id"):
+        return url_for("menu_bp.view_menu_pdf_route", menu_id=log["menu_id"], log_id=log["id"])
+    url = log.get("cloudflare_pdf_url") or ""
+    return url if re.match(r"^https?://", url, re.I) else ""
+
+
+def cookbooks_with_menus(store):
+    """Only menu records attached to the cookbook qualify, regardless of its recipe metadata."""
+    linked = menu_mega_json_service.linked_menu_cookbooks(menu_mega_json_service.load_snapshot_index())
+    linked.update(menu.get("cookbook_id") for menu in store.get("menus", []) if menu.get("id"))
+    linked.update(log.get("cookbook_id") for log in store.get("pdf_logs", []) if cookbook_menu_pdf_url(log))
+    return linked
+
+
 def mobile_cookbook_library():
     """List memberships and resolve just one cover per book, in saved order."""
     books = cookbook_card_catalog()["cookbooks"]
@@ -7604,13 +7620,14 @@ def mobile_cookbook_library():
         rows = recipe_view_rows(unassigned, image_variants=("thumb", "card"), include_detail_images=False)
         books = ensure_unclassified_cookbook_for_recipes(rows)["cookbooks"]
     store = load_menu_store()
-    menu_ids = {item.get("cookbook_id") for group in ("menus", "pdf_logs") for item in store.get(group, [])}
+    menu_ids = cookbooks_with_menus(store)
     ingredients = load_recipe_ingredients()
     summaries = []
     metadata = recipe_metadata_reader(len(assigned))
     restaurant_for_book = cookbook_restaurant_index(store, metadata)
     for book in books:
         rows = book["recipes"]
+        system = is_unclassified_cookbook(book)
         source = restaurant_for_book(book)
         cover = {}
         for row in rows:
@@ -7627,16 +7644,12 @@ def mobile_cookbook_library():
             "restaurantId": source.get("id") or "",
             "linkedRecipeCount": linked_recipe_count(book, source.get("id"), store, metadata),
             "linkedId": book.get("restaurant_id", ""),
-            "autoAssignRestaurant": book.get("auto_assign_restaurant", True),
+            "autoAssignRestaurant": not system and book.get("auto_assign_restaurant", True),
             "titles": [row["name"] for row in rows],
-            "system": is_unclassified_cookbook(book),
+            "system": system,
             "image": cover.get("card_url") or cover.get("thumb_url") or cover.get("src"),
             "srcset": cover.get("srcset"),
-            "menu": book["id"] in menu_ids or any(
-                row.get("menu_section") or row.get("menu_id") or row.get("menu_price")
-                or row.get("menu_order_url") or row.get("restaurant_id")
-                or row.get("source_type", "").startswith("menu_item") for row in rows
-            ),
+            "menu": not system and book["id"] in menu_ids,
         })
     return summaries
 
@@ -7646,11 +7659,12 @@ def cookbook_banner(book):
     if not viewer:
         return {}
     args = {"cookbook_id": book["id"], "viewer_user_id": viewer}
+    system = is_unclassified_cookbook(book)
     return {
         "url": url_for("main_bp.cookbook_banner_route", **args),
-        "restaurantUrl": url_for("main_bp.cookbook_restaurant_route", **args),
-        "autoAssignRestaurant": book.get("auto_assign_restaurant", True),
-        "applyRestaurantUrl": url_for("main_bp.cookbook_recipe_restaurant_route", **args),
+        "restaurantUrl": "" if system else url_for("main_bp.cookbook_restaurant_route", **args),
+        "autoAssignRestaurant": not system and book.get("auto_assign_restaurant", True),
+        "applyRestaurantUrl": "" if system else url_for("main_bp.cookbook_recipe_restaurant_route", **args),
         "generate": url_for("main_bp.generate_cookbook_cover_route", **args),
         "ordersUrl": url_for("main_bp.cookbook_orders_route", **args),
         "picksUrl": url_for("main_bp.cookbook_picks_route", **args),
@@ -7677,6 +7691,9 @@ def cookbook_restaurant_route(cookbook_id):
         book = find_cookbook(cookbook_card_catalog(), cookbook_id) if cookbook_id else {}
         if cookbook_id and not book:
             abort(404)
+        if is_unclassified_cookbook(book):
+            return jsonify(system=True, restaurant={}, restaurantId="", linkedId="", choices=[],
+                           autoAssignRestaurant=False), 200, {"Cache-Control": "private, no-store"}
         store = load_menu_store()
     else:
         body = request.get_json(silent=True)
@@ -7709,8 +7726,8 @@ def cookbook_restaurant_route(cookbook_id):
     if request.method == "GET":
         view = request.args.get("view")
         if view == "import" and book:
-            result["system"] = is_unclassified_cookbook(book)
-            if not result["linkedId"] and not result["system"]:
+            result["system"] = False
+            if not result["linkedId"]:
                 result["sites"] = cookbook_banners.menu_site_suggestions(store)
         elif view == "choices":
             result["choices"] = sorted([
@@ -7855,33 +7872,39 @@ def generate_cookbook_cover_route(cookbook_id):
     return current_app.response_class(image, mimetype="image/webp", headers={"Cache-Control": "private, no-store"})
 
 
-def mobile_cookbook_detail(book, *, stream=False):
-    store = load_menu_store()
-    cards = [] if stream else mobile_recipe_cards(book, store)
+def cookbook_menu_links(book, store):
+    if is_unclassified_cookbook(book):
+        return []
     links = []
     for menu in store.get("menus", []):
         if menu.get("cookbook_id") == book["id"] and menu.get("id"):
             links.append({"name": menu.get("menu_title") or "Restaurant menu",
                           "url": url_for("menu_bp.menu_view_route", menu_id=menu["id"])})
     for log in menu_pdf_logs_for_cookbook(book["id"]):
-        if log.get("local_pdf_path"):
-            url = url_for("menu_bp.view_menu_pdf_route", menu_id=log["menu_id"], log_id=log["id"])
-        else:
-            url = log.get("cloudflare_pdf_url") or ""
-            if not re.match(r"^https?://", url, re.I):
-                continue
-        links.append({"name": (log.get("pdf_title") or log.get("menu_title") or "Menu") + " (PDF)", "url": url})
+        url = cookbook_menu_pdf_url(log)
+        if url:
+            links.append({"name": (log.get("pdf_title") or log.get("menu_title") or "Menu") + " (PDF)", "url": url})
+    return links
+
+
+def mobile_cookbook_detail(book, *, stream=False):
+    store = load_menu_store()
+    cards = [] if stream else mobile_recipe_cards(book, store)
+    links = cookbook_menu_links(book, store)
+    system = is_unclassified_cookbook(book)
+    snapshots = menu_mega_json_service.load_snapshot_index()
+    has_menu = not system and (bool(links) or book["id"] in menu_mega_json_service.linked_menu_cookbooks(
+        snapshots, cookbook_id=book["id"]))
     source = cookbook_restaurant_source(book, store)
     banner = cookbook_banner(book)
     if banner:
         banner.update(restaurantId=source.get("id", ""), linkedId=book.get("restaurant_id", ""))
-    detail = {"cards": cards, "links": links, "sections": merged_cookbook_menu_section_choices(book),
+    detail = {"cards": cards, "links": links,
+            "sections": merged_cookbook_menu_section_choices(book, snapshot_index=snapshots) if has_menu else [],
             "restaurant": restaurant_details(source),
             "banner": banner,
             "book": {"id": book["id"], "name": book["name"], "count": len(book["recipes"]),
-                     "system": is_unclassified_cookbook(book),
-                     "menu": any(row.get("menu_id") or row.get("restaurant_id")
-                                 or row.get("source_type", "").startswith("menu_item") for row in book["recipes"])}}
+                     "system": system, "menu": has_menu}}
 
     if not stream:
         return detail

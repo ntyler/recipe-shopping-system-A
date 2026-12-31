@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import pytest
 from flask import session
 
-from PushShoppingList.services import cookbook_service as books, recipe_library_cart, recipe_library_plan
+from PushShoppingList.services import cookbook_service as books, menu_store_service, recipe_library_cart, recipe_library_plan
 from PushShoppingList.services import recipe_edit_service as editor, recipe_url_service as urls
 from test_ingredient_image_lightbox import run_browser
 from test_recipe_library_servings import scale
@@ -21,6 +21,7 @@ API = "/api/cookbooks/membership?viewer_user_id="
 def collection(scheduled_library, rules_app):
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"
+        menu_store_service.save_menu_store({"menus": [{"id": "dinner", "cookbook_id": "supper"}]})
         entries = []
         for i, name in enumerate(["Papas a la Huancaína", "Potato salad", "Potato salad",
                                   "Garden salad", "Potato soup", "Lemon tart"]):

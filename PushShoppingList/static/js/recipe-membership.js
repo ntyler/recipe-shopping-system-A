@@ -135,10 +135,13 @@ window.RecipeMembership = (() => {
         const layout = read(layoutKey);
         const expanded = new Set(validGroups(layout) ? layout : ["removed"]);
         let selected = validSelection(read(selectionKey));
+        const validRows = rows => Array.isArray(rows) && rows.length <= 1024 &&
+            rows.every(id => typeof id === "string" && /^[0-9a-f]{32}$/.test(id));
+        let openRows = new Set(), renderRows;
         let csrf, timer, defaults = {}, changes = {}, base = {}, warning, baseline = {};
         let render, tag, cartRevision, generation = 0, draftGeneration = 0, retrySave = false, watching = false;
         const pending = () => (read(pendingKey) || []).filter(pair => Array.isArray(pair) && pair.length === 3 &&
-            (pair[0] === "expanded" || pair[0] === "selected") && Array.isArray(pair[1]));
+            (pair[0] === "expanded" || pair[0] === "selected" || pair[0] === "open_rows") && Array.isArray(pair[1]));
         const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
         const endpoint = scoped("/api/recipe-library/cart/preferences");
         // Keep writes ordered even when a dialog is closed and immediately reopened.
@@ -209,6 +212,10 @@ window.RecipeMembership = (() => {
                 write(selectionKey,selected);
             }
             if (layoutChanged || selectionChanged) render?.(selectionChanged);
+            if (validRows(saved.open_rows) && !same(saved.open_rows,[...openRows])) {
+                openRows = new Set(saved.open_rows);
+                renderRows?.();
+            }
         }
         function reconcile(remote) {
             // Retry a failed write only if another device hasn't since changed
@@ -218,6 +225,10 @@ window.RecipeMembership = (() => {
             for (const [field,value] of retry) {
                 if (field === "expanded" && validGroups(value)) changes.expanded = value;
                 if (field === "selected") changes.selected = validSelection(value);
+                if (field === "open_rows" && validRows(value)) {
+                    changes.open_rows = value;
+                    base.open_rows = remote.open_rows || [];
+                }
             }
             retrySave = false;
             receive(remote);
@@ -238,7 +249,7 @@ window.RecipeMembership = (() => {
             if (!csrf || signal.aborted || watching) return;
             watching = true;
             const source = scoped("/api/recipe-library/cart/preferences?recipe_url=" + encodeURIComponent(url));
-            let next, request, delay = 0;
+            let next, request, lastScroll, delay = 0;
             function stop() {
                 clearTimeout(next);
                 request?.abort();
@@ -253,6 +264,7 @@ window.RecipeMembership = (() => {
                 const version = generation;
                 const draftVersion = draftGeneration;
                 const start = performance.now();
+                let interval = 900;
                 const controller = request = new AbortController();
                 const timeout = setTimeout(() => controller.abort(),10000);
                 try {
@@ -267,6 +279,10 @@ window.RecipeMembership = (() => {
                     delay = 0;
                     if (warning) warning.hidden = true;
                     if (data) {
+                        // Re-arm the long poll sooner during continuous scrolling.
+                        // Unchanged responses still use the normal busy-server delay.
+                        if (data.scroll?.id && data.scroll.id !== lastScroll) interval = 180;
+                        lastScroll = data.scroll?.id;
                         if (retrySave) reconcile(data.reset_preferences);
                         else receive(data.reset_preferences);
                         if (data.cart_revision) cartRevision = data.cart_revision;
@@ -282,7 +298,7 @@ window.RecipeMembership = (() => {
                     if (request === controller) {
                         request = null;
                         // Conditional reads may return immediately on a busy server.
-                        schedule(Math.max(delay, 900 - (performance.now() - start)));
+                        schedule(Math.max(delay, interval - (performance.now() - start)));
                     }
                 }
             }
@@ -290,7 +306,7 @@ window.RecipeMembership = (() => {
                 stop();
                 schedule(0);
             }
-            signal.addEventListener("abort",() => { stop(); render = null; },{once:true});
+            signal.addEventListener("abort",() => { stop(); render = renderRows = null; },{once:true});
             document.addEventListener("visibilitychange",resume,{signal});
             window.addEventListener("online",resume,{signal});
             window.addEventListener("pageshow",resume,{signal});
@@ -300,6 +316,16 @@ window.RecipeMembership = (() => {
         return {
             expanded, connect, flush, watch,
             onChange(callback) { render = callback; },
+            onRows(callback) { renderRows = callback; },
+            rowOpen: id => openRows.has(id),
+            toggleRow(id,open) {
+                if (openRows.has(id) === open) return;
+                const before = [...openRows];
+                if (open) openRows.add(id);
+                else openRows.delete(id);
+                queue("open_rows",[...openRows],before);
+                renderRows?.();
+            },
             waiting: Promise.all([preferenceWrites.get(scope),draftWrites.get(scope)]),
             finishDraft: () => draftWrites.get(scope),
             writeDraft(work) {
@@ -371,10 +397,45 @@ window.RecipeMembership = (() => {
         }
     }
 
+    // The same recipe can wrap differently on a phone. Prefer the row at the
+    // top edge, keeping the relative distance as a fallback for hidden rows.
+    function scrollPosition(body) {
+        const max = body.scrollHeight - body.clientHeight;
+        if (max <= 0) return null;
+        const top = Math.max(0,Math.min(max,Math.round(body.scrollTop)));
+        const position = {top,max};
+        if (!top || top === max) return position;
+        const rect = body.getBoundingClientRect();
+        const hit = document.elementFromPoint(rect.left + body.clientWidth / 2,rect.top + 0.5);
+        const row = hit?.closest("[data-cart-anchor]");
+        if (row && body.contains(row)) {
+            position.anchor = row.dataset.cartAnchor;
+            position.offset = Math.max(0,Math.min(top,Math.round(rect.top - row.getBoundingClientRect().top)));
+        }
+        return position;
+    }
+
+    function restoreScroll(body, position) {
+        const max = body.scrollHeight - body.clientHeight;
+        let target = max * position.top / position.max;
+        if (position.anchor) {
+            const row = [...body.querySelectorAll("[data-cart-anchor]")].find(item =>
+                item.dataset.cartAnchor === position.anchor && item.getClientRects().length);
+            if (row) {
+                const rect = row.getBoundingClientRect();
+                // An expanded editor can be collapsed on the other device.
+                // Show its heading when the original offset no longer fits.
+                target = body.scrollTop + rect.top - body.getBoundingClientRect().top +
+                    (position.offset < rect.height ? position.offset : 0);
+            }
+        }
+        body.scrollTop = Math.max(0,Math.min(max,Math.round(target)));
+    }
+
     // The pantry service reconciles stock across the whole list. Never scale a
     // purchase locally or assume that the recipe quantity is the amount to buy.
     const lineEditors = new WeakMap();
-    function renderLines(parent, lines, append, addEditor, projected = false, expandedRows) {
+    function renderLines(parent, lines, append, addEditor, projected, preferences) {
         const icons = parent.closest("dialog").querySelector("[data-review-icons]").content;
         const icon = key => icons.querySelector("[data-" + key + "] svg").cloneNode(true);
         const groups = {check:[], buy:[], covered:[]};
@@ -385,6 +446,7 @@ window.RecipeMembership = (() => {
             const rows = groups[kind];
             if (!rows.length) continue;
             const group = append(parent,"div","","rl-line-group rl-" + kind);
+            group.dataset.cartAnchor = kind;
             const heading = append(group,"div","","rl-line-heading");
             const label = append(heading,"h4",title + " (" + rows.length + ")");
             label.prepend(icon(kind));
@@ -421,20 +483,31 @@ window.RecipeMembership = (() => {
                     if (value) append(append(detail,"div",key),"span",value);
                 }
                 if (line.reason) append(detail,"p",line.reason);
-                if (line.edit) {
-                    item.dataset.quantityId = line.edit.id;
-                    let editor;
-                    const ensureEditor = () => editor ??= addEditor(item, detail, line);
-                    lineEditors.set(item, ensureEditor);
-                    let restoring = expandedRows?.has(line.edit.id);
-                    if (restoring) item.open = true;
-                    item.ontoggle = () => {
-                        if (!item.open || !item.isConnected) return;
-                        ensureEditor();
-                        if (!restoring) item.scrollIntoView({block:"nearest"});
-                        restoring = false;
-                    };
+                const id = line.edit?.id || line.row_id;
+                if (!id) continue;
+                if (line.edit) item.dataset.quantityId = id;
+                item.dataset.cartRow = id;
+                item.dataset.cartAnchor = "line:" + id;
+                // Native toggle events are asynchronous and can be coalesced.
+                // Remember the state we rendered so only user changes publish.
+                let editor, opened = false;
+                function setOpen(value, prepare = false) {
+                    if (!value && opened) {
+                        if (item.contains(document.activeElement)) summary.focus({preventScroll:true});
+                        editor?.collapse();
+                    }
+                    opened = item.open = value;
+                    if (line.edit && (value || prepare)) editor ??= addEditor(item,detail,line);
+                    return editor;
                 }
+                lineEditors.set(item,setOpen);
+                if (preferences?.rowOpen(id)) setOpen(true);
+                item.ontoggle = () => {
+                    if (!item.isConnected || item.open === opened) return;
+                    setOpen(item.open);
+                    preferences?.toggleRow(id,opened);
+                    if (opened) item.scrollIntoView({block:"nearest"});
+                };
             }
         }
     }
@@ -570,6 +643,7 @@ window.RecipeMembership = (() => {
         let initialResets = [], resetOptions = [];
         let snapshot, restoreControls, sharedDraft, draftTimer, queuedDraft, activeField, reviewingRemote = false;
         let queuedCursor, pendingCursor, cursorId, lastPosition, restoringCursor = false, composing = false;
+        let queuedScroll, pendingScroll, scrollId, lastScrollTop = 0;
         let draftSequence = 0;
         function useSnapshot(data) {
             snapshot = data;
@@ -785,6 +859,7 @@ window.RecipeMembership = (() => {
             }
             append(groups,"small","Reset by group");
             const overview = append(groups,"div","","rl-reset-overview");
+            overview.dataset.cartAnchor = "overview";
             const visibility = append(overview,"div","","rl-reset-visibility");
             const expandAll = append(visibility,"button","Expand all");
             const collapseAll = append(visibility,"button","Collapse all");
@@ -821,6 +896,7 @@ window.RecipeMembership = (() => {
             for (const [kind,label] of resetGroupLabels) {
                 const members = entries.filter(entry => entry.status === kind);
                 const header = append(groups,"div","","rl-reset-heading");
+                header.dataset.cartAnchor = kind;
                 const title = label + " (" + members.length + ")";
                 const toggle = append(header,"button",title,"rl-reset-toggle");
                 toggle.prepend(chevron.cloneNode(true));
@@ -846,6 +922,7 @@ window.RecipeMembership = (() => {
                     const line = byId.get(id);
                     const name = line?.name || edits.get(id)?.name || options[0]?.name || edits.get(addedIds.get(id))?.name;
                     const row = append(panel,"div");
+                    row.dataset.cartAnchor = "option:" + id;
                     const choice = append(row,"label");
                     const check = append(choice,"input");
                     check.type = "checkbox";
@@ -913,9 +990,20 @@ window.RecipeMembership = (() => {
             }
         }
         const currentTotals = append(content, "div", "", "rl-review-lines");
-        function renderCurrent(expandedRows) {
+        const rowPreferences = single && !removing ? preferences : null;
+        rowPreferences?.onRows(() => {
+            if (controller.signal.aborted || !dialog.open) return;
+            // Keep the original and projected lists in step, including when
+            // a quantity edit moves an ingredient into another section.
+            for (const item of content.querySelectorAll("[data-cart-row]")) {
+                const opened = preferences.rowOpen(item.dataset.cartRow);
+                if (item.open !== opened) lineEditors.get(item)(opened);
+            }
+            lastScrollTop = content.scrollTop;
+        });
+        function renderCurrent() {
             currentTotals.replaceChildren();
-            if (currentLines.length) renderLines(currentTotals,currentLines,append,addEditor,false,expandedRows);
+            if (currentLines.length) renderLines(currentTotals,currentLines,append,addEditor,false,rowPreferences);
             else append(currentTotals,"small","Open the shopping list for the current quantities.","rl-review-note");
         }
         if (showDetails) renderCurrent();
@@ -924,6 +1012,7 @@ window.RecipeMembership = (() => {
         function openIngredient(mirrored = false) {
             clearField();
             const form = append(tools,"form","","rl-ingredient-form");
+            form.dataset.cartAnchor = "form";
             tools.insertBefore(form,groups);
             const name = append(append(form,"label","Ingredient"),"input");
             const amount = append(append(form,"label","Amount"),"input");
@@ -1104,6 +1193,17 @@ window.RecipeMembership = (() => {
                     field.value = value;
                     updateDraft();
                     binding.mirrored = false;
+                },
+                collapse() {
+                    if (queuedCursor?.item === id) queuedCursor = null;
+                    if (pendingCursor?.item === id) pendingCursor = null;
+                    if (activeField !== binding || !draft) return;
+                    // Keep a partially typed total, but don't leave the other
+                    // controls locked by an editor that is no longer visible.
+                    lockEditor(false);
+                    binding.wasDisabled = apply.disabled;
+                    binding.mirrored = true;
+                    apply.disabled = true;
                 }
             };
             function updateDraft() {
@@ -1116,6 +1216,9 @@ window.RecipeMembership = (() => {
                 // A remote preview remains editable, but only a local edit
                 // should lock the rest of this device's controls.
                 if (binding.mirrored) return;
+                lockEditor(changed);
+            }
+            function lockEditor(changed) {
                 if (changed === !!draft) return;
                 if (changed) {
                     draft = {status:status.textContent, disabled:apply.disabled};
@@ -1138,12 +1241,6 @@ window.RecipeMembership = (() => {
                 field.value = value;
                 field.oninput();
             }
-            item.addEventListener("toggle", () => {
-                if (!item.open && activeField === binding) {
-                    if (binding.mirrored) clearField();
-                    else cancelEdit();
-                }
-            });
             revert.onclick = () => {
                 if (draft || binding.mirrored) {
                     cancelEdit();
@@ -1196,7 +1293,8 @@ window.RecipeMembership = (() => {
             const generation = ++revision;
             reviewingRemote = remote;
             clearTimeout(draftTimer);
-            queuedDraft = queuedCursor = pendingCursor = undefined;
+            queuedDraft = queuedCursor = queuedScroll = undefined;
+            pendingCursor = pendingScroll = undefined;
             clearTimeout(timer);
             const previousStatus = status.textContent;
             const wasDisabled = apply.disabled;
@@ -1266,6 +1364,7 @@ window.RecipeMembership = (() => {
                     if (requestPreferences) {
                         requestPreferences = false;
                         preferences.connect(result);
+                        preferences.watch(controller.signal);
                     }
                     token = result.token;
                     edits = changes;
@@ -1287,7 +1386,7 @@ window.RecipeMembership = (() => {
                     if (result.lines.length || ingredients.length) {
                         currentTotals.hidden = true;
                         if (!single) append(totals,"h4","Cart totals after changes","rl-review-note");
-                        renderLines(totals,result.lines,append,addEditor,true);
+                        renderLines(totals,result.lines,append,addEditor,true,rowPreferences);
                     }
                     status.textContent = active.length + (active.length === 1 ? " recipe" : " recipes") +
                         " · " + result.added + (result.added === 1 ? " new item" : " new items") +
@@ -1440,12 +1539,14 @@ window.RecipeMembership = (() => {
             if (!snapshot?.cart_basis || pendingCart || !recipes.length) return;
             queuedDraft = draftState();
             queuedCursor = position();
+            queuedScroll = content.scrollTop ? scrollPosition(content) : null;
             flushDraft();
         }
         function stageField(field) {
             if (!snapshot?.cart_basis || pendingCart || !recipes.length) return;
             queuedDraft = draftState(field);
             queuedCursor = position();
+            queuedScroll = content.scrollTop ? scrollPosition(content) : null;
             clearTimeout(draftTimer);
             draftTimer = setTimeout(flushDraft,250);
         }
@@ -1477,10 +1578,23 @@ window.RecipeMembership = (() => {
                 draftTimer = setTimeout(flushDraft,120);
             }
         }
+        function rememberScroll() {
+            if (!dialog.open || content.inert || pendingCart || reviewingRemote || document.hidden ||
+                content.scrollTop === lastScrollTop) return;
+            lastScrollTop = content.scrollTop;
+            const next = scrollPosition(content);
+            if (!next) return;
+            // Throttle continuous wheel/touch movement, keeping the last sample
+            // ready to flush even if the dialog closes before the next tick.
+            if (queuedScroll === undefined && queuedDraft === undefined && queuedCursor === undefined)
+                draftTimer = setTimeout(flushDraft,150);
+            queuedScroll = next;
+            pendingScroll = undefined;
+        }
         function flushDraft() {
             clearTimeout(draftTimer);
             if (composing && dialog.open && !document.hidden) return;
-            if ((queuedDraft === undefined && queuedCursor === undefined) || pendingCart) return;
+            if ((queuedDraft === undefined && queuedCursor === undefined && queuedScroll === undefined) || pendingCart) return;
             // Coalesce movements during a slow write. A position must never
             // supersede a text update that may still need to be retried.
             if (queuedDraft === undefined && dialog.open && !document.hidden && preferences.finishDraft()) {
@@ -1489,24 +1603,27 @@ window.RecipeMembership = (() => {
             }
             const state = queuedDraft;
             const cursor = queuedCursor;
-            queuedDraft = queuedCursor = undefined;
+            const scroll = queuedScroll;
+            queuedDraft = queuedCursor = queuedScroll = undefined;
             const basis = snapshot.cart_basis;
             const sequence = ++draftSequence;
             preferences.writeDraft(async sendDraft => {
                 if (pendingCart || basis !== snapshot.cart_basis) return;
                 try {
-                    const result = await sendDraft({basis,state,cursor,previous:sharedDraft?.id || null});
+                    const result = await sendDraft({basis,state,cursor,scroll,previous:sharedDraft?.id || null});
                     if (result.conflict) {
-                        deferDraft(result.draft,result.cursor);
+                        deferDraft(result.draft,result.cursor,result.scroll);
                     } else if (result.outdated) {
                         // Refresh the cart revision before retrying a shared-list change.
                         if (sequence === draftSequence && queuedDraft === undefined) {
                             queuedDraft = state;
                             if (queuedCursor === undefined) queuedCursor = cursor;
+                            if (queuedScroll === undefined) queuedScroll = scroll;
                         }
                     } else {
                         if (state !== undefined) sharedDraft = result.draft;
-                        if ("cursor" in result) cursorId = result.cursor?.id;
+                        if (cursor !== undefined && "cursor" in result) cursorId = result.cursor?.id;
+                        if (scroll !== undefined && "scroll" in result) scrollId = result.scroll?.id;
                         syncWarning.hidden = true;
                     }
                 } catch {
@@ -1514,14 +1631,15 @@ window.RecipeMembership = (() => {
                     if (sequence === draftSequence && queuedDraft === undefined && !controller.signal.aborted) {
                         queuedDraft = state;
                         if (queuedCursor === undefined) queuedCursor = cursor;
+                        if (queuedScroll === undefined) queuedScroll = scroll;
                         draftTimer = setTimeout(flushDraft,2500);
                     }
                 }
             });
         }
-        function deferDraft(draft, cursor) {
+        function deferDraft(draft, cursor, scroll) {
             if (controller.signal.aborted || !dialog.open) return;
-            pendingCart = {...snapshot,draft,cursor,draftConflict:true};
+            pendingCart = {...snapshot,draft,cursor,scroll,draftConflict:true};
             updateNotice.firstElementChild.textContent = "Draft changed elsewhere. Loading it will replace your edits.";
             updateNotice.hidden = false;
             apply.hidden = true;
@@ -1550,11 +1668,10 @@ window.RecipeMembership = (() => {
         function sameField(field) {
             return activeField && activeField.kind === field?.kind && activeField.id === field.id;
         }
-        function totalEditor(id) {
+        function totalEditor(id,focus = false) {
             const item = summaryFor(currentTotals.hidden ? totals : currentTotals,id)?.parentElement;
             if (!item) return;
-            item.open = true;
-            const binding = lineEditors.get(item)();
+            const binding = lineEditors.get(item)(focus || item.open || preferences.rowOpen(id),true);
             return {item,binding};
         }
         function showField(field) {
@@ -1577,7 +1694,7 @@ window.RecipeMembership = (() => {
                     if (!editor) return;
                     activeField = editor.binding;
                     activeField.mirrored = true;
-                    editor.item.scrollIntoView({block:"nearest"});
+                    if (editor.item.open) editor.item.scrollIntoView({block:"nearest"});
                 }
                 // The current apply token doesn't include unfinished text.
                 activeField.wasDisabled = apply.disabled;
@@ -1587,18 +1704,31 @@ window.RecipeMembership = (() => {
         }
         function showRemoteFields() {
             showField(sharedDraft?.state.field);
-            if (pendingCursor !== undefined) receiveCursor(pendingCursor);
+            receiveViewport(pendingCursor,pendingScroll);
         }
-        function receiveCursor(cursor) {
-            if (pendingCart || queuedCursor !== undefined || queuedDraft !== undefined || composing ||
+        function receiveViewport(cursor,scroll) {
+            if (!snapshot?.cart_basis || pendingCart || queuedCursor !== undefined || queuedDraft !== undefined || composing ||
                 controller.signal.aborted || !dialog.open || content.inert || !recipes.length) return;
-            pendingCursor = undefined;
-            if (cursor?.id === cursorId) return;
-            if (cursor && (cursor.basis !== snapshot.cart_basis || cursor.draft_id !== (sharedDraft?.id || null))) return;
             if (reviewingRemote || document.hidden) {
                 pendingCursor = cursor;
+                pendingScroll = scroll;
                 return;
             }
+            pendingCursor = pendingScroll = undefined;
+            const matches = value => value === null || (value && value.basis === snapshot.cart_basis &&
+                value.draft_id === (sharedDraft?.id || null));
+            if (cursor?.id !== cursorId && matches(cursor)) receiveCursor(cursor);
+            // Focus may scroll an editor into view. An explicit scroll made
+            // after that edit wins, including when reopening on another device.
+            if (queuedScroll === undefined && scroll?.id !== scrollId && matches(scroll)) {
+                scrollId = scroll?.id;
+                if (scroll) restoreScroll(content,scroll);
+            }
+            // Scroll events are asynchronous, including those from focus and
+            // scrollIntoView. Don't send our own restoration back to a peer.
+            lastScrollTop = content.scrollTop;
+        }
+        function receiveCursor(cursor) {
             cursorId = cursor?.id;
             const adding = cursor?.field === "ingredient" || cursor?.field === "amount";
             if (!adding && activeField?.matches({kind:"add",name:"",value:""})) clearField();
@@ -1610,7 +1740,7 @@ window.RecipeMembership = (() => {
                     if (!activeField && !tools.hidden) showField({kind:"add",name:"",value:""});
                     input = tools.querySelector('[data-cart-cursor="' + cursor.field + '"]');
                 } else if (cursor.field === "total") {
-                    input = totalEditor(cursor.item)?.item.querySelector('[data-cart-cursor="total"]');
+                    input = totalEditor(cursor.item,true)?.item.querySelector('[data-cart-cursor="total"]');
                 } else if (cursor.field === "servings") {
                     input = quantity.querySelector('[data-cart-cursor="servings"]');
                 }
@@ -1651,7 +1781,7 @@ window.RecipeMembership = (() => {
                 return;
             }
             // A position from the old text cannot be applied to a newer draft.
-            queuedCursor = undefined;
+            queuedCursor = queuedScroll = undefined;
             sharedDraft = draft;
             const controls = state || {action:"skip",quantity:chosen[0].quantity};
             if (!samePreview || prior?.kind === "servings") {
@@ -1691,12 +1821,15 @@ window.RecipeMembership = (() => {
                 if (pendingCart && !pendingCart.draftConflict) {
                     pendingCart.draft = data.draft;
                     pendingCart.cursor = data.cursor;
+                    pendingCart.scroll = data.scroll;
                     return;
                 }
                 receiveDraft(data.draft);
-                if (pendingCart) pendingCart.cursor = data.cursor;
-                else receiveCursor(data.cursor);
-                if (queuedDraft !== undefined || queuedCursor !== undefined) flushDraft();
+                if (pendingCart) {
+                    pendingCart.cursor = data.cursor;
+                    pendingCart.scroll = data.scroll;
+                } else receiveViewport(data.cursor,data.scroll);
+                if (queuedDraft !== undefined || queuedCursor !== undefined || queuedScroll !== undefined) flushDraft();
                 return;
             }
             pendingCart = data;
@@ -1722,8 +1855,6 @@ window.RecipeMembership = (() => {
             const membershipChanged = row.cart.direct !== data.cart.direct || row.cart.planned !== data.cart.planned ||
                 row.quantity !== data.cart.quantity;
             const scroll = content.scrollTop;
-            const expandedRows = new Set([...currentTotals.querySelectorAll("details[open][data-quantity-id]")]
-                .map(item => item.dataset.quantityId));
             const focused = document.activeElement;
             const focusedId = focused?.closest("[data-quantity-id]")?.dataset.quantityId;
             const focusedLabel = focused?.getAttribute("aria-label");
@@ -1731,6 +1862,7 @@ window.RecipeMembership = (() => {
             pendingCart = null;
             sharedDraft = null;
             queuedDraft = queuedCursor = pendingCursor = cursorId = lastPosition = undefined;
+            queuedScroll = pendingScroll = scrollId = undefined;
             clearTimeout(draftTimer);
             clearField();
             updateNotice.hidden = true;
@@ -1766,7 +1898,7 @@ window.RecipeMembership = (() => {
                 status.textContent = "This recipe is no longer in your cart.";
             } else {
                 configureRecipe(row);
-                renderCurrent(expandedRows);
+                renderCurrent();
                 review({remote:true});
                 receiveDraft(data.draft);
             }
@@ -1781,7 +1913,7 @@ window.RecipeMembership = (() => {
                 dialog.querySelector("header [data-close]").focus({preventScroll:true});
             restoringCursor = false;
             lastPosition = JSON.stringify(position());
-            receiveCursor(data.cursor);
+            receiveViewport(data.cursor,data.scroll);
             if (membershipChanged) onSaved?.([row.url]);
         }
         if (showDetails) {
@@ -1802,6 +1934,7 @@ window.RecipeMembership = (() => {
             dialog.addEventListener("close",flushDraft,{once:true});
             if (snapshot.cart_basis && "cursor" in snapshot) {
                 const options = {signal:controller.signal};
+                content.addEventListener("scroll",rememberScroll,{...options,passive:true});
                 for (const event of ["focusin","input","select","keyup","pointerup"])
                     dialog.addEventListener(event,rememberCursor,options);
                 document.addEventListener("selectionchange",rememberCursor,options);
@@ -1813,12 +1946,13 @@ window.RecipeMembership = (() => {
                 },options);
                 document.addEventListener("visibilitychange",() => {
                     if (document.hidden) flushDraft();
-                    else if (pendingCursor !== undefined) receiveCursor(pendingCursor);
+                    else receiveViewport(pendingCursor,pendingScroll);
                 },options);
             }
             cancel.onclick = () => {
-                if (!pendingCart && snapshot.cart_basis) {
-                    queuedDraft = queuedCursor = null;
+                // In review-only mode this button is Close, just like the X.
+                if (!apply.hidden && !pendingCart && snapshot.cart_basis) {
+                    queuedDraft = queuedCursor = queuedScroll = null;
                     flushDraft();
                 }
                 dialog.close();
@@ -1834,7 +1968,7 @@ window.RecipeMembership = (() => {
                 const applied = payload(edits);
                 const result = await send("apply", {recipes:applied, token}, edits);
                 sharedDraft = null;
-                queuedDraft = queuedCursor = undefined;
+                queuedDraft = queuedCursor = queuedScroll = undefined;
                 preferences.saveSelection([]);
                 dialog.close();
                 for (const badge of document.querySelectorAll("[data-shopping-list-count]")) badge.textContent = result.list_count;
@@ -1854,7 +1988,7 @@ window.RecipeMembership = (() => {
         review({remote:true});
         if (showDetails) {
             receiveDraft(snapshot.draft);
-            receiveCursor(snapshot.cursor);
+            receiveViewport(snapshot.cursor,snapshot.scroll);
         }
     }
 

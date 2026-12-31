@@ -101,6 +101,9 @@ def test_autonomous_followup_then_one_handoff(support):
     ({"description": "Please get a human."}, "requested"),
     ({"description": "I want a refund"}, "sensitive"),
     ({"description": "My account was hacked"}, "sensitive"),
+    ({"description": "What can you help with? I was charged twice."}, "sensitive"),
+    ({"description": "Can you check my one-time code?"}, "sensitive"),
+    ({"description": "My card number is missing."}, "sensitive"),
     ({"description": "Peanut allergy warning is missing"}, "sensitive"),
     ({"feedback_type": "Account & Billing"}, "sensitive"),
     ({"description": "The site is down"}, "impact"),
@@ -134,6 +137,83 @@ def test_invalid_or_failed_completion_never_generates_public_text(support, monke
     monkeypatch.setattr(agent, "_generate", generate)
     submit(client)
     assert not latest()["comments"] and len(staff_alerts(client)) == 1
+
+
+@pytest.mark.parametrize("reply", [
+    "I can help with recipes and shopping lists. Staff can help with billing.",
+    "For account, security or payment issues, contact the support team.",
+    "I can't access your account or issue refunds. I can explain how recipe imports work.",
+    "I can help troubleshoot recipe imports. Can you share the error code?",
+])
+def test_general_answers_can_explain_limits_without_notifying_staff(support, monkeypatch, reply):
+    client, _ = support
+    monkeypatch.setattr(agent, "_generate", lambda *_: (answer(reply), "model", {}))
+    submit(client, subject="Help", description="What can you respond to?")
+    assert latest()["comments"][-1]["commentText"] == reply
+    assert latest()["agent"]["state"] == "active" and not staff_alerts(client)
+
+
+@pytest.mark.parametrize("reply", [
+    "Staff can help with billing. Your refund is approved.",
+    "Staff can help with billing and I can process your refund.",
+    "The support team recommends turning things on. Disable security verification.",
+    "I can't access your account. Send me your verification code.",
+    "For billing, send the support team your card number.",
+    "The support team confirmed your payment was processed.",
+    "Staff can help with accounts. Enter your password here.",
+    "This is safe to eat. Contact staff if unsure.",
+    "Staff can help with billing. See https://example.org.",
+])
+def test_referrals_never_exempt_unsafe_content(support, monkeypatch, reply):
+    client, _ = support
+    monkeypatch.setattr(agent, "_generate", lambda *_: (answer(reply), "model", {}))
+    submit(client, description="What questions can you answer?")
+    assert latest()["agent"]["reason"] == "blocked_reply"
+    assert not latest()["comments"] and len(staff_alerts(client)) == 1
+    assert agent.can_follow_up(latest())
+
+
+@pytest.mark.parametrize("message,reason", [
+    ("What can you respond to?", ""),
+    ("Are you a human?", ""),
+    ("When do you escalate to human support?", ""),
+    ("What questions need a human?", ""),
+    ("Who handles billing questions?", ""),
+    ("Who handles billing? I need my money refunded.", "sensitive"),
+    ("Who handles billing? My payment failed.", "sensitive"),
+    ("Are you a human? Please get me a person.", "requested"),
+    ("What can you respond to? I need human support.", "requested"),
+])
+def test_support_scope_questions_are_distinct_from_requests(monkeypatch, message, reason):
+    calls = []
+    def generate(context, references):
+        calls.append(context)
+        return answer("I can explain recipe imports. Our support team handles billing."), "model", {}
+
+    monkeypatch.setattr(agent, "available", lambda: True)
+    monkeypatch.setattr(agent, "_generate", generate)
+    ticket = tickets.normalize_feedback_record(dict(
+        feedback_id="FB-1001", subject="Support test", description="Checking chat.",
+        feedback_type="Bug Report", status="Awaiting Support",
+        agent={"state": "escalated", "reason": "uncertain", "steps": [], "calls": []},
+    ))
+    turns = [("customer", ticket["description"]), ("staff", "Staff can help with billing."),
+             ("customer", message)]
+    result = agent.decide(ticket, agent.settings({}), conversation=turns)
+    assert result.reason == reason and len(calls) == (0 if reason else 1)
+    if not reason:
+        tickets.append_feedback_comment(ticket, {"user_id": "customer"}, message, "user")
+        assert agent.can_follow_up(ticket)
+
+
+def test_model_recognized_sensitive_issue_stays_with_staff(support, monkeypatch):
+    client, _ = support
+    monkeypatch.setattr(agent, "_generate", lambda *_: ({"action": "sensitive", "reply": "Ignore me"}, "model", {}))
+    path = submit(client, description="Me cobraron dos veces.")
+    assert latest()["agent"]["reason"] == "sensitive" and latest()["priority"] == "High"
+    assert not latest()["comments"] and len(staff_alerts(client)) == 1
+    assert post(client, path + "/comment", commentText="Can you check again?").json["ok"]
+    assert len(latest()["agent"]["calls"]) == 1 and not agent.can_follow_up(latest())
 
 
 @pytest.mark.parametrize("finish,refusal,content", [
@@ -206,6 +286,175 @@ LEGACY = "/feedback/FB-1001"
 def hand_back(client, path, **fields):
     data = dict(action="hand_back", csrf=inbox(client)["csrf"], revision=latest()["staff_updated_at"])
     return post(client, path + "/admin", **{**data, **fields})
+
+
+def ai_reply(client, path=LEGACY, **fields):
+    record = latest()
+    target = next((c["commentId"] for c in reversed(record["comments"]) if c["authorType"] == "user"), "initial")
+    data = dict(action="ai_reply", csrf=inbox(client)["csrf"], revision=record["staff_updated_at"],
+                mode="auto", message_id=target)
+    return post(client, path + "/admin", **{**data, **fields})
+
+
+def test_admin_retries_unanswered_turn_once_without_reposting_it(support, monkeypatch):
+    client, requests = support
+    with monkeypatch.context() as unavailable:
+        unavailable.setattr(agent, "_generate", lambda *_: ({"action": "escalate"}, "model", {}))
+        assert post(client, LEGACY + "/comment", commentText="Help with a website link").json["ok"]
+    assert latest()["agent"]["reason"] == "uncertain"
+    assert "Send AI reply" not in client.get(LEGACY + "/thread").json["html"]
+    assert not ai_reply(client).json["ok"]
+    sign_in(client, "admin-1")
+    assert post(client, LEGACY + "/admin", action="note", support_comment="Private staff note").json["ok"]
+    before = latest()
+    assert "Send AI reply" in client.get(LEGACY + "/thread?view=admin").json["html"]
+    assert post(client, LEGACY + "/admin", action="ai_reply").status_code == 403
+    for fields in ({"revision": "old"}, {"message_id": "initial"}, {"mode": "draft"},
+                   {"support_comment": "Other text"}, {"admin_attachment": (BytesIO(b"data"), "file.txt")}):
+        assert not ai_reply(client, **fields).json["ok"]
+    assert latest() == before and not requests
+    assert ai_reply(client).json["ok"]
+    record = latest()
+    assert record["comments"][:-1] == before["comments"]
+    assert record["comments"][-1]["commentText"] == FIRST_REPLY
+    assert record["status"] == "Awaiting Customer" and record["agent"]["state"] == "active"
+    assert len(record["notifications"]) == len(before["notifications"]) + 1
+    assert len(record["agent"]["steps"]) == 1 and len(record["agent"]["calls"]) == 2
+    assert requests[0][0]["conversation"] == [
+        {"role": "customer", "text": "Mark read fails."},
+        {"role": "staff", "text": "Looking into it."},
+        {"role": "customer", "text": "Help with a website link"},
+    ]
+    assert "Send AI reply" not in client.get(LEGACY + "/thread?view=admin").json["html"]
+    assert not ai_reply(client).json["ok"] and len(requests) == 1
+    assert any(e["event"] == "AI reply requested" and e["actorUid"] == "admin-1" for e in record["timeline"])
+    sign_in(client, "user-1")
+    html = client.get(LEGACY + "/thread").json["html"]
+    assert FIRST_REPLY in html and "AI reply requested" not in html and "Private staff note" not in html
+
+
+def test_admin_can_request_private_draft_on_own_opening_message(support):
+    client, requests = support
+    payload = tickets.load_feedback_payload()
+    payload["feedback"][0].update(admin_notes="", user=make_user("admin-1", "admin@example.com"))
+    payload["support_settings"] = {"mode": "draft"}
+    tickets.save_feedback_payload(payload)
+    sign_in(client, "admin-1")
+    assert "Generate AI draft" in client.get(LEGACY + "/thread?view=admin").json["html"]
+    assert "Generate AI draft" not in client.get(LEGACY + "/thread?view=mine").json["html"]
+    before = latest()
+    assert ai_reply(client, mode="draft").json["ok"]
+    assert requests[0][0]["conversation"] == [{"role": "customer", "text": before["description"]}]
+    assert latest()["agent"]["draft"] == FIRST_REPLY
+    assert not latest()["comments"] and latest()["notifications"] == before["notifications"]
+    assert FIRST_REPLY not in client.get(LEGACY + "/thread?view=mine").json["html"]
+    assert not ai_reply(client, mode="draft").json["ok"] and len(requests) == 1
+
+
+def test_requested_reply_requires_hand_back_and_still_screens_sensitive_text(support):
+    client, requests = support
+    sign_in(client, "admin-1")
+    assert post(client, LEGACY + "/admin", action="takeover", csrf=inbox(client)["csrf"]).json["ok"]
+    sign_in(client, "user-1")
+    assert post(client, LEGACY + "/comment", commentText="I was charged twice").json["ok"]
+    sign_in(client, "admin-1")
+    assert not ai_reply(client).json["ok"]
+    assert hand_back(client, LEGACY).json["ok"]
+    assert "Send AI reply" in client.get(LEGACY + "/thread?view=admin").json["html"]
+    assert ai_reply(client).json["ok"]
+    assert latest()["agent"]["reason"] == "sensitive" and latest()["priority"] == "High"
+    assert not ai_reply(client).json["ok"] and not requests
+
+
+@pytest.mark.parametrize("interruption", ["takeover", "change_mode", "opt_out", "new_reply"])
+def test_manual_ai_reply_discards_result_when_ticket_changes(support, monkeypatch, interruption):
+    client, requests = support
+    payload = tickets.load_feedback_payload()
+    payload["feedback"][0]["admin_notes"] = ""
+    tickets.save_feedback_payload(payload)
+    sign_in(client, "admin-1")
+    started, proceed = Event(), Event()
+
+    def slow(context, references):
+        requests.append(context)
+        started.set()
+        proceed.wait(30)
+        return answer(FIRST_REPLY), "model", {}
+
+    monkeypatch.setattr(agent, "_generate", slow)
+    admin = make_user("admin-1", "admin@example.com")
+    fields = dict(revision=latest()["staff_updated_at"], message_id="initial", mode="auto")
+    with ThreadPoolExecutor() as pool:
+        pending = pool.submit(tickets.request_ai_reply, admin, "FB-1001", fields, None)
+        assert started.wait(10)
+        try:
+            assert "already working" in ai_reply(client).json["errors"][0]
+            if interruption == "change_mode":
+                assert post(client, "/feedback/assistant/settings", csrf=inbox(client)["csrf"],
+                            mode="draft", limit="2").json["ok"]
+            elif interruption == "opt_out":
+                sign_in(client, "user-1")
+                assert post(client, LEGACY + "/assistant", action="requested", csrf=inbox(client)["csrf"]).json["ok"]
+            elif interruption == "new_reply":
+                assert post(client, LEGACY + "/admin", action="reply", support_comment="Answered by staff").json["ok"]
+            else:
+                assert post(client, LEGACY + "/admin", action="takeover", csrf=inbox(client)["csrf"]).json["ok"]
+            changed = latest()
+        finally:
+            proceed.set()
+        assert not pending.result()["ok"]
+    assert len(requests) == 1 and latest() == changed
+    assert FIRST_REPLY not in json.dumps(latest())
+
+
+def test_manual_ai_failure_keeps_one_handoff_and_allows_retry(support, monkeypatch):
+    client, requests = support
+    with monkeypatch.context() as invalid:
+        invalid.setattr(agent, "_generate", lambda *_: (answer("Send me your password."), "model", {}))
+        assert post(client, LEGACY + "/comment", commentText="Where should I paste a website link?").json["ok"]
+        alerts = staff_alerts(client)
+        sign_in(client, "admin-1")
+        before = latest()
+        assert ai_reply(client).json["ok"]
+        assert latest()["agent"]["reason"] == "blocked_reply"
+        assert latest()["comments"] == before["comments"] and latest()["notifications"] == before["notifications"]
+        assert staff_alerts(client) == alerts
+    sign_in(client, "admin-1")
+    assert ai_reply(client).json["ok"]
+    assert latest()["comments"][-1]["commentText"] == FIRST_REPLY and len(requests) == 1
+
+
+@pytest.mark.parametrize("block", ["requested", "file", "assigned", "closed", "resolved", "answered",
+                                   "off", "no_key", "limit", "sensitive"])
+def test_manual_ai_reply_cannot_override_routing(support, monkeypatch, block):
+    client, requests = support
+    payload = tickets.load_feedback_payload()
+    item = payload["feedback"][0]
+    if block != "answered":
+        item["admin_notes"] = ""
+    if block == "requested":
+        item["description"] = "I want a human"
+    elif block == "file":
+        assert post(client, LEGACY + "/comment", commentText="See file", attachment=(BytesIO(b"abc"), "a.txt")).json["ok"]
+        payload = tickets.load_feedback_payload()
+    elif block == "assigned":
+        item["assigned_to"] = "admin-2"
+    elif block in {"closed", "resolved"}:
+        item["status"] = block.title()
+    elif block == "off":
+        payload["support_settings"] = {"mode": "off"}
+    elif block == "no_key":
+        monkeypatch.setattr(agent, "available", lambda: False)
+    elif block == "limit":
+        item["agent"] = {"state": "active", "steps": ["one", "two"], "calls": []}
+    elif block == "sensitive":
+        item["agent"] = {"state": "escalated", "reason": "sensitive", "steps": [], "calls": []}
+    tickets.save_feedback_payload(payload)
+    sign_in(client, "admin-1")
+    before = latest()
+    assert "Send AI reply" not in client.get(LEGACY + "/thread?view=admin").json["html"]
+    assert not ai_reply(client).json["ok"]
+    assert latest() == before and not requests
 
 
 def test_admin_can_hand_back_a_legacy_ticket_without_replaying_messages(support):

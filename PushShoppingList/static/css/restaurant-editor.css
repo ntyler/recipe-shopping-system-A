@@ -196,6 +196,111 @@ html[data-app-resolved-theme="light"] [data-restaurant-edit-modal] .recipe-edit-
 }
 [data-r-panel] h3 svg, .rs-usage > svg { width: 1.2em; height: 1.2em; color: var(--rs-accent); }
 [data-r-panel=overview] { grid-template-columns: minmax(0, 48fr) minmax(0, 52fr); gap: var(--rs-pad); }
+.rs-autofill {
+    grid-column: 1 / -1;
+    min-width: 0;
+    padding: 14px 18px;
+    border: 1px solid var(--rs-rule);
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--rs-accent) 5%, var(--rs-field));
+    font-size: 15px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+.rs-scan-heading, .rs-scan-meta, .rs-scan-feedback, [data-r-branches] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px 14px;
+}
+.rs-scan-heading strong { font-size: 18px; color: var(--rs-ink); }
+.rs-scan-heading span, .rs-scan-meta, .rs-finding small { color: var(--rs-subtle); }
+.rs-scan-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) repeat(4, auto);
+    gap: 8px;
+    margin: 10px 0 8px;
+}
+[data-restaurant-edit-form] .rs-autofill button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: auto;
+    gap: 7px;
+    padding: 8px 14px;
+    margin: 0;
+    min-height: 40px;
+    font-size: 15px;
+    line-height: 1.25;
+    font-weight: 650;
+    color: var(--rs-ink);
+    background: var(--rs-field);
+    border: 1px solid var(--rs-outline);
+    border-radius: 8px;
+}
+[data-restaurant-edit-form] .rs-autofill [data-r-scan] {
+    background: var(--rs-accent);
+    color: var(--rs-field);
+    border-color: transparent;
+}
+.rs-autofill button svg { flex: none; width: 18px; height: 18px; }
+.rs-scan-meta { justify-content: space-between; font-size: 13px; }
+[data-restaurant-edit-form] [data-r-panel] .rs-scan-meta label:not(.recipe-edit-restaurant-ordering-active) {
+    flex-direction: row;
+    align-items: center;
+    font-size: 13px;
+    font-weight: 500;
+}
+[data-restaurant-edit-form] .rs-scan-meta label:has([data-r-enrich]) { width: auto; max-width: 100%; }
+[data-restaurant-edit-form] .rs-autofill input[type=checkbox][data-r-enrich] {
+    margin: 0;
+    flex: 0 0 17px;
+    width: 17px;
+    min-width: 17px;
+    min-height: 17px;
+    height: 17px;
+    accent-color: var(--rs-accent);
+}
+.rs-scan-feedback { color: var(--rs-accent); justify-content: space-between; }
+.rs-scan-feedback:has([data-r-result]:not(:empty)), [data-r-branches] { margin-top: 8px; }
+[data-restaurant-edit-form] .rs-autofill details { padding: 0; margin: 4px 0 0; }
+.rs-autofill [data-r-duplicate], .rs-autofill [data-error], .rs-autofill [data-low] { color: var(--rs-warn); }
+.rs-autofill [data-r-duplicate] { margin: 6px 0 0; }
+.rs-finding {
+    display: grid;
+    grid-template-columns: minmax(125px, 1fr) minmax(0, 2fr) minmax(110px, 1fr) 115px;
+    border-top: 1px solid var(--rs-rule);
+    padding: 9px 0;
+    gap: 5px 12px;
+    align-items: center;
+}
+.rs-finding > span { white-space: pre-line; }
+.rs-finding small { display: block; font-size: 13px; }
+.rs-autofill summary { padding: 4px 0; }
+@media (min-width: 801px) {
+    [data-restaurant-edit-form] [data-r-panel=overview] {
+        row-gap: 20px;
+        --rs-gap: 12px;
+        --rs-control: 42px;
+    }
+    [data-restaurant-edit-form] [data-r-panel=overview] .recipe-edit-restaurant-primary-column { row-gap: 13px; }
+    [data-restaurant-edit-form] [data-r-panel=overview] label:has(:is([data-restaurant-edit-field="restaurant_website_url"], [data-restaurant-edit-field="source_menu_url"])) { grid-column: auto; }
+    [data-restaurant-edit-form] .rs-location-preview { min-height: 98px; }
+}
+@media (max-width: 1040px) {
+    .rs-scan-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .rs-scan-actions [data-r-source] { grid-column: span 2; }
+}
+@media (max-width: 680px) {
+    .rs-autofill { padding: 12px; }
+    .rs-scan-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+    .rs-scan-actions [data-r-source] { grid-column: 1 / -1; }
+    [data-restaurant-edit-form] .rs-autofill button { min-height: 44px; padding-inline: 8px; font-size: 14px; }
+    .rs-finding { grid-template-columns: minmax(0, 1fr) auto; }
+    .rs-finding > span { grid-row: 2; grid-column: 1 / -1; }
+    .rs-finding > small { grid-column: 1 / -1; }
+    .rs-finding > button { grid-row: 1; grid-column: 2; }
+}
 [data-r-panel] :is(.recipe-edit-restaurant-primary-column, .rs-location) {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

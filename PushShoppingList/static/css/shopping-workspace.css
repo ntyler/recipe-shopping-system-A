@@ -198,6 +198,7 @@
     }
     #shopCart .shop-cart-header > [data-shop=close],
     #shopCart .shop-recipes [data-shop=remove-recipe],
+    #shopCart .shop-recipes .shop-ingredient-icon,
     #shopCart .shop-recipe-servings .shop-step > * { width:44px; height:44px; padding:0; }
     #shopCart .shop-cart-picker { position:relative; grid-column:1/-1; }
     #shopCart .shop-cart-picker:focus-within { outline:2px solid currentColor; outline-offset:3px; }
@@ -232,7 +233,7 @@
     #shopCart .shop-selection-total [data-shop=review-selections] { color:var(--app-text); border:var(--shop-line); }
     #shopCart .shop-selection-total [data-shop=review-selections]:hover { border-color:var(--shop-accent); }
     #shopCart .shop-view-switch { grid-column:1/-1; width:100%; }
-    #shopCart :is(.shop-list-actions,.st-switch,.pb-display) {
+    #shopCart :is(.shop-list-actions,.shop-recipe-actions,.st-switch,.pb-display) {
         display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px;
     }
     #shopCart .shop-list-actions { flex:none; padding:10px 18px 0; }
@@ -269,13 +270,7 @@
     }
     #shopCart .shop-recipes a:hover { color:var(--shop-accent); text-decoration:underline; }
     #shopCart .shop-recipes small { margin-top:3px; }
-    #shopCart [data-shop=recipe-ingredients] {
-        display:flex; align-items:center; gap:4px; padding:4px 0; min-height:28px; border:0;
-        background:none; color:var(--app-muted); font-size:.85rem; font-weight:500; text-align:left;
-    }
-    #shopCart [data-shop=recipe-ingredients]:is(:hover,[aria-expanded=true]) { color:var(--shop-accent); }
-    #shopCart [data-shop=recipe-ingredients] svg { width:15px; height:15px; transform:rotate(90deg); color:var(--shop-accent); }
-    #shopCart [data-shop=recipe-ingredients][aria-expanded=true] svg { transform:rotate(-90deg); }
+    #shopCart [data-shop=recipe-ingredients] { grid-column:1/-1; width:100%; text-align:left; }
     #shopCart .shop-recipe-changes {
         grid-column:1/-1; display:flex; flex-wrap:wrap; gap:6px; margin-top:-6px;
     }
@@ -303,20 +298,17 @@
         border-top:var(--shop-line);
     }
     #shopCart .shop-recipe-ingredients dd {
-        display:flex; align-items:center; gap:3px; margin:0; max-width:66%;
+        display:flex; align-items:center; gap:6px; margin:0; max-width:66%;
         text-align:right; font-weight:650; font-variant-numeric:tabular-nums;
     }
-    #shopCart .shop-recipe-ingredients button {
+    #shopCart .shop-recipe-ingredients button:where(:not(.le-accent)) {
         display:flex; align-items:center; justify-content:center; gap:7px; padding:5px;
         border:0; background:none; text-align:right; font:inherit; overflow-wrap:anywhere;
     }
     #shopCart .shop-recipe-ingredients button:hover { background:var(--app-primary-soft); }
     #shopCart .shop-recipe-ingredients svg { width:16px; height:16px; flex:none; }
-    #shopCart .shop-recipe-actions { display:flex; justify-content:space-between; gap:6px; flex-wrap:wrap; }
-    #shopCart .shop-recipe-actions button { min-height:40px; font-weight:650; }
-    #shopCart .shop-recipe-actions [data-shop=ingredient-add] { color:var(--shop-accent); }
-    #shopCart .shop-recipe-actions [data-shop=recipe-reset] { color:var(--app-muted); }
-    #shopCart .shop-recipe-actions [data-shop=recipe-reset]:hover { color:var(--app-text); }
+    #shopCart .shop-recipe-actions:not(.shop-reset-selection) { padding-block:6px; }
+    #shopCart .shop-recipe-actions .le-accent { padding-inline:4px; text-align:center; }
     #shopCart .shop-reset-choice {
         display:flex; align-items:center; gap:7px; min-height:36px; cursor:pointer;
     }
@@ -410,10 +402,11 @@
         box-shadow:-6px 0 var(--app-primary-soft),6px 0 var(--app-primary-soft);
     }
     #shopCart .shop-recipes:not([data-recipe-review]) :is(.shop-review-portion,.shop-review-amount),
-    #shopCart [data-recipe-review] :is(button,.shop-recipe-servings,.shop-recipe-changes,.shop-recipe-actions,.shop-reset-tools) {
+    #shopCart [data-recipe-review=changes] .shop-review-amount,
+    #shopCart [data-recipe-review] :is(button:not([data-shop=ingredient-reset]),.shop-recipe-servings,.shop-recipe-changes,.shop-recipe-actions,.shop-reset-tools) {
         display:none;
     }
-    #shopCart [data-recipe-review=changes] [data-shop=ingredient-reset] { display:flex; }
+    #shopCart [data-recipe-review=changes] button[data-shop=ingredient-quantity] { display:flex; }
     #shopCart .shop-recipes[data-recipe-review] li {
         grid-template-columns:32px minmax(0,1fr); gap:6px 10px; padding-block:9px;
     }
@@ -436,9 +429,11 @@
         #shopCart [data-recipe-review] { padding-bottom:env(safe-area-inset-bottom); }
     }
     #shopCart .shop-reset-selection {
-        position:sticky; top:0; z-index:1; align-items:center; row-gap:0;
+        display:flex; justify-content:space-between; flex-wrap:wrap; gap:0 6px;
+        position:sticky; top:0; z-index:1; align-items:center;
         background:color-mix(in srgb,var(--shop-accent) 6%,var(--shop-panel));
     }
+    #shopCart .shop-reset-selection button { min-height:40px; font-weight:650; }
     #shopCart .shop-reset-selection [data-shop=recipe-selection-clear] { color:var(--app-muted); }
     #shopCart .shop-reset-selection [data-shop=recipe-selection-reset] { color:var(--shop-accent); }
     #shopCart .shop-reset-selection small { flex-basis:100%; margin:0 5px 6px; }
@@ -472,9 +467,8 @@
         margin-left:auto; color:var(--shop-accent); min-height:34px; gap:4px; flex:none;
     }
     #shopCart .shop-ingredient-change svg { width:14px; height:14px; }
-    #shopCart [data-shop=ingredient-quantity] svg { color:var(--shop-accent); }
-    #shopCart [data-shop=ingredient-remove] { color:var(--app-muted); width:36px; flex:none; }
-    #shopCart [data-shop=ingredient-remove]:hover { color:var(--app-danger); background:color-mix(in srgb,var(--app-danger) 9%,transparent); }
+    #shopCart .shop-recipe-ingredients [data-shop=ingredient-quantity] { min-width:0; padding:0; gap:6px; }
+    #shopCart .shop-ingredient-icon { flex:none; }
     #shopCart .shop-unspecified { color:var(--app-muted); font-weight:450; font-size:.88rem; }
     #shopCart .shop-recipe-servings {
         grid-column:3; grid-row:1; display:flex; align-items:center; flex-direction:column; gap:4px;
@@ -510,6 +504,8 @@
     }
     @container (max-width:312px) {
         #shopCart .shop-recipe-servings { grid-column:1/-1; }
+        #shopCart .shop-recipe-actions:not(.shop-reset-selection) { margin-inline:-6px; }
+        #shopCart .shop-recipe-actions .le-accent { padding-inline:2px; gap:4px; letter-spacing:-.015em; }
     }
     @media (pointer:coarse) {
         #shopCart .shop-recipes li { grid-template-columns:52px minmax(0,1fr) auto; gap:5px 10px; }
@@ -518,7 +514,6 @@
             grid-column:1/-1; grid-row:2; flex-direction:row; justify-content:space-between; flex-wrap:wrap;
             font-size:.875rem;
         }
-        #shopCart [data-shop=recipe-ingredients] { min-height:44px; }
         #shopCart .shop-recipe-servings input { font-size:1rem; }
     }
     @media (max-height:550px) {
@@ -1216,11 +1211,12 @@
 #shopCart .pb-display input:not(:checked) + svg circle { display:none; }
 #shopCart .shop-place > span { flex:1; min-width:0; text-align:left; overflow-wrap:anywhere; }
 #shopCart .shop-place b { font-weight:inherit; margin-inline-end:4px; }
-#shopCart :is(.shop-cart-picker,.le-tools summary,.shop-pantry-filter,.shop-place)::after {
+#shopCart :is(.shop-cart-picker,.le-tools summary,.shop-pantry-filter,.shop-place,[data-shop=recipe-ingredients])::after {
     content:''; width:7px; height:7px; border:solid currentColor; border-width:0 2px 2px 0;
     transform:rotate(45deg); margin:0 4px 4px auto; pointer-events:none;
 }
-#shopCart .le-tools[open] summary::after { transform:rotate(225deg); margin-bottom:-4px; }
+#shopCart .le-tools[open] summary::after,
+#shopCart [data-shop=recipe-ingredients][aria-expanded=true]::after { transform:rotate(225deg); margin-bottom:-4px; }
 #shopCart .le-tools button { width:100%; margin-top:6px; }
 #shopCart .le-panel :is(button,input,select,textarea,summary) { font-size:1rem; min-height:44px; box-sizing:border-box; }
 #shopCart .le-panel :is(input,select,textarea) {

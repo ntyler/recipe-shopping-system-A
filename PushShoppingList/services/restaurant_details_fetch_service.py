@@ -118,8 +118,8 @@ CURRENT_FIELD_KEYS = {
     "hours_notes": ("hours_notes", "restaurant_hours_notes"),
     "current_status": ("current_status", "restaurant_current_status"),
     "image_url": ("logo_url", "restaurant_logo_url", "logo"),
-    "rating": ("rating", "restaurant_rating"),
-    "rating_count": ("rating_count", "restaurant_rating_count"),
+    "rating": ("public_rating", "restaurant_public_rating"),
+    "rating_count": ("public_rating_count", "restaurant_public_rating_count", "rating_count", "restaurant_rating_count"),
     "online_payment": ("online_payment_available", "online_payment", "restaurant_online_payment_available"),
     "online_ordering": ("online_ordering_available", "online_ordering", "restaurant_online_ordering_available"),
     "pickup": ("pickup_available", "pickup", "restaurant_pickup_available"),
@@ -140,7 +140,7 @@ STORE_FIELD_KEYS = {
     "country": "country", "latitude": "latitude", "longitude": "longitude",
     "weekly_hours": "weekly_hours", "raw_hours_text": "raw_hours_data",
     "hours_notes": "hours_notes", "current_status": "current_status", "image_url": "logo_url",
-    "rating": "rating", "rating_count": "rating_count",
+    "rating": "public_rating", "rating_count": "public_rating_count",
     "online_payment": "online_payment_available", "online_ordering": "online_ordering_available",
     "pickup": "pickup_available", "delivery": "delivery_available",
     "reservations": "reservation_available", "rewards_promotions": "rewards_text",
@@ -190,7 +190,8 @@ def _public_http_url(value):
         parsed = urlparse(url)
     except ValueError as exc:
         raise RestaurantFetchError("invalid_url", "The restaurant URL is invalid.") from exc
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+    if (parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None
+            or "\\" in url or any(ord(c) < 32 for c in url)):
         raise RestaurantFetchError("invalid_url", "The restaurant URL must use HTTP or HTTPS.")
     hostname = parsed.hostname.casefold()
     if hostname == "localhost" or hostname.endswith(".localhost"):
@@ -220,7 +221,7 @@ def _robots_allowed(url):
             return cached[1]
     allowed = True
     try:
-        response = requests.get(robots_url, headers=menu_page_request_headers(), timeout=(3, 6))
+        response = requests.get(robots_url, headers=menu_page_request_headers(), timeout=(3, 6), allow_redirects=False)
         if response.ok:
             parser = RobotFileParser()
             parser.set_url(robots_url)
@@ -233,8 +234,8 @@ def _robots_allowed(url):
     return allowed
 
 
-def fetch_public_restaurant_page(url, force=False):
-    """Fetch bounded public HTML, validating redirects and honoring robots exclusions."""
+def fetch_public_restaurant_page(url, force=False, *, document_limit=0):
+    """Fetch bounded HTML or, for draft scans only, a supported image/PDF without caching its bytes."""
     current = _public_http_url(url)
     key = _cache_key(current)
     if not force:
@@ -268,16 +269,21 @@ def fetch_public_restaurant_page(url, force=False):
                 raise RestaurantFetchError("blocked", "The restaurant website blocked automated access.")
             response.raise_for_status()
             content_type = _clean(response.headers.get("content-type")).casefold()
-            if content_type and not any(kind in content_type for kind in ("html", "xhtml", "text/plain")):
+            document = document_limit and content_type.split(";")[0].strip() in {
+                "application/pdf", "image/png", "image/jpeg", "image/webp", "image/avif", "image/heic", "image/heif",
+            }
+            if content_type and not document and not any(kind in content_type for kind in ("html", "xhtml", "text/plain")):
                 raise RestaurantFetchError("unsupported", "The restaurant URL did not return a webpage.")
             chunks, size = [], 0
             for chunk in response.iter_content(chunk_size=65536):
                 if not chunk:
                     continue
                 size += len(chunk)
-                if size > MAX_RESPONSE_BYTES:
+                if size > (document_limit if document else MAX_RESPONSE_BYTES):
                     raise RestaurantFetchError("too_large", "The restaurant webpage was too large to inspect safely.")
                 chunks.append(chunk)
+            if document:
+                return b"".join(chunks), {"url": str(response.url or current), "content_type": content_type}
             html = b"".join(chunks).decode(response.encoding or "utf-8", errors="replace")
             metadata = {
                 "url": str(response.url or current), "retrieved_at": _now_iso(),
@@ -712,6 +718,8 @@ def _normalize_value(field, value):
         except (TypeError, ValueError):
             return None
         if field == "rating" and not 0 <= numeric <= 5:
+            return None
+        if field == "rating_count" and not (numeric.is_integer() and 0 <= numeric < 10**12):
             return None
         if field == "latitude" and not -90 <= numeric <= 90:
             return None

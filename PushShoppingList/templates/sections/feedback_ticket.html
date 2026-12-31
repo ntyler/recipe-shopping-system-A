@@ -9,7 +9,11 @@
 <form method="post" data-manage action="{{ url_for('feedback_bp.update_feedback_admin_route' if staff else 'feedback_bp.support_action_route', feedback_id=ticket) }}">
     <input type="hidden" name="csrf" value="{{ session.get('admin_csrf', '') }}">
     <input type="hidden" name="action" value="{{ action }}">
-    {% if action == "hand_back" %}<input type="hidden" name="revision" value="{{ feedback.sort_updated_at }}">{% endif %}
+    {% if action in ("hand_back", "ai_reply") %}<input type="hidden" name="revision" value="{{ feedback.sort_updated_at }}">{% endif %}
+    {% if action == "ai_reply" %}
+    <input type="hidden" name="message_id" value="{{ feedback.ai_reply_target }}">
+    <input type="hidden" name="mode" value="{{ 'draft' if feedback.draft_mode else 'auto' }}">
+    {% endif %}
     <button type="submit" class="{{ 'desk-primary' if primary else 'desk-secondary' }}">{{ label }}</button>
     <div class="desk-error" role="alert"></div>
 </form>
@@ -102,15 +106,26 @@
             </div>
             {% elif feedback.ai_followup or feedback.ai_state in ('active', 'escalated') %}
             <div class="desk-routing" data-routing="{{ feedback.ai_state or 'available' }}">
-                <strong>{{ svg_icon("sparkles" if feedback.ai_followup else "user") }}
-                    {% if feedback.ai_state == "escalated" %}Escalated to human support
-                    {% elif feedback.ai_state == "active" %}AI support
-                    {% elif feedback.ai_state == "ready" and staff %}AI will {{ "draft a reply to" if feedback.draft_mode else "review" }} the next customer message
-                    {% elif feedback.ai_state == "ready" %}AI will review your next message
-                    {% else %}AI may assist with your next message{% endif %}
-                </strong>
+                <div>
+                    <strong>{{ svg_icon("sparkles" if feedback.ai_followup else "user") }}
+                        {% if feedback.ai_state == "escalated" %}Escalated to human support
+                        {% elif feedback.ai_state == "active" %}AI support
+                        {% elif staff and feedback.ai_reply_target %}AI support available
+                        {% elif feedback.ai_state == "ready" and staff %}AI will {{ "draft a reply to" if feedback.draft_mode else "review" }} the next customer message
+                        {% elif feedback.ai_state == "ready" %}AI will review your next message
+                        {% else %}AI may assist with your next message{% endif %}
+                    </strong>
+                    {% if staff %}
+                    <div class="desk-sub" role="status" data-ai-outcome>{% if feedback.ai_reply_target %}{{ "Draft a private reply to" if feedback.draft_mode else "Reply now to" }} the latest customer message.{% endif %}</div>
+                    {% endif %}
+                </div>
                 {% if staff %}
+                <div class="desk-agent-actions">
+                    {% if feedback.ai_reply_target %}
+                    {{ agent_action("ai_reply", "Generate AI draft" if feedback.draft_mode else "Send AI reply", true) }}
+                    {% endif %}
                     {{ agent_action("takeover", "Take over ticket") }}
+                </div>
                 {% elif feedback.ai_followup or feedback.ai_state == "active" %}
                     {{ agent_action("requested", "Request human support") }}
                 {% else %}

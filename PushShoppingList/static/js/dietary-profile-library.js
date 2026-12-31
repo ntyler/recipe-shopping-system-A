@@ -12,6 +12,116 @@
     const masked = p => hidden && p.sensitive;
     const linked = p => library.rules.filter(r => p.rule_ids.includes(r.id));
 
+
+    const root = el("Rows").closest(".diet-library");
+    const draftBar = el("Draft"), signal = window.masterEditor.signal;
+    let saved, history;
+    function reset(next) {
+        saved = next;
+        history = createEditHistory({...next,operations:[],consent:[]});
+        library = history.current;
+    }
+    reset(library);
+    const dirty = ()=>!!library.operations.length;
+    const picker = DietaryProfileSelection.attach({
+        root,pane:el("Rows"),start:root.querySelector("[data-profile-select]"),signal,
+        enabled:()=>!busy,
+        state:()=>({token:library,profiles:library.profiles,private:hidden,masked,sensitive:p=>p.sensitive,
+            rules:library.rules.map(r=>({...r,key:r.category}))}),
+        apply(result,op,label) {
+            history.record({...library,profiles:result.profiles,rules:result.rules,
+                operations:[...library.operations,op],consent:[...new Set([...library.consent,...result.consent])]},label);
+            library = history.current;
+            render();
+            el("Message").textContent = label+" · Draft updated.";
+        },
+        editRule(id) {
+            if (dirty()) {
+                el("Message").textContent = "Save or discard the profile draft before opening Food Rules.";
+                return;
+            }
+            const url = new URL(root.querySelector(".master-data-header a").href);
+            url.searchParams.set("edit_food_rule",id);
+            location.assign(url);
+        }
+    });
+
+    function updateHistory() {
+        draftBar.hidden = !dirty() && !history.next("redo");
+        for (const b of draftBar.querySelectorAll("[data-move]")) {
+            const entry = history.next(b.dataset.move);
+            b.disabled = busy || !entry;
+            b.title = entry?.label || "";
+        }
+        el("Commit").disabled = busy || !dirty();
+        el("Discard").disabled = busy;
+        window.workspaceHistory?.update();
+    }
+    function move(direction) {
+        if (busy || dialog.open || !history.next(direction)) return false;
+        picker.preserve(()=>{
+            picker.clear();
+            history.move(direction);
+            library = history.current;
+            render();
+            el("Message").textContent = direction==="undo" ? "Change undone." : "Change redone.";
+        });
+        return true;
+    }
+    window.workspaceHistory?.register("dietaryProfiles",()=>({
+        active:root.isConnected && !!root.getClientRects().length,exclusive:true,busy:busy || dialog.open,
+        title:"Dietary Profiles · Draft",undo:history.entries("undo"),redo:history.entries("redo"),move
+    }),signal);
+    for (const b of draftBar.querySelectorAll("[data-move]")) b.onclick = ()=>move(b.dataset.move);
+    el("Discard").onclick = ()=>{
+        if (!busy && (!dirty() || confirm("Discard all unsaved profile changes?"))) picker.preserve(()=>{
+            picker.clear();
+            reset(saved);
+            render();
+            el("Message").textContent = "Draft discarded.";
+        });
+    };
+    window.masterEditor.listen(window,"beforeunload",event=>{
+        if (dirty() || busy) { event.preventDefault(); event.returnValue = ""; }
+    });
+    function notify() {
+        if (window.BroadcastChannel) {
+            const channel = new BroadcastChannel("pantry-food-rules");
+            channel.postMessage("changed");
+            channel.close();
+        } else window.notifyFoodRuleChange?.();
+    }
+    el("Commit").onclick = async ()=>{
+        if (busy || !dirty()) return;
+        const before = dietaryActiveIds(saved.profiles,saved.rules);
+        const after = dietaryActiveIds(library.profiles,library.rules);
+        const confirmed = library.rules.filter(r=>before.has(r.id)!==after.has(r.id)).map(r=>r.id);
+        busy = true;
+        picker.clear();
+        updateHistory();
+        try {
+            const response = await fetch(location.pathname,{method:"POST",
+                headers:{"Content-Type":"application/json","X-Requested-With":"fetch"},
+                body:JSON.stringify({revision:saved.revision,action:"batch",operations:library.operations,
+                    consent:library.consent,confirmed})});
+            const result = await response.json();
+            if (signal.aborted) return;
+            if (!result.ok) {
+                el("Message").textContent = result.error || "Could not save. Your draft is still here.";
+                return;
+            }
+            if (result.library.person!==saved.person) return location.reload();
+            picker.preserve(()=>{reset(result.library);render();});
+            el("Message").textContent = "Dietary profiles saved.";
+            notify();
+        } catch {
+            el("Message").textContent = "Couldn't confirm the save. Reload to check your profiles.";
+        } finally {
+            busy = false;
+            if (!signal.aborted) {picker.sync();updateHistory();}
+        }
+    };
+
     function render() {
         const query = search.value.trim().toLowerCase();
         const visible = library.profiles.filter(p => {
@@ -23,11 +133,12 @@
         el("Privacy").hidden = !library.profiles.some(p => p.sensitive);
         el("Privacy").textContent = hidden ? "Show health details" : "Hide health details";
         el("Count").textContent = `${visible.length} of ${library.profiles.length} ${library.profiles.length===1?"profile":"profiles"}`;
+        const open = new Set(Array.from(el("Rows").querySelectorAll("details[open]"),d=>d.closest("tr").dataset.id));
         el("Rows").innerHTML = visible.map(p => {
             const names = linked(p).map(r => esc(r.label));
-            const usage = names.length > 1 ? `<details><summary>${names.length} rules</summary>
+            const usage = names.length > 1 ? `<details ${open.has(p.id)?"open":""}><summary>${names.length} rules</summary>
                 <ul>${names.map(label => `<li>${label}</li>`).join("")}</ul></details>` : names[0] || "No rules";
-            return `<tr data-id="${p.id}">
+            return `<tr data-id="${p.id}" ${masked(p)?"":`data-profile-row="${p.id}"`}>
                 <th scope="row">${masked(p) ? "Private profile" : esc(p.name)}</th>
                 <td data-label="Type">${masked(p) ? "Hidden" : esc(p.kind)}</td>
                 <td data-label="Linked rules">${masked(p) ? "Hidden" : usage}</td>
@@ -39,6 +150,8 @@
         el("Empty").hidden = !!visible.length;
         el("Empty").textContent = library.profiles.length ? "No matching profiles. Try another search or status." :
             "No dietary profiles yet. Create a profile to group food restriction rules.";
+        picker.sync();
+        updateHistory();
     }
 
     function updateForm() {
@@ -57,6 +170,12 @@
     }
 
     function openEditor(mode, profile) {
+        if (busy) return;
+        if (dirty()) {
+            el("Message").textContent = "Save or discard the profile draft before editing an individual profile.";
+            return;
+        }
+        picker.clear();
         current = profile;
         action = mode;
         const remove = mode === "remove";
@@ -106,7 +225,8 @@
                 return;
             }
             if (!result.library.person || result.library.person !== library.person) return location.reload();
-            library = result.library;
+            reset(result.library);
+            notify();
             dialog.close();
             if (action === "create") {
                 search.value = "";

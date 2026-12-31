@@ -153,6 +153,11 @@
     }
 
     function restaurantButton(control, book) {
+        if (book.system) {
+            control.hidden = true;
+            control.onclick = null;
+            return;
+        }
         const onCard = !!control.closest(".cb-card") && !!viewer;
         const name = book.restaurantName;
         control.hidden = !name && !onCard;
@@ -178,6 +183,10 @@
     }
 
     function indexBook(book) {
+        if (book.system) {
+            book.menu = false;
+            book.restaurantName = book.restaurantId = book.linkedId = "";
+        }
         book.search = normalize([book.name, book.restaurantName, ...book.titles].join(" "));
     }
 
@@ -638,7 +647,7 @@
         save.type = "submit";
         form.append(label);
         let change;
-        if (viewer) restaurantField(form, book, (id, changed) => {
+        if (viewer && !book?.system) restaurantField(form, book, (id, changed) => {
             change = changed ? {id} : null;
             if (book) save.textContent = changed ? "Save changes" : "Save name";
         });
@@ -724,7 +733,7 @@
         if (!current) options.append(button("Open cookbook", () => go(book)));
         options.append(button("Add recipes", () => addRecipes(book)), button("Import recipes", () => importRecipes(book)));
         if (book.menu) options.append(button("Restaurant menu", () => go(book, "menu")));
-        if (viewer) {
+        if (viewer && !book.system) {
             if (current && !banner.hidden) {
                 options.append(button("Restaurant info", () => banner.querySelector(".cb-info").click()));
             } else {
@@ -1025,7 +1034,8 @@
     }
 
     function setDetailCards() {
-        current.menu ||= data.links.length > 0 || data.cards.some(row => row.section || row.price || row.orderUrl);
+        // The latest cookbook response owns menu availability, including during streaming.
+        current.menu = !current.system && data.book.menu === true;
         find(".cb-tabs").hidden = !current.menu;
         const subtitle = detail.querySelector(".cb-restaurant");
         if (current.menu) subtitle.hidden = true;
@@ -1122,7 +1132,7 @@
                 if (ticket !== revision) return;
                 data = response;
                 current = books?.find(item => item.id === id) || response.book;
-                if (response.restaurant) {
+                if (response.restaurant && !current.system) {
                     Object.assign(current, {restaurantName:response.restaurant.name,
                         restaurantId:response.banner?.restaurantId, linkedId:response.banner?.linkedId,
                         autoAssignRestaurant:response.banner?.autoAssignRestaurant});

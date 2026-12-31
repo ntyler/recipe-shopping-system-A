@@ -116,12 +116,14 @@ const base = process.argv[2];
         assert.equal(new URL(page.url()).hash, "#settingsFeedbackPanel");
         assert.equal(await feedback.locator('[data-feedback-ticket]').count(), 2);
         await feedback.locator("[data-desk-tab=admin]").click();
+        await feedback.getByText("Ticket preferences saved to your account.", {exact:true}).waitFor();
         const previewRow = feedback.locator("[data-desk-list=admin] [data-feedback-ticket]");
         assert.ok(await previewRow.locator(".desk-unread").isVisible(), "Submitting from My Tickets alerts the admin queue");
         await previewRow.locator(".desk-preview summary").click();
         assert.ok(await previewRow.locator(".desk-preview p").isVisible());
         assert.ok(await previewRow.locator(".desk-unread").isVisible(), "Previewing a ticket must leave it unread");
         await feedback.locator("[data-desk-tab=mine]").click();
+        await feedback.getByText("Ticket preferences saved to your account.", {exact:true}).waitFor();
         assert.deepEqual(await feedback.evaluate(el => {
             const ids = Array.from(el.querySelectorAll("[id]"), node => node.id);
             return ids.filter((id, i) => ids.indexOf(id) !== i);
@@ -152,7 +154,8 @@ const base = process.argv[2];
                 }
             }
         }
-        assert.deepEqual(posts, []);
+        // Only the two deliberate ticket tab selections should have saved anything.
+        assert.deepEqual(posts, ["/account/preferences", "/account/preferences"]);
         assert.equal(await page.evaluate(() => window.prompts), 0);
         await visit("admin-feedback-FB-1001", feedback);
         await feedback.locator("#admin-feedback-FB-1001").waitFor();

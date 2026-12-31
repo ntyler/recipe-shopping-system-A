@@ -64,6 +64,8 @@ def set_restaurant(cookbook_id, restaurant_id, previous_id, *, auto_assign=None)
         book = books.find_cookbook(payload, cookbook_id)
         if not book:
             raise LookupError("Cookbook not found.")
+        if books.is_unclassified_cookbook(book):
+            raise ValueError(books.UNCLASSIFIED_RESTAURANT_ERROR)
         if book.get("restaurant_id", "") != previous_id:
             raise ValueError("The cookbook link changed. Refresh the cookbook and try again.")
         if restaurant_id is None:

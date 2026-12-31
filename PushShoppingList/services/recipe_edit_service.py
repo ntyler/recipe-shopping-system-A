@@ -2763,6 +2763,8 @@ def editable_menu_source_option_from_records(restaurant, menu):
             clean_recipe_menu_text(restaurant.get("logo_url") or restaurant.get("logo"))
         ),
         "restaurant_rating": clean_recipe_menu_text(restaurant.get("rating")),
+        "restaurant_public_rating": clean_recipe_menu_text(restaurant.get("public_rating")),
+        "restaurant_public_rating_count": clean_recipe_menu_text(restaurant.get("public_rating_count")),
         "restaurant_street_address": first_recipe_menu_text(restaurant.get("address_line"), restaurant.get("full_address")),
         "restaurant_city": clean_recipe_menu_text(restaurant.get("city")),
         "restaurant_state": clean_recipe_menu_text(restaurant.get("state") or restaurant.get("state_or_region")),
@@ -2933,6 +2935,16 @@ def validate_editable_restaurant_values(values):
         if numeric_rating < 1 or numeric_rating > 5:
             return "Rating must be between 1 and 5."
 
+    public_rating = clean_recipe_menu_text(values.get("restaurant_public_rating"))
+    if public_rating:
+        try:
+            if not 0 <= float(public_rating) <= 5:
+                return "Public rating must be between 0 and 5."
+        except ValueError:
+            return "Public rating must be between 0 and 5."
+    public_count = clean_recipe_menu_text(values.get("restaurant_public_rating_count"))
+    if public_count and not re.fullmatch(r"[0-9]{1,12}", public_count):
+        return "Public review count must be a nonnegative whole number."
     rating_count = clean_recipe_menu_text(values.get("restaurant_rating_count"))
     if rating_count:
         try:
@@ -3022,6 +3034,8 @@ def apply_editable_restaurant_values(restaurant, values):
     field_map = {
         "restaurant_name": "restaurant_name",
         "restaurant_rating": "rating",
+        "restaurant_public_rating": "public_rating",
+        "restaurant_public_rating_count": "public_rating_count",
         "restaurant_phone": "phone",
         "restaurant_website_url": "restaurant_website_url",
         "restaurant_street_address": "address_line",

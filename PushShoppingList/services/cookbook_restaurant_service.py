@@ -144,6 +144,8 @@ def restaurant_assignment(cookbook_id, restaurant_id, *, revision=None, selected
         book = books.find_cookbook(catalog, cookbook_id)
         if not book:
             raise LookupError("Cookbook not found.")
+        if books.is_unclassified_cookbook(book):
+            raise AssignmentError(books.UNCLASSIFIED_RESTAURANT_ERROR)
         store = menus.load_menu_store()
         source = cookbook_restaurant_source(book, store)
         if not restaurant_id or source.get("id") != restaurant_id or source.get("merged_into"):

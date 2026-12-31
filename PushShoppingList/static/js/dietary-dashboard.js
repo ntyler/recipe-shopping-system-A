@@ -144,8 +144,80 @@ function dietaryDashboardModel(data) {
             model:()=>({rules,profiles,byId,changes,count})});
         const selection = people?.combined ? null : createRuleSelection({
             root,list,signal,draft,health,workspace,titles,effects,data,people,draftModel,
-            model:()=>({rules,profiles,byId,busy}), render
+            model:()=>({rules,profiles,byId,busy}), render, onStart:()=>profilePick?.clear()
         });
+
+        const profileStart = find("[data-profile-select]");
+        function profileState() {
+            const records = new Map((data.personal?.records || []).map(r=>[r.id,r]));
+            return {token:draft.state(), profiles:draft.state().profiles, sensitive:health.sensitive,
+                private:health.hidden, masked:p=>health.hidden && health.sensitive(p),
+                rules:rules.map(r=>{
+                    const recipients = records.get(r.id)?.recipients || [];
+                    const lists = Object.values(data.personal?.lists || {}).filter(ids=>
+                        ids.some(id=>id==="*" && recipients.length || recipients.includes(id))).length;
+                    return {id:r.id,key:r.key,terms:r.terms,label:r.label,paused:r.paused,independent:r.independent,
+                        conditions:r.conditions.map(c=>c.name),people:data.shared_with?.[r.id] || people?.appliesTo(r.id),lists};
+                })};
+        }
+        function applyProfiles(result,op,label) {
+            const {food_rules,dietary} = draft.snapshot(true);
+            dietary.profiles = result.profiles;
+            for (const row of Object.values(dietary.rows).flat()) {
+                if (!result.retained.includes(row.id)) continue;
+                row.independent = true;
+                if (!result.before.active.has(row.id)) row.paused = true;
+            }
+            draft.apply(food_rules,dietary,result.consent,label);
+            render(null,true);
+        }
+        function openProfileRule(id,trigger) {
+            if (!busy && !people?.combined && byId.has(id)) workspace.editRule(byId.get(id),trigger);
+        }
+        const profilePick = people?.combined ? null : DietaryProfileSelection.attach({
+            root,pane:list,start:profileStart,signal,state:profileState,apply:applyProfiles,
+            enabled:()=>!busy && !workspace.compact && view==="profiles" && !find(".fd-heading").inert,
+            onStart:()=>selection.clear(),editRule:openProfileRule
+        });
+        function attachProfilePicker(host,fields,finish,trigger) {
+            if (people?.combined) return;
+            profilePick.clear();
+            selection.clear();
+            const panel = fields.querySelector(".dp-panel");
+            const lifetime = new AbortController();
+            host.addEventListener("close",()=>lifetime.abort(),{once:true,signal:lifetime.signal});
+            signal.addEventListener("abort",()=>lifetime.abort(),{once:true,signal:lifetime.signal});
+            panel.querySelector(".dp-line").insertAdjacentHTML("afterend",`<div class="ps-tools">
+                <input type="search" aria-label="Search profiles" placeholder="Search profiles">
+                <select aria-label="Profile status"><option value="">All statuses</option>
+                    <option value="active">Active</option><option value="inactive">Inactive</option></select>
+                <button type="button" data-profile-select>Select</button></div>`);
+            const start = panel.querySelector("[data-profile-select]");
+            const picker = DietaryProfileSelection.attach({
+                root:panel,pane:panel,start,host,scroller:fields,signal:lifetime.signal,state:profileState,
+                enabled:()=>!busy && tableDraft===draft,
+                apply(...args) {
+                    finish();
+                    profilePick.preserve(()=>applyProfiles(...args));
+                },
+                editRule(id) {finish();openProfileRule(id,trigger);}
+            });
+            const search = panel.querySelector("input[type=search]"), status = panel.querySelector("select");
+            search.oninput = status.onchange = ()=>{
+                const q = search.value.trim().toLowerCase();
+                for (const box of panel.querySelectorAll(".dp-box[data-pid]")) {
+                    const p = profileMap.get(box.dataset.pid);
+                    box.querySelector("summary").dataset.profileRow = p.id;
+                    box.hidden = !!status.value && p.enabled!==(status.value==="active") ||
+                        ![p.name,p.kind,...p.rule_ids.map(id=>byId.get(id).label)].join(" ").toLowerCase().includes(q);
+                }
+                picker.sync();
+            };
+            panel.addEventListener("click",e=>{
+                if (e.target.closest("[data-profile-command]")) picker.clear();
+            },{signal:lifetime.signal});
+            search.oninput();
+        }
         const bar = find(".fd-draft"), message = bar.querySelector("[role=status]");
         const action = key=>bar.querySelector(`[data-table-action="${key}"]`);
         const observer = new ResizeObserver(()=>list.style.setProperty("--fd-draft-height",bar.offsetHeight+"px"));
@@ -171,7 +243,7 @@ function dietaryDashboardModel(data) {
             action("discard").disabled = busy;
             action("save").disabled = !count || invalid || busy;
             root.inert = busy;
-            if (busy) selection?.clear();
+            if (busy) { selection?.clear(); profilePick?.clear(); }
             const text = error || (busy ? "Saving changes…" : invalid ?
                 "Add a restriction name and at least one matching term to save." :
                 count ? plural(count,"pending change")+" · Totals include draft" : "No pending changes");
@@ -186,12 +258,7 @@ function dietaryDashboardModel(data) {
         function draftModel(source) {
             const body = draft.snapshot(false,source);
             body.dietary.profiles = health.visibleProfiles(body.dietary.profiles);
-            const enabled = body.dietary.profiles.filter(p=>p.enabled);
-            const activeIds = new Set(enabled.flatMap(p=>p.rule_ids));
-            for (const row of Object.values(body.dietary.rows).flat()) {
-                if (row.paused) activeIds.delete(row.id);
-                else if (row.independent) activeIds.add(row.id);
-            }
+            const activeIds = dietaryActiveIds(body.dietary.profiles,Object.values(body.dietary.rows).flat());
             return dietaryDashboardModel({...body,active_rules:activeIds});
         }
         function refresh(revealId) {
@@ -283,7 +350,7 @@ function dietaryDashboardModel(data) {
                 <button type="button" data-profile-command="edit" data-target="${g.key}">Edit Profile</button>
                 <button type="button" data-profile-command="toggle" data-target="${g.key}">${g.p.enabled?"Disable":"Enable"}</button>` : "";
             return `<div class="fd-group" data-group="${g.key}">
-                <div class="fd-line">
+                <div class="fd-line" ${g.p && !people?.combined && g.p.kind!=="Private"?`data-profile-row="${g.p.id}"`:""}>
                     <button type="button" class="fd-disclose" aria-expanded="${open}" aria-controls="members-${g.key}">
                         <span class="fd-name">${chevron}<span data-category="${category}">${esc(g.name)} (${total})</span></span>
                         <span class="fd-state" data-on="${g.p?g.p.enabled:!g.condition?.archived && running>0}">${status}</span>
@@ -381,6 +448,8 @@ function dietaryDashboardModel(data) {
                 button.setAttribute("aria-pressed",String(button.dataset.profileView===view));
             for (const button of root.querySelectorAll("[data-expand]")) button.disabled=!groups.size;
             find("[data-group-actions]").hidden = view==="table";
+            profileStart.hidden = !profilePick || workspace.compact || view!=="profiles";
+            if (profileStart.hidden && profilePick?.picking) profilePick.clear();
             find("[data-hc=browse]").hidden = health.hidden;
             find(".fd-tools [data-hc=auto]").hidden = health.hidden;
             find("[data-clear]").disabled = !filtering;
@@ -395,6 +464,7 @@ function dietaryDashboardModel(data) {
                 "No food restriction rules yet. Choose Add Rule to create your first rule."}</div>`;
             table.resize();
             selection?.sync();
+            if (!profileStart.hidden) profilePick.sync();
         }
         function disclose(button, open) {
             const key = button.closest("[data-group]").dataset.group;
@@ -455,7 +525,7 @@ function dietaryDashboardModel(data) {
             const group = button.closest("[data-group]")?.dataset.group;
             const snapshot = draft.snapshot(true);
             const options = {
-                command,target,button,snapshot,saved:data.dietary,health,master:request?.master,
+                command,target,button,snapshot,saved:data.dietary,health,attachProfilePicker,master:request?.master,
                 condition:request?.condition || groups.get(group)?.condition,
                 category:button.dataset.ask || "",profile:profileMap.get(group)?.id,
                 apply(food,meta,consent,label,affected) {
@@ -563,7 +633,8 @@ function dietaryDashboardModel(data) {
             showRecipeQuantityUpdatedMessage("","","",text);
         }
         function redrawDraft() {
-            if (selection) selection.preserve(()=>render(null,true));
+            if (profilePick && !profileStart.hidden) profilePick.preserve(()=>render(null,true));
+            else if (selection) selection.preserve(()=>render(null,true));
             else render(null,true);
         }
         // A disabled save button receives pointerdown but cannot submit a draft.
@@ -760,8 +831,15 @@ function dietaryDashboardModel(data) {
         },{signal});
         render(revealSaved,true);
         find(".fd-tools [data-rules-edit]")?.remove();
-        for (const el of root.querySelectorAll(".fd-tools button[hidden]:not([data-hc])")) el.hidden=false;
+        for (const el of root.querySelectorAll(".fd-tools button[hidden]:not([data-hc],[data-profile-select])")) el.hidden=false;
         root.dataset.workspace="ready";
+        const url = new URL(location.href);
+        const requested = url.searchParams.get("edit_food_rule");
+        if (requested && !people?.combined && byId.has(requested)) {
+            url.searchParams.delete("edit_food_rule");
+            window.history.replaceState(window.history.state,"",url);
+            openProfileRule(requested,find("[data-filter=search]"));
+        }
     }
     document.addEventListener("rules-loaded",mount);
     mount();

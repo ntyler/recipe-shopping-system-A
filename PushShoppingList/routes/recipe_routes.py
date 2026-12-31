@@ -157,6 +157,9 @@ from PushShoppingList.services.recipe_edit_service import backfill_editable_rest
 from PushShoppingList.services.recipe_edit_service import editable_restaurant_logo_file_path
 from PushShoppingList.services.recipe_edit_service import backfill_editable_restaurant_sources
 from PushShoppingList.services.recipe_edit_service import create_editable_restaurant
+from PushShoppingList.services.recipe_edit_service import editable_restaurant_duplicate_candidates
+from PushShoppingList.services import menu_store_service, restaurant_autofill_service
+from PushShoppingList.services.restaurant_details_fetch_service import RestaurantFetchError
 from PushShoppingList.services.recipe_edit_service import get_editable_restaurant
 from PushShoppingList.services.recipe_edit_service import list_editable_restaurants
 from PushShoppingList.services.recipe_edit_service import update_editable_restaurant
@@ -3853,6 +3856,42 @@ def recipe_restaurants_route():
     result = create_editable_restaurant(data, create_anyway=data.get("create_anyway"))
     status = 201 if result.get("ok") else (409 if result.get("duplicate_detected") else 400)
     return jsonify(result), status
+
+
+@recipe_bp.route("/api/recipe/restaurants/autofill", methods=["POST"])
+def recipe_restaurant_autofill_route():
+    """Preview business details. Do not create a restaurant, a menu or a pending scan."""
+    account = require_account_for_import(wants_json=True)
+    if account is not None:
+        return account
+    if request.content_length and request.content_length > restaurant_autofill_service.MAX_BYTES + 65536:
+        return jsonify(ok=False, error="Choose a photo or PDF smaller than 12 MB."), 413
+    data = request.get_json(silent=True) if request.is_json else request.form
+    if not isinstance(data, dict):
+        return jsonify(ok=False, error="Choose a file or paste a restaurant link."), 400
+    upload = request.files.get("file")
+    url = data.get("url")
+    if bool(url) == (upload is not None):
+        return jsonify(ok=False, error="Choose one file or one restaurant link."), 400
+    try:
+        result = restaurant_autofill_service.autofill(
+            url=url, upload=upload, menu=data.get("menu") is True,
+        )
+    except (restaurant_autofill_service.AutofillError, RestaurantFetchError) as exc:
+        return jsonify(ok=False, error=str(exc)), 422
+    return jsonify(result), 200, {"Cache-Control": "private, no-store"}
+
+
+@recipe_bp.route("/api/recipe/restaurants/check-duplicates", methods=["POST"])
+def recipe_restaurant_check_duplicates_route():
+    account = require_account_for_import(wants_json=True)
+    if account is not None:
+        return account
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(ok=False, error="Invalid restaurant details."), 400
+    matches = editable_restaurant_duplicate_candidates(menu_store_service.load_menu_store(), data)
+    return jsonify(ok=True, matches=[row["restaurant_name"] for row in matches[:3]])
 
 
 @recipe_bp.route("/api/recipe/restaurants/<restaurant_id>", methods=["GET", "PATCH"])

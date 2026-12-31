@@ -19,11 +19,18 @@ def test_autonomous_ticket_workflow(rules_app, tmp_path, monkeypatch, firebase_w
         "status": "Awaiting Support", "admin_notes": "Which import method are you using?",
         "created_at": "2026-02-01T10:00:00Z", "updated_at": "2026-02-02T10:00:00Z",
     }]})
+    progress_questions = []
+
     def generate(context, references):
         turns = context["conversation"]
         reply = ("For the link you mentioned, use Website URL under Import → Recipes."
                  if len(turns) > 1 else "Choose Website URL under Import → Recipes, then paste the recipe link.")
         if turns[-1]["text"] == "Where can I see its progress?":
+            progress_questions.append(turns)
+            if len(progress_questions) == 1:
+                return {"action": "escalate"}, "support-model", {}
+            if len(progress_questions) == 2:
+                return {"action": "reply", "reply": "Send me your password.", "confidence": "high"}, "support-model", {}
             reply = "Check the progress of your website import in Settings → Job Activity."
         return {"action": "reply", "reply": reply, "confidence": "high"}, "support-model", {"totalTokens": 120}
 
@@ -40,6 +47,7 @@ def test_autonomous_ticket_workflow(rules_app, tmp_path, monkeypatch, firebase_w
         "cookies": cookies, "screens": os.getenv("SUPPORT_AGENT_QA"),
     }, timeout=240)
     assert result["errors"] == []
+    assert len(progress_questions) == 3 and all(turns == progress_questions[0] for turns in progress_questions)
     legacy, record = tickets.load_feedback_payload()["feedback"]
     assert legacy["agent"]["state"] == "active" and len(legacy["agent"]["steps"]) == 2
     assert not legacy["assigned_to"] and agent.can_follow_up(legacy)

@@ -299,6 +299,16 @@
         if (view === "new") intake.dispatchEvent(new Event("intake-open"));
         if (update) appShellUpdateHash("settingsFeedbackPanel", true);
     }
+    function preferredTab() {
+        return queue && preferences?.read().feedback_admin_tab === "admin" ? "admin" : "mine";
+    }
+    function selectTab(view) {
+        switchView(view);
+        // Only an explicit list choice changes the default. Links and temporary views don't.
+        if (queue && (view === "mine" || view === "admin") && view !== preferredTab()) {
+            preferences?.save({feedback_admin_tab: view});
+        }
+    }
     function report(message) {
         alert.textContent = message;
         alert.hidden = false;
@@ -425,6 +435,7 @@
             article.dispatchEvent(new Event("ticket-mounted", {bubbles:true}));
             if (wasNote) article.querySelector('[data-mode="note"]')?.click();
             requestAnimationFrame(() => position(article, row, list, sent));
+            return article;
         } catch {
             if (request !== version) return;
             switchView(view);
@@ -436,14 +447,22 @@
     }
 
     function route(target, refreshTicket = false) {
-        preferences?.refresh();
+        const refresh = preferences?.refresh();
         const match = /^(admin-)?feedback-([a-zA-Z0-9_-]+)$/.exec(target);
         if (match) {
             const view = match[1] ? "admin" : "mine";
             if (refreshTicket || thread.firstElementChild?.id !== target) openTicket(match[2], view);
             else resume();
-        } else if (!thread.hidden) switchView(current, false);
-        else if (current === "admin") refreshSupportSettings?.();
+            return;
+        }
+        // Returning from another Settings page should keep an in-progress ticket on screen.
+        if (current === "new" && !create.hidden) return;
+        switchView(preferredTab(), false);
+        // A later navigation or a newly opened conversation wins over a slow account refresh.
+        const opened = version;
+        refresh?.then(() => {
+            if (version === opened && current !== preferredTab()) switchView(preferredTab(), false);
+        });
     }
     function resume() {
         const article = thread.querySelector(".desk-ticket");
@@ -531,10 +550,10 @@
     desk.addEventListener("click", event => {
         const button = event.target.closest("button");
         if (!button || button.type === "submit") return;
-        if (button.dataset.deskTab) switchView(button.dataset.deskTab);
+        if (button.dataset.deskTab) selectTab(button.dataset.deskTab);
         if (button.hasAttribute("data-return")) {
-            switchView("mine");
-            tabs[0].focus();
+            selectTab(button.dataset.return || preferredTab());
+            tabs.find(tab => tab.dataset.deskTab === current)?.focus();
         }
         if (button.hasAttribute("data-open-saved")) {
             const id = button.dataset.openSaved;
@@ -597,6 +616,9 @@
         form.setAttribute("aria-busy", "true");
         const submit = form.querySelector('[type="submit"]');
         submit.disabled = true;
+        const aiReply = data.get("action") === "ai_reply";
+        const label = submit.textContent;
+        if (aiReply) submit.textContent = "Generating…";
         const error = form.querySelector(".desk-error");
         error.textContent = "";
         try {
@@ -605,12 +627,20 @@
             if (!result.ok) error.textContent = result.errors.join(" ");
             else {
                 document.dispatchEvent(new Event("notifications:changed"));
-                if (form.isConnected) await openTicket(form.closest("article").dataset.ticket, current, true);
+                if (!form.isConnected) return;
+                const article = await openTicket(form.closest("article").dataset.ticket, current, true);
+                // The review panel is collapsed on phones. Make a draft or failed attempt visible here too.
+                const outcome = aiReply && article?.querySelector("[data-ai-outcome]");
+                if (outcome) {
+                    const reason = article.querySelector("[data-ai-reason]");
+                    if (reason) outcome.textContent = reason.textContent;
+                }
             }
         } catch {
             error.textContent = "Could not save changes. Please try again.";
         } finally {
             form.removeAttribute("aria-busy");
+            if (aiReply) submit.textContent = label;
             submit.disabled = false;
         }
     });

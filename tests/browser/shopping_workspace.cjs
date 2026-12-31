@@ -135,6 +135,7 @@ const {cookie,totals,estimates,mealHtml,purchaseHistory}=JSON.parse(fs.readFileS
             await paint();
             const recipes=await cartLayout();
             const recipePickerStyle=await actionStyle('.shop-cart-picker');
+            assert.deepEqual(await actionStyle('[data-shop=recipe-ingredients]'),recipePickerStyle,'Ingredients dropdown style at '+width);
             assert.deepEqual(await actionStyle('[data-shop=view-shopping-list]'),recipePickerStyle,'View shopping list style at '+width);
             assert.equal(recipes.width,expected);
             assert.equal(recipes.title.left,recipes.button.x);
@@ -152,6 +153,11 @@ const {cookie,totals,estimates,mealHtml,purchaseHistory}=JSON.parse(fs.readFileS
             assert.ok(trash.x+trash.width<=recipes.close.x+recipes.close.width);
             const servings=loc('#shopCart .shop-recipe-servings input');
             const field=await servings.boundingBox();
+            const ingredients=await loc('#shopCart [data-shop=recipe-ingredients]').boundingBox();
+            const recipeRow=await loc('#shopCart .shop-recipes li').boundingBox();
+            assert.equal(ingredients.x,recipeRow.x);
+            assert.equal(ingredients.width,recipeRow.width);
+            assert.ok(ingredients.y>=field.y+field.height);
             assert.equal(await servings.evaluate(el=>getComputedStyle(el).borderTop),closeStyle.borderTop);
             for (const selector of ['[data-shop=recipe-step]:first-child','[data-shop=recipe-step]:last-child']) {
                 assert.deepEqual(await actionStyle(selector),closeStyle,'Serving button style for '+selector+' at '+width);
@@ -202,6 +208,25 @@ const {cookie,totals,estimates,mealHtml,purchaseHistory}=JSON.parse(fs.readFileS
             await loc('#shopCart .shop-recipe-count:not(:empty)').waitFor();
             await paint();
             assert.deepEqual(await cartLayout(),recipes,'Switching to recipes at '+width);
+            const toggle=loc('#shopCart [data-shop=recipe-ingredients]');
+            await toggle.press('Enter');
+            const [addIngredient,resetAll]=await Promise.all(['[data-shop=ingredient-add]','[data-shop=recipe-reset]'].map(async selector=>{
+                assert.deepEqual(await actionStyle(selector),selectStyle,'Ingredient action style for '+selector+' at '+width);
+                return loc('#shopCart '+selector).boundingBox();
+            }));
+            assert.equal(addIngredient.width,resetAll.width);
+            assert.equal(addIngredient.y,resetAll.y);
+            assert.ok(addIngredient.x+addIngredient.width<resetAll.x);
+            const [pencil,bin]=await Promise.all(['[data-shop=ingredient-quantity] .shop-ingredient-icon','[data-shop=ingredient-remove]'].map(async selector=>{
+                assert.deepEqual(await actionStyle(selector),closeStyle,'Ingredient icon style for '+selector+' at '+width);
+                return loc('#shopCart '+selector).boundingBox();
+            }));
+            assert.equal(pencil.width,trash.width);
+            assert.equal(bin.width,trash.width);
+            assert.equal(pencil.y,bin.y);
+            assert.ok(pencil.x+pencil.width<bin.x && bin.x+bin.width<=ingredients.x+ingredients.width);
+            if (width===320 || width===1912) await snap('ingredient-actions-'+width);
+            await toggle.press('Enter');
         }
         await loc('#shopCart').getByRole('button',{name:'Close Recipes in cart'}).click();
         assert.ok(await loc('#shopCart').isHidden());
