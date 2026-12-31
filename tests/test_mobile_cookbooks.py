@@ -9,6 +9,7 @@ from flask import session as flask_session
 
 from PushShoppingList.routes import main_routes as routes
 from PushShoppingList.services import cookbook_service
+from PushShoppingList.services import menu_store_service as menus
 from PushShoppingList.services import recipe_edit_service as edit
 from PushShoppingList.services import recipe_url_service as urls
 from test_ingredient_image_lightbox import run_browser
@@ -178,13 +179,49 @@ def test_cookbook_banner_preview_and_persistence(cookbook_client, cover_provider
     assert not client.get(detail).json["banner"]["cover"]
 
 
-def test_mobile_cookbook_flows(cookbook_client, rules_app, cover_provider):
+def _run_cookbook_browser(cookbook_client, rules_app, *, selection_only=False):
     cookie = cookbook_client.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).with_name("browser") / "mobile_cookbooks.cjs"
     result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {
-        "name": cookie.key, "value": cookie.value,
+        "name": cookie.key, "value": cookie.value, "selectionOnly": selection_only,
     })
     assert result["errors"] == []
+
+
+def test_mobile_cookbook_flows(cookbook_client, rules_app, cover_provider):
+    _run_cookbook_browser(cookbook_client, rules_app)
+
+
+def test_filtered_restaurant_selection(cookbook_client, rules_app):
+    # Include a longer review list so the search and selection controls run together.
+    with rules_app.test_request_context("/"):
+        flask_session["user_id"] = "user-a"
+        menus.save_menu_store({
+            "restaurants": [
+                {"id": "garden", "restaurant_name": "Garden Cafe"},
+                {"id": "harbor", "restaurant_name": "Harbor Bistro"},
+            ],
+            "sections": [{"id": "mains", "section_name": "Entrées"}],
+            "items": [{"id": "tacos", "menu_section_id": "mains", "url": "https://example.com/garden/3"}],
+        })
+        catalog = cookbook_service.load_cookbooks()
+        book = cookbook_service.find_cookbook(catalog, "set9")
+        book["restaurant_id"] = "garden"
+        dishes = [("Tomato soup", "APPETIZERS"), ("Onion soup", "APPETIZERS"), ("Salad", "APPETIZERS"),
+                  ("Tacos", ""), ("Stew", "Entrées"), ("Wrap", "Entrées"), ("Pie", "")]
+        book["recipes"] = [
+            dict(url=f"https://example.com/garden/{i}", name=name, menu_section=section)
+            for i, (name, section) in enumerate(dishes)
+        ]
+        for dish in book["recipes"]:
+            if dish["name"] in ("Onion soup", "Tacos"):
+                dish["restaurant_id"] = "harbor"
+            elif dish["name"] == "Stew":
+                # The saved recipe matches the restaurant, but the cookbook entry needs syncing.
+                edit.save_recipe_output(dish["url"], dict(source_url=dish["url"], recipe_title=dish["name"],
+                                                          restaurant_id="garden"))
+        cookbook_service.save_cookbooks(catalog)
+    _run_cookbook_browser(cookbook_client, rules_app, selection_only=True)
 
 
 def test_imported_menu_header_uses_the_restaurant_not_the_first_dish(cookbook_client, rules_app, monkeypatch):
@@ -209,6 +246,217 @@ def test_imported_menu_header_uses_the_restaurant_not_the_first_dish(cookbook_cl
                                  "restaurant_name": "Updated name", "cuisine_tags": ["Peruvian"]})
     first = cookbook_client.get(endpoint, headers={"Accept": "application/x-ndjson"}).data.splitlines()[0]
     assert json.loads(first)["restaurant"] == {"name": "Updated name", "cuisines": ["Peruvian"], "links": []}
+
+
+def test_restaurant_link_overrides_import_without_changing_dishes(cookbook_client, rules_app):
+    client = cookbook_client
+    with rules_app.test_request_context("/"):
+        flask_session["user_id"] = "user-a"
+        books = cookbook_service.load_cookbooks()
+        books["cookbooks"][0]["recipes"][0]["restaurant_id"] = "original"
+        cookbook_service.save_cookbooks(books)
+        before = cookbook_service.load_cookbooks()
+        menus.save_menu_store({"restaurants": [
+            {"id": "original", "restaurant_name": "Harbor", "city": "Miami"},
+            {"id": "new", "restaurant_name": "Harbor", "city": "Boston"},
+            {"id": "old", "restaurant_name": "Closed", "archived_at": "2026"},
+        ]})
+    cards = "/sections/cookbooks?view=cards&id=supper"
+    banner = client.get(cards).json["banner"]
+    assert banner["restaurantId"] == "original" and not banner["linkedId"]
+    endpoint = banner["restaurantUrl"]
+    assert client.get(endpoint.replace("user-a", "user-b")).status_code == 403
+    assert rules_app.test_client().put(endpoint, json={}).status_code == 401
+    assert client.get(endpoint.replace("supper", "unknown")).status_code == 404
+    assert client.get(endpoint + "&view=edit&id=new").status_code == 409
+    choices = client.get(endpoint + "&view=choices")
+    assert choices.cache_control.no_store
+    assert [r["id"] for r in choices.json["choices"]] == ["new", "original"]
+    assert client.put(endpoint, json={"restaurant_id": "new"}).status_code == 400
+    for rid in ("old", "missing"):
+        assert client.put(endpoint, json=dict(previous_id="", restaurant_id=rid)).status_code == 409
+    change = dict(previous_id="", restaurant_id="new")
+    response = client.put(endpoint, json=change)
+    assert response.json["linkedId"] == "new" and response.json["restaurant"]["location"] == "Boston"
+    assert client.put(endpoint, json=change).status_code == 409
+    assert client.delete(endpoint, json={"previous_id": ""}).status_code == 409
+    assert client.patch(banner["url"], json={"favorite": True}).status_code == 200
+    assert client.get(cards).json["banner"]["linkedId"] == "new"
+    assert client.get("/api/menu-library").json["menus"][0]["restaurant"] == "Harbor"
+    assert b"<h1>Harbor</h1>" in client.get("/menus/from-cookbook/supper").data
+    assert client.get(endpoint + "&view=edit&id=new").json["editor"]["restaurant"]["restaurant_id"] == "new"
+    with rules_app.test_request_context("/"):
+        flask_session["user_id"] = "user-a"
+        after = cookbook_service.load_cookbooks()
+        before["cookbooks"][0].update(restaurant_id="new", favorite=True)
+        assert after == before
+    directory = "/api/master-data/restaurant-sources"
+    source = next(row for row in client.get(directory).json["sources"] if row["id"] == "new")
+    assert source["cookbooks"] == [{"id": "supper", "name": "Supper Club"}]
+    assert client.post(directory, json=dict(action="archive", id="new", revision=source["revision"],
+                                            confirmed=True)).status_code == 409
+    reset = client.delete(endpoint, json={"previous_id": "new"})
+    assert reset.json["restaurantId"] == "original" and not reset.json["linkedId"]
+    assert client.get(cards).json["restaurant"]["location"] == "Miami"
+
+
+def _recipe_restaurant_fixture(client, app):
+    with app.test_request_context("/"):
+        flask_session["user_id"] = "user-a"
+        books = cookbook_service.load_cookbooks()
+        book, other = books["cookbooks"][:2]
+        first, second = book["recipes"]
+        first["restaurant_id"] = "old"
+        other["recipes"].append(first.copy())
+        book["recipes"].append({"url": "https://example.com/stub", "name": "Menu only"})
+        cookbook_service.save_cookbooks(books)
+        menus.save_menu_store({
+            "restaurants": [{"id": "old", "restaurant_name": "First Cafe"},
+                            {"id": "target", "restaurant_name": "Second Cafe",
+                             "source_menu_url": "https://example.com/second"}],
+            "menus": [{"id": "dinner", "restaurant_id": "old", "source_url": "https://example.com/first"}],
+            "items": [{"id": "one", "menu_id": "dinner", "restaurant_id": "old"}],
+        })
+        saved = edit.load_recipe_output_metadata(first["url"])
+        saved.update(restaurant_id="old", menu_item_url="https://example.com/one", menu_price="$12.50",
+                     menu_id="dinner", source_metadata={"restaurant_id": "old", "menu_item_id": "one",
+                                                        "menu_order_url": "https://example.com/order"})
+        edit.save_recipe_output(first["url"], saved)
+    banner = client.get("/sections/cookbooks?view=cards&id=supper").json["banner"]
+    assert client.put(banner["restaurantUrl"], json=dict(restaurant_id="target", previous_id="")).status_code == 200
+    return banner["applyRestaurantUrl"] + "&id=target"
+
+
+def test_apply_restaurant_preview_and_confirm(cookbook_client, rules_app):
+    client = cookbook_client
+    endpoint = _recipe_restaurant_fixture(client, rules_app)
+    assert client.get(endpoint.replace("user-a", "user-b")).status_code == 403
+    assert client.get(endpoint.replace("id=target", "id=old")).status_code == 409
+    preview = client.get(endpoint)
+    assert preview.cache_control.no_store
+    assert preview.json["summary"] == dict(total=3, assign=2, replace=1, sync=0, unchanged=0,
+                                           shared=1, entriesOnly=1)
+    dishes = preview.json["unlinked"]
+    assert len({dish.pop("id") for dish in dishes}) == 3
+    assert dishes == [
+        dict(name="Papas a la Huancaína", section="Starters", reason="replace", restaurant="First Cafe",
+             shared=True, entryOnly=False),
+        dict(name="Roast chicken", section="Mains", reason="assign", shared=False, entryOnly=False),
+        dict(name="Menu only", section="", reason="assign", shared=False, entryOnly=True),
+    ]
+    assert b"personal recipe notes" not in preview.data
+    revision = preview.json["revision"]
+    assert client.post(endpoint, json=dict(revision=revision)).status_code == 400
+    assert client.post(endpoint, json=dict(confirmed=True, revision="stale")).status_code == 409
+    with rules_app.test_request_context("/"):
+        flask_session["user_id"] = "user-a"
+        assert edit.load_recipe_output_metadata("https://example.com/dish0")["restaurant_id"] == "old"
+        assert not edit.load_recipe_output_metadata("https://example.com/dish1").get("restaurant_id")
+    confirm = dict(confirmed=True, revision=revision)
+    assert client.post(endpoint, json=confirm).status_code == 200
+    assert client.post(endpoint, json=confirm).status_code == 409
+    after = client.get(endpoint).json
+    assert after["summary"]["unchanged"] == 3 and after["unlinked"] == []
+    with rules_app.test_request_context("/"):
+        flask_session["user_id"] = "user-a"
+        book, other = cookbook_service.load_cookbooks()["cookbooks"][:2]
+        assert all(row["restaurant_id"] == "target" for row in book["recipes"])
+        assert other["recipes"][-1]["restaurant_id"] == "old"
+        first = edit.load_recipe_output_metadata("https://example.com/dish0")
+        assert first["source_metadata"] == {"restaurant_id": "target", "menu_order_url": "https://example.com/order"}
+        assert first["menu_item_url"] == "https://example.com/one" and first["menu_price"] == "$12.50"
+        assert first["notes"] == "personal recipe notes" and first["favorite"]
+        metadata = edit.editable_recipe_menu_metadata(first)
+        assert metadata["restaurant_name"] == "Second Cafe" and not metadata["menu_id"]
+        assert metadata["source_menu_url"] == "https://example.com/second"
+        assert menus.load_menu_store()["menus"][0]["restaurant_id"] == "old"
+        assert edit.load_recipe_output_metadata("https://example.com/dish1")["restaurant_id"] == "target"
+        assert not edit.load_recipe_output_metadata("https://example.com/dish2").get("restaurant_id")
+        assert edit.load_recipe_output_metadata("https://example.com/stub") is None
+
+
+def test_apply_restaurant_to_selected_recipes_only(cookbook_client, rules_app):
+    client = cookbook_client
+    endpoint = _recipe_restaurant_fixture(client, rules_app)
+    preview = client.get(endpoint).json
+    first, second, stub = preview["unlinked"]
+    payload = dict(confirmed=True, revision=preview["revision"], selected=[second["id"], stub["id"]])
+    assert client.patch(endpoint.replace("user-a", "user-b"), json=payload).status_code == 403
+    assert client.patch(endpoint, json=dict(payload, confirmed=False)).status_code == 400
+    assert client.post(endpoint, json=payload).status_code == 400
+    for invalid in (None, [], "all", [None], [first["id"]] * 2):
+        assert client.patch(endpoint, json=dict(payload, selected=invalid)).status_code == 400
+    assert client.patch(endpoint, json=dict(payload, selected=[first["id"], "unknown"])).status_code == 409
+    assert client.get(endpoint).json == preview
+    with rules_app.test_request_context("/"):
+        flask_session["user_id"] = "user-a"
+        before = cookbook_service.load_cookbooks()
+        original = edit.load_recipe_output_metadata("https://example.com/dish0")
+    assert client.patch(endpoint, json=payload).json == {"applied": 2}
+    assert client.patch(endpoint, json=payload).status_code == 409
+    after = client.get(endpoint).json
+    assert after["summary"]["unchanged"] == 2 and after["unlinked"] == [first]
+    assert client.patch(endpoint, json=dict(payload, revision=after["revision"])).status_code == 409
+    with rules_app.test_request_context("/"):
+        flask_session["user_id"] = "user-a"
+        for row in before["cookbooks"][0]["recipes"][1:]:
+            row["restaurant_id"] = "target"
+        assert cookbook_service.load_cookbooks() == before
+        assert edit.load_recipe_output_metadata("https://example.com/dish0") == original
+        assert edit.load_recipe_output_metadata("https://example.com/dish1")["restaurant_id"] == "target"
+        assert edit.load_recipe_output_metadata("https://example.com/stub") is None
+
+
+@pytest.mark.parametrize("method", ["post", "patch"])
+def test_apply_restaurant_rechecks_membership_and_rolls_back(cookbook_client, rules_app, monkeypatch, method):
+    client = cookbook_client
+    endpoint = _recipe_restaurant_fixture(client, rules_app)
+    preview = client.get(endpoint).json
+    confirm = dict(confirmed=True, revision=preview["revision"])
+    if method == "patch":
+        confirm["selected"] = [preview["unlinked"][0]["id"]]
+    submit = getattr(client, method)
+    with rules_app.test_request_context("/"):
+        flask_session["user_id"] = "user-a"
+        catalog = cookbook_service.load_cookbooks()
+        catalog["cookbooks"][0]["recipes"].pop()
+        cookbook_service.save_cookbooks(catalog)
+    assert submit(endpoint, json=confirm).status_code == 409
+    preview = client.get(endpoint).json
+
+    def fail(_):
+        raise OSError("Simulated cookbook write failure")
+
+    monkeypatch.setattr(cookbook_service, "save_cookbooks", fail)
+    response = submit(endpoint, json=dict(confirm, revision=preview["revision"]))
+    assert response.status_code == 409 and "No changes were kept" in response.json["error"]
+    assert client.get(endpoint).json == preview
+
+
+def test_apply_restaurant_syncs_already_matched_dishes(cookbook_client, rules_app):
+    client = cookbook_client
+    with rules_app.test_request_context("/"):
+        flask_session["user_id"] = "user-a"
+        book = cookbook_service.load_cookbooks()
+        dish = book["cookbooks"][0]["recipes"][0]
+        dish["menu_mega_snapshot_id"] = "imported"
+        cookbook_service.save_cookbooks(book)
+        source = "https://example.com/menu"
+        menus.save_menu_store({"restaurants": [dict(id="matched", restaurant_name="Cafe", source_menu_url=source)]})
+        saved = dict(source_url=dish["url"], restaurant_id="matched", source_menu_url=source,
+                     source_metadata={"restaurant_id": "matched", "menu_item_id": "one"})
+        edit.save_recipe_output(dish["url"], saved)
+    banner = client.get("/sections/cookbooks?view=cards&id=supper").json["banner"]
+    assert banner["restaurantId"] == "matched" and not banner["linkedId"]
+    endpoint = banner["applyRestaurantUrl"] + "&id=matched"
+    preview = client.get(endpoint).json
+    assert preview["summary"]["sync"] == 1 and preview["summary"]["assign"] == 1
+    assert [dish["reason"] for dish in preview["unlinked"]] == ["sync", "assign"]
+    applied = client.post(endpoint, json=dict(revision=preview["revision"], confirmed=True))
+    assert applied.json["linkedId"] == "matched"
+    with rules_app.test_request_context("/"):
+        flask_session["user_id"] = "user-a"
+        assert edit.load_recipe_output_metadata(dish["url"]) == saved
 
 
 def test_cookbook_stream_is_ordered_private_and_complete(cookbook_client, rules_app):

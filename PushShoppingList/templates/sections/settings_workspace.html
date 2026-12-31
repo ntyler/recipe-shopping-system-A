@@ -1,16 +1,4 @@
 {% import "includes/app_shell_macros.html" as shell %}
-{% macro recipe_badge_option(scope, page) %}
-    {% if current_user and not is_guest_demo %}
-    <label class="stores-badge-option">
-        <input type="checkbox" data-recipe-badge-scope="{{ scope }}" checked
-               aria-labelledby="{{ scope }}-badge-label" aria-describedby="{{ scope }}-badge-help">
-        <span>
-            <span id="{{ scope }}-badge-label">Hide AI-Inferred Recipe badges</span>
-            <small id="{{ scope }}-badge-help">For searches from {{ page }}</small>
-        </span>
-    </label>
-    {% endif %}
-{% endmacro %}
 <section id="settingsWorkspaceSection"
          class="settings-workspace-section app-card"
          data-settings-workspace
@@ -80,7 +68,6 @@
                     <div>
                         <h3>Usage &amp; Billing</h3>
                         <p>Membership, monthly activity and estimated AI cost.</p>
-                        {{ recipe_badge_option("usage-billing", "Usage & Billing") }}
                     </div>
                     {% if current_user %}
                         <button type="button"
@@ -145,21 +132,29 @@
             <section id="settingsSecurityPanel"
                      class="settings-panel"
                      data-settings-panel="security"
+                     {% if current_user %}
+                     data-security-url="{{ url_for('account_bp.security_status_route', viewer_user_id=current_user.user_id) }}"
+                     data-security-provider="{{ current_user.auth_provider }}"
+                     {% endif %}
                      hidden>
                 <div class="settings-panel-header">
                     <div>
                         <h3>Security</h3>
-                        <p>Manage how you sign in to AI Pantry.</p>
+                        <p>Security changes apply to your account across devices. Trusting a browser applies only to that browser.</p>
                     </div>
                 </div>
                 {% if current_user %}
+                <div class="settings-empty-panel" data-account-stale role="status" hidden>
+                    Your sign-in details changed. Reload to continue.
+                    <button type="button" class="secondary">Reload</button>
+                </div>
                 <div data-settings-notices></div>
                 <div class="settings-account-block">
                     {% set firebase_sign_in = current_user.auth_provider == "firebase" %}
                     <h4>Sign-in details</h4>
                     <div class="settings-account-row">
-                        <span>{{ current_user.email }}</span>
-                        <span class="settings-status" data-on="{{ 'yes' if current_user.email_verified else 'no' }}">
+                        <span data-security-email>{{ current_user.email }}</span>
+                        <span class="settings-status" data-verified-status data-on="{{ 'yes' if current_user.email_verified else 'no' }}">
                             {{ 'Verified' if current_user.email_verified else 'Unverified' }}
                         </span>
                     </div>
@@ -188,8 +183,8 @@
                 <div class="settings-account-block">
                     <div class="settings-account-row">
                         <h4>Two-Factor Authentication</h4>
-                        <span class="settings-status" data-on="{{ 'yes' if current_user.two_factor_enabled else 'no' }}">
-                            {{ 'Enabled' if current_user.two_factor_enabled else 'Setup in progress' if two_factor_setup else 'Disabled' }}
+                        <span class="settings-status" data-two-factor-status aria-live="polite" data-on="{{ 'yes' if current_user.two_factor_enabled else 'no' }}">
+                            {{ 'Enabled' if current_user.two_factor_enabled else 'Setup in progress' if current_user.two_factor_setup_pending else 'Disabled' }}
                         </span>
                     </div>
                     <div data-settings-host="accountTwoFactorPanel"></div>
@@ -204,7 +199,7 @@
                 <div class="settings-panel-header">
                     <div>
                         <h3 id="settingsNotificationsTitle">Notifications</h3>
-                        <p>Choose which updates reach your devices. In-app alerts are managed in the Notification Center.</p>
+                        <p>Alert choices sync across your account. Enable browser push on each device. Manage in-app alerts in the Notification Center.</p>
                     </div>
                 </div>
                 {% if current_user %}
@@ -224,7 +219,6 @@
                     <div>
                         <h3 id="settingsFeedbackTitle">Feedback &amp; Support</h3>
                         <p>Report an issue, suggest a feature, or review your support requests.</p>
-                        {{ recipe_badge_option("help-support", "Help & Support") }}
                     </div>
                 </div>
                 <div data-settings-host="feedbackSupportSection" data-settings-persistent></div>
@@ -261,25 +255,34 @@
             <section id="settingsSessionsPanel"
                      class="settings-panel"
                      data-settings-panel="sessions"
+                     {% if current_user %}
+                     data-sessions-url="{{ url_for('account_bp.sessions_status_route', viewer_user_id=current_user.user_id) }}"
+                     {% endif %}
                      hidden>
                 <div class="settings-panel-header">
                     <div>
                         <h3>Sessions</h3>
-                        <p>Review the account signed in on this browser.</p>
+                        <p>Review browsers signed in to your account. Signing out here only affects this browser.</p>
                     </div>
                 </div>
                 {% if current_user %}
+                    <div class="settings-empty-panel" data-account-stale role="status" hidden>
+                        Your sign-in details changed. Reload to continue.
+                        <button type="button" class="secondary">Reload</button>
+                    </div>
                     <div class="settings-account-block">
                         <div class="settings-account-row">
                             <h4>Current session</h4>
                             <span class="settings-status" data-on="yes">Signed in</span>
                         </div>
                         <dl class="settings-session-details">
-                            <div><dt>Account</dt><dd>{{ current_user.email }}</dd></div>
+                            <div><dt>Account</dt><dd data-session-email>{{ current_user.email }}</dd></div>
                             <div><dt>Browser</dt><dd data-settings-browser>This browser</dd></div>
-                            {% if current_user.last_sign_in_at and current_user.last_sign_in_at_label %}
-                            <div><dt>Last sign-in</dt><dd>{{ current_user.last_sign_in_at_label }}</dd></div>
-                            {% endif %}
+                            <div hidden><dt>First seen</dt><dd><time data-session-first></time></dd></div>
+                            <div {% if not current_user.last_sign_in_at_label %}hidden{% endif %}>
+                                <dt>Last account sign-in</dt>
+                                <dd><time data-session-signin>{{ current_user.last_sign_in_at_label }}</time></dd>
+                            </div>
                         </dl>
                         <form class="settings-inline-form"
                               data-firebase-sign-out-form
@@ -289,6 +292,20 @@
                                 Sign Out
                             </button>
                         </form>
+                    </div>
+                    <div class="settings-account-block">
+                        <h4>Other sessions</h4>
+                        <div class="settings-session-message" data-sessions-message role="status">Loading sessions…</div>
+                        <ul class="settings-session-list" data-other-sessions></ul>
+                        <template data-session-entry>
+                            <li>
+                                <strong data-session-device></strong>
+                                <dl class="settings-session-details">
+                                    <div><dt>First seen</dt><dd><time data-session-first></time></dd></div>
+                                    <div><dt>Last seen</dt><dd><time data-session-last></time></dd></div>
+                                </dl>
+                            </li>
+                        </template>
                     </div>
                 {% else %}
                     <article class="settings-empty-panel">
@@ -307,13 +324,14 @@
                 <div class="settings-panel-header">
                     <div>
                         <h3>Display &amp; Accessibility</h3>
-                        <p>Choose how AI Pantry looks on this device.</p>
+                        <p>Choose how AI Pantry looks.</p>
                     </div>
                 </div>
                 <fieldset class="settings-appearance" aria-describedby="settingsAppearanceHelp">
                     <legend>Appearance</legend>
                     <p id="settingsAppearanceHelp">
-                        Choose a theme for every AI Pantry page. System follows your device setting automatically.
+                        {% if is_guest_demo %}Choose a theme for this browser.{% else %}Your theme syncs across devices signed in to your account.{% endif %}
+                        System follows each device’s light or dark setting.
                     </p>
                     <div class="settings-appearance-options">
                         <label class="settings-appearance-option">
@@ -351,6 +369,16 @@
                             </span>
                         </label>
                     </div>
+                    <p data-appearance-status role="status"></p>
+                </fieldset>
+                <fieldset class="settings-appearance">
+                    <legend>Recipe badges</legend>
+                    <label class="settings-recipe-badges">
+                        <input type="checkbox" data-recipe-badge-toggle checked aria-describedby="recipeBadgeHelp">
+                        Hide AI-Inferred Recipe badges
+                    </label>
+                    <p id="recipeBadgeHelp">{% if is_guest_demo %}Applies for this guest session.{% else %}Syncs across devices signed in to your account.{% endif %} You can also change this in Recipe Tools.</p>
+                    <p data-recipe-badge-status role="status"></p>
                 </fieldset>
             </section>
 

@@ -41,6 +41,7 @@ const base=process.argv[2];
         await dialog.waitFor({state:'hidden'});
         await page.goto(base+'/recipe/edit?viewer_user_id=user-a&url='+encodeURIComponent(url)+'#recipePreview');
         await page.locator('.shop-cart').first().click();
+        await page.locator('#shopCart [data-shop=view-shopping-list]').click();
         const cart=page.locator('#shopCart');
         await cart.getByText('boneless, skinless chicken breasts',{exact:true}).first().waitFor();
         const soda=cart.locator('.st-group').filter({hasText:'lemon-lime soda'}).first();

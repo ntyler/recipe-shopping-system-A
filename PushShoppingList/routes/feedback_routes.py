@@ -179,7 +179,7 @@ def submit_feedback_route():
         ticket = result["feedback"]
         return jsonify(
             ok=True, feedback_id=result["feedback_id"], display_id=ticket["display_feedback_id"],
-            status=ticket["status"],
+            status=ticket["status"], ai_state=ticket["ai_state"],
             row=render_template("sections/feedback_row.html", feedback=ticket),
             admin_row=render_template("sections/feedback_row.html", feedback=result["admin_row"])
             if result.get("admin_row") else None,
@@ -194,6 +194,8 @@ def submit_feedback_route():
 
 @feedback_bp.route("/feedback/<feedback_id>/admin", methods=["POST"])
 def update_feedback_admin_route(feedback_id):
+    if request.form.get("action") == "takeover" and not management.valid_token(request.form.get("csrf")):
+        abort(403)
     result = update_feedback_as_admin(
         current_public_user(),
         feedback_id,
@@ -201,6 +203,23 @@ def update_feedback_admin_route(feedback_id):
         request.files,
     )
     return feedback_response(result, "Feedback updated.", f"admin-feedback-{feedback_id}")
+
+
+@feedback_bp.post("/feedback/assistant/settings")
+def support_settings_route():
+    user = current_public_user()
+    if not tickets.is_feedback_admin(user) or not management.valid_token(request.form.get("csrf")):
+        return jsonify(ok=False, errors=["Administrator access required. Refresh and try again."]), 403
+    result = tickets.save_agent_settings(user, request.form)
+    return feedback_response(result, "AI support settings saved.", "settingsFeedbackPanel")
+
+
+@feedback_bp.post("/feedback/<feedback_id>/assistant")
+def support_action_route(feedback_id):
+    if not management.valid_token(request.form.get("csrf")):
+        return jsonify(ok=False, errors=["Refresh the ticket and try again."]), 403
+    result = tickets.customer_agent_action(current_public_user(), feedback_id, request.form.get("action"))
+    return feedback_response(result, "Ticket updated.", f"feedback-{feedback_id}")
 
 
 @feedback_bp.route("/feedback/<feedback_id>/comment", methods=["POST"])

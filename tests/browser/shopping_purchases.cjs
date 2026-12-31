@@ -44,6 +44,7 @@ const base=process.argv[2];
         assert(page.url().includes('/recipe/edit') && (await page.title()).length>0);
         assert.equal(await page.locator('vite-error-overlay, nextjs-portal [data-nextjs-dialog-overlay]').count(),0);
         await page.locator('.shop-cart').first().click();
+        await page.locator('#shopCart [data-shop=view-shopping-list]').click();
         await vinegar.locator('.st-toggle').waitFor();
         assert.equal(await vinegar.count(),1);
         assert.equal(await vinegar.locator('.st-lines').innerText(),'12 tbsp');

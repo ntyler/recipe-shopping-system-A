@@ -71,12 +71,17 @@ def review(context, inventory):
         sources = [s for s in sources if s["id"] in future or s["id"] == context.get("ref")]
         list_id = source["id"]
     else:
-        data = shop.workspace(include_amounts=True, review_list=list_id)
+        comparison = {}
+        data = shop.workspace(include_amounts=True, review_list=list_id, comparison=comparison)
         if list_id == "current":
             shop.hydrate_cart(data)
         rows = pb.cart_rows(data)
         title = next(s["name"] for s in data["lists"] if s["id"] == list_id)
     balance = pb.reconcile(rows, list_id, inventory=inventory, sources=sources, cooking=cooking)
+    if not cooking:
+        from .price_comparison import attach_picks
+        attach_picks(data, rows, comparison)
+        offers = {v["id"]: v for v in data["offers"]}
     lines = []
     for row in rows:
         line = row["pantry"]
@@ -84,6 +89,9 @@ def review(context, inventory):
                     retail=bool(row.get("id")),
                     mixed=row.get("mixed", False), package=row.get("size", "") if row.get("id") else "",
                     barcode=row.get("code", ""), sku=row.get("sku", ""), store=row.get("store", ""))
+        if line.get("pick"):
+            offer = offers[line["pick"]["offer"]]
+            line.update(package=offer["size"], store=offer["store"], barcode=offer["code"], sku=offer["sku"])
         if row.get("id"):
             line["package_member"] = shop.package_line(row)
         lines.append(line)

@@ -51,6 +51,7 @@ const base=process.argv[2];
         assert(await page.locator('.recipe-preview-actions').first().isVisible());
         assert.equal(await page.locator('vite-error-overlay, nextjs-portal [data-nextjs-dialog-overlay]').count(),0);
         await page.locator('.shop-cart').first().click();
+        await page.locator('#shopCart [data-shop=view-shopping-list]').click();
         await cart.locator('[data-shop-lines]').getByText('Lemons',{exact:true}).waitFor();
         await shop('edit-options').click();
         await shop('freehand').click();

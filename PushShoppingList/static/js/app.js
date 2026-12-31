@@ -133,8 +133,7 @@ const GLOBAL_COLLAPSE_STATE_KEY = "shopping-global-collapse-state";
 const APP_SIDEBAR_COLLAPSED_KEY = "ai-pantry-sidebar-collapsed";
 const PERFORMANCE_STARTUP_LAST_OPENED_KEY = "shopping-list-lastPageOpenedAt";
 const PERFORMANCE_STARTUP_STALE_MS = 60 * 60 * 1000;
-const CURRENT_RECIPES_HIDE_AI_INFERRED_BADGE_KEY = "current-recipes-hide-ai-inferred-badge";
-const COOKBOOKS_HIDE_AI_INFERRED_BADGE_KEY = "cookbooks-hide-ai-inferred-badge";
+
 const DEVICE_ID_STORAGE_KEY = "shopping-device-id";
 const DEVICE_STALE_LAST_ACTIVITY_KEY = "shopping-device-last-activity-at";
 const DEVICE_STALE_LAST_SENT_KEY = "shopping-device-stale-last-sent";
@@ -1043,6 +1042,9 @@ async function openSettingsSection(sectionKey = "profile", options = {}) {
 
     if (activeSection === "feedback-support") window.feedbackTickets?.route(targetId, options.refreshTicket);
     if (activeSection === "job-activity") {
+        jobActivityRevealedId = options.revealJobId || "";
+        if (jobActivityRevealedId) jobActivityExpandedRows.add(jobActivityRevealedId);
+        window.jobActivityPreferences?.refresh();
         expandJobActivityContent();
         refreshJobActivityPanel({ force: true });
     }
@@ -1919,12 +1921,9 @@ async function toggleRecipeFavorite(button, event = null) {
 function openHomeRecentImport(jobId = "") {
     const normalizedJobId = String(jobId || "").trim();
     if (normalizedJobId) {
-        // A previous visit's filters could hide the job selected on Home.
-        jobActivityActiveFilterOnly = false;
-        jobActivityItemFilter = "all";
-        jobActivityDateFrom = "";
-        jobActivityDateTo = "";
-        jobActivityExpandedRows.add(normalizedJobId);
+        // Reveal this import for this visit without changing the account's filters.
+        openSettingsSection("job-activity", {revealJobId: normalizedJobId});
+        return false;
     }
     return openJobActivityPanel();
 }
@@ -1963,6 +1962,9 @@ function setAppMobileNavigationOpen(open, options = {}) {
     if (shouldOpen) appNavigationOpener = options.trigger || toggle;
     const menu = document.querySelector("[data-app-sidebar-collapse]");
     if (menu && menu.hasAttribute("aria-controls")) menu.setAttribute("aria-expanded", String(shouldOpen));
+    if (!shouldOpen && drawer.contains(document.activeElement)) {
+        document.activeElement.blur();
+    }
     drawer.hidden = !shouldOpen;
     backdrop.hidden = !shouldOpen;
     drawer.setAttribute("aria-hidden", shouldOpen ? "false" : "true");
@@ -5301,6 +5303,7 @@ function safeStorageGet(storage, key) {
 let jobActivityPollTimer = null;
 let lastJobActivityJobs = [];
 const jobActivityExpandedRows = new Set();
+let jobActivityRevealedId = "";
 let jobActivityActiveFilterOnly = false;
 const JOB_ACTIVITY_ITEM_FILTERS = new Set(["all", "passed", "failed"]);
 let jobActivityItemFilter = "all";
@@ -6855,7 +6858,7 @@ function jobActivityHeaderSummaryText(sortedJobs) {
 
 function filteredJobActivityJobs(sortedJobs) {
     const jobs = Array.isArray(sortedJobs) ? sortedJobs : [];
-    return jobs.filter(job => (
+    return jobs.filter(job => (jobActivityRevealedId && jobActivityJobId(job) === jobActivityRevealedId) || (
         (!jobActivityActiveFilterOnly || jobIsActive(job))
         && jobPassesDateFilter(job)
         && jobPassesItemFilter(job)
@@ -6939,6 +6942,9 @@ function renderJobActivityPanel(jobs) {
         const completedCount = visibleJobs.filter(job => job.status === "completed").length;
         const failedCount = visibleJobs.filter(job => job.status === "failed").length;
         const filterParts = jobActivityFilterSummaryParts();
+        if (filterParts.length && jobActivityRevealedId && visibleJobIds.has(jobActivityRevealedId)) {
+            filterParts.push("including the import opened from Home");
+        }
         const filterText = filterParts.length ? ` (${filterParts.join(", ")})` : "";
         if (activeCount) {
             const stoppingCount = visibleJobs.filter(job => String(job.status || "").trim().toLowerCase() === "cancel_requested").length;
@@ -6966,40 +6972,53 @@ function renderJobActivityPanel(jobs) {
     list.innerHTML = visibleJobs.map((job, index) => renderJobActivityRow(job, index)).join("");
 }
 
+function applyJobActivityFilters(filters) {
+    if (jobActivityActiveFilterOnly === filters.job_activity_active_only &&
+        jobActivityItemFilter === filters.job_activity_items &&
+        jobActivityDateFrom === filters.job_activity_date_from &&
+        jobActivityDateTo === filters.job_activity_date_to) return;
+    jobActivityActiveFilterOnly = filters.job_activity_active_only;
+    jobActivityItemFilter = filters.job_activity_items;
+    jobActivityDateFrom = filters.job_activity_date_from;
+    jobActivityDateTo = filters.job_activity_date_to;
+    renderJobActivityPanel(lastJobActivityJobs);
+}
+
+function saveJobActivityFilters(changes) {
+    jobActivityRevealedId = "";
+    renderJobActivityPanel(lastJobActivityJobs);
+    window.jobActivityPreferences?.save(changes);
+    return false;
+}
+
 function toggleJobActivityActiveFilter(button) {
     jobActivityActiveFilterOnly = !jobActivityActiveFilterOnly;
-    renderJobActivityPanel(lastJobActivityJobs);
-    return false;
+    return saveJobActivityFilters({job_activity_active_only: jobActivityActiveFilterOnly});
 }
 
 function setJobActivityItemFilter(value) {
     jobActivityItemFilter = normalizedJobActivityItemFilter(value);
-    renderJobActivityPanel(lastJobActivityJobs);
-    return false;
+    return saveJobActivityFilters({job_activity_items: jobActivityItemFilter});
 }
 
 function setJobActivityDateFilter() {
     const fromInput = jobActivityDateFromInput();
     const toInput = jobActivityDateToInput();
-    jobActivityDateFrom = fromInput ? String(fromInput.value || "").trim() : "";
-    jobActivityDateTo = toInput ? String(toInput.value || "").trim() : "";
-    renderJobActivityPanel(lastJobActivityJobs);
-    return false;
+    const from = fromInput?.value || "";
+    const to = toInput?.value || "";
+    const changes = {};
+    if (from !== jobActivityDateFrom) changes.job_activity_date_from = from;
+    if (to !== jobActivityDateTo) changes.job_activity_date_to = to;
+    if (!Object.keys(changes).length) return false;
+    jobActivityDateFrom = from;
+    jobActivityDateTo = to;
+    return saveJobActivityFilters(changes);
 }
 
 function clearJobActivityDateFilter() {
     jobActivityDateFrom = "";
     jobActivityDateTo = "";
-    const fromInput = jobActivityDateFromInput();
-    const toInput = jobActivityDateToInput();
-    if (fromInput) {
-        fromInput.value = "";
-    }
-    if (toInput) {
-        toInput.value = "";
-    }
-    renderJobActivityPanel(lastJobActivityJobs);
-    return false;
+    return saveJobActivityFilters({job_activity_date_from: "", job_activity_date_to: ""});
 }
 
 async function cancelJobActivityRequest(jobId) {
@@ -7224,7 +7243,8 @@ function renderJobActivityRow(job, index = 0) {
     );
     const nonItemWarnings = warnings.filter(warning => !itemFailureWarnings.has(String(warning || "")));
     const links = jobResultLinks(job);
-    const itemFilter = normalizedJobActivityItemFilter(jobActivityItemFilter);
+    const itemFilter = jobActivityRevealedId && jobActivityJobId(job) === jobActivityRevealedId
+        ? "all" : normalizedJobActivityItemFilter(jobActivityItemFilter);
     const sourceHtml = renderJobSourceList(job, itemFilter);
     const failureSummaryHtml = renderJobFailureSummary(job, itemFilter);
     const passedSummaryHtml = renderJobPassedSummary(job, itemFilter);
@@ -7402,8 +7422,11 @@ function scheduleJobActivityPolling(delay = 5000) {
 }
 
 function initJobActivityPanel() {
-    if (!jobActivityPanel()) {
-        return;
+    const panel = jobActivityPanel();
+    if (!panel) return;
+    if (window.jobActivityPreferences) {
+        panel.addEventListener("job-filters:sync", event => applyJobActivityFilters(event.detail));
+        applyJobActivityFilters(window.jobActivityPreferences.read());
     }
     refreshJobActivityPanel();
 }
@@ -8301,8 +8324,7 @@ function afterDynamicMarkupLoaded(options = {}) {
     bindRecipeUrlLogDragAndDrop();
     bindRecipeViewDragAndDrop();
     bindCurrentRecipeUrlSummaryToggles();
-    restoreCurrentRecipesAiInferredBadgeSetting();
-    restoreCookbooksAiInferredBadgeSetting();
+    window.syncRecipeBadgeControls?.();
     bindRecipeRemovalForms();
     bindRecipeQuantityInputs();
     bindRecipeNameInputs();
@@ -8501,7 +8523,7 @@ async function loadLazySection(sectionName, options = {}) {
             if (sectionName === "current-recipes") {
                 // The library mounts its own controls. Don't rescan every hidden
                 // shopping, account, pantry and editor form for a page of cards.
-                restoreCurrentRecipesAiInferredBadgeSetting();
+                window.syncRecipeBadgeControls?.();
                 bindRecipeRemovalForms();
                 bindRecipeEditorPrefetch();
                 scheduleRecipeImageProgressPoll(250);
@@ -9835,7 +9857,7 @@ function headerProfileMenuTrigger(menu) {
 function headerProfileMenuItems(menu) {
     const panel = headerProfileMenuPanel(menu);
     return panel
-        ? [...panel.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')].filter(item => (
+        ? [...panel.querySelectorAll('[role="menuitem"]')].filter(item => (
             !item.disabled && item.getAttribute("aria-disabled") !== "true" && !item.closest("[hidden]")
         ))
         : [];
@@ -9974,7 +9996,7 @@ function handleHeaderProfileMenuKeydown(menu, event) {
 
     if (event.key === "Enter" || event.key === " " || event.key === "Spacebar") {
         const item = event.target && event.target.closest
-            ? event.target.closest('[role="menuitem"], [role="menuitemcheckbox"]')
+            ? event.target.closest('[role="menuitem"]')
             : null;
         if (item && items.includes(item)) {
             event.preventDefault();
@@ -10036,13 +10058,6 @@ function bindHeaderProfileMenus() {
         menu.dataset.profileMenuBound = "1";
         closeHeaderProfileMenu(menu);
         bindMobileHeaderActions(menu);
-
-        const badges = panel.querySelector("[data-account-recipe-badges]");
-        if (badges) {
-            const key = "account.hide-ai-inferred-badge." + badges.dataset.accountRecipeBadges;
-            badges.checked = safeStorageGet(localStorage, key) !== "0";
-            badges.addEventListener("change", () => safeStorageSet(localStorage, key, badges.checked ? "1" : "0"));
-        }
 
         menu.addEventListener("pointerenter", event => {
             if (event.pointerType && event.pointerType !== "mouse") {
@@ -10903,11 +10918,21 @@ function showExtractionOverlay() {
     }
 }
 
+function restoreImportFocus(overlay) {
+    if (!overlay.contains(document.activeElement)) return;
+    const flow = document.querySelector(".im-flow:not([hidden])");
+    const target = flow?.querySelector("[data-import-start]:enabled") || flow?.querySelector(".im-back");
+    target?.focus({ preventScroll: true });
+    // A background job can also open the overlay outside the import workspace.
+    if (overlay.contains(document.activeElement)) document.activeElement.blur();
+}
+
 function hideExtractProgressModal() {
     const modal = document.getElementById("extractProgressModalBackdrop");
 
     if (modal) {
         hiddenExtractJobId = lastRenderedExtractJobId;
+        restoreImportFocus(modal);
         modal.classList.remove("open");
         modal.setAttribute("aria-hidden", "true");
         document.body.classList.remove("modal-open");
@@ -15510,6 +15535,7 @@ function setImportCookbookDestination(destination, options = {}) {
     }
 
     syncImportCookbookHiddenInputs(normalized);
+    window.importWorkspace?.destinationChanged(normalized);
 
     if (options.persist !== false) {
         try {
@@ -18508,6 +18534,7 @@ function hideRecipeFileLoadingOverlay() {
     const overlay = document.getElementById("recipeFileLoadingOverlay");
 
     if (overlay) {
+        restoreImportFocus(overlay);
         overlay.classList.remove("open");
         overlay.setAttribute("aria-hidden", "true");
         document.body.classList.remove("modal-open");
@@ -19627,10 +19654,6 @@ function saveShowImagesByDefaultSetting() {
     applyRecipeImageDefaultVisibility();
 }
 
-function saveHideShoppingAiInferredSetting() {
-    saveToggleSetting("hideShoppingAiInferredToggle", "shopping-hide-ai-inferred-badge", "shopping-hide-ai-inferred");
-}
-
 function saveToggleSetting(inputId, storageKey, bodyClass, invertBodyClass = false) {
     const input = document.getElementById(inputId);
 
@@ -19689,7 +19712,6 @@ function restoreViewBehaviorSettings() {
     restoreToggleSetting("hideCheckedItemsToggle", "hide-checked-items", false, "hide-checked-items");
     restoreToggleSetting("compactModeToggle", "compact-mode", false, "compact-mode");
     restoreToggleSetting("showImagesByDefaultToggle", "show-images-by-default", true);
-    restoreToggleSetting("hideShoppingAiInferredToggle", "shopping-hide-ai-inferred-badge", true, "shopping-hide-ai-inferred");
     applyRecipeImageDefaultVisibility();
     syncViewBehaviorMenuToggles();
 
@@ -23941,70 +23963,6 @@ function updateCurrentRecipeUrlSummaryCollapseMenuToggle(row) {
     }
 
     button.textContent = row.classList.contains("recipe-url-summary-collapsed") ? "Expand this recipe" : "Collapse this recipe";
-}
-
-function setCurrentRecipesAiInferredBadgeHidden(hidden, options = {}) {
-    const shouldHide = Boolean(hidden);
-
-    document.querySelectorAll("#currentRecipeUrlLogCard").forEach(card => {
-        card.classList.toggle("current-recipes-hide-ai-inferred", shouldHide);
-    });
-    document.querySelectorAll("[data-current-recipes-ai-inferred-toggle]").forEach(toggle => {
-        toggle.checked = shouldHide;
-    });
-
-    if (options.persist !== false) {
-        safeStorageSet(localStorage, CURRENT_RECIPES_HIDE_AI_INFERRED_BADGE_KEY, shouldHide ? "1" : "0");
-    }
-
-    return false;
-}
-
-function restoreCurrentRecipesAiInferredBadgeSetting() {
-    return setCurrentRecipesAiInferredBadgeHidden(
-        safeStorageGet(localStorage, CURRENT_RECIPES_HIDE_AI_INFERRED_BADGE_KEY) !== "0",
-        { persist: false }
-    );
-}
-
-function toggleCurrentRecipesAiInferredBadges(input, event = null) {
-    if (event) {
-        event.stopPropagation();
-    }
-
-    return setCurrentRecipesAiInferredBadgeHidden(Boolean(input && input.checked));
-}
-
-function setCookbooksAiInferredBadgeHidden(hidden, options = {}) {
-    const shouldHide = Boolean(hidden);
-
-    document.querySelectorAll("#cookbooksCard, #mobileCookbooks").forEach(card => {
-        card.classList.toggle("cookbooks-hide-ai-inferred", shouldHide);
-    });
-    document.querySelectorAll("[data-cookbooks-ai-inferred-toggle]").forEach(toggle => {
-        toggle.checked = shouldHide;
-    });
-
-    if (options.persist !== false) {
-        safeStorageSet(localStorage, COOKBOOKS_HIDE_AI_INFERRED_BADGE_KEY, shouldHide ? "1" : "0");
-    }
-
-    return false;
-}
-
-function restoreCookbooksAiInferredBadgeSetting() {
-    return setCookbooksAiInferredBadgeHidden(
-        safeStorageGet(localStorage, COOKBOOKS_HIDE_AI_INFERRED_BADGE_KEY) !== "0",
-        { persist: false }
-    );
-}
-
-function toggleCookbooksAiInferredBadges(input, event = null) {
-    if (event) {
-        event.stopPropagation();
-    }
-
-    return setCookbooksAiInferredBadgeHidden(Boolean(input && input.checked));
 }
 
 function bindCurrentRecipeUrlSummaryToggles() {
@@ -70115,8 +70073,7 @@ document.addEventListener("DOMContentLoaded", function () {
         ["bindGuestAuthChoices", bindGuestAuthChoices],
         ["initPhoneCountryInputs", initPhoneCountryInputs],
         ["bindCurrentRecipeUrlSummaryToggles", bindCurrentRecipeUrlSummaryToggles],
-        ["restoreCurrentRecipesAiInferredBadgeSetting", restoreCurrentRecipesAiInferredBadgeSetting],
-        ["restoreCookbooksAiInferredBadgeSetting", restoreCookbooksAiInferredBadgeSetting],
+        ["syncRecipeBadgeControls", () => window.syncRecipeBadgeControls?.()],
         ["bindRecipeRemovalForms", bindRecipeRemovalForms],
         ["bindRecipeQuantityInputs", bindRecipeQuantityInputs],
         ["bindRecipeNameInputs", bindRecipeNameInputs],

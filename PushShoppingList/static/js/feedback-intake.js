@@ -177,6 +177,10 @@
         const result = event.detail;
         receipt.querySelector("[data-saved-id]").textContent = result.display_id;
         receipt.querySelector("[data-saved-status]").textContent = result.status;
+        const routing = receipt.querySelector("[data-saved-routing]");
+        routing.textContent = result.ai_state === "active" ? "The AI assistant has replied. Open your ticket to see the answer."
+            : result.ai_state === "escalated" ? "Your ticket has been sent to human support." : "";
+        routing.hidden = !routing.textContent;
         receipt.querySelector("[data-saved-category]").textContent = form.querySelector("[data-category-name]").textContent;
         receipt.querySelector("[data-open-saved]").dataset.openSaved = result.feedback_id;
         reset();

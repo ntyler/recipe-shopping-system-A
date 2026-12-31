@@ -1502,10 +1502,6 @@ window.recipeLibrary = (() => {
     }
     if (recentGrid) {
         const index = home.querySelector("[data-recent-index]");
-        const hideBadges = home.querySelector("[data-home-ai-inferred-toggle]");
-        const badgeKey = key + ":home-hide-ai-inferred-badge";
-        hideBadges.checked = safeStorageGet(localStorage, badgeKey) !== "0";
-        hideBadges.onchange = () => safeStorageSet(localStorage, badgeKey, hideBadges.checked ? "1" : "0");
         bindCardActions(home);
         home.addEventListener("change", change);
         recentSelect?.addEventListener("click", () => {

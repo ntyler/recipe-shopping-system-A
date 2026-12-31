@@ -5,7 +5,15 @@
                 <h3 id="{{ review_title_id }}"></h3>
                 <div class="rl-review-meta" hidden>
                     {{ shell.svg_icon("shopping-cart") }}
-                    <span data-caption></span><span data-yield></span><span data-portions></span>
+                    <span data-caption></span><span data-yield></span>
+                    <span data-portions hidden>Direct · <span class="rl-scale-count"><button type="button" data-cart-scale title="Scale recipe"
+                        popovertarget="{{ review_title_id }}-scale" disabled><span data-multiplier></span><svg
+                        class="app-icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg></button><span data-servings></span></span></span>
+                    <div id="{{ review_title_id }}-scale" class="rl-scale-presets" popover="auto" role="group" aria-label="Recipe scale">
+                        {% for scale, label in [(0.5, "½"), (1, "1"), (1.5, "1½"), (2, "2"), (3, "3")] %}
+                        <button type="button" data-scale="{{ scale }}">{{ label }}×</button>
+                        {% endfor %}
+                    </div>
                 </div>
             </div>
             <div class="rl-cart-fields rl-more-actions" hidden>{{ shell.svg_icon("more") }}</div>
@@ -18,6 +26,8 @@
             <button type="button" data-close>Cancel</button>
             <button type="button" class="rl-primary" data-apply></button>
             <button type="button" class="rl-primary" data-open-list hidden>Open shopping list</button>
+            <button type="button" data-clear-resets aria-label="Clear selection" hidden>Clear</button>
+            <button type="button" class="rl-primary" data-reset-selected hidden></button>
         </footer>
         <template data-stepper>
             <button type="button" data-step="-1">

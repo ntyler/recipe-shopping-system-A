@@ -24,8 +24,9 @@ def test_settings_navigation(rules_app, tmp_path, monkeypatch):
     assert result["errors"] == []
 
 
-def test_notification_and_feedback_settings(rules_app, tmp_path, monkeypatch):
+def test_notification_and_feedback_settings(rules_app, tmp_path, monkeypatch, firebase_web_config_stub):
     """Keep storage and delivery isolated while exercising the signed-in Settings shell."""
+    monkeypatch.setenv("OPENAI_API_KEY", "")  # The rules fixture only stubs food suggestions.
     monkeypatch.setattr(feedback, "FEEDBACK_FILE", tmp_path / "feedback.json")
     monkeypatch.setattr(feedback, "FEEDBACK_UPLOAD_DIR", tmp_path / "uploads")
     monkeypatch.setattr(accounts, "ADMIN_EMAIL", "user-a@example.com")
@@ -77,6 +78,7 @@ def test_notification_and_feedback_settings(rules_app, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("same_account", [False, True], ids=["separate", "dual-role"])
 def test_notification_bell_and_center(rules_app, tmp_path, monkeypatch, same_account):
+    monkeypatch.setenv("OPENAI_API_KEY", "")
     monkeypatch.setattr(feedback, "FEEDBACK_FILE", tmp_path / "feedback.json")
     monkeypatch.setattr(feedback, "FEEDBACK_UPLOAD_DIR", tmp_path / "uploads")
     monkeypatch.setattr(accounts, "ADMIN_EMAIL", "user-a@example.com")

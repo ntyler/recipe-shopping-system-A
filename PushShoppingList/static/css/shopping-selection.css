@@ -5,18 +5,15 @@
     }
     :is(.shop-line-name,.sl-block .item-text,.meal-shopping-list-editor .st-summary,.recipe-ingredient-row .item-text),
     .picking .pick-row { -webkit-user-select:none; user-select:none; }
-    :is(#shoppingViewsSection,#shopCart,#mealPlanShoppingListsDialog) .pick-start,
+    :is(#shoppingViewsSection,#mealPlanShoppingListsDialog) .pick-start,
     .pick-bar button,.pick-dialog button {
         border:1px solid var(--app-border); border-radius:8px; background:transparent;
         color:var(--app-text); font:inherit; font-weight:600; cursor:pointer;
         margin:0; padding:8px 12px; min-height:40px; width:auto; white-space:normal;
     }
-    :is(#shoppingViewsSection,#shopCart,#mealPlanShoppingListsDialog) .pick-start {
+    :is(#shoppingViewsSection,#mealPlanShoppingListsDialog) .pick-start {
         color:var(--shop-accent); font-size:.9rem; flex:none;
     }
-    #shopCart .shop-controls:has(.pick-start) { grid-template-columns:minmax(0,1fr) auto; }
-    #shopCart .shop-controls:has(.pick-start) > :not(.pick-start,[data-shop=list]) { grid-column:1/-1; }
-    #shopCart .shop-controls .pick-start { padding:4px 10px; }
     .pick-start[aria-pressed=true],.pick-dialog button:hover,.pick-bar button:hover {
         background:color-mix(in srgb,var(--shop-accent) 10%,transparent);
     }

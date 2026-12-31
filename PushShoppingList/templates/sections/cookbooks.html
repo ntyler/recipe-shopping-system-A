@@ -7,7 +7,7 @@
             aria-pressed="{{ 'true' if recipe.favorite else 'false' }}"
             onclick="return toggleRecipeFavorite(this, event)">{{ shell.svg_icon("heart") }}</button>
 {% endmacro %}
-<div id="cookbooksCard" class="app-card cookbooks-hide-ai-inferred">
+<div id="cookbooksCard" class="app-card">
     <button type="button"
             class="card-collapse-toggle cookbooks-toggle"
             data-collapse-toggle="cookbooks"
@@ -183,14 +183,6 @@
                                                                    data-cookbook-infer-preview
                                                                    aria-label="Preview inferred details only for {{ cookbook.name }}">
                                                             <span>Preview Only</span>
-                                                        </label>
-                                                        <label class="recipe-menu-check-toggle recipe-url-log-ai-inferred-toggle"
-                                                               onclick="event.stopPropagation()">
-                                                            <input type="checkbox" checked
-                                                                   data-cookbooks-ai-inferred-toggle
-                                                                   onchange="return toggleCookbooksAiInferredBadges(this, event)"
-                                                                   aria-label="Hide AI-inferred recipe badges in {{ cookbook.name }}">
-                                                            <span>Hide AI-Inferred Recipe</span>
                                                         </label>
                                                         <button type="button"
                                                                 data-cookbook-id="{{ cookbook.id }}"

@@ -369,17 +369,22 @@ def _apply(body, snapshot, targets, offers, record, doc, after, *, recipe_keep=N
 
 
 def _save_recipe_edit(before, after, doc, index, key, updated, label):
+    updates = {key: updated} if updated is not None else {}
+    _save_recipe_edits(before, after, doc, index, updates, label)
+
+
+def _save_recipe_edits(before, after, doc, index, updates, label):
     from . import workspace_history
     after["plans"] = history._project(doc)
-    if updated is not None:
+    if updates:
         before["recipe_index"] = index
-        after["recipe_index"] = {**index, key: updated}
+        after["recipe_index"] = {**index, **updates}
     history._save_shopping(before, after)
     workspace_history.record("shopping", "current", "Current shopping list", label,
                              dict(recipe_cart_edit=True, changes=list(history._changes(before, after))))
 
 
-def _add_ingredient(body, key, info, matched, targets, record, after):
+def _add_ingredient(body, key, info, matched, targets, record, after, *, factor=1):
     """Attach shopping demand to the recipe, without creating another serving or meal."""
     name = _entry(dict(name=body.get("name")))["name"]
     identity = totals.identity(name)
@@ -388,6 +393,10 @@ def _add_ingredient(body, key, info, matched, targets, record, after):
         if identity in (totals.identity(part["member"]), totals.identity(row["name"])):
             raise ValueError(f"This recipe already includes {name}. Edit its quantity instead.")
     quantity = _quantity(dict(quantity=""), name, dict(mode="set", value=body.get("value"), display_units=True))
+    if factor != 1:
+        from .shopping_recipe_servings import _scale_text
+        quantity = _quantity(dict(quantity=""), name, dict(mode="set", value=_scale_text(quantity, factor),
+                                                          display_units=True))
     # Reuse the native spelling and section of a shared line, including
     # recognized singular/plural variants. Never target a retail package.
     existing = next((row for row in targets.values() if not row.get("id")
@@ -492,11 +501,8 @@ def _after_recipe_removal(key, prior, record, matched, targets, partial):
     return updated
 
 
-def stage_cart_ingredients(changes, key, rows, inputs, scales, record, doc, after):
-    """Use the list editor's recipe operations on a cart preview, without writing it."""
-    from . import recipe_ingredient_service as ingredients, recipe_url_service as urls
-    from .shopping_recipe_servings import serving_index
-
+def _cart_sources(key, rows, inputs, record):
+    from . import recipe_url_service as urls
     targets, parts, matched = {}, [], []
     for row in rows:
         for part in _parts(row, inputs.get(id(row), []), record):
@@ -508,6 +514,53 @@ def stage_cart_ingredients(changes, key, rows, inputs, scales, record, doc, afte
                 matched.append(part)
     if not matched:
         raise shop.Changed("This recipe's shopping ingredients changed. Reopen the cart.")
+    return targets, parts, matched
+
+
+def _stage_resets(resets, index, snapshot, targets, record, doc, after):
+    """Remove shopping-only sources together so a shared line survives only if still needed."""
+    parts = [p for group in snapshot["groups"] for p in group["parts"]]
+    remove, keep, updates = set(), set(), {}
+    for key, (matched, changes, _) in resets.items():
+        extras = [p for p in matched if p.get("recipe_extra") and
+                  (changes is None or totals.identity(p["member"]) in changes)]
+        if extras:
+            keep.update(_recipe_keep(record, index.get(key, {}), after["state"], parts, extras))
+            remove.update(p["id"] for p in extras)
+    if remove:
+        request = dict(ids=list(remove), operation="remove")
+        _apply(request, snapshot, targets, {}, record, doc, after, recipe_keep=keep)
+    for key, (matched, changes, all_changes) in resets.items():
+        prior = index.get(key, {})
+        if changes is None:
+            reset.restore(record, after, key, matched, prior)
+        elif all(p["id"] in remove for p in matched) and all(c["status"] == "added" for c in changes.values()):
+            updated = _after_recipe_removal(key, prior, record, matched, targets, partial=False)
+            if updated is not None:
+                updates[key] = updated
+        else:
+            reset.restore_selected(record, after, key, matched, prior, changes)
+            if len(changes) == len(all_changes):
+                reset.forget(record, key)
+    return updates
+
+
+def stage_cart_reset(key, rows, inputs, record, after, selected, all_changes):
+    from .recipe_ingredient_service import remove_empty_sections
+    targets, parts, matched = _cart_sources(key, rows, inputs, record)
+    updates = _stage_resets({key: (matched, selected, all_changes)}, after["records"],
+                            dict(groups=[dict(parts=parts)]), targets, record, after["document"], after)
+    after["records"].update(updates)
+    after["items"] = remove_empty_sections(after["items"])
+
+
+def stage_cart_ingredients(changes, key, rows, inputs, scales, record, doc, after):
+    """Use the list editor's recipe operations on a cart preview, without writing it."""
+    from fractions import Fraction
+    from . import recipe_ingredient_service as ingredients, recipe_url_service as urls
+    from .shopping_recipe_servings import serving_index
+
+    targets, parts, matched = _cart_sources(key, rows, inputs, record)
     prior = after["records"].get(key, {})
     info = serving_index(inputs, record, scales)[matched[0]["url"]]
     available = {targets[p["id"]]["quantity_id"]: targets[p["id"]] for p in matched}
@@ -516,7 +569,13 @@ def stage_cart_ingredients(changes, key, rows, inputs, scales, record, doc, afte
         if not isinstance(change, dict):
             raise ValueError("Check the ingredient changes.")
         if change.get("operation") == "add":
-            name = _add_ingredient(change, key, info, matched, targets, record, after)
+            factor = 1
+            if "scale" in change:
+                scale = urls.normalize_recipe_quantity(change["scale"], default=None)
+                if not scale or scale > 1000:
+                    raise ValueError("Check the servings for the added ingredient.")
+                factor = Fraction(str(prior.get("quantity") or 1)) / Fraction(str(scale))
+            name = _add_ingredient(change, key, info, matched, targets, record, after, factor=factor)
             identity = totals.identity(name)
             if identity in added:
                 raise ValueError(f"You already added {name}.")
@@ -544,15 +603,41 @@ def stage_cart_ingredients(changes, key, rows, inputs, scales, record, doc, afte
     return list(added.values())
 
 
+def _selected_resets(requests, parts, snapshot):
+    """Validate every recipe and change ID against one locked cart before applying any reset."""
+    from .recipe_url_service import normalize_recipe_url_key
+
+    if not isinstance(requests, list) or not requests:
+        raise ValueError("Select ingredients from the current shopping list.")
+    sources = defaultdict(list)
+    for part in parts:
+        if not part["manual"] and part.get("url"):
+            sources[normalize_recipe_url_key(part["url"])].append(part)
+    resets = {}
+    for request in requests:
+        if not isinstance(request, dict) or not isinstance(request.get("url"), str) or not request["url"].strip():
+            raise ValueError("Choose a recipe from the current shopping list.")
+        key = normalize_recipe_url_key(request["url"])
+        if key in resets:
+            raise ValueError("Include each recipe only once.")
+        matched = sources.get(key)
+        info = snapshot["recipe_servings"].get(matched[0]["url"]) if matched else None
+        if not info or request.get("version") != info["version"]:
+            raise shop.Changed("The shopping list changed. Review your selections and try again.")
+        changes = reset.selection(dict(operation="reset_selected", changes=request.get("changes")), info["changes"])
+        resets[key] = matched, changes, info["changes"]
+    return resets
+
+
 def edit_recipe(body, user):
     """Resolve direct and planned contributions from the current cart only."""
     from . import recipe_ingredient_service as ingredients, recipe_url_service as urls
     from .file_lock_service import workspace_write_lock
 
-    if body.get("list") != "current" or not isinstance(body.get("url"), str) or not body["url"].strip():
-        raise ValueError("Choose a recipe from the current shopping list.")
-    key = urls.normalize_recipe_url_key(body["url"])
     ingredient = body["action"] == "recipe_ingredient"
+    batch = ingredient and body.get("operation") == "reset_selections"
+    if body.get("list") != "current" or (not batch and (not isinstance(body.get("url"), str) or not body["url"].strip())):
+        raise ValueError("Choose a recipe from the current shopping list.")
     applying = ingredient or body["action"] in ("recipe_remove_apply", "recipe_servings")
     journal_lock = workspace_write_lock("edit-history", timeout_seconds=5) if applying else nullcontext()
     with journal_lock, history.lock("shopping"), urls.url_file_lock:
@@ -563,13 +648,25 @@ def edit_recipe(body, user):
                       dict(id="current", name="Current shopping list", contributions=[], checked={}))
         snapshot, targets, offers = _snapshot("current", record, before, user)
         parts = [p for group in snapshot["groups"] for p in group["parts"]]
+        index = ingredients.load_recipe_ingredients()
+        if batch:
+            resets = _selected_resets(body.get("recipes"), parts, snapshot)
+            updates = _stage_resets(resets, index, snapshot, targets, record, doc, after)
+            if after["items"] != before["items"]:
+                after["items"] = ingredients.remove_empty_sections(after["items"])
+            count = sum(len(changes) for _, changes, _ in resets.values())
+            label = (f"Reset {count} selected ingredient{'s' if count != 1 else ''} "
+                     f"across {len(resets)} recipe{'s' if len(resets) != 1 else ''}")
+            _save_recipe_edits(before, after, doc, index, updates, label)
+            return dict(message=label + ".")
+
+        key = urls.normalize_recipe_url_key(body["url"])
         matched = [p for p in parts if not p["manual"] and p.get("url")
                    and urls.normalize_recipe_url_key(p["url"]) == key]
         selected = {p["id"] for p in matched}
         if not selected:
             raise shop.Changed("This recipe is no longer on the current shopping list.")
 
-        index = ingredients.load_recipe_ingredients()
         prior = index.get(key, {})
         info = snapshot["recipe_servings"].get(matched[0]["url"])
         if body["action"] == "recipe_servings":
@@ -584,44 +681,31 @@ def edit_recipe(body, user):
             if not info or body.get("version") != info["version"]:
                 raise shop.Changed("The shopping list changed. Check the recipe and try again.")
             operation = body.get("operation")
-            single = operation == "reset_ingredient"
-            change = None
-            if single:
-                change = next((c for c in info["changes"] if c["id"] == body.get("change")), None)
-                if not change:
-                    raise shop.Changed("This ingredient changed. Review the recipe and try again.")
-                # Removing the last contribution must clean up recipe membership
-                # as well, so a future cart addition starts fresh.
-                if change["status"] == "added" and all(
-                        p.get("recipe_extra") and totals.identity(p["member"]) == change["member"] for p in matched):
-                    operation = "remove"
-            if operation in ("reset", "reset_ingredient"):
-                extras = [p for p in matched if p.get("recipe_extra") and
-                          (not single or totals.identity(p["member"]) == change["member"])]
-                if extras:
-                    keep = _recipe_keep(record, prior, before["state"], parts, extras)
-                    request = dict(ids=[p["id"] for p in extras], operation="remove")
-                    _apply(request, snapshot, targets, offers, record, doc, after, recipe_keep=keep)
-                if single:
-                    reset.restore_one(record, after, key, matched, prior, change)
-                    if len(info["changes"]) == 1:
-                        reset.forget(record, key)
-                else:
-                    reset.restore(record, after, key, matched, prior)
+            if operation in ("reset", "reset_ingredient", "reset_category", "reset_selected"):
+                changes = reset.selection(body, info["changes"])
+                updates = _stage_resets({key: (matched, changes, info["changes"])}, index, snapshot,
+                                        targets, record, doc, after)
                 if after["items"] != before["items"]:
                     after["items"] = ingredients.remove_empty_sections(after["items"])
                 if before["items"] == after["items"] and before["plans"] == history._project(doc):
                     return dict(message="Ingredients already match the recipe.")
-                label = f"Reset {change['name']}" if single else "Reset recipe ingredients"
-                _save_recipe_edit(before, after, doc, index, key, None, label)
-                return dict(message="Ingredient reset." if single else "Recipe ingredients reset.")
+                label, message = "Reset recipe ingredients", "Recipe ingredients reset."
+                if operation == "reset_ingredient":
+                    label, message = f"Reset {next(iter(changes.values()))['name']}", "Ingredient reset."
+                elif operation in ("reset_category", "reset_selected"):
+                    count = len(changes)
+                    scope_label = "selected" if operation == "reset_selected" else body["category"]
+                    label = f"Reset {count} {scope_label} ingredient{'s' if count != 1 else ''}"
+                    message = label + "."
+                _save_recipe_edits(before, after, doc, index, updates, label)
+                return dict(message=message)
             if record not in doc["lists"]:
                 doc["lists"].append(record)
             if operation == "add":
                 name = _add_ingredient(body, key, info, matched, targets, record, after)
                 _save_recipe_edit(before, after, doc, index, key, None, f"Add {name} to shopping list")
                 return dict(message=f"{name} added to the current shopping list.")
-            name, scope = (change["name"], matched) if single else _ingredient_scope(body, snapshot, matched)
+            name, scope = _ingredient_scope(body, snapshot, matched)
             partial = len(scope) < len(matched)
             matched = scope
             selected = {p["id"] for p in matched}

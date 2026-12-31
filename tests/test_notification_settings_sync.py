@@ -1,0 +1,60 @@
+"""A signed-in account owns alert choices. Browser permission stays on each device."""
+import json
+from pathlib import Path
+
+from PushShoppingList.services import user_account_service as accounts
+from test_ingredient_image_lightbox import run_browser
+from test_rules_editor import rules_app
+
+
+def signed_in(app, user="user-a"):
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session["user_id"] = user
+    return client
+
+
+def test_notification_changes_are_partial_and_account_scoped(rules_app):
+    desktop, phone = signed_in(rules_app), signed_in(rules_app)
+    url = "/account/notifications?viewer_user_id=user-a"
+    accounts.update_notification_settings(
+        "user-a", enabled=True, browser_subscription={"endpoint": "https://push.invalid/private"}
+    )
+    first = phone.get(url)
+    assert first.status_code == 200
+    assert first.cache_control.private and first.cache_control.no_store
+    assert "email" not in first.json["user"]
+    assert b"push.invalid" not in first.data
+    assert desktop.post(url, json={"preferences": {"recipe_import_complete": False}}).status_code == 200
+    assert phone.post(url, json={"preferences": {"shopping_list_updated": False}}).status_code == 200
+    assert desktop.post(url, json={"enabled": False}).status_code == 200
+    for bad in [{"enabled": "false"}, {"preferences": {"security_alerts": 1}},
+                {"preferences": {"unknown": True}}, {"preferences": []}]:
+        assert phone.post(url, json=bad).status_code == 400
+    current = phone.get(url).json["user"]
+    assert current["notifications_enabled"] is False
+    assert current["notification_preferences"] == {
+        **accounts.DEFAULT_NOTIFICATION_PREFERENCES, "recipe_import_complete": False, "shopping_list_updated": False,
+    }
+    assert current["browser_push_connected"] is True
+    other = signed_in(rules_app, "user-b")
+    assert other.get(url).status_code == 403
+    assert other.post(url, json={"enabled": True}).status_code == 403
+    assert other.get("/account/notifications?viewer_user_id=user-b").json["user"][
+        "notification_preferences"
+    ] == accounts.DEFAULT_NOTIFICATION_PREFERENCES
+    guest = rules_app.test_client()
+    guest.get("/guest/start")
+    assert guest.get(url, headers={"Accept": "application/json"}).status_code in (401, 403)
+
+
+def test_notification_sync_between_browsers(rules_app, monkeypatch, firebase_web_config_stub):
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    monkeypatch.setattr(accounts, "WEB_PUSH_PUBLIC_KEY", "AQID")
+    accounts.update_notification_settings("user-a", enabled=True)
+    cookie = signed_in(rules_app).get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
+    scenario = Path(__file__).with_name("browser") / "notification_settings_sync.cjs"
+    report = run_browser(rules_app, f"require({json.dumps(str(scenario.resolve()))})", {
+        "name": cookie.key, "value": cookie.value,
+    })
+    assert report["errors"] == []

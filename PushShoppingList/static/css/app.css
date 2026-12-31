@@ -4212,16 +4212,16 @@ body {
             min-width: 220px;
         }
 
-        #currentRecipeUrlLogCard.current-recipes-hide-ai-inferred .menu-recipe-status-generated {
-            display: none;
-        }
+        [data-appearance-status]:empty, [data-recipe-badge-status]:empty { display: none; }
+        [data-recipe-badge-status] { margin: 0; font-size: 13px; color: var(--app-muted); }
+        [data-appearance-status].pref-error, [data-recipe-badge-status].pref-error { color: var(--app-danger); }
 
-        #cookbooksCard.cookbooks-hide-ai-inferred .menu-recipe-status-generated {
-            display: none;
-        }
-
-        body.shopping-hide-ai-inferred #recipeView .menu-recipe-status-generated {
-            display: none;
+        html:not(.show-ai-inferred-recipe-badges) :is(
+            .menu-recipe-status-generated, .rl [data-inferred], .cb-inferred,
+            .ml-inferred, .planner-inferred, .im-inferred, .shop-inferred,
+            .rd-inferred, .fra-inferred
+        ) {
+            display: none !important;
         }
 
         #currentRecipeUrlLogCard,
@@ -32062,24 +32062,6 @@ html[data-app-resolved-theme="dark"] .app-global-search > :is(input, .app-global
 .app-profile-menu-item-label {
     flex: 1 1 auto;
     min-width: 0;
-}
-
-.app-profile-recipe-badges input[type="checkbox"] {
-    flex: none;
-    width: 18px;
-    height: 18px;
-    min-height: 0;
-    margin: 0;
-    accent-color: var(--app-primary);
-    cursor: pointer;
-}
-
-.app-profile-recipe-badges small {
-    display: block;
-    margin-top: 3px;
-    color: var(--app-muted);
-    font-size: 12px;
-    font-weight: 400;
 }
 
 .app-profile-menu-item-chevron {

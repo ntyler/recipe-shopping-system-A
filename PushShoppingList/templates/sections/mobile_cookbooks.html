@@ -2,7 +2,7 @@
 {% with cart_container="cookbookCart" %}
     {% include "includes/recipe_card_actions.html" %}
 {% endwith %}
-<div id="mobileCookbooks" class="cookbooks-hide-ai-inferred" data-url="{{ url_for('main_bp.cookbooks_section') }}" hidden>
+<div id="mobileCookbooks" data-url="{{ url_for('main_bp.cookbooks_section') }}" hidden>
     <section class="cb-library" aria-label="Cookbook library">
         <div class="cb-heading">
             <h2><span data-cb-title>Cookbooks</span> <span class="cb-count" aria-live="polite">{{ cookbook_count | default(0) }}</span></h2>
@@ -10,7 +10,7 @@
         </div>
         <div class="cb-tools">
             <label class="cb-search">{{ shell.svg_icon("search") }}
-                <input type="search" aria-label="Search cookbooks and recipes" placeholder="Search cookbooks or recipes" autocomplete="off">
+                <input type="search" aria-label="Search cookbooks, restaurants or recipes" placeholder="Search cookbooks, restaurants or recipes" autocomplete="off">
             </label>
             <div class="cb-bar">
                 <strong>All Cookbooks</strong>
@@ -38,6 +38,7 @@
         <div class="cb-heading">
             <h2></h2><button type="button" data-cb="actions" aria-label="Cookbook actions" aria-haspopup="dialog">{{ shell.svg_icon("more") }}</button>
         </div>
+        <button class="cb-restaurant" type="button" aria-haspopup="dialog" hidden>{{ shell.svg_icon("utensils") }}<span></span></button>
         <div class="cb-detail-bar">
             <span data-cb-count aria-live="polite"></span>
             <button type="button" class="cb-select" aria-pressed="false" aria-label="Select recipes" disabled>{{ shell.svg_icon("check") }} Select</button>
@@ -92,14 +93,28 @@
 
     <template id="cbBook">
         <article class="cb-card">
-            <a class="cb-open">
+            <div class="cb-open">
                 <div class="cb-cover">{{ shell.svg_icon("cookbooks") }}
                     <span class="cb-menu-badge" hidden>{{ shell.svg_icon("menus") }} Menu</span>
                 </div>
-                <div class="cb-caption"><h3></h3><span></span></div>
-            </a>
+                <div class="cb-caption">
+                    <h3><a></a></h3>
+                    <button class="cb-restaurant" type="button" aria-haspopup="dialog" hidden>{{ shell.svg_icon("utensils") }}<span></span></button>
+                    <span class="cb-recipe-count"></span>
+                </div>
+            </div>
             <button type="button" class="cb-more" aria-haspopup="dialog">{{ shell.svg_icon("more") }}</button>
         </article>
+    </template>
+    <template id="cbRestaurantField">
+        <div class="cb-restaurant-field">
+            <span id="cbRestaurantLabel">Restaurant <small>(optional)</small></span>
+            <button type="button" aria-labelledby="cbRestaurantLabel cbRestaurantValue"
+                    aria-controls="cbRestaurantOptions" aria-expanded="false">
+                {{ shell.svg_icon("utensils") }}<span id="cbRestaurantValue"></span>{{ shell.svg_icon("chevron-down") }}
+            </button>
+            <div id="cbRestaurantOptions" hidden></div>
+        </div>
     </template>
     <template id="cbCoverEditor">
         <img class="cb-cover-preview" alt="Restaurant cover preview" hidden>

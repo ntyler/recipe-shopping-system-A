@@ -7,6 +7,7 @@ module.exports = async ({page,click,editor,snap})=>{
     });
     await page.setViewportSize({width:1920,height:1080});
     await click('.shop-cart');
+    await click('#shopCart [data-shop=view-shopping-list]');
     await click('#shopCart .le-tools summary');
     await click('#shopCart .st-fix-units');
     const panel=editor.locator('.st-unit-review');

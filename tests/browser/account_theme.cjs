@@ -21,6 +21,7 @@ const options = JSON.parse(fs.readFileSync(0, "utf8"));
                 return route.fulfill({contentType:"text/javascript", body:names.map(n=>"export function "+n+"(){return {}}").join("\n")});
             }
             if (origin !== base) return route.fulfill({status:200,body:""});
+            if (pathname === "/account/preferences") return route.continue();
             if (pathname === "/api/device-status" || route.request().method() !== "GET") return route.fulfill({json:{ok:true}});
             return route.continue();
         });
@@ -163,6 +164,7 @@ const options = JSON.parse(fs.readFileSync(0, "utf8"));
         await page.goto(base + "/#settingsDisplayPanel");
         await inspect("#settingsDisplayPanel");
         await click('.settings-appearance-option:has(input[value="dark"])');
+        await page.locator('[data-app-theme-choice][value="dark"]:enabled:checked').waitFor({state:"attached"});
         await page.goto(base + "/#userAccountSection");
         await page.reload();
         await profile.waitFor();

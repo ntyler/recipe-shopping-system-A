@@ -62,6 +62,7 @@ module.exports = async ({page, click, snap, paint, editor, estimates}) => {
             && request.postDataJSON().action === 'correct') writes.push(request.postDataJSON());
     });
     await click('.shop-cart');
+    await click('#shopCart [data-shop=view-shopping-list]');
     await click('#shopCart .le-tools summary');
     await click('#shopCart .st-estimate');
     await editor.getByText(/No reliable suggestions/).waitFor();

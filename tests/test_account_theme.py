@@ -13,7 +13,7 @@ from test_openai_model_service import configure_model_files
 from test_recipe_save_backend import RECIPE_SAVE_TEST_USER_ID, configure_recipe_save_storage
 
 
-def test_profile_theme(monkeypatch, tmp_path):
+def test_profile_theme(monkeypatch, tmp_path, firebase_web_config_stub):
     configure_recipe_save_storage(monkeypatch, tmp_path)
     configure_model_files(monkeypatch, tmp_path, ["gpt-5.4-mini", "gpt-5.5"])
     monkeypatch.setattr(models, "fetch_openai_models_from_api", lambda: ([], {}))

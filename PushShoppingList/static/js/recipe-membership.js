@@ -58,7 +58,7 @@ window.RecipeMembership = (() => {
         more.querySelector("select")?.remove();
         quantity.replaceChildren();
         more.hidden = quantity.hidden = meta.hidden = true;
-        content.inert = more.inert = quantity.inert = false;
+        content.inert = more.inert = quantity.inert = meta.inert = false;
         content.classList.remove("rl-removing");
         dialog.removeAttribute("data-cart-mode");
         dialog.querySelector("h3").textContent = title;
@@ -84,7 +84,7 @@ window.RecipeMembership = (() => {
         function busy(value) {
             dialog.oncancel = value ? event => event.preventDefault() : null;
             for (const close of closeButtons) close.disabled = value;
-            content.inert = more.inert = quantity.inert = value;
+            content.inert = more.inert = quantity.inert = meta.inert = value;
             apply.disabled = value;
         }
         const append = (parent, tag, text, cls) => {
@@ -99,6 +99,219 @@ window.RecipeMembership = (() => {
 
     const scoped = url => window.withCanonicalViewerUserId?.(url) || url;
 
+    const resetGroupLabels = new Map([["added","Added"],["removed","Removed"],["changed","Modified"]]);
+    const temporaryPreferences = new Map();
+    const preferenceWrites = new Map();
+
+    function resetPreferences(url) {
+        const {viewerUserId,userId} = document.body.dataset;
+        const scope = url && JSON.stringify([viewerUserId || userId || "local",url.trim()]);
+        const layoutKey = "recipe-cart-groups:" + scope;
+        const selectionKey = "recipe-cart-selection:" + scope;
+        const pendingKey = "recipe-cart-pending:" + scope;
+        function read(key) {
+            if (!scope) return;
+            try {
+                const saved = JSON.parse(temporaryPreferences.get(key) ?? localStorage.getItem(key));
+                if (Array.isArray(saved)) return saved;
+            } catch { /* Use the default if storage is blocked or the preference is invalid. */ }
+        }
+        function write(key,items) {
+            if (!scope) return;
+            const value = JSON.stringify(items);
+            try {
+                if (key !== layoutKey && !items.length) localStorage.removeItem(key);
+                else localStorage.setItem(key,value);
+                temporaryPreferences.delete(key);
+            } catch {
+                // Keep the preference for subsequent opens on this page.
+                temporaryPreferences.set(key,value);
+            }
+        }
+        const validGroups = items => Array.isArray(items) && items.every(kind => resetGroupLabels.has(kind));
+        const validSelection = items => (Array.isArray(items) ? items : []).filter(pair => Array.isArray(pair) && pair.length === 2 &&
+            typeof pair[0] === "string" && /^[0-9a-f]{32}$/.test(pair[0]) && resetGroupLabels.has(pair[1]));
+        const layout = read(layoutKey);
+        const expanded = new Set(validGroups(layout) ? layout : ["removed"]);
+        let selected = validSelection(read(selectionKey));
+        let csrf, timer, defaults = {}, changes = {}, base = {}, warning, baseline = {};
+        let render, tag, generation = 0, retrySave = false;
+        const pending = () => (read(pendingKey) || []).filter(pair => Array.isArray(pair) && pair.length === 3 &&
+            (pair[0] === "expanded" || pair[0] === "selected") && Array.isArray(pair[1]));
+        const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
+        const endpoint = scoped("/api/recipe-library/cart/preferences");
+        // Keep writes ordered even when a dialog is closed and immediately reopened.
+        // A cart preview can be aborted on close. Preference writes must survive it.
+        function flush() {
+            clearTimeout(timer);
+            if (!csrf || !(Object.keys(defaults).length || Object.keys(changes).length)) return;
+            const body = {url};
+            if (Object.keys(defaults).length) body.defaults = defaults;
+            if (Object.keys(changes).length) body.changes = changes;
+            if (Object.keys(base).length) body.base = base;
+            defaults = {};
+            changes = {};
+            base = {};
+            const version = ++generation;
+            tag = null;
+            const task = Promise.resolve(preferenceWrites.get(scope)).then(async () => {
+                const response = await fetch(endpoint, {
+                    method:"POST", keepalive:true, body:JSON.stringify(body), signal:AbortSignal.timeout(10000),
+                    headers:{"Content-Type":"application/json","X-CSRF-Token":csrf}
+                });
+                const result = await response.json();
+                if (!response.ok || !result.ok) throw Error("Unable to sync cart preferences.");
+                baseline = result.reset_preferences;
+                // A successful merge can contain additional checks from another device.
+                const remaining = pending().filter(([field,value]) =>
+                    !same(body.changes?.[field],value) && !same(baseline[field],value));
+                write(pendingKey,remaining.map(([field,value,prior]) =>
+                    [field,value,body.changes?.[field] ? baseline[field] : prior]));
+                if (version === generation) {
+                    retrySave = remaining.length > 0;
+                    if (!retrySave) receive(baseline);
+                    if (warning) warning.hidden = !retrySave;
+                }
+            }).catch(() => {
+                retrySave = true;
+                if (warning) warning.hidden = false;
+            }).finally(() => {
+                if (preferenceWrites.get(scope) === task) preferenceWrites.delete(scope);
+            });
+            preferenceWrites.set(scope,task);
+        }
+        function queue(field,items,before) {
+            if (!csrf) return;
+            generation++;
+            // Send a delta from the start of a burst of individual toggles.
+            // Explicit all/clear actions replace the whole field.
+            if (!before) delete base[field];
+            else if (!(field in changes)) base[field] = before;
+            changes[field] = items;
+            const rest = pending().filter(([name]) => name !== field);
+            write(pendingKey,[...rest,[field,items,baseline[field] ?? null]]);
+            clearTimeout(timer);
+            timer = setTimeout(flush,180);
+        }
+        function receive(remote) {
+            baseline = remote;
+            const saved = {...remote,...changes};
+            const layoutChanged = validGroups(saved.expanded) && !same(saved.expanded,[...expanded]);
+            const selectionChanged = Array.isArray(saved.selected) && !same(saved.selected,selected);
+            if (layoutChanged) {
+                expanded.clear();
+                for (const kind of saved.expanded) expanded.add(kind);
+                write(layoutKey,[...expanded]);
+            }
+            if (selectionChanged) {
+                selected = validSelection(saved.selected);
+                write(selectionKey,selected);
+            }
+            if (layoutChanged || selectionChanged) render?.(selectionChanged);
+        }
+        function reconcile(remote) {
+            // Retry a failed write only if another device hasn't since changed
+            // that field. A lost response must not bring back cleared checks.
+            const retry = pending().filter(([field,,prior]) => same(remote[field] ?? null,prior));
+            write(pendingKey,retry);
+            for (const [field,value] of retry) {
+                if (field === "expanded" && validGroups(value)) changes.expanded = value;
+                if (field === "selected") changes.selected = validSelection(value);
+            }
+            retrySave = false;
+            receive(remote);
+            flush();
+        }
+        function connect(data) {
+            if (!scope || !data.reset_preferences || !data.quantity_csrf) return;
+            csrf = data.quantity_csrf;
+            // Older browsers may have only local preferences. Offer those as
+            // defaults once. Explicitly empty account settings take precedence.
+            const remote = data.reset_preferences;
+            if (!remote.expanded && validGroups(layout)) defaults.expanded = [...expanded];
+            if (!remote.selected && selected.length) defaults.selected = selected;
+            reconcile(remote);
+        }
+        function watch(signal,update) {
+            if (!csrf || signal.aborted) return;
+            const started = !!render;
+            render = update;
+            if (started) return;
+            const source = scoped("/api/recipe-library/cart/preferences?recipe_url=" + encodeURIComponent(url));
+            let next, request, delay = 0;
+            function stop() {
+                clearTimeout(next);
+                request?.abort();
+                request = null;
+            }
+            function schedule(ms) {
+                clearTimeout(next);
+                if (!signal.aborted && !document.hidden) next = setTimeout(check,ms);
+            }
+            async function check() {
+                if (preferenceWrites.has(scope) || Object.keys(changes).length) return schedule(250);
+                const version = generation;
+                const start = performance.now();
+                const controller = request = new AbortController();
+                const timeout = setTimeout(() => controller.abort(),10000);
+                try {
+                    const response = await fetch(source,{
+                        cache:"no-store", signal:controller.signal, headers:tag ? {"If-None-Match":tag} : {}
+                    });
+                    const data = response.status === 304 ? null : await response.json();
+                    // A response started before a local tap must never roll it back.
+                    if (request !== controller || version !== generation) return;
+                    if (data && (!response.ok || !data.ok || !data.reset_preferences)) throw Error();
+                    delay = 0;
+                    if (warning) warning.hidden = true;
+                    if (data) {
+                        tag = response.headers.get("ETag");
+                        if (retrySave) reconcile(data.reset_preferences);
+                        else receive(data.reset_preferences);
+                    }
+                } catch {
+                    if (request !== controller) return;
+                    if (warning) warning.hidden = false;
+                    delay = Math.min(15000,delay * 2 || 1000);
+                } finally {
+                    clearTimeout(timeout);
+                    if (request === controller) {
+                        request = null;
+                        // Conditional reads may return immediately on a busy server.
+                        schedule(Math.max(delay, 900 - (performance.now() - start)));
+                    }
+                }
+            }
+            function resume() {
+                stop();
+                schedule(0);
+            }
+            signal.addEventListener("abort",() => { stop(); render = null; },{once:true});
+            document.addEventListener("visibilitychange",resume,{signal});
+            window.addEventListener("online",resume,{signal});
+            window.addEventListener("pageshow",resume,{signal});
+            window.addEventListener("pagehide",stop,{signal});
+            schedule(0);
+        }
+        return {
+            expanded, connect, flush, watch,
+            waiting: preferenceWrites.get(scope),
+            warnIn(element) { warning = element; },
+            saveLayout(before) {
+                write(layoutKey,[...expanded]);
+                queue("expanded",[...expanded],before);
+            },
+            loadSelection: () => new Map(selected),
+            saveSelection(items,partial) {
+                if (same(items,selected)) return;
+                const before = selected;
+                selected = items;
+                write(selectionKey,items);
+                queue("selected",items,partial ? before : null);
+            }
+        };
+    }
+
     function recipeHeading(dialog, meta, row, caption) {
         dialog.querySelector("h3").textContent = row.name;
         if (row.image) {
@@ -110,14 +323,27 @@ window.RecipeMembership = (() => {
         }
         meta.hidden = false;
         meta.querySelector("[data-caption]").textContent = caption;
+        renderServings(meta,row);
+    }
+
+    function renderServings(meta, row, scale = row.quantity, adjustable = false) {
         const base = row.base_serving_count;
         const portions = n => formatRecipeScaledNumber(n) + (n === 1 ? " serving" : " servings");
         const direct = row.cart?.direct;
-        meta.querySelector("[data-yield]").textContent = base && (!direct || row.quantity !== 1)
+        meta.querySelector("[data-yield]").textContent = base && (!direct || scale !== 1)
             ? portions(base) + " per batch" : "";
-        meta.querySelector("[data-portions]").textContent = direct
-            ? "Direct · " + formatRecipeScaledNumber(row.quantity) + "×" + (base ? " · " + portions(base * row.quantity) : "")
-            : "";
+        meta.querySelector("[data-portions]").hidden = !direct;
+        if (!direct) return;
+        const trigger = meta.querySelector("[data-cart-scale]");
+        const validScale = scale > 0 && scale <= 1000;
+        const multiplier = validScale ? formatRecipeScaledNumber(scale) + "×" : "Scale";
+        trigger.disabled = !adjustable;
+        trigger.setAttribute("aria-label",validScale ? "Scale recipe, " + multiplier : "Scale recipe");
+        trigger.querySelector("[data-multiplier]").textContent = multiplier;
+        meta.querySelector("[data-servings]").textContent = base && validScale ? " · " + portions(base * scale) : "";
+        for (const preset of meta.querySelectorAll("[data-scale]")) {
+            preset.setAttribute("aria-pressed", Number(preset.dataset.scale) === scale);
+        }
     }
 
     // The pantry service reconciles stock across the whole list. Never scale a
@@ -197,21 +423,27 @@ window.RecipeMembership = (() => {
             buttons[1].disabled = field.valueAsNumber >= Number(field.max);
         }
         field.oninput = () => { limits(); onInput(field.valueAsNumber); };
+        function setValue(value) {
+            const formatted = formatRecipeScaledNumber(value);
+            if (field.valueAsNumber === Number(formatted)) return;
+            field.value = formatted;
+            field.oninput();
+        }
         for (const button of buttons) {
             const delta = Number(button.dataset.step);
             button.setAttribute("aria-label",(delta > 0 ? "Increase " : "Decrease ") + unit.toLowerCase() + " for " + row.name);
             button.onclick = () => {
                 const next = (field.valueAsNumber || 0) + delta;
-                field.value = formatRecipeScaledNumber(Math.min(Number(field.max), Math.max(0, next)));
-                field.oninput();
+                setValue(Math.min(Number(field.max), Math.max(0, next)));
             };
         }
-        return (value, visible) => {
+        function show(value, visible) {
             container.hidden = !visible;
             field.disabled = !visible;
             field.value = formatRecipeScaledNumber(value);
             limits();
-        };
+        }
+        return {show, setValue};
     }
 
     function ingredientPicker(item, append, review) {
@@ -278,7 +510,12 @@ window.RecipeMembership = (() => {
         dialog.dataset.cartMode = single ? "single" : "bulk";
         let timer, token, revision = 0, currentLines, quantityCsrf;
         let edits = new Map();
+        let initialResets = [], resetOptions = [];
+        const preferences = resetPreferences(single ? chosen[0].url : null);
+        let requestPreferences = single && !showDetails && !removing;
         const controller = new AbortController();
+        window.addEventListener("pagehide",preferences.flush,{signal:controller.signal});
+        dialog.addEventListener("close",preferences.flush,{once:true});
         dialog.addEventListener("close", () => {
             clearTimeout(timer);
             revision++;
@@ -308,6 +545,8 @@ window.RecipeMembership = (() => {
             };
             dialog.showModal();
             try {
+                await preferences.waiting;
+                if (!dialog.open || controller.signal.aborted) return;
                 const response = await fetch(scoped("/api/recipe-library/cart?recipe_url=" + encodeURIComponent(row.url)),
                     {cache:"no-store",signal:controller.signal});
                 const data = await response.json();
@@ -323,6 +562,8 @@ window.RecipeMembership = (() => {
                 row.base_serving_count = data.base_serving_count;
                 currentLines = data.lines;
                 quantityCsrf = data.quantity_csrf;
+                initialResets = data.ingredient_resets || [];
+                preferences.connect(data);
             } catch (error) {
                 if (!controller.signal.aborted) status.textContent = "Couldn’t load quantities. Reopen the cart to retry.";
                 return;
@@ -337,27 +578,270 @@ window.RecipeMembership = (() => {
         const tools = append(content,"div","","rl-ingredient-tools");
         tools.hidden = true;
         const toolbar = append(tools,"div","","rl-ingredient-bar");
-        append(toolbar,"small","Changes apply to this cart only.");
+        const note = append(toolbar,"small","Changes apply to this cart only.");
+        const resetRecipe = append(toolbar,"button","Reset recipe","rl-reset-recipe");
+        resetRecipe.type = "button";
+        resetRecipe.title = "Restore original ingredients and quantities at the selected servings";
         const add = append(toolbar,"button","Add ingredient","rl-add-ingredient");
         add.type = "button";
+        const groups = append(tools,"div","","rl-reset-groups");
+        groups.setAttribute("role","group");
+        groups.setAttribute("aria-label","Reset by group");
         const removed = append(tools,"div","","rl-removed");
+        const syncWarning = append(tools,"small","Preferences couldn’t sync. Retrying automatically…","rl-warning");
+        syncWarning.hidden = true;
+        preferences.warnIn(syncWarning);
+        // Only persist changes that exist in the saved cart. A draft addition
+        // or removal vanishes when the dialog closes without an update.
+        const savedGroups = new Map(initialResets.map(option => [option.quantity_id || option.id,option.status]));
+        const remembered = showDetails ? preferences.loadSelection() : new Map();
+        const stillEligible = ([id,kind]) => savedGroups.get(id) === kind;
+        const selectedResets = new Map([...remembered].filter(stillEligible));
+        function rememberSelection(partial) {
+            preferences.saveSelection([...selectedResets].filter(stillEligible),partial);
+        }
+        if (remembered.size !== selectedResets.size) rememberSelection();
+        const chevron = dialog.querySelector("[data-review-icons]").content.querySelector("[data-expand] svg");
+        const clearSelection = dialog.querySelector("[data-clear-resets]");
+        const resetSelected = dialog.querySelector("[data-reset-selected]");
+        let previewStatus = "";
+        function showResetActions() {
+            const choosing = !tools.hidden && selectedResets.size > 0;
+            clearSelection.hidden = resetSelected.hidden = !choosing;
+            resetSelected.textContent = "Reset selected (" + selectedResets.size + ")";
+            status.textContent = choosing ? "You’ll preview these changes before saving." : previewStatus;
+        }
+        dialog.addEventListener("close",() => {
+            clearSelection.hidden = resetSelected.hidden = true;
+            clearSelection.onclick = resetSelected.onclick = null;
+        },{once:true});
         let addedIds = new Map();
         const ingredientEdits = changes => [...changes.values()].filter(change => change.operation);
-        function showRemoved() {
+        const resetKey = option => "reset:" + option.id;
+        const availableResets = () => edits.has("reset") ? [] :
+            resetOptions.filter(option => !edits.has(resetKey(option)));
+        const resetError = message => status.textContent = message;
+        resetRecipe.onclick = () => {
+            // Dropping the draft also undoes any additions and removals not yet saved.
+            const candidate = new Map();
+            if (resetOptions.length) candidate.set("reset",{operation:"reset"});
+            review({candidate,restoring:true,invalid:resetError});
+        };
+        // A shopping row may have both a saved change and an unsaved one.
+        // Count it once, using its current relationship to the original recipe.
+        function groupedChanges(available) {
+            const rows = new Map();
+            for (const option of available) {
+                const id = option.quantity_id || option.id;
+                if (!rows.has(id)) rows.set(id,{id,status:option.status,options:[]});
+                rows.get(id).options.push(option);
+            }
+            for (const id of addedIds.keys()) {
+                const row = rows.get(id);
+                if (row) row.status = "changed";
+                else rows.set(id,{id,status:"added",options:[]});
+            }
+            for (const [id,edit] of edits) {
+                if (edit.operation === "remove") {
+                    const row = rows.get(id);
+                    if (row?.status === "added") rows.delete(id);
+                    else rows.set(id,{id,status:"removed",options:row?.options || []});
+                } else if (!edit.operation && !rows.has(id)) {
+                    rows.set(id,{id,status:"changed",options:[]});
+                }
+            }
+            return [...rows.values()];
+        }
+        function restoreIngredients(entries, label) {
+            const candidate = new Map(edits);
+            for (const {id,options} of entries) {
+                candidate.delete(id);
+                if (addedIds.has(id)) candidate.delete(addedIds.get(id));
+                for (const option of options)
+                    candidate.set(resetKey(option),{operation:"reset_ingredient",change:option.id});
+            }
+            // All selected resets share one server preview, apply token and undo step.
+            const message = label && entries.length + " " + label.toLowerCase() +
+                (entries.length === 1 ? " ingredient reset." : " ingredients reset.");
+            review({candidate,id:label ? undefined : entries[0].id,groupMessage:message,restoring:true,invalid:resetError});
+        }
+        function restoreIngredient(option) {
+            restoreIngredients([{id:option.quantity_id,options:[option]}]);
+        }
+        function removalAction(row,id,name,option) {
+            const edit = edits.get(id);
+            const undo = edit?.operation === "remove";
+            const button = append(row,"button",undo ? "Undo" : "Reset","rl-restore-one");
+            button.type = "button";
+            button.setAttribute("aria-label",(undo ? "Undo removal of " : "Reset ") + name);
+            button.onclick = () => {
+                if (!undo) return restoreIngredient(option);
+                const candidate = new Map(edits);
+                if (edit.previous) candidate.set(id,edit.previous);
+                else candidate.delete(id);
+                review({candidate,id,invalid:resetError});
+            };
+        }
+        function showResetGroups(entries,lines) {
+            groups.replaceChildren();
+            // Previews may hide a checked ingredient. Leave its saved selection
+            // intact until the preview is applied or the user changes the checks.
+            const current = new Map(entries.map(entry => [entry.id,entry.status]));
+            for (const [id,kind] of selectedResets) {
+                if (current.get(id) !== kind) selectedResets.delete(id);
+            }
+            if (!entries.length) return;
+            const byId = new Map(lines.map(line => [line.edit?.id,line]));
+            const groupControls = [];
+            function select(ids,checked,replaceAll = false) {
+                for (const id of ids) {
+                    if (checked) selectedResets.set(id,current.get(id));
+                    else selectedResets.delete(id);
+                }
+                rememberSelection(!replaceAll);
+                syncSelection();
+                showResetActions();
+            }
+            function selectionToggle(parent,items,group) {
+                const bulk = append(parent,"label","","rl-select-group");
+                const input = append(bulk,"input");
+                input.type = "checkbox";
+                input.onchange = () => select(items.keys(),input.checked,items === current);
+                const caption = append(bulk,"span");
+                return count => {
+                    input.checked = count === items.size;
+                    input.indeterminate = count > 0 && count < items.size;
+                    const action = input.checked ? "Deselect all" : "Select all";
+                    caption.textContent = group ? action : action + " ingredients";
+                    if (group) input.setAttribute("aria-label",action + " " + group.toLowerCase() + " ingredients");
+                };
+            }
+            append(groups,"small","Reset by group");
+            const overview = append(groups,"div","","rl-reset-overview");
+            const visibility = append(overview,"div","","rl-reset-visibility");
+            const expandAll = append(visibility,"button","Expand all");
+            const collapseAll = append(visibility,"button","Collapse all");
+            expandAll.type = collapseAll.type = "button";
+            expandAll.onclick = () => setExpanded(true);
+            collapseAll.onclick = () => setExpanded(false);
+            const syncAll = selectionToggle(overview,current);
+            // Change only visibility. Keep the checkboxes and the pending reset intact.
+            function setExpanded(open,only) {
+                const before = only && [...preferences.expanded];
+                for (const {kind} of groupControls) {
+                    if (only && only !== kind) continue;
+                    if (open) preferences.expanded.add(kind);
+                    else preferences.expanded.delete(kind);
+                }
+                preferences.saveLayout(before);
+                const focused = document.activeElement;
+                syncExpansion();
+                if (focused === expandAll || focused === collapseAll)
+                    (open ? collapseAll : expandAll).focus({preventScroll:true});
+            }
+            function syncExpansion() {
+                let opened = 0;
+                for (const {kind,toggle,panel} of groupControls) {
+                    const open = preferences.expanded.has(kind);
+                    if (!open && panel.contains(document.activeElement)) toggle.focus({preventScroll:true});
+                    panel.hidden = !open;
+                    toggle.setAttribute("aria-expanded",String(open));
+                    if (open) opened++;
+                }
+                expandAll.disabled = opened === groupControls.length;
+                collapseAll.disabled = opened === 0;
+            }
+            for (const [kind,label] of resetGroupLabels) {
+                const members = entries.filter(entry => entry.status === kind);
+                const header = append(groups,"div","","rl-reset-heading");
+                const title = label + " (" + members.length + ")";
+                const toggle = append(header,"button",title,"rl-reset-toggle");
+                toggle.prepend(chevron.cloneNode(true));
+                const badge = append(toggle,"small");
+                const all = append(header,"button","Reset all","rl-reset-all");
+                toggle.type = all.type = "button";
+                toggle.disabled = all.disabled = !members.length;
+                all.setAttribute("aria-label","Reset all " + label.toLowerCase() + " ingredients (" + members.length + ")");
+                all.onclick = () => restoreIngredients(members,label);
+                const panel = append(groups,"div","","rl-reset-options");
+                panel.setAttribute("role","group");
+                panel.setAttribute("aria-label",label + " ingredients");
+                if (!members.length) {
+                    panel.hidden = true;
+                    toggle.setAttribute("aria-expanded","false");
+                    continue;
+                }
+                toggle.onclick = () => setExpanded(panel.hidden,kind);
+                const choices = new Map();
+                const syncGroup = selectionToggle(panel,choices,label);
+                groupControls.push({kind,toggle,panel,badge,syncGroup,choices});
+                for (const {id,options} of members) {
+                    const line = byId.get(id);
+                    const name = line?.name || edits.get(id)?.name || options[0]?.name || edits.get(addedIds.get(id))?.name;
+                    const row = append(panel,"div");
+                    const choice = append(row,"label");
+                    const check = append(choice,"input");
+                    check.type = "checkbox";
+                    check.setAttribute("aria-label",name);
+                    choices.set(id,check);
+                    check.onchange = () => select([id],check.checked);
+                    const text = append(choice,"span",kind === "removed" ? name + " removed" : name);
+                    const original = options.map(option => option.original).filter(Boolean).join(" + ");
+                    if (original) append(text,"small","Original · " + original);
+                    if (kind === "removed") removalAction(row,id,name,options[0]);
+                    else if (line?.need) append(choice,"small","List · " + line.need);
+                }
+            }
+            function syncSelection() {
+                syncAll(selectedResets.size);
+                for (const {badge,syncGroup,choices} of groupControls) {
+                    let count = 0;
+                    for (const [id,check] of choices) {
+                        check.checked = selectedResets.has(id);
+                        if (check.checked) count++;
+                    }
+                    syncGroup(count);
+                    badge.textContent = count ? count + " selected" : "";
+                }
+            }
+            clearSelection.onclick = () => {
+                select(current.keys(),false,true);
+                overview.querySelector("input").focus();
+            };
+            resetSelected.onclick = () => restoreIngredients(entries.filter(entry => selectedResets.has(entry.id)),"Selected");
+            preferences.watch(controller.signal,selectionChanged => {
+                if (!dialog.open || !overview.isConnected) return;
+                syncExpansion();
+                if (!selectionChanged) return;
+                // Preserve local draft rows and never select an ingredient
+                // that changed groups since this cart was loaded.
+                const saved = preferences.loadSelection();
+                for (const [id,kind] of current) {
+                    if (savedGroups.get(id) !== kind) continue;
+                    if (saved.get(id) === kind) selectedResets.set(id,kind);
+                    else selectedResets.delete(id);
+                }
+                syncSelection();
+                if (!tools.inert && !content.inert) showResetActions();
+            });
+            syncExpansion();
+            syncSelection();
+        }
+        function showChanges(lines) {
             removed.replaceChildren();
+            const available = availableResets();
+            const entries = groupedChanges(available);
+            showResetGroups(entries,lines);
+            resetRecipe.hidden = !available.length && ![...edits.values()].some(edit =>
+                !edit.operation || edit.operation === "add" || edit.operation === "remove");
+            note.hidden = !resetRecipe.hidden;
+            // Removing a cart-only addition leaves no difference from the
+            // original recipe, but the user can still undo that draft removal.
             for (const [id, edit] of edits) {
-                if (edit.operation !== "remove") continue;
+                if (edit.operation !== "remove" || entries.some(entry => entry.id === id)) continue;
                 const row = append(removed,"div");
                 append(row,"span",edit.name + " removed");
-                const restore = append(row,"button","Undo");
-                restore.type = "button";
-                restore.setAttribute("aria-label","Undo removal of " + edit.name);
-                restore.onclick = () => {
-                    const candidate = new Map(edits);
-                    if (edit.previous) candidate.set(id,edit.previous);
-                    else candidate.delete(id);
-                    review({candidate,id,invalid:message => status.textContent = message});
-                };
+                removalAction(row,id,edit.name);
             }
         }
         const currentTotals = append(content, "div", "", "rl-review-lines");
@@ -375,7 +859,7 @@ window.RecipeMembership = (() => {
             name.maxLength = 140;
             amount.maxLength = 60;
             name.required = amount.required = true;
-            const hint = append(form,"small","This amount is for the selected servings. The saved recipe stays unchanged.");
+            append(form,"small","This amount is for the selected servings. The saved recipe stays unchanged.");
             const error = append(form,"small","","rl-warning");
             error.setAttribute("role","alert");
             const buttons = append(form,"div");
@@ -385,8 +869,8 @@ window.RecipeMembership = (() => {
             submit.type = "submit";
             const disabled = apply.disabled;
             function drafting(value) {
-                toolbar.hidden = value;
-                more.inert = quantity.inert = list.inert = removed.inert = currentTotals.inert = totals.inert = value;
+                toolbar.hidden = groups.hidden = value;
+                more.inert = quantity.inert = meta.inert = list.inert = removed.inert = currentTotals.inert = totals.inert = value;
                 apply.disabled = value || disabled;
                 open.disabled = value;
             }
@@ -401,7 +885,9 @@ window.RecipeMembership = (() => {
                 event.stopPropagation();
                 const candidate = new Map(edits);
                 const addition = Symbol();
-                candidate.set(addition,{operation:"add",name:name.value.trim(),value:amount.value.trim()});
+                const change = {operation:"add",name:name.value.trim(),value:amount.value.trim()};
+                if (!quantity.hidden) change.scale = recipes[0].quantity;
+                candidate.set(addition,change);
                 error.textContent = "";
                 drafting(false);
                 form.remove();
@@ -432,7 +918,7 @@ window.RecipeMembership = (() => {
                 const ingredients = ingredientEdits(changes);
                 if (quantities.length) body.quantity_changes = quantities;
                 if (ingredients.length) body.ingredient_changes = ingredients.map(change =>
-                    change.operation === "add" ? change : {operation:"remove",id:change.id,version:change.version});
+                    change.operation === "remove" ? {operation:"remove",id:change.id,version:change.version} : change);
             }
             if (searchSession) body.search_session = searchSession;
             if (discoveryOwner) body.discovery_owner = discoveryOwner;
@@ -473,7 +959,16 @@ window.RecipeMembership = (() => {
             const revert = append(editor,"button","Undo edit","rl-undo-total");
             revert.type = "button";
             revert.hidden = !edits.has(id);
-            const remove = append(editor,"button","Remove ingredient","rl-remove-ingredient");
+            const option = availableResets().find(option => option.quantity_id === id);
+            if (option?.original) append(editor,"small","Original for these servings · " + option.original);
+            const actions = append(editor,"div","","rl-ingredient-actions");
+            if (option) {
+                const restore = append(actions,"button","Reset ingredient","rl-reset-ingredient");
+                restore.type = "button";
+                restore.setAttribute("aria-label","Reset " + line.name);
+                restore.onclick = () => restoreIngredient(option);
+            }
+            const remove = append(actions,"button","Remove ingredient","rl-remove-ingredient");
             remove.type = "button";
             remove.hidden = !single || !line.sources?.length;
             remove.setAttribute("aria-label","Remove " + line.name + " from this cart recipe");
@@ -494,7 +989,7 @@ window.RecipeMembership = (() => {
                 const changed = field.value.trim() !== value;
                 confirm.textContent = checking && !changed && value ? "Confirm" : "Set total";
                 confirm.disabled = !checking && !changed;
-                remove.hidden = changed || !single || !line.sources?.length;
+                actions.hidden = changed;
                 revert.hidden = !changed && !edits.has(id);
                 revert.textContent = changed ? "Cancel edit" : "Undo edit";
                 if (changed === !!draft) return;
@@ -509,7 +1004,7 @@ window.RecipeMembership = (() => {
                     open.disabled = false;
                     draft = null;
                 }
-                more.inert = quantity.inert = list.inert = tools.inert = changed;
+                more.inert = quantity.inert = meta.inert = list.inert = tools.inert = changed;
                 for (const other of content.querySelectorAll("[data-quantity-id]")) {
                     if (other !== item) other.inert = changed;
                 }
@@ -552,16 +1047,17 @@ window.RecipeMembership = (() => {
                 }});
             };
         }
-        function resetProjection() {
+        function resetProjection(lines = currentLines || []) {
+            clearSelection.hidden = resetSelected.hidden = true;
             totals.replaceChildren();
             currentTotals.hidden = false;
             currentTotals.inert = totals.inert = tools.inert = false;
-            showRemoved();
+            showChanges(lines);
         }
         function summaryFor(parent, id) {
             return [...parent.querySelectorAll("[data-quantity-id]")].find(el => el.dataset.quantityId === id)?.querySelector("summary");
         }
-        function review({candidate,invalid,id,advance,addition} = {}) {
+        function review({candidate,invalid,id,advance,addition,rescale,restoring,groupMessage} = {}) {
             const generation = ++revision;
             clearTimeout(timer);
             const previousStatus = status.textContent;
@@ -569,15 +1065,16 @@ window.RecipeMembership = (() => {
             apply.disabled = true;
             // A different serving count or ingredient selection changes the
             // quantity basis. Never carry a previous list override across it.
-            const reset = !candidate && edits.size > 0;
-            if (!candidate) edits.clear();
-            const changes = candidate || edits;
+            const changes = candidate || new Map([...edits].filter(([,edit]) => rescale && edit.operation));
+            const reset = !candidate && changes.size < edits.size;
+            if (!candidate) edits = changes;
             const active = payload(changes);
             showReviewOnly(!active.length);
             const editing = active[0]?.action;
             tools.hidden = !single || removing || editing === "remove" || !(showDetails && currentLines.length);
             content.classList.toggle("rl-removing",editing === "remove" && single);
             if (single && !removing) {
+                renderServings(meta,chosen[0],active[0]?.quantity,!quantity.hidden);
                 apply.textContent = editing === "remove" ? "Remove from cart" : "Update cart";
                 meta.querySelector("[data-caption]").textContent = {
                     remove:"Remove from cart", another:"Add another batch", add:showDetails ? "Add extra quantity" : caption,
@@ -587,9 +1084,13 @@ window.RecipeMembership = (() => {
             if (!active.length) {
                 edits = changes;
                 addedIds.clear();
+                resetOptions = initialResets;
                 resetProjection();
                 status.textContent = showDetails ? "" : removing ? "No direct quantities to remove." : "Choose a recipe to add or adjust.";
                 if (candidate) (summaryFor(currentTotals,id) || add).focus();
+                if (restoring) status.textContent = groupMessage || "Original ingredients restored for the selected servings.";
+                previewStatus = status.textContent;
+                showResetActions();
                 return;
             }
             if (active.some(r => r.action !== "quantities" && !(r.quantity > 0 && r.quantity <= 1000))) {
@@ -602,14 +1103,35 @@ window.RecipeMembership = (() => {
             status.textContent = "Checking cart and pantry…";
             timer = setTimeout(async () => {
                 try {
-                    const result = await send("review",{recipes:active},changes);
+                    if (rescale && ingredientEdits(changes).some(edit => edit.operation === "remove")) {
+                        // A serving change generates new quantity versions. Keep the
+                        // exclusions bound to the same rows in the new projection.
+                        const resets = new Map([...changes].filter(([,edit]) =>
+                            edit.operation === "reset" || edit.operation === "reset_ingredient"));
+                        const base = editing === "quantities" && !resets.size ? currentLines :
+                            (await send("review",{recipes:active},resets)).lines;
+                        if (revision !== generation || !dialog.open) return;
+                        for (const [key,edit] of changes) {
+                            if (edit.operation !== "remove") continue;
+                            const row = base.find(line => line.edit?.id === key && line.sources?.length);
+                            if (!row) throw Error("The ingredients changed. Reopen the recipe to review them.");
+                            changes.set(key,{...edit,version:row.edit.version,previous:null});
+                        }
+                    }
+                    if (requestPreferences) await preferences.waiting;
+                    const result = await send("review",{recipes:active,include_reset_preferences:requestPreferences},changes);
                     if (!dialog.open || revision !== generation) return;
+                    if (requestPreferences) {
+                        requestPreferences = false;
+                        preferences.connect(result);
+                    }
                     token = result.token;
                     edits = changes;
+                    resetOptions = result.ingredient_resets || [];
                     const additions = [...changes.keys()].filter(k => changes.get(k).operation === "add");
                     addedIds = new Map((result.added_ingredients || []).map((item,i) => [item,additions[i]]));
                     if (addition) id = [...addedIds].find(([,key]) => key === addition)?.[0];
-                    resetProjection();
+                    resetProjection(result.lines);
                     if (result.options) {
                         picker.render(result);
                         if (!result.selected_items.length) {
@@ -632,15 +1154,22 @@ window.RecipeMembership = (() => {
                         status.textContent = "Only this recipe’s direct quantities will be removed. Other recipes, manual items and meal plans stay in the cart.";
                     if (ingredients.length && !result.lines.length) {
                         status.textContent = "All ingredients removed. Update cart to remove this recipe from the list.";
+                    } else if (groupMessage) {
+                        status.textContent = groupMessage + " Update cart to save.";
+                    } else if (edits.has("reset") && edits.size === 1) {
+                        status.textContent = "Original ingredients and quantities at the selected servings. Update cart to save.";
                     } else if (ingredients.length) {
                         status.textContent = edits.size + (edits.size === 1 ? " change" : " changes") + " · Update cart to save.";
                     } else if (edits.size) {
                         status.textContent = edits.size + (edits.size === 1 ? " total confirmed" : " totals confirmed") +
                             " · Update cart to save.";
                     } else if (reset) status.textContent += " · Review amounts again for the new quantities.";
+                    previewStatus = status.textContent;
+                    showResetActions();
                     apply.disabled = false;
                     if (candidate) {
-                        const next = advance && totals.querySelector(".rl-check summary");
+                        const next = groupMessage ? groups.querySelector("button:enabled") :
+                            advance && totals.querySelector(".rl-check summary");
                         (next || summaryFor(totals,id) || removed.querySelector("button") || add).focus();
                     }
                 } catch (error) {
@@ -704,19 +1233,29 @@ window.RecipeMembership = (() => {
             select.value = entry.action;
             const canAdjust = showDetails && direct;
             const controls = single ? quantity : append(fields,"div","","rl-quantity");
-            const showQuantity = quantityControl(controls, row, recipes.length, append, value => {
+            const stepper = quantityControl(controls, row, recipes.length, append, value => {
                 entry.quantity = value / base;
                 if (canAdjust) {
                     const unchanged = value === Number(formatRecipeScaledNumber(current * base));
                     select.value = entry.action = unchanged ? "skip" : "adjust";
                 }
-                review();
+                review({rescale:true});
             });
+            if (single && direct) {
+                const presets = meta.querySelector(".rl-scale-presets");
+                presets.addEventListener("click", event => {
+                    const preset = event.target.closest("[data-scale]");
+                    if (!preset) return;
+                    presets.hidePopover();
+                    stepper.setValue(base * Number(preset.dataset.scale));
+                    meta.querySelector("[data-cart-scale]").focus({preventScroll:true});
+                }, {signal:controller.signal});
+            }
             function display() {
                 entry.action = select.value;
                 entry.quantity = current + Number(entry.action === "another");
                 const adjustable = ["add","adjust"].includes(entry.action) || (canAdjust && entry.action === "skip");
-                showQuantity(entry.quantity * base, adjustable);
+                stepper.show(entry.quantity * base, adjustable);
             }
             display();
             if (row.chooseIngredients && !direct && chosen.length === 1) {
@@ -734,6 +1273,7 @@ window.RecipeMembership = (() => {
             try {
                 const applied = payload(edits);
                 const result = await send("apply", {recipes:applied, token}, edits);
+                preferences.saveSelection([]);
                 dialog.close();
                 for (const badge of document.querySelectorAll("[data-shopping-list-count]")) badge.textContent = result.list_count;
                 await Promise.allSettled([onSaved(applied.map(row => row.url)), window.shoppingWorkspace?.refresh(),

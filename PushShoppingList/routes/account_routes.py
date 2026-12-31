@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import time
 import secrets
 from datetime import datetime
@@ -7,8 +8,10 @@ from datetime import timedelta
 from itsdangerous import BadData, URLSafeTimedSerializer
 
 from flask import Blueprint
+from flask import abort
 from flask import current_app
 from flask import flash
+from flask import g
 from flask import jsonify
 from flask import make_response
 from flask import redirect
@@ -18,6 +21,7 @@ from flask import session
 from flask import url_for
 
 from PushShoppingList.services.device_session_service import SIGNED_OUT_COOKIE
+from PushShoppingList.services.device_session_service import account_sessions
 from PushShoppingList.services.device_session_service import revoke_current_login
 from PushShoppingList.services.device_session_service import signed_out_on_device
 from PushShoppingList.services.guest_session_service import GUEST_COOKIE_NAME
@@ -88,6 +92,15 @@ def flash_account_result(result, success_message):
 
     for error in result.get("errors", ["Something went wrong. Please try again."]):
         flash(error, "error")
+
+
+def security_form_user_id():
+    # A tab may still have the previous account's form after a sign-in elsewhere.
+    user_id = session.get("user_id")
+    viewers = request.form.getlist("security_viewer_id")
+    if viewers and viewers != [str(user_id)]:
+        abort(403, description="Account changed. Reload Settings.")
+    return user_id
 
 
 def two_factor_panel_redirect(**values):
@@ -502,7 +515,7 @@ def cancel_two_factor_sign_in_route():
 
 @account_bp.route("/account/2fa/recovery/request", methods=["POST"])
 def request_two_factor_recovery_route():
-    result = request_two_factor_recovery(session.get("user_id"))
+    result = request_two_factor_recovery(security_form_user_id())
 
     if result.get("ok"):
         session.pop("two_factor_recovery_link", None)
@@ -930,7 +943,7 @@ def delete_expired_guest_demos_route():
 
 @account_bp.route("/account/profile", methods=["POST"])
 def update_profile_route():
-    user_id = session.get("user_id")
+    user_id = security_form_user_id()
     result = update_user_profile(
         user_id,
         request.form.get("username"),
@@ -960,13 +973,38 @@ def recipe_pdf_preferences_route():
     return jsonify(result), status, {"Cache-Control": "private, no-store"}
 
 
-@account_bp.route("/account/notifications", methods=["POST"])
+def notification_account_error():
+    user_id = session.get("user_id")
+    if not user_id or session.get("is_guest"):
+        return jsonify(success=False, errors=["Sign in to manage notifications."]), 401
+    viewers = request.args.getlist("viewer_user_id")
+    if viewers and viewers != [str(user_id)]:
+        return jsonify(success=False, errors=["Account changed. Reload Settings."]), 403
+
+
+@account_bp.route("/account/notifications", methods=["GET", "POST"])
 def update_notification_settings_route():
-    payload = request.get_json(silent=True) or {}
+    error = notification_account_error()
+    if error:
+        return error
+    if request.method == "GET":
+        user = current_public_user()
+        if not user:
+            return jsonify(success=False, errors=["Sign in to manage notifications."]), 401
+        fields = (
+            "user_id", "notifications_enabled", "notification_preferences", "notification_devices",
+            "browser_push_connected", "notification_topic", "ntfy_url", "ntfy_deep_link",
+            "last_test_notification_label",
+        )
+        return jsonify(success=True, user={key: user[key] for key in fields}), 200, {"Cache-Control": "private, no-store"}
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify(success=False, errors=["Invalid notification settings."]), 400
     result = update_notification_settings(
         session.get("user_id"),
-        enabled=payload.get("enabled") if "enabled" in payload else None,
-        preferences=payload.get("preferences") if isinstance(payload.get("preferences"), dict) else None,
+        enabled=payload.get("enabled"),
+        preferences=payload.get("preferences"),
         browser_subscription=payload.get("browser_push_subscription") if isinstance(payload.get("browser_push_subscription"), dict) else None,
         browser_permission=payload.get("browser_permission") if "browser_permission" in payload else None,
         device_info=payload.get("device") if isinstance(payload.get("device"), dict) else None,
@@ -976,6 +1014,9 @@ def update_notification_settings_route():
 
 @account_bp.route("/account/notifications/device-subscribe", methods=["POST"])
 def start_device_notification_subscription_route():
+    error = notification_account_error()
+    if error:
+        return error
     payload = request.get_json(silent=True) or {}
     result = start_device_notification_subscription(
         session.get("user_id"),
@@ -986,6 +1027,9 @@ def start_device_notification_subscription_route():
 
 @account_bp.route("/account/notifications/test", methods=["POST"])
 def send_test_notification_route():
+    error = notification_account_error()
+    if error:
+        return error
     result = send_test_notification(session.get("user_id"))
     return json_account_result(result)
 
@@ -1097,9 +1141,45 @@ def complete_account_delete_route():
     )
 
 
+@account_bp.get("/api/account/sessions")
+def sessions_status_route():
+    account = g.get("plan_account")
+    if not account or session.get("is_guest"):
+        return jsonify(error="Sign in to view sessions."), 401
+    if request.args.getlist("viewer_user_id") != [str(account["user_id"])]:
+        return jsonify(error="Account changed. Reload Settings."), 403
+    try:
+        browsers = account_sessions()
+    except (OSError, sqlite3.Error):
+        return jsonify(error="Could not load signed-in browsers."), 503
+    return jsonify(
+        user_id=account["user_id"], email=account.get("email", ""),
+        last_sign_in_at=account.get("firebase_last_login_at") or account.get("last_login_at"),
+        sessions=browsers,
+    ), 200, {"Cache-Control": "private, no-store"}
+
+
+@account_bp.get("/api/account/security")
+def security_status_route():
+    # Use the account validated for this request. Never return enrollment or recovery material.
+    account = g.get("plan_account")
+    if not account or session.get("is_guest"):
+        return jsonify(error="Sign in to view security settings."), 401
+    if request.args.getlist("viewer_user_id") != [str(account["user_id"])]:
+        return jsonify(error="Account changed. Reload Settings."), 403
+    user = accounts.public_user(account)
+    fields = (
+        "user_id", "email", "email_verified", "auth_provider", "two_factor_enabled",
+        "two_factor_setup_pending", "two_factor_backup_codes_remaining",
+    )
+    status = {key: user[key] for key in fields}
+    status["setup_in_this_session"] = accounts.is_current_two_factor_setup(account)
+    return jsonify(status), 200, {"Cache-Control": "private, no-store"}
+
+
 @account_bp.route("/account/2fa/start", methods=["POST"])
 def start_two_factor_setup_route():
-    result = start_two_factor_setup(session.get("user_id"))
+    result = start_two_factor_setup(security_form_user_id())
     flash_account_result(result, "Two-factor setup started.")
     return two_factor_panel_redirect()
 
@@ -1107,7 +1187,7 @@ def start_two_factor_setup_route():
 @account_bp.route("/account/2fa/enable", methods=["POST"])
 def enable_two_factor_route():
     result = enable_two_factor(
-        session.get("user_id"),
+        security_form_user_id(),
         request.form.get("code"),
     )
 
@@ -1121,7 +1201,7 @@ def enable_two_factor_route():
 
 @account_bp.route("/account/2fa/cancel-setup", methods=["POST"])
 def cancel_two_factor_setup_route():
-    result = cancel_two_factor_setup(session.get("user_id"))
+    result = cancel_two_factor_setup(security_form_user_id())
     flash_account_result(result, "Two-factor setup canceled.")
     return two_factor_panel_redirect()
 
@@ -1129,7 +1209,7 @@ def cancel_two_factor_setup_route():
 @account_bp.route("/account/2fa/disable", methods=["POST"])
 def disable_two_factor_route():
     result = disable_two_factor(
-        session.get("user_id"),
+        security_form_user_id(),
         request.form.get("password"),
         request.form.get("code"),
     )
@@ -1145,7 +1225,7 @@ def disable_two_factor_route():
 @account_bp.route("/account/2fa/backup-codes/regenerate", methods=["POST"])
 def regenerate_two_factor_backup_codes_route():
     result = regenerate_two_factor_backup_codes(
-        session.get("user_id"),
+        security_form_user_id(),
         request.form.get("password"),
         request.form.get("code"),
     )

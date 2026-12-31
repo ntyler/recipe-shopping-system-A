@@ -1,4 +1,20 @@
 {# Loaded only by the authorized staff thread endpoint. #}
+{% if feedback.ai_review %}
+{% set review = feedback.ai_review %}
+<details class="desk-fold" open>
+    <summary>AI support summary</summary>
+    {% if review.reason %}<div>{{ review.reason }}</div>{% endif %}
+    {% if review.steps %}<small>Already suggested</small>
+    <ol>{% for step in review.steps %}<li>{{ step }}</li>{% endfor %}</ol>
+    {% endif %}
+    {% if review.draft %}
+    <small>Private draft · Review before sending</small>
+    <div class="desk-text" data-review-text>{{ review.draft }}</div>
+    <button class="desk-secondary" type="button" data-use-draft>Use draft in reply</button>
+    {% endif %}
+    {% if review.models %}<small>Model · {{ review.models | join(', ') }}</small>{% endif %}
+</details>
+{% endif %}
 {% if feedback.suggested_priority %}
 <details class="desk-fold" open>
     <summary>Suggested Priority</summary>

@@ -1,0 +1,4 @@
+{% if preferences_config %}
+<script type="application/json" id="interfacePreferences" data-url="{{ url_for('account_bp.interface_preferences') }}">{{ preferences_config|tojson }}</script>
+<script src="{{ url_for('static', filename='js/interface-preferences.js', v=interface_js_version) }}"></script>
+{% endif %}

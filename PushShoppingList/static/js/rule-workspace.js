@@ -79,12 +79,6 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
     let sortField="", ascending=true;
     const columnPicker=find("#frColumnPicker"), columnButton=find("[data-fr=columns]");
     const columnChoices=find("[data-column-choices]");
-    const hideBadges=find("[data-food-rules-inferred-toggle]");
-    const badgeKey="food-rules.hide-ai-inferred-badge."+(document.body.dataset.userId || "guest");
-    try {hideBadges.checked=localStorage.getItem(badgeKey)!=="0";} catch {}
-    hideBadges.addEventListener("change",()=>{
-        try {localStorage.setItem(badgeKey,hideBadges.checked?"1":"0");} catch {}
-    },{signal});
     const columnKey=people?.combined?"pantry.hiddenCombinedRuleColumns":"pantry.hiddenRuleColumns";
     const hiddenColumns=new Set();
     try {

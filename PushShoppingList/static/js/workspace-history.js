@@ -81,7 +81,7 @@
         if (location.pathname.includes('/master-data/restaurant-sources')) return {area:'restaurants'};
         if (find('[data-classification-review]')) return {area:'classifications',record:'ingredients'};
         if (location.pathname.includes('/master-data/')) return {area:'',title:'Use this editor’s local history'};
-        if (visible(find('#settingsLanguagePanel')) || visible(find('#settingsKeyboardShortcutsPanel'))) return {area:'preferences'};
+        if (visible(find('#settingsDisplayPanel')) || visible(find('#settingsLanguagePanel')) || visible(find('#settingsKeyboardShortcutsPanel'))) return {area:'preferences'};
         const active = find('[data-app-page-workspace]:not([hidden])');
         const recipes = visible(find('#recipesPage'));
         if (recipes || visible(find('[data-app-home-dashboard]'))) {
@@ -350,7 +350,7 @@
         try {
             const data = await reverse(area,record,{id},direction);
             await refresh({area},data.result);
-            const text = (area==='planner' ? 'Meal plan' : 'Shopping list') +
+            const text = (area==='planner' ? 'Meal plan' : area==='pantry' ? 'Pantry' : 'Shopping list') +
                 (direction==='undo' ? ' change undone.' : ' change restored.');
             if (area==='shopping' && target.area==='recipe' && current().record===target.record && typeof shoppingPreviewStatus==='function') {
                 shoppingPreviewStatus(text,data.result.list_count);
@@ -444,8 +444,8 @@
     }
     function shoppingSelectionSaved(text, marker) {
         if (marker === "unavailable") return;
-        const [,record,id] = marker ? JSON.parse(marker) : [];
-        toast(text, "undo", id ? () => moveAddition(id, "undo", record) : null);
+        const [area,record,id] = marker ? JSON.parse(marker) : [];
+        toast(text, "undo", id ? () => moveAddition(id, "undo", record, area) : null);
     }
     window.workspaceHistory = {register,update,move,organized,shoppingSelectionSaved,mealPlanned,plannerSelectionSaved,get busy(){return busy;}};
     for (const btn of group.querySelectorAll('[data-history-step]')) btn.onclick = ()=>move(btn.dataset.historyStep);

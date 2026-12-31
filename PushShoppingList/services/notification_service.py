@@ -16,8 +16,8 @@ CUSTOMER_TOPICS = {
     "resolutions": ("Resolutions", "When support resolves your ticket or adds a resolution."),
 }
 STAFF_TOPICS = {
-    "new_tickets": ("New tickets", "When a customer submits a ticket."),
-    "customer_replies": ("Customer replies", "When a customer adds a public reply."),
+    "new_tickets": ("New tickets", "When a new or escalated ticket needs human support."),
+    "customer_replies": ("Customer replies", "When a customer replies on a ticket handled by staff."),
     "assignments": ("Assignments", "When another team member assigns a ticket to you."),
     "reopened": ("Reopened tickets", "When a customer reopens a resolved ticket."),
 }
@@ -93,7 +93,7 @@ def _customer_titles(item):
             continue
         event = entry["event"]
         if event == "Support Update Added":
-            title = "Support replied"
+            title = "AI assistant replied" if entry["actorUid"] == tickets.agent.IDENTITY["user_id"] else "Support replied"
         elif event == "Resolution Notes Added":
             title = "Resolution added"
         elif event in tickets.FEEDBACK_STATUSES:
@@ -188,7 +188,10 @@ def _events(payload, user):
             for pos, (stamp, topic) in enumerate(tickets.staff_inbox(item, uid), 1):
                 if not topic:
                     continue
-                yield (_event(uid, item, "admin", pos, topic, STAFF_TITLES[topic], stamp, pos > seen and pos not in extra),
+                # Position one is always the original submission, even when
+                # the assistant starts helping much later on an older ticket.
+                title = "Human support needed" if topic == "new_tickets" and pos > 1 else STAFF_TITLES[topic]
+                yield (_event(uid, item, "admin", pos, topic, title, stamp, pos > seen and pos not in extra),
                        item, pos)
 
 

@@ -164,7 +164,7 @@
         {% include "includes/recipe_cart_review.html" %}
     {% endwith %}
 {% elif not recipe_edit_only %}
-<section id="currentRecipeUrlLogCard" class="rl current-recipes-hide-ai-inferred" aria-labelledby="rl-title">
+<section id="currentRecipeUrlLogCard" class="rl" aria-labelledby="rl-title">
     <script type="application/json" data-today="{{ library_today }}" data-library-index>{{ current_urls|tojson }}</script>
     <header class="rl-heading">
         <div>
@@ -297,7 +297,8 @@
         <strong>Display</strong>
         <button type="button" data-action="expand">Expand all details</button>
         <button type="button" data-action="collapse">Collapse all details</button>
-        <label><input type="checkbox" checked data-current-recipes-ai-inferred-toggle onchange="return toggleCurrentRecipesAiInferredBadges(this, event)"> Hide AI-Inferred Recipe badges</label>
+        <label><input type="checkbox" checked data-recipe-badge-toggle> Hide AI-Inferred Recipe badges</label>
+        <span data-recipe-badge-status role="status"></span>
         <button type="button" data-action="reorder">Manual reorder mode</button>
         <strong>All current recipes</strong>
         <button type="button" onclick="return reapplyFoodRulesForCurrentRecipes(this,event)">Re-apply food rules to all</button>

@@ -19,6 +19,7 @@
 {% endmacro %}
 <section id="settingsFamilyMembersPanel" class="settings-panel family-members-page"
          data-settings-panel="family-members" aria-labelledby="familyMembersTitle" hidden
+         {% if current_user and not is_guest_demo|default(false) %}data-family-sync{% endif %}
          data-family-members-page data-api-url="{{ url_for('main_bp.meal_plan_members_route') }}"
          data-groups-api-url="{{ url_for('main_bp.meal_plan_groups_route') }}">
     {% if family_members is defined %}
@@ -27,7 +28,7 @@
     {% endif %}
     <header class="settings-panel-header">
         <h3 id="familyMembersTitle">Family Members</h3>
-        <p>Manage your household members and their meal planning preferences.</p>
+        <p>{% if current_user and not is_guest_demo|default(false) %}Members, groups, and default portions sync across devices signed in to your account.{% else %}Manage your household members and their meal planning preferences for this guest session.{% endif %}</p>
         <button type="button" class="fm-primary" data-family-add aria-haspopup="dialog">{{ shell.svg_icon('plus') }} Add Member</button>
     </header>
 

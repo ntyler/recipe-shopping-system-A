@@ -268,10 +268,6 @@
         }
         const collection = cookbookCollection(results, scope + "items", card, () => {reset(); render();}, key);
         const panel = dialog("display");
-        const hideBadges = find("[data-menus-ai-inferred-toggle]");
-        const badgeKey = scope + "hide-ai-inferred-badge";
-        hideBadges.checked = safeStorageGet(localStorage, badgeKey) !== "0";
-        hideBadges.onchange = () => safeStorageSet(localStorage, badgeKey, hideBadges.checked ? "1" : "0");
         collection.display(panel, () => panel.close());
 
         function updateSelected() {

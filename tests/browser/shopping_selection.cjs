@@ -38,6 +38,7 @@ const engine=process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome";
         assert.equal(await page.locator('vite-error-overlay, nextjs-portal [data-nextjs-dialog-overlay]').count(),0);
         await full.locator('.sl-block .item-check:visible').first().waitFor();
         await page.locator('.shop-cart').first().click();
+        await page.locator('#shopCart [data-shop=view-shopping-list]').click();
         const vinegar=cart.locator('.shop-line').filter({hasText:'red wine vinegar'}).first();
         const fruit=cart.locator('.shop-line').filter({hasText:'lemons'}).first();
         await vinegar.waitFor();

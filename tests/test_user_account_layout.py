@@ -1011,7 +1011,7 @@ def test_two_factor_disable_has_code_and_email_recovery_paths():
     assert "Disable Two-Factor Authentication</button>" in template
     assert "Lost authenticator or backup codes?" in template
     assert "Email Disable Verification Link" in template
-    assert "Email a one-time verification link to {{ current_user.email }}" in template
+    assert "Email a one-time verification link to <span data-security-email>{{ current_user.email }}</span>" in template
     assert "Disable Two-Factor Authentication for {{ two_factor_recovery_user.email }}" in template
 
     recovery_style_start = css.index("#accountTwoFactorPanel .user-two-factor-recovery-request-form {")

@@ -161,12 +161,51 @@ def collection_membership(user_id, links, today, *, include_library=False, cookb
     return {link: states[records[key][0]] if key in records else None for link, key in requested.items()}
 
 
+def _reset_options(state, key, rows, inputs, scales):
+    """Join changed recipe sources and list overrides at the projected serving count."""
+    from .shopping_recipe_reset import change_index
+
+    document = state["document"]
+    changes = change_index(rows, inputs, _current(document) or {}, scales,
+                           records=state["records"], recipe_key=key).get(key, [])
+    options = {c["member"]: dict(c, source=True) for c in changes}
+    decisions = document.get("quantity_decisions", {}).get("current", {})
+    for row in rows:
+        sources = [s for s in inputs.get(id(row), []) if s.get("url") and not s.get("manual")
+                   and key_for(s["url"]) == key]
+        if not sources:
+            continue
+        item = row["quantity_id"]
+        saved = decisions.get(item, {}).get("primary", {})
+        # A whole-list override can go dormant as soon as servings change.
+        # A reset must also stop it coming back at the old serving count.
+        override = (saved.get("cart_recipe") == key or
+                    (not saved.get("cart_recipe") and row.get("calculated") is not None))
+        for source in sources:
+            member = shopping_totals.identity(source.get("item_key") or row["name"])
+            if override and member not in options:
+                options[member] = dict(id=shopping_workspace.key("recipe-change", key, member),
+                                       member=member, name=row["name"], status="changed",
+                                       original=" + ".join(str(s.get("quantity") or "") for s in sources))
+            if member in options:
+                options[member].update(quantity_id=item, override=override)
+    for option in options.values():
+        option["original"] = " + ".join(_review_quantity(part, option["name"])
+                                        for part in option["original"].split(" + "))
+    return list(options.values())
+
+
 def _purchase_rows(state, *, inputs=None, scales=None):
     # Use the shopping editor's rows in every section. Display-only purchase
     # sums would absorb separate manual extras and lose the editable row ID.
     rows = shopping_totals.current_groups(state["items"], history.load_item_state())
+    collect = len(state.get("selected", ())) == 1 and "ingredient_resets" not in state
+    if collect and inputs is None:
+        inputs, scales = {}, {}
     shopping_workspace.include_current_amounts(rows, projection=state, editing=True, document=state.get("document"),
                                                inputs=inputs, recipe_scales=scales)
+    if collect:
+        state["ingredient_resets"] = _reset_options(state, next(iter(state["selected"])), rows, inputs, scales)
     shopping_totals.format_additions(rows)
     pantry_balance.reconcile(rows, "current")
     return rows
@@ -219,13 +258,15 @@ def recipe_details(url):
     """Show this recipe's sources alongside the whole list's reconciled totals."""
     key = key_for(url)
     snapshot = history.load_shopping_state()
+    snapshot.update(selected={key}, document=plans.load_shopping_plans())
     # Use the same recipe snapshot as _project, even if Quick Edit changed the draft yield.
     record = snapshot["records"].get(key, {})
     recipe = record.get("shopping_preview_recipe") or quantities.load_saved_recipe_output(url) or {}
     count = serving_count(quantities.recipe_base_servings(recipe))
     lines = [line for row in _purchase_rows(snapshot)
              if (line := _review_line(row, {key}))["sources"]]
-    return dict(base_serving_count=float(count) if count else None, lines=lines)
+    return dict(base_serving_count=float(count) if count else None, lines=lines,
+                ingredient_resets=snapshot["ingredient_resets"])
 
 
 def _review_rows(state):
@@ -253,6 +294,8 @@ def _confirm_quantities(before, after, rows, edits):
         except ValueError as exc:
             raise RecipePreviewError(f'{row["name"]} — {exc}') from exc
         primary["cart_confirmed"] = True
+        if len(after["selected"]) == 1:
+            primary["cart_recipe"] = next(iter(after["selected"]))
         row["primary"] = primary
         changes[item] = dict(basis=row["_basis"], primary=primary)
     before.setdefault("quantity_decisions", {}).update(_decisions(changes))
@@ -445,20 +488,48 @@ def _ingredient_review(before, selection):
     return after, summary
 
 
+def _reset_ingredients(after, key, requests, rows, inputs, record):
+    from .shopping_selection import stage_cart_reset
+
+    options = after["ingredient_resets"]
+    full = any(edit["operation"] == "reset" for edit in requests)
+    selected = options if full else [option for option in options if any(
+        option["id"] == edit.get("change") for edit in requests)]
+    if (full and len(requests) != 1) or (not full and len(selected) != len(requests)):
+        raise shopping_workspace.Changed("These ingredients changed. Reopen the recipe to review them.")
+    decisions = after["document"].get("quantity_decisions", {}).get("current", {})
+    for option in selected:
+        if option.get("override"):
+            decisions.pop(option["quantity_id"], None)
+    sources = {c["member"]: c for c in selected if c.get("source")}
+    if sources:
+        stage_cart_reset(key, rows, inputs, record, after, None if full else sources,
+                         [c for c in options if c.get("source")])
+
+
 def _stage_ingredients(before, after, changes, summary):
     from .shopping_selection import stage_cart_ingredients
 
     document = after["document"]
     record = _current(document)
-    if record is None:
-        record = dict(id="current", name="Current shopping list", contributions=[], checked={})
-        document["lists"].append(record)
     inputs, scales = {}, {}
     rows = _purchase_rows(after, inputs=inputs, scales=scales)
     after["state"] = history.load_item_state()
+    key = next(iter(after["selected"]))
+    resets = [c for c in changes if isinstance(c, dict) and c.get("operation") in ("reset", "reset_ingredient")]
+    names = []
     try:
-        names = stage_cart_ingredients(changes, next(iter(after["selected"])), rows, inputs, scales,
-                                       record, document, after)
+        if resets:
+            _reset_ingredients(after, key, resets, rows, inputs, record)
+            changes = [c for c in changes if c not in resets]
+            if changes:
+                inputs, scales = {}, {}
+                rows = _purchase_rows(after, inputs=inputs, scales=scales)
+        if changes:
+            if record is None:
+                record = dict(id="current", name="Current shopping list", contributions=[], checked={})
+                document["lists"].append(record)
+            names = stage_cart_ingredients(changes, key, rows, inputs, scales, record, document, after)
     except shopping_workspace.Changed as exc:
         raise RecipePreviewError(str(exc), 409) from exc
     except ValueError as exc:
@@ -475,6 +546,11 @@ def _stage_ingredients(before, after, changes, summary):
     added_ids = [extra_ids.get(shopping_totals.identity(name)) for name in names]
     if not all(added_ids):
         raise RecipePreviewError("Could not link this ingredient to the recipe. Check its name and try again.")
+    # Re-adding a previously excluded ingredient replaces its original amount.
+    # Link the draft to that exclusion so the dialog can reset both together.
+    for option in after.get("ingredient_resets", []):
+        if option["status"] == "removed" and option["member"] in extra_ids:
+            option["quantity_id"] = extra_ids[option["member"]]
     original, updated = _stored_keys(before["items"]), _stored_keys(after["items"])
     summary.update(added_ingredients=added_ids, list_count=history._count(after["items"]),
                    added=len(updated - original), removed=len(original - updated))
@@ -542,6 +618,8 @@ def review(body, *, commit=False):
             _confirm_quantities(before, after, rows, edits)
         selected = after.pop("selected")
         summary["lines"] = [_review_line(row, selected) for row in rows]
+        if len(selected) == 1:
+            summary["ingredient_resets"] = after.get("ingredient_resets", [])
         keys = sorted(selected | {key for key, record in after["records"].items()
                                   if record != before["records"].get(key)})
         source, target = _snapshot(before, keys), _snapshot(after, keys)

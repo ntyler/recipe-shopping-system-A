@@ -16,15 +16,30 @@
         catch { /* Keep disclosures in memory if tab storage is full. */ }
     }
 
+    const modeIcons = {
+        combined: '<path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/>',
+        detailed: '<path d="M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1"/>'
+    };
     function switcher(list, rows, drawer=false) {
         const count = rows.filter(row=>['partial','review'].includes(row.primary?.status)).length;
         const sparkle = document.querySelector('#shopIcons')?.content.querySelector('[data-icon=sparkles]')?.innerHTML || '';
+        const selected = mode(list);
+        const buttons = ['Combined','Detailed'].map(label=>{
+            const value = label.toLowerCase();
+            const icon = drawer ? `<svg class="app-icon-svg" viewBox="0 0 24 24" aria-hidden="true">${modeIcons[value]}</svg>` : '';
+            return `<button type="button" data-st-mode="${value}" aria-pressed="${selected===value}" ${drawer?'class="le-accent"':''}>${icon}${label}</button>`;
+        }).join('');
         return `<div class="st-actions"><div class="st-switch" role="group" aria-label="Shopping quantities">
-            ${['Combined','Detailed'].map(text => `<button type="button" data-st-mode="${text.toLowerCase()}"
-            aria-pressed="${mode(list)===text.toLowerCase()}">${text}</button>`).join('')}</div>
+            ${buttons}</div>
             ${window.PantryShopping?.filter(list,rows,drawer)||''}
             ${drawer?`<details class="le-tools" ${sessionStorage.getItem('shop-tools:'+viewer)==='open'?'open':''}>
-                <summary>${sparkle} Quantity tools</summary>`:''}
+                <summary class="le-accent">
+                    <svg class="app-icon-svg" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M3 7h3M11 7h10M3 17h10M18 17h3"/>
+                        <circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>
+                    </svg>
+                    Quantity tools
+                </summary>`:''}
             <button type="button" class="st-estimate" data-estimate="bulk" aria-controls="shoppingReview" ${count?'':'hidden'}>
             ${sparkle}<span>Estimate missing quantities (${count})</span></button>
             <button type="button" class="st-fix-units" data-estimate="units" aria-controls="shoppingReview">Fix missing units</button>${drawer?'</details>':''}</div>`;

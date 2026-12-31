@@ -171,6 +171,41 @@ def sign_in(client, identity, guest=False):
         current["guest_id" if guest else "user_id"] = identity
 
 
+def test_family_sync_merges_separate_edits_and_rejects_stale_fields(scoped_client):
+    desktop = scoped_client
+    phone = desktop.application.test_client()
+    other = desktop.application.test_client()
+    sign_in(desktop, "alice")
+    sign_in(phone, "alice")
+    sign_in(other, "bob")
+    url = "/api/meal-plan/members"
+    groups = "/api/meal-plan/groups"
+    group = desktop.post(groups, json={"name": "Home"}).json["group"]
+    profile = desktop.post(url, json={"name": "Jo", "group_ids": [group["id"]]}).json["member"]
+    row = url + "/" + profile["id"]
+    group_row = groups + "/" + group["id"]
+    directory = phone.get(url)
+    assert directory.cache_control.private and directory.cache_control.no_store
+    assert directory.json["members"] == [profile]
+    assert directory.json["groups"] == [group]
+    assert other.get(url).json["members"] == other.get(url).json["groups"] == []
+    assert other.patch(row, json={"name": "Joe", "expected": {"name": "Jo"}}).status_code == 404
+    assert desktop.patch(row, json={"name": "Joey", "expected": {"name": "Jo"}}).status_code == 200
+    merged = phone.patch(row, json={"default_portion": 2, "expected": {"default_portion": 1}})
+    assert merged.json["member"] == {**profile, "name": "Joey", "default_portion": 2}
+    assert phone.patch(row, json={"name": "Joe", "expected": {"name": "Jo"}}).status_code == 409
+    assert phone.patch(row, json={"name": "Joe", "expected": {}}).status_code == 400
+    assert desktop.patch(row, json={"group_ids": [], "expected": {"group_ids": [group["id"]]}}).status_code == 200
+    assert phone.patch(row, json={"group_ids": [group["id"]], "expected": {"group_ids": [group["id"]]}}).status_code == 409
+    assert phone.patch(group_row, json={"name": "Dinner", "expected": {"name": "Home"}}).status_code == 200
+    assert desktop.patch(group_row, json={"name": "Lunch", "expected": {"name": "Home"}}).status_code == 409
+    assert desktop.patch(row, json={"archived": True, "expected": {"archived": False}}).status_code == 200
+    assert phone.get(url).json["members"] == []
+    saved = phone.get(url + "?include_archived=true").json
+    assert saved["members"] == [{**profile, "name": "Joey", "default_portion": 2, "group_ids": [], "archived": True}]
+    assert saved["groups"] == [{**group, "name": "Dinner"}]
+
+
 def test_member_management_api_shapes_archiving_and_usage(scoped_client):
     client = scoped_client
     sign_in(client, "alice")

@@ -126,16 +126,13 @@ def test_current_recipe_food_review_badge_sits_with_menu_status_badges():
 
 def test_current_recipe_menu_can_hide_ai_inferred_badges():
     current_recipes = read_text("PushShoppingList/templates/sections/current_recipe_url_log.html")
-    css = read_text("PushShoppingList/static/css/recipe-library.css")
-    script = read_text("PushShoppingList/static/js/app.js")
-
-    assert "data-current-recipes-ai-inferred-toggle" in current_recipes
-    assert "Hide AI-Inferred Recipe" in current_recipes
-    assert "toggleCurrentRecipesAiInferredBadges(this, event)" in current_recipes
-    assert ".current-recipes-hide-ai-inferred [data-inferred]" in css
-    assert "CURRENT_RECIPES_HIDE_AI_INFERRED_BADGE_KEY" in script
-    assert "function restoreCurrentRecipesAiInferredBadgeSetting" in script
-    assert "restoreCurrentRecipesAiInferredBadgeSetting()" in script
+    settings = read_text("PushShoppingList/templates/sections/settings_workspace.html")
+    css = read_text("PushShoppingList/static/css/app.css")
+    for template in (current_recipes, settings):
+        assert template.count("data-recipe-badge-toggle") == 1
+        assert "Hide AI-Inferred Recipe badges" in template
+    assert "html:not(.show-ai-inferred-recipe-badges)" in css
+    assert ".rl [data-inferred]" in css
 
 
 def test_recipe_view_notes_render_as_collapsible_detail_section():

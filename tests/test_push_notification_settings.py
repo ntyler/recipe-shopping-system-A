@@ -69,6 +69,10 @@ def test_device_subscribe_returns_ntfy_deep_link_and_marks_pending(monkeypatch, 
     assert result["user"]["notification_devices"][1]["name"] == "iPhone"
     assert result["user"]["notification_devices"][1]["status"] == "Pending"
 
+    accounts.update_notification_settings("user-1", enabled=False)
+    restored = accounts.update_notification_settings("user-1", enabled=True)
+    assert restored["user"]["notification_devices"][1] == result["user"]["notification_devices"][1]
+
 
 def test_send_test_notification_posts_expected_message_and_stores_timestamp(monkeypatch, tmp_path):
     configure_users_file(monkeypatch, tmp_path)
@@ -85,6 +89,8 @@ def test_send_test_notification_posts_expected_message_and_stores_timestamp(monk
             return None
 
     def fake_post(url, data=None, headers=None, timeout=None):
+        # Another device saves while delivery is still in progress.
+        accounts.update_notification_settings("user-1", preferences={"feedback_response": False})
         posted["url"] = url
         posted["data"] = data
         posted["headers"] = headers
@@ -100,3 +106,5 @@ def test_send_test_notification_posts_expected_message_and_stores_timestamp(monk
     assert posted["headers"]["Title"] == "Recipe Shopping List"
     assert result["user"]["last_test_notification"]
     assert result["user"]["last_notification_sent"] == result["user"]["last_test_notification"]
+    assert result["user"]["notification_preferences"]["feedback_response"] is False
+    assert accounts.find_user_by_id("user-1")["notification_preferences"]["feedback_response"] is False

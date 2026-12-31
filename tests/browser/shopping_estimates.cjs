@@ -71,6 +71,7 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
     };
     await size(1920,1080);
     await click('.shop-cart');
+    await click('#shopCart [data-shop=view-shopping-list]');
     await click('#shopCart .le-tools summary');
     if (estimates==='sources') {
         const soda = card('Lemon-lime soda'), garlic = card('Garlic'), onion = card('Onion');
@@ -356,6 +357,7 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
     await amount(full,'Garlic').waitFor();
     assert.equal(await amount(full,'Garlic').innerText(),'≈ 2 bulbs');
     await click('.shop-cart');
+    await click('#shopCart [data-shop=view-shopping-list]');
     await amount(drawer,'Garlic').waitFor();
     assert.equal(await amount(drawer,'Yellow onion').innerText(),'3');
     await loc('#shopCart [data-shop=list]').selectOption('second');

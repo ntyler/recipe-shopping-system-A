@@ -24,16 +24,31 @@
     const action = (op,title,attrs='',cls='') =>
         `<button type="button" data-pb="${op}" class="${cls}" ${attrs}>${esc(title)}</button>`;
     const option = (key,label,active) => `<option value="${esc(key)}" ${active?'selected':''}>${esc(label)}</option>`;
+    const amountsIcon=`<svg class="app-icon-svg" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/>
+        <circle cx="12" cy="12" r="3"/><path class="pb-eye-slash" d="M3 3l18 18"/>
+    </svg>`;
+    const matchesIcon=`<svg class="app-icon-svg" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5M7.5 10.5l2 2 4-4"/>
+    </svg>`;
     function filter(list,rows,drawer) {
         const counts=Object.fromEntries(Object.keys(choices).map(k=>[k,0]));
         for (const row of rows) for (const k of row.pantry?.filters||[]) counts[k]++;
         if (!counts.all) return '';
         const val=selected(list);
-        return `<div class="pb-options"><label>Pantry<select data-pb-filter aria-label="Pantry filter">
+        const icon=drawer ? document.querySelector('#shopIcons')?.content.querySelector('[data-icon=pantry]')?.innerHTML || '' : '';
+        const matches='Check pantry matches ('+counts.check+')';
+        const verify=drawer
+            ? `<button type="button" class="le-accent" data-pb="verify">${matchesIcon}<span>${matches}</span></button>`
+            : action('verify',matches,'','pb-link');
+        return `<div class="pb-options"><label${drawer?' class="shop-pantry-filter le-accent"':''}>${icon}Pantry<select data-pb-filter aria-label="Pantry filter">
             ${Object.entries(choices).map(([k,v])=>option(k,v+' ('+counts[k]+')',k===val)).join('')}</select></label>
             <div class="pb-display">
-                <label><input type="checkbox" data-pb-amounts ${showAmounts?'checked':''}>Show Have / Need</label>
-                ${counts.check?action('verify','Check pantry matches ('+counts.check+')','','pb-link'):''}
+                <label${drawer?' class="le-accent"':''}>
+                    <input type="checkbox" data-pb-amounts ${showAmounts?'checked':''}>
+                    ${drawer?amountsIcon:''}<span>Show <span>Have / Need</span></span>
+                </label>
+                ${counts.check?verify:''}
             </div>
             ${drawer?'':action('finish','Finish shopping')}</div>`;
     }

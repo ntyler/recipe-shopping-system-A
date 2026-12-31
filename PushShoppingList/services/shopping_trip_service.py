@@ -183,7 +183,9 @@ def _updated_record(payload, existing=None):
     result.setdefault("created_at", timestamp)
     if result["status"] == "completed" and (not existing or existing["status"] != "completed" or not same_list):
         record = next((r for r in shopping_plans.load_shopping_plans()["lists"] if r["id"] == list_id), {})
-        result["purchases"] = [dict(id=row["id"], name=row["name"], quantity=row["quantity"], size=row["size"])
+        # Preserve product identity even if saved offers change after checkout.
+        fields = ("id", "name", "quantity", "size", "code", "sku", "variant", "label", "brand")
+        result["purchases"] = [{k: row[k] for k in fields if k in row}
                                for row in record.get("packages", {}).values()]
     result["updated_at"] = timestamp
     return result

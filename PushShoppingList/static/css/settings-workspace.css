@@ -3,15 +3,21 @@
     padding: 0;
     overflow: visible;
 }
-.settings-panel-header .stores-badge-option {
-    width: fit-content;
-    margin-top: 10px;
+#settingsDisplayPanel .settings-recipe-badges {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    cursor: pointer;
 }
-.settings-panel-header .stores-badge-option small {
-    display: block;
-    color: var(--app-muted);
-    font-size: 12px;
+#settingsDisplayPanel .settings-recipe-badges input {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    accent-color: var(--app-primary);
 }
+#recipeBadgeHelp { margin: 0; color: var(--app-muted); font-size: 13px; }
 .settings-workspace-nav .settings-category-list {
     grid-template-columns: minmax(0, 1fr);
     gap: 2px;
@@ -33,6 +39,7 @@
 .settings-workspace-nav .settings-workspace-heading h2 { margin: 0; text-align: left; }
 [data-settings-back],
 #settingsWorkspaceSection .settings-account-block[hidden],
+#settingsWorkspaceSection [data-account-stale][hidden],
 #settingsWorkspaceSection [data-settings-notices]:empty,
 #settingsWorkspaceSection :is(.settings-panel-action, .settings-summary-grid, .user-account-form)[hidden],
 #settingsWorkspaceSection .settings-account-block .user-push-panel-header,
@@ -70,6 +77,8 @@
     & .job-activity-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
     & .job-activity-toolbar { display: grid; grid-template-columns: repeat(4, max-content); gap: 8px; }
     & .job-activity-toolbar button { width: auto; min-height: 36px; }
+    & [data-job-filter-status] { color: var(--app-muted); font-size: 13px; }
+    & [data-job-filter-status].pref-error { color: var(--app-danger); }
     & :is(button,select,input[type=date]) {
         margin: 0; border-radius: var(--app-radius-md); border: 1px solid var(--app-border-strong);
         color: var(--app-text-strong); background: var(--app-surface); font-size: 14px;
@@ -151,7 +160,7 @@
     font-weight: 700;
 }
 .profile-settings-link:focus-visible { outline: 2px solid var(--app-focus); }
-#settingsWorkspaceSection :is(.settings-account-block, [data-settings-host]) button {
+#settingsWorkspaceSection :is(.settings-account-block, [data-settings-host], [data-account-stale]) button {
     margin: 0;
     min-height: 40px;
     padding: 9px 14px;
@@ -160,7 +169,7 @@
     line-height: 1.35;
     white-space: normal;
 }
-#settingsWorkspaceSection :is(.settings-account-block, [data-settings-host]) button:not(.danger, .settings-danger-action) {
+#settingsWorkspaceSection :is(.settings-account-block, [data-settings-host], [data-account-stale]) button:not(.danger, .settings-danger-action) {
     color: var(--app-text);
     background: var(--app-surface-soft);
     border: 1px solid var(--account-edge);
@@ -170,7 +179,7 @@
     border-color: var(--account-button);
     color: var(--account-on-button);
 }
-#settingsWorkspaceSection :is(.settings-account-block, [data-settings-host]) button:not(.danger, .settings-danger-action):enabled:hover {
+#settingsWorkspaceSection :is(.settings-account-block, [data-settings-host], [data-account-stale]) button:not(.danger, .settings-danger-action):enabled:hover {
     background: var(--app-primary-soft);
     color: var(--app-primary-hover);
     border-color: var(--app-primary);
@@ -225,6 +234,13 @@
 }
 [data-settings-auth-status].error { color: var(--app-danger); background: var(--app-danger-soft); }
 .settings-session-details { width: 100%; margin: 0; }
+.settings-session-details > div[hidden], .settings-session-list:empty, .settings-session-message:empty {
+    display: none;
+}
+.settings-session-message { color: var(--app-muted); }
+.settings-session-list { width: 100%; list-style: none; padding: 0; margin: 0; }
+.settings-session-list li + li { padding-top: 16px; border-top: 1px solid var(--app-border); }
+.settings-session-list strong { display: block; margin-bottom: 10px; color: var(--app-text-strong); }
 .settings-session-details > div {
     display: flex;
     justify-content: space-between;

@@ -102,7 +102,6 @@
 .ml .ml-items { color: var(--app-text-strong); font-weight: 650; }
 .ml .ml-source, .ml .ml-badges span, .ml .ml-inferred { font-size: 12px; padding: 3px 7px; border-radius: 6px; }
 .ml .ml-inferred { align-self: flex-start; }
-.ml-detail:has([data-menus-ai-inferred-toggle]:checked) .ml-inferred { display: none; }
 .ml.ml-list .ml-books { grid-template-columns: minmax(0,1fr); gap: 8px; }
 .ml.ml-list .ml-link { display: grid; align-items: center; grid-template-columns: 84px minmax(0, 1fr) minmax(242px, 36%); padding: 9px 60px 9px 9px; gap: 14px; }
 .ml.ml-list .ml-cover { aspect-ratio: 1; border-radius: 9px; overflow: hidden; }
@@ -122,8 +121,6 @@
 .ml dialog :is(.ml-links, form, .ml-orders) { display: grid; gap: 8px; }
 .ml dialog > a.ml-button { width: 100%; margin-top: 7px; }
 .ml dialog label { color: var(--app-muted); display: grid; gap: 6px; font-weight: 600; font-size: 14px; }
-.ml dialog .ml-badge-toggle { display: flex; align-items: center; gap: 9px; min-height: 44px; margin-top: 12px; color: var(--app-text); cursor: pointer; }
-.ml .ml-badge-toggle input { width: 17px; height: 17px; margin: 0; accent-color: var(--app-primary); }
 .ml .cb-display { display: flex; background: none; border: 0; padding: 0; justify-content: space-between; margin: 12px 0 0; color: var(--app-muted); }
 .ml .cb-display select { min-width: 0; flex-shrink: 1; }
 .ml .ml-books .cb-slot { aspect-ratio: .84; }

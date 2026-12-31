@@ -1,6 +1,10 @@
 {% import "includes/app_shell_macros.html" as shell %}
+{% if preferences_config is not defined %}
+    {% set preferences_config = interface_preferences() if interface_preferences is defined and not app_public_auth|default(false) else none %}
+{% endif %}
 <!DOCTYPE html>
-<html lang="en"{% if app_html_class|default("") %} class="{{ app_html_class }}"{% endif %}>
+<html lang="en"{% if app_html_class|default("") %} class="{{ app_html_class }}"{% endif %}
+      {% if preferences_config and not preferences_config.guest %}data-account-appearance="{{ '' if preferences_config.import_local_appearance else preferences_config.preferences.appearance }}"{% endif %}>
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -99,11 +103,7 @@
 {% if current_user and current_user.is_admin and not is_guest_demo %}
 <script src="{{ url_for('static', filename='js/model-navigation.js', v=app_js_version) }}"></script>
 {% endif %}
-{% set preferences_config = interface_preferences() if interface_preferences is defined else none %}
-{% if preferences_config %}
-<script type="application/json" id="interfacePreferences" data-url="{{ url_for('account_bp.interface_preferences') }}">{{ preferences_config|tojson }}</script>
-<script src="{{ url_for('static', filename='js/interface-preferences.js', v=interface_js_version) }}"></script>
-{% endif %}
+{% include "includes/interface_preferences_scripts.html" %}
 <script src="{{ url_for('static', filename='js/pdf-publication.js', v=pdf_publication_js_version|default(app_js_version)) }}"
         data-signed-in="{{ 'true' if current_user and not is_guest_demo|default(false) else 'false' }}"
         data-viewer-user-id="{{ current_user.user_id if current_user else '' }}"></script>

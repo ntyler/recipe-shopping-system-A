@@ -11,6 +11,22 @@ from test_rules_editor import rules_app
 from test_store_permissions import sign_in
 
 
+def test_family_members_cross_device_sync(rules_app):
+    client = rules_app.test_client()
+    sign_in(client, "user-a")
+    cookie = client.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).with_name("browser") / "family_sync.cjs"
+    result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {
+        "name": cookie.key, "value": cookie.value,
+    })
+    assert result["errors"] == []
+    saved = client.get("/api/meal-plan/members?include_archived=true").json
+    assert len(saved["members"]) == 1
+    member = saved["members"][0]
+    assert member["name"] == "Maxwell" and member["default_portion"] == 2
+    assert member["archived"] and member["group_ids"] == [saved["groups"][0]["id"]]
+
+
 @pytest.mark.parametrize("scenario", ["empty", "filters", "editing", "bulk_groups"])
 def test_family_dialogs(rules_app, scenario, monkeypatch):
     client = rules_app.test_client()

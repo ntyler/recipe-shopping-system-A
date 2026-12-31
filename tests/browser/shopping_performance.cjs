@@ -15,6 +15,7 @@ module.exports = async ({page,loc,click,paint}) => {
     const bottle = page.locator('.quick-unit-menu:visible').getByRole('option',{name:/bottle/});
     await time('cart', async () => {
         await click('.shop-cart');
+        await click('#shopCart [data-shop=view-shopping-list]');
         await click('#shopCart .le-tools summary');
         await loc('#shopCart .st-estimate').waitFor();
     });

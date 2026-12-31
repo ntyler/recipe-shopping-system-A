@@ -191,6 +191,14 @@ def _cart_credit(row, dim, factor):
     p = row["pantry"]
     if p["purchased"]:
         return Fraction(), Fraction()
+    # An expired lot can flag a cart row for review even though its entire
+    # quantity is an explicit, unpaid refill independent of pantry stock.
+    if ("check" in p["filters"] and p["required"] and p["required"] == p["protected"]
+            and not p["paid"] and row.get("sources")
+            and all(s.get("addition", {}).get("restock_key") for s in row["sources"])
+            and balance.measure(p["unit"])[0] == dim):
+        refill = balance.number(p["required"]) * balance.measure(p["unit"])[1] / factor
+        return refill, refill
     if "check" in p["filters"] or balance.measure(p["unit"])[0] != dim:
         raise ValueError("Check the cart amount or unit before choosing an additional quantity.")
     scale = balance.measure(p["unit"])[1] / factor
@@ -341,6 +349,9 @@ def _restock(stock, items, cart, options, today, suggest):
                 product=label,
                 unit=unit,
                 below_target=target is not None and free < target,
+                has_credit=bool(credit and target is not None and free < target),
+                has_stock=bool(available),
+                in_cart=any(not row["pantry"]["purchased"] for row in matching),
                 have=balance.label(available, unit),
                 free=balance.label(free, unit),
                 need=" + ".join(required) or "0",
@@ -365,9 +376,10 @@ def _stage_cart(cart, additions, *, purchase_lines=None):
         current = dict(id="current", name="Current shopping list", contributions=[], checked={})
         doc["lists"].append(current)
     editor.edit_list(doc, current, draft["items"], {}, dict(additions=[a for _, a in additions]))
-    for source, (uid, _) in zip(current["contributions"][-len(additions) :], additions):
+    sources = current["contributions"][-len(additions) :]
+    for index, (source, (uid, _)) in enumerate(zip(sources, additions)):
         if purchase_lines:
-            source["items"][0]["purchase_lines"] = purchase_lines[uid]
+            source["items"][0]["purchase_lines"] = [purchase_lines[index]]
         source["recipe_name"] = "Purchase History" if purchase_lines else "Pantry restocking"
         source["items"][0]["restock_key"] = uid
     draft["plans"] = history._project(doc)

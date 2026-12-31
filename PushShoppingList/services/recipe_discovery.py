@@ -477,7 +477,7 @@ def copy_to_cookbook(data):
             raise DiscoveryError("Choose an available cookbook.")
         existing = {cookbook_service.recipe_key(row["url"]) for row in target["recipes"]}
         snapshots = cookbook_service.cookbook_recipe_index()["records_by_key"]
-        added = 0
+        additions = []
         for link in links:
             identity = cookbook_service.recipe_key(link)
             if identity in existing:
@@ -485,11 +485,14 @@ def copy_to_cookbook(data):
             url, recipe = records[identity]
             row = snapshots.get(identity) or cookbook_service.clean_recipe_record(
                 dict(recipe, url=url, name=recipe.get("recipe_title") or url))
-            target["recipes"].append(dict(row))
-            added += 1
-        if added:
-            cookbook_service.save_cookbooks(payload)
-        return {"added": added, "book_id": book_id}
+            additions.append(dict(row))
+        if additions:
+            target["recipes"].extend(additions)
+            try:
+                cookbook_service.save_recipe_additions(payload, target, additions)
+            except ValueError as exc:
+                raise DiscoveryError(str(exc)) from exc
+        return {"added": len(additions), "book_id": book_id}
 
 
 def settings():

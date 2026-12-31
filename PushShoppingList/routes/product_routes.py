@@ -48,7 +48,10 @@ def shopping_workspace():
             return jsonify(ok=False, error="Invalid shopping action."), 400
     try:
         view = request.args.get("view") if body is None else ""
-        if body and body.get("action") == "purchase_history":
+        if body and body.get("action") in ("price_index", "price_review", "price_apply", "price_refresh"):
+            from PushShoppingList.services import price_comparison
+            data = price_comparison.execute(body, uid)
+        elif body and body.get("action") == "purchase_history":
             from PushShoppingList.services import purchase_history
             from PushShoppingList.routes.pantry_routes import pantry_local_day
             data = purchase_history.execute(body, uid, pantry_local_day())
@@ -75,7 +78,8 @@ def shopping_workspace():
             data = dict(recipes=shopping.recipes())
         else:
             cart = request.args.get("view") == "cart"
-            data = shopping.workspace(body, include_amounts=cart)
+            comparison = {} if cart else None
+            data = shopping.workspace(body, include_amounts=cart, comparison=comparison)
             # Only the open drawer needs recipe quantities. Resolve them outside
             # the workspace locks and keep routine header refreshes inexpensive.
             if cart and data.get("active") == "current":
@@ -84,6 +88,8 @@ def shopping_workspace():
                 from PushShoppingList.services.pantry_balance import reconcile, cart_rows
                 display_rows = cart_rows(data)
                 reconcile(display_rows, data["active"])
+                from PushShoppingList.services.price_comparison import attach_picks
+                attach_picks(data, display_rows, comparison)
                 data["balances"] = [row.pop("pantry") for row in display_rows]
     except shopping.Changed as error:
         return jsonify(ok=False, error=str(error)), 409

@@ -29,21 +29,12 @@
     });
     const nav = find(".settings-workspace-nav");
     const notices = find("[data-settings-notices]");
+    const securityPanel = find("[data-security-url]");
+    const sessionsPanel = find("[data-sessions-url]");
     let menuPosition = 0;
     let lastButton;
     let active;
     let editorDirty = false;
-
-    // Use the current client only. Notification subscriptions are not login sessions.
-    const browser = find("[data-settings-browser]");
-    if (browser) {
-        const ua = navigator.userAgent;
-        const agent = /Edg(?:e|A|iOS)?\//.test(ua) ? "Edge" : /Firefox|FxiOS/.test(ua) ? "Firefox" :
-            /SamsungBrowser/.test(ua) ? "Samsung Internet" : /Chrome|CriOS/.test(ua) ? "Chrome" :
-            /Safari/.test(ua) ? "Safari" : "This browser";
-        const platform = /iPhone|iPad|Android|Windows|Macintosh|Linux/.exec(ua)?.[0];
-        browser.textContent = [agent, platform].filter(Boolean).join(" · ");
-    }
 
     // Read the published document only on demand. Scope its table of contents
     // to this reader so a heading never replaces the active Settings URL.
@@ -122,6 +113,123 @@
         });
     });
 
+    // Only swap the action forms when the account changes state. A routine refresh
+    // must preserve a password or authenticator code the user is currently entering.
+    function applySecurityStatus(status) {
+        const content = securityPanel.querySelector("[data-two-factor-state]");
+        const current = content.dataset.twoFactorState;
+        const next = status.two_factor_enabled ? "enabled" :
+            !status.two_factor_setup_pending ? "disabled" :
+            current === "setup" && status.setup_in_this_session ? "setup" : "pending";
+        if (current !== next) {
+            const template = securityPanel.querySelector('template[data-two-factor-view="' + next + '"]');
+            if (current !== "setup") {
+                const previous = document.createElement("template");
+                previous.dataset.twoFactorView = current;
+                content.querySelectorAll("form").forEach(form => form.reset());
+                previous.content.append(...content.childNodes);
+                content.after(previous);
+            }
+            content.replaceChildren(template.content);
+            template.remove();
+            content.dataset.twoFactorState = next;
+            securityPanel.querySelector(".user-two-factor-backup-panel")?.remove();
+            securityPanel.querySelector("[data-two-factor-recovery-link]")?.remove();
+        }
+        const badge = securityPanel.querySelector("[data-two-factor-status]");
+        badge.dataset.on = status.two_factor_enabled ? "yes" : "no";
+        const label = status.two_factor_enabled ? "Enabled" : status.two_factor_setup_pending ? "Setup in progress" : "Disabled";
+        if (badge.textContent.trim() !== label) badge.textContent = label;
+        const remaining = content.querySelector("[data-backup-count]");
+        if (remaining) remaining.textContent = status.two_factor_backup_codes_remaining;
+        const verified = securityPanel.querySelector("[data-verified-status]");
+        verified.dataset.on = status.email_verified ? "yes" : "no";
+        verified.textContent = status.email_verified ? "Verified" : "Unverified";
+        securityPanel.querySelectorAll("[data-security-email]").forEach(el => { el.textContent = status.email; });
+        const reset = securityPanel.querySelector("[data-firebase-change-password]");
+        if (reset) reset.dataset.userEmail = status.email;
+    }
+
+    function sessionTime(node, value) {
+        const date = new Date(value);
+        const valid = value && Number.isFinite(date.getTime());
+        node.closest("div").hidden = !valid;
+        if (!valid) return;
+        node.dateTime = date.toISOString();
+        node.dataset.localTime = "";
+        node.textContent = window.interfaceFormats?.dateTime(date) || date.toLocaleString();
+    }
+
+    function applySessions(status) {
+        const current = status.sessions.find(item => item.current);
+        const others = status.sessions.filter(item => !item.current);
+        sessionsPanel.querySelector("[data-session-email]").textContent = status.email;
+        sessionsPanel.querySelector("[data-settings-browser]").textContent = current.device;
+        sessionTime(sessionsPanel.querySelector("[data-session-first]"), current.first_seen);
+        sessionTime(sessionsPanel.querySelector("[data-session-signin]"), status.last_sign_in_at);
+        const template = sessionsPanel.querySelector("[data-session-entry]");
+        const list = sessionsPanel.querySelector("[data-other-sessions]");
+        list.replaceChildren(...others.map(item => {
+            const row = template.content.cloneNode(true);
+            row.querySelector("[data-session-device]").textContent = item.device;
+            sessionTime(row.querySelector("[data-session-first]"), item.first_seen);
+            sessionTime(row.querySelector("[data-session-last]"), item.last_seen);
+            return row;
+        }));
+        const message = sessionsPanel.querySelector("[data-sessions-message]");
+        const text = others.length ? "" : "No other browsers are signed in.";
+        if (message.textContent !== text) message.textContent = text;
+    }
+
+    let accountRead;
+    async function refreshAccountPanel() {
+        if (document.hidden || (mobile.matches && workspace.dataset.settingsView === "menu")) return;
+        const panel = [securityPanel, sessionsPanel].find(item => item && !item.closest("[hidden]"));
+        if (!panel) return;
+        accountRead?.abort();
+        const read = accountRead = new AbortController();
+        try {
+            const response = await fetch(panel.dataset.securityUrl || panel.dataset.sessionsUrl, {
+                signal: read.signal, cache: "no-store", headers: {Accept: "application/json"},
+            });
+            if (!response.ok && ![401, 403].includes(response.status)) throw new Error();
+            const status = response.ok && !response.redirected ? await response.json() : null;
+            if (read.signal.aborted) return;
+            if (!status || String(status.user_id) !== document.body.dataset.userId ||
+                (panel === securityPanel && status.auth_provider !== panel.dataset.securityProvider) ||
+                (panel === sessionsPanel && !status.sessions.some(item => item.current))) {
+                panel.querySelector("[data-account-stale]").hidden = false;
+                panel.querySelectorAll(".settings-account-block, [data-settings-notices]")
+                    .forEach(block => { block.hidden = true; });
+                return;
+            }
+            if (panel === sessionsPanel) applySessions(status);
+            else applySecurityStatus(status);
+        } catch {
+            if (!read.signal.aborted && panel === sessionsPanel) {
+                panel.querySelector("[data-sessions-message]").textContent =
+                    "Couldn’t refresh sessions. The list may be out of date. We’ll retry automatically.";
+            }
+        } finally {
+            if (accountRead === read) accountRead = null;
+        }
+    }
+
+    if (securityPanel || sessionsPanel) {
+        workspace.querySelectorAll("[data-account-stale] button").forEach(button =>
+            button.addEventListener("click", () => location.reload()));
+        const channel = "BroadcastChannel" in window ? new BroadcastChannel("ai-pantry-security") : null;
+        channel?.addEventListener("message", refreshAccountPanel);
+        if (new URLSearchParams(location.search).get("account_panel") === "two_factor" ||
+            document.querySelector(".user-two-factor-backup-panel")) channel?.postMessage("refresh");
+        document.addEventListener("visibilitychange", refreshAccountPanel);
+        window.addEventListener("focus", refreshAccountPanel);
+        window.addEventListener("online", refreshAccountPanel);
+        window.addEventListener("pageshow", event => { if (event.persisted) refreshAccountPanel(); });
+        window.setInterval(refreshAccountPanel, 60000);
+        refreshAccountPanel();
+    }
+
     function activate(panel, target, options) {
         const menu = target === workspace.id;
         const wasMenu = workspace.dataset.settingsView === "menu";
@@ -148,6 +256,7 @@
         requestAnimationFrame(() => {
             if (workspace.hidden || active !== panel) return;
             const showMenu = menu && mobile.matches;
+            if (panel === securityPanel || panel === sessionsPanel) refreshAccountPanel();
             if (panel.dataset.settingsPanel === "notifications") {
                 panel.querySelector("[data-push-notifications-panel]")?.dispatchEvent(new Event("notifications:show"));
             }

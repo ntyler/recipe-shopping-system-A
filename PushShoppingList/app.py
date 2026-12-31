@@ -233,6 +233,7 @@ REGISTERED_SESSION_IDENTITY_KEYS = frozenset({
     "pending_2fa_user_id",
     "pending_2fa_provider",
     "pending_2fa_context",
+    "two_factor_setup_id",
     "two_factor_backup_codes",
     "phone_verification_code",
     "admin_support_selected_user",

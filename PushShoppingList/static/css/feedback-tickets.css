@@ -216,6 +216,54 @@
 #settingsFeedbackPanel .desk-priority:is([data-priority=High],[data-priority=Critical]) { color: var(--app-danger); background: var(--app-danger-soft); }
 #settingsFeedbackPanel .desk-unread { font-size: 11px; }
 #settingsFeedbackPanel .desk-heading { gap: 6px 14px; padding-bottom: 18px; }
+#settingsFeedbackPanel :is(.desk-routing,.desk-queue-tools,.desk-config-fields,.desk-ai-feedback) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    margin-bottom: 14px;
+}
+#settingsFeedbackPanel :is(.desk-routing,.desk-queue-tools) { justify-content: space-between; }
+#settingsFeedbackPanel :is(.desk-routing,.desk-config,.desk-ai-consent) {
+    padding: 12px 14px;
+    border-radius: 8px;
+    background: var(--app-surface-soft);
+    border: var(--desk-line);
+}
+#settingsFeedbackPanel :is(.desk-routing strong,.desk-queue-tools label,.desk-config-fields label,.desk-answer) {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    color: var(--app-text-strong);
+    font-size: 14px;
+    font-weight: 600;
+    margin: 0;
+}
+#settingsFeedbackPanel :is(.desk-queue-tools,.desk-config-fields) select {
+    width: auto;
+    max-width: 100%;
+    min-height: 40px;
+    color: var(--app-text);
+    background-color: var(--app-surface);
+    border: var(--desk-line);
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 15px;
+}
+#settingsFeedbackPanel :is(.desk-config,.desk-ai-consent) { margin: 0 0 16px; font-size: 14px; }
+#settingsFeedbackPanel .desk-config-fields { margin: 12px 0 0; gap: 12px 22px; }
+#settingsFeedbackPanel .desk-config .desk-fold { margin: 14px 0; padding: 12px 0; border-bottom: var(--desk-line); }
+#settingsFeedbackPanel .desk-config summary { cursor: pointer; font-weight: 600; }
+#settingsFeedbackPanel .desk-answer { align-items: flex-start; flex-wrap: nowrap; margin-top: 14px; cursor: pointer; }
+#settingsFeedbackPanel .desk-answer input { flex: none; width: 18px; height: 18px; accent-color: var(--app-primary); }
+#settingsFeedbackPanel .desk-answer small { display: block; font-size: 14px; font-weight: 400; }
+#settingsFeedbackPanel .desk-ai-consent p { margin: 0 0 8px; }
+#settingsFeedbackPanel .desk-ai-feedback { margin: 10px 0; }
+#settingsFeedbackPanel :is(.desk-ai-feedback,.desk-routing) form { margin: 0; }
+#settingsFeedbackPanel :is(.desk-routing strong,.desk-route-label,[data-ai-mode]) { color: var(--app-primary-hover); }
+#settingsFeedbackPanel .desk-route-label { font-size: 13px; font-weight: 600; }
+#settingsFeedbackPanel [data-routing="escalated"] strong { color: var(--desk-amber); }
 #settingsWorkspaceSection #settingsFeedbackPanel :is([data-back],[data-reset]) { padding: 0; color: var(--app-primary-hover); }
 #settingsFeedbackPanel [data-back] svg { transform: rotate(180deg); }
 #settingsFeedbackPanel .desk-heading .desk-tags { margin-left: auto; }

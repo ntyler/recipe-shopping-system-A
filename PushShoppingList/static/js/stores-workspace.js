@@ -15,15 +15,6 @@
     const content = page.closest("[data-app-content]");
     const viewer = document.body.dataset.userId;
     const preferences = viewer && "stores.view.v1." + viewer;
-    const badgeOptions = Array.from(document.querySelectorAll("[data-recipe-badge-scope]"));
-    for (const toggle of badgeOptions) {
-        const key = toggle.dataset.recipeBadgeScope + ".hide-ai-inferred-badge." + viewer;
-        toggle.checked = safeStorageGet(localStorage, key) !== "0";
-        toggle.onchange = () => safeStorageSet(localStorage, key, toggle.checked ? "1" : "0");
-    }
-    function showInferredBadges() {
-        return badgeOptions.some(toggle => !toggle.checked && !toggle.closest("[hidden]"));
-    }
     const collator = new Intl.Collator(undefined, {numeric: true, sensitivity: "base"});
     const logos = new Map(Object.entries({
         aldi: "ALDI", kroger: "Kroger", walmart: "Walmart", meijer: "meijer", target: "Target", costco: "Costco",
@@ -452,33 +443,7 @@
             }
             if (!stores.length) shopping.append(node("li", "", "No enabled stores yet."));
         }
-        const table = document.querySelector(".app-page-price-table");
-        const links = document.querySelector("[data-price-stores]");
-        if (table && links) {
-            links.replaceChildren();
-            for (const row of table.rows) {
-                if (row.cells.length === 1) {
-                    row.cells[0].colSpan = stores.length + 2;
-                    continue;
-                }
-                while (row.cells.length > 2) row.deleteCell(1);
-                for (const store of stores) {
-                    const heading = row.parentElement.tagName === "THEAD";
-                    const cell = node(heading ? "th" : "td");
-                    if (heading) cell.textContent = store.label;
-                    else cell.append(node("span", "app-page-muted", "Check store"));
-                    row.insertBefore(cell, row.lastElementChild);
-                }
-            }
-            for (const store of stores) {
-                const link = find('.app-page-rail a[href$="#storeOptionsSection"]').cloneNode(true);
-                link.textContent = store.label;
-                const li = node("li");
-                li.append(link);
-                links.append(li);
-            }
-            if (!stores.length) links.append(node("li", "", "Enable stores to compare prices."));
-        }
+        window.PriceComparison?.reload();
         window.shoppingWorkspace?.refresh();
     }
 
@@ -662,5 +627,5 @@
     window.addEventListener("pageshow", event => {
         if (event.persisted && !page.hidden) { dirty = true; open(); }
     });
-    window.storesWorkspace = {open, leave, invalidate, showInferredBadges};
+    window.storesWorkspace = {open, leave, invalidate};
 })();

@@ -1947,6 +1947,9 @@ def normalize_cookbooks_payload(payload, *, choices_only=False, card_only=False)
             normalized_cookbook["menu_section_order"] = menu_section_order
         if isinstance(cookbook.get("restaurant_id"), str) and cookbook["restaurant_id"].strip():
             normalized_cookbook["restaurant_id"] = cookbook["restaurant_id"].strip()
+        # Existing linked cookbooks inherit by default. Keep an opt-out across link changes.
+        if cookbook.get("auto_assign_restaurant") is False:
+            normalized_cookbook["auto_assign_restaurant"] = False
         if isinstance(cookbook.get("cover_id"), str) and re.fullmatch("[0-9a-f]{32}", cookbook["cover_id"]):
             normalized_cookbook["cover_id"] = cookbook["cover_id"]
         if cookbook.get("favorite") is True:
@@ -2170,7 +2173,7 @@ def ensure_unclassified_cookbook_for_recipes(recipes):
         return payload
 
 
-def create_cookbook(name):
+def create_cookbook(name, *, restaurant_id=""):
     name = clean_text(name)
 
     if not name:
@@ -2188,6 +2191,8 @@ def create_cookbook(name):
             "name": name,
             "recipes": [],
         }
+        if restaurant_id:
+            new_cookbook["restaurant_id"] = restaurant_id
         payload["cookbooks"].append(new_cookbook)
 
         saved = save_cookbooks(payload)
@@ -2399,7 +2404,7 @@ def purge_unclassified_cookbook_recipe_urls(cookbook_id):
     )
 
 
-def rename_cookbook(cookbook_id, name):
+def rename_cookbook(cookbook_id, name, *, restaurant_id=None, previous_id=None):
     name = clean_text(name)
 
     if not name:
@@ -2420,6 +2425,14 @@ def rename_cookbook(cookbook_id, name):
             if cookbook.get("id") != cookbook_id and normalize_text(cookbook.get("name")) == name_key:
                 raise ValueError("A cookbook with that name already exists.")
 
+        # Save both fields together. Name-only edits leave the link untouched.
+        if restaurant_id is not None:
+            if target.get("restaurant_id", "") != previous_id:
+                raise ValueError("The cookbook link changed. Refresh the cookbook and try again.")
+            if restaurant_id:
+                target["restaurant_id"] = restaurant_id
+            else:
+                target.pop("restaurant_id", None)
         target["name"] = name
         return save_cookbooks(payload)
 
@@ -2557,6 +2570,16 @@ def _search_move_sources(viewer, sources, links, payload):
     return origins, snapshots
 
 
+def save_recipe_additions(payload, target, additions):
+    """Save a membership change while the caller holds COOKBOOKS_LOCK."""
+    if (additions and target.get("restaurant_id") and target.get("auto_assign_restaurant", True)
+            and not is_unclassified_cookbook(target)):
+        from .cookbook_restaurant_service import save_linked_additions
+
+        return save_linked_additions(payload, target["restaurant_id"], additions)
+    return save_cookbooks(payload)
+
+
 def move_recipes_to_cookbook(
     cookbook_id,
     recipe_urls,
@@ -2674,7 +2697,15 @@ def move_recipes_to_cookbook(
             *selected_recipes,
             *target_recipes[insert_index:],
         ]
-        return save_cookbooks(payload)
+        # Reordering a dish or refreshing its snapshot isn't a new assignment.
+        additions = []
+        for row in selected_recipes:
+            previous = target_recipes_by_key.get(recipe_key(row["url"]))
+            if not previous:
+                additions.append(row)
+            elif target.get("restaurant_id") and previous.get("restaurant_id") and not row.get("restaurant_id"):
+                row["restaurant_id"] = previous["restaurant_id"]
+        return save_recipe_additions(payload, target, additions)
 
 
 def remove_recipe_from_cookbook(cookbook_id, recipe_url):

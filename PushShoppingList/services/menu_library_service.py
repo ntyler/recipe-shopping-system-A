@@ -81,6 +81,8 @@ def library_projection():
         restaurant = restaurants.get(menu.get("restaurant_id"), {})
         name = menu.get("menu_title") or restaurant.get("restaurant_name") or "Restaurant menu"
         if imported_book:
+            if book.get("restaurant_id"):
+                restaurant = cookbook_restaurant_source(book, store)
             name = book["name"].replace("-", " ").replace("_", " ").title()
             href = url_for("menu_bp.cookbook_dishes_route", cookbook_id=book["id"])
         else:
@@ -129,7 +131,8 @@ def cookbook_menu_detail(cookbook_id):
     return {
         "menu": {"menu_title": book["name"].replace("-", " ").replace("_", " ").title(),
                  "cookbook_id": book["id"], "cookbook_name": book["name"]},
-        "restaurant": {}, "pdf_logs": [],
+        "restaurant": cookbook_restaurant_source(book, load_menu_store()) if book.get("restaurant_id") else {},
+        "pdf_logs": [],
         "sections": [{"id": str(i), "section_name": name, "items": items}
                      for i, (name, items) in enumerate(groups.items()) if items],
     }
@@ -165,21 +168,37 @@ def restaurant_status(weekly, zone):
     return ""
 
 
-def cookbook_restaurant_source(book, store):
+def cookbook_restaurant_index(store, metadata):
+    """Index the directory and menus once for the entire cookbook grid."""
+    directory = {row["id"]: row for row in store.get("restaurants", []) if row.get("id")}
+    by_book = defaultdict(set)
+    for menu in store.get("menus", []):
+        if menu.get("cookbook_id") and menu.get("restaurant_id"):
+            by_book[menu["cookbook_id"]].add(menu["restaurant_id"])
+
+    def lookup(book):
+        return cookbook_restaurant_source(book, store, directory=directory,
+                                          menu_ids=by_book.get(book["id"], set()), metadata=metadata)
+    return lookup
+
+
+def cookbook_restaurant_source(book, store, *, directory=None, menu_ids=None, metadata=None):
     """A deliberate cookbook assignment takes precedence over imported sources."""
     if book.get("restaurant_id"):
-        restaurant = restaurant_for(store, book["restaurant_id"])
-        return {} if restaurant.get("archived_at") else restaurant
-    ids = {menu["restaurant_id"] for menu in store.get("menus", [])
-           if menu.get("cookbook_id") == book["id"] and menu.get("restaurant_id")}
-    ids.update(row["restaurant_id"] for row in book["recipes"] if row.get("restaurant_id"))
+        ids = {book["restaurant_id"]}
+    else:
+        if menu_ids is None:
+            menu_ids = {menu["restaurant_id"] for menu in store.get("menus", [])
+                        if menu.get("cookbook_id") == book["id"] and menu.get("restaurant_id")}
+        ids = menu_ids | {row["restaurant_id"] for row in book["recipes"] if row.get("restaurant_id")}
     if len(ids) == 1:
-        restaurant = restaurant_for(store, ids.pop())
+        rid = ids.pop()
+        restaurant = directory.get(rid, {}) if directory is not None else restaurant_for(store, rid)
     elif not ids and len(cookbook_menu_snapshot_ids(book)) == 1:
         # URL imports can have a snapshot but no saved menu or restaurant ID.
         row = next(row for row in book["recipes"] if row.get("menu_mega_snapshot_id")
                    or row.get("parent_menu_snapshot_id") or row.get("menu_snapshot_id"))
-        saved = load_recipe_output_metadata(row["url"]) or {}
+        saved = (metadata or load_recipe_output_metadata)(row["url"]) or {}
         restaurant = find_restaurant(store, source_url=saved.get("source_menu_url")) or {
             "restaurant_name": saved.get("restaurant_name"),
             "restaurant_website_url": saved.get("restaurant_website_url"),
@@ -188,7 +207,7 @@ def cookbook_restaurant_source(book, store):
     else:
         return {}
 
-    return {} if restaurant.get("archived_at") else restaurant
+    return {} if restaurant.get("archived_at") or restaurant.get("merged_into") else restaurant
 
 
 def restaurant_details(restaurant):

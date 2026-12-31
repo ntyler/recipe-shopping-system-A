@@ -23,7 +23,7 @@ const base=process.argv[2];
         await page.setViewportSize({width,height});
         await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
         assert(await cart.evaluate(el=>el.scrollWidth<=el.clientWidth+1 &&
-            [...el.querySelectorAll('.shop-line-name,.st-sources,.shop-scroll')].every(e=>
+            [...el.querySelectorAll('.shop-line-name,.st-sources,.shop-scroll,.pb-display > *')].every(e=>
                 e.scrollWidth<=e.clientWidth+1 && e.getBoundingClientRect().right<=innerWidth+1)));
     }
     try {
@@ -40,6 +40,7 @@ const base=process.argv[2];
         assert(page.url().includes('/recipe/edit') && (await page.title()).length>0);
         assert.equal(await page.locator('vite-error-overlay, nextjs-portal [data-nextjs-dialog-overlay]').count(),0);
         await page.locator('.shop-cart').first().click();
+        await page.locator('#shopCart [data-shop=view-shopping-list]').click();
         await vinegar.locator('.st-toggle').waitFor();
         const filter=cart.locator('[data-pb-filter]');
         const amounts=root=>root.getByRole('checkbox',{name:'Show Have / Need'});
@@ -53,8 +54,19 @@ const base=process.argv[2];
         assert.match(await vinegar.innerText(),/Have 4 tbsp · Need 12 tbsp/);
         assert(await amounts(cart).isChecked());
         assert(await pantryMatch(cart).isVisible());
+        const style=selector=>cart.locator(selector).evaluate(el=>{
+            const {borderTop,color,fontSize,fontWeight}=getComputedStyle(el);
+            const {width,height}=el.querySelector('svg').getBoundingClientRect();
+            return {borderTop,color,fontSize,fontWeight,width,height,controlHeight:el.offsetHeight};
+        });
+        const selectStyle=await style('.pick-start');
+        assert.deepEqual(await style('.pb-display label'),selectStyle);
+        assert.deepEqual(await style('[data-pb=verify]'),selectStyle);
+        const slash=cart.locator('.pb-eye-slash');
+        assert(await slash.isHidden());
         await shot('pantry-desktop');
         await amounts(cart).uncheck();
+        assert(await slash.isVisible());
         assert.equal(await cart.locator('.pb-caption:visible').count(),0);
         assert.equal(await vinegar.locator('.st-lines').innerText(),'8 tbsp');
         assert(await cart.locator('[data-pb=verify]').isVisible());
@@ -63,7 +75,15 @@ const base=process.argv[2];
         assert(await vinegar.getByText('Review pantry',{exact:true}).isVisible());
         assert.equal(await cart.locator('.pb-caption:visible').count(),0);
         await mode('combined');
-        for(const width of [320,375,430,768,1024,390]) await fit(width);
+        for(const width of [320,375,430,768,1024,390]) {
+            await fit(width);
+            const [show,verify]=await cart.locator('.pb-display > *').evaluateAll(els=>els.map(el=>el.getBoundingClientRect().toJSON()));
+            assert.equal(show.width,verify.width);
+            assert.equal(show.height,verify.height);
+            assert.equal(show.height,selectStyle.controlHeight);
+            assert.equal(show.y,verify.y);
+            if(width===320) await shot('pantry-narrow');
+        }
         assert(!await amounts(cart).isChecked());
         assert.equal(await cart.locator('.pb-caption:visible').count(),0);
         await shot('pantry-compact');
@@ -143,6 +163,7 @@ const base=process.argv[2];
         await page.setViewportSize({width:320,height:690});
         assert(await full.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
         await page.locator('.shop-cart').first().click();
+        await page.locator('#shopCart [data-shop=view-shopping-list]').click();
         await filter.waitFor();
         assert.equal(await filter.inputValue(),'missing');
         await cart.locator('[data-shop=list]').selectOption('second');

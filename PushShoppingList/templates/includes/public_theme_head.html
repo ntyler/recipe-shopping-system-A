@@ -13,7 +13,9 @@
         var systemQuery = window.matchMedia
             ? window.matchMedia("(prefers-color-scheme: dark)")
             : null;
-        var selectedTheme = readStoredTheme();
+        // An empty account value allows a one-time import of the browser theme.
+        var accountTheme = root.dataset.accountAppearance;
+        var selectedTheme = accountTheme || readStoredTheme();
 
         function normalizeTheme(theme) {
             return VALUES.indexOf(theme) >= 0 ? theme : "system";
@@ -89,7 +91,7 @@
             }
             syncColorScheme();
 
-            if (settings.persist !== false) {
+            if (accountTheme === undefined && settings.persist !== false) {
                 try {
                     localStorage.setItem(STORAGE_KEY, selectedTheme);
                 } catch (error) {
@@ -105,6 +107,11 @@
         }
 
         function bindAppearanceControls() {
+            // The account preference handler owns signed-in changes and rollback.
+            if (accountTheme !== undefined) {
+                syncControls();
+                return;
+            }
             document.querySelectorAll("[data-app-theme-choice]").forEach(function (control) {
                 if (control.dataset.appThemeChoiceBound === "1") {
                     return;
@@ -136,7 +143,7 @@
         }
 
         window.addEventListener("storage", function (event) {
-            if (event.key === STORAGE_KEY) {
+            if (accountTheme === undefined && event.key === STORAGE_KEY) {
                 applyTheme(event.newValue || "system", { persist: false });
             }
         });

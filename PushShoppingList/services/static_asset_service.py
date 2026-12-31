@@ -19,10 +19,10 @@ MAX_COMPRESS_SIZE = 4 * 1024 * 1024
 RECIPE_BUNDLES = {
     "css/recipe-membership.bundle.css": ("recipe-membership", "recipe-library-plan"),
     "js/recipe-membership.bundle.js": ("recipe-membership", "recipe-library-plan", "recipe-collection-actions"),
-    "css/workspace.bundle.css": ("shopping-workspace", "workspace-history", "pantry-shopping", "shopping-selection", "purchase-history", "ingredient-classifications"),
+    "css/workspace.bundle.css": ("shopping-workspace", "workspace-history", "pantry-shopping", "shopping-selection", "purchase-history", "price-comparison", "ingredient-classifications"),
     "js/shopping.bundle.js": (
         "notifications", "pantry-shopping", "shopping-totals", "shopping-estimates", "shopping-sections", "shopping-freehand",
-        "shopping-freehand-view", "shopping-editor", "recipe-selection", "shopping-selection", "purchase-history", "shopping-workspace", "ingredient-classifications",
+        "shopping-freehand-view", "shopping-editor", "recipe-selection", "shopping-selection", "purchase-history", "shopping-workspace", "price-comparison", "ingredient-classifications",
         "edit-history", "workspace-history", "field-history",
     ),
     "js/app-catalogs.bundle.js": (

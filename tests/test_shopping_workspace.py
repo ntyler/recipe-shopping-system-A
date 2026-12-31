@@ -227,10 +227,20 @@ def test_shopping_browser(shop, monkeypatch):
     assert result=={"errors":[]}
 
 
-def test_shopping_totals_browser(shop):
+def test_shopping_totals_browser(shop, monkeypatch, tmp_path):
+    from PIL import Image
+    from PushShoppingList.routes import recipe_routes
     from PushShoppingList.services.item_state_service import save_item_manual_qty
+    # Exercise the real private thumbnail URL and WebP response without a user upload.
+    photo = tmp_path / "potatoes.png"
+    Image.new("RGB", (320, 200), "#e8ae48").save(photo)
+    monkeypatch.setattr(recipe_routes, "recipe_cover_image_file_path",
+                        lambda cover: photo if (cover or {}).get("path") == "potatoes.png" else None)
     with shop.app.test_request_context("/"):
         session["user_id"] = "user-a"
+        records = ingredients.load_recipe_ingredients()
+        records[URL]["cover_image"] = {"path": "potatoes.png"}
+        ingredients.save_recipe_ingredients(records)
         shopping.save_items([
             "=== PRODUCE ===", "Large onion", "Large onions", "Garlic", "Lemon juice",
             "Red onion", "Lemon", "Medium onion", "Green onions", "=== DAIRY ===",

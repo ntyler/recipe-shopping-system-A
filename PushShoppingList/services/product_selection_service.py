@@ -381,7 +381,7 @@ def product_worker_count(total_downloads=None):
 
 
 def load_item_quantity_context(items=None, *, for_shopping=False, projection=None, plan_document=None,
-                               recipe_scales=None):
+                               recipe_scales=None, recipe_covers=None):
     """Shopping needs original rows, including unknown amounts, before product formatting."""
     item_state = load_item_state()
     item_keys = {
@@ -420,10 +420,17 @@ def load_item_quantity_context(items=None, *, for_shopping=False, projection=Non
         scope = recipe_projections.scope(item_state, sorted(item_keys), sorted(requested), unit_registry_payload(), native_names)
         # The cart and the correction queue need the whole list. Read the
         # recipe directory and shopping choices once per calculation.
-        live_keys = {normalize_recipe_url_key(row.get("url", "")) for row in recipes}
-        live_keys = {key for key in live_keys
+        recipe_keys = {normalize_recipe_url_key(row.get("url", "")) for row in recipes}
+        live_keys = {key for key in recipe_keys
                      if not isinstance(recipe_meta.get(key, {}).get("shopping_preview_recipe"), dict)}
-        outputs = load_saved_recipe_outputs(live_keys)
+        # Include meal-only and preview recipes in the same scan for photos,
+        # but only fetch live ingredient requirements for direct additions.
+        output_keys = live_keys if recipe_covers is None else recipe_keys.union(recipe_covers)
+        outputs = load_saved_recipe_outputs(output_keys)
+        if recipe_covers is not None:
+            for key in output_keys:
+                recipe_covers[key] = outputs.get(key, {}).get("cover_image") or recipe_meta.get(key, {}).get("cover_image")
+            outputs = {key: data for key, data in outputs.items() if key in live_keys}
         for key, ingredients in shopping_ingredients_by_recipe(outputs.keys()).items():
             outputs[key] = dict(outputs[key], ingredients=ingredients)
         choices = {}
@@ -1862,7 +1869,7 @@ def find_store_result(choice, store_key):
     return None
 
 
-def grab_best_products(items=None, job_id=None):
+def grab_best_products(items=None, job_id=None, *, comparison_only=False):
     usage_user_id = active_user_id()
     shopping_items = items if items is not None else load_items()
     raw_ingredients = [
@@ -2026,6 +2033,7 @@ def grab_best_products(items=None, job_id=None):
                             state,
                             item_records,
                             quantity_context=quantity_context_by_item.get(normalize_item_key(ingredient), {}),
+                            comparison_only=comparison_only,
                             job_id=job_id,
                             usage_user_id=usage_user_id,
                         )
@@ -2082,13 +2090,15 @@ def grab_best_products(items=None, job_id=None):
                 state,
                 item_records,
                 quantity_context=quantity_context_by_item.get(normalize_item_key(ingredient), {}),
+                comparison_only=comparison_only,
                 job_id=job_id,
                 usage_user_id=usage_user_id,
             )
 
         results.append(record)
 
-    save_product_choices(state)
+    if not comparison_only:
+        save_product_choices(state)
 
     if job_id:
         finish_product_progress(
@@ -2157,6 +2167,7 @@ def save_product_record_for_ingredient(
     quantity_context=None,
     job_id=None,
     usage_user_id=None,
+    comparison_only=False,
 ):
     record = build_product_choice_record_from_results(
         ingredient,
@@ -2166,6 +2177,8 @@ def save_product_record_for_ingredient(
         usage_user_id=usage_user_id,
     )
     record = compact_product_value_for_storage(record)
+    if comparison_only:
+        return record
     item_records[record["item_key"]] = record
     selected = record.get("selected_product")
 

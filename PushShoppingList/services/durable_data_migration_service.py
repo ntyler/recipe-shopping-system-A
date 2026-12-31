@@ -460,6 +460,12 @@ DEFAULT_SOURCE_DESCRIPTORS: Tuple[SourceDescriptor, ...] = (
         collection_keys=("meals",),
     ),
     _descriptor(
+        "recipe_cart_preferences", SCOPE_WORKSPACE,
+        "recipe_cart_preferences.json", "shopping", "cart_preferences",
+        CLASSIFICATION_DURABLE, HANDLER_CANONICAL_JSON,
+        collection_keys=("recipes",),
+    ),
+    _descriptor(
         "shopping_recipe_selections", SCOPE_WORKSPACE,
         "shopping_list_recipe_selections.json", "shopping", "recipe_selections",
         CLASSIFICATION_DURABLE, HANDLER_CANONICAL_JSON,

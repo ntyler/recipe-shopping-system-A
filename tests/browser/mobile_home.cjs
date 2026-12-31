@@ -57,16 +57,12 @@ const base = process.argv[2];
         assert.equal(await first.locator("[data-energy-serving]").innerText(), "659 kcal / serving");
         assert.equal(await first.locator("[data-energy-total]").innerText(), "5,272 kcal total");
         assert.equal(await first.locator("[data-category]").innerText(), "Appetizer");
-        const display = home.getByRole("button", {name: "Recent Recipes display options"});
-        const hideBadges = home.getByLabel("Hide AI-Inferred Recipe badges");
-        await display.tap();
-        assert.ok(await hideBadges.isChecked());
+        assert.equal(await home.getByRole("button", {name: "Recent Recipes display options"}).count(), 0);
         assert.equal(await cards.locator("[data-inferred]:visible").count(), 0);
         if (process.env.RECIPE_SCREENSHOTS) await page.screenshot({
             path: process.env.RECIPE_SCREENSHOTS + "/home-recipe-display.png", animations: "disabled"
         });
-        await hideBadges.uncheck();
-        await page.keyboard.press("Escape");
+        await page.evaluate(() => setRecipeBadgesHidden(false));
         assert.equal(await cards.locator("[data-inferred]:visible").count(), 4);
         const book = first.locator("[data-menu=book]");
         assert.equal(await book.innerText(), "pisco-mar");
@@ -99,7 +95,6 @@ const base = process.argv[2];
         await collapse.tap();
         assert.equal(await collapse.getAttribute("aria-expanded"), "false");
         assert.ok(await cards.isHidden());
-        assert.ok(await display.isHidden());
         await meals.locator(".home-fold-section").tap();
         await page.reload();
         await meals.locator(".home-plan-action").waitFor();
@@ -108,12 +103,9 @@ const base = process.argv[2];
         await cards.waitFor();
         assert.ok(await collapse.isHidden());
         assert.ok(await first.locator("[data-inferred]").isVisible());
-        await display.click();
-        assert.ok(!await hideBadges.isChecked());
         if (process.env.RECIPE_SCREENSHOTS) await page.screenshot({
             path: process.env.RECIPE_SCREENSHOTS + "/home-recipe-display-desktop.png", animations: "disabled"
         });
-        await page.keyboard.press("Escape");
         assert.equal(await meals.locator(".app-home-meal-slot:visible").count(), 2);
         await page.setViewportSize({width: 1920, height: 1080});
         const positions = await recent.evaluateAll(items => items.map(item => item.offsetTop));
@@ -124,7 +116,7 @@ const base = process.argv[2];
         await library.locator("h3 a").waitFor();
         await library.scrollIntoViewIfNeeded();
         assert.equal(await library.locator("h3").innerText(), "Papas a la Huancaína");
-        assert.ok(await library.locator("[data-inferred]").isHidden());
+        assert.ok(await library.locator("[data-inferred]").isVisible());
         assert.equal(await library.locator(".rl-stars .filled").count(), 4);
         assert.equal(await library.locator("[data-recipe-favorite]").getAttribute("aria-pressed"), "true");
         assert.equal(await library.locator("[data-energy-total]").innerText(), "5,931 kcal total");

@@ -2,12 +2,16 @@
 {% set complete = feedback.status in ('Closed', 'Resolved') %}
 <article class="desk-row" data-feedback-ticket data-group="{{ 'closed' if complete else 'open' }}"
          data-ticket="{{ feedback.feedback_id }}" data-status="{{ feedback.status }}"
+         data-routing="{{ feedback.routing }}"
          {% if feedback.staff %}data-requester="{{ feedback.user.user_id }}"{% endif %}
          data-priority="{{ feedback.priority }}" data-category="{{ feedback.feedback_type }}"
          data-agent="{{ feedback.assigned_to or 'none' }}" data-updated="{{ feedback.sort_updated_at }}">
     <div class="desk-ticket-meta">
         <span class="desk-reference">{{ feedback.display_feedback_id }}</span>
         <span class="desk-badge" data-status="{{ feedback.status }}">{{ feedback.status }}</span>
+        {% if feedback.ai_state in ('active','resolved','escalated') %}
+        <span class="desk-route-label">{{ {"active":"AI support", "resolved":"AI resolved", "escalated":"Human support requested"}[feedback.ai_state] }}</span>
+        {% endif %}
         <span class="desk-unread" {% if not feedback.unread_notifications_count %}hidden{% endif %}>Unread</span>
         <time class="desk-sub" title="Updated {{ feedback.display_updated_at }}" datetime="{{ feedback.sort_updated_at }}">
             {{ svg_icon("clock") }} <span>{{ feedback.display_updated_at }}</span>

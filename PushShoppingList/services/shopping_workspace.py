@@ -45,7 +45,15 @@ def pictures(row):
 
 
 def candidates(choice):
-    yield choice.get("selected_product")
+    # Keep the selected product first for the drawer, using its refreshed
+    # price when the same store and product were returned by the lookup.
+    selected = choice.get("selected_product")
+    quotes = choice.get("comparison_offers") or []
+    if quotes and isinstance(selected, dict) and selected.get("id"):
+        selected = next((q for q in quotes if q.get("id") == selected["id"]
+                         and q.get("store_key") == selected.get("store_key")), selected)
+    yield selected
+    yield from quotes
     stores = products.store_results_by_key(choice)
     for source in [choice, *stores.values()]:
         yield source.get("best_product")
@@ -214,7 +222,8 @@ def history(inventory=None):
         info = pantry.receipt_summary(receipt)
         rid = info["receipt_id"]
         lines = list(receipts.get(rid, {}).values())
-        records.append(dict(group=key("receipt",rid), kind="receipt", date=info.get("purchase_date") or str(info.get("created_at"))[:10],
+        records.append(dict(group=key("receipt",rid), kind="receipt", purchase_date=info.get("purchase_date") or "",
+                            date=info.get("purchase_date") or str(info.get("created_at") or "")[:10],
                             name=info.get("store_name") or "Receipt", store=info.get("store_name") or "", lines=lines,
                             incomplete=len(lines)<int(info.get("added_count") or 0),
                             receipt=rid if info["has_file"] else None,
@@ -302,8 +311,14 @@ def include_current_amounts(rows, *, document=None, editing=False, only=None, in
     options = {"projection": projection} if projection is not None else {}
     if recipe_servings is not None or recipe_scales is not None:
         options["recipe_scales"] = {} if recipe_scales is None else recipe_scales
-    if document is not None:
-        options["plan_document"] = document
+    if document is None:
+        document = plans.load_shopping_plans()
+    record = next((r for r in document["lists"] if r["id"] == "current"), {})
+    options["plan_document"] = document
+    if recipe_servings is not None:
+        from .recipe_url_service import normalize_recipe_url_key
+        options["recipe_covers"] = {normalize_recipe_url_key(c["recipe_url"]): None
+                                    for c in record.get("contributions", []) if c.get("recipe_url")}
     for group in products.load_item_quantity_context(names, for_shopping=True, **options).values():
         for source in group["sources"]:
             key = source["item_key"]
@@ -315,9 +330,6 @@ def include_current_amounts(rows, *, document=None, editing=False, only=None, in
                 index = next(iter(matches))
             if index in targets:
                 quantities.setdefault(index, []).append(source)
-    if document is None:
-        document = plans.load_shopping_plans()
-    record = next((r for r in document["lists"] if r["id"] == "current"), {})
     edits = record.get("shopping_source_edits")
     scope = summaries.scope(unit_registry_payload(), repr(YIELDS))
     for index, row in enumerate(rows):
@@ -344,10 +356,18 @@ def include_current_amounts(rows, *, document=None, editing=False, only=None, in
         row.update(summaries.compute(scope, [row["name"], sources],
                                      lambda: shopping_totals.summarize(row["name"], sources)))
     if recipe_servings is not None:
+        from .recipe_edit_service import editable_restaurant_usage_thumbnail
         from .shopping_recipe_servings import serving_index
         from .shopping_recipe_reset import change_index
         scales = options["recipe_scales"]
         recipe_servings.update(serving_index(inputs, record, scales, change_index(rows, inputs, record, scales)))
+        previews = {}
+        for url, info in recipe_servings.items():
+            cover = options["recipe_covers"].get(normalize_recipe_url_key(url))
+            if cover:
+                preview = editable_restaurant_usage_thumbnail(url, {"cover_image": cover}, previews=previews)
+                if preview.get("src"):
+                    info["thumbnail"] = preview["src"]
     project(rows, "current", document if document is not None else plans.load_shopping_plans(), editing=editing)
     if not editing:
         shopping_totals.format_additions(rows)
@@ -397,7 +417,7 @@ def hydrate_cart(data, inputs=None):
         data["purchases"] = shopping_totals.purchase_groups(rows, inputs, products.load_item_state())
 
 
-def workspace(body=None, *, include_amounts=False, review_list=None, selection_inputs=None):
+def workspace(body=None, *, include_amounts=False, review_list=None, selection_inputs=None, comparison=None):
     # Keep lock ordering identical to meal-plan additions and legacy edits.
     with shopping.SHOPPING_LIST_LOCK, plans.SHOPPING_PLAN_LOCK:
         doc = plans.load_shopping_plans()
@@ -408,7 +428,10 @@ def workspace(body=None, *, include_amounts=False, review_list=None, selection_i
         lists.setdefault("current", dict(id="current", name="Current shopping list", contributions=[], checked={}))
         home = addresses.load_home_address()
         places = locations(home["full_address"])
-        offers = catalog(products.load_product_choices())
+        choices = products.load_product_choices()
+        if comparison is not None:
+            comparison.update(choices=choices, lists=lists, raw={})
+        offers = catalog(choices, exact_candidates=comparison["raw"] if comparison is not None else None)
         def revision():
             return key(doc, items, [(k, v["cents"], v["available"], v["pickup"], v["delivery"]) for k,v in offers.items()], places, home)
         method = opts.get("method", "pickup")

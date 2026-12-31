@@ -70,7 +70,6 @@ function initRecipeDiscovery(dialog) {
     };
     const promptBox = get("[data-prompt] textarea");
     let savedLimit = 6;
-    let showInferredBadges = false;
     let actions, loadingActions, intent, activeIdea, selection;
     const previews = new Map();
 
@@ -381,7 +380,7 @@ function initRecipeDiscovery(dialog) {
         const state = item.conflicts.length ? "Potential conflict" : item.review.length ? "Needs review" :
             item.checked ? "No conflicts found" : "No active rules";
         const source = item.is_saved ? "Saved Recipe" : item.restaurant_inspired ? "Restaurant Inspired · AI Generated" : "AI Generated";
-        const inferred = showInferredBadges && item.is_saved && item.ai_inferred ? "<span>AI-inferred</span>" : "";
+        const inferred = item.is_saved && item.ai_inferred ? '<span class="rd-inferred">AI-inferred</span>' : "";
         const coverage = item.total ? item.percentage + "% match · " + item.matched + " of " + item.total +
             " in pantry · " + item.missing.length + " missing" :
             item.total == null && item.matched != null ? item.matched + " in pantry · " + item.missing.length + " missing" : "Pantry match unavailable";
@@ -587,7 +586,7 @@ function initRecipeDiscovery(dialog) {
 
     function openSaved(url) {
         const state = {owner: dialog.dataset.owner, jobs: pages.map(p => p.job), search: lastSearch, selectedUrl: url,
-            selection: selection.snapshot(), expanded:conflicts.open, showInferredBadges,
+            selection: selection.snapshot(), expanded:conflicts.open,
             savedLimit, scroll: view === "preview" ? scroll : scroller.scrollTop};
         history.replaceState({...history.state, discovery: state}, "");
         location.assign(recipeEditPageUrl(url) + "#recipe-preview");
@@ -729,10 +728,6 @@ function initRecipeDiscovery(dialog) {
     dialog.addEventListener("discover", event => {
         if (dialog.open) return;
         const preset = event.detail?.preset;
-        const accountOption = document.querySelector("#userAccountSection:not([hidden])")
-            && document.querySelector("[data-account-recipe-badges]");
-        showInferredBadges = event.detail?.showInferredBadges
-            ?? (accountOption ? !accountOption.checked : window.storesWorkspace?.showInferredBadges?.() ?? false);
         mode = combinedSearch && preset && preset !== "feeling" ? "both" : "focus";
         resetForm();
         if (typeof event.detail === "string") fields.query.value = event.detail;
@@ -908,7 +903,6 @@ function initRecipeDiscovery(dialog) {
         if (!dialog.open) dialog.showModal();
         fitViewport();
         lastSearch = state.search;
-        showInferredBadges = state.showInferredBadges === true;
         mode = lastSearch.mode || "focus";
         for (const [name, value] of Object.entries(lastSearch)) {
             const el = fields.namedItem(name);

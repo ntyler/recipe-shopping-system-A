@@ -100,7 +100,7 @@ const cookie = JSON.parse(fs.readFileSync(0, "utf8"));
         assert.equal(await first.locator("h3").innerText(),"Recipe 26");
         await root.locator("[data-order]").selectOption("manual");
         await click(".rl-toolbar [popovertarget]");
-        const hideBadges = root.locator("[data-current-recipes-ai-inferred-toggle]");
+        const hideBadges = root.locator("#rl-tools [data-recipe-badge-toggle]");
         assert.ok(await hideBadges.isChecked());
         assert.ok(await cards.nth(1).locator("[data-inferred]").isHidden());
         await shot("recipe-tools");

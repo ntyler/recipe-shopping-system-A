@@ -717,6 +717,7 @@
             </div>
         </div>
 
+        {% set security_viewer %}<input type="hidden" name="security_viewer_id" value="{{ current_user.user_id }}">{% endset %}
         <form id="userProfileEditForm"
               class="user-account-form user-account-edit-form"
               method="POST"
@@ -772,6 +773,7 @@
                 </label>
             {% endif %}
             <div class="user-account-submit-row">
+                {{ security_viewer }}
                 <button type="submit">Save Profile</button>
             </div>
         </form>
@@ -879,15 +881,23 @@
                         Close
                     </button>
                 </div>
-                <div class="user-two-factor-content">
-                {% if current_user.two_factor_enabled %}
+                {# Keep alternate actions inert. The enrollment key exists only in the initiating session. #}
+                {% set active_state = 'enabled' if current_user.two_factor_enabled else 'setup' if two_factor_setup else 'pending' if current_user.two_factor_setup_pending else 'disabled' %}
+                {% for state in ['enabled', 'disabled', 'pending'] + (['setup'] if two_factor_setup else []) %}
+                {% if state == active_state %}
+                <div class="user-two-factor-content" data-two-factor-state="{{ state }}">
+                {% else %}
+                <template data-two-factor-view="{{ state }}">
+                {% endif %}
+                {% if state == 'enabled' %}
                     <p class="user-account-form-note">
-                        Enabled. Backup codes remaining: {{ current_user.two_factor_backup_codes_remaining }}.
+                        Enabled. Backup codes remaining: <span data-backup-count>{{ current_user.two_factor_backup_codes_remaining }}</span>.
                     </p>
 
                     <form class="user-two-factor-inline-form"
                           method="POST"
                           action="{{ url_for('account_bp.regenerate_two_factor_backup_codes_route') }}">
+                        {{ security_viewer }}
                         {% if current_user.auth_provider != "firebase" %}
                             <label>
                                 <span>Current Password</span>
@@ -909,6 +919,7 @@
                           method="POST"
                           action="{{ url_for('account_bp.disable_two_factor_route') }}"
                           data-two-factor-return-form>
+                        {{ security_viewer }}
                         <h4>Disable Two-Factor Authentication</h4>
                         <p class="user-account-form-note">
                             Use your authenticator app or a backup code to disable two-factor authentication now.
@@ -934,13 +945,15 @@
                           method="POST"
                           action="{{ url_for('account_bp.request_two_factor_recovery_route') }}"
                           data-two-factor-return-form>
+                        {{ security_viewer }}
                         <h4>Lost authenticator or backup codes?</h4>
                         <p class="user-account-form-note">
-                            Email a one-time verification link to {{ current_user.email }}. Two-factor authentication is disabled only after that link is opened and confirmed.
+                            Email a one-time verification link to <span data-security-email>{{ current_user.email }}</span>. Two-factor authentication is disabled only after that link is opened and confirmed.
                         </p>
                         <button type="submit" class="secondary">Email Disable Verification Link</button>
                     </form>
-            {% elif two_factor_setup %}
+            {% elif state in ('setup', 'pending') %}
+                {% if state == 'setup' %}
                 <p class="user-account-form-note">
                     Add this setup key to your authenticator app, then enter the current 6-digit code.
                 </p>
@@ -972,6 +985,7 @@
                       method="POST"
                       action="{{ url_for('account_bp.enable_two_factor_route') }}"
                       data-two-factor-return-form>
+                    {{ security_viewer }}
                     <label>
                         <span>Authenticator Code</span>
                         <input type="text"
@@ -982,9 +996,15 @@
                     </label>
                     <button type="submit">Enable Two-Factor Authentication</button>
                 </form>
+                {% else %}
+                <p class="user-account-form-note">
+                    Finish setup where you started it, or cancel setup to start again on this device.
+                </p>
+                {% endif %}
                 <form method="POST"
                       action="{{ url_for('account_bp.cancel_two_factor_setup_route') }}"
                       data-two-factor-return-form>
+                    {{ security_viewer }}
                     <button type="submit" class="secondary">Cancel Setup</button>
                 </form>
             {% else %}
@@ -998,10 +1018,12 @@
                 <form method="POST"
                       action="{{ url_for('account_bp.start_two_factor_setup_route') }}"
                       data-two-factor-return-form>
+                    {{ security_viewer }}
                     <button type="submit">Set Up Authenticator App</button>
                 </form>
             {% endif %}
-            </div>
+                {% if state == active_state %}</div>{% else %}</template>{% endif %}
+                {% endfor %}
         </div>
 
         <div id="accountDeletePanel"

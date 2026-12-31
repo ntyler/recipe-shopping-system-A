@@ -18,18 +18,17 @@
 }
 .app-home-recent-recipes .app-home-panel-header {
     & h2 { margin-right:auto; }
-    & :is([data-recent-select], [popovertarget=recent-recipe-tools]) {
+    & [data-recent-select] {
         display:inline-flex; align-items:center; justify-content:center;
         width:auto; flex:none; min-height:44px; min-width:44px; padding:0 4px; margin:0;
         background:transparent; border:0; color:var(--app-primary-hover);
         font:inherit; font-size:13px; font-weight:600; cursor:pointer;
     }
     & [data-recent-select][aria-pressed=true] { text-decoration:underline; text-underline-offset:4px; }
-    & [popovertarget=recent-recipe-tools] svg { width:18px; height:18px; }
-    & [data-recent-select][hidden], & [data-recent-select][hidden] ~ [popovertarget=recent-recipe-tools] { display:none; }
+    & [data-recent-select][hidden] { display:none; }
 }
 @media (max-width:1099px) {
-    .app-home-recent-recipes.is-home-folded :is([data-recent-select], [popovertarget=recent-recipe-tools]) { display:none; }
+    .app-home-recent-recipes.is-home-folded [data-recent-select] { display:none; }
 }
 #recipesPage .rl-loading:not([data-lazy-state=error]) .rl-retry { display:none; }
 #homeRecentRecipes[hidden], #homeRecentRecipes + .app-home-empty-state[hidden] { display:none !important; }
@@ -237,8 +236,6 @@
     & .rl-labels { font-size:12px; font-weight:600; gap:5px; }
     & .rl-labels > * { background:var(--soft); color:var(--muted); border-radius:6px; padding:3px 7px; }
     & .rl-labels [data-category] { color:var(--green); background:var(--tint); }
-    &.current-recipes-hide-ai-inferred [data-inferred],
-    &:has([data-home-ai-inferred-toggle]:checked) [data-inferred] { display:none; }
     & .rl-labels :is([data-review],[data-failed]) { color:var(--app-danger); }
     & .rl-labels [data-review] { border:1px solid currentColor; text-decoration:none; padding:5px 8px; }
     & .rl-labels [data-review][data-conflict="false"] { color:var(--app-warning, #c67e00); }

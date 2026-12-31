@@ -144,6 +144,29 @@ def test_discovery_actions_browser(collection, studio, rules_app, monkeypatch):
     assert len(studio.calls) == 2  # one search and one preview
 
 
+def test_copy_inherits_link_without_moving_original(collection, rules_app):
+    from PushShoppingList.services import cookbook_service as books, menu_store_service as menus
+
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        menus.save_menu_store({"restaurants": [dict(id="harbor", restaurant_name="Harbor Cafe")]})
+        catalog = books.load_cookbooks()
+        books.find_cookbook(catalog, "soups")["restaurant_id"] = "harbor"
+        original = books.find_cookbook(catalog, "supper")["recipes"]
+        books.save_cookbooks(catalog)
+    body = dict(action="copy", urls=list(URLS[:2]), book="soups")
+    assert collection.post(BASE, json=body).json["added"] == 2
+    assert collection.post(BASE, json=body).json["added"] == 0
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        catalog = books.load_cookbooks()
+        assert books.find_cookbook(catalog, "supper")["recipes"] == original
+        added = books.find_cookbook(catalog, "soups")["recipes"][-2:]
+        assert [row["restaurant_id"] for row in added] == ["harbor", "harbor"]
+        assert added[1]["menu_price"] == "$11.50"
+        assert all(editor.load_recipe_output_metadata(row["url"])["restaurant_id"] == "harbor" for row in added)
+
+
 def test_discovery_copy_and_owner_checks(collection, rules_app):
     from PushShoppingList.services import cookbook_service as books
     links = list(URLS[:2])

@@ -12,6 +12,7 @@ module.exports=async({page,loc,click,snap,paint,editor})=>{
     };
     await page.setViewportSize({width:1920,height:1080});
     await click('.shop-cart');
+    await click('#shopCart [data-shop=view-shopping-list]');
     await click('#shopCart .le-tools summary');
     await click('#shopCart .st-estimate');
     await editor.getByText(/No reliable suggestions/).waitFor();
@@ -120,11 +121,11 @@ module.exports=async({page,loc,click,snap,paint,editor})=>{
     // Browser history crosses recipes, unlike the dock's Shopping list button.
     await page.goBack();
     await page.locator('.reading-bulk').waitFor();
-    await page.waitForFunction(()=>document.body.dataset.recipeEditUrl==='https://example.com/garlic' &&
+    await page.waitForFunction(()=>document.body?.dataset.recipeEditUrl==='https://example.com/garlic' &&
         document.getElementById('recipeEditOriginalUrl')?.value===document.body.dataset.recipeEditUrl);
     await page.waitForFunction(()=>document.title.includes('Pescado a la Macho'));
     await page.goForward();
-    await page.waitForFunction(()=>document.body.dataset.recipeEditUrl==='https://example.com/other-0' &&
+    await page.waitForFunction(()=>document.body?.dataset.recipeEditUrl==='https://example.com/other-0' &&
         document.getElementById('recipeEditOriginalUrl')?.value===document.body.dataset.recipeEditUrl);
     await page.waitForFunction(()=>document.title.includes('Calamari Frito'));
     await page.reload();
@@ -141,6 +142,7 @@ module.exports=async({page,loc,click,snap,paint,editor})=>{
     assert.ok(await editor.isHidden());
     assert.ok(await page.locator('#shopCart').isHidden());
     await click('.shop-cart');
+    await click('#shopCart [data-shop=view-shopping-list]');
     await click('#shopCart .st-estimate');
     await page.setViewportSize({width:390,height:820});
     const tomato=editor.locator('section[aria-label="Tomato"]');

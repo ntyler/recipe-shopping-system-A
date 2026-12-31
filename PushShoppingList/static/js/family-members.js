@@ -22,6 +22,10 @@
     let members = [], groups = [], editing, opener, hintAnchor;
     let initialized = false, stale = false, busy = false, loadFailed = false;
     let suspended = [];
+    const accountSync = root.hasAttribute('data-family-sync');
+    const channel = accountSync && typeof BroadcastChannel === 'function'
+        ? new BroadcastChannel('ai-pantry-family-members') : null;
+    let shown = false, refreshing = false, refreshPending = false, generation = 0;
     const profile = member => ({
         name: member?.name || '', first_name: member?.first_name || '', last_name: member?.last_name || '',
         default_portion: member?.default_portion ?? 1,
@@ -118,21 +122,80 @@
         filter = next;
     }
 
+    function invalidatePlanner() {
+        const planner = document.querySelector('#mealPlannerPage');
+        if (planner) planner.dataset.mealPlannerStale = '1';
+    }
+
     async function request(suffix = '', options = {}, forGroups = false) {
         const raw = (forGroups ? root.dataset.groupsApiUrl : root.dataset.apiUrl) + suffix;
         const url = window.withCanonicalViewerUserId?.(raw) || raw;
-        const response = await fetch(url, {credentials: 'same-origin', ...options});
+        const response = await fetch(url, {credentials: 'same-origin', cache: 'no-store', ...options});
         const data = await response.json().catch(() => null);
+        if (response.status === 409) {
+            requestRefresh();
+            throw new Error('Another device changed these details. Close and reopen the editor to review the latest values.');
+        }
         if (!response.ok || !data?.ok) throw new Error(data?.error || 'Couldn’t update family members. Please try again.');
         if (options.method) {
-            const planner = document.querySelector('#mealPlannerPage');
-            if (planner) planner.dataset.mealPlannerStale = '1';
+            invalidatePlanner();
+            channel?.postMessage('changed');
         }
         return data;
     }
 
+    // A background read must never replace an editor, steal focus, or undo a newer save.
+    function canRefresh() {
+        return shown && !document.hidden && !root.hidden && !busy && !suspended.length &&
+            !root.querySelector('dialog[open], .fm-menu:popover-open');
+    }
+
+    function requestRefresh() {
+        if (!accountSync || !initialized) return;
+        refreshPending = true;
+        refreshIfReady();
+    }
+
+    async function refreshIfReady() {
+        if (!refreshPending || refreshing || !canRefresh()) return;
+        refreshing = true;
+        refreshPending = false;
+        const started = generation;
+        try {
+            const data = await request('?include_archived=true');
+            if (!canRefresh() || generation !== started) {
+                refreshPending = true;
+                return;
+            }
+            if (!Array.isArray(data.members) || !Array.isArray(data.groups)) return;
+            if (!loadFailed && JSON.stringify(members) === JSON.stringify(data.members) &&
+                JSON.stringify(groups) === JSON.stringify(data.groups)) return;
+            const focused = document.activeElement;
+            const id = focused.closest('[data-family-member-id]')?.dataset.familyMemberId;
+            members = data.members;
+            groups = data.groups;
+            stale = loadFailed = false;
+            invalidatePlanner();
+            syncGroups();
+            render();
+            status('Family members refreshed.');
+            if (id) {
+                const card = [...list.children].find(row => row.dataset.familyMemberId === id);
+                const selector = focused.matches('.fm-actions') ? '.fm-actions' : '[data-family-name]';
+                (card?.querySelector(selector) || search).focus({preventScroll: true});
+            }
+        } catch {
+            // Keep the last working list during a connection interruption.
+        } finally {
+            refreshing = false;
+            if (refreshPending) refreshIfReady();
+        }
+    }
+
     function setBusy(value, dialog) {
         busy = value;
+        if (value) generation++;
+        else if (refreshPending) queueMicrotask(refreshIfReady);
         list.setAttribute('aria-busy', String(value));
         for (const button of root.querySelectorAll('[data-family-add], [data-family-refresh], [data-family-add-bulk], .fm-manage')) {
             button.disabled = value;
@@ -173,6 +236,11 @@
         const focused = document.activeElement;
         setBusy(true, dialog);
         const suffix = bulkAdd ? '/bulk' : id ? '/' + encodeURIComponent(id) : '';
+        if (id) {
+            const original = (forGroups ? groups : members).find(item => item.id === id);
+            const expected = Object.fromEntries(Object.keys(body).map(key => [key, original[key]]));
+            body = {...body, expected};
+        }
         let data;
         try {
             data = await request(suffix, {
@@ -584,21 +652,37 @@
         else saveMembers(dialog);
     });
     for (const dialog of root.querySelectorAll('dialog')) {
+        dialog.addEventListener('close', refreshIfReady);
         dialog.addEventListener('cancel', event => {
             event.preventDefault();
             close(dialog);
         });
     }
 
+    if (accountSync) {
+        channel?.addEventListener('message', () => {
+            invalidatePlanner();
+            requestRefresh();
+        });
+        root.addEventListener('toggle', refreshIfReady, true);
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) requestRefresh(); });
+        window.addEventListener('pageshow', event => { if (event.persisted) requestRefresh(); });
+        window.addEventListener('online', requestRefresh);
+        setInterval(() => { if (shown && !document.hidden) requestRefresh(); }, 60000);
+    }
+
     // Back/Forward can switch panels even while a modal is open. Keep its draft in place.
     window.familyMembersSettings = {
         show() {
             if (root.hidden) return;
+            const entering = !shown;
+            shown = true;
             document.title = 'Family Members · AI Pantry';
             for (const dialog of suspended) dialog.showModal();
             suspended = [];
             if (initialized) {
                 if (stale && !root.querySelector('dialog[open]')) load(true);
+                else if (entering && !root.querySelector('dialog[open]')) requestRefresh();
                 return;
             }
             initialized = true;
@@ -618,6 +702,7 @@
         },
         invalidate() { stale = true; },
         hide() {
+            shown = false;
             dismissOverlays();
             const dialogs = [...root.querySelectorAll('dialog[open]')];
             if (dialogs.length && !suspended.length) {

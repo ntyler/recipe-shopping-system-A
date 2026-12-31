@@ -85,6 +85,9 @@
                 </button>
             </div>
         </div>
+        <div class="pref-status" role="status" data-job-filter-status>
+            {% if current_user %}Filters sync across your devices.{% else %}Filters apply to this guest session.{% endif %}
+        </div>
         <div class="job-activity-summary" data-job-activity-summary>
             No active jobs.
         </div>

@@ -209,9 +209,21 @@ OPENAI_MODEL_SETTINGS = (
         "fallback_env_vars": ("OPENAI_STEP_IMAGE_MODEL",),
         "description": "OpenAI image generation for pantry inventory items.",
     },
+    {
+        "env_var": "OPENAI_SUPPORT_MODEL",
+        "workload": "focused",
+        "feature": "Customer Support",
+        "default_model": "gpt-4o-mini",
+        "description": "Select approved replies for support tickets and identify requests requiring human review.",
+    },
 )
 
 OPENAI_MODEL_USAGE_BY_ENV = {
+    "OPENAI_SUPPORT_MODEL": {
+        "kind": "settings", "icon": "AI", "title": "Feedback & Support",
+        "detail": "Customer support assistant", "href": "/#settingsFeedbackPanel",
+        "surfaces": ("Ticket replies", "Escalation"),
+    },
     "OPENAI_MENU_MODEL": {
         "kind": "import",
         "icon": "URL",

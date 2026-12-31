@@ -175,6 +175,165 @@ def test_library_cart_browser(rules_app, library):
     assert result["errors"] == []
 
 
+def test_cart_preferences_follow_account_and_recipe(rules_app, library):
+    def load(client, url=URL):
+        return client.get(CART, query_string=dict(recipe_url=url)).get_json()
+
+    def device(user):
+        client = rules_app.test_client()
+        with client.session_transaction() as state:
+            state["user_id"] = user
+        return client
+
+    tablet, other = device("user-a"), device("user-b")
+    initial = load(library)
+    assert initial["reset_preferences"] == {}
+    headers = {"X-CSRF-Token": initial["quantity_csrf"]}
+    endpoint = CART + "/preferences"
+    checks = [["a" * 32, "changed"], ["b" * 32, "removed"]]
+    body = dict(url=URL, changes=dict(expanded=["added"], selected=checks))
+    assert library.post(endpoint, json=body).status_code == 403
+    assert library.post(endpoint + "?viewer_user_id=user-b", json=body, headers=headers).status_code == 403
+    for invalid in ({"expanded":["bad"]}, {"selected":[["bad", "added"]]},
+                    {"selected":[["c" * 32, "other"]]}, {"selected":checks * 2}, {"user_id":"user-b"}):
+        assert library.post(endpoint, json=dict(url=URL, changes=invalid), headers=headers).status_code == 400
+    assert library.post(endpoint, json=body, headers=headers).status_code == 200
+    assert load(tablet)["reset_preferences"] == body["changes"]
+    assert load(tablet, URL + "/")["reset_preferences"] == body["changes"]
+    assert load(tablet, OTHER)["reset_preferences"] == {}
+    assert load(other)["reset_preferences"] == {}
+    params = {"recipe_url": URL + "/"}
+    snapshot = tablet.get(endpoint, query_string=params)
+    assert snapshot.json == dict(ok=True, reset_preferences=body["changes"])
+    assert snapshot.cache_control.private and snapshot.cache_control.no_store
+    assert tablet.get(endpoint, query_string=dict(params, viewer_user_id="user-b")).status_code == 403
+    assert tablet.get(endpoint).status_code == 400
+    assert other.get(endpoint, query_string=params).json["reset_preferences"] == {}
+    assert tablet.get(endpoint, query_string=dict(recipe_url=OTHER)).json["reset_preferences"] == {}
+    conditional = {"If-None-Match": snapshot.headers["ETag"]}
+    unchanged = tablet.get(endpoint, query_string=params, headers=conditional)
+    assert unchanged.status_code == 304 and not unchanged.data
+    # An old browser's defaults cannot replace a newer choice, including a clear.
+    cleared = tablet.post(endpoint, json=dict(url=URL, changes=dict(selected=[])),
+                          headers={"X-CSRF-Token":load(tablet)["quantity_csrf"]})
+    assert cleared.status_code == 200
+    fresh = library.get(endpoint, query_string=params, headers=conditional)
+    assert fresh.json["reset_preferences"]["selected"] == []
+    assert fresh.headers["ETag"] != snapshot.headers["ETag"]
+    assert library.post(endpoint, json=dict(url=URL, defaults=body["changes"]), headers=headers).status_code == 200
+    assert load(library)["reset_preferences"] == dict(expanded=["added"], selected=[])
+    assert library.post(endpoint, json=dict(url=URL, changes=dict(expanded=[])), headers=headers).status_code == 200
+    assert load(tablet)["reset_preferences"] == dict(expanded=[], selected=[])
+    assert not load(library)["cart"]["direct"]
+
+
+def test_cart_preferences_simultaneous_toggles(rules_app, library):
+    endpoint = CART + "/preferences"
+    csrf = library.get(CART, query_string=dict(recipe_url=URL)).json["quantity_csrf"]
+    headers = {"X-CSRF-Token": csrf}
+    first, second = ["a" * 32, "added"], ["b" * 32, "changed"]
+    base = dict(expanded=["removed"], selected=[])
+    for group, item in (("added", first), ("changed", second)):
+        changes = dict(expanded=["removed", group], selected=[item])
+        result = library.post(endpoint, json=dict(url=URL, changes=changes, base=base), headers=headers)
+        assert result.status_code == 200
+    assert result.json["reset_preferences"] == dict(expanded=["added", "removed", "changed"], selected=[first, second])
+    # A stale device unchecks one item without clearing a newer selection.
+    result = library.post(endpoint, json=dict(url=URL, changes=dict(selected=[]),
+                          base=dict(selected=[first])), headers=headers)
+    assert result.json["reset_preferences"]["selected"] == [second]
+    for bad in (dict(selected=[["bad", "removed"]]), dict(expanded=[]), "bad"):
+        assert library.post(endpoint, json=dict(url=URL, changes=dict(selected=[]), base=bad),
+                            headers=headers).status_code == 400
+
+
+def test_cart_preferences_new_database_workspace(rules_app, tmp_path, monkeypatch):
+    from PushShoppingList.services import durable_document_runtime_service as runtime
+    from PushShoppingList.services import recipe_cart_preferences as preferences
+    from PushShoppingList.services import recipe_master_data_service as master
+    from test_durable_document_runtime_service import installed_database
+
+    database = installed_database(tmp_path)
+    monkeypatch.setattr(master, "recipe_master_db_path", lambda: database)
+    monkeypatch.setenv(runtime.DURABLE_BACKEND_ENV, "db_only")
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert preferences.read(URL) == {}
+        preferences.update(dict(url=URL, changes=dict(expanded=["added", "changed"])))
+        preferences.update(dict(url=URL, changes=dict(selected=[])))
+        assert preferences.read(URL) == dict(expanded=["added", "changed"], selected=[])
+        assert not preferences._FILE.exists()
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-b"
+        assert preferences.read(URL) == {}
+
+
+def _cart_with_changes(rules_app, library):
+    url = "https://example.com/dish5"
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        urls.save_recipe_url_name(url, "Vuelve a la Vida")
+        edit.save_recipe_output(url, dict(edit.load_recipe_output_metadata(url),
+            recipe_title="Vuelve a la Vida", display_name="Vuelve a la Vida", servings="8 servings",
+            ingredients=[dict(ingredient=name, quantity=amount, unit=unit) for name, amount, unit in [
+                ("Onion","1/4","cup"), ("Calamari rings","4","ounce"), ("Shrimp","4","ounce"),
+                ("Lemon juice","1","cup"), ("Fresh orange juice","2","cup")]]))
+        original = edit.load_recipe_output(url)
+    recipe = dict(url=url, action="add", quantity=0.5)
+    preview = library.post(CART + "/review", json=dict(recipes=[recipe])).json
+    headers = {"X-CSRF-Token": preview["quantity_csrf"]}
+    rows = {line["name"]: line["edit"] for line in preview["lines"]}
+    changes = [dict(operation="remove", id=rows[name]["id"], version=rows[name]["version"])
+               for name in ("Onion", "Calamari rings")]
+    changes.extend([dict(operation="add", name="Cilantro", value="1/2 cup"),
+                    dict(operation="add", name="Avocado", value="1 each")])
+    quantities = [dict(id=rows[name]["id"], version=rows[name]["version"], entry=value)
+                  for name, value in [("Shrimp","6 oz"), ("Lemon juice","3/4 cup")]]
+    body = dict(recipes=[recipe], ingredient_changes=changes, quantity_changes=quantities)
+    proposal = library.post(CART + "/review", json=body, headers=headers)
+    assert proposal.status_code == 200, proposal.json
+    saved = library.post(CART + "/apply", json=dict(body, token=proposal.json["token"]), headers=headers)
+    assert saved.status_code == 200, saved.json
+    return url, original
+
+
+def test_cart_preferences_sync_between_devices(rules_app, library):
+    url, _ = _cart_with_changes(rules_app, library)
+    before = library.get(CART, query_string=dict(recipe_url=url)).json
+    cilantro = next(item for item in before["ingredient_resets"] if item["name"] == "Cilantro")
+    phone = rules_app.test_client()
+    with phone.session_transaction() as state:
+        state["user_id"] = "user-a"
+    def credentials(client):
+        cookie = client.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
+        return {"name": cookie.key, "value": cookie.value}
+    script = Path(__file__).with_name("browser") / "recipe_cart_preferences.cjs"
+    result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {
+        "desktop": credentials(library), "phone": credentials(phone),
+        "url": url, "legacy": [[cilantro["quantity_id"], cilantro["status"]]],
+    })
+    assert not result["errors"]
+    after = library.get(CART, query_string=dict(recipe_url=url)).json
+    assert after["reset_preferences"] == dict(expanded=[], selected=[])
+    for field in ("cart", "lines", "ingredient_resets"):
+        assert before[field] == after[field]
+
+
+def test_cart_group_resets_browser(rules_app, library):
+    url, original = _cart_with_changes(rules_app, library)
+    cookie = library.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).with_name("browser") / "recipe_cart_group_resets.cjs"
+    result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {
+        "name": cookie.key, "value": cookie.value,
+    })
+    assert result["errors"] == []
+    details = library.get(CART, query_string=dict(recipe_url=url)).json
+    assert details["cart"]["quantity"] == 0.5 and not details["ingredient_resets"]
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert edit.load_recipe_output(url) == original
+
+
 def test_inline_quantity_review_apply_and_history(rules_app, library):
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"
@@ -444,3 +603,98 @@ def test_ingredient_changes_current_plan_only_and_last_ingredient(rules_app, lib
             reverse_shopping_action(dict(operation_id=op, direction="undo"))
         assert shopping.load_items() == ["potato"]
         assert plans.load_shopping_plans()["lists"][0]["contributions"] == [meal]
+
+
+def test_inline_resets_restore_saved_and_shared_sources_at_selected_servings(rules_app, library):
+    from test_cart_recipe_ingredients import ingredient
+
+    def details(url=URL):
+        return library.get(CART, query_string=dict(recipe_url=url)).json
+
+    def amounts(view):
+        return {line["name"]: line["need"] for line in view["lines"]}
+
+    change(library, dict(url=URL, action="add"), dict(url=OTHER, action="add"))
+    ingredient(library, URL, "mint", "add", value="1 cup")
+    ingredient(library, URL, "crema", "remove")
+    ingredient(library, URL, "potato", "quantity", value="2")
+    ingredient(library, OTHER, "potato", "quantity", value="3")
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        original = edit.load_recipe_output(URL)
+    current = details()
+    headers = {"X-CSRF-Token": current["quantity_csrf"]}
+    initial = {c["name"]: c for c in current["ingredient_resets"]}
+    assert {name:c["status"] for name,c in initial.items()} == {
+        "crema":"removed", "mint":"added", "potato":"changed"}
+    body = dict(recipes=[dict(url=URL, action="adjust", quantity=2)])
+
+    def preview(**action):
+        body["ingredient_changes"] = [action]
+        response = library.post(CART + "/review", json=body, headers=headers)
+        assert response.status_code == 200, response.json
+        return response.json
+
+    def save(view):
+        saved = library.post(CART + "/apply", json=dict(body, token=view["token"]), headers=headers)
+        assert saved.status_code == 200, saved.json
+        return saved.json
+
+    proposed = preview(operation="reset_ingredient", change=initial["crema"]["id"])
+    assert amounts(proposed) == {"crema":"2 cups", "mint":"2 cups", "potato":"5"}
+    assert amounts(details()) == {"mint":"1 cup", "potato":"5"}
+    save(proposed)
+    assert details()["cart"]["quantity"] == 2
+    assert amounts(details()) == amounts(proposed)
+    body["recipes"] = [dict(url=URL, action="quantities")]
+    save(preview(operation="reset_ingredient", change=initial["potato"]["id"]))
+    assert amounts(details()) == {"crema":"2 cups", "mint":"2 cups", "potato":"11"}
+    assert amounts(details(OTHER))["potato"] == "11"
+    save(preview(operation="reset_ingredient", change=initial["mint"]["id"]))
+    assert not details()["ingredient_resets"]
+    ingredient(library, URL, "mint", "add", value="1 cup")
+    ingredient(library, URL, "crema", "remove")
+    saved = save(preview(operation="reset"))
+    assert amounts(details()) == {"crema":"2 cups", "potato":"11"}
+    assert details()["cart"]["quantity"] == 2
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert edit.load_recipe_output(URL) == original
+        reverse_shopping_action(dict(operation_id=saved["operation_id"], direction="undo"))
+    assert amounts(details()) == {"mint":"1 cup", "potato":"11"}
+
+
+def test_inline_reset_totals_at_new_servings_and_undo(rules_app, library):
+    change(library, dict(url=URL, action="add"))
+
+    def view():
+        return library.get(CART, query_string=dict(recipe_url=URL)).json
+
+    headers = {"X-CSRF-Token": view()["quantity_csrf"]}
+
+    def apply(body):
+        preview = library.post(CART + "/review", json=body, headers=headers)
+        assert preview.status_code == 200, preview.json
+        saved = library.post(CART + "/apply", json=dict(body, token=preview.json["token"]), headers=headers)
+        assert saved.status_code == 200, saved.json
+        return saved.json["operation_id"]
+
+    recipe = dict(url=URL, action="quantities")
+    quantities = {"potato":"9", "crema":"3 cups"}
+    apply(dict(recipes=[recipe], quantity_changes=[
+        dict(id=row["edit"]["id"], version=row["edit"]["version"], entry=quantities[row["name"]])
+        for row in view()["lines"]]))
+    options = {option["name"]: option["id"] for option in view()["ingredient_resets"]}
+    assert set(options) == set(quantities)
+    body = dict(recipes=[recipe], ingredient_changes=[dict(operation="reset_ingredient", change=options["crema"])])
+    apply(body)
+    assert {row["name"]:row["need"] for row in view()["lines"]} == {"potato":"9", "crema":"1 cup"}
+    assert library.post(CART + "/review", json=body, headers=headers).status_code == 409
+    operation = apply(dict(recipes=[dict(url=URL, action="adjust", quantity=2)],
+                           ingredient_changes=[dict(operation="reset")]))
+    assert view()["cart"]["quantity"] == 2 and not view()["ingredient_resets"]
+    assert {row["name"]:row["need"] for row in view()["lines"]} == {"potato":"8", "crema":"2 cups"}
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        reverse_shopping_action(dict(operation_id=operation, direction="undo"))
+    assert {row["name"]:row["need"] for row in view()["lines"]} == {"potato":"9", "crema":"1 cup"}

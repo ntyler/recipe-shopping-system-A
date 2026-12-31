@@ -12,19 +12,38 @@ from itsdangerous import BadSignature, URLSafeTimedSerializer
 from . import history_workspaces as history, workspace_history as journal
 from . import pantry_balance as balance, pantry_service as pantry, pantry_selection as refill
 from . import shopping_workspace as shop, shopping_editor as editor, shopping_totals as totals
-from . import shopping_trip_service as trips, meal_plan_service as meals, pantry_receipts
+from . import shopping_trip_service as trips, meal_plan_service as meals, pantry_receipts, pantry_cleanup
 from .file_lock_service import workspace_write_lock
 from .recipe_quantity_service import format_fraction
 
-PRODUCT = ("barcode", "upc", "gtin", "sku", "product_id", "brand", "master_ingredient_id",
-           "purchase_price", "currency", "source_receipt_id", "receipt_line_key",
-           "source_receipt_line", "product_name", "ingredient_name", "store")
+PRODUCT = (
+    "barcode",
+    "upc",
+    "gtin",
+    "sku",
+    "product_id",
+    "brand",
+    "master_ingredient_id",
+    "purchase_price",
+    "currency",
+    "source_receipt_id",
+    "receipt_line_key",
+    "source_receipt_line",
+    "product_name",
+    "ingredient_name",
+    "store",
+)
 
 
 def receipt_snapshot(item):
     # Remaining stock is never evidence of the originally purchased amount.
-    return dict(_fields(item), id=item["id"], name=item.get("product_name") or item["ingredient_name"],
-                quantity=item.get("purchase_quantity") or "", unit=item.get("purchase_unit") or "")
+    return dict(
+        _fields(item),
+        id=item["id"],
+        name=item.get("product_name") or item["ingredient_name"],
+        quantity=item.get("purchase_quantity") or "",
+        unit=item.get("purchase_unit") or "",
+    )
 
 
 def _fields(item):
@@ -74,40 +93,68 @@ def identify(record):
         if not isinstance(source, dict) or not source.get("name"):
             continue
         line = dict(source)
+        if line.get("label") and not line.get("store"):
+            line["store"] = line["label"]
         native = line.get("receipt_line_key") or line.get("id") or line.get("key") or shop.key(source)
         seen[native] += 1
         n, unit, pack = _measure(line)
-        line.update(uid=shop.key(record["group"],native,seen[native]),
-                    code=line.get("code") or line.get("barcode") or line.get("upc") or line.get("gtin") or "",
-                    amount=format_fraction(n) if n else "", measure=unit,
-                    previous=balance.label(n,unit) if n and unit else "Check amount",
-                    pack=format_fraction(pack) if pack else "")
+        line.update(
+            uid=shop.key(record["group"], native, seen[native]),
+            code=line.get("code") or line.get("barcode") or line.get("upc") or line.get("gtin") or "",
+            amount=format_fraction(n) if n else "",
+            measure=unit,
+            previous=balance.label(n, unit) if n and unit else "Check amount",
+            pack=format_fraction(pack) if pack else "",
+        )
         rows.append(line)
     record["lines"] = rows
     if not record.get("store"):
         stores = {r["store"] for r in rows if r.get("store")}
-        if len(stores)==1:
+        if len(stores) == 1:
             record["store"] = stores.pop()
 
 
 def _product(line):
-    return dict(_fields(line), ingredient_name=line.get("ingredient_name") or line["name"],
-                product_name=line.get("product_name",""), barcode=line["code"], unit=line["measure"])
+    return dict(
+        _fields(line),
+        ingredient_name=line.get("ingredient_name") or line["name"],
+        product_name=line.get("product_name", ""),
+        barcode=line["code"],
+        unit=line["measure"],
+    )
 
 
 def _name(item):
     return balance.identity(balance.compatible_name(item["ingredient_name"]))
 
 
-def _matches(product, lots):
-    """Prefer an exact product code. Flag loose matches instead of combining variants."""
+def _identifiers(item):
+    yield "name", _name(item)
+    for field in ("barcode", "product_id", "sku", "master_ingredient_id"):
+        if item.get(field):
+            yield field, str(item[field])
+
+
+def _lot_index(stock):
+    # Build one index for the whole review, including "all matching" requests.
+    index = defaultdict(dict)
+    for lot in stock["items"]:
+        for identifier in _identifiers(lot):
+            index[identifier][lot["id"]] = lot
+    return index
+
+
+def _matches(product, index):
+    """Flag conflicting product identifiers instead of combining variants."""
+    candidates = {}
+    for identifier in _identifiers(product):
+        candidates.update(index.get(identifier, {}))
     same, loose = [], []
-    for lot in lots:
-        code = any(product.get(k) and product[k]==lot.get(k) for k in ("barcode","product_id","sku","master_ingredient_id"))
-        if not code and _name(product)!=_name(lot):
-            continue
-        conflict = any(product.get(k) and lot.get(k) and totals.key(str(product[k]))!=totals.key(str(lot[k]))
-                       for k in ("barcode","product_id","sku","brand","master_ingredient_id","product_name"))
+    for lot in candidates.values():
+        conflict = any(
+            product.get(k) and lot.get(k) and totals.key(str(product[k])) != totals.key(str(lot[k]))
+            for k in ("barcode", "product_id", "sku", "brand", "master_ingredient_id", "product_name")
+        )
         if conflict:
             loose.append(lot)
         else:
@@ -117,22 +164,24 @@ def _matches(product, lots):
 
 def _cart_lines(lines, stock, cart, today):
     from .food_rules_service import shopping_item_food_rule_status, shopping_rules
+
     rules = shopping_rules()
     # An unsaved historical target is used only on this copy, never written to inventory.
     proposal = dict(stock, restock_targets=dict(stock.get("restock_targets", {})))
+    index = _lot_index(stock)
     products, selected, warnings = {}, {}, {}
     for line in lines:
         item = _product(line)
-        matches, loose = _matches(item,stock["items"])
+        matches, loose = _matches(item, index)
         reasons = []
         unit = line["measure"]
         dim, factor = balance.measure(unit)
         if matches:
-            compatible = [i for i in matches if balance.measure(refill._unit(i))[0]==dim and unit]
+            compatible = [i for i in matches if balance.measure(refill._unit(i))[0] == dim and unit]
             if len({refill._stock_key(i) for i in matches}) != 1 or not compatible:
                 reasons.append("Check the pantry product or unit.")
             else:
-                item = dict(compatible[0],unit=unit)
+                item = dict(compatible[0], unit=unit)
         if loose and not matches:
             reasons.append("Similar products have different identifiers.")
         if not unit or not line["amount"]:
@@ -141,14 +190,14 @@ def _cart_lines(lines, stock, cart, today):
             reasons.append("Review your food rules before adding this product.")
         key = refill._stock_key(item)
         if line["amount"] and unit:
-            proposal["restock_targets"].setdefault(key,str(balance.number(line["amount"])*factor))
-        products.setdefault(key,item)
+            proposal["restock_targets"].setdefault(key, str(balance.number(line["amount"]) * factor))
+        products.setdefault(key, item)
         selected[line["uid"]] = key
         warnings[line["uid"]] = reasons
     # Reuse Pantry's allocation of recipe demand, meal reservations, outstanding
     # purchases, package credit and expiration checks.
-    suggestions,_ = refill._restock(proposal,list(products.values()),cart,{},today,True)
-    suggested = {s["id"]:s for s in suggestions}
+    suggestions, _ = refill._restock(proposal, list(products.values()), cart, {}, today, True)
+    suggested = {s["id"]: s for s in suggestions}
     seen = set()
     output = []
     for line in lines:
@@ -162,52 +211,81 @@ def _cart_lines(lines, stock, cart, today):
         seen.add(key)
         if repeated:
             reasons.append("Another purchase of this product is selected. Verify any extra quantity.")
-        n = balance.number(result["suggestion"],zero=True) if result["suggestion"] and not reasons else None
+        n = balance.number(result["suggestion"], zero=True) if result["suggestion"] and not reasons else None
+        package_note = ""
         if line["pack"] and n:
             pack = balance.number(line["pack"])
-            n = math.ceil(n/pack)*pack
-        state = "verify" if n is None else "add" if n else "cart" if result["cart"]!="0" and not result["cart"].startswith("0 ") else "covered"
-        output.append(dict(uid=uid, product=key,name=result["name"],unit=line["measure"],
-                           target=result["target"], saved=key in stock.get("restock_targets",{}),
-                           have=result["have"],free=result["free"],cart=result["cart"], need=result["need"],
-                           suggestion=format_fraction(n) if n is not None else "",
-                           status=state, warning=" ".join(dict.fromkeys(reasons)),
-                           missing=result["have"].split()[0]=="0" and not reasons,
-                           in_cart=bool(result["cart"] and result["cart"].split()[0]!="0"),
-                           low=not reasons and bool(result["target"]) and _below_target(result)))
+            count = math.ceil(n / pack)
+            package_note = f"{count} pack{'s' if count!=1 else ''} of {balance.label(pack, line['measure'])}"
+            if count * pack > n:
+                package_note += f" for a shortage of {balance.label(n, line['measure'])}."
+            n = count * pack
+        if n is None:
+            state = "verify"
+        elif n:
+            state = "add"
+        elif result["has_credit"]:
+            state = "cart"
+        else:
+            state = "covered"
+        output.append(
+            dict(
+                uid=uid,
+                product=key,
+                name=result["name"],
+                unit=line["measure"],
+                target=result["target"],
+                package_note=package_note,
+                target_label=balance.label(balance.number(result["target"]), result["unit"])
+                if result["target"]
+                else "",
+                saved=key in stock.get("restock_targets", {}),
+                have=result["have"],
+                free=result["free"],
+                cart=result["cart"],
+                need=result["need"],
+                suggestion=format_fraction(n) if n is not None else "",
+                status=state,
+                warning=" ".join(dict.fromkeys(reasons)),
+                missing=not result["has_stock"] and not reasons,
+                in_cart=result["in_cart"],
+                low=not reasons and result["below_target"],
+            )
+        )
     return output
 
 
-def _below_target(result):
-    return result["below_target"]
-
-
-def _pantry_lines(lines,stock,today):
-    imports = stock.get("reconciliation",{}).get("history_imports",{})
+def _pantry_lines(lines, stock, today):
+    index = _lot_index(stock)
+    ledger = stock.get("reconciliation", {})
+    imports = ledger.get("history_imports", {})
     output = []
     seen = set()
     for line in lines:
         product = _product(line)
         uid = line["uid"]
         key = refill._stock_key(product)
-        same, loose = _matches(product,stock["items"])
+        same, loose = _matches(product, index)
         unit = line["measure"]
         amount = balance.number(line["amount"]) if line["amount"] and unit else None
-        existing = imports.get(uid,[])
-        linked = line["kind"] in ("receipt","purchase") or any(
-            lot.get("purchase_event")==line.get("transaction_id") and line.get("transaction_id")
-            or lot.get("receipt_line_key")==line.get("receipt_line_key") and line.get("receipt_line_key")
-            for lot in stock["items"])
+        existing = imports.get(uid, [])
+        # Receipt lines and purchase events are recorded only after inventory
+        # was credited. Consuming that inventory must not reset import status.
+        linked = (
+            line["kind"] in ("receipt", "purchase")
+            or line.get("receipt_line_key") in ledger.get("receipts", {})
+            or line.get("transaction_id") in ledger.get("events", {})
+        )
         if linked:
             status = "imported"
         elif existing:
             dim, factor = balance.measure(unit)
-            if not amount or any(balance.measure(v["unit"])[0]!=dim for v in existing):
+            if not amount or any(balance.measure(v["unit"])[0] != dim for v in existing):
                 status = "imported"
             else:
-                used = sum(Fraction(v["amount"])*balance.measure(v["unit"])[1]/factor for v in existing)
+                used = sum(Fraction(v["amount"]) * balance.measure(v["unit"])[1] / factor for v in existing)
                 status = "partial" if used < amount else "imported"
-                if status=="partial":
+                if status == "partial":
                     amount -= used
         elif same or loose or key in seen:
             status = "duplicate"
@@ -216,122 +294,175 @@ def _pantry_lines(lines,stock,today):
         else:
             status = "ready"
         seen.add(key)
-        defaults = pantry.apply_lifecycle_suggestions(dict(product, purchased_date=line.get("date")),today)
-        output.append(dict(uid=uid, name=line["name"], unit=unit, status=status, amount=format_fraction(amount) if amount else "",
-                           location=defaults["storage_location"] or "pantry", date=defaults["purchased_date"],
-                           expiration=defaults["expiration_date"], matches=len(same)+len(loose)))
+        defaults = pantry.apply_lifecycle_suggestions(dict(product, purchased_date=line.get("date")), today)
+        output.append(
+            dict(
+                uid=uid,
+                name=line["name"],
+                unit=unit,
+                status=status,
+                amount=format_fraction(amount) if amount else "",
+                location=defaults["storage_location"] or "pantry",
+                date=defaults["purchased_date"],
+                expiration=defaults["expiration_date"],
+                matches=len(same) + len(loose),
+            )
+        )
     return output
 
+
 def _chosen(lines, review, entries):
-    if not isinstance(entries,list) or not entries:
+    if not isinstance(entries, list) or not entries:
         raise ValueError("Select at least one item.")
-    offered = {s["uid"]:s for s in review}
-    source = {s["uid"]:s for s in lines}
+    offered = {s["uid"]: s for s in review}
+    source = {s["uid"]: s for s in lines}
     for entry in entries:
-        if not isinstance(entry,dict) or not isinstance(entry.get("uid"),str):
+        if not isinstance(entry, dict) or not isinstance(entry.get("uid"), str):
             raise ValueError("Check the selected products.")
-        row = offered.pop(entry["uid"],None)
+        row = offered.pop(entry["uid"], None)
         if not row:
             raise ValueError("Select each purchase line only once.")
         original = source[row["uid"]]
-        if row["status"] in ("duplicate","verify","imported") and entry.get("confirm") is not True:
+        if row["status"] in ("duplicate", "verify", "imported") and entry.get("confirm") is not True:
             raise ValueError("Confirm the flagged products before continuing.")
-        n = balance.number(entry.get("amount",""))
-        unit = balance.unit_for(row["name"],editor._text(entry.get("unit",""),"unit",30))
+        n = balance.number(entry.get("amount", ""))
+        unit = balance.unit_for(row["name"], editor._text(entry.get("unit", ""), "unit", 30))
         if not unit:
             raise ValueError("Enter a known unit, such as each, oz or cup.")
-        if (unit=="each" or unit in balance.PACKAGES) and n.denominator!=1:
+        if (unit == "each" or unit in balance.PACKAGES) and n.denominator != 1:
             raise ValueError("Enter a whole number of items or packages.")
-        yield original,row,entry,n,unit
+        yield original, row, entry, n, unit
 
 
 def _buy(cart, chosen):
-    additions, sources = [], defaultdict(list)
-    for original,row,entry,n,unit in chosen:
+    additions, sources = [], []
+    for original, row, entry, n, unit in chosen:
         uid = row["product"]
-        sources[uid].append(row["uid"])
-        additions.append((uid,dict(name=row["name"],amount=format_fraction(n),unit=unit,
-                        pantry_intent="extra",mode="separate" if row["warning"] else "combine")))
-    return refill._stage_cart(cart,additions,purchase_lines=sources)
+        sources.append(row["uid"])
+        additions.append(
+            (
+                uid,
+                dict(
+                    name=row["name"],
+                    amount=format_fraction(n),
+                    unit=unit,
+                    pantry_intent="extra",
+                    mode="separate" if row["warning"] else "combine",
+                ),
+            )
+        )
+    return refill._stage_cart(cart, additions, purchase_lines=sources)
 
 
 def _add(stock, chosen, today):
     locations = pantry.pantry_storage_locations(inventory=stock)
-    imports = stock.setdefault("reconciliation",{}).setdefault("history_imports",{})
-    for line,row,entry,n,unit in chosen:
-        date = refill._date(entry.get("date"),today)
-        expiry = entry.get("expiration","")
-        if expiry and refill._date(expiry)<date:
+    imports = stock.setdefault("reconciliation", {}).setdefault("history_imports", {})
+    for line, row, entry, n, unit in chosen:
+        date = refill._date(entry.get("date"), today)
+        expiry = entry.get("expiration", "")
+        if expiry and refill._date(expiry) < date:
             raise ValueError("Expiration cannot precede purchase.")
-        status = entry.get("status","available")
-        if status not in ("available","opened","frozen"):
+        status = entry.get("status", "available")
+        if status not in ("available", "opened", "frozen"):
             raise ValueError("Select an inventory status.")
         location = entry.get("location")
-        if location not in locations or status=="frozen" and location!="freezer":
+        if (
+            not isinstance(location, str)
+            or location not in locations
+            or status == "frozen"
+            and location != "freezer"
+        ):
             raise ValueError("Choose a storage location. Frozen items belong in the freezer.")
-        name = editor._text(entry.get("name"),"product")
+        name = editor._text(entry.get("name"), "product")
         if not name:
             raise ValueError("Enter a product name.")
-        item = dict(_product(line), product_name=name, quantity=float(n),unit=unit,
-                    source="receipt" if line["kind"]=="receipt" else "shopping_list", store=line.get("store",""),
-                    history_origin=row["uid"],batch_id=uuid.uuid4().hex,purchased_date=date.isoformat(),
-                    purchase_quantity=line["amount"], purchase_unit=line["measure"],
-                    status=status,storage_location=location,expiration_date=expiry)
-        if status!="available":
-            item[status+"_date"]=refill._date(entry.get("status_date"),today).isoformat()
-            if item[status+"_date"]<item["purchased_date"]:
+        item = dict(
+            _product(line),
+            product_name=name,
+            quantity=float(n),
+            unit=unit,
+            source="receipt" if line["kind"] == "receipt" else "shopping_list",
+            store=line.get("store", ""),
+            history_origin=row["uid"],
+            batch_id=uuid.uuid4().hex,
+            purchased_date=date.isoformat(),
+            purchase_quantity=line["amount"],
+            purchase_unit=line["measure"],
+            status=status,
+            storage_location=location,
+            expiration_date=expiry,
+        )
+        if status != "available":
+            item[status + "_date"] = refill._date(entry.get("status_date"), today).isoformat()
+            if item[status + "_date"] < item["purchased_date"]:
                 raise ValueError("The status date cannot precede purchase.")
         item = pantry.normalize_pantry_item(item)
-        balance.set_quantity(item,n)
+        balance.set_quantity(item, n)
         stock["items"].append(item)
-        imports.setdefault(row["uid"],[]).append(dict(id=item["id"],amount=str(n),unit=unit))
+        imports.setdefault(row["uid"], []).append(dict(id=item["id"], amount=str(n), unit=unit))
 
 
-def execute(body,owner,today):
-    stage, mode = body.get("stage"),body.get("mode")
-    if stage not in ("review","apply") or mode not in ("cart","pantry"):
+def execute(body, owner, today):
+    stage, mode = body.get("stage"), body.get("mode")
+    if stage not in ("review", "apply") or mode not in ("cart", "pantry"):
         raise ValueError("Choose a purchase history action.")
-    ids = refill.cleanup._ids(body.get("ids"))
+    ids = pantry_cleanup._ids(body.get("ids"))
     if not journal._owner():
         raise shop.Changed("Reopen purchase history to verify your account.")
-    signer = URLSafeTimedSerializer(current_app.secret_key,salt="purchase-history")
-    with (workspace_write_lock("edit-history",timeout_seconds=5) if stage=="apply" else nullcontext()), \
-         history.lock("shopping"), meals.MEAL_PLAN_LOCK, trips.SHOPPING_TRIPS_LOCK, pantry_receipts.HISTORY_LOCK:
+    signer = URLSafeTimedSerializer(current_app.secret_key, salt="purchase-history")
+    edit_lock = workspace_write_lock("edit-history", timeout_seconds=5) if stage == "apply" else nullcontext()
+    with edit_lock, history.lock("shopping"), meals.MEAL_PLAN_LOCK, trips.SHOPPING_TRIPS_LOCK, pantry_receipts.HISTORY_LOCK:
         stock = pantry.load_pantry_inventory()
         rows = shop.history(stock)
         wanted = set(ids)
-        lines = [dict(line,kind=group["kind"],date=group["date"],store=line.get("store") or group.get("store") or "")
-                 for group in rows for line in group["lines"] if line["uid"] in wanted]
-        if len(lines)!=len(ids):
+        lines = [
+            dict(
+                line,
+                kind=group["kind"],
+                date=group.get("purchase_date", group["date"]),
+                store=line.get("store") or group.get("store") or "",
+            )
+            for group in rows
+            for line in group["lines"]
+            if line["uid"] in wanted
+        ]
+        if len(lines) != len(ids):
             raise shop.Changed("Purchases changed. Reopen purchase history.")
-        cart = history.read("shopping") if mode=="cart" else None
-        results = _cart_lines(lines,stock,cart,today) if cart else _pantry_lines(lines,stock,today)
-        stamp = shop.key(owner,journal._owner(),mode,ids,stock.revision,cart,lines,results,today)
-        if stage=="review":
-            return dict(lines=results,token=signer.dumps(stamp),today=today.isoformat(),
-                        locations=pantry.pantry_storage_location_options_for_view(inventory=stock))
+        cart = history.read("shopping") if mode == "cart" else None
+        results = _cart_lines(lines, stock, cart, today) if cart else _pantry_lines(lines, stock, today)
+        stamp = shop.key(owner, journal._owner(), mode, ids, stock.revision, cart, lines, results, today)
+        if stage == "review":
+            return dict(
+                lines=results,
+                token=signer.dumps(stamp),
+                today=today.isoformat(),
+                locations=pantry.pantry_storage_location_options_for_view(inventory=stock),
+            )
         try:
-            valid=signer.loads(str(body.get("token","")),max_age=1800)==stamp
+            valid = signer.loads(str(body.get("token", "")), max_age=1800) == stamp
         except BadSignature:
-            valid=False
+            valid = False
         if not valid:
             raise shop.Changed("The purchases, pantry or cart changed. Go back and review again.")
-        entries=body.get("entries")
-        chosen=list(_chosen(lines,results,entries))
+        entries = body.get("entries")
+        chosen = list(_chosen(lines, results, entries))
         count = len(chosen)
-        if mode=="cart":
-            area,record,title="shopping","current","Current shopping list"
-            before,after = cart,_buy(cart,chosen)
-            history._save_shopping(before,after)
+        if mode == "cart":
+            area, record, title = "shopping", "current", "Current shopping list"
+            before, after = cart, _buy(cart, chosen)
+            history._save_shopping(before, after)
+            before, after = history._project(before), history._project(after)
         else:
-            area,record,title="pantry","","Pantry"
-            updated=deepcopy(stock)
-            _add(updated,chosen,today)
-            before,after=history._project(stock),history._project(updated)
+            area, record, title = "pantry", "", "Pantry"
+            updated = deepcopy(stock)
+            _add(updated, chosen, today)
+            before, after = history._project(stock), history._project(updated)
             try:
                 pantry.save_pantry_inventory(updated)
             except pantry.InventoryConflict as exc:
                 raise shop.Changed(str(exc)) from exc
         label = f"Added {count} item{'s' if count!=1 else ''} from Purchase History to {title}"
-        journal.record(area,record,title,label,dict(changes=list(history._changes(before,after))),bulk=count>1)
+        journal.record(
+            area, record, title, label, dict(changes=list(history._changes(before, after))), bulk=count > 1
+        )
         return dict(message=label, count=count)

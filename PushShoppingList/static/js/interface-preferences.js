@@ -2,20 +2,28 @@
     "use strict";
     const config = document.getElementById("interfacePreferences");
     if (!config || window.interfaceFormats) return;
-    const {csrf, defaults, commands, reserved, preferences} = JSON.parse(config.textContent);
+    const {csrf, defaults, commands, reserved, preferences, guest, languages,
+        import_local_badges, import_local_appearance} = JSON.parse(config.textContent);
+    const theme = window.aiPantryTheme;
     const byId = id => document.getElementById(id);
     const form = byId("languagePreferences");
+    const formatKeys = ["language", "date", "time", "numbers"];
+    const panel = byId("settingsKeyboardShortcutsPanel");
+    const jobs = byId("jobActivitySection");
+    const jobKeys = Object.keys(defaults).filter(key => key.startsWith("job_activity_"));
+    const dialog = byId("shortcutDialog");
     const registry = Object.fromEntries(commands.flatMap(([, actions]) => actions));
     const mac = /Mac|iPhone|iPad/.test(navigator.platform);
     const mod = mac ? "Cmd" : "Ctrl";
     const alt = mac ? "Option" : "Alt";
     const display = chord => chord.replace("Mod", mod).replace("Alt", alt).split("+").join(" + ");
     let saving = false;
+    let savingFilters = null;
+    let queuedFilters = null;
 
     // Dates in forms, sort keys and stored data always retain their original values.
     function formats(options) {
         const fallback = "en-US";
-        const languages = Array.from(form?.elements.language.options || [], option => option.value);
         const language = options.language === "system"
             ? navigator.languages.find(code => languages.includes(code)) || fallback : options.language;
         const dateFormat = new Intl.DateTimeFormat(undefined, {dateStyle: "medium"});
@@ -65,41 +73,204 @@
     async function save(changes, container) {
         if (saving) return false;
         saving = true;
-        const note = container.querySelector(".pref-status");
-        const controls = [...container.querySelectorAll("button:enabled, select, input")];
+        const jobSave = jobs && container === jobs;
+        const report = (message, error) => {
+            if (container) return status(container.querySelector(".pref-status"), message, error);
+            if ("appearance" in changes) {
+                document.querySelectorAll("[data-appearance-status]").forEach(el => status(el, message, error));
+            }
+            if ("hide_ai_inferred_recipe_badges" in changes) {
+                document.querySelectorAll("[data-recipe-badge-status]").forEach(el => status(el, message, error));
+            }
+        };
+        const controls = [...document.querySelectorAll("[data-recipe-badge-toggle], [data-app-theme-choice]")];
+        if (container && !jobSave) controls.push(...container.querySelectorAll("button:enabled, select, input"));
         const focused = document.activeElement;
         controls.forEach(el => el.disabled = true);
-        status(note, "Saving…");
+        report("Saving…");
         try {
-            const response = await fetch(config.dataset.url, {
-                method: "POST", credentials: "same-origin",
+            const send = () => fetch(config.dataset.url, {
+                method: "POST", credentials: "same-origin", keepalive: true,
                 headers: {"Content-Type": "application/json", "Accept": "application/json", "X-CSRF-Token": csrf},
                 body: JSON.stringify({revision: preferences.revision, changes}),
             });
+            const revision = preferences.revision;
+            let response = await send();
+            // Filter changes contain only the edited fields. Retry once on the latest account revision.
+            if (jobSave && response.status === 409) {
+                await refreshPreferences();
+                if (preferences.revision > revision) response = await send();
+            }
             const result = await response.json();
             if (!response.ok || !result.preferences) {
-                status(note, result.error || "Couldn’t save changes. Try again.", true);
+                report(result.error || "Couldn’t save changes. Try again.", true);
+                if (response.status === 409) await refreshPreferences();
                 return false;
             }
-            Object.assign(preferences, result.preferences);
+            if (result.preferences.revision >= preferences.revision) Object.assign(preferences, result.preferences);
             window.dispatchEvent(new Event('preferences-saved'));
-            status(note, container.matches("dialog") ? "" : "Changes saved.");
+            report(jobSave ? (guest ? "Filters saved for this guest session." : "Filters saved to your account.") :
+                !container || container.matches("dialog") ? "" : "Changes saved.");
             return true;
         } catch {
-            status(note, "Couldn’t save changes. Check your connection and try again.", true);
+            report("Couldn’t save changes. Check your connection and try again.", true);
             return false;
         } finally {
             saving = false;
             controls.forEach(el => el.disabled = false);
             if (document.activeElement === document.body && controls.includes(focused)) focused.focus({preventScroll: true});
+            if (!jobSave) flushJobFilters();
         }
     }
 
-    if (form) {
+    // Keep the controls responsive while a previous filter or another preference is saving.
+    function currentJobFilters() {
+        return {...Object.fromEntries(jobKeys.map(key => [key, preferences[key]])), ...savingFilters, ...queuedFilters};
+    }
+    function syncJobFilters() {
+        jobs?.dispatchEvent(new CustomEvent("job-filters:sync", {detail: currentJobFilters()}));
+    }
+    async function flushJobFilters() {
+        if (saving || savingFilters || !queuedFilters) return;
+        savingFilters = queuedFilters;
+        queuedFilters = null;
+        await save(savingFilters, jobs);
+        savingFilters = null;
+        syncJobFilters();
+        flushJobFilters();
+    }
+    if (jobs) {
+        window.jobActivityPreferences = {
+            read: currentJobFilters,
+            save(changes) {
+                queuedFilters = {...queuedFilters, ...changes};
+                flushJobFilters();
+            },
+            refresh: refreshPreferences,
+        };
+    }
+
+    // Display options apply immediately, including in sections mounted during a save.
+    let pendingDisplay = {};
+    window.syncRecipeBadgeControls = () => {
+        const hidden = pendingDisplay.hide_ai_inferred_recipe_badges ?? preferences.hide_ai_inferred_recipe_badges;
+        document.documentElement.classList.toggle("show-ai-inferred-recipe-badges", !hidden);
+        document.querySelectorAll("[data-recipe-badge-toggle]").forEach(toggle => {
+            toggle.checked = hidden;
+            toggle.disabled = saving;
+        });
+    };
+    function syncDisplay() {
+        window.syncRecipeBadgeControls();
+        if (!guest) {
+            const appearance = pendingDisplay.appearance ?? preferences.appearance;
+            if (theme.getPreference() !== appearance) theme.setPreference(appearance, {persist: false});
+            else theme.syncControls();
+        }
+    }
+    async function saveDisplay(changes) {
+        if (saving) {
+            syncDisplay();
+            return false;
+        }
+        pendingDisplay = changes;
+        syncDisplay();
+        const saved = await save(changes);
+        pendingDisplay = {};
+        syncDisplay();
+        return saved;
+    }
+    window.setRecipeBadgesHidden = hidden => saveDisplay({hide_ai_inferred_recipe_badges: hidden});
+    document.addEventListener("change", event => {
+        if (event.target.matches?.("[data-recipe-badge-toggle]")) window.setRecipeBadgesHidden(event.target.checked);
+        if (!guest && event.target.matches?.("[data-app-theme-choice]:checked")) {
+            saveDisplay({appearance: event.target.value});
+        }
+    }, true);
+    function shortcutsChanged(next) {
+        return next.enabled !== preferences.enabled ||
+            Object.keys(registry).some(id => next.bindings[id] !== preferences.bindings[id]);
+    }
+    function applyAccountPreferences(next, preserveDraft = false) {
+        const updateShortcuts = shortcutsChanged(next);
+        const previous = {...preferences};
+        Object.assign(preferences, next);
+        syncDisplay();
+        if (jobKeys.some(key => preferences[key] !== previous[key])) syncJobFilters();
+        if (updateShortcuts) renderShortcuts();
+        if (formatKeys.some(key => preferences[key] !== previous[key])) {
+            applyFormats();
+            syncLanguageForm?.(preserveDraft ? previous : null);
+        }
+    }
+    window.addEventListener("history-preferences", event => applyAccountPreferences(event.detail));
+
+    // Recheck the signed-in session on return and while a second device is in use.
+    let refreshing;
+    function refreshPreferences() {
+        if (document.hidden) return;
+        if (!refreshing) refreshing = readPreferences().finally(() => { refreshing = null; });
+        return refreshing;
+    }
+    async function readPreferences() {
+        try {
+            const response = await fetch(config.dataset.url, {headers: {Accept: "application/json"}, cache: "no-store"});
+            if (!response.ok) return;
+            const next = await response.json();
+            if (next.csrf !== csrf || next.preferences.revision <= preferences.revision) return;
+            // Don't replace the binding being recorded. Recheck when the editor closes.
+            if (dialog?.open && shortcutsChanged(next.preferences)) {
+                dialog.addEventListener("close", refreshPreferences, {once: true});
+                return;
+            }
+            applyAccountPreferences(next.preferences, true);
+        } catch {
+            // Keep the current display when offline. The next refresh will retry.
+        }
+    }
+    if (!guest) {
+        const channel = "BroadcastChannel" in window ? new BroadcastChannel("ai-pantry-preferences") : null;
+        channel?.addEventListener("message", refreshPreferences);
+        window.addEventListener("preferences-saved", () => channel?.postMessage("saved"));
+        window.addEventListener("pageshow", event => { if (event.persisted) refreshPreferences(); });
+        document.addEventListener("visibilitychange", refreshPreferences);
+        window.addEventListener("online", refreshPreferences);
+        window.addEventListener("focus", () => {
+            if (jobs && !jobs.closest("[hidden]")) refreshPreferences();
+        });
+        setInterval(refreshPreferences, 60000);
+    }
+
+    // Import both legacy choices in one revision. Keep the public theme for signed-out pages.
+    async function initializeDisplay() {
+        const changes = {};
+        const key = "ai-pantry.hide-ai-inferred-recipe-badges." + document.body.dataset.userId;
+        try {
+            if (import_local_appearance) {
+                const stored = localStorage.getItem(theme.storageKey);
+                if (theme.values.includes(stored)) changes.appearance = stored;
+            }
+            if (import_local_badges && document.body.dataset.userId) {
+                const stored = localStorage.getItem(key);
+                if (stored === "0" || stored === "1") changes.hide_ai_inferred_recipe_badges = stored === "1";
+            }
+        } catch { /* The account preference also works with browser storage blocked. */ }
+        if (!Object.keys(changes).length) return syncDisplay();
+        if (await saveDisplay(changes) && "hide_ai_inferred_recipe_badges" in changes) {
+            try { localStorage.removeItem(key); } catch { /* The account now owns this choice. */ }
+        }
+    }
+    initializeDisplay();
+
+    const syncLanguageForm = form ? initLanguageForm() : null;
+    function initLanguageForm() {
         const note = form.querySelector(".pref-status");
         const submit = form.querySelector('[type="submit"]');
+        const useSaved = byId("useSavedLanguage");
         const fields = [...form.querySelectorAll("select")];
-        const draft = () => Object.fromEntries(fields.map(field => [field.name, field.value]));
+        const conflicts = new Set();
+        const edited = field => field.value !== preferences[field.name];
+        const draft = (source = fields) => Object.fromEntries(source.map(field => [field.name, field.value]));
         const fill = values => fields.forEach(field => field.value = values[field.name]);
         function preview() {
             const fmt = formats(draft());
@@ -110,28 +281,54 @@
             }
         }
         function changed() {
-            submit.disabled = fields.every(field => field.value === preferences[field.name]);
-            status(note, submit.disabled ? "" : "Unsaved changes");
+            for (const field of conflicts) {
+                if (!edited(field)) conflicts.delete(field);
+            }
+            submit.disabled = !fields.some(edited);
+            useSaved.hidden = !conflicts.size;
+            if (conflicts.size) {
+                const saved = [...conflicts].map(field => {
+                    const option = [...field.options].find(item => item.value === preferences[field.name]);
+                    return option.textContent;
+                });
+                status(note, "Another device saved " + saved.join(", ") + ". Choose which values to keep.");
+            }
+            else status(note, submit.disabled ? "" : "Unsaved changes");
             preview();
         }
-        fill(preferences);
-        window.addEventListener('history-preferences', event=>{
-            Object.assign(preferences,event.detail);
-            fill(preferences);
-            applyFormats();
+        function sync(previous) {
+            // Keep local edits in the preview, but use the saved formats everywhere else.
+            for (const field of fields) {
+                const key = field.name;
+                if (!previous || field.value === previous[key]) field.value = preferences[key];
+                else if (previous[key] !== preferences[key]) conflicts.add(field);
+            }
             changed();
-        });
-        changed();
+            if (submit.disabled) byId("settingsLanguagePanel").dispatchEvent(
+                new Event("editor-history-reset", {bubbles: true}));
+        }
+        sync();
         form.addEventListener("change", changed);
+        useSaved.onclick = () => {
+            for (const field of conflicts) field.value = preferences[field.name];
+            sync(preferences);
+        };
         byId("restoreLanguage").onclick = () => { fill(defaults); changed(); };
         form.onsubmit = async event => {
             event.preventDefault();
-            if (submit.disabled || !await save(draft(), form)) return;
+            if (submit.disabled) return;
+            if (!await save(draft(fields.filter(edited)), form)) {
+                submit.disabled = !fields.some(edited);
+                return;
+            }
+            conflicts.clear();
+            useSaved.hidden = true;
             submit.disabled = true;
             applyFormats();
         };
         byId("settingsLanguagePanel").addEventListener("preferences:show", preview);
         setInterval(() => { if (form.getClientRects().length) preview(); }, 30000);
+        return sync;
     }
 
     function keyChord(event) {
@@ -153,7 +350,6 @@
             hint.textContent = chord ? display(chord) : "";
         }
     }
-    updateSearchHint();
 
     function commandTarget(id) {
         if (id === "search") {
@@ -198,12 +394,10 @@
         }
     });
 
-    const panel = byId("settingsKeyboardShortcutsPanel");
-    if (!panel) return;
+    if (!panel) return updateSearchHint();
     const enabled = byId("shortcutsEnabled");
     const filter = byId("filterShortcuts");
     const list = byId("shortcutGroups");
-    const dialog = byId("shortcutDialog");
     const note = panel.querySelector(".pref-status");
     const error = dialog.querySelector(".pref-status");
     const preview = byId("shortcutPreview");
@@ -235,9 +429,10 @@
         byId("noShortcuts").hidden = Boolean(list.querySelector(".pref-row:not([hidden])"));
     }
 
-    function render() {
-        enabled.checked = preferences.enabled;
+    function renderShortcuts() {
         updateSearchHint();
+        if (!panel) return;
+        enabled.checked = preferences.enabled;
         list.replaceChildren();
         for (const [category, actions] of commands) {
             const group = element("section");
@@ -321,7 +516,7 @@
             : {enabled: defaults.enabled, bindings: defaults.bindings};
         if (!await save(changes, dialog)) return;
         dialog.close();
-        render();
+        renderShortcuts();
         status(note, editing ? "Shortcut saved." : "Default shortcuts restored.");
         const rowButton = list.querySelector('[data-edit="' + editing + '"]');
         (rowButton?.getClientRects().length ? rowButton : byId("restoreShortcuts")).focus({preventScroll: true});
@@ -333,9 +528,5 @@
         updateSearchHint();
     };
     byId("restoreShortcuts").onclick = () => openEditor(null);
-    window.addEventListener('history-preferences', event=>{
-        Object.assign(preferences,event.detail);
-        render();
-    });
-    render();
+    renderShortcuts();
 })();

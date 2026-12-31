@@ -217,7 +217,7 @@ def eligible(area):
         if area == "restaurants":
             return action == "edit"
         if request.endpoint == "product_bp.shopping_workspace":
-            return action in ("quantity", "edit", "selection_apply")
+            return action in ("quantity", "edit", "selection_apply", "price_apply")
         if request.endpoint == "product_bp.shopping_estimates":
             return action == "apply"
     return True
@@ -443,7 +443,7 @@ def capture(area, label, before, after, args):
         elif body.get("additions") and not body.get("changes"):
             additions = body["additions"]
             label = "Add " + (str(additions[0].get("name")) if len(additions)==1 else f"{len(additions)} items")
-        if body.get("action") == "selection_apply":
+        if body.get("action") in ("selection_apply", "price_apply"):
             label = g.shopping_selection_label
         if body.get("action") == "quantity":
             label = "Adjust package quantity"

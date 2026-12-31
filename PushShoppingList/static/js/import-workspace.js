@@ -11,6 +11,7 @@
     let busy = false;
     let recent = [];
     let loading = false;
+    let updateSuggestion;
 
     const start = page => page.querySelector("[data-import-start]");
     const mode = page => page.dataset.importMode;
@@ -23,6 +24,7 @@
 
     function checkLinks(page) {
         const field = page.querySelector("[data-import-urls]");
+        updateSuggestion?.();
         const urls = new Map();
         const invalid = [];
         let duplicates = 0;
@@ -141,8 +143,92 @@
         } else pick(page, "files");
     }
 
+    // Suggest a saved site only if every URL resolves to the same restaurant.
+    // A suggestion never changes the destination or links a cookbook by itself.
+    function siteMatch(field, sites) {
+        const lines = field?.value.trim().split(/\s+/);
+        if (!lines?.length || !sites) return;
+        let match;
+        for (const line of lines) {
+            let url;
+            try { url = new URL(line); } catch { return; }
+            if (!/^https?:$/.test(url.protocol) || url.username || url.password) return;
+            const item = sites[url.hostname.replace(/^www\./, "")];
+            if (!item?.id || (match && item.id !== match.id)) return;
+            match = item;
+        }
+        return match;
+    }
+
+    async function destinationChanged(destination) {
+        const page = activePage;
+        if (!page || !["menu", "menu-url"].includes(mode(page))) return;
+        const slot = page.querySelector("[data-import-destination]");
+        const viewer = document.body.dataset.viewerUserId;
+        const id = destination.cookbookId;
+        updateSuggestion = null;
+        slot?.querySelector(".im-restaurant")?.remove();
+        if (!slot || !id || !viewer || id === "unclassified") return;
+        const host = document.createElement("div");
+        host.className = "im-restaurant";
+        slot.append(host);
+        const url = "/api/cookbooks/" + encodeURIComponent(id) + "/restaurant?viewer_user_id=" + encodeURIComponent(viewer);
+        try {
+            const source = await (await cookbookRequest(url + "&view=import", "GET")).json();
+            if (!host.isConnected || source.system) return;
+            host.innerHTML = '<button type="button" class="im-link" hidden></button>' +
+                '<div class="im-line" hidden><button type="button" class="im-link"></button>' +
+                '<button type="button" class="im-link">Cancel</button></div><p role="status"></p>';
+            const [suggest, apply, cancel] = host.querySelectorAll("button");
+            const actions = apply.parentElement;
+            const status = host.querySelector("p");
+            const field = page.querySelector("[data-import-urls]");
+            const book = {...source, restaurantName:source.restaurant.name};
+            let draft;
+            const select = window.mobileCookbooks.restaurantField(host, book, (rid, changed) => {
+                draft = rid;
+                actions.hidden = !changed;
+                status.textContent = "";
+                apply.textContent = rid ? "Link to cookbook" : "Remove link";
+                updateSuggestion?.();
+            }, null);
+            host.prepend(host.querySelector(".cb-restaurant-field"));
+            updateSuggestion = () => {
+                const item = source.restaurantId ? {id:source.restaurantId, name:source.restaurant.name} :
+                    siteMatch(field, source.sites);
+                suggest.hidden = !actions.hidden || !!source.linkedId || !item?.name;
+                if (!suggest.hidden) {
+                    suggest.textContent = "Use " + item.name;
+                    suggest.onclick = () => select(item);
+                }
+            };
+            updateSuggestion();
+            cancel.onclick = () => destinationChanged(destination);
+            apply.onclick = async () => {
+                host.inert = true;
+                try {
+                    await cookbookRequest(url, draft ? "PUT" : "DELETE",
+                        JSON.stringify({restaurant_id:draft, previous_id:source.linkedId}));
+                    window.mobileCookbooks.invalidate();
+                    if (host.isConnected) {
+                        await destinationChanged(destination);
+                        showRecipeQuantityUpdatedMessage("", "", "", draft ? "Restaurant linked." : "Link removed.");
+                    }
+                } catch (error) {
+                    status.textContent = error.message;
+                    host.inert = false;
+                }
+            };
+        } catch (error) {
+            host.textContent = "Restaurant selection unavailable. You can still import the menu.";
+        }
+    }
+
     async function submit(page) {
         if (busy || start(page).disabled) return;
+        if (page.querySelector(".im-restaurant .im-line:not([hidden])")) {
+            return message(page, "Save or cancel the restaurant change before importing.", true);
+        }
         if (navigator.onLine === false) return message(page, "Reconnect to start your import.", true);
         const field = page.querySelector("[data-import-urls]");
         const urls = field ? checkLinks(page) : null;
@@ -153,6 +239,8 @@
         const controls = page.querySelectorAll("[data-import-replace], [data-import-remove], [data-import-paste], [data-import-urls], .recipe-import-cookbook-select");
         controls.forEach(control => control.disabled = true);
         page.setAttribute("aria-busy", "true");
+        const restaurant = page.querySelector(".im-restaurant");
+        if (restaurant) restaurant.inert = true;
         try {
             if (field) {
                 await startRecipeExtractionUrls(urls, {
@@ -178,6 +266,7 @@
             busy = false;
             controls.forEach(control => control.disabled = false);
             page.removeAttribute("aria-busy");
+            if (restaurant) restaurant.inert = false;
             if (activePage) updateButton(activePage);
         }
     }
@@ -296,13 +385,17 @@
         if (start(page)) bind(page);
     });
     window.importWorkspace = {
+        destinationChanged,
         open(page) {
             if (page === home) return refresh();
             activePage = page;
             page.querySelector("[data-import-destination]")?.append(importCookbookSelector());
+            destinationChanged(currentImportCookbookDestination());
             updateButton(page);
         },
         leave(page) {
+            updateSuggestion = null;
+            page.querySelector(".im-restaurant")?.remove();
             if (sheet.open) sheet.close();
             if (selected) releaseFile(page);
             const status = page.querySelector("[data-recipe-media-upload-status-mirror]");

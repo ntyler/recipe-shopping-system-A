@@ -64,10 +64,6 @@ href="{{ '/' if stores_route else '' }}#storeOptionsSection"
                     <li><a href="{{ '/' if stores_route else '' }}#priceComparisonPage" {% if not stores_route %}data-app-nav-link data-app-nav-action="app-page" data-app-page-target="priceComparisonPage" data-app-nav-target="priceComparisonPage"{% endif %}>Compare prices</a></li>
                     <li><a {{ store_settings_link() }}>Store link settings</a></li>
                 </ul>
-                <label class="stores-badge-option">
-                    <input type="checkbox" data-recipe-badge-scope="stores" checked>
-                    Hide AI-Inferred Recipe badges
-                </label>
             </article>
         </aside>
     </div>

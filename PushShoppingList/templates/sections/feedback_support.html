@@ -76,6 +76,9 @@
             {% for view, rows in [("mine", feedback_dashboard.my_feedback), ("admin", feedback_dashboard.admin_feedback)] %}
             {% if view == "mine" or staff %}
             <section data-desk-list="{{ view }}" aria-label="{{ 'Admin ticket queue' if view == 'admin' else 'My tickets' }}" {% if view == "admin" %}hidden{% endif %}>
+                {% if view == "admin" and feedback_dashboard.ai_panel %}
+                    {% include "sections/feedback_ai_settings.html" %}
+                {% endif %}
                 <div class="desk-filters">
                     <label class="desk-search">
                         {{ svg_icon("search") }}

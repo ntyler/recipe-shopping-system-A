@@ -45,6 +45,7 @@ EXPECTED_OPENAI_MODEL_ENV_VARS = {
     "OPENAI_STEP_IMAGE_MODEL",
     "OPENAI_RECIPE_TITLE_IMAGE_MODEL",
     "OPENAI_PANTRY_IMAGE_MODEL",
+    "OPENAI_SUPPORT_MODEL",
 }
 
 
@@ -122,6 +123,7 @@ def test_dashboard_includes_all_openai_model_environment_variables(monkeypatch, 
     assert rows["OPENAI_INGREDIENT_STORE_SECTION_MODEL"]["usage"]["href"] == "/admin/master-data/ingredients"
     assert rows["OPENAI_RECIPE_TITLE_IMAGE_MODEL"]["usage"]["title"] == "Recipe editor"
     assert rows["OPENAI_PANTRY_IMAGE_MODEL"]["usage"]["href"] == "/#pantryPage"
+    assert rows["OPENAI_SUPPORT_MODEL"]["usage"]["href"] == "/#settingsFeedbackPanel"
     assert all(row["usage"]["title"] for row in dashboard["rows"])
     assert all(row["usage"]["href"] for row in dashboard["rows"])
 

@@ -26,7 +26,7 @@ def _amount_key(name, text):
     return totals.key(text), ""
 
 
-def change_index(rows, inputs, record, scales):
+def change_index(rows, inputs, record, scales, *, records=None, recipe_key=None):
     """Compare recipe sources at the selected yield, never combined shopping totals."""
     from .shopping_selection import _direct_key
     edits = record.get("shopping_source_edits", {})
@@ -57,6 +57,8 @@ def change_index(rows, inputs, record, scales):
             labels[target] = row.get("display_name") or row["name"]
             live[target].append(s.get("quantity") or "")
     dirty.intersection_update(active)
+    if recipe_key is not None:
+        dirty.intersection_update({recipe_key})
     if not dirty:
         return {}
 
@@ -81,7 +83,8 @@ def change_index(rows, inputs, record, scales):
     direct = dirty.intersection(scales)
     if direct:
         from .product_selection_service import load_item_quantity_context
-        projection = dict(records=ingredients.load_recipe_ingredients(), urls=[active[k] for k in sorted(direct)])
+        projection = dict(records=ingredients.load_recipe_ingredients() if records is None else records,
+                          urls=[active[k] for k in sorted(direct)])
         document = dict(lists=[dict(id="current", contributions=list(meals.values()))])
         requested = [name for (key, _), name in names.items() if key in direct]
         for group in load_item_quantity_context(requested, for_shopping=True, projection=projection,
@@ -174,25 +177,51 @@ def _restore_lines(record, after, direct, meals):
             _insert(items, dict(name=name, section=suggestions[name]["section"]))
 
 
-def restore_one(record, after, key, matched, prior, change):
-    """Restore only this ingredient across all of the recipe's contributing sources."""
-    member = change["member"]
+def selection(body, changes):
+    """Resolve a reset against the versioned recipe snapshot, never client-supplied members."""
+    if body["operation"] == "reset":
+        return None  # Full recipe, including changes without a recoverable baseline.
+    if body["operation"] == "reset_selected":
+        ids = body.get("changes")
+        if (not isinstance(ids, list) or not ids or not all(isinstance(uid, str) and uid for uid in ids)
+                or len(set(ids)) != len(ids)):
+            raise ValueError("Select one or more ingredients to reset.")
+        requested = set(ids)
+        selected = {c["member"]: c for c in changes if c["id"] in requested}
+        if len(selected) != len(requested):
+            raise shop.Changed("The selected ingredients changed. Review the recipe and try again.")
+        return selected
+    if body["operation"] == "reset_category":
+        category = body.get("category")
+        if category not in ("added", "removed", "changed"):
+            raise ValueError("Choose added, removed or changed ingredients.")
+        selected = [c for c in changes if c["status"] == category]
+    else:
+        selected = [c for c in changes if c["id"] == body.get("change")]
+    if not selected:
+        raise shop.Changed("These ingredients changed. Review the recipe and try again.")
+    return {c["member"]: c for c in selected}
+
+
+def restore_selected(record, after, key, matched, prior, selected):
+    """Restore the selected ingredients together across all contributing sources."""
     edits = record.get("shopping_source_edits", {})
     for p in matched:
-        if not p.get("origin") and totals.identity(p["member"]) == member:
+        if not p.get("origin") and totals.identity(p["member"]) in selected:
             edits.pop(p["id"], None)
     for uid, edit in list(edits.items()):
-        if edit.get("recipe") == key and totals.identity(edit["member"]) == member:
+        if edit.get("recipe") == key and totals.identity(edit["member"]) in selected:
             del edits[uid]
-    if change["status"] == "added":
-        return  # The caller removed the shopping-only source through normal list cleanup.
+    members = {member for member, change in selected.items() if change["status"] != "added"}
+    if not members:
+        return  # The caller removed shopping-only sources through normal list cleanup.
 
     original = record.get("recipe_originals", {}).get(key, {})
     current = {c["id"]: c for c in record["contributions"] if not c.get("recipe_extra")
                and not c.get("added_by_user") and urls.normalize_recipe_url_key(c.get("recipe_url")) == key}
     restored = []
     for uid, meal in {**current, **original.get("meals", {})}.items():
-        wanted = [_original_item(i) for i in meal["items"] if totals.identity(i["name"]) == member]
+        wanted = [_original_item(i) for i in meal["items"] if totals.identity(i["name"]) in members]
         if not wanted:
             continue
         if uid not in current:
@@ -202,14 +231,15 @@ def restore_one(record, after, key, matched, prior, change):
         # changes and must not be scaled twice on the next servings edit.
         order = {i["id"]: n for n, i in enumerate(meal["items"])}
         items = current[uid]["items"]
-        items[:] = [i for i in items if totals.identity(i["name"]) != member] + deepcopy(wanted)
+        items[:] = [i for i in items if totals.identity(i["name"]) not in members] + deepcopy(wanted)
         items.sort(key=lambda i: order.get(i["id"], len(order)))
         restored.append(dict(items=wanted))
 
     direct = next((p["url"] for p in matched if not p.get("origin")), original.get("direct"))
-    names = [n for n in _direct_names(direct, prior) if totals.identity(n) == member] if direct else []
-    if not names and not restored:
-        names = [change["name"]]
+    names = [n for n in _direct_names(direct, prior) if totals.identity(n) in members] if direct else []
+    found = {totals.identity(n) for n in names}
+    found.update(totals.identity(i["name"]) for meal in restored for i in meal["items"])
+    names.extend(c["name"] for member, c in selected.items() if member in members and member not in found)
     _restore_lines(record, after, names, restored)
 
 

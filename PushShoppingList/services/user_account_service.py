@@ -623,6 +623,7 @@ def notification_preference_enabled(user, preference_key=""):
     return bool(preferences.get(preference_key, True))
 
 
+@_users_registry_write_lock()
 def ensure_user_ntfy_topic(user_id):
     payload = load_users()
     user = find_user_by_id_in_payload(payload, user_id)
@@ -710,6 +711,7 @@ def public_user(user):
         "admin_access_locked": owner_admin,
         "can_manage_admin_access": can_manage_admin_access(user),
         "two_factor_enabled": bool(two_factor.get("enabled")),
+        "two_factor_setup_pending": has_pending_two_factor_setup(user),
         "two_factor_backup_codes_remaining": backup_codes_remaining(two_factor) if two_factor.get("enabled") else 0,
     }
 
@@ -1910,13 +1912,27 @@ def two_factor_setup_confirmation_pending(user):
     )
 
 
+def has_pending_two_factor_setup(user):
+    setup = user.get("two_factor_setup") if isinstance(user, dict) else None
+    return isinstance(setup, dict) and bool(setup.get("secret")) and not two_factor_enabled(user)
+
+
+def is_current_two_factor_setup(user):
+    if not has_pending_two_factor_setup(user):
+        return False
+    if not has_request_context():
+        return True
+    setup_id = hashlib.sha256(user["two_factor_setup"]["secret"].encode()).hexdigest()
+    return secrets.compare_digest(setup_id, session.get("two_factor_setup_id", ""))
+
+
 def pending_two_factor_setup(user_id):
     user = find_user_by_id(user_id)
-    setup = user.get("two_factor_setup") if isinstance(user, dict) else None
-
-    if not isinstance(setup, dict) or not setup.get("secret"):
+    # Other sessions can see setup progress, but only the initiating session gets the QR/key.
+    if not is_current_two_factor_setup(user):
         return None
 
+    setup = user["two_factor_setup"]
     otpauth_uri = totp_uri(setup.get("secret", ""), user.get("username") or user.get("email"), ISSUER_NAME)
 
     return {
@@ -1928,6 +1944,7 @@ def pending_two_factor_setup(user_id):
     }
 
 
+@_users_registry_write_lock()
 def start_two_factor_setup(user_id):
     payload = load_users()
     user = find_user_by_id_in_payload(payload, user_id)
@@ -1938,6 +1955,9 @@ def start_two_factor_setup(user_id):
     if two_factor_enabled(user):
         return {"ok": False, "errors": ["Two-factor authentication is already enabled."]}
 
+    if has_pending_two_factor_setup(user):
+        return {"ok": False, "errors": ["Setup is already in progress. Finish or cancel it before starting again."]}
+
     secret = generate_totp_secret()
     user["two_factor_setup"] = {
         "secret": secret,
@@ -1945,6 +1965,9 @@ def start_two_factor_setup(user_id):
     }
     user["updated_at"] = now_iso()
     save_users(payload)
+    if has_request_context():
+        # Bind the signed session to this enrollment without putting the key in the cookie.
+        session["two_factor_setup_id"] = hashlib.sha256(secret.encode()).hexdigest()
 
     return {
         "ok": True,
@@ -1952,6 +1975,7 @@ def start_two_factor_setup(user_id):
     }
 
 
+@_users_registry_write_lock()
 def enable_two_factor(user_id, code):
     payload = load_users()
     user = find_user_by_id_in_payload(payload, user_id)
@@ -1963,8 +1987,8 @@ def enable_two_factor(user_id, code):
     if two_factor_enabled(user):
         return {"ok": False, "errors": ["Two-factor authentication is already enabled."]}
 
-    if not isinstance(setup, dict) or not setup.get("secret"):
-        return {"ok": False, "errors": ["Start two-factor setup before entering a verification code."]}
+    if not is_current_two_factor_setup(user):
+        return {"ok": False, "errors": ["Complete setup in the browser where you started it."]}
 
     if not verify_totp_code(setup["secret"], code):
         return {"ok": False, "errors": ["That authenticator code did not match. Try the current 6-digit code."]}
@@ -1982,10 +2006,13 @@ def enable_two_factor(user_id, code):
     user.pop("two_factor_setup", None)
     user["updated_at"] = now_iso()
     save_users(payload)
+    if has_request_context():
+        session.pop("two_factor_setup_id", None)
 
     return {"ok": True, "backup_codes": backup_codes, "user": public_user(user)}
 
 
+@_users_registry_write_lock()
 def cancel_two_factor_setup(user_id):
     payload = load_users()
     user = find_user_by_id_in_payload(payload, user_id)
@@ -1996,6 +2023,8 @@ def cancel_two_factor_setup(user_id):
     user.pop("two_factor_setup", None)
     user["updated_at"] = now_iso()
     save_users(payload)
+    if has_request_context():
+        session.pop("two_factor_setup_id", None)
     return {"ok": True}
 
 
@@ -2042,6 +2071,7 @@ def cancel_two_factor_sign_in():
     return {"ok": True}
 
 
+@_users_registry_write_lock()
 def disable_two_factor(user_id, password, code):
     payload = load_users()
     user = find_user_by_id_in_payload(payload, user_id)
@@ -2069,6 +2099,7 @@ def disable_two_factor(user_id, password, code):
     return {"ok": True, "user": public_user(user)}
 
 
+@_users_registry_write_lock()
 def regenerate_two_factor_backup_codes(user_id, password, code):
     payload = load_users()
     user = find_user_by_id_in_payload(payload, user_id)
@@ -2304,6 +2335,7 @@ def recipe_pdf_preferences(user_id, patch=None):
     return {"ok": True, "preferences": options, "revision": revision}, 200
 
 
+@_users_registry_write_lock()
 def update_notification_settings(
     user_id,
     enabled=None,
@@ -2318,20 +2350,26 @@ def update_notification_settings(
     if not user:
         return {"ok": False, "errors": ["Sign in again before editing notification settings."]}
 
+    if enabled is not None and not isinstance(enabled, bool):
+        return {"ok": False, "errors": ["Choose whether to enable notifications."]}
+    if preferences is not None:
+        if not isinstance(preferences, dict) or any(
+            key not in DEFAULT_NOTIFICATION_PREFERENCES or not isinstance(value, bool)
+            for key, value in preferences.items()
+        ):
+            return {"ok": False, "errors": ["Invalid notification preferences."]}
+        # A different device may have edited other categories since this panel opened.
+        merged = normalize_notification_preferences(user.get("notification_preferences"))
+        merged.update(preferences)
+        user["notification_preferences"] = merged
+
     if enabled is not None:
-        user["notifications_enabled"] = bool(enabled)
+        user["notifications_enabled"] = enabled
 
         if user["notifications_enabled"]:
             ensure_user_notification_topic_fields(user)
 
-    if isinstance(preferences, dict):
-        user["notification_preferences"] = normalize_notification_preferences(preferences)
-
     timestamp = now_iso()
-
-    if enabled is False:
-        for supported in SUPPORTED_NOTIFICATION_DEVICES:
-            upsert_notification_device(user, supported["key"], supported["name"], "Not Connected", timestamp)
 
     if browser_permission is not None:
         user["browser_notification_permission"] = str(browser_permission or "").strip().lower()
@@ -2362,6 +2400,7 @@ def update_notification_settings(
     return {"ok": True, "user": public_user(user)}
 
 
+@_users_registry_write_lock()
 def start_device_notification_subscription(user_id, device_type):
     payload = load_users()
     user = find_user_by_id_in_payload(payload, user_id)
@@ -2392,7 +2431,9 @@ def start_device_notification_subscription(user_id, device_type):
     }
 
 
-def record_notification_sent(user_id, timestamp=None):
+@_users_registry_write_lock()
+def record_notification_sent(user_id, timestamp=None, *, test=False):
+    # Delivery can take several seconds. Record it against the latest account settings.
     payload = load_users()
     user = find_user_by_id_in_payload(payload, user_id)
 
@@ -2400,9 +2441,12 @@ def record_notification_sent(user_id, timestamp=None):
         return
 
     timestamp = timestamp or now_iso()
+    if test:
+        user["last_test_notification"] = timestamp
     user["last_notification_sent"] = timestamp
     user["updated_at"] = timestamp
     save_users(payload)
+    return public_user(user)
 
 
 def send_user_notification(
@@ -2422,7 +2466,7 @@ def send_user_notification(
     if not notification_preference_enabled(user, preference_key):
         return {"ok": False, "skipped": True, "reason": "notifications_disabled"}
 
-    topic = notification_topic(user) or ensure_user_notification_topic_fields(user)
+    topic = notification_topic(user) or notification_topic(ensure_user_ntfy_topic(user_id))
     if not topic:
         return {"ok": False, "skipped": True, "reason": "missing_topic"}
 
@@ -2443,11 +2487,7 @@ def send_user_notification(
     except Exception:
         return {"ok": False, "error": "The notification could not be sent."}
 
-    timestamp = now_iso()
-    user["last_notification_sent"] = timestamp
-    user["updated_at"] = timestamp
-    save_users(payload)
-    return {"ok": True, "user": public_user(user)}
+    return {"ok": True, "user": record_notification_sent(user_id)}
 
 
 def send_test_notification(user_id):
@@ -2460,10 +2500,9 @@ def send_test_notification(user_id):
     if not notifications_enabled(user):
         return {"ok": False, "errors": ["Enable push notifications before sending a test notification."]}
 
-    topic = notification_topic(user)
-
+    topic = notification_topic(user) or notification_topic(ensure_user_ntfy_topic(user_id))
     if not topic:
-        topic = ensure_user_notification_topic_fields(user)
+        return {"ok": False, "errors": ["Unable to find a notification subscription."]}
 
     try:
         response = requests.post(
@@ -2476,12 +2515,7 @@ def send_test_notification(user_id):
     except Exception:
         return {"ok": False, "errors": ["The test notification could not be sent. Try again in a moment."]}
 
-    timestamp = now_iso()
-    user["last_test_notification"] = timestamp
-    user["last_notification_sent"] = timestamp
-    user["updated_at"] = timestamp
-    save_users(payload)
-    return {"ok": True, "user": public_user(user)}
+    return {"ok": True, "user": record_notification_sent(user_id, test=True)}
 
 
 def save_avatar_upload(upload, user_id):

@@ -61,7 +61,7 @@ const {screens}=JSON.parse(fs.readFileSync(0,"utf8"));
         assert.deepEqual(await columnPicker.locator("[data-column-choices] label").allTextContents(),
             ["Food restriction","Matching terms","Rule type","Profile behavior","Dietary profile","Applies to","Reason","Activation"]);
         assert.equal(await columnPicker.locator("[data-column-choices] input:checked").count(),8);
-        assert.ok(await columnPicker.getByRole("checkbox",{name:"Hide AI-Inferred Recipe badges"}).isChecked());
+        assert.equal(await columnPicker.getByRole("checkbox",{name:"Hide AI-Inferred Recipe badges"}).count(),0);
         assert.ok(await btn("show-all").isDisabled());
         await showColumn("terms").uncheck();
         await showColumn("independent").uncheck();

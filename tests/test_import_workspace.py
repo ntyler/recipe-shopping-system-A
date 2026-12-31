@@ -6,6 +6,7 @@ import pytest
 from flask import session
 
 from PushShoppingList.services import job_service as jobs
+from PushShoppingList.services import menu_store_service as menus
 from PushShoppingList.services import recipe_edit_service as recipes
 from PushShoppingList.services import user_account_service as accounts
 from test_ingredient_image_lightbox import run_browser
@@ -86,6 +87,11 @@ def test_menu_and_scan_history(imports):
 
 
 def test_import_workspace_in_browser(imports, rules_app):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        menus.save_menu_store({"restaurants": [
+            {"id": "pisco", "restaurant_name": "Pisco Mar", "restaurant_website_url": "https://www.example.com"},
+        ]})
     cookie = imports.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).with_name("browser") / "import_workspace.cjs"
     result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {

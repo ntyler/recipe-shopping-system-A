@@ -50,7 +50,7 @@
         const search = query.search.toLowerCase();
         for (const row of rows) {
             const match = (!list.dataset.account || row.dataset[list.dataset.by] === list.dataset.account) &&
-                ["status", "priority", "category", "agent"].every(key =>
+                ["status", "priority", "category", "agent", "routing"].every(key =>
                 !query[key] || query[key] === row.dataset[key]) &&
                 (!search || Array.from(row.querySelectorAll(".desk-reference, .desk-badge, .desk-row-main, .desk-preview p, .desk-preview dd"))
                     .some(field => field.textContent.toLowerCase().includes(search)));
@@ -67,6 +67,8 @@
         const empty = list.querySelector(".feedback-empty");
         empty.hidden = count > 0;
         empty.textContent = !rows.length ? "No tickets yet. Submit a ticket to start a conversation."
+            : query.routing === "human" && scope === "open" && !query.search && !query.status && !query.priority && !query.category && !query.agent
+                ? "No tickets need your attention."
             : scope === "open" && totals.closed ? "No open tickets found. Select Closed to see resolved and closed tickets."
             : "No tickets match these filters.";
         const unread = list.querySelectorAll(".desk-row:not([hidden]) .desk-unread:not([hidden])").length;
@@ -89,8 +91,11 @@
             toggle.setAttribute("aria-expanded", String(!refine.hidden));
         };
         const status = list.querySelector("[data-filter=status]");
+        const routing = list.querySelector("[data-filter=routing]");
         list.querySelectorAll("[data-scope]").forEach(button => {
             button.onclick = () => {
+                if (routing && routing.value && (routing.value === "ai-resolved") !== (button.dataset.scope === "closed"))
+                    routing.value = "";
                 if (status.value && statusScope(status.value) !== button.dataset.scope) {
                     status.value = "";
                 }
@@ -99,7 +104,13 @@
             };
         });
         list.addEventListener("input", event => {
+            if (!event.target.matches("[data-filter]")) return;
+            if (event.target === routing) {
+                status.value = "";
+                setScope(list, routing.value === "ai-resolved" ? "closed" : "open");
+            }
             if (event.target === status && status.value) {
+                if (routing) routing.value = "";
                 setScope(list, statusScope(status.value));
             }
             filter(list);
@@ -112,6 +123,43 @@
             list.querySelectorAll("[data-filter]").forEach(el => { el.value = el.dataset.filter === "sort" ? "desc" : ""; });
             filter(list);
         };
+    }
+
+    const config = queue?.querySelector("[data-config]");
+    if (config) {
+        const toggle = queue.querySelector("[data-support-toggle]");
+        toggle.onclick = () => {
+            config.hidden = !config.hidden;
+            toggle.setAttribute("aria-expanded", String(!config.hidden));
+        };
+        config.addEventListener("submit", async event => {
+            event.preventDefault();
+            const button = config.querySelector('[type="submit"]');
+            if (button.disabled) return;
+            const message = config.querySelector("[data-save-result]");
+            const data = new FormData(config);
+            const selected = config.elements.mode.selectedOptions[0].textContent;
+            button.disabled = true;
+            message.textContent = "Saving…";
+            try {
+                const response = await fetch(config.action, {method:"POST", headers, body:data});
+                const result = await response.json();
+                if (!result.ok) {
+                    message.textContent = result.errors.join(" ");
+                    return;
+                }
+                const mode = toggle.querySelector("[data-ai-mode]");
+                if (mode.textContent !== "Unavailable") {
+                    mode.textContent = selected;
+                    intake.querySelector("[data-ai-consent]").hidden = data.get("mode") === "off";
+                }
+                message.textContent = "Settings saved.";
+            } catch {
+                message.textContent = "Could not save settings. Please try again.";
+            } finally {
+                button.disabled = false;
+            }
+        });
     }
 
     // Preserve actual form nodes so drafts keep verified files. Private notes
@@ -397,6 +445,15 @@
             switchView(current);
             if (lastRow && !lastRow.hidden) lastRow.querySelector("[data-view-ticket]").focus();
             else tabs.find(tab => tab.dataset.deskTab === current)?.focus();
+        }
+        if (button.hasAttribute("data-use-draft")) {
+            thread.querySelector('[data-mode="reply"]').click();
+            const field = thread.querySelector('[data-compose="reply"] textarea');
+            if (!field.value || window.confirm("Replace your reply with the AI draft?")) {
+                field.value = thread.querySelector("[data-review-text]").textContent;
+                field.dispatchEvent(new Event("input", {bubbles:true}));
+                field.focus();
+            }
         }
         if (button.dataset.mode) {
             thread.querySelectorAll("[data-mode]").forEach(el =>

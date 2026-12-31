@@ -131,7 +131,10 @@ def test_protect_existing_lines_and_new_planner_contributions(client, monkeypatc
     shopping_list_service.save_items(["Sugar", "coffee"])
     first = add(client)
     assert first["added"] == ["corn"]
-    monkeypatch.setattr(history, "current_shopping_quantity_sources", lambda items: {"corn": [{"amount": 2}]})
+    monkeypatch.setattr(
+        history, "current_shopping_quantity_sources",
+        lambda items, *, document=None: {"corn": [{"amount": 2}]},
+    )
     assert move(client, first).status_code == 200
     assert shopping_list_service.load_items() == ["Sugar", "coffee", "corn"]
     assert move(client, first, "redo").status_code == 200

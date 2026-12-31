@@ -5,6 +5,15 @@
 {% set open = feedback.status != 'Closed' %}
 {% set can_reply = open and (staff or not feedback.can_reopen) %}
 
+{% macro agent_action(action, label, primary=false) %}
+<form method="post" data-manage action="{{ url_for('feedback_bp.update_feedback_admin_route' if staff else 'feedback_bp.support_action_route', feedback_id=ticket) }}">
+    <input type="hidden" name="csrf" value="{{ session.get('admin_csrf', '') }}">
+    <input type="hidden" name="action" value="{{ action }}">
+    <button type="submit" class="{{ 'desk-primary' if primary else 'desk-secondary' }}">{{ label }}</button>
+    <div class="desk-error" role="alert"></div>
+</form>
+{% endmacro %}
+
 {% macro composer(private=false) %}
 <form class="desk-compose" method="post" data-compose="{{ 'note' if private else 'reply' }}"
       action="{{ url_for('feedback_bp.update_feedback_admin_route' if staff else 'feedback_bp.add_feedback_comment_route', feedback_id=ticket) }}"
@@ -82,6 +91,25 @@
             <a class="desk-email" href="mailto:{{ feedback.support_public_email }}">{{ feedback.support_public_email }}</a>
         </details>
         <div class="desk-main">
+            {% if feedback.ai_followup or feedback.ai_state in ('active', 'escalated') %}
+            <div class="desk-routing" data-routing="{{ feedback.ai_state or 'available' }}">
+                <strong>{{ svg_icon("sparkles" if feedback.ai_followup else "user") }}
+                    {% if feedback.ai_state == "escalated" %}Escalated to human support
+                    {% elif feedback.ai_state == "active" %}AI support
+                    {% else %}AI may assist with your next message{% endif %}
+                </strong>
+                {% if staff %}
+                    {{ agent_action("takeover", "Take over ticket") }}
+                {% elif feedback.ai_followup or feedback.ai_state == "active" %}
+                    {{ agent_action("requested", "Request human support") }}
+                {% else %}
+                    <span class="desk-sub">The support team can see this conversation. You can add more details below.</span>
+                {% endif %}
+                {% if feedback.ai_followup and feedback.ai_state == "escalated" and not staff %}
+                <span class="desk-sub">AI may assist with new messages until a team member takes over.</span>
+                {% endif %}
+            </div>
+            {% endif %}
             <div class="desk-conversation-head">
                 <strong>Conversation</strong>
                 <button type="button" data-order aria-label="Show newest messages first">{{ svg_icon("sort") }} <span>Oldest first</span></button>
@@ -97,7 +125,7 @@
                         <div class="desk-author">
                             <span class="desk-avatar" aria-hidden="true">{{ msg.initials }}</span>
                             <strong>{{ msg.name }}</strong>
-                            <span class="desk-role">{{ 'Support Team' if msg.role == 'support' else 'Customer' }}</span>
+                            <span class="desk-role">{{ 'AI assistant' if msg.automated else 'Support Team' if msg.role == 'support' else 'Customer' }}</span>
                             <time data-local-time datetime="{{ msg.when }}">{{ msg.date }}</time>
                         </div>
                         <div class="desk-bubble">
@@ -111,6 +139,13 @@
                     {% endif %}
                 {% endfor %}
             </div>
+            {% if feedback.ai_state == "active" and not staff %}
+            <div class="desk-ai-feedback">
+                <span class="desk-sub">Did this solve your issue?</span>
+                {{ agent_action("resolve", "Yes, resolve ticket", true) }}
+                {{ agent_action("flagged", "Report incorrect answer") }}
+            </div>
+            {% endif %}
             {% if feedback.status == "Closed" or (feedback.can_reopen and not staff) %}
             <div class="desk-ended">
                 <strong>{{ 'This ticket is resolved.' if feedback.can_reopen else 'This ticket is closed.' }}</strong>

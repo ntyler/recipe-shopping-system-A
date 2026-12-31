@@ -234,7 +234,23 @@ def add_meal_plan_group(name):
         return group
 
 
-def update_meal_plan_group(group_id, name=_UNSET, *, archived=_UNSET):
+class FamilyEditConflict(Exception):
+    """Another session changed one of the fields being edited."""
+
+
+def _check_family_edit(record, expected, **changes):
+    # Compare only the edited fields under MEAL_PLAN_LOCK. A meal count or an
+    # unrelated profile change must not invalidate a portion or name edit.
+    if expected is _UNSET:
+        return
+    edits = {key: value for key, value in changes.items() if value is not _UNSET}
+    if not isinstance(expected, dict) or expected.keys() != edits.keys():
+        raise ValueError("Provide the original value of each edited field.")
+    if any(record[key] != expected[key] and record[key] != value for key, value in edits.items()):
+        raise FamilyEditConflict("Another device changed the same details. Review the latest values before saving.")
+
+
+def update_meal_plan_group(group_id, name=_UNSET, *, archived=_UNSET, expected=_UNSET):
     if name is _UNSET and archived is _UNSET:
         raise ValueError("Provide a group name or archived status to update.")
     if name is not _UNSET:
@@ -246,6 +262,7 @@ def update_meal_plan_group(group_id, name=_UNSET, *, archived=_UNSET):
         group = next((item for item in payload["groups"] if item["id"] == clean_text(group_id)), None)
         if not group:
             return None
+        _check_family_edit(group, expected, name=name, archived=archived)
         if name is not _UNSET:
             validate_unique_group_name(name, payload["groups"], group["id"])
             group["name"] = name
@@ -283,7 +300,7 @@ def add_meal_plan_member(name, *, first_name="", last_name="", default_portion=1
 
 
 def update_meal_plan_member(member_id, name=_UNSET, *, archived=_UNSET, first_name=_UNSET,
-                            last_name=_UNSET, default_portion=_UNSET, group_ids=_UNSET):
+                            last_name=_UNSET, default_portion=_UNSET, group_ids=_UNSET, expected=_UNSET):
     if all(value is _UNSET for value in (name, archived, first_name, last_name, default_portion, group_ids)):
         raise ValueError("Provide member details to update.")
     if name is not _UNSET:
@@ -303,6 +320,8 @@ def update_meal_plan_member(member_id, name=_UNSET, *, archived=_UNSET, first_na
             return None
         if group_ids is not _UNSET:
             group_ids = validate_member_group_ids(group_ids, payload["groups"], member["group_ids"])
+        _check_family_edit(member, expected, name=name, archived=archived, first_name=first_name,
+                           last_name=last_name, default_portion=default_portion, group_ids=group_ids)
         if name is not _UNSET:
             validate_unique_member_name(name, payload["members"], member["id"])
             member["name"] = name

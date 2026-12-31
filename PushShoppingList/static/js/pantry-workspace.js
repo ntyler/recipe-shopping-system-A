@@ -87,10 +87,6 @@
         let list = setting("view") === "list";
         let grouping = setting("group") || "";
         let confidence = setting("confidence") === "true";
-        const hideBadges = node("input");
-        hideBadges.type = "checkbox";
-        hideBadges.checked = setting("hide-ai-inferred-badge") !== "0";
-        hideBadges.onchange = () => remember("hide-ai-inferred-badge", hideBadges.checked ? "1" : "0");
         const selected = new Set();
         let anchorId = null;
         let press = null, heldButton = null;
@@ -1257,17 +1253,14 @@
             render(restore);
             if (tab === "ai") {
                 tool = key;
-                if (launch) openRecipeDiscovery({preset: key, showInferredBadges: !hideBadges.checked});
+                if (launch) openRecipeDiscovery({preset: key});
             }
             scroller.scrollTop = 0;
         }
         function more() {
             panel("Pantry tools");
-            const badgeOption = node("label", "Hide AI-Inferred Recipe badges", "pw-check");
-            badgeOption.prepend(hideBadges);
             body.append(btn("Manage Locations", locations),btn("Receipts & Images", () => receipts("history")),
-                btn("Move Bought Items to Pantry",bought),btn("Cook with AI",() => { close(); navigate("ai"); }),
-                badgeOption);
+                btn("Move Bought Items to Pantry",bought),btn("Cook with AI",() => { close(); navigate("ai"); }));
         }
         const commands = {
             add: () => edit(), receipts: () => receipts(), history: () => receipts("history"), locations, bought,

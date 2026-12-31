@@ -20,6 +20,226 @@ def reset_one(client, name, *, url=URL, view=None, status=200, token=None, selec
     return response
 
 
+def reset_category(client, category, *, view=None, status=200, selected="current"):
+    view = view or index(client)
+    body = dict(action="recipe_ingredient", operation="reset_category", category=category,
+                list=selected, url=URL, version=view["recipe_servings"][URL]["version"])
+    response = client.post(WORKSPACE, json=body, headers={"X-CSRF-Token": view["csrf"]})
+    assert response.status_code == status, response.json
+    return response
+
+
+def reset_selected(client, view, ids, *, status=200, selected="current"):
+    body = dict(action="recipe_ingredient", operation="reset_selected", changes=ids,
+                list=selected, url=URL, version=view["recipe_servings"][URL]["version"])
+    result = client.post(WORKSPACE, json=body, headers={"X-CSRF-Token": view["csrf"]})
+    assert result.status_code == status, result.json
+    return result
+
+
+def selected_recipe(view, url, *names):
+    info = view["recipe_servings"][url]
+    ids = {c["name"]: c["id"] for c in info["changes"]}
+    return dict(url=url, version=info["version"], changes=[ids[name] for name in names])
+
+
+def reset_across_recipes(client, view, recipes, *, status=200, selected="current"):
+    body = dict(action="recipe_ingredient", operation="reset_selections", list=selected, recipes=recipes)
+    result = client.post(WORKSPACE, json=body, headers={"X-CSRF-Token": view["csrf"]})
+    assert result.status_code == status, result.json
+    return result
+
+
+def test_reset_across_recipes_validates_all_selections_and_undoes_together(rules_app, library):
+    change(library, dict(url=URL, action="add"), dict(url=OTHER, action="add"))
+    set_servings(library, URL, 8)
+    ingredient(library, URL, "potato", "quantity", value="1")
+    ingredient(library, URL, "crema", "quantity", value="3 cups")
+    ingredient(library, OTHER, "potato", "quantity", value="3")
+    ingredient(library, OTHER, "milk", "remove")
+    ingredient(library, URL, "mint", "add", value="1 cup")
+    ingredient(library, OTHER, "mint", "add", value="2 cups")
+    view = index(library)
+    before = amounts(library)
+    first = selected_recipe(view, URL, "potato", "mint")
+    second = selected_recipe(view, OTHER, "milk", "mint")
+    reset_across_recipes(library, view, [], status=400)
+    reset_across_recipes(library, view, [first, first], status=400)
+    reset_across_recipes(library, view, [first, second], selected="weekend", status=400)
+    reset_across_recipes(library, view, [first, dict(second, version="stale")], status=409)
+    reset_across_recipes(library, view, [first, dict(second, changes=first["changes"])], status=409)
+    assert amounts(library) == before
+    assert changes(index(library)) == changes(view)
+    receipt = reset_across_recipes(library, view, [first, second])
+    assert "4 selected ingredients across 2 recipes" in receipt.json["message"]
+    expected = {"potato": "11", "crema": "3 cups", "milk": "1 cup"}
+    assert amounts(library) == expected
+    after = index(library)
+    assert set(changes(after)) == {"crema"}
+    assert set(changes(after, OTHER)) == {"potato"}
+    assert after["recipe_servings"][URL]["servings"] == 8
+    reverse(library, receipt)
+    assert amounts(library) == before
+    for url in (URL, OTHER):
+        assert changes(index(library), url) == changes(view, url)
+    reverse(library, receipt, "redo")
+    assert amounts(library) == expected
+
+
+def test_reset_across_recipes_removes_last_additions_and_restores_membership(library):
+    change(library, dict(url=URL, action="add"), dict(url=OTHER, action="add"))
+    for url, item in [(URL, "crema"), (OTHER, "milk")]:
+        ingredient(library, url, "mint", "add", value="1 cup")
+        ingredient(library, url, "potato", "remove")
+        ingredient(library, url, item, "remove")
+    view = index(library)
+    receipt = reset_across_recipes(library, view, [selected_recipe(view, url, "mint") for url in (URL, OTHER)])
+    assert not amounts(library)
+    assert not index(library)["recipe_servings"]
+    reverse(library, receipt)
+    assert amounts(library) == {"mint": "2 cups"}
+    restored = index(library)
+    for url in (URL, OTHER):
+        assert changes(restored, url) == changes(view, url)
+    reverse(library, receipt, "redo")
+    assert not amounts(library)
+
+
+def test_reset_selection_mixes_changes_and_rejects_partial_or_stale_requests(rules_app, library):
+    change(library, dict(url=URL, action="add"), dict(url=OTHER, action="add"))
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        original = edit.load_recipe_output(URL)
+    set_servings(library, URL, 8)
+    ingredient(library, OTHER, "potato", "quantity", value="3")
+    ingredient(library, URL, "potato", "quantity", value="1")
+    ingredient(library, URL, "crema", "remove")
+    ingredient(library, URL, "milk", "add", value="1/2 cup")
+    ingredient(library, URL, "mint", "add", value="1 cup")
+    view = index(library)
+    before = amounts(library)
+    ids = {c["name"]: c["id"] for c in view["recipe_servings"][URL]["changes"]}
+    other_id = view["recipe_servings"][OTHER]["changes"][0]["id"]
+    for invalid in ([], ids["milk"], [ids["milk"], ids["milk"]], [None]):
+        reset_selected(library, view, invalid, status=400)
+    reset_selected(library, view, [ids["milk"], other_id], status=409)
+    reset_selected(library, view, [ids["milk"]], selected="weekend", status=400)
+    assert amounts(library) == before
+    assert changes(index(library)) == changes(view)
+    saved = reset_selected(library, view, [ids["potato"], ids["crema"], ids["milk"]])
+    reset_selected(library, view, [ids["mint"]], status=409)
+    after = index(library)
+    assert changes(after) == {"mint": ("added", "")}
+    assert changes(after, OTHER) == changes(view, OTHER)
+    assert after["recipe_servings"][URL]["servings"] == 8
+    restored = {"potato": "11", "crema": "2 cups", "milk": "1 cup", "mint": "1 cup"}
+    assert amounts(library) == restored
+    reverse(library, saved)
+    assert amounts(library) == before
+    assert changes(index(library)) == changes(view)
+    reverse(library, saved, "redo")
+    assert amounts(library) == restored
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert edit.load_recipe_output(URL) == original
+
+
+def test_reset_selected_meal_items_preserves_unselected_changes_in_same_category(rules_app, library):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        shopping.save_items(["potato", "onion", "garlic"])
+        meal = dict(id="meal:first", recipe_url=URL, recipe_name="Soup", servings=4, items=[
+            dict(id="potato", name="potato", quantity="3"),
+            dict(id="onion", name="onion", quantity="1"),
+            dict(id="garlic", name="garlic", quantity="2 cloves")])
+        plans._save(dict(lists=[dict(id="current", name="Current", checked={}, contributions=[meal])]))
+    ingredient(library, URL, "onion", "remove")
+    ingredient(library, URL, "potato", "quantity", value="1")
+    ingredient(library, URL, "garlic", "quantity", value="3 cloves")
+    set_servings(library, URL, 8, version=index(library)["recipe_servings"][URL]["version"])
+    view = index(library)
+    ids = [c["id"] for c in view["recipe_servings"][URL]["changes"] if c["name"] != "garlic"]
+    reset_selected(library, view, ids)
+    assert changes(index(library)) == {"garlic": ("changed", "4 cloves")}
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        current, = plans.load_shopping_plans()["lists"]
+        assert [i["quantity"] for i in current["contributions"][0]["items"]] == ["6", "2", "6 cloves"]
+    reset_one(library, "garlic")
+    assert not changes(index(library))
+
+
+def test_category_reset_keeps_other_changes_and_has_one_undo(rules_app, library):
+    change(library, dict(url=URL, action="add"), dict(url=OTHER, action="add"))
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        original = edit.load_recipe_output(URL)
+    ingredient(library, OTHER, "potato", "quantity", value="3")
+    set_servings(library, URL, 8)
+    ingredient(library, URL, "potato", "remove")
+    ingredient(library, URL, "potato", "add", value="2")
+    ingredient(library, URL, "crema", "quantity", value="1 cup")
+    ingredient(library, URL, "milk", "add", value="1/2 cup")
+    ingredient(library, URL, "mint", "add", value="1 cup")
+    view = index(library)
+    before = amounts(library)
+    assert before == {"potato": "5", "crema": "1 cup", "milk": "1 1/2 cups", "mint": "1 cup"}
+    reset_category(library, "all", view=view, status=400)
+    reset_category(library, "changed", view=view, selected="weekend", status=400)
+    reset_category(library, "removed", view=view, status=409)
+    assert amounts(library) == before
+    saved = reset_category(library, "changed", view=view)
+    reset_category(library, "added", view=view, status=409)
+    restored = {"potato": "11", "crema": "2 cups", "milk": "1 1/2 cups", "mint": "1 cup"}
+    assert amounts(library) == restored
+    assert changes(index(library)) == {"milk": ("added", ""), "mint": ("added", "")}
+    reverse(library, saved)
+    assert amounts(library) == before
+    assert changes(index(library)) == changes(view)
+    reverse(library, saved, "redo")
+    assert amounts(library) == restored
+    reset_category(library, "added")
+    assert amounts(library) == {"potato": "11", "crema": "2 cups", "milk": "1 cup"}
+    final = index(library)
+    assert not changes(final) and list(changes(final, OTHER)) == ["potato"]
+    assert final["recipe_servings"][URL]["servings"] == 8
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert edit.load_recipe_output(URL) == original
+
+
+def test_category_restores_scaled_removed_meal_items_without_touching_other_edits(rules_app, library):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        shopping.save_items(["potato", "onion", "garlic"])
+        first = dict(id="meal:first", recipe_url=URL, recipe_name="Soup", servings=2, items=[
+            dict(id="potato", name="potato", quantity="3"),
+            dict(id="onion", name="onion", quantity="1")])
+        second = dict(id="meal:second", recipe_url=URL, recipe_name="Soup", servings=2,
+                      items=[dict(id="garlic", name="garlic", quantity="2 cloves")])
+        weekend = dict(id="weekend", name="Weekend", contributions=[first], checked={})
+        plans._save(dict(workspace=dict(list="weekend"), lists=[
+            dict(id="current", name="Current", checked={}, contributions=[first, second]), weekend]))
+    ingredient(library, URL, "onion", "remove")
+    ingredient(library, URL, "garlic", "remove")
+    ingredient(library, URL, "potato", "quantity", value="1")
+    ingredient(library, URL, "mint", "add", value="1 cup")
+    set_servings(library, URL, 8, version=index(library)["recipe_servings"][URL]["version"])
+    saved = reset_category(library, "removed")
+    assert changes(index(library)) == {"potato": ("changed", "6"), "mint": ("added", "")}
+    assert library.get(WORKSPACE).json["active"] == "weekend"
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        current, other = plans.load_shopping_plans()["lists"]
+        assert other == weekend
+        assert {i["name"]: i["quantity"] for c in current["contributions"] for i in c["items"]} == {
+            "potato": "2", "onion": "2", "garlic": "4 cloves", "mint": "2 cups"}
+    reverse(library, saved)
+    assert set(changes(index(library))) == {"potato", "mint", "onion", "garlic"}
+    reset_category(library, "added")
+    assert set(changes(index(library))) == {"potato", "onion", "garlic"}
+
+
 def test_individual_changes_at_selected_yield_keep_other_edits_and_shared_amounts(rules_app, library):
     change(library, dict(url=URL, action="add"), dict(url=OTHER, action="add"))
     with rules_app.test_request_context("/"):
@@ -142,3 +362,18 @@ def test_undoing_last_addition_leaves_a_clean_recipe_for_next_time(rules_app, li
     change(library, dict(url=URL, action="add"))
     assert amounts(library) == {"potato": "4", "crema": "1 cup"}
     assert not changes(index(library))
+
+
+def test_reset_added_when_only_additions_remain_can_be_undone(library):
+    change(library, dict(url=URL, action="add"), dict(url=OTHER, action="add"))
+    ingredient(library, URL, "mint", "add", value="1 cup")
+    ingredient(library, URL, "milk", "add", value="1 cup")
+    ingredient(library, URL, "potato", "remove")
+    ingredient(library, URL, "crema", "remove")
+    view = index(library)
+    saved = reset_category(library, "added", view=view)
+    assert URL not in index(library)["recipe_servings"]
+    assert amounts(library) == {"potato": "4", "milk": "1 cup"}
+    reverse(library, saved)
+    assert changes(index(library)) == changes(view)
+    assert amounts(library) == {"potato": "4", "milk": "2 cups", "mint": "1 cup"}

@@ -6,7 +6,7 @@ window.RecipeSelection = (() => {
             .some(el => el !== host && el.getClientRects().length);
     }
 
-    function bind(pane, {cards, links, enabled, active, start, toggle, cancel, signal, host, scroller}) {
+    function bind(pane, {cards, links, enabled, active, start, toggle, range, cancel, signal, host, scroller}) {
         if (!pane) return () => {};
         function selectionCard(target) {
             if (!(target instanceof Element)) return;
@@ -72,7 +72,8 @@ window.RecipeSelection = (() => {
             if (!card) return;
             event.preventDefault();
             event.stopPropagation();
-            toggle(card);
+            if (event.shiftKey && range) range(card);
+            else toggle(card);
         }, capture);
         document.addEventListener("keydown", event => {
             if (event.key === "Escape") cancelPress();

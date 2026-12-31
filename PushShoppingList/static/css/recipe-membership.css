@@ -62,18 +62,43 @@
         & .rl-review-meta span:empty { display:none; }
         & [data-caption] { margin-right:2px; }
         & [data-yield]:not(:empty) + [data-portions] { flex-basis:100%; }
-        & .rl-review-lines[inert] { opacity:.55; }
-        & :is(header button,.rl-more-actions,.rl-cart-stepper button) {
+        & .rl-scale-count { white-space:nowrap; }
+        & [data-cart-scale] {
+            anchor-name:--cart-scale;
+            display:inline-block; vertical-align:middle;
+            min-height:26px; padding:0 5px; margin:0; border:0; border-radius:6px;
+            font:inherit; font-weight:700; color:var(--green); background:var(--tint);
+        }
+        & [data-cart-scale] svg { display:inline-block; vertical-align:-.15em; width:12px; height:12px; }
+        & [data-cart-scale]:focus-visible { outline-offset:-2px; }
+        & [data-cart-scale]:disabled {
+            min-height:0; padding:0; background:transparent; color:inherit; font-weight:inherit;
+            opacity:1; cursor:default; vertical-align:baseline;
+        }
+        & [data-cart-scale]:disabled svg { display:none; }
+        & .rl-scale-presets {
+            padding:5px; border:var(--line); border-radius:12px; color:var(--ink);
+            background:var(--panel); box-shadow:0 5px 20px #0003; font-size:14px;
+            &:popover-open { display:flex; gap:3px; }
+            @supports (top:anchor(bottom)) {
+                position-anchor:--cart-scale; inset:calc(anchor(bottom) + 6px) 0 auto; margin:0 auto;
+            }
+            & button { min-width:44px; min-height:44px; padding:6px; border-color:transparent; }
+            & button:hover { background:var(--tint); }
+            & button[aria-pressed=true] { color:var(--green); background:var(--tint); border-color:var(--green); }
+        }
+        & :is(header > button,.rl-more-actions,.rl-cart-stepper button) {
             display:grid; place-items:center; flex:none; width:44px; height:44px; min-height:44px;
             background:transparent; color:var(--ink); border:0; border-radius:9px; margin:0; padding:0;
         }
-        & header button { margin-right:-10px; }
-        & header :is(button,.rl-more-actions) svg { width:21px; height:21px; }
+        & header > button { margin-right:-10px; }
+        & header > :is(button,.rl-more-actions) svg { width:21px; height:21px; }
         & .rl-more-actions { position:relative; margin-right:-10px; }
         /* Keep the native picker and keyboard navigation behind the compact More icon. */
         & .rl-more-actions select { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; font-size:16px; }
         & .rl-more-actions:focus-within, & summary:focus-visible { outline:2px solid var(--green); outline-offset:-2px; }
-        & :is(header button,.rl-more-actions,.rl-cart-stepper button,summary):hover { background:var(--tint); }
+        & :is(header > button,.rl-more-actions,.rl-cart-stepper button,summary):hover { background:var(--tint); }
+        & .rl-review-lines[inert] { opacity:.55; }
         & .rl-review-body {
             overflow:auto; overscroll-behavior:contain; min-height:0; padding:16px var(--gutter);
             background:var(--soft);
@@ -102,13 +127,64 @@
         }
         & .rl-ingredient-tools small { margin:0; }
         & .rl-ingredient-tools button { min-height:44px; font-size:14px; }
+        & .rl-reset-groups:not(:empty) { margin-top:6px; border-top:var(--line); }
+        & .rl-reset-groups > small { font-weight:600; margin-top:10px; }
+        & .rl-reset-overview {
+            display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; column-gap:6px;
+        }
+        & .rl-reset-visibility { display:flex; align-items:center; gap:3px; margin-left:-6px; }
+        & .rl-reset-visibility::before { content:""; border-left:var(--line); height:14px; }
+        & .rl-reset-visibility button:first-child { order:-1; }
+        & .rl-reset-overview .rl-select-group {
+            display:flex; align-items:center; gap:8px; cursor:pointer; margin:0; padding-right:6px;
+            min-height:44px; font-size:13px; font-weight:600; color:var(--green);
+        }
+        & :is(.rl-reset-heading,.rl-reset-options > div) {
+            display:flex; align-items:center; gap:6px;
+        }
+        & .rl-reset-heading:not(:first-of-type) { border-top:var(--line); }
+        & .rl-reset-groups button:not(.rl-primary), & .rl-removed button {
+            padding:6px; background:none; color:var(--green); border:0; font-size:13px;
+        }
+        & .rl-reset-groups button.rl-reset-toggle {
+            flex:1; justify-content:flex-start; padding-inline:0 4px; color:var(--ink); font-size:14px;
+        }
+        & .rl-reset-toggle svg { color:var(--muted); transform:rotate(-90deg); }
+        & .rl-reset-toggle[aria-expanded=true] svg { transform:none; }
+        & .rl-reset-toggle small { color:var(--green); font-size:12px; }
+        & .rl-reset-groups button:not(.rl-primary):enabled:hover { background:var(--tint); }
+        & .rl-reset-groups button:disabled { color:var(--muted); opacity:.7; }
+        @media (max-width:365px) {
+            & .rl-reset-overview .rl-select-group, & .rl-reset-visibility button:not(.rl-primary) {
+                font-size:12px; padding-inline:3px;
+            }
+            & .rl-reset-visibility { margin-left:-3px; }
+        }
+        & .rl-reset-options { background:var(--soft); border-radius:9px; margin:0 0 8px; }
+        & .rl-reset-options > div { padding-inline:10px 5px; border-radius:8px; }
+        & .rl-reset-options > div + div { border-top:var(--line); }
+        & .rl-reset-options > div:has(:checked) { background:var(--tint); }
+        & .rl-reset-options label {
+            display:flex; align-items:center; flex:1; min-width:0; gap:10px; cursor:pointer;
+            margin:0; padding:8px 5px 8px 0; min-height:48px; font-size:14px; color:var(--ink);
+        }
+        @media (max-height:600px) {
+            & .rl-reset-options > div label { padding-block:5px; }
+        }
+        & .rl-reset-options .rl-select-group {
+            min-height:44px; padding:0 10px; border-bottom:var(--line);
+            font-size:13px; font-weight:600; color:var(--green);
+        }
+        & .rl-reset-groups input {
+            flex:none; width:19px; height:19px; margin:0; cursor:pointer; accent-color:var(--app-primary);
+        }
+        & .rl-reset-options label > small { max-width:42%; margin-left:auto; text-align:right; }
         & .rl-add-ingredient {
             flex:none; color:var(--green); background:var(--tint); border:0;
             padding:8px 11px; font-weight:650;
         }
         & .rl-add-ingredient::before { content:"+"; font-size:20px; font-weight:400; }
         & .rl-removed > div { border-top:var(--line); margin-top:6px; font-size:13px; }
-        & .rl-removed button { background:none; border:0; color:var(--green); }
         & .rl-ingredient-form {
             display:grid; grid-template-columns:minmax(0,1.35fr) minmax(0,1fr); gap:10px;
             margin:0; padding:6px 0; font-size:13px;
@@ -154,10 +230,11 @@
         & .rl-total-editor small { grid-column:1/-1; margin:0; }
         & .rl-total-editor small:empty, & .rl-removing :is(.rl-total-editor,.rl-edit-hint) { display:none; }
         & .rl-total-editor .rl-undo-total { justify-self:start; border:0; background:none; color:var(--green); padding-inline:0; }
-        & .rl-total-editor .rl-remove-ingredient {
-            grid-column:1/-1; justify-self:start; padding-inline:0; border:0; color:var(--app-danger);
-            background:none; font-size:13px;
+        & .rl-ingredient-actions { grid-column:1/-1; display:flex; flex-wrap:wrap; justify-content:space-between; gap:0 10px; }
+        & .rl-ingredient-actions button, & .rl-ingredient-tools .rl-reset-recipe {
+            padding-inline:0; border:0; color:var(--green); background:none; font-size:13px;
         }
+        & .rl-ingredient-actions .rl-remove-ingredient { color:var(--app-danger); }
         @media (max-width:365px) {
             & .rl-total-editor { gap:8px; }
             & .rl-total-editor button { padding-inline:9px; }
@@ -170,6 +247,11 @@
         & footer { justify-content:flex-end; border-top:var(--line); padding-bottom:max(16px,env(safe-area-inset-bottom)); }
         & [role=status]:not(:empty) + footer { border-top:0; padding-top:0; }
         & footer > button { min-height:46px; font-size:14px; }
+        & footer > :is([data-clear-resets],[data-reset-selected]) { display:none; }
+        &:has(.rl-ingredient-tools:not([inert],[hidden]) .rl-reset-groups:not([hidden])) footer:has([data-reset-selected]:not([hidden])) {
+            & > :is([data-close],[data-apply],[data-open-list]) { display:none; }
+            & > :is([data-clear-resets],[data-reset-selected]) { display:inline-flex; }
+        }
         & footer .rl-primary { flex:1; font-weight:650; }
         & footer .rl-primary:enabled:hover { background:var(--app-primary-hover); }
         & .rl-quantity { display:flex; gap:10px; align-items:center; flex:none; }
@@ -188,6 +270,9 @@
             & header { gap:8px; }
             & h3 { font-size:17px; }
             & header img { width:44px; height:44px; margin:0; }
+            & .rl-review-meta { font-size:12px; column-gap:4px; }
+            & [data-yield] { display:none; }
+            & [data-cart-scale] { padding-inline:3px; }
             & footer { gap:6px; padding-top:10px; align-items:flex-end; }
             & footer > button { font-size:13px; padding-inline:7px; }
             & .rl-quantity { flex-direction:column; gap:3px; }
@@ -197,11 +282,12 @@
         }
         @media (max-width:365px) {
             &[open] { --gutter:12px; }
+            & header { gap:4px; }
             & header img { width:40px; height:40px; }
-            & .rl-review-meta { font-size:12px; }
             & .rl-line-amount { gap:3px; }
             & .rl-cart-stepper input { width:38px; }
             & footer > button { padding-inline:4px; }
+            & footer [data-reset-selected] { font-size:12px; padding-inline:2px; }
         }
         @media (max-height:480px) {
             &[open] { max-height:100dvh; }

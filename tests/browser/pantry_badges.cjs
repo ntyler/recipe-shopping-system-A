@@ -7,7 +7,7 @@ module.exports = async ({page, root, panel}) => {
     const badges = cards.getByText("AI-inferred", {exact: true});
 
     await root.locator("[data-pw=more]").tap();
-    assert.ok(await checkbox.isChecked());
+    assert.equal(await checkbox.count(), 0);
     if (process.env.RECIPE_SCREENSHOTS) await page.screenshot({
         path: process.env.RECIPE_SCREENSHOTS + "/pantry-badges.png", animations: "disabled"
     });
@@ -15,16 +15,15 @@ module.exports = async ({page, root, panel}) => {
     await root.locator(".pw-choices [data-pw=cook]").tap();
     await cards.getByText("Lime pie", {exact: true}).waitFor();
     assert.equal(await cards.locator(".rd-match:visible").count(), 3);
-    assert.equal(await badges.count(), 0);
+    assert.equal(await cards.locator(".rd-inferred:visible").count(), 0);
 
     await discovery.locator("[data-rd=close]").tap();
     await root.locator("[data-tab=all]").tap();
     await root.locator("[data-pw=more]").tap();
-    await checkbox.uncheck();
+    await page.evaluate(() => setRecipeBadgesHidden(false));
     await panel.locator("[data-pw=close]").tap();
     await page.reload();
     await root.locator("[data-pw=more]").tap();
-    assert.ok(!await checkbox.isChecked());
     await panel.getByText("Cook with AI", {exact: true}).tap();
     await root.locator("[data-pw=suggestions]").tap();
     await badges.first().waitFor();

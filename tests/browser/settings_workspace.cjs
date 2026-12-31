@@ -85,6 +85,7 @@ const base = process.argv[2];
         await job.waitFor();
         await page.reload();
         await expectSection("job-activity");
+        const initialTheme = await page.evaluate(() => window.aiPantryTheme.getPreference());
         for (const [width,theme] of [[320,"light"], [390,"dark"], [1024,"light"], [1440,"dark"]]) {
             await page.setViewportSize({width,height:900});
             await page.evaluate(mode => window.aiPantryTheme.setPreference(mode),theme);
@@ -206,6 +207,8 @@ const base = process.argv[2];
         await returnToMenu();
         assert.ok(Math.abs(await region.evaluate(e => e.scrollTop) - position) <= 1);
         assert.deepEqual(documents, []);
+        // The viewport checks previewed themes in this tab without saving an account preference.
+        await page.evaluate(theme => window.aiPantryTheme.setPreference(theme), initialTheme);
         const legal = [["terms", "/terms"], ["privacy-policy", "/privacy"]];
         const documentBody = article => article.evaluate(el => {
             const copy = el.cloneNode(true);

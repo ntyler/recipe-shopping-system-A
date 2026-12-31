@@ -10,7 +10,9 @@
 
 <section id="settingsKeyboardShortcutsPanel" class="settings-panel pref-panel"
          data-settings-panel="keyboard-shortcuts" hidden>
-    {{ preference_heading("Keyboard Shortcuts", "Choose which keys open search, navigate AI Pantry, and start common tasks.") }}
+    {{ preference_heading("Keyboard Shortcuts",
+        "Choose which keys open search, navigate AI Pantry, and start common tasks." if is_guest_demo else
+        "Your shortcut settings sync across devices signed in to your account.") }}
     <div class="pref-toolbar">
         <label class="pref-switch">
             <input type="checkbox" role="switch" id="shortcutsEnabled" checked>
@@ -40,7 +42,8 @@
 </section>
 
 <section id="settingsLanguagePanel" class="settings-panel pref-panel" data-settings-panel="language" hidden>
-    {{ preference_heading("Language", "Choose the interface language and how dates, times, and numbers appear.") }}
+    {{ preference_heading("Language", "Choose the interface language and how dates, times, and numbers appear." if is_guest_demo else
+        "Your language and format choices sync across devices signed in to your account. System Default follows each device’s settings.") }}
     <form id="languagePreferences">
         <div class="pref-fields">
             <label>Interface language
@@ -85,6 +88,7 @@
         <div class="pref-actions">
             <button type="button" id="restoreLanguage">Restore defaults</button>
             <p class="pref-status" role="status"></p>
+            <button type="button" id="useSavedLanguage" hidden>Use saved settings</button>
             <button type="submit" class="pref-primary" disabled>Save changes</button>
         </div>
     </form>

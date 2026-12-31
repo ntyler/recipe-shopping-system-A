@@ -14,6 +14,16 @@ os.environ["SHOPPING_APP_SECRET_KEY"] = (
 )
 
 
+@pytest.fixture
+def firebase_web_config_stub(monkeypatch):
+    """Pair the browser's mocked Firebase SDK with a local test configuration."""
+    from PushShoppingList.routes import main_routes
+
+    monkeypatch.setattr(main_routes, "firebase_web_config", lambda: {
+        "appId": "test", "apiKey": "test", "authDomain": "example.test", "projectId": "test",
+    })
+
+
 @pytest.fixture(autouse=True)
 def isolate_recipe_master_database(monkeypatch, tmp_path):
     """Never let a test touch the live recipe master SQLite database."""

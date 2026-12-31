@@ -139,13 +139,5 @@ def test_store_recipe_badge_preference(viewer, rules_app, badge_recipes):
     run_stores_browser(viewer, rules_app, badges=True)
 
 
-def test_account_recipe_badge_preference(viewer, rules_app, badge_recipes):
-    run_stores_browser(viewer, rules_app, badges="account")
-
-
-def test_usage_billing_recipe_badge_preference(viewer, rules_app, badge_recipes):
-    run_stores_browser(viewer, rules_app, badges="usage-billing")
-
-
-def test_help_support_recipe_badge_preference(viewer, rules_app, badge_recipes):
-    run_stores_browser(viewer, rules_app, badges="help-support")
+def test_settings_recipe_badge_preference(viewer, rules_app, badge_recipes):
+    run_stores_browser(viewer, rules_app, badges="settings")

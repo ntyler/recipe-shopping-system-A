@@ -1,6 +1,7 @@
 """Interface preferences belong to the current account or temporary guest session."""
 import re
 import secrets
+from datetime import date
 
 from flask import g, session
 
@@ -34,8 +35,11 @@ COMMANDS = {
     },
 }
 BINDINGS = {key: spec[1] for group in COMMANDS.values() for key, spec in group.items()}
+JOB_FILTERS = {"job_activity_active_only": False, "job_activity_items": "all",
+               "job_activity_date_from": "", "job_activity_date_to": ""}
 DEFAULTS = {"enabled": True, "bindings": BINDINGS, "language": "system",
-            "date": "system", "time": "system", "numbers": "system"}
+            "date": "system", "time": "system", "numbers": "system",
+            "hide_ai_inferred_recipe_badges": True, "appearance": "system", **JOB_FILTERS}
 # Mod is Ctrl on Windows/Linux and Command on macOS. Avoid browser, editing,
 # and system shortcuts, including switching tabs and closing a window.
 RESERVED = {
@@ -58,8 +62,30 @@ def valid_binding(value):
             and key not in RESERVED[modifiers])
 
 
+def valid_job_filters(data):
+    start = data.get("job_activity_date_from", "")
+    end = data.get("job_activity_date_to", "")
+    for value in (start, end):
+        if not isinstance(value, str):
+            return False
+        try:
+            if value and date.fromisoformat(value).isoformat() != value:
+                return False
+        except ValueError:
+            return False
+    return (type(data.get("job_activity_active_only", False)) is bool
+            and data.get("job_activity_items", "all") in ("all", "passed", "failed")
+            and (not start or not end or start <= end))
+
+
 def valid_record(data):
-    if (not isinstance(data, dict) or set(data) != DEFAULTS.keys() | {"revision"}
+    # Older records can predate the display preferences and job filters.
+    fields = DEFAULTS.keys() | {"revision"}
+    required = fields - {"hide_ai_inferred_recipe_badges", "appearance"} - JOB_FILTERS.keys()
+    if (not isinstance(data, dict) or not required <= data.keys() <= fields
+            or not valid_job_filters(data)
+            or type(data.get("hide_ai_inferred_recipe_badges", True)) is not bool
+            or data.get("appearance", "system") not in ("system", "light", "dark")
             or type(data["revision"]) is not int or data["revision"] < 1
             or type(data["enabled"]) is not bool or data["date"] not in DATE_FORMATS
             or data["time"] not in TIME_FORMATS
@@ -87,7 +113,7 @@ def _read(stored):
         stored = session.get("guest_preferences") if session.get("preferences_owner") == _owner() else None
     if not valid_record(stored):
         return {**DEFAULTS, "revision": 0}
-    return {**stored, "bindings": {**BINDINGS, **stored["bindings"]}}
+    return {**DEFAULTS, **stored, "bindings": {**BINDINGS, **stored["bindings"]}}
 
 
 def bootstrap():
@@ -98,9 +124,13 @@ def bootstrap():
         session.pop("guest_preferences", None)
         session["preferences_owner"] = owner
         session["preferences_csrf"] = secrets.token_urlsafe(32)
+    stored = g.interface_preferences if isinstance(g.interface_preferences, dict) else {}
     return {
         "csrf": session["preferences_csrf"], "guest": not bool(g.authenticated_user_id),
         "preferences": _read(g.interface_preferences),
+        "languages": list(LANGUAGES),
+        "import_local_badges": bool(g.authenticated_user_id) and "hide_ai_inferred_recipe_badges" not in stored,
+        "import_local_appearance": bool(g.authenticated_user_id) and "appearance" not in stored,
         "commands": [(group, list(actions.items())) for group, actions in COMMANDS.items()],
         "defaults": DEFAULTS, "reserved": RESERVED,
     }
@@ -112,6 +142,8 @@ def _update(user, patch):
     if patch["revision"] != current["revision"]:
         return {"error": "Preferences changed in another window. Reload before saving."}, 409
     updated = {**current, **changes, "revision": current["revision"] + 1}
+    if not valid_job_filters(updated):
+        return {"error": "Check the job filters. The From date must be on or before the To date."}, 400
     if not valid_record(updated):
         return {"error": "Check your preferences for invalid or duplicate shortcuts."}, 400
     if user is None:

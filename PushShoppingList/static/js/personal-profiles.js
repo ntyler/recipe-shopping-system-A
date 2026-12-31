@@ -288,7 +288,6 @@
             <label>Barcode<input type="text" inputmode="numeric" name="barcode" maxlength="18"></label>
             ${"BarcodeDetector" in window?'<label>Scan a photo<input name="photo" type="file" accept="image/*" capture="environment"></label>':""}
             <label>Ingredients and label claims<textarea name="label" rows="4" maxlength="12000"></textarea></label>
-            <label class="pp-person"><input type="checkbox" name="hideInferred" checked>Hide AI-Inferred Recipe badges</label>
             <div role="status"></div>`,"Check rules",async()=>{
             const result=await request({action:"label",barcode:find("[name=barcode]").value.trim(),label:find("[name=label]").value.trim()});
             find("[role=status]").innerHTML=`<strong>${esc(result.name)}</strong>
@@ -314,10 +313,6 @@
                 }
             };
         });
-        const toggle=find("[name=hideInferred]");
-        const key="scan-barcode.hide-ai-inferred-badge."+viewer;
-        toggle.checked=safeStorageGet(localStorage,key)!=="0";
-        toggle.onchange=()=>safeStorageSet(localStorage,key,toggle.checked?"1":"0");
         const photo=find("[name=photo]");
         if (photo) photo.onchange=()=>run(async()=>{
             const bitmap=await createImageBitmap(photo.files[0]);

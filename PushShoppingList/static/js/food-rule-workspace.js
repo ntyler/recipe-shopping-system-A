@@ -408,7 +408,7 @@ export function openAssessment({actions, title, aiInferred, focus, sources, rech
     h.id = 'fra-heading';
     const sub = el('div','fra-context');
     sub.append(el('strong','',title));
-    if (aiInferred && safeStorageGet(localStorage,'food-rules.hide-ai-inferred-badge.' + recipeFavoriteSyncScope()) === '0') {
+    if (aiInferred) {
         sub.append(el('span','fra-inferred','AI-inferred'));
     }
     sub.append(el('span','','Shopping for · '+matrix.scope));

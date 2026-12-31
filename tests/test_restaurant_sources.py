@@ -100,13 +100,16 @@ def test_preview_merge_and_rollback(restaurant_app, monkeypatch):
     client = signed_in(restaurant_app, "user-a")
     cookbook_path = store_file().with_name("cookbooks.json")
     entry = {"url": recipe["source_url"], "restaurant_id": "other", "menu_item_id": "untouched"}
-    cookbook_path.write_text(json.dumps({"cookbooks": [{"id": "book", "name": "Book", "recipes": [entry]}]}))
+    cookbook_path.write_text(json.dumps({"cookbooks": [
+        {"id": "book", "name": "Book", "recipes": [entry]},
+        {"id": "linked", "name": "Linked", "restaurant_id": "other", "recipes": []},
+    ]}))
     original_book = cookbook_path.read_bytes()
     previous = store_file().read_bytes(), path.read_bytes()
     preview = dict(id="mar", other="other", action="preview")
     result = client.post(API, json=preview).json
     assert result["impact"]["recipes"] == 1 and result["impact"]["menus"] == 1
-    assert result["impact"]["cookbooks"] == 1
+    assert result["impact"]["cookbooks"] == 2
     assert result["automatic"] and "name" in result["conflicts"]
     merge = dict(preview, action="merge", choices={"name": "other"}, revision=result["revision"])
     assert client.post(API, json=merge).status_code == 409
@@ -136,6 +139,7 @@ def test_preview_merge_and_rollback(restaurant_app, monkeypatch):
     assert json.loads(path.read_text()) == recipe
     entry["restaurant_id"] = "mar"
     assert json.loads(cookbook_path.read_text())["cookbooks"][0]["recipes"] == [entry]
+    assert json.loads(cookbook_path.read_text())["cookbooks"][1]["restaurant_id"] == "mar"
     assert client.post(API, json=merge).status_code == 409
 
 

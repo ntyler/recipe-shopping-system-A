@@ -49,20 +49,15 @@ const base = process.argv[2];
         await badge.waitFor({state:'attached'});
         assert.ok(await badge.isHidden());
         await actions.click();
-        assert.equal(await hideBadges.getAttribute('aria-pressed'), 'true');
-        await hideBadges.scrollIntoViewIfNeeded();
-        if (process.env.RECIPE_SCREENSHOTS) await page.screenshot({
-            path:process.env.RECIPE_SCREENSHOTS + '/shopping-badge-setting.png', animations:'disabled'
-        });
-        await hideBadges.click();
+        assert.equal(await hideBadges.count(), 0);
+        await page.evaluate(() => setRecipeBadgesHidden(false));
         await page.keyboard.press('Escape');
         await badge.waitFor();
         await page.setViewportSize({width:1440, height:900});
         await page.reload();
         await badge.waitFor();
         await actions.click();
-        assert.equal(await hideBadges.getAttribute('aria-pressed'), 'false');
-        await hideBadges.click();
+        await page.evaluate(() => setRecipeBadgesHidden(true));
         assert.ok(await badge.isHidden());
         console.log(JSON.stringify({errors}));
     } finally {

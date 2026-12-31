@@ -10,6 +10,7 @@ from threading import RLock
 
 from PushShoppingList.services import feedback_attachments as uploads
 from PushShoppingList.services import feedback_intake as intake
+from PushShoppingList.services import support_agent as agent
 from PushShoppingList.services import user_account_service as accounts
 from PushShoppingList.services.user_account_service import SUPPORT_EMAIL
 from PushShoppingList.services.user_account_service import get_public_support_identity
@@ -42,6 +43,9 @@ FEEDBACK_PRIORITIES = [
 TIMELINE_EVENTS = [
     "Priority Changed",
     "Assignment Changed",
+    "Escalated to support",
+    "Human takeover",
+    "Human support requested",
     "Submitted",
     "Acknowledged",
     "Investigating",
@@ -116,6 +120,8 @@ def normalize_feedback_payload(payload):
     # the events, so a concurrent delivery sees a consistent preference set.
     if payload.get("notification_mutes"):
         result["notification_mutes"] = payload["notification_mutes"]
+    if isinstance(payload.get("support_settings"), dict):
+        result["support_settings"] = agent.settings(payload)
     return result
 
 
@@ -155,6 +161,7 @@ def normalize_feedback_record(item):
         "assigned_name": str(item.get("assigned_name") or ""),
         "staff_read": dict(item.get("staff_read") or {}),
         "staff_read_extra": dict(item.get("staff_read_extra") or {}),
+        **({"agent": item["agent"]} if isinstance(item.get("agent"), dict) else {}),
         **({"staff_muted": item["staff_muted"]} if item.get("staff_muted") else {}),
         "support_at": legacy_time("support_at", "Support Update Added"),
         "resolution_at": legacy_time("resolution_at", "Resolution Notes Added"),
@@ -241,6 +248,7 @@ def normalize_timeline(timeline, status, timestamp):
             "actorType": actor_type,
             **({"recipientView": "admin"} if entry.get("recipientView") == "admin" else {}),
             **({"assignedTo": str(entry["assignedTo"])} if entry.get("assignedTo") else {}),
+            **({"aiHandled": True} if entry.get("aiHandled") is True else {}),
         })
 
     if not normalized:
@@ -347,6 +355,8 @@ def feedback_dashboard_for_user(user, *, summary_only=False):
 
     return {
         "is_admin": is_admin,
+        "ai_enabled": agent.available() and agent.settings(payload)["mode"] != "off",
+        **({"ai_panel": agent.panel(payload)} if is_admin else {}),
         "agents": support_agents() if is_admin else {},
         "feedback_types": list(FEEDBACK_TYPES),
         "intake": intake.FORM,
@@ -377,7 +387,7 @@ def record_staff_event(payload, item, topic, *, customer=None, recipient=None):
     # Neither old tickets nor later promotions should create historical alerts.
     if customer and is_feedback_admin(customer) and customer["user_id"] == item["user"]["user_id"]:
         item["timeline"][-1]["recipientView"] = "admin"
-    position = 0 if topic == "new_tickets" else len(item["timeline"])
+    position = 0 if topic == "new_tickets" and len(item["timeline"]) == 1 else len(item["timeline"])
     for uid, muted in payload.get("notification_mutes", {}).items():
         if topic in muted and (recipient is None or uid == recipient):
             item.setdefault("staff_muted", {}).setdefault(uid, []).append(position)
@@ -388,10 +398,13 @@ def staff_inbox(item, user_id):
     muted = set(item.get("staff_muted", {}).get(user_id, []))
     own = item["user"]["user_id"] == user_id
     legacy_own = own and item["timeline"][0].get("recipientView") != "admin"
-    inbox = [(item["created_at"], "" if legacy_own or 0 in muted else "new_tickets")]
+    silent = legacy_own or 0 in muted or item["timeline"][0].get("aiHandled")
+    inbox = [(item["created_at"], "" if silent else "new_tickets")]
     for position, entry in enumerate(item["timeline"], 1):
         event = entry["event"]
-        if entry["actorType"] == "user" and event in {"User Comment Added", "Reopened"}:
+        if event == "Escalated to support":
+            topic = "new_tickets"
+        elif entry["actorType"] == "user" and event in {"User Comment Added", "Reopened"}:
             author = entry.get("actorUid") or item["user"]["user_id"]
             topic = "customer_replies" if event == "User Comment Added" else "reopened"
             if author == user_id and entry.get("recipientView") != "admin":
@@ -401,7 +414,7 @@ def staff_inbox(item, user_id):
             topic = "assignments"
         else:
             continue
-        inbox.append((entry["timestamp"], "" if position in muted else topic))
+        inbox.append((entry["timestamp"], "" if position in muted or entry.get("aiHandled") else topic))
     return inbox
 
 
@@ -465,6 +478,7 @@ def ticket_summary(item, current_user, include_user=False):
         if staff or comment["visibility"] == "public"
     )
     description = item["description"]
+    state = item.get("agent", {}).get("state", "")
     return {
         "feedback_id": item["feedback_id"],
         "preview": description[:480].rstrip() + ("…" if len(description) > 480 else ""),
@@ -474,9 +488,12 @@ def ticket_summary(item, current_user, include_user=False):
         "feedback_type": item["feedback_type"],
         "priority": item["priority"],
         "status": status,
+        "ai_state": state,
+        "routing": ("ai-resolved" if state == "resolved" else "ai" if state == "active"
+                    else "waiting" if status == "Awaiting Customer" else "human"),
         "requester": owner.get("display_name") or owner.get("username") or owner["email"],
         "assigned_to": item["assigned_to"] if staff else "",
-        "assigned_name": item["assigned_name"],
+        "assigned_name": agent.IDENTITY["first_name"] if state == "active" else item["assigned_name"],
         "created_at": item["created_at"],
         "display_created_at": format_display_datetime(item["created_at"]),
         "display_updated_at": format_display_datetime(updated),
@@ -502,6 +519,8 @@ def feedback_view(item, current_user=None, include_user=False):
     """Build a role-specific presentation without exposing storage or private note fields."""
     view = ticket_summary(item, current_user, include_user)
     staff = view["staff"]
+    if staff and item.get("agent"):
+        view["ai_review"] = agent.review(item["agent"])
     if staff and item.get("intake"):
         view["intake_sections"] = intake.staff_sections(item["intake"])
         view["suggested_priority"] = clean_priority(item["intake"].get("suggested_priority"))
@@ -512,11 +531,11 @@ def feedback_view(item, current_user=None, include_user=False):
     initial = display_attachments(item["attachments"])
     legacy_files = display_attachments(item["admin_attachments"], support=True)
 
-    def message(key, role, when, body, files, kind="reply", name=""):
+    def message(key, role, when, body, files, kind="reply", name="", automated=False):
         name = name or ("AI Pantry Support" if role == "support" else view["requester"])
         messages.append({
             "id": key, "role": role, "when": when, "body": body, "files": files, "kind": kind,
-            "name": name, "initials": message_initials(name),
+            "name": name, "initials": message_initials(name), "automated": automated,
             "date": format_display_datetime(when),
         })
 
@@ -526,7 +545,8 @@ def feedback_view(item, current_user=None, include_user=False):
         event = entry["event"]
         timeline.append({
             "event": event, "display_date": format_display_datetime(entry["timestamp"]),
-            "display_actor": timeline_actor_for_view(entry, True) if staff or entry["actorType"] != "support" else SUPPORT_EMAIL,
+            "display_actor": (agent.IDENTITY["first_name"] if entry["actorUid"] == agent.IDENTITY["user_id"]
+                              else timeline_actor_for_view(entry, True) if staff or entry["actorType"] != "support" else SUPPORT_EMAIL),
         })
         if event in FEEDBACK_STATUSES and event != workflow[-1]["status"]:
             workflow.append({"status": event, "date": timeline[-1]["display_date"]})
@@ -565,7 +585,8 @@ def feedback_view(item, current_user=None, include_user=False):
             "attachments": files, "display_created_at": format_display_datetime(comment["createdAt"]),
         })
         message(comment["commentId"], comment["authorType"], comment["createdAt"],
-                comment["commentText"], files, comment["kind"], comment["authorName"])
+                comment["commentText"], files, comment["kind"], comment["authorName"],
+                automated=comment["authorUid"] == agent.IDENTITY["user_id"])
 
     messages.sort(key=lambda m: parse_iso_datetime(m["when"]) or datetime.min)
     first = parse_iso_datetime(view["first_unread"])
@@ -588,10 +609,13 @@ def feedback_view(item, current_user=None, include_user=False):
 def ticket_for_reader(user, feedback_id, staff=False):
     if not (user or {}).get("user_id") or (staff and not is_feedback_admin(user)):
         return None
-    item = find_feedback_in_payload(load_feedback_payload(), feedback_id)
+    payload = load_feedback_payload()
+    item = find_feedback_in_payload(payload, feedback_id)
     if not item or (not staff and user["user_id"] != item["user"]["user_id"]):
         return None
     result = feedback_view(item, user, include_user=staff)
+    result["ai_followup"] = (agent.settings(payload)["mode"] != "off" and agent.available()
+                             and agent.can_follow_up(item))
     if is_feedback_admin(user) and item["user"]["user_id"] == user["user_id"]:
         result["other_row"] = ticket_summary(item, user, include_user=not staff)
     return result
@@ -703,7 +727,6 @@ def user_notifications_for_feedback(item, current_user):
     ]
 
 
-@serialize_update
 def create_feedback(user, form, files):
     if not (user or {}).get("user_id"):
         return {"ok": False, "errors": ["Sign in before submitting feedback so updates can be tracked to your account."]}
@@ -727,6 +750,21 @@ def create_feedback(user, form, files):
     if errors:
         return {"ok": False, "errors": errors}
 
+    # Model I/O must never hold the shared ticket lock. Commit the request,
+    # response and notifications together after rechecking the settings.
+    snapshot = load_feedback_payload()
+    config = agent.settings(snapshot)
+    decision = None
+    if form.get("human") == "yes":
+        decision = agent.Decision(reason="requested")
+    elif config["mode"] != "off" and agent.available():
+        request = dict(feedback_type=feedback_type, subject=subject, description=description, intake=details)
+        decision = agent.triage(snapshot, user["user_id"], request, config, files=has_uploads(files))
+    return _create_ticket(user, feedback_type, subject, description, details, files, config, decision)
+
+
+@serialize_update
+def _create_ticket(user, feedback_type, subject, description, details, files, config, decision):
     payload = load_feedback_payload()
     timestamp = now_iso()
     feedback_id = next_feedback_id(payload)
@@ -768,11 +806,16 @@ def create_feedback(user, form, files):
         "notifications": [],
         "comments": [],
     }
-    record_staff_event(payload, record, "new_tickets", customer=user)
+    if decision and (decision.reason == "requested" or agent.settings(payload) == config):
+        apply_agent_decision(payload, record, decision)
+    else:
+        record_staff_event(payload, record, "new_tickets", customer=user)
     payload["feedback"].append(record)
     result = save_with_attachments(payload, record, files, "user", record["attachments"])
     if not result["ok"]:
         return result
+    if record.get("agent", {}).get("state") == "active":
+        public_notification(record, "support_update_added")
     result = {"ok": True, "feedback": feedback_view(record, user), "feedback_id": feedback_id}
     if is_feedback_admin(user):
         result["admin_row"] = ticket_summary(record, user, include_user=True)
@@ -787,6 +830,85 @@ def change_status(item, status, user, role, timestamp):
     if item["status"] != status:
         item["status"] = status
         append_timeline_event(item, status, user, role, timestamp=timestamp)
+
+
+def apply_agent_decision(payload, item, decision):
+    # Preserve these timeline positions for read cursors, even after handoff.
+    item["timeline"][-1]["aiHandled"] = True
+    state = item.setdefault("agent", {"steps": [], "calls": []})
+    if decision.model:
+        state["calls"].append({"model": decision.model, "cost": decision.cost, "tokens": decision.tokens})
+    now = now_iso()
+    item["updated_at"] = item["staff_updated_at"] = now
+    if decision.reason:
+        state.update(state="escalated", reason=decision.reason)
+        if decision.reason == "review":
+            state["draft"] = agent.GUIDES[decision.topic][1]
+        if decision.reason in {"sensitive", "impact"} and item["priority"] not in {"High", "Critical"}:
+            item["priority"] = "High"
+            append_timeline_event(item, "Priority Changed", agent.IDENTITY, "support", now)
+        change_status(item, "Awaiting Support", agent.IDENTITY, "support", now)
+        append_timeline_event(item, "Escalated to support", agent.IDENTITY, "support", now)
+        record_staff_event(payload, item, "new_tickets")
+    else:
+        state["state"] = "active"
+        state.pop("reason", None)
+        state["steps"].append(decision.topic)
+        change_status(item, "Awaiting Customer", agent.IDENTITY, "support", now)
+        append_feedback_comment(item, agent.IDENTITY, agent.GUIDES[decision.topic][1], "support", now)
+        append_timeline_event(item, "Support Update Added", agent.IDENTITY, "support", now)
+        notify_ticket_owner(payload, item, agent.IDENTITY["user_id"], now)
+
+
+def human_takeover(item, user, timestamp):
+    # Record takeovers even on tickets that predate the assistant. A private
+    # note alone never claims a ticket.
+    if item.get("agent", {}).get("state") == "human":
+        return
+    if item.get("agent"):
+        item["agent"]["state"] = "human"
+        item["agent"].pop("draft", None)
+    if not any(entry["event"] == "Human takeover" for entry in item["timeline"]):
+        append_timeline_event(item, "Human takeover", user, "support", timestamp)
+
+
+@serialize_update
+def customer_agent_action(user, feedback_id, action):
+    payload = load_feedback_payload()
+    item = find_feedback_in_payload(payload, feedback_id)
+    uid = (user or {}).get("user_id")
+    if not uid or not item or item["user"]["user_id"] != uid:
+        return {"ok": False, "errors": ["Feedback item was not found."]}
+    active = item.get("agent", {}).get("state") == "active" and item["status"] == "Awaiting Customer"
+    if not ((active and action in {"flagged", "resolve"}) or (action == "requested" and agent.can_follow_up(item))):
+        return {"ok": False, "errors": ["This ticket has changed. Reopen it to see the latest reply."]}
+    if action == "resolve":
+        now = now_iso()
+        item["agent"]["state"] = "resolved"
+        change_status(item, "Resolved", user, "user", now)
+        item["updated_at"] = item["staff_updated_at"] = now
+    else:
+        # Mark only the customer's new event silent, leaving the escalation
+        # as the single staff alert.
+        append_timeline_event(item, "Human support requested", user, "user")
+        apply_agent_decision(payload, item, agent.Decision(reason=action))
+    save_feedback_payload(payload)
+    return {"ok": True, "feedback_id": item["feedback_id"]}
+
+
+@serialize_update
+def save_agent_settings(user, form):
+    if not is_feedback_admin(user) or not user.get("user_id"):
+        return {"ok": False, "errors": ["Administrator access required."]}
+    mode = form.get("mode")
+    limit = form.get("limit")
+    enabled = set(form.getlist("guide"))
+    if mode not in agent.MODES or limit not in {"1", "2"} or enabled - agent.GUIDES.keys() or not enabled:
+        return {"ok": False, "errors": ["Choose a support mode, reply limit and at least one approved answer."]}
+    payload = load_feedback_payload()
+    payload["support_settings"] = dict(mode=mode, limit=int(limit), disabled=sorted(agent.GUIDES.keys() - enabled))
+    save_feedback_payload(payload)
+    return {"ok": True}
 
 
 def public_notification(item, event):
@@ -807,7 +929,7 @@ def update_feedback_as_admin(admin_user, feedback_id, form, files):
         return {"ok": False, "errors": ["Feedback item was not found."]}
 
     action = form.get("action", "legacy")
-    if action not in {"legacy", "reply", "note", "details"}:
+    if action not in {"legacy", "reply", "note", "details", "takeover"}:
         return {"ok": False, "errors": ["Choose a valid ticket action."]}
     text = str(form.get("support_comment") or "").strip()
     uploaded = has_uploads(files)
@@ -827,6 +949,14 @@ def update_feedback_as_admin(admin_user, feedback_id, form, files):
 
     if action == "reply" and item["status"] == "Closed":
         return {"ok": False, "errors": ["Reopen this ticket before replying."]}
+    if action == "takeover":
+        if item.get("agent", {}).get("state") != "escalated" and not agent.can_follow_up(item):
+            return {"ok": False, "errors": ["This ticket is no longer awaiting takeover."]}
+        form = {"status": "In Progress", "assigned_to": admin_user["user_id"]}
+        action, text, uploaded = "details", "", False
+    if (text or uploaded or form.get("assigned_to") or form.get("status", item["status"]) != item["status"]
+            or form.get("admin_notes") or form.get("resolution_notes")):
+        human_takeover(item, admin_user, timestamp)
     if action in {"details", "legacy"}:
         status = clean_status(form.get("status", item["status"]))
         priority = clean_priority(form.get("priority", item["priority"]))
@@ -957,7 +1087,6 @@ def queue_support_notification(ticket, event_type):
         loop.create_task(send_support_notification(ticket, event_type))
 
 
-@serialize_update
 def add_feedback_comment(user, feedback_id, comment_text, files=None):
     if not user:
         return {"ok": False, "errors": ["Sign in before replying to support."]}
@@ -965,7 +1094,23 @@ def add_feedback_comment(user, feedback_id, comment_text, files=None):
     comment_text = str(comment_text or "").strip()
     if not comment_text and not has_uploads(files):
         return {"ok": False, "errors": ["Write a message or attach a file."]}
+    if len(comment_text) > 10000:
+        return {"ok": False, "errors": ["Use up to 10,000 characters for the message."]}
 
+    snapshot = load_feedback_payload()
+    item = find_feedback_in_payload(snapshot, feedback_id)
+    decision = None
+    config = agent.settings(snapshot)
+    if (item and user.get("user_id") and item["user"]["user_id"] == user["user_id"]
+            and agent.can_follow_up(item)
+            and (item.get("agent", {}).get("state") == "active"
+                 or (config["mode"] != "off" and agent.available()))):
+        decision = agent.triage(snapshot, user["user_id"], item, config, reply=comment_text, files=has_uploads(files))
+    return _save_comment(user, feedback_id, comment_text, files, config, decision, item and item["updated_at"])
+
+
+@serialize_update
+def _save_comment(user, feedback_id, comment_text, files, config, decision, revision):
     payload = load_feedback_payload()
     item = find_feedback_in_payload(payload, feedback_id)
 
@@ -983,6 +1128,13 @@ def add_feedback_comment(user, feedback_id, comment_text, files=None):
     author_type = "support" if user_is_admin and owner_id != user_id else "user"
     if item["status"] == "Closed":
         return {"ok": False, "errors": ["This ticket is closed."]}
+    # Recheck before appending the new message. Its own human request must
+    # go through triage, but an intervening takeover must win the race.
+    automated = author_type == "user" and decision is not None and agent.can_follow_up(item)
+    if author_type == "support":
+        human_takeover(item, user, timestamp)
+    elif item.get("agent") and item["status"] == "Resolved":
+        return {"ok": False, "errors": ["Reopen this ticket before replying."]}
     if item["status"] != "Resolved":
         change_status(item, "Awaiting Customer" if author_type == "support" else "Awaiting Support",
                       user, author_type, timestamp)
@@ -996,17 +1148,20 @@ def add_feedback_comment(user, feedback_id, comment_text, files=None):
         status=item.get("status"),
     )
 
+    stale = item["updated_at"] != revision or config != agent.settings(payload)
+    item["updated_at"] = item["staff_updated_at"] = timestamp
     if author_type == "support":
         notify_ticket_owner(payload, item, user_id, timestamp)
+    elif automated:
+        apply_agent_decision(payload, item, agent.Decision(reason="changed") if stale else decision)
     else:
         record_staff_event(payload, item, "customer_replies", customer=user)
 
-    item["updated_at"] = item["staff_updated_at"] = timestamp
     actor = "admin" if author_type == "support" else "user"
     result = save_with_attachments(payload, item, files, actor, comment["attachments"])
     if not result["ok"]:
         return result
-    if author_type == "support":
+    if author_type == "support" or (automated and item["agent"]["state"] == "active"):
         public_notification(item, "support_update_added")
     return {"ok": True, "feedback": feedback_view(item, user, include_user=author_type == "support")}
 
@@ -1028,6 +1183,8 @@ def reopen_feedback_ticket(user, feedback_id):
 
     timestamp = now_iso()
     change_status(item, "Reopened", user, "user", timestamp)
+    if item.get("agent", {}).get("state") == "resolved":
+        item["agent"].update(state="escalated", reason="reopened")
     record_staff_event(payload, item, "reopened", customer=user)
     item["updated_at"] = item["staff_updated_at"] = timestamp
     save_feedback_payload(payload)

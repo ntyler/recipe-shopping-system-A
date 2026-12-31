@@ -84,10 +84,6 @@
         const visible = () => page.isConnected && !page.hidden && !page.inert;
         const viewer = document.body.dataset.viewerUserId || document.body.dataset.userId || 'guest';
         const storageKey = 'ai-pantry.planner.display.' + viewer;
-        const badgeKey = 'ai-pantry.planner.hide-ai-inferred-badge.' + viewer;
-        const hideBadges = find('[data-planner-ai-inferred-toggle]');
-        hideBadges.checked = preference(badgeKey) !== '0';
-        hideBadges.onchange = () => preference(badgeKey, hideBadges.checked ? '1' : '0');
         let view = 'meals', week = initial.dataset.plannerWeek;
         let panel = find('[data-planner-panel="meals"]');
         let generation = 0, pendingWeek, extending = false, scrollFrame, lastTop = 0, left = false;

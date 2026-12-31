@@ -365,7 +365,7 @@ const {retry,inlineWarnings,badges,...cookie} = JSON.parse(require('node:fs').re
                 assert.equal(await modal.locator('.fra-overview-row').count(),10);
             };
             await openReview();
-            assert.equal(await badge.count(),0);
+            assert.ok(await badge.isHidden());
             await button(modal,'Close assessment').click();
             await page.locator('.app-sidebar [data-person=active-rules]').click();
             const frame = page.frameLocator('.pp-dialog iframe');
@@ -373,15 +373,16 @@ const {retry,inlineWarnings,badges,...cookie} = JSON.parse(require('node:fs').re
             const hide = picker.getByRole('checkbox',{name:'Hide AI-Inferred Recipe badges'});
             await frame.locator('[data-fr=columns]').click();
             await picker.locator('input[value=activation]').waitFor();
-            assert.ok(await hide.isChecked());
+            assert.equal(await hide.count(),0);
             await screenshot('food-rules-badges');
-            await hide.uncheck();
+            assert.equal(await page.evaluate(() => setRecipeBadgesHidden(false)),true);
             await picker.locator('input[value=activation]').uncheck();
             await picker.locator('[data-fr=show-all]').click();
             await frame.locator('[data-fr=columns]').click();
-            assert.ok(!await hide.isChecked());
+            assert.equal(await hide.count(),0);
             await page.reload();
             await openReview();
+            await badge.waitFor();
             assert.equal(await badge.innerText(),'AI-inferred');
             await screenshot('food-rules-assessment');
             process.stdout.write(JSON.stringify({errors}));

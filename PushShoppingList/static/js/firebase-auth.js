@@ -451,11 +451,15 @@ function setPushNotificationsStatus(message, type = "success") {
     }
 }
 
+let notificationRead;
+
 function setPushNotificationsBusy(panel, busy, allowPreferenceChanges = false) {
     if (!panel) {
         return;
     }
 
+    // A refresh that started before a local edit cannot replace the draft or saved result.
+    if (busy) notificationRead?.abort();
     panel.setAttribute("aria-busy", String(busy));
     panel.querySelectorAll(".notification-status button, .notification-actions button").forEach(button => {
         button.disabled = busy;
@@ -471,7 +475,9 @@ function collectNotificationPreferences(panel) {
     }
 
     panel.querySelectorAll("[data-notification-preference]").forEach((input) => {
-        preferences[String(input.dataset.notificationPreference || "")] = Boolean(input.checked);
+        if (input.checked !== input.defaultChecked) {
+            preferences[input.dataset.notificationPreference] = input.checked;
+        }
     });
 
     return preferences;
@@ -707,10 +713,46 @@ async function buildBrowserPushSubscription(panel) {
     };
 }
 
+async function notificationAccountRequest(path, options) {
+    const viewer = document.body.dataset.userId;
+    const url = "/account/notifications" + path + "?viewer_user_id=" + encodeURIComponent(viewer);
+    const result = await backendJson(url, options);
+    if (result.user && String(result.user.user_id) !== viewer) {
+        throw new Error("Account changed. Reload Settings.");
+    }
+    return result;
+}
+
+function bindNotificationSync(panel) {
+    const channel = "BroadcastChannel" in window ? new BroadcastChannel("ai-pantry-notification-settings") : null;
+    async function refresh() {
+        if (document.hidden || panel.closest("[hidden]") || panel.getAttribute("aria-busy") === "true") return;
+        notificationRead?.abort();
+        const read = notificationRead = new AbortController();
+        try {
+            const result = await notificationAccountRequest("", {cache: "no-store", signal: read.signal});
+            if (!read.signal.aborted) applyNotificationSettingsUser(panel, result.user);
+        } catch {
+            // Keep the last known choices while offline and retry on return.
+        } finally {
+            if (notificationRead === read) notificationRead = null;
+        }
+    }
+    channel?.addEventListener("message", refresh);
+    panel.addEventListener("notifications:saved", () => channel?.postMessage("saved"));
+    panel.addEventListener("notifications:show", refresh);
+    window.addEventListener("online", refresh);
+    window.addEventListener("focus", refresh);
+    window.addEventListener("pageshow", event => { if (event.persisted) refresh(); });
+    document.addEventListener("visibilitychange", refresh);
+    window.setInterval(refresh, 60000);
+    refresh();
+}
+
 async function saveNotificationSettings(panel, enabled = null, options = {}) {
-    const body = {
-        preferences: collectNotificationPreferences(panel)
-    };
+    const preferences = collectNotificationPreferences(panel);
+    const body = {};
+    if (Object.keys(preferences).length) body.preferences = preferences;
 
     if (typeof enabled === "boolean") {
         body.enabled = enabled;
@@ -732,12 +774,14 @@ async function saveNotificationSettings(panel, enabled = null, options = {}) {
     setPushNotificationsStatus(options.statusMessage || "Saving notification settings...", "pending");
 
     try {
-        const result = await backendJson("/account/notifications", {
+        const result = await notificationAccountRequest("", {
             method: "POST",
+            keepalive: true,
             body: JSON.stringify(body)
         });
         if (!result.user) throw new Error("Could not save notification settings. Please try again.");
         applyNotificationSettingsUser(panel, result.user);
+        panel.dispatchEvent(new Event("notifications:saved"));
         setPushNotificationsStatus(options.successMessage || "Notification settings saved.", options.successType || "success");
         return result;
     } catch (error) {
@@ -778,11 +822,12 @@ async function subscribeCurrentDeviceToNtfy(panel) {
     setPushNotificationsBusy(panel, true);
     setPushNotificationsStatus("Opening subscription…", "pending");
     try {
-        const result = await backendJson("/account/notifications/device-subscribe", {
+        const result = await notificationAccountRequest("/device-subscribe", {
             method: "POST",
             body: JSON.stringify({ device_type: deviceType })
         });
         applyNotificationSettingsUser(panel, result.user);
+        panel.dispatchEvent(new Event("notifications:saved"));
 
         const deepLink = String(result.deep_link || panel.dataset.ntfyDeepLink || "").trim();
         const historyUrl = String(result.history_url || panel.dataset.ntfyUrl || "").trim();
@@ -815,6 +860,7 @@ function bindPushNotificationsPanel() {
     if (!panel || panel.dataset.notificationsBound) return;
     panel.dataset.notificationsBound = "1";
     updatePushNotificationControls(panel, panel.dataset.notificationsEnabled === "1");
+    bindNotificationSync(panel);
     panel.addEventListener("notifications:show", () => checkLocalSubscription(panel));
     window.addEventListener("focus", () => checkLocalSubscription(panel));
     checkLocalSubscription(panel);
@@ -882,11 +928,12 @@ function bindPushNotificationsPanel() {
             setPushNotificationsStatus("Sending test notification...", "pending");
 
             try {
-                const result = await backendJson("/account/notifications/test", {
+                const result = await notificationAccountRequest("/test", {
                     method: "POST",
                     body: JSON.stringify({})
                 });
                 applyNotificationSettingsUser(panel, result.user);
+                panel.dispatchEvent(new Event("notifications:saved"));
                 setPushNotificationsStatus("Notification sent successfully", "success");
             } catch (error) {
                 setPushNotificationsStatus(error.message, "error");
@@ -900,11 +947,21 @@ function bindPushNotificationsPanel() {
     // Batch quick edits. Prevent other actions from returning older preference values
     // before this batch has reached the account.
     let preferenceSaveTimer;
+    function flushPreferences() {
+        if (!preferenceSaveTimer) return;
+        window.clearTimeout(preferenceSaveTimer);
+        preferenceSaveTimer = null;
+        saveNotificationSettings(panel);
+    }
+    window.addEventListener("pagehide", flushPreferences);
+    document.addEventListener("visibilitychange", () => {
+        if (document.hidden) flushPreferences();
+    });
     panel.querySelectorAll("[data-notification-preference]").forEach(input => {
         input.addEventListener("change", () => {
             window.clearTimeout(preferenceSaveTimer);
             setPushNotificationsBusy(panel, true, true);
-            preferenceSaveTimer = window.setTimeout(() => saveNotificationSettings(panel), 250);
+            preferenceSaveTimer = window.setTimeout(flushPreferences, 250);
         });
     });
 }
@@ -988,10 +1045,10 @@ function bindTwoFactorPanel() {
         window.history.replaceState({}, document.title, url.toString());
     };
 
-    document.querySelectorAll("[data-two-factor-return-form]").forEach((form) => {
-        form.addEventListener("submit", () => {
+    panel.addEventListener("submit", event => {
+        if (event.target.matches("[data-two-factor-return-form]")) {
             window.sessionStorage.setItem(TWO_FACTOR_PANEL_RETURN_KEY, "1");
-        });
+        }
     });
 
     const shouldReturnToPanel = (
@@ -1298,7 +1355,7 @@ function bindSettingsPasswordReset() {
         button.textContent = "Sending...";
         showStatus("");
         try {
-            await sendPasswordResetEmail(auth, email, firebaseEmailActionSettings());
+            await sendPasswordResetEmail(auth, button.dataset.userEmail.trim(), firebaseEmailActionSettings());
             showStatus("Password reset email sent. Check your inbox for instructions.");
         } catch (error) {
             showStatus(firebaseErrorMessage(error, "password-reset"), true);
