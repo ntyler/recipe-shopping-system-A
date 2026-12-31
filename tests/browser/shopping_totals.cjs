@@ -293,6 +293,8 @@ module.exports = async function shoppingTotals({page,loc,click,snap,paint,errors
     assert.equal(await totalSelected.isVisible(),false);
     assert.equal(await pane.locator('[data-reset-choice]:checked').count(),0);
     assert.equal(workspacePosts,beforeFilters);
+    assert.equal(await pane.locator('[data-shop=ingredient-reset]:visible').count(),5);
+    assert.equal(await pane.locator('button:visible:not([data-shop=ingredient-reset])').count(),0);
     await snap('show-all-changes-phone');
     await exitCategory.click();
     assert.ok(await showAllChanges.evaluate(button=>button===document.activeElement));
@@ -344,6 +346,44 @@ module.exports = async function shoppingTotals({page,loc,click,snap,paint,errors
     assert.equal(await reviewRecipes.count(),3);
     assert.equal(await pane.locator('.shop-recipe-ingredients:visible').count(),0);
     assert.equal(workspacePosts,beforeFilters);
+    // Each row in Show all changes resets only that recipe's contribution, without a selection.
+    const resetInReview=name=>pane.getByRole('button',{name,exact:true});
+    await showAllChanges.click();
+    for (const [action,remaining,crema] of [
+        ['Undo adding Crema to Garden salad',['Crema','Garlic','Lemon','Lemon juice'],['2 cups']],
+        ['Restore Garlic for Garden salad',['Crema','Crema','Lemon','Lemon juice'],['1/2 cup','2 cups']],
+        ['Reset Crema for Lemon chicken',['Crema','Garlic','Lemon','Lemon juice'],['1/2 cup']]
+    ]) {
+        const target=resetInReview(action);
+        if (action.startsWith('Undo')) await target.click();
+        else await target.press('Enter');
+        await target.waitFor({state:'detached'});
+        assert.equal(await showAllChanges.getAttribute('aria-pressed'),'true');
+        assert.deepEqual((await reviewNames()).sort(),remaining);
+        assert.deepEqual(await pane.locator('dl > div:visible').filter({hasText:'Crema'}).locator('.shop-review-amount').allInnerTexts(),crema);
+        assert.equal(await categoryTools.getByRole('status').innerText(),crema.includes('2 cups')?'4 changes in 2 recipes':'4 changes in 1 recipe');
+        assert.equal(await pane.locator('[data-reset-choice]:checked').count(),0);
+        assert.equal(await pane.locator('[data-reset-choice]:focus').count(),1);
+        await page.locator('.eh-notice').getByRole('button',{name:'Undo'}).click();
+        await target.waitFor();
+        assert.deepEqual((await reviewNames()).sort(),allChangeNames);
+    }
+    // Reset a checked row without dropping other picks in the same category, recipe or list.
+    await pick('Lemon').check();
+    await pick('Lemon juice').check();
+    await pick('Garlic').check();
+    await chickenCrema.check();
+    const resetLemon=resetInReview('Reset Lemon for Garden salad');
+    await resetLemon.press('Enter');
+    await resetLemon.waitFor({state:'detached'});
+    assert.equal(await totalSelected.locator('b').innerText(),'3 ingredients selected');
+    assert.ok(await pick('Lemon juice').isChecked() && await pick('Garlic').isChecked() && await chickenCrema.isChecked());
+    assert.deepEqual((await reviewNames()).sort(),['Crema','Crema','Garlic','Lemon juice']);
+    await clearAll.click();
+    await page.locator('.eh-notice').getByRole('button',{name:'Undo'}).click();
+    await resetLemon.waitFor();
+    await exitCategory.click();
+    assert.equal(await pane.locator('.shop-recipe-ingredients:visible').count(),0);
     // The category actions work from a collapsed list, independent of the checkboxes.
     for (const [status,confirm,items,remaining] of [
         ['added','Undo additions',['Remove Crema'],['1 removed','2 changed']],
@@ -833,7 +873,11 @@ module.exports = async function shoppingTotals({page,loc,click,snap,paint,errors
     await selector.selectOption({label:'Current recipe list'});
     await statusFor('added','Crema').waitFor();
     assert.deepEqual(await changeCounts('Garden salad'),['1 added']);
-    await salad.locator('[data-shop=ingredient-reset]').click();
+    await showAllChanges.click();
+    await resetInReview('Undo adding Crema to Garden salad').click();
+    await categoryTools.waitFor({state:'hidden'});
+    assert.equal(await reviewRecipes.count(),3);
+    assert.equal(await saladToggle.getAttribute('aria-expanded'),'true');
     await saladCrema.waitFor({state:'detached'});
     await selector.selectOption('current');
     await page.waitForFunction(before=>document.querySelectorAll('#shopCart .st-lines')[7]?.innerText===before,initial[7]);

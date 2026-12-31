@@ -390,6 +390,7 @@ const base = process.argv[2];
         const reviewSearch = sheet.getByRole("searchbox", {name:"Find a recipe to review"});
         const clearFilters = sheet.getByRole("button", {name:"Clear all filters", exact:true});
         const showSelected = sheet.getByRole("switch", {name:"Show selected only"});
+        const summary = sheet.locator(".cb-link-summary [aria-live]");
         const statuses = sheet.getByRole("group", {name:"Restaurant link statuses"});
         const status = name => statuses.getByRole("button", {name});
         const activeStatuses = () => statuses.getByRole("button", {pressed:true}).allTextContents();
@@ -425,9 +426,20 @@ const base = process.argv[2];
         assert.deepEqual(await activeStatuses(), ["No restaurant (4)", "Needs syncing (1)"]);
         await status("No restaurant").press("Enter");
         assert.deepEqual(await visibleNames(), ["Stew"]);
+        assert.equal(await summary.textContent(), "1 of 7 shown · 5 selected · 4 hidden");
         await status("Needs syncing").tap();
         assert.deepEqual(await activeStatuses(), ["All statuses (7)"]);
         assert.equal(await unlinked.getByRole("checkbox", {checked:true}).count(), 5);
+        assert.equal(await summary.textContent(), "7 recipes to review · 5 selected");
+        // Excluding Entrées hides two checked dishes and one unchecked dish.
+        await category("Appetizers").tap();
+        await category("Misc").tap();
+        assert.deepEqual(await visibleNames({checked:true}), ["Tomato soup", "Salad", "Pie"]);
+        assert.equal(await summary.textContent(), "4 of 7 shown · 5 selected · 2 hidden");
+        if (process.env.RECIPE_SCREENSHOTS) await sheet.screenshot({
+            path: process.env.RECIPE_SCREENSHOTS + "/cookbook-hidden-desktop.png", animations: "disabled"
+        });
+        await category("All categories").tap();
         await clearSelection.tap();
         await category("Entrées").tap();
         assert.deepEqual(await visibleNames(), ["Tacos", "Stew", "Wrap"]);
@@ -482,7 +494,9 @@ const base = process.argv[2];
         await status("Different restaurant").tap();
         assert.deepEqual(await visibleNames(), ["Onion soup"]);
         assert.equal(await unlinked.getByRole("checkbox", {checked:true}).count(), 0);
+        assert.equal(await summary.textContent(), "1 of 7 shown · 2 selected · 2 hidden");
         await selectAll.tap();
+        assert.equal(await summary.textContent(), "1 of 7 shown · 3 selected · 2 hidden");
         assert.ok(await selectAll.isDisabled());
         if (process.env.RECIPE_SCREENSHOTS) await page.screenshot({
             path: process.env.RECIPE_SCREENSHOTS + "/cookbook-filtered-selection.png", animations: "disabled"
@@ -492,7 +506,7 @@ const base = process.argv[2];
         assert.deepEqual(await visibleNames(), ["Tomato soup", "Onion soup", "Salad"]);
         assert.ok(await reviewSearch.isHidden() && await statuses.isHidden() && await categories.isHidden());
         assert.ok(await selectAll.isDisabled());
-        await sheet.getByText("3 recipes selected · Filters paused").waitFor();
+        assert.equal(await summary.textContent(), "3 recipes selected · Filters paused");
         if (process.env.RECIPE_SCREENSHOTS) await sheet.screenshot({
             path: process.env.RECIPE_SCREENSHOTS + "/cookbook-selected-only-desktop.png", animations: "disabled"
         });
@@ -504,12 +518,14 @@ const base = process.argv[2];
         assert.deepEqual(await visibleNames(), ["Tomato soup", "Onion soup", "Salad"]);
         await showSelected.tap();
         assert.deepEqual(await visibleNames(), ["Onion soup"]);
+        assert.equal(await summary.textContent(), "1 of 7 shown · 3 selected · 2 hidden");
         assert.deepEqual(await activeStatuses(), ["Different restaurant (1)"]);
         assert.deepEqual(await activeCategories(), ["Appetizers (1)", "Entrées (0)"]);
         assert.equal(await reviewSearch.inputValue(), "SOUP");
         await status("Needs syncing").tap();
         assert.deepEqual(await visibleNames(), ["Onion soup"]);
         await clearFilters.press("Enter");
+        assert.equal(await summary.textContent(), "7 recipes to review · 3 selected");
         assert.equal(await reviewSearch.inputValue(), "");
         assert.deepEqual(await activeStatuses(), ["All statuses (7)"]);
         assert.deepEqual(await activeCategories(), ["All categories (7)"]);
@@ -524,6 +540,7 @@ const base = process.argv[2];
         });
         await reviewSearch.fill("missing");
         await sheet.getByText("No matching recipes.").waitFor();
+        assert.equal(await summary.textContent(), "0 of 7 shown · 3 selected · 3 hidden");
         assert.ok(await selectAll.isDisabled());
         assert.ok(await clearFilters.isEnabled());
         await showSelected.tap();
@@ -534,6 +551,7 @@ const base = process.argv[2];
         assert.doesNotMatch(await selectedRecipes.innerText(), /Salad/);
         await choose("Cancel");
         await clearSelection.tap();
+        assert.equal(await summary.textContent(), "0 of 7 shown");
         assert.equal(await showSelected.getAttribute("aria-checked"), "false");
         assert.ok(await showSelected.isDisabled());
         await sheet.getByText("No matching recipes.").waitFor();
@@ -552,6 +570,12 @@ const base = process.argv[2];
         await page.setViewportSize({width:320,height:740});
         await category("Entrées").tap();
         assert.equal(await unlinked.getByRole("checkbox", {checked:true}).count(), 3);
+        assert.equal(await summary.textContent(), "3 of 7 shown · 6 selected · 3 hidden");
+        assert.ok(await sheet.evaluate(el => el.scrollWidth <= el.clientWidth));
+        await summary.scrollIntoViewIfNeeded();
+        if (process.env.RECIPE_SCREENSHOTS) await page.screenshot({
+            path: process.env.RECIPE_SCREENSHOTS + "/cookbook-hidden-mobile.png", animations: "disabled"
+        });
         await category("Entrées").tap();
         assert.equal(await unlinked.getByRole("checkbox", {checked:true}).count(), 6);
         await clearSelection.tap();

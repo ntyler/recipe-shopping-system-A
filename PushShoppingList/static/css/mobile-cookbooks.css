@@ -253,6 +253,25 @@
         font-size: 13px;
         color: var(--app-muted);
     }
+    #mobileCookbooks .cb-card button.cb-manage-links {
+        display:flex; flex-direction:column; align-items:flex-start; position:relative;
+        max-width:100%; min-height:30px; gap:4px; padding:2px 0; margin:0;
+        font-size:13px; font-weight:550; text-align:start; white-space:normal; text-wrap:balance;
+        color:var(--app-muted); background:transparent; border:0; border-radius:3px;
+        & progress {
+            width:100%; height:3px; border:none; border-radius:3px; overflow:hidden;
+            appearance:none; background:var(--app-border);
+        }
+        & progress::-webkit-progress-bar { background:var(--app-border); }
+        & progress::-webkit-progress-value { background:var(--app-primary); }
+        & progress::-moz-progress-bar { background:var(--app-primary); }
+        &:is(:hover,:focus-visible) { color:var(--cb-accent); text-decoration:underline; }
+    }
+    #mobileCookbooks .cb-list .cb-caption:has(.cb-manage-links) { padding-block:3px; }
+    @media (max-width:369px) {
+        #mobileCookbooks .cb-caption { padding-inline:8px; }
+        #mobileCookbooks .cb-card button.cb-manage-links { font-size:12px; }
+    }
     #mobileCookbooks .cb-library .cb-card button.cb-more,
     #mobileBookRecipes .mr-card .mr-more {
         position: absolute;
@@ -697,6 +716,7 @@
     #mobileCookbooks #cbSheet .cb-link-summary {
         display:flex; align-items:center; justify-content:space-between; gap:8px;
         & strong { text-wrap:balance; }
+        & strong span { white-space:nowrap; }
         & button {
             flex:none; min-height:36px; padding:0 5px; background:transparent;
             border:0; color:var(--cb-accent); font-size:13px;
@@ -708,6 +728,9 @@
     #cbSheet .cb-link-statuses {
         display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
         padding-bottom:8px; border-bottom:1px solid var(--app-border);
+    }
+    #cbSheet .cb-link-statuses:has(> :last-child:nth-child(3)) {
+        grid-template-columns:auto 1fr 1.2fr;
     }
     #cbSheet .cb-link-categories {
         display:flex; flex-wrap:wrap;

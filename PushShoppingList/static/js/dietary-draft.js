@@ -178,10 +178,10 @@ function createDietaryDraft(data) {
         const original=state().entries[row.id];
         setConditions(conditions,original?"Edit rule":"Add rule",equal(original,row)?[]:[row],decisions,links(row.id,selection));
     }
-    function snapshot(raw = false) {
+    function snapshot(raw = false, source = state()) {
         const empty = ()=>Object.fromEntries(["require","avoid","review","prefer"].map(k=>[k,[]]));
         const food_rules = empty(), rows = empty();
-        const {entries,profiles} = state();
+        const {entries,profiles} = source;
         for (const {id,origin,label,terms,key,independent,paused} of Object.values(entries)) {
             food_rules[key].push(raw ? {label,terms} : {label:label.trim(),
                 terms:initial.entries[id]?.terms===terms ? originalTerms.get(id) : splitFoodRestrictionTerms(terms)});
@@ -190,9 +190,9 @@ function createDietaryDraft(data) {
             if (paused || initial.entries[id]?.paused) meta.paused=!!paused;
             rows[key].push(meta);
         }
-        const dietary = {revision,rows,profiles,conditions:state().conditions};
-        if (!raw && (Object.keys(state().notes).length || Object.keys(initial.notes).length)) dietary.rule_notes=state().notes;
-        if (Object.keys(state().decisions).length || Object.keys(initial.decisions).length) dietary.link_decisions=state().decisions;
+        const dietary = {revision,rows,profiles,conditions:source.conditions};
+        if (!raw && (Object.keys(source.notes).length || Object.keys(initial.notes).length)) dietary.rule_notes=source.notes;
+        if (Object.keys(source.decisions).length || Object.keys(initial.decisions).length) dietary.link_decisions=source.decisions;
         return {food_rules,dietary:raw ? structuredClone(dietary) : dietary};
     }
     function apply(food,meta,approved,label) {
@@ -221,4 +221,107 @@ function createDietaryDraft(data) {
     return {get revision(){return revision;},get initial(){return initial;},refreshProfiles,
         state,summary,add,edit,remove,snapshot,apply,applyRule,applyReason,confirmations,setConditions,
         get history(){return history;}, reset(){history=createEditHistory(initial);}};
+}
+
+// Plan against one immutable revision. A rule can appear in multiple groups but only
+// contributes one transition. No preview or cancelled operation writes to history.
+function planFoodRuleBatch(draft, rules, command) {
+    const before = draft.state(), revision = draft.revision;
+    const {action,mode,targets = [],preserve = [],newProfile} = command;
+    const next = {...before};
+    const changed = [], unchanged = [], skipped = [], independent = [];
+    const removed = new Set();
+    const memberships = new Map();
+    const profiles = newProfile ? [...before.profiles,newProfile] : before.profiles;
+    const requested = new Set(targets);
+    const include = (id,was) => mode==="replace" ? requested.has(id) || (preserve.includes(id) && was) :
+        requested.has(id) ? mode==="add" : was;
+    for (const r of rules) {
+        const id = r.id, entry = before.entries[id];
+        const row = {...entry};
+        const skip = reason => skipped.push({r,reason});
+        let owners = r.owners;
+        if (action==="delete") {
+            removed.add(id);
+        } else if (!r.label.trim() || !r.terms.length) {
+            skip("Finish the name and matching terms first.");
+            continue;
+        } else if (action==="activate") {
+            if (!r.active) {
+                delete row.paused;
+                if (!r.independent && !owners.some(p=>p.enabled)) {
+                    independent.push(r);
+                    row.independent = true;
+                }
+            }
+        } else if (action==="deactivate") {
+            if (r.active) row.paused = true;
+        } else if (action==="profiles") {
+            owners = profiles.filter(p=>include(p.id,p.rule_ids.includes(id)));
+            if (owners.length!==r.owners.length || owners.some(p=>!r.owners.some(old=>old.id===p.id)))
+                memberships.set(id,new Set(owners.map(p=>p.id)));
+        } else if (action==="behavior") {
+            if (mode!=="keep") row.independent = mode==="independent";
+        } else if (action==="type") {
+            if (row.key!==mode && before.conditions.some(c=>c.links.some(l=>l.rule_id===id && l.ticket))) {
+                skip("Review pending evidence in the rule editor first.");
+                continue;
+            }
+            row.key = mode;
+        } else if (action==="conditions") {
+            const affected = before.conditions.filter(c=>!c.archived && requested.has(c.id) &&
+                c.links.some(l=>l.rule_id===id)!==(mode==="add"));
+            if (affected.length) memberships.set(id,new Set(affected.map(c=>c.id)));
+        }
+        if (!row.independent && !owners.length && !removed.has(id)) {
+            memberships.delete(id);
+            skip("Assign a profile or make this rule independent first.");
+            continue;
+        }
+        if (!removed.has(id) && !memberships.has(id) && row.key===entry.key &&
+            row.independent===entry.independent && row.paused===entry.paused) {
+            unchanged.push(r);
+            continue;
+        }
+        changed.push(r);
+        if (action!=="profiles" && action!=="conditions") {
+            if (next.entries===before.entries) next.entries = {...before.entries};
+            if (removed.has(id)) delete next.entries[id];
+            else next.entries[id] = row;
+        }
+    }
+    const ids = new Set(changed.map(r=>r.id));
+    if (ids.size && (action==="profiles" || removed.size)) {
+        next.profiles = profiles.map(p=>{
+            const rule_ids = new Set(p.rule_ids);
+            for (const id of ids) {
+                if (memberships.get(id)?.has(p.id)) rule_ids.add(id);
+                else rule_ids.delete(id);
+            }
+            return {...p,rule_ids:[...rule_ids]};
+        });
+    }
+    if (ids.size && (action==="conditions" || removed.size)) {
+        next.conditions = before.conditions.map(c=>{
+            const affected = new Set([...ids].filter(id=>removed.has(id) || memberships.get(id)?.has(c.id)));
+            if (!affected.size) return c;
+            const links = mode==="add" ? [...c.links,...Array.from(affected,id=>healthRuleLink(id))] :
+                c.links.filter(l=>!affected.has(l.rule_id));
+            return {...c,links};
+        });
+    }
+    if (removed.size) {
+        next.pinned = before.pinned.filter(id=>!removed.has(id));
+        next.notes = {...before.notes};
+        for (const id of removed) delete next.notes[id];
+    }
+    if (action==="type" || removed.size || (action==="conditions" && mode==="add")) {
+        next.decisions = {...before.decisions};
+        for (const id of ids) delete next.decisions[id];
+    }
+    function apply(label) {
+        if (!ids.size || draft.state()!==before || revision!==draft.revision) return false;
+        return !!draft.history.record(next,label);
+    }
+    return {changed,unchanged,skipped,independent,next,apply};
 }

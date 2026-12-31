@@ -56,6 +56,7 @@ from PushShoppingList.services.food_rules_service import shopping_rules
 from PushShoppingList.services.feedback_service import feedback_dashboard_for_user
 from PushShoppingList.services.guest_session_service import GuestSessionStorageError, is_guest_session
 from PushShoppingList.services import cookbook_banner_service as cookbook_banners
+from PushShoppingList.services.cookbook_restaurant_service import AssignmentError, linked_recipe_count, restaurant_assignment
 from PushShoppingList.services.cookbook_service import cookbook_view, cookbook_card_catalog, cookbook_cover_path, indexed_menu_store
 from PushShoppingList.services.cookbook_service import apply_menu_store_metadata_to_recipe
 from PushShoppingList.services.cookbook_service import category_choice_label
@@ -7624,6 +7625,7 @@ def mobile_cookbook_library():
             "id": book["id"], "name": book["name"], "count": len(rows),
             "restaurantName": source.get("restaurant_name") or "",
             "restaurantId": source.get("id") or "",
+            "linkedRecipeCount": linked_recipe_count(book, source.get("id"), store, metadata),
             "linkedId": book.get("restaurant_id", ""),
             "autoAssignRestaurant": book.get("auto_assign_restaurant", True),
             "titles": [row["name"] for row in rows],
@@ -7701,6 +7703,9 @@ def cookbook_restaurant_route(cookbook_id):
     source = cookbook_restaurant_source(book, store) if book else {}
     result = dict(restaurant=restaurant_details(source), restaurantId=source.get("id", ""),
                   linkedId=book.get("restaurant_id", ""), autoAssignRestaurant=book.get("auto_assign_restaurant", True))
+    if request.method in ("PUT", "DELETE"):
+        result["linkedRecipeCount"] = linked_recipe_count(
+            book, source.get("id"), store, recipe_metadata_reader(len(book["recipes"])))
     if request.method == "GET":
         view = request.args.get("view")
         if view == "import" and book:
@@ -7728,10 +7733,10 @@ def cookbook_restaurant_route(cookbook_id):
 
 @main_bp.route("/api/cookbooks/<cookbook_id>/restaurant/recipes", methods=["GET", "POST", "PATCH"])
 def cookbook_recipe_restaurant_route(cookbook_id):
-    from PushShoppingList.services.cookbook_restaurant_service import AssignmentError, restaurant_assignment
-
     require_cookbook_viewer()
+    manage = request.args.get("view") == "manage"
     revision = selected = None
+    unlink = []
     if request.method in ("POST", "PATCH"):
         body = request.get_json(silent=True)
         if (not isinstance(body, dict) or body.get("confirmed") is not True
@@ -7740,14 +7745,18 @@ def cookbook_recipe_restaurant_route(cookbook_id):
         revision = body["revision"]
         if request.method == "PATCH":
             selected = body.get("selected")
-            if (not isinstance(selected, list) or not selected
-                    or not all(isinstance(key, str) and key for key in selected)
-                    or len(set(selected)) != len(selected)):
+            unlink = body.get("unlink", [])
+            if not isinstance(selected, list) or not isinstance(unlink, list) or (unlink and not manage):
+                return jsonify(error="Choose recipes from the review list."), 400
+            keys = selected + unlink
+            if (not keys or not all(isinstance(key, str) and key for key in keys)
+                    or len(set(keys)) != len(keys)):
                 return jsonify(error="Choose one or more recipes from the review list."), 400
-        elif "selected" in body:
+        elif "selected" in body or "unlink" in body or manage:
             return jsonify(error="Use the selected recipes action to apply a partial update."), 400
     try:
-        result = restaurant_assignment(cookbook_id, request.args.get("id"), revision=revision, selected=selected)
+        result = restaurant_assignment(cookbook_id, request.args.get("id"), revision=revision,
+                                       selected=selected, unlink=unlink, manage=manage)
     except LookupError as exc:
         return jsonify(error=str(exc)), 404
     except AssignmentError as exc:

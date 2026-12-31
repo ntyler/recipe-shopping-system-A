@@ -1,0 +1,115 @@
+/* The same controls run inside the personal editor frame and the Settings workspace. */
+#rulesCard .fr-search { display:flex; gap:6px; min-width:0; }
+#rulesCard .fr-search label { flex:auto; }
+#rulesCard .fr-compact .fr-search { display:contents; }
+@container (min-width:511px) and (max-width:860px) {
+    #rulesCard .fr-search { grid-column:1 / -2; }
+}
+#rulesCard .dp-private button[data-rule-select][aria-expanded=true] {
+    background:var(--app-primary-soft); color:var(--app-primary); border-color:var(--app-primary);
+}
+#rulesCard .dp-private:not(.pp-combined) :is(.fr-record,.fd-rule) {
+    -webkit-touch-callout:none; -webkit-user-select:none; user-select:none;
+}
+#rulesCard .dp-private:not(.pp-combined) :is(.fr-record,.fd-rule) :is(input,textarea,[contenteditable]) {
+    -webkit-user-select:text; user-select:text; -webkit-touch-callout:default;
+}
+#rulesCard .fr-picking::after {
+    content:""; display:block; height:calc(145px + env(safe-area-inset-bottom));
+}
+#rulesCard .fr-picking :is(.fr-record,.fd-rule) { cursor:pointer; scroll-margin-bottom:150px; }
+#rulesCard .fr-picking :is(.fr-record,.fd-rule > td:first-child) { position:relative; }
+#rulesCard .fr-picking .fr-row .fr-food, #rulesCard .fr-picking .fd-rule > td:first-child { padding-left:38px; }
+#rulesCard .fr-picking .fr-record:has(.fr-food[hidden]) .fr-row { padding-left:40px; }
+#rulesCard .fr-picking .fd-list button[data-rule-pick] {
+    position:absolute; top:3px; left:1px; z-index:1; display:grid; place-items:center;
+    min-width:0; width:39px; height:42px; padding:0; border:0; background:none;
+}
+#rulesCard .fr-picking [data-rule-pick]::before {
+    content:""; display:grid; place-items:center; height:21px; width:21px;
+    background:var(--app-surface); border:1.5px solid var(--app-muted); border-radius:6px;
+}
+#rulesCard .fr-picking [aria-checked=true][data-rule-pick]::before {
+    content:"✓"; font:700 16px/1 system-ui; color:var(--app-on-primary,#002319);
+    background:var(--app-primary); border-color:var(--app-primary);
+}
+#rulesCard .dp-private .fd-list .fr-selected {
+    outline:2px solid var(--app-primary); outline-offset:-2px; background:var(--app-primary-soft);
+}
+#rulesCard .dp-private .fr-selected > :is(td,.fr-row) { background:transparent; }
+.fr-pick-bar[hidden],.fr-pick-dialog [hidden] { display:none!important; }
+.fr-pick-bar,.fr-pick-dialog {
+    box-sizing:border-box; color:var(--app-text); background:var(--app-surface);
+    border:1px solid var(--app-border); border-radius:14px; font-size:14px; line-height:1.45;
+    box-shadow:0 8px 28px #0004; overflow-wrap:anywhere; text-align:left;
+}
+.fr-pick-bar {
+    width:min(500px,calc(100% - 18px)); position:fixed; z-index:1500;
+    left:50%; transform:translateX(-50%); bottom:calc(12px + env(safe-area-inset-bottom));
+    padding:8px 10px 10px; display:grid; gap:6px; border-color:var(--app-primary);
+}
+@media (max-width:1099px) {
+    body:not(.pp-rules-page) .fr-pick-bar { bottom:calc(74px + env(safe-area-inset-bottom)); }
+    body:not(.pp-rules-page) #rulesCard .fr-picking::after { height:calc(210px + env(safe-area-inset-bottom)); }
+}
+.fr-pick-bar > div,.fr-pick-dialog :is(header,footer) { display:flex; gap:8px; align-items:center; }
+.fr-pick-bar > div + div { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:stretch; }
+.fr-pick-bar strong { min-width:5em; color:var(--app-primary); margin-right:auto; }
+:is(.fr-pick-bar,.fr-pick-dialog) button {
+    display:flex; gap:5px; align-items:center; justify-content:center; margin:0; padding:7px 10px;
+    border:1px solid var(--app-border); border-radius:8px; background:var(--app-bg-soft);
+    font:inherit; line-height:1.3; font-weight:600; text-align:center; color:var(--app-text);
+    width:auto; min-width:0; min-height:44px; cursor:pointer; white-space:normal;
+}
+.fr-pick-bar > div:first-child button,.fr-pick-dialog header button {
+    min-height:36px; padding:4px 6px; background:none; border:none; flex:none;
+}
+:is(.fr-pick-bar,.fr-pick-dialog) button:enabled:hover { border-color:var(--app-primary); color:var(--app-primary); }
+:is(.fr-pick-bar,.fr-pick-dialog) button.fr-primary:enabled {
+    color:var(--app-on-primary,#002319); background:var(--app-primary); border-color:transparent;
+}
+:is(.fr-pick-bar,.fr-pick-dialog) button:disabled { opacity:.55; cursor:default; }
+:is(.fr-pick-bar,.fr-pick-dialog) :focus-visible,#rulesCard [data-rule-pick]:focus-visible {
+    outline:2px solid var(--app-primary); outline-offset:1px;
+}
+.fr-pick-dialog[open] {
+    display:flex; flex-direction:column; position:fixed; margin:auto; padding:0;
+    max-height:calc(100dvh - 32px); width:min(510px,calc(100% - 20px)); max-width:none;
+}
+.fr-pick-dialog::backdrop { background:#0009; }
+.fr-pick-dialog header,.fr-pick-dialog footer { padding:10px 14px; flex:none; }
+.fr-pick-dialog header { border-bottom:1px solid var(--app-border); justify-content:space-between; }
+.fr-pick-dialog header button { font-size:22px; width:38px; }
+.fr-pick-dialog footer { justify-content:flex-end; border-top:1px solid var(--app-border); flex-wrap:wrap; }
+.fr-pick-dialog h2 { font-size:18px; line-height:1.25; margin:0; }
+.fr-pick-dialog h3 { margin:18px 0 8px; font-size:15px; }
+.fr-pick-body { padding:14px; overflow-y:auto; overscroll-behavior:contain; }
+.fr-pick-body p { color:var(--app-muted); margin:8px 0 12px; font-size:inherit; }
+.fr-pick-body p:first-child { margin-top:0; }
+.fr-pick-body p:empty { display:none; }
+.fr-pick-body b { color:var(--app-text); }
+.fr-pick-body ul { list-style:none; padding:0; margin:12px 0; }
+.fr-pick-body li { padding:10px 0; border-top:1px solid var(--app-border); color:var(--app-muted); }
+.fr-pick-body li div { font-size:13px; }
+.fr-pick-dialog .fr-warn { color:var(--app-warning); }
+.fr-pick-dialog button.fr-danger,.fr-pick-dialog [role=alert] { color:var(--app-danger); border-color:currentColor; }
+.fr-pick-dialog .fr-choices { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.fr-pick-dialog .fr-choices button { justify-content:space-between; text-align:left; }
+.fr-pick-dialog .fr-choices span { color:var(--app-primary); }
+.fr-pick-dialog :is(select,input[type=text]) {
+    display:block; min-height:44px; box-sizing:border-box; margin-top:5px; font-size:16px;
+    width:100%; border:1px solid var(--app-border); border-radius:7px; padding:6px 8px;
+    background:var(--app-bg-soft); color:var(--app-text);
+}
+.fr-pick-dialog .fr-choice {
+    display:flex; align-items:center; gap:10px; min-height:44px; padding:6px 0;
+    border-top:1px solid var(--app-border); cursor:pointer;
+}
+.fr-choice input[type=checkbox] { flex:none; margin:0; width:21px; height:21px; accent-color:var(--app-primary); }
+.fr-choice small { flex:none; margin-left:auto; color:var(--app-muted); }
+.fr-pick-dialog .fr-create { display:block; margin:12px 0 4px; }
+@media (max-width:400px) {
+    .fr-pick-bar,.fr-pick-dialog { font-size:13px; }
+    .fr-pick-bar button { padding-inline:4px; }
+    .fr-pick-dialog .fr-choices { grid-template-columns:1fr; }
+}

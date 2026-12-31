@@ -448,6 +448,7 @@
         if (window.shoppingList?.ready()) window.shoppingList.refresh();
         else refreshListWarnings();
         window.pantryWorkspace?.recheckRules?.();
+        window.PriceComparison?.reload();
     }
     window.addEventListener("pantry-food-rules",rulesChanged);
     if (window.BroadcastChannel) {

@@ -23,7 +23,12 @@
     root.append(picker);
     let closePicker;
     const restaurantUI = {sheet, options, modal, alertSheet, element, button, normalize, externalLink, recipeCount,
-        restaurantChanged, assignmentChanged(id, enabled) {
+        restaurantChanged, recipeLinksChanged() {
+            // A shared recipe's source can affect more than one cookbook's count.
+            window.recipeLibrary?.invalidate();
+            if (current || sheet.open) books = libraryRequest = insightBooks = null;
+            else invalidate();
+        }, assignmentChanged(id, enabled) {
             if (current?.id === id) current.autoAssignRestaurant = enabled;
         }};
     const membership = window.RecipeCollectionActions(page, "cookbook", changed => selection.status(changed));
@@ -176,6 +181,27 @@
         book.search = normalize([book.name, book.restaurantName, ...book.titles].join(" "));
     }
 
+    function cardCount(item, book) {
+        const count = item.querySelector(".cb-recipe-count");
+        if (!viewer || !book.restaurantId || !book.count || !Number.isInteger(book.linkedRecipeCount)) {
+            count.textContent = recipeCount(book.count);
+            return;
+        }
+        const label = book.linkedRecipeCount + " of " + recipeCount(book.count) + " linked";
+        const control = button(label, () => {
+            const endpoint = viewerUrl("/api/cookbooks/" + encodeURIComponent(book.id) + "/restaurant/recipes");
+            manageCookbookRecipeLinks(restaurantUI, book, endpoint);
+        }, "cb-manage-links");
+        control.title = "Manage recipe links for " + book.name;
+        control.setAttribute("aria-haspopup", "dialog");
+        const progress = element("progress");
+        progress.max = book.count;
+        progress.value = book.linkedRecipeCount;
+        progress.setAttribute("aria-hidden", "true");
+        control.append(progress);
+        count.replaceChildren(control);
+    }
+
     async function pickRestaurant(book, control) {
         closePicker?.();
         const endpoint = "/api/cookbooks/" + encodeURIComponent(book.id) + "/restaurant";
@@ -200,15 +226,19 @@
             if (focus) control.focus({preventScroll:true});
         }
         closePicker = close;
-        function position() {
-            const rect = control.getBoundingClientRect();
+        function position(event) {
+            let rect = control.getBoundingClientRect();
             const viewport = window.visualViewport;
             const top = (viewport?.offsetTop || 0) + 8;
             const bottom = top + (viewport?.height || innerHeight) - 16;
             if (!rect.width) return close();
             // On phones the keyboard can push the card outside the visible viewport.
             const keyboard = viewport?.height < innerHeight && picker.contains(document.activeElement);
-            if (!keyboard && (rect.bottom < top || rect.top > bottom)) return close();
+            if (!keyboard && (rect.bottom < top || rect.top > bottom)) {
+                if (event?.type !== "resize") return close();
+                control.scrollIntoView({block:"center", behavior:"instant"});
+                rect = control.getBoundingClientRect();
+            }
             const left = Math.min(rect.left, innerWidth - picker.offsetWidth - 8);
             const below = bottom - rect.bottom - 6;
             const above = rect.top - top - 6;
@@ -267,13 +297,15 @@
                 const response = await cookbookRequest(url, id ? "PUT" : "DELETE",
                     JSON.stringify({restaurant_id:id, previous_id:book.linkedId}));
                 const result = await response.json();
-                Object.assign(book, {restaurantName:result.restaurant.name, restaurantId:result.restaurantId,
+                Object.assign(book, {restaurantName:result.restaurant.name || "", restaurantId:result.restaurantId,
+                    linkedRecipeCount:result.linkedRecipeCount,
                     linkedId:result.linkedId, autoAssignRestaurant:result.autoAssignRestaurant});
                 indexBook(book);
                 control.disabled = false;
                 const ask = id && book.count && (created || !signal.aborted);
                 close(true);
                 restaurantButton(control, book);
+                cardCount(book.node, book);
                 if (search.value && !library.hidden) renderLibrary();
                 if (ask) return offerRecipeUpdate();
                 const removed = book.restaurantName ? "Link removed. Showing menu match · " + book.restaurantName :
@@ -359,7 +391,7 @@
         };
         link.textContent = book.name;
         restaurantButton(item.querySelector(".cb-restaurant"), book);
-        item.querySelector(".cb-recipe-count").textContent = recipeCount(book.count);
+        cardCount(item, book);
         const img = image(book);
         if (img) item.querySelector(".cb-cover").append(img);
         item.querySelector(".cb-menu-badge").hidden = !book.menu;

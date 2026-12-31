@@ -263,14 +263,22 @@ def test_cart_preferences_new_database_workspace(rules_app, tmp_path, monkeypatc
         before = cart_revision()
         preferences.update(dict(url=URL, changes=dict(expanded=["added", "changed"])))
         preferences.update(dict(url=URL, changes=dict(selected=[])))
+        cursor = dict(field="total", item="1" * 32, start=2, end=3, direction="backward")
+        move = dict(url=URL, basis="0" * 32, cart_revision=before, previous=None, cursor=cursor)
+        saved = preferences.update_draft(move)
+        assert saved["draft"] is None and saved["cursor"]["item"] == cursor["item"]
+        assert preferences.update_draft(move) == saved
+        assert preferences.read_dialog(URL)["cursor"] == saved["cursor"]
         assert preferences.read(URL) == dict(expanded=["added", "changed"], selected=[])
         assert not preferences._FILE.exists()
         assert cart_revision() == before
         plans._save({"lists": []})
         assert cart_revision() != before
+        assert preferences.update_draft(move) == {"outdated": True}
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-b"
         assert preferences.read(URL) == {}
+        assert preferences.read_dialog(URL)["cursor"] is None
 
 
 def test_live_cart_snapshot_tracks_commits_and_shared_totals(rules_app, library):
@@ -331,15 +339,38 @@ def test_live_drafts_are_private_temporary_and_never_apply(rules_app, library, m
     assert library.post(endpoint, json=body).status_code == 403
     assert library.post(endpoint + "?viewer_user_id=user-b", json=body, headers=headers).status_code == 403
     for bad in (dict(quantity=-1), dict(edits=[dict(operation="apply")]), dict(field={"kind":"total"}),
-                dict(field=dict(kind="add", name="A" * 141, value="")), dict(token="bad")):
+                dict(field=dict(kind="add", name="A" * 141, value="")), dict(token="bad"),
+                dict(field=dict(kind="servings", value="invalid"))):
         invalid = dict(body, state={**selection, **bad})
         assert library.post(endpoint, json=invalid, headers=headers).status_code == 400
-    draft = library.post(endpoint, json=body, headers=headers).json["draft"]
+    position = dict(field="servings", start=0, end=1, direction="forward")
+    move = {key: value for key, value in body.items() if key != "state"}
+    for bad in (dict(start=-1), dict(end=61), dict(start=True), dict(start=2), dict(end=1.5),
+                dict(field="password"), dict(direction="left"), dict(field="total", item="bad"),
+                dict(item="0" * 32), dict(value="unrelated text")):
+        invalid = dict(move, cursor={**position, **bad})
+        assert library.post(endpoint, json=invalid, headers=headers).status_code == 400
+    focus = library.post(endpoint, json=dict(move, cursor=position), headers=headers).json
+    assert focus["draft"] is None and focus["cursor"]["draft_id"] is None
+    assert details(device)["cursor"] == focus["cursor"]
+    body["cursor"] = dict(field="ingredient", start=1, end=4, direction="backward")
+    saved = library.post(endpoint, json=body, headers=headers).json
+    draft = saved["draft"]
     assert draft["state"] == selection
+    assert saved["cursor"]["draft_id"] == draft["id"]
+    assert details(device)["cursor"] == saved["cursor"]
+    moved = library.post(endpoint, json=dict(move, previous=draft["id"],
+                         cursor=dict(field="amount", start=1, end=1, direction="none")), headers=headers).json
+    assert moved["draft"] == draft and moved["cursor"]["id"] != saved["cursor"]["id"]
+    # A delayed position referring to an older version cannot move the new caret.
+    assert library.post(endpoint, json=dict(move, cursor=position), headers=headers).status_code == 200
     assert details(device)["draft"] == draft
+    assert details(device)["cursor"] == moved["cursor"]
     assert details(device, OTHER)["draft"] is None
+    assert details(device, OTHER)["cursor"] is None
     watch = device.get(CART + "/preferences", query_string=dict(recipe_url=URL, cart_revision=body["cart_revision"]))
     assert watch.json["draft"] == draft and "lines" not in watch.json
+    assert watch.json["cursor"] == moved["cursor"]
     assert library.post(CART + "/preferences", json=dict(url=URL, changes=dict(expanded=["added"])),
                         headers=headers).status_code == 200
     after = details(device)
@@ -351,8 +382,10 @@ def test_live_drafts_are_private_temporary_and_never_apply(rules_app, library, m
     with device.session_transaction() as state:
         state["user_id"] = "user-b"
     assert details(device)["draft"] is None
-    cleared = library.post(endpoint, json=dict(body, previous=draft["id"], state=None), headers=headers).json
+    assert details(device)["cursor"] is None
+    cleared = library.post(endpoint, json=dict(move, previous=draft["id"], state=None), headers=headers).json
     assert cleared["draft"] is None and details(library)["draft"] is None
+    assert details(library)["cursor"] is None
     assert library.post(endpoint, json=body, headers=headers).json["draft"]
     request = dict(recipes=[dict(url=URL, action="adjust", quantity=1.5)],
                    ingredient_changes=selection["edits"])
@@ -363,6 +396,7 @@ def test_live_drafts_are_private_temporary_and_never_apply(rules_app, library, m
     assert details(library)["cart"] == before["cart"]
     monkeypatch.setattr(preferences, "time", lambda: draft["expires"] + 60)
     assert details(library)["draft"] is None
+    assert details(library)["cursor"] is None
 
 
 def _cart_with_changes(rules_app, library):
@@ -413,6 +447,7 @@ def test_live_cart_changes_between_devices(rules_app, library):
     _two_cart_devices(rules_app, library, url, liveCart=True)
     after = library.get(CART, query_string=dict(recipe_url=url)).json
     assert after["draft"] is None
+    assert after["cursor"] is None
     assert after["cart"]["quantity"] == 1.5
     assert {row["name"] for row in after["lines"]} == {
         "Shrimp", "Mint", "Fresh orange juice", "Calamari rings", "Lemon juice"}

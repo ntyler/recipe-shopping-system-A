@@ -142,6 +142,10 @@ function dietaryDashboardModel(data) {
             },
             clear:()=>{healthView.filter.clear();Object.keys(filters).forEach(k=>filters[k]="");},
             model:()=>({rules,profiles,byId,changes,count})});
+        const selection = people?.combined ? null : createRuleSelection({
+            root,list,signal,draft,health,workspace,titles,effects,data,people,draftModel,
+            model:()=>({rules,profiles,byId,busy}), render
+        });
         const bar = find(".fd-draft"), message = bar.querySelector("[role=status]");
         const action = key=>bar.querySelector(`[data-table-action="${key}"]`);
         const observer = new ResizeObserver(()=>list.style.setProperty("--fd-draft-height",bar.offsetHeight+"px"));
@@ -167,6 +171,7 @@ function dietaryDashboardModel(data) {
             action("discard").disabled = busy;
             action("save").disabled = !count || invalid || busy;
             root.inert = busy;
+            if (busy) selection?.clear();
             const text = error || (busy ? "Saving changes…" : invalid ?
                 "Add a restriction name and at least one matching term to save." :
                 count ? plural(count,"pending change")+" · Totals include draft" : "No pending changes");
@@ -178,9 +183,8 @@ function dietaryDashboardModel(data) {
             help.querySelector("button").setAttribute("aria-description",help.getAttribute("aria-description"));
             find(".fd-empty-profiles").hidden = workspace.compact || !!profiles.length || !rules.length;
         }
-        function refresh(revealId) {
-            ({changes,count,invalid}=draft.summary());
-            const body = draft.snapshot();
+        function draftModel(source) {
+            const body = draft.snapshot(false,source);
             body.dietary.profiles = health.visibleProfiles(body.dietary.profiles);
             const enabled = body.dietary.profiles.filter(p=>p.enabled);
             const activeIds = new Set(enabled.flatMap(p=>p.rule_ids));
@@ -188,7 +192,11 @@ function dietaryDashboardModel(data) {
                 if (row.paused) activeIds.delete(row.id);
                 else if (row.independent) activeIds.add(row.id);
             }
-            const model = dietaryDashboardModel({...body,active_rules:activeIds});
+            return dietaryDashboardModel({...body,active_rules:activeIds});
+        }
+        function refresh(revealId) {
+            ({changes,count,invalid}=draft.summary());
+            const model = draftModel();
             ({profiles,rules,byId}=model);
             health.index(rules,byId,revealId);
             const {pinned} = draft.state();
@@ -196,7 +204,7 @@ function dietaryDashboardModel(data) {
             profileMap = new Map(profiles.map(p=>[p.id,p]));
             for (const r of rules) r.search = [r.label,titles[r.key],...r.terms,...r.owners.map(p=>p.name),
                 ...r.conditions.map(c=>c.name),...health.insights.search(r)].join(" ").toLowerCase().replaceAll("’","'");
-            const totals = [enabled.length,activeIds.size,...categories.map(k=>rules.filter(r=>r.active && r.key===k).length),
+            const totals = [profiles.filter(p=>p.enabled).length,rules.filter(r=>r.active).length,...categories.map(k=>rules.filter(r=>r.active && r.key===k).length),
                 rules.filter(statuses.independent).length,model.conflicts];
             find(".fd-stats").querySelectorAll("b").forEach((el,i)=>{
                 if (el.textContent!==String(totals[i])) el.textContent=totals[i];
@@ -208,7 +216,7 @@ function dietaryDashboardModel(data) {
                 <button type="button" data-review="${key}" aria-label="Review ${label}s">Review</button></span>`).join("");
             if (alerts.innerHTML!==warnings) alerts.innerHTML=warnings;
             sync();
-            return {byId,changes,filtered:filterRules(revealId)};
+            return {byId,changes,filtered:filterRules(revealId,selection?.refresh)};
         }
 
         function badge(kind,text,help) {
@@ -296,7 +304,7 @@ function dietaryDashboardModel(data) {
         const matchProfile = p=>!filters.profile || (filters.profile==="enabled" ? p.enabled : filters.profile===p.id);
         const matchesProfile = r=>filters.profile==="unassigned" ? !r.owners.length :
             !filters.profile || r.owners.some(matchProfile);
-        function filterRules(revealId) {
+        function filterRules(revealId,onFiltered) {
             // AI results still reveal normally. Manual drafts stay visible outside filters.
             const added = byId.get(revealId);
             if (added && (workspace.compact || !added.pin)) {
@@ -321,7 +329,10 @@ function dietaryDashboardModel(data) {
                 (outside ? " · "+plural(outside,"new rule")+" shown outside filters" : "") : "";
             const result = find(".fd-result");
             if (result.textContent!==text) result.textContent=text;
-            return workspace.compact?workspace.filter(filtered):filtered;
+            const displayed = workspace.compact?workspace.filter(filtered):filtered;
+            // Pinned drafts outside the filter are visible but aren't matches for Select filtered.
+            onFiltered?.(outside ? displayed.filter(matches) : displayed);
+            return displayed;
         }
         function render(revealId, expandDrafts=false) {
             closeMenu();
@@ -375,6 +386,7 @@ function dietaryDashboardModel(data) {
             find("[data-clear]").disabled = !filtering;
             if (workspace.compact) {
                 workspace.draw(filtered);
+                selection?.sync();
                 return;
             }
             list.className = "fd-list fd-table"+({profiles:" dp-by-profile",conditions:" dp-by-condition",types:" dp-by-type"}[view] || "");
@@ -382,6 +394,7 @@ function dietaryDashboardModel(data) {
             list.innerHTML = html || `<div class="fd-empty">${filtering ? "No matching restrictions. Try another search or clear your filters." :
                 "No food restriction rules yet. Choose Add Rule to create your first rule."}</div>`;
             table.resize();
+            selection?.sync();
         }
         function disclose(button, open) {
             const key = button.closest("[data-group]").dataset.group;
@@ -393,6 +406,7 @@ function dietaryDashboardModel(data) {
                 if (!panel.firstElementChild) panel.innerHTML = members(groups.get(key));
                 table.resize([...panel.querySelectorAll("textarea")]);
             }
+            selection?.sync();
             return panel;
         }
         function focusRule(id,key="label",group) {
@@ -548,13 +562,17 @@ function dietaryDashboardModel(data) {
             }
             showRecipeQuantityUpdatedMessage("","","",text);
         }
+        function redrawDraft() {
+            if (selection) selection.preserve(()=>render(null,true));
+            else render(null,true);
+        }
         // A disabled save button receives pointerdown but cannot submit a draft.
         window.workspaceHistory?.register('rules',()=>({
             active:root.isConnected && !!root.getClientRects().length, exclusive:true, busy,
             title:'Food Rules · Draft', undo:draft.history.entries('undo'), redo:draft.history.entries('redo'),
             move(key) {
                 if (busy || !draft.history.move(key)) return false;
-                render(null,true);
+                redrawDraft();
                 return true;
             },
         }),signal);
@@ -567,7 +585,7 @@ function dietaryDashboardModel(data) {
             if (key==="save") return save();
             if (key==="discard") draft.reset();
             else draft.history.move(key);
-            render(null,true);
+            redrawDraft();
             if (bar.hidden) find(workspace.compact?".fr-tabs [aria-pressed=true]":"[aria-pressed=true]")?.focus({preventScroll:true});
             else if (action(key).disabled) bar.querySelector("button:enabled")?.focus({preventScroll:true});
         },{signal});

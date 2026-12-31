@@ -714,6 +714,13 @@
         else pendingResets.delete(url);
         setRecipeView(panel.closest('li').querySelector('[data-shop=recipe-ingredients]'));
     }
+    function keepOtherSelections(url,version,changes,category) {
+        const picks=pendingResets.get(url);
+        if (picks?.version!==version) return;
+        for (const id of changes) picks.ids.delete(id);
+        if (picks.ids.size) picks.afterReset={category};
+        else pendingResets.delete(url);
+    }
     function setResetChoices(choices,checked) {
         const panels=new Set();
         for (const box of choices) {
@@ -935,19 +942,21 @@
             const current=new Set(recipes.map(recipe=>recipe.url));
             for (const [url,picks] of pendingResets) {
                 if (!current.has(url)) pendingResets.delete(url);
-                else if (picks.afterCategoryReset) {
-                    // Our reset changed this recipe's version. Keep only surviving picks in other categories.
+                else if (picks.afterReset) {
+                    // Our reset changed this recipe's version. Keep only picks still present after it.
                     const info=servings?.[url];
-                    const ids=new Set((info?.changes || []).filter(c=>c.status!==picks.afterCategoryReset && picks.ids.has(c.id))
+                    const ids=new Set((info?.changes || []).filter(c=>c.status!==picks.afterReset.category && picks.ids.has(c.id))
                         .map(c=>c.id));
                     if (ids.size) pendingResets.set(url,{version:info.version,ids});
                     else pendingResets.delete(url);
                 }
             }
         }
+        const resetIndex=recipeReview?.resetIndex;
         if (!recipes.length) {
             recipeReview=null;
             host.innerHTML='<p role="status">No recipes contribute to the current shopping list.</p>';
+            if (resetIndex!=null) cart.querySelector('[data-shop=view-shopping-list]').focus();
             return;
         }
         host.innerHTML=`<ul>${recipes.map((recipe,i)=>recipeRow(recipe,i,servings)).join('')}</ul>`;
@@ -956,6 +965,12 @@
         restore();
         // A reset or refresh can remove the last change being reviewed.
         if (recipeReview && !host.querySelector('li:not([hidden])')) setRecipeReview(null);
+        if (resetIndex!=null) {
+            // The reset row disappeared. Keep keyboard focus near it, even across recipe boundaries.
+            if (recipeReview) delete recipeReview.resetIndex;
+            const choices=host.querySelectorAll('[data-reset-choice]');
+            (choices[resetIndex] || choices[resetIndex-1] || host.querySelector('[data-shop=recipe-ingredients]'))?.focus();
+        }
     }
     function servingControl(recipe,info) {
         if (!info) return '';
@@ -1024,6 +1039,8 @@
     async function resetIngredient(trigger) {
         if (busy || modal.open) return;
         const {url,version}=trigger.closest('.shop-recipe-ingredients').dataset;
+        const review=recipeReview?.filter==='changes'?recipeReview:null;
+        const resetIndex=review ? [...cart.querySelectorAll('[data-shop=ingredient-reset]')].indexOf(trigger) : null;
         const controls=cart.querySelectorAll('.shop-recipes button:enabled, .shop-recipes input, [data-shop=list], [data-shop=view-shopping-list]');
         const name=trigger.closest('[data-change-status]').querySelector('dt').textContent;
         const content=[...trigger.childNodes];
@@ -1034,8 +1051,11 @@
         try {
             const saved=await api('',{action:'recipe_ingredient',operation:'reset_ingredient',
                 list:'current',url,version,change:trigger.dataset.change});
+            keepOtherSelections(url,version,[trigger.dataset.change]);
+            if (review && review===recipeReview) review.resetIndex=resetIndex;
             busy=false;
             await window.shoppingWorkspace.selectionSaved(saved);
+            if (review) return;
             const panel=[...cart.querySelectorAll('.shop-recipe-ingredients')].find(el=>el.dataset.url===url);
             const row=panel && [...panel.querySelectorAll('dl > div:not([hidden]) dt')].find(el=>el.textContent===name);
             const filter=panel?.closest('li').querySelector('[data-change-count][aria-pressed=true]');
@@ -1286,11 +1306,7 @@
         if (request.operation==='reset_selected') pendingResets.delete(request.url);
         if (request.operation==='reset_change_category') {
             for (const {url,version,changes} of request.recipes) {
-                const picks=pendingResets.get(url);
-                if (picks?.version!==version) continue;
-                for (const id of changes) picks.ids.delete(id);
-                if (picks.ids.size) picks.afterCategoryReset=request.category;
-                else pendingResets.delete(url);
+                keepOtherSelections(url,version,changes,request.category);
             }
         }
         if (request.operation==='reset_selections' || request.operation==='reset_all_changes') pendingResets.clear();

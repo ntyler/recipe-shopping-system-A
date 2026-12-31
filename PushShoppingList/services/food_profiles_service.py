@@ -198,7 +198,13 @@ def editor_context(*, with_people=False, edit_person=None):
         note, url = guidance(profile["name"], profile["kind"])
         guidance_by_id[profile["id"]] = {"note": note, "url": url if url in SOURCES else "",
                                          "publisher": SOURCES.get(url, "")}
+    # The personal editor needs recipients for impact previews, never other people's rules.
+    audience = {}
+    if edit_person is not None:
+        audience = {r["id"]: household.names(r["recipients"]) for r in household.records()
+                    if r["owner"] == edit_person and (r["everyone"] or r["recipients"] != [edit_person])}
     return {"food_rules": rules, "dietary": meta, "active_rules": active_ids(meta),
+            **({"shared_with": audience} if edit_person is not None else {}),
             **({"personal": household.snapshot()} if with_people else {}),
             "profile_guidance": guidance_by_id, "rule_origins": ORIGINS,
             "condition_kinds": list(guide_kinds), "condition_kind_defaults": defaults}

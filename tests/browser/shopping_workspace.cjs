@@ -150,10 +150,17 @@ const {cookie,totals,estimates,mealHtml,purchaseHistory}=JSON.parse(fs.readFileS
             const trash=await loc('#shopCart [data-shop=remove-recipe]').boundingBox();
             assert.equal(trash.width,recipes.close.width);
             assert.ok(trash.x+trash.width<=recipes.close.x+recipes.close.width);
+            const servings=loc('#shopCart .shop-recipe-servings input');
+            const field=await servings.boundingBox();
+            assert.equal(await servings.evaluate(el=>getComputedStyle(el).borderTop),closeStyle.borderTop);
             for (const selector of ['[data-shop=recipe-step]:first-child','[data-shop=recipe-step]:last-child']) {
                 assert.deepEqual(await actionStyle(selector),closeStyle,'Serving button style for '+selector+' at '+width);
                 const step=await loc('#shopCart '+selector).boundingBox();
                 assert.equal(step.width,trash.width);
+                assert.equal(field.width,step.width);
+                assert.equal(field.height,step.height);
+                assert.equal(field.y,step.y);
+                assert.ok(Math.abs(field.x-step.x)>field.width);
                 if (step.y===trash.y) assert.ok(step.x+step.width<=trash.x);
                 else assert.ok(step.y>=trash.y+trash.height);
             }

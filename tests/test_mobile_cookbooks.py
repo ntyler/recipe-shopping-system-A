@@ -375,6 +375,61 @@ def test_apply_restaurant_preview_and_confirm(cookbook_client, rules_app):
         assert edit.load_recipe_output_metadata("https://example.com/stub") is None
 
 
+def test_card_link_manager_validates_and_saves_only_changes(cookbook_client, rules_app, monkeypatch):
+    client = cookbook_client
+    endpoint = _recipe_restaurant_fixture(client, rules_app) + "&view=manage"
+
+    def count():
+        books = client.get("/sections/cookbooks?view=library").json["books"]
+        return next(b["linkedRecipeCount"] for b in books if b["id"] == "supper")
+
+    initial = client.get(endpoint).json
+    assert count() == 0 and initial["linked"] == []
+    first, second, stub = (dish["id"] for dish in initial["unlinked"])
+    add = dict(confirmed=True, revision=initial["revision"], selected=[first, stub])
+    assert client.patch(endpoint, json=add).json == {"applied": 2, "removed": 0}
+    preview = client.get(endpoint).json
+    assert count() == preview["summary"]["unchanged"] == 2
+    assert [d["id"] for d in preview["linked"]] == [first, stub]
+    assert preview["linked"][0]["shared"] and preview["linked"][1]["entryOnly"]
+    assert [d["id"] for d in preview["unlinked"]] == [second]
+    change = dict(confirmed=True, revision=preview["revision"], selected=[second], unlink=[first])
+    assert client.patch(endpoint.replace("user-a", "user-b"), json=change).status_code == 403
+    assert client.patch(endpoint.replace("&view=manage", ""), json=change).status_code == 400
+    assert client.patch(endpoint, json=dict(change, confirmed=False)).status_code == 400
+    for invalid in ([second], [first, first], [None], "all"):
+        assert client.patch(endpoint, json=dict(change, unlink=invalid)).status_code == 400
+    assert client.patch(endpoint, json=dict(change, unlink=["other"])).status_code == 409
+    assert client.patch(endpoint, json=dict(change, selected=[], unlink=[second])).status_code == 409
+    with monkeypatch.context() as patch:
+        def fail(_):
+            raise OSError("Simulated save error")
+        patch.setattr(cookbook_service, "save_cookbooks", fail)
+        assert client.patch(endpoint, json=change).status_code == 409
+    assert client.get(endpoint).json == preview
+    assert client.patch(endpoint, json=change).json == {"applied": 1, "removed": 1}
+    assert client.patch(endpoint, json=change).status_code == 409
+    after = client.get(endpoint).json
+    assert count() == 2 and [d["id"] for d in after["linked"]] == [second, stub]
+    remove = dict(confirmed=True, revision=after["revision"], selected=[], unlink=[stub])
+    assert client.patch(endpoint, json=remove).json == {"applied": 0, "removed": 1}
+    assert count() == 1
+    with rules_app.test_request_context("/"):
+        flask_session["user_id"] = "user-a"
+        book, other = cookbook_service.load_cookbooks()["cookbooks"][:2]
+        assert book["restaurant_id"] == "target" and other["recipes"][-1]["restaurant_id"] == "old"
+        recipe = edit.load_recipe_output_metadata("https://example.com/dish0")
+        assert not recipe.get("restaurant_id") and not recipe["source_metadata"].get("restaurant_id")
+        assert recipe["notes"] == "personal recipe notes" and recipe["favorite"]
+        assert recipe["source_metadata"]["menu_order_url"] == "https://example.com/order"
+        assert edit.load_recipe_output_metadata("https://example.com/stub") is None
+        saved = edit.load_recipe_output_metadata("https://example.com/dish1")
+        saved["restaurant_id"] = "old"
+        edit.save_recipe_output("https://example.com/dish1", saved)
+    # A matching cookbook row with a different saved recipe source is not a complete link.
+    assert count() == client.get(endpoint).json["summary"]["unchanged"] == 0
+
+
 def test_apply_restaurant_to_selected_recipes_only(cookbook_client, rules_app):
     client = cookbook_client
     endpoint = _recipe_restaurant_fixture(client, rules_app)

@@ -439,7 +439,7 @@ window.RecipeMembership = (() => {
         }
     }
 
-    function quantityControl(container, row, index, append, onInput) {
+    function quantityControl(container, row, index, append, onInput, shareCursor) {
         const unit = row.base_serving_count ? "Servings" : "Batches";
         const label = append(container,"label",unit);
         const stepper = append(container,"div","","rl-cart-stepper");
@@ -450,14 +450,39 @@ window.RecipeMembership = (() => {
         label.htmlFor = field.id;
         field.max = String((row.base_serving_count || 1) * 1000);
         const buttons = stepper.querySelectorAll("button");
-        function limits() {
-            buttons[0].disabled = !(field.valueAsNumber > 1);
-            buttons[1].disabled = field.valueAsNumber >= Number(field.max);
+        // Native number controls don't expose a text selection. Keep the decimal
+        // keyboard, spinbutton semantics and arrow keys for shared servings.
+        if (shareCursor) {
+            field.type = "text";
+            field.maxLength = 60;
+            field.dataset.cartCursor = "servings";
+            field.setAttribute("role","spinbutton");
+            field.setAttribute("aria-valuemin",field.min);
+            field.setAttribute("aria-valuemax",field.max);
+            field.onkeydown = event => {
+                if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                event.preventDefault();
+                buttons[Number(event.key === "ArrowUp")].click();
+            };
         }
-        field.oninput = () => { limits(); onInput(field.valueAsNumber); };
+        function number() {
+            if (!shareCursor) return field.valueAsNumber;
+            const text = field.value.replace(",",".");
+            return /^(?:\d+\.?\d*|\.\d+)$/.test(text) ? Number(text) : NaN;
+        }
+        function limits() {
+            const value = number();
+            buttons[0].disabled = !(value > 1);
+            buttons[1].disabled = value >= Number(field.max);
+            if (shareCursor) {
+                if (Number.isFinite(value)) field.setAttribute("aria-valuenow",String(value));
+                else field.removeAttribute("aria-valuenow");
+            }
+        }
+        field.oninput = () => { limits(); onInput(number()); };
         function setValue(value) {
             const formatted = formatRecipeScaledNumber(value);
-            if (field.valueAsNumber === Number(formatted)) return;
+            if (number() === Number(formatted)) return;
             field.value = formatted;
             field.oninput();
         }
@@ -465,7 +490,7 @@ window.RecipeMembership = (() => {
             const delta = Number(button.dataset.step);
             button.setAttribute("aria-label",(delta > 0 ? "Increase " : "Decrease ") + unit.toLowerCase() + " for " + row.name);
             button.onclick = () => {
-                const next = (field.valueAsNumber || 0) + delta;
+                const next = (number() || 0) + delta;
                 setValue(Math.min(Number(field.max), Math.max(0, next)));
             };
         }
@@ -544,6 +569,7 @@ window.RecipeMembership = (() => {
         let edits = new Map();
         let initialResets = [], resetOptions = [];
         let snapshot, restoreControls, sharedDraft, draftTimer, queuedDraft, activeField, reviewingRemote = false;
+        let queuedCursor, pendingCursor, cursorId, lastPosition, restoringCursor = false, composing = false;
         let draftSequence = 0;
         function useSnapshot(data) {
             snapshot = data;
@@ -905,6 +931,8 @@ window.RecipeMembership = (() => {
             amount.placeholder = "e.g. ½ cup";
             name.maxLength = 140;
             amount.maxLength = 60;
+            name.dataset.cartCursor = "ingredient";
+            amount.dataset.cartCursor = "amount";
             name.required = amount.required = true;
             append(form,"small","This amount is for the selected servings. The saved recipe stays unchanged.");
             const error = append(form,"small","","rl-warning");
@@ -1014,6 +1042,7 @@ window.RecipeMembership = (() => {
             const label = append(editor,"label","Whole list total");
             const field = append(label,"input");
             field.type = "text";
+            field.dataset.cartCursor = "total";
             field.value = value;
             field.placeholder = "e.g. 1½ cups";
             field.maxLength = 60;
@@ -1167,7 +1196,7 @@ window.RecipeMembership = (() => {
             const generation = ++revision;
             reviewingRemote = remote;
             clearTimeout(draftTimer);
-            queuedDraft = undefined;
+            queuedDraft = queuedCursor = pendingCursor = undefined;
             clearTimeout(timer);
             const previousStatus = status.textContent;
             const wasDisabled = apply.disabled;
@@ -1202,7 +1231,7 @@ window.RecipeMembership = (() => {
                 showResetActions();
                 if (!remote) publishPreview();
                 reviewingRemote = false;
-                if (remote) showField(sharedDraft?.state.field);
+                if (remote) showRemoteFields();
                 catchUp();
                 return;
             }
@@ -1283,7 +1312,7 @@ window.RecipeMembership = (() => {
                     apply.disabled = false;
                     if (!remote) publishPreview();
                     reviewingRemote = false;
-                    if (remote) showField(sharedDraft?.state.field);
+                    if (remote) showRemoteFields();
                     if (candidate && !remote) {
                         const next = groupMessage ? groups.querySelector("button:enabled") :
                             advance && totals.querySelector(".rl-check summary");
@@ -1360,7 +1389,7 @@ window.RecipeMembership = (() => {
                     select.value = entry.action = unchanged ? "skip" : "adjust";
                 }
                 review({rescale:true});
-            });
+            },showDetails && !!snapshot?.cart_basis);
             if (single && direct) {
                 presets.onclick = event => {
                     const preset = event.target.closest("[data-scale]");
@@ -1398,52 +1427,101 @@ window.RecipeMembership = (() => {
         // obtains its own calculated rows and apply token from that endpoint.
         function draftState(field = null) {
             const {action,quantity} = recipes[0];
+            const input = dialog.querySelector('[data-cart-cursor="servings"]');
+            // A number alone loses the caret's context in values like "1." or "2.50".
+            if (!field && input && !input.disabled &&
+                input.value !== formatRecipeScaledNumber(quantity * (chosen[0].base_serving_count || 1))) {
+                field = {kind:"servings",value:input.value};
+            }
             return field || action !== "skip" || edits.size ?
                 {action,quantity,edits:[...edits.values()],field} : null;
         }
         function publishPreview() {
             if (!snapshot?.cart_basis || pendingCart || !recipes.length) return;
             queuedDraft = draftState();
+            queuedCursor = position();
             flushDraft();
         }
         function stageField(field) {
             if (!snapshot?.cart_basis || pendingCart || !recipes.length) return;
             queuedDraft = draftState(field);
+            queuedCursor = position();
             clearTimeout(draftTimer);
             draftTimer = setTimeout(flushDraft,250);
         }
+        function position() {
+            const input = document.activeElement;
+            const field = input?.dataset.cartCursor;
+            if (!field || !dialog.contains(input)) return null;
+            const cursor = {field,start:input.selectionStart,end:input.selectionEnd,direction:input.selectionDirection};
+            if (field === "total") cursor.item = input.closest("[data-quantity-id]").dataset.quantityId;
+            return cursor;
+        }
+        function rememberCursor() {
+            if (restoringCursor || composing || pendingCart || document.hidden || !dialog.open) return;
+            const cursor = position();
+            if (!cursor) {
+                lastPosition = undefined;
+                return;
+            }
+            const signature = JSON.stringify(cursor);
+            if (signature === lastPosition) return;
+            if (cursor.field === "servings" && tools.inert && !reviewingRemote) return;
+            lastPosition = signature;
+            pendingCursor = undefined;
+            queuedCursor = cursor;
+            // Text and its range travel together. Arrow keys, taps and selection
+            // changes also work on untouched fields, without creating a draft.
+            if (queuedDraft === undefined) {
+                clearTimeout(draftTimer);
+                draftTimer = setTimeout(flushDraft,120);
+            }
+        }
         function flushDraft() {
             clearTimeout(draftTimer);
-            if (queuedDraft === undefined || pendingCart) return;
+            if (composing && dialog.open && !document.hidden) return;
+            if ((queuedDraft === undefined && queuedCursor === undefined) || pendingCart) return;
+            // Coalesce movements during a slow write. A position must never
+            // supersede a text update that may still need to be retried.
+            if (queuedDraft === undefined && dialog.open && !document.hidden && preferences.finishDraft()) {
+                draftTimer = setTimeout(flushDraft,120);
+                return;
+            }
             const state = queuedDraft;
-            queuedDraft = undefined;
+            const cursor = queuedCursor;
+            queuedDraft = queuedCursor = undefined;
             const basis = snapshot.cart_basis;
             const sequence = ++draftSequence;
             preferences.writeDraft(async sendDraft => {
-                if (pendingCart || basis !== snapshot.cart_basis || (!state && !sharedDraft)) return;
+                if (pendingCart || basis !== snapshot.cart_basis) return;
                 try {
-                    const result = await sendDraft({basis,state,previous:sharedDraft?.id || null});
+                    const result = await sendDraft({basis,state,cursor,previous:sharedDraft?.id || null});
                     if (result.conflict) {
-                        deferDraft(result.draft);
+                        deferDraft(result.draft,result.cursor);
                     } else if (result.outdated) {
                         // Refresh the cart revision before retrying a shared-list change.
-                        if (sequence === draftSequence && queuedDraft === undefined) queuedDraft = state;
+                        if (sequence === draftSequence && queuedDraft === undefined) {
+                            queuedDraft = state;
+                            if (queuedCursor === undefined) queuedCursor = cursor;
+                        }
                     } else {
-                        sharedDraft = result.draft;
+                        if (state !== undefined) sharedDraft = result.draft;
+                        if ("cursor" in result) cursorId = result.cursor?.id;
                         syncWarning.hidden = true;
                     }
                 } catch {
                     syncWarning.hidden = false;
                     if (sequence === draftSequence && queuedDraft === undefined && !controller.signal.aborted) {
                         queuedDraft = state;
+                        if (queuedCursor === undefined) queuedCursor = cursor;
                         draftTimer = setTimeout(flushDraft,2500);
                     }
                 }
             });
         }
-        function deferDraft(draft) {
+        function deferDraft(draft, cursor) {
             if (controller.signal.aborted || !dialog.open) return;
-            pendingCart = {...snapshot,draft,draftConflict:true};
+            pendingCart = {...snapshot,draft,cursor,draftConflict:true};
             updateNotice.firstElementChild.textContent = "Draft changed elsewhere. Loading it will replace your edits.";
             updateNotice.hidden = false;
             apply.hidden = true;
@@ -1454,8 +1532,10 @@ window.RecipeMembership = (() => {
             // Keep a selection or caret in place when the field already has focus.
             const {selectionStart,selectionEnd,selectionDirection} = input;
             input.value = value;
-            if (input === document.activeElement)
+            if (input === document.activeElement) {
                 input.setSelectionRange(selectionStart,selectionEnd,selectionDirection);
+                lastPosition = JSON.stringify(position());
+            }
         }
         function releaseMirror() {
             if (!activeField?.mirrored) return;
@@ -1470,26 +1550,82 @@ window.RecipeMembership = (() => {
         function sameField(field) {
             return activeField && activeField.kind === field?.kind && activeField.id === field.id;
         }
+        function totalEditor(id) {
+            const item = summaryFor(currentTotals.hidden ? totals : currentTotals,id)?.parentElement;
+            if (!item) return;
+            item.open = true;
+            const binding = lineEditors.get(item)();
+            return {item,binding};
+        }
         function showField(field) {
+            if (field?.kind === "servings") {
+                clearField();
+                const input = quantity.querySelector('[data-cart-cursor="servings"]');
+                // Formatting can only decorate the independently reviewed number.
+                const formatted = value => formatRecipeScaledNumber(value.replace(",","."));
+                if (input && formatted(field.value) === formatted(input.value))
+                    syncText(input,field.value);
+                return;
+            }
             if (!field) return clearField();
             if (!sameField(field)) {
                 clearField();
                 if (field.kind === "add") {
                     openIngredient(true);
                 } else {
-                    const parent = currentTotals.hidden ? totals : currentTotals;
-                    const item = summaryFor(parent,field.id)?.parentElement;
-                    if (!item) return;
-                    item.open = true;
-                    activeField = lineEditors.get(item)();
+                    const editor = totalEditor(field.id);
+                    if (!editor) return;
+                    activeField = editor.binding;
                     activeField.mirrored = true;
-                    item.scrollIntoView({block:"nearest"});
+                    editor.item.scrollIntoView({block:"nearest"});
                 }
                 // The current apply token doesn't include unfinished text.
                 activeField.wasDisabled = apply.disabled;
                 apply.disabled = true;
             }
             activeField.fill(field);
+        }
+        function showRemoteFields() {
+            showField(sharedDraft?.state.field);
+            if (pendingCursor !== undefined) receiveCursor(pendingCursor);
+        }
+        function receiveCursor(cursor) {
+            if (pendingCart || queuedCursor !== undefined || queuedDraft !== undefined || composing ||
+                controller.signal.aborted || !dialog.open || content.inert || !recipes.length) return;
+            pendingCursor = undefined;
+            if (cursor?.id === cursorId) return;
+            if (cursor && (cursor.basis !== snapshot.cart_basis || cursor.draft_id !== (sharedDraft?.id || null))) return;
+            if (reviewingRemote || document.hidden) {
+                pendingCursor = cursor;
+                return;
+            }
+            cursorId = cursor?.id;
+            const adding = cursor?.field === "ingredient" || cursor?.field === "amount";
+            if (!adding && activeField?.matches({kind:"add",name:"",value:""})) clearField();
+            if (!cursor) return;
+            restoringCursor = true;
+            try {
+                let input;
+                if (adding) {
+                    if (!activeField && !tools.hidden) showField({kind:"add",name:"",value:""});
+                    input = tools.querySelector('[data-cart-cursor="' + cursor.field + '"]');
+                } else if (cursor.field === "total") {
+                    input = totalEditor(cursor.item)?.item.querySelector('[data-cart-cursor="total"]');
+                } else if (cursor.field === "servings") {
+                    input = quantity.querySelector('[data-cart-cursor="servings"]');
+                }
+                if (!input || input.disabled || input.closest("[inert]") || !input.getClientRects().length) return;
+                if (input !== document.activeElement) {
+                    input.focus({preventScroll:true});
+                    input.scrollIntoView({block:"nearest"});
+                }
+                input.setSelectionRange(cursor.start,cursor.end,cursor.direction);
+            } finally {
+                // Browsers also fire asynchronous selectionchange events for a
+                // restored range. Never broadcast those back to the sender.
+                lastPosition = JSON.stringify(position());
+                restoringCursor = false;
+            }
         }
         function receiveDraft(draft) {
             if (!snapshot?.cart_basis || !recipes.length) return;
@@ -1503,23 +1639,30 @@ window.RecipeMembership = (() => {
             // A peer can continue typing or finish an acknowledged field. An
             // unrelated preview must not replace locally typed text.
             const prior = previous?.field;
+            const emptyForm = activeField?.matches({kind:"add",name:"",value:""});
             const continued = activeField?.matches(prior) && (
                 (samePreview && (!state?.field || sameField(state.field))) ||
                 state?.edits.some(edit => prior.kind === "add"
                     ? edit.operation === "add" && edit.name === prior.name.trim() && edit.value === prior.value.trim()
                     : edit.id === prior.id && edit.entry === prior.value.trim()));
-            if (((quantity.inert || (tools.inert && !reviewingRemote)) && !continued) ||
+            if (((quantity.inert || (tools.inert && !reviewingRemote)) && !continued && !emptyForm) ||
                 queuedDraft !== undefined || pendingCart) {
                 deferDraft(draft);
                 return;
             }
+            // A position from the old text cannot be applied to a newer draft.
+            queuedCursor = undefined;
             sharedDraft = draft;
+            const controls = state || {action:"skip",quantity:chosen[0].quantity};
+            if (!samePreview || prior?.kind === "servings") {
+                restoreControls(controls);
+                lastPosition = JSON.stringify(position());
+            }
             if (samePreview) {
                 // An in-flight preview will create its rows before filling the field.
                 if (!reviewingRemote) showField(state?.field);
                 return;
             }
-            restoreControls(state || {action:"skip",quantity:chosen[0].quantity});
             const candidate = new Map();
             for (const edit of state?.edits || []) {
                 const id = edit.operation === "add" ? Symbol() : edit.operation === "reset" ? "reset" :
@@ -1547,10 +1690,13 @@ window.RecipeMembership = (() => {
                 }
                 if (pendingCart && !pendingCart.draftConflict) {
                     pendingCart.draft = data.draft;
+                    pendingCart.cursor = data.cursor;
                     return;
                 }
                 receiveDraft(data.draft);
-                if (queuedDraft !== undefined && !pendingCart) flushDraft();
+                if (pendingCart) pendingCart.cursor = data.cursor;
+                else receiveCursor(data.cursor);
+                if (queuedDraft !== undefined || queuedCursor !== undefined) flushDraft();
                 return;
             }
             pendingCart = data;
@@ -1584,7 +1730,7 @@ window.RecipeMembership = (() => {
             const servingFocus = quantity.contains(focused);
             pendingCart = null;
             sharedDraft = null;
-            queuedDraft = undefined;
+            queuedDraft = queuedCursor = pendingCursor = cursorId = lastPosition = undefined;
             clearTimeout(draftTimer);
             clearField();
             updateNotice.hidden = true;
@@ -1629,9 +1775,13 @@ window.RecipeMembership = (() => {
                 el => el.getAttribute("aria-label") === focusedLabel && el.getClientRects().length);
             const next = matching || (focusedId && summaryFor(currentTotals,focusedId)) ||
                 (servingFocus && quantity.querySelector("input"));
+            restoringCursor = true;
             if (next) next.focus({preventScroll:true});
             else if (!focused?.isConnected || updateNotice.contains(focused))
                 dialog.querySelector("header [data-close]").focus({preventScroll:true});
+            restoringCursor = false;
+            lastPosition = JSON.stringify(position());
+            receiveCursor(data.cursor);
             if (membershipChanged) onSaved?.([row.url]);
         }
         if (showDetails) {
@@ -1650,9 +1800,25 @@ window.RecipeMembership = (() => {
             },{once:true});
             window.addEventListener("pagehide",flushDraft,{signal:controller.signal});
             dialog.addEventListener("close",flushDraft,{once:true});
+            if (snapshot.cart_basis && "cursor" in snapshot) {
+                const options = {signal:controller.signal};
+                for (const event of ["focusin","input","select","keyup","pointerup"])
+                    dialog.addEventListener(event,rememberCursor,options);
+                document.addEventListener("selectionchange",rememberCursor,options);
+                dialog.addEventListener("compositionstart",() => { composing = true; },options);
+                dialog.addEventListener("compositionend",() => {
+                    composing = false;
+                    rememberCursor();
+                    flushDraft();
+                },options);
+                document.addEventListener("visibilitychange",() => {
+                    if (document.hidden) flushDraft();
+                    else if (pendingCursor !== undefined) receiveCursor(pendingCursor);
+                },options);
+            }
             cancel.onclick = () => {
                 if (!pendingCart && snapshot.cart_basis) {
-                    queuedDraft = null;
+                    queuedDraft = queuedCursor = null;
                     flushDraft();
                 }
                 dialog.close();
@@ -1668,7 +1834,7 @@ window.RecipeMembership = (() => {
                 const applied = payload(edits);
                 const result = await send("apply", {recipes:applied, token}, edits);
                 sharedDraft = null;
-                queuedDraft = undefined;
+                queuedDraft = queuedCursor = undefined;
                 preferences.saveSelection([]);
                 dialog.close();
                 for (const badge of document.querySelectorAll("[data-shopping-list-count]")) badge.textContent = result.list_count;
@@ -1686,7 +1852,10 @@ window.RecipeMembership = (() => {
         };
         if (!dialog.open) dialog.showModal();
         review({remote:true});
-        if (showDetails) receiveDraft(snapshot.draft);
+        if (showDetails) {
+            receiveDraft(snapshot.draft);
+            receiveCursor(snapshot.cursor);
+        }
     }
 
     // Only use the clicked card's saved recipe, including when inside a different preview.

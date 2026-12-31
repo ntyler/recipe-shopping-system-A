@@ -34,6 +34,8 @@
     const statusScope = status => ["Resolved", "Closed"].includes(status) ? "closed" : "open";
     const preferences = window.feedbackPreferences;
     const initialRouting = queue?.querySelector("[data-filter=routing]")?.value ?? "";
+    const config = queue?.querySelector("[data-config]");
+    const toggles = queue?.querySelectorAll('[aria-controls="supportConfig"]');
 
     function setScope(list, scope) {
         list.querySelectorAll("[data-scope]").forEach(button =>
@@ -112,8 +114,14 @@
         // Avoid moving rows under a focused preview when acknowledging our own save.
         if (initialize || changed) filter(list);
     }
+    function setSupportExpanded(expanded) {
+        if (!config || config.hidden === !expanded) return;
+        config.hidden = !expanded;
+        for (const toggle of toggles) toggle.setAttribute("aria-expanded", String(expanded));
+    }
     function syncPreferences(saved, initialize = false) {
         for (const list of lists) applyFilters(list, saved, initialize);
+        setSupportExpanded(saved.feedback_admin_ai_expanded === true);
         if (newestFirst !== saved.feedback_newest_first) {
             newestFirst = saved.feedback_newest_first;
             const article = thread.querySelector(".desk-ticket");
@@ -177,10 +185,8 @@
         desk.addEventListener("ticket-filters:sync", event => syncPreferences(event.detail));
     }
 
-    const config = queue?.querySelector("[data-config]");
     let refreshSupportSettings;
     if (config) {
-        const toggles = queue.querySelectorAll('[aria-controls="supportConfig"]');
         const button = config.querySelector('[type="submit"]');
         const message = config.querySelector("[data-save-result]");
         const guides = [...config.querySelectorAll("[name=guide]")];
@@ -230,9 +236,10 @@
         for (const event of ["focus", "online", "pageshow"]) window.addEventListener(event, refreshSupportSettings);
         setInterval(refreshSupportSettings, 60000);
         function toggleSupportSettings() {
-            config.hidden = !config.hidden;
-            for (const toggle of toggles) toggle.setAttribute("aria-expanded", String(!config.hidden));
-            if (!config.hidden) refreshSupportSettings();
+            const expanded = config.hidden;
+            setSupportExpanded(expanded);
+            preferences?.save({feedback_admin_ai_expanded: expanded});
+            if (expanded) refreshSupportSettings();
         }
         for (const toggle of toggles) toggle.addEventListener("click", toggleSupportSettings);
         config.addEventListener("submit", async event => {

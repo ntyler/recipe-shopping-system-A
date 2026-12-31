@@ -10,6 +10,8 @@ Historical replies on unassigned tickets do not count as a takeover. A takeover,
 
 ## Staff workflow
 
+The **AI support** panel starts collapsed. Use the toolbar button or the section heading to expand or collapse it. Your account remembers that choice across visits and devices. Only **Save support settings** changes the shared support rules.
+
 **Needs attention** shows open tickets waiting on staff and work already in progress. The other queues show AI conversations, human tickets waiting on customers, AI resolutions, or all tickets within the open or closed view. Staff can take over an AI conversation, reply, or assign the ticket. Private notes do not interrupt the assistant.
 
 To return an open ticket to AI, open it in **Admin Ticket Queue** and select **Hand back to AI** above the conversation. This clears the staff assignment, records the change in Activity history and moves the ticket to **AI handling**. The ticket keeps its status, conversation and usage history. No message or notification is sent by the handoff itself.

@@ -70,17 +70,28 @@ const base = process.argv[2];
         assert.equal(await draft.inputValue(), "Unsent message");
         assert.deepEqual(writes.at(-1), {feedback_newest_first:false});
 
+        const config = page => page.locator("[data-config]#supportConfig");
+        const expectPanel = async (page, expanded) => {
+            await config(page).waitFor({state:expanded ? "visible" : "hidden"});
+            for (const control of ["[data-support-toggle]", "[data-support-heading]"]) {
+                assert.equal(await page.locator(control).getAttribute("aria-expanded"), String(expanded));
+            }
+        };
         for (const page of [desktop, phone]) {
             await page.locator("[data-desk-tab=admin]").click();
-            await page.locator("[data-support-toggle]").click();
+            await expectPanel(page, false);
         }
+        await desktop.locator("[data-support-toggle]").click();
+        await saved(desktop);
+        assert.deepEqual(writes.at(-1), {feedback_admin_ai_expanded:true});
+        await refresh(phone);
+        await expectPanel(phone, true);
         const queue = list(desktop, "admin");
         await queue.locator("[data-filter=routing]").selectOption("ai-resolved");
         await saved(desktop);
         await refresh(phone);
         await expectFilters(phone, "admin", {scope:"closed", routing:"ai-resolved", status:"", sort:"desc"});
         await expectFilters(phone, "mine", {...chosen, search:"imports"});
-        const config = page => page.locator("[data-config]#supportConfig");
         await config(desktop).locator("[name=mode]").selectOption("draft");
         await config(desktop).locator("[name=limit]").selectOption("1");
         await config(desktop).locator("summary").click();
@@ -110,6 +121,18 @@ const base = process.argv[2];
         await expectFilters(phone, "admin", {scope:"open", routing:""});
         await desktop.reload();
         await expectFilters(desktop, "mine", chosen);
+        await desktop.locator("[data-desk-tab=admin]").click();
+        await expectPanel(desktop, true);
+        await desktop.locator("[data-support-heading]").click();
+        await saved(desktop);
+        assert.deepEqual(writes.at(-1), {feedback_admin_ai_expanded:false});
+        await refresh(phone);
+        await expectPanel(phone, false);
+        assert.equal(await config(phone).locator("[name=mode]").inputValue(), "off");
+        await desktop.reload();
+        await desktop.locator("[data-desk-tab=admin]").click();
+        await expectPanel(desktop, false);
+        await desktop.locator("[data-desk-tab=mine]").click();
         await list(desktop).locator("[data-view-ticket]").click();
         await desktop.locator("[data-order]").getByText("Oldest first").waitFor();
         failSave = true;

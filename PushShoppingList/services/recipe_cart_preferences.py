@@ -40,8 +40,9 @@ def _load():
 
 def _save(document, recipe):
     now = time()
-    if "drafts" in document:
-        document["drafts"] = {k: v for k, v in document["drafts"].items() if v["expires"] > now}
+    for section in ("drafts", "cursors"):
+        if section in document:
+            document[section] = {k: v for k, v in document[section].items() if v["expires"] > now}
     durable.save_json_document(
         document, lambda value: durable.atomic_write_json(_FILE, value),
         db_preferred_create_if_legacy_missing=lambda: not _FILE.exists(), **_DOCUMENT)
@@ -70,10 +71,18 @@ def _draft(document, recipe):
     return None
 
 
+def _editor_state(document, recipe):
+    draft = _draft(document, recipe)
+    cursor = document.get("cursors", {}).get(recipe)
+    if cursor and (cursor["expires"] <= time() or cursor["draft_id"] != (draft or {}).get("id")):
+        cursor = None
+    return dict(draft=draft, cursor=cursor)
+
+
 def read_dialog(url):
     recipe = _recipe(url)
     document = _load()
-    return dict(reset_preferences=document.get("recipes", {}).get(recipe, {}), draft=_draft(document, recipe))
+    return dict(reset_preferences=document.get("recipes", {}).get(recipe, {}), **_editor_state(document, recipe))
 
 
 def _channel(recipe):
@@ -99,7 +108,7 @@ def watch(url, previous, *, cart_revision=None):
         state = {"reset_preferences": document.get("recipes", {}).get(recipe, {})}
         if cart_revision:
             state["cart_revision"] = cart_revision()
-            state["draft"] = _draft(document, recipe)
+            state.update(_editor_state(document, recipe))
         return state, key(channel, state)
 
     event = threading.Event()
@@ -232,21 +241,44 @@ def _validate_draft(state):
         raise ValueError("Invalid draft field.")
     if field.get("kind") == "add" and set(field) == {"kind", "name", "value"} and _text(field["name"], 140):
         return
+    if (field.get("kind") == "servings" and set(field) == {"kind", "value"}
+            and re.fullmatch(r"(?:[0-9]+[.,]?[0-9]*|[.,][0-9]+)", field["value"])):
+        return
     if (field.get("kind") == "total" and set(field) == {"kind", "name", "value", "id"}
             and _identifier(field["id"]) and _text(field["name"], 512)):
         return
     raise ValueError("Invalid draft field.")
 
 
+def _validate_cursor(cursor):
+    if cursor is None:
+        return
+    if not isinstance(cursor, dict):
+        raise ValueError("Invalid cursor.")
+    fields = {"field", "start", "end", "direction"}
+    if cursor.get("field") == "total":
+        fields.add("item")
+        if not _identifier(cursor.get("item")):
+            raise ValueError("Invalid quantity row.")
+    if (set(cursor) != fields or cursor["field"] not in ("ingredient", "amount", "total", "servings")
+            or cursor["direction"] not in ("none", "forward", "backward")
+            or type(cursor["start"]) is not int or type(cursor["end"]) is not int
+            or not 0 <= cursor["start"] <= cursor["end"] <= (140 if cursor["field"] == "ingredient" else 60)):
+        raise ValueError("Invalid cursor.")
+
+
 def update_draft(body):
     from .recipe_library_cart import cart_revision
 
-    if (not isinstance(body, dict) or set(body) != {"url", "basis", "cart_revision", "previous", "state"}
+    if (not isinstance(body, dict) or set(body) - {"state", "cursor"} != {"url", "basis", "cart_revision", "previous"}
+            or not ("state" in body or "cursor" in body)
             or not _identifier(body["basis"]) or not _identifier(body["cart_revision"])
             or (body["previous"] is not None and not _identifier(body["previous"]))):
         raise ValueError("Invalid draft request.")
     recipe = _recipe(body["url"])
-    state = body["state"]
+    state = body.get("state")
+    cursor = body.get("cursor")
+    _validate_cursor(cursor)
     if state is not None:
         _validate_draft(state)
     with workspace_write_lock("recipe-cart-preferences"):
@@ -256,20 +288,41 @@ def update_draft(body):
         if prior and prior["basis"] != body["basis"]:
             prior = None
         # Delayed edits must never overwrite another device's newer draft.
-        if state is not None and body["cart_revision"] != cart_revision():
+        if (state is not None or cursor is not None) and body["cart_revision"] != cart_revision():
             return dict(outdated=True)
-        if (prior or {}).get("state") == state:
-            return dict(draft=prior)
+        changed = "state" in body and (prior or {}).get("state") != state
         if (prior or {}).get("id") != body["previous"]:
-            return dict(conflict=True, draft=prior)
-        draft = None
-        if state is None:
-            drafts.pop(recipe, None)
-        else:
-            draft = dict(id=uuid4().hex, basis=body["basis"], state=state, expires=int(time()) + 86400)
-            drafts[recipe] = draft
-        _save(document, recipe)
-        return dict(draft=draft)
+            # A late position may be discarded silently. Only a competing
+            # change to the draft needs the user's conflict resolution UI.
+            if changed:
+                return dict(conflict=True, draft=prior, cursor=_editor_state(document, recipe)["cursor"])
+            return dict(draft=prior)
+        expires = int(time()) + 86400
+        draft = prior
+        if changed:
+            if state is None:
+                drafts.pop(recipe, None)
+                draft = None
+            else:
+                draft = dict(id=uuid4().hex, basis=body["basis"], state=state, expires=expires)
+                drafts[recipe] = draft
+        # Selection-only writes never change the draft ID used to validate a save.
+        positions = document.setdefault("cursors", {})
+        previous = positions.get(recipe)
+        position = previous
+        if cursor is not None:
+            position = dict(basis=body["basis"], draft_id=(draft or {}).get("id"), **cursor)
+            if previous and previous["expires"] > time() and all(previous.get(k) == v for k, v in position.items()):
+                position = previous
+            else:
+                position.update(id=uuid4().hex, expires=(draft or {}).get("expires", expires))
+                positions[recipe] = position
+        elif changed or "cursor" in body:
+            positions.pop(recipe, None)
+            position = None
+        if changed or previous != position:
+            _save(document, recipe)
+        return dict(draft=draft, cursor=position)
 
 
 def apply_draft(body):
@@ -292,6 +345,7 @@ def apply_draft(body):
             raise RecipePreviewError("The draft changed on another device. Review the latest changes.", 409)
         result = recipe_library_cart.review(body, commit=True)
         del document["drafts"][recipe]
+        document.get("cursors", {}).pop(recipe, None)
         try:
             _save(document, recipe)
         except (OSError, RuntimeError, ValueError):

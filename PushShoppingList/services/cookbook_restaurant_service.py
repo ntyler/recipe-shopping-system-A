@@ -74,7 +74,7 @@ def _save_changes(catalog, changes):
         raise AssignmentError("Couldn’t save the restaurant links. No changes were kept.") from exc
 
 
-def _recipe_change(raw, restaurant_id, store):
+def _recipe_change(raw, restaurant_id, store, *, unlink=False):
     """Keep independent dish links, but don't let the editor modify another restaurant's menu."""
     if raw is None:
         return None, set()
@@ -82,21 +82,33 @@ def _recipe_change(raw, restaurant_id, store):
     links = edit.linked_recipe_menu_records(dict(raw, explicit_restaurant_association=True), payload=store)
     foreign = {links[key].get("restaurant_id") for key in ("menu", "item", "section")} - {None, "", restaurant_id}
     nested = isinstance(raw.get("source_metadata"), dict)
-    if (not foreign and raw.get("restaurant_id") == restaurant_id
+    if (not unlink and not foreign and raw.get("restaurant_id") == restaurant_id
             and (not nested or metadata.get("restaurant_id") == restaurant_id)):
         return None, foreign
     updated = dict(raw, restaurant_id=restaurant_id, explicit_restaurant_association=True)
     if nested:
         updated["source_metadata"] = dict(metadata, restaurant_id=restaurant_id)
-    if foreign:
+    if foreign or unlink:
         item = links["item"]
         for key in ("menu_order_url", "menu_price", "menu_description", "menu_section"):
             if item.get(key) and not edit.recipe_menu_relation_value(raw, key):
                 updated[key] = item[key]
         for record in (updated, edit.recipe_menu_source_metadata(updated)):
+            if unlink:
+                record.pop("restaurant_id", None)
             for key in ("menu_id", "menu_item_id", "menu_section_id"):
                 record.pop(key, None)
     return updated, foreign
+
+
+def linked_recipe_count(book, restaurant_id, store, metadata):
+    """Match preview's unchanged count without building a review list or reading unrelated recipes."""
+    if not restaurant_id:
+        return 0
+    return sum(
+        _recipe_change(metadata(row["url"]), restaurant_id, store)[0] is None
+        for row in book["recipes"] if row.get("restaurant_id") == restaurant_id
+    )
 
 
 def save_linked_additions(catalog, restaurant_id, rows):
@@ -117,10 +129,14 @@ def save_linked_additions(catalog, restaurant_id, rows):
         return _save_changes(catalog, changes)
 
 
-def restaurant_assignment(cookbook_id, restaurant_id, *, revision=None, selected=None):
+def restaurant_assignment(cookbook_id, restaurant_id, *, revision=None, selected=None, unlink=(), manage=False):
     """Recompute the preview under the write locks before accepting a confirmation."""
     pending = set(selected) if selected is not None else None
-    if pending is not None and (not revision or not pending or len(pending) != len(selected)):
+    removals = set(unlink)
+    if removals and (pending is None or not manage):
+        raise AssignmentError("Review the selected recipes before unlinking.")
+    if pending is not None and (not revision or not (pending or removals) or pending & removals
+                                or len(pending) != len(selected) or len(removals) != len(unlink)):
         raise AssignmentError("Review the selected recipes before applying.")
     with workspace_write_lock("recipe-editor"), workspace_write_lock("restaurant-sources"), \
             menus.MENU_STORE_LOCK, books.COOKBOOKS_LOCK, edit._RECIPE_OUTPUT_WRITE_LOCK:
@@ -136,7 +152,7 @@ def restaurant_assignment(cookbook_id, restaurant_id, *, revision=None, selected
                   for row in other["recipes"]}
         summary = dict(total=len(book["recipes"]), assign=0, replace=0, sync=0, unchanged=0,
                        shared=0, entriesOnly=0)
-        unlinked = []
+        unlinked, linked = [], []
         restaurant_names = {r["id"]: r.get("restaurant_name") for r in store.get("restaurants", []) if r.get("id")}
         menu_index = None
         changes = []
@@ -147,7 +163,7 @@ def restaurant_assignment(cookbook_id, restaurant_id, *, revision=None, selected
             ids = (row.get("restaurant_id"), (raw or {}).get("restaurant_id"), metadata.get("restaurant_id"))
             updated, foreign = _recipe_change(raw, restaurant_id, store)
             existing = {rid for rid in ids if rid} | foreign
-            shared = updated is not None and books.recipe_key(url) in others
+            shared = raw is not None and books.recipe_key(url) in others
             saved = raw or {}
             name = saved.get("recipe_title") or row["name"]
             # Match the menu cards without writing inferred menu metadata into the cookbook.
@@ -163,16 +179,26 @@ def restaurant_assignment(cookbook_id, restaurant_id, *, revision=None, selected
             snapshot.append((url, name, section, ids, sorted(foreign), raw is not None, updated is not None, shared))
             if raw is None:
                 summary["entriesOnly"] += 1
+            dish_id = sha256(url.encode()).hexdigest()
             if updated is None and ids[0] == restaurant_id:
                 summary["unchanged"] += 1
+                if manage and revision is None:
+                    linked.append(dict(id=dish_id, name=name, reason="linked", section=section,
+                                       shared=shared, entryOnly=raw is None))
+                if dish_id in removals:
+                    removals.remove(dish_id)
+                    row.pop("restaurant_id")
+                    detached, _ = _recipe_change(raw, restaurant_id, store, unlink=True)
+                    if detached is not None:
+                        changes.append((path, url, raw, detached))
                 continue
+            shared = shared and updated is not None
             other_ids = existing - {restaurant_id}
             reason = "replace" if other_ids else "sync" if restaurant_id in existing else "assign"
             summary[reason] += 1
             if shared:
                 summary["shared"] += 1
             # Identify a saved dish independently of its display name, sort order and active search.
-            dish_id = sha256(url.encode()).hexdigest()
             if revision is None:
                 dish = dict(id=dish_id, name=name, reason=reason, section=section,
                             shared=shared, entryOnly=raw is None)
@@ -192,15 +218,20 @@ def restaurant_assignment(cookbook_id, restaurant_id, *, revision=None, selected
 
         token = sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
         if revision is not None:
-            if revision != token or not summary["total"] or pending:
+            if revision != token or not summary["total"] or pending or removals:
                 raise AssignmentError("The cookbook or its recipe links changed. Review the changes again.")
             if selected is not None:
                 # An inferred menu match is not permission to change the whole cookbook's link.
                 _save_changes(catalog, changes)
+                if manage:
+                    return dict(applied=len(selected), removed=len(unlink))
                 return dict(applied=len(selected))
             if book.get("restaurant_id") != restaurant_id or summary["unchanged"] < summary["total"]:
                 book["restaurant_id"] = restaurant_id
                 _save_changes(catalog, changes)
-        return dict(summary=summary, unlinked=unlinked, revision=token, restaurant=restaurant_details(source),
-                    restaurantId=restaurant_id, linkedId=book.get("restaurant_id", ""),
-                    autoAssignRestaurant=book.get("auto_assign_restaurant", True))
+        result = dict(summary=summary, unlinked=unlinked, revision=token, restaurant=restaurant_details(source),
+                      restaurantId=restaurant_id, linkedId=book.get("restaurant_id", ""),
+                      autoAssignRestaurant=book.get("auto_assign_restaurant", True))
+        if manage:
+            result["linked"] = linked
+        return result

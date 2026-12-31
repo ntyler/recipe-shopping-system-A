@@ -442,8 +442,48 @@ function bindCookbookRestaurantInfo(info, data, ui, onChange) {
     }
 }
 
-// Both entry points use the same preview and submit only the checked recipe IDs.
-function renderCookbookRecipeChoices(ui, source, {details, apply, applyAll, name, onApplied, onRetry}) {
+// The count opens the whole cookbook. The assignment prompt only offers recipes needing a link.
+async function manageCookbookRecipeLinks(ui, book, endpoint) {
+    const {element, button, sheet, options, modal, alertSheet} = ui;
+    const again = () => manageCookbookRecipeLinks(ui, book, endpoint);
+    modal("Manage recipe links");
+    const loading = element("div", "Checking recipe links…", "cb-source-actions");
+    loading.setAttribute("role", "status");
+    options.append(loading);
+    let source;
+    try {
+        source = await readCookbookRestaurantSource(endpoint, book.restaurantId, book.linkedId, "manage");
+        if (!Array.isArray(source.result.linked)) throw new Error("Refresh the app to manage recipe links.");
+    } catch (error) {
+        if (sheet.open && options.contains(loading)) {
+            loading.remove();
+            alertSheet(error.message);
+            options.append(button("Refresh cookbooks", () => { sheet.close(); ui.recipeLinksChanged(); }));
+        }
+        return;
+    }
+    if (!sheet.open || !options.contains(loading)) return;
+    const name = source.result.restaurant.name || book.restaurantName;
+    const details = element("div", null, "cb-link-details cb-recipe-picker");
+    const footer = element("div", null, "cb-source-actions");
+    const review = button("Review changes", null, "cb-primary");
+    review.disabled = true;
+    footer.append(button("Cancel", () => sheet.close()), review);
+    const context = element("div", null, "cb-apply-question");
+    context.append(element("strong", book.name + " · " + name),
+        element("p", "Check recipes to link them. Uncheck recipes to remove this restaurant.", "cb-source-note"));
+    options.replaceChildren(context, details, footer);
+    renderCookbookRecipeChoices(ui, source, {
+        details, apply:review, name, manage:true, onRetry:again,
+        onApplied:({applied, removed}) => {
+            sheet.close();
+            const message = [applied && applied + " linked", removed && removed + " unlinked"].filter(Boolean).join(" · ");
+            showRecipeQuantityUpdatedMessage("", "", "", name + " · " + message);
+        },
+    });
+}
+
+function renderCookbookRecipeChoices(ui, source, {details, apply, applyAll, name, onApplied, onRetry, manage = false}) {
     const {element, button, sheet, options, modal, alertSheet, recipeCount, normalize} = ui;
     const {url, result} = source;
     const fromCard = !applyAll;
@@ -452,7 +492,8 @@ function renderCookbookRecipeChoices(ui, source, {details, apply, applyAll, name
     function changeSelection(selected) {
         if (fromCard) {
             apply.disabled = !selected.length;
-            apply.textContent = selected.length ? "Review selection (" + selected.length + ")" : "Review selection";
+            const label = manage ? "Review changes" : "Review selection";
+            apply.textContent = label + (selected.length ? " (" + selected.length + ")" : "");
         } else {
             apply.textContent = selected.length ? "Apply to selected (" + selected.length + ")" : "Apply to all recipes";
             apply.classList.toggle("cb-primary", selected.length > 0);
@@ -466,37 +507,41 @@ function renderCookbookRecipeChoices(ui, source, {details, apply, applyAll, name
             ? section.toLowerCase().replace(/(^|\s)\p{L}/gu, c => c.toUpperCase()) : section;
     }
 
-    function dishLabel(dish) {
-        const reason = dish.reason === "replace"
+    function dishLabel(dish, reviewing = false) {
+        const reason = dish.reason === "linked" ? "Linked to " + name : dish.reason === "replace"
             ? "Linked to " + (dish.restaurant || "another restaurant")
             : dish.reason === "sync" ? "Link needs syncing" : "No restaurant linked";
         const text = element("span", dish.name);
-        text.append(element("small", menuCategory(dish) + " · " + reason));
+        const action = reviewing && manage ? (dish.reason === "linked" ? "Unlink" : "Link") + " · " : "";
+        text.append(element("small", action + menuCategory(dish) + " · " + reason));
         return text;
     }
 
     function renderRecipeLinks() {
         const {summary, unlinked} = result;
-        if (summary.unchanged === summary.total) {
+        if (!summary.total || (!manage && summary.unchanged === summary.total)) {
             details.textContent = summary.total ? "All recipes are linked to " + name + "."
                 : "This cookbook has no recipes yet.";
             return;
         }
-        if (!unlinked || unlinked.length !== summary.total - summary.unchanged) {
+        if (!unlinked || unlinked.length !== summary.total - summary.unchanged ||
+                (manage && result.linked.length !== summary.unchanged)) {
             details.append(element("p", "Recipe details unavailable."), button("Try again", onRetry));
             return;
         }
         const toolbar = element("div", null, "cb-link-summary");
         const heading = element("strong");
         heading.setAttribute("aria-live", "polite");
+        heading.setAttribute("aria-atomic", "true");
         let selectedOnly = false;
-        const showSelected = button("Show selected only", () => {
+        const showSelected = button(manage ? "Show changes only" : "Show selected only", () => {
             selectedOnly = !selectedOnly;
             syncSelection();
             list.scrollTop = 0;
         }, "cb-selected-only");
         showSelected.setAttribute("role", "switch");
-        showSelected.title = "Review all checked recipes, including those hidden by filters";
+        showSelected.title = manage ? "Review all changes, including those hidden by filters" :
+            "Review all checked recipes, including those hidden by filters";
         showSelected.append(element("span", null, "cb-switch-track"));
         const clearFilters = button("Clear all filters", () => {
             selectedOnly = false;
@@ -510,12 +555,14 @@ function renderCookbookRecipeChoices(ui, source, {details, apply, applyAll, name
         toolbar.append(heading, clearFilters);
         details.append(toolbar, showSelected);
         const list = element("ul");
-        list.setAttribute("aria-label", "Recipes to review");
-        const rows = unlinked.map((dish, index) => {
+        list.setAttribute("aria-label", manage ? "Recipe links" : "Recipes to review");
+        const dishes = manage ? [...unlinked, ...result.linked] : unlinked;
+        const rows = dishes.map((dish, index) => {
             const item = element("li");
             const label = element("label");
             const check = element("input");
             check.type = "checkbox";
+            check.defaultChecked = dish.reason === "linked";
             check.onchange = () => {
                 const usingKeyboard = selectedOnly && check.matches(":focus-visible");
                 syncSelection();
@@ -528,31 +575,35 @@ function renderCookbookRecipeChoices(ui, source, {details, apply, applyAll, name
             label.append(check, dishLabel(dish));
             item.append(label);
             list.append(item);
-            return {dish, item, check, category:menuCategory(dish), text:normalize(label.textContent)};
+            const status = manage && !check.defaultChecked ? "unlinked" : dish.reason;
+            return {dish, item, check, status, category:menuCategory(dish), text:normalize(label.textContent)};
         });
         const actions = element("div", null, "cb-source-actions");
-        const selectAll = button("Select all", () => {
+        const selectAll = button(manage ? "Link shown" : "Select all", () => {
             for (const {item, check} of rows) if (!item.hidden) check.checked = true;
             syncSelection();
         });
-        const clear = button("Clear selection", () => {
-            for (const {check} of rows) check.checked = false;
+        const clear = button(manage ? "Reset changes" : "Clear selection", () => {
+            for (const {check} of rows) check.checked = check.defaultChecked;
             syncSelection();
         });
         selectAll.title = "Select all recipes matching the search, link statuses and menu categories";
-        clear.title = "Clear all selections, including hidden recipes";
+        clear.title = manage ? "Undo all unsaved changes" : "Clear all selections, including hidden recipes";
         actions.append(selectAll, clear);
         const empty = element("span", "No matching recipes.");
         function syncSelection() {
-            const selected = rows.filter(row => row.check.checked).map(row => row.dish);
+            const changed = row => row.check.checked !== row.check.defaultChecked;
+            const selected = rows.filter(changed).map(row => row.dish);
             if (!selected.length) selectedOnly = false;
             showSelected.disabled = !selected.length;
             showSelected.setAttribute("aria-checked", String(selectedOnly));
             const hasFilters = search.value || statuses.isActive || categories.isActive;
             filters.hidden = selectedOnly;
             clearFilters.disabled = !selectedOnly && !hasFilters;
+            let hiddenSelected = 0;
             for (const row of rows) {
-                row.item.hidden = selectedOnly ? !row.check.checked : !row.matchesFilters;
+                row.item.hidden = selectedOnly ? !changed(row) : !row.matchesFilters;
+                if (row.item.hidden && changed(row)) hiddenSelected++;
             }
             const visible = rows.filter(row => !row.item.hidden);
             selectAll.disabled = visible.every(row => row.check.checked);
@@ -560,14 +611,21 @@ function renderCookbookRecipeChoices(ui, source, {details, apply, applyAll, name
             empty.hidden = visible.length > 0;
             const shown = visible.length === rows.length ? recipeCount(rows.length) + " to review"
                 : visible.length + " of " + rows.length + " shown";
-            heading.textContent = selectedOnly
-                ? recipeCount(selected.length) + " selected" + (hasFilters ? " · Filters paused" : "")
-                : shown + (selected.length ? " · " + selected.length + " selected" : "");
+            if (manage) {
+                const count = rows.filter(row => row.check.checked).length;
+                heading.textContent = count + " of " + recipeCount(rows.length) + " linked";
+            } else if (selectedOnly) {
+                heading.textContent = recipeCount(selected.length) + " selected" + (hasFilters ? " · Filters paused" : "");
+            } else {
+                heading.textContent = shown;
+                if (selected.length) heading.append(" · ", element("span", selected.length + " selected"));
+                if (hiddenSelected) heading.append(" · ", element("span", hiddenSelected + " hidden"));
+            }
             changeSelection(selected);
         }
         const filters = element("div", null, "cb-review-filters");
         const search = element("input");
-        if (unlinked.length > 6) {
+        if (dishes.length > 6) {
             search.type = "search";
             search.placeholder = "Find a recipe to review";
             search.setAttribute("aria-label", search.placeholder);
@@ -606,10 +664,12 @@ function renderCookbookRecipeChoices(ui, source, {details, apply, applyAll, name
                 },
             };
         }
-        const statuses = addFilter("Restaurant link statuses", "cb-link-statuses", [
+        const statuses = addFilter("Restaurant link statuses", "cb-link-statuses", manage ? [
+            ["", "All"], ["linked", "Linked"], ["unlinked", "Not linked"],
+        ] : [
             ["", "All statuses"], ["assign", "No restaurant"],
             ["replace", "Different restaurant"], ["sync", "Needs syncing"],
-        ], new Set(rows.map(row => row.dish.reason)));
+        ], new Set(rows.map(row => row.status)));
         const sections = new Set(rows.map(row => row.category));
         const categories = addFilter("Menu categories", "cb-link-categories", [
             ["", "All categories"], ...Array.from(sections, name => [name, name]),
@@ -627,10 +687,10 @@ function renderCookbookRecipeChoices(ui, source, {details, apply, applyAll, name
             const categoryCounts = new Map();
             for (const row of rows) {
                 const matches = row.text.includes(query);
-                const inStatus = statuses.matches(row.dish.reason);
+                const inStatus = statuses.matches(row.status);
                 const inCategory = categories.matches(row.category);
                 // Each group counts matches under the search and the other group's filters.
-                if (matches && inCategory) count(statusCounts, row.dish.reason);
+                if (matches && inCategory) count(statusCounts, row.status);
                 if (matches && inStatus) count(categoryCounts, row.category);
                 row.matchesFilters = matches && inStatus && inCategory;
             }
@@ -646,19 +706,25 @@ function renderCookbookRecipeChoices(ui, source, {details, apply, applyAll, name
         const previous = [...options.children];
         const scrollTop = details.scrollTop;
         const cancel = () => {
-            modal(fromCard ? "Choose recipes" : name);
+            modal(manage ? "Manage recipe links" : fromCard ? "Choose recipes" : name);
             options.replaceChildren(...previous);
             details.scrollTop = scrollTop;
             apply.focus();
         };
-        modal("Apply to selected recipes");
-        options.append(element("strong", "Link " + recipeCount(selected.length) + " to " + name + "?"));
+        const additions = selected.filter(dish => dish.reason !== "linked");
+        const removals = selected.filter(dish => dish.reason === "linked");
+        modal(manage ? "Review recipe links" : "Apply to selected recipes");
+        if (manage) {
+            options.append(element("strong", name + " · " + [
+                additions.length && "Link " + additions.length, removals.length && "Unlink " + removals.length,
+            ].filter(Boolean).join(" · ")));
+        } else options.append(element("strong", "Link " + recipeCount(selected.length) + " to " + name + "?"));
         const panel = element("div", null, "cb-link-details");
         const list = element("ul");
         list.setAttribute("aria-label", "Selected recipes");
         for (const dish of selected) {
             const item = element("li");
-            item.append(dishLabel(dish));
+            item.append(dishLabel(dish, true));
             list.append(item);
         }
         panel.append(list);
@@ -671,16 +737,18 @@ function renderCookbookRecipeChoices(ui, source, {details, apply, applyAll, name
             entries + ").", "cb-source-note"));
         const actions = element("div", null, "cb-source-actions");
         const back = button("Cancel", cancel);
-        const confirm = button("Apply to " + recipeCount(selected.length), async () => {
+        const confirm = button(manage ? "Save changes" : "Apply to " + recipeCount(selected.length), async () => {
             back.disabled = confirm.disabled = true;
             confirm.textContent = "Applying…";
             try {
                 const response = await cookbookRequest(url, "PATCH", JSON.stringify({
-                    confirmed:true, revision:result.revision, selected:selected.map(dish => dish.id)
+                    confirmed:true, revision:result.revision, selected:additions.map(dish => dish.id),
+                    unlink:manage ? removals.map(dish => dish.id) : undefined,
                 }));
                 const saved = await response.json();
                 globalThis.invalidateRecipeEditorCache?.();
                 if (sheet.open && options.contains(actions)) onApplied(saved);
+                ui.recipeLinksChanged();
             } catch (error) {
                 if (!sheet.open || !options.contains(actions)) return;
                 alertSheet(error.message);
@@ -776,10 +844,14 @@ async function previewCookbookAssignment(ui, book, settings, {preview, back, onC
             const result = await response.json();
             globalThis.invalidateRecipeEditorCache?.();
             onChange?.(result);
-            if (!active(progress)) return;
+            if (!active(progress)) {
+                if (fromCard) ui.recipeLinksChanged();
+                return;
+            }
             const message = target + " is linked to " + recipeCount(total) + ".";
             if (fromCard) {
                 sheet.close();
+                ui.recipeLinksChanged();
                 showRecipeQuantityUpdatedMessage("", "", "", message);
                 return;
             }

@@ -25,6 +25,7 @@
             <div class="fr-summary fr-only"></div>
         </div>
         <div class="fr-actions fr-only">
+            <button type="button" class="rules-edit-btn" data-rule-select aria-expanded="false" aria-controls="rulePickBar" hidden>Select</button>
             <button type="button" class="fr-ai" data-fr="review" aria-haspopup="dialog">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3c1 7 2 8 9 9-7 1-8 2-9 9-1-7-2-8-9-9 7-1 8-2 9-9ZM19 2v6m-3-3h6"/></svg>Review with AI
             </button>
@@ -95,11 +96,14 @@
         </div>
     </div>
     <div class="fd-filters" role="search" aria-label="Filter food restrictions">
-        <label>
-            {% if personal_editor %}Search{% endif %}
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
-            <input type="search" placeholder="Search restrictions" aria-label="Search restrictions" autocomplete="off" data-filter="search">
-        </label>
+        <div class="fr-search">
+            <label>
+                {% if personal_editor %}Search{% endif %}
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+                <input type="search" placeholder="Search restrictions" aria-label="Search restrictions" autocomplete="off" data-filter="search">
+            </label>
+            <button type="button" class="fr-advanced" data-rule-select aria-expanded="false" aria-controls="rulePickBar" hidden>Select</button>
+        </div>
         <button type="button" data-show-filters aria-expanded="false" aria-controls="fdOptions">Filters</button>
         <div id="fdOptions">
             {% if personal_editor %}<label>Dietary profile{% endif %}

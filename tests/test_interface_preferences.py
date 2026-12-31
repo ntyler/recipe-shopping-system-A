@@ -171,23 +171,28 @@ def test_ticket_preferences_sync_by_account_and_queue(rules_app, monkeypatch, tm
     desktop, phone = signed_in(rules_app), signed_in(rules_app)
     other = signed_in(rules_app, "user-b")
     initial = desktop.get(URL).json
+    assert initial["preferences"]["feedback_admin_ai_expanded"] is False
     fields = dict(feedback_mine_scope="closed", feedback_mine_status="Resolved", feedback_mine_sort="asc",
                   feedback_mine_category=tickets.FEEDBACK_TYPES[0], feedback_mine_priority="High",
-                  feedback_newest_first=False, feedback_admin_agent="user-a", feedback_admin_routing="waiting")
+                  feedback_newest_first=False, feedback_admin_agent="user-a", feedback_admin_routing="waiting",
+                  feedback_admin_ai_expanded=True)
     assert save(desktop, initial, **fields).status_code == 200
     synced = phone.get(URL).json
     assert {k: synced["preferences"][k] for k in fields} == fields
     assert synced["preferences"]["feedback_admin_scope"] == "open"
     assert save(phone, synced, feedback_admin_routing="", job_activity_items="failed").status_code == 200
     updated = desktop.get(URL).json
+    assert updated["preferences"]["feedback_admin_ai_expanded"] is True
     assert updated["preferences"]["feedback_admin_routing"] == ""
     assert updated["preferences"]["feedback_mine_status"] == "Resolved"
-    for invalid in ({"feedback_admin_agent": "user-b"}, {"feedback_admin_routing": "ai-resolved"},
+    for invalid in ({"feedback_admin_ai_expanded": 1}, {"feedback_admin_ai_expanded": "false"},
+                    {"feedback_admin_agent": "user-b"}, {"feedback_admin_routing": "ai-resolved"},
                     {"feedback_admin_status": "Submitted", "feedback_admin_routing": "human"}):
         assert save(desktop, updated, **invalid).status_code == 400
     separate = other.get(URL).json
     assert {k: separate["preferences"][k] for k in prefs.TICKET_FILTERS} == prefs.TICKET_FILTERS
     assert save(other, separate, feedback_admin_sort="asc").status_code == 403
+    assert save(other, separate, feedback_admin_ai_expanded=True).status_code == 403
     assert save(other, separate, feedback_mine_sort="asc").status_code == 200
 
     endpoint = "/feedback/assistant/settings?viewer_user_id="
