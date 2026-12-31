@@ -373,6 +373,7 @@ window.RecipeMembership = (() => {
 
     // The pantry service reconciles stock across the whole list. Never scale a
     // purchase locally or assume that the recipe quantity is the amount to buy.
+    const lineEditors = new WeakMap();
     function renderLines(parent, lines, append, addEditor, projected = false, expandedRows) {
         const icons = parent.closest("dialog").querySelector("[data-review-icons]").content;
         const icon = key => icons.querySelector("[data-" + key + "] svg").cloneNode(true);
@@ -422,11 +423,14 @@ window.RecipeMembership = (() => {
                 if (line.reason) append(detail,"p",line.reason);
                 if (line.edit) {
                     item.dataset.quantityId = line.edit.id;
+                    let editor;
+                    const ensureEditor = () => editor ??= addEditor(item, detail, line);
+                    lineEditors.set(item, ensureEditor);
                     let restoring = expandedRows?.has(line.edit.id);
                     if (restoring) item.open = true;
                     item.ontoggle = () => {
                         if (!item.open || !item.isConnected) return;
-                        if (!detail.querySelector(".rl-total-editor")) addEditor(item, detail, line);
+                        ensureEditor();
                         if (!restoring) item.scrollIntoView({block:"nearest"});
                         restoring = false;
                     };
@@ -539,7 +543,7 @@ window.RecipeMembership = (() => {
         let timer, token, revision = 0, currentLines, quantityCsrf, pendingCart, updateNotice;
         let edits = new Map();
         let initialResets = [], resetOptions = [];
-        let snapshot, restoreControls, sharedDraft, draftTimer, queuedDraft, draftHint, reviewingRemote = false;
+        let snapshot, restoreControls, sharedDraft, draftTimer, queuedDraft, activeField, reviewingRemote = false;
         let draftSequence = 0;
         function useSnapshot(data) {
             snapshot = data;
@@ -890,8 +894,11 @@ window.RecipeMembership = (() => {
         }
         if (showDetails) renderCurrent();
         const totals = append(content, "div", "", "rl-review-lines");
-        add.onclick = () => {
+        add.onclick = () => openIngredient();
+        function openIngredient(mirrored = false) {
+            clearField();
             const form = append(tools,"form","","rl-ingredient-form");
+            tools.insertBefore(form,groups);
             const name = append(append(form,"label","Ingredient"),"input");
             const amount = append(append(form,"label","Amount"),"input");
             name.placeholder = "e.g. Cilantro";
@@ -914,16 +921,35 @@ window.RecipeMembership = (() => {
                 apply.disabled = value || disabled;
                 open.disabled = value;
             }
+            const binding = {
+                kind:"add", mirrored,
+                matches: field => field?.kind === "add" && name.value === field.name && amount.value === field.value,
+                fill(field) {
+                    syncText(name,field.name);
+                    syncText(amount,field.value);
+                    error.textContent = "";
+                },
+                clear() {
+                    if (!binding.mirrored) drafting(false);
+                    add.hidden = false;
+                    form.remove();
+                }
+            };
+            activeField = binding;
             function close() {
-                drafting(false);
-                form.remove();
+                clearField();
                 add.focus();
                 stageField(null);
                 catchUp();
             }
             back.onclick = close;
-            name.oninput = amount.oninput = () => stageField(name.value || amount.value ?
-                {kind:"add",name:name.value,value:amount.value} : null);
+            name.oninput = amount.oninput = () => {
+                if (binding.mirrored) {
+                    releaseMirror();
+                    drafting(true);
+                }
+                stageField(name.value || amount.value ? {kind:"add",name:name.value,value:amount.value} : null);
+            };
             form.onsubmit = event => {
                 event.preventDefault();
                 event.stopPropagation();
@@ -933,19 +959,25 @@ window.RecipeMembership = (() => {
                 if (!quantity.hidden) change.scale = recipes[0].quantity;
                 candidate.set(addition,change);
                 error.textContent = "";
-                drafting(false);
-                form.remove();
+                clearField();
                 review({candidate,addition,invalid(message) {
-                    tools.append(form);
+                    activeField = binding;
+                    binding.mirrored = false;
+                    tools.insertBefore(form,groups);
                     drafting(true);
                     error.textContent = message;
                     name.focus();
                 }});
             };
-            drafting(true);
-            name.focus();
+            if (mirrored) {
+                add.hidden = true;
+            } else {
+                drafting(true);
+                name.focus();
+            }
             form.scrollIntoView({block:"nearest"});
-        };
+            return binding;
+        }
         let picker;
         function payload(changes) {
             const active = recipes.filter(r => r.action !== "skip").map(({url,action,quantity}) =>
@@ -1030,6 +1062,21 @@ window.RecipeMembership = (() => {
             // A projection replaces all rows. Keep an unfinished value from
             // being lost when another total or the serving count changes.
             let draft;
+            const binding = {
+                kind:"total", id, mirrored:false,
+                matches: incoming => incoming?.kind === "total" && incoming.id === id && field.value === incoming.value,
+                fill(incoming) {
+                    syncText(field,incoming.value);
+                    error.textContent = "";
+                    field.removeAttribute("aria-invalid");
+                    updateDraft();
+                },
+                clear() {
+                    field.value = value;
+                    updateDraft();
+                    binding.mirrored = false;
+                }
+            };
             function updateDraft() {
                 const changed = field.value.trim() !== value;
                 confirm.textContent = checking && !changed && value ? "Confirm" : "Set total";
@@ -1037,6 +1084,9 @@ window.RecipeMembership = (() => {
                 actions.hidden = changed;
                 revert.hidden = !changed && !edits.has(id);
                 revert.textContent = changed ? "Cancel edit" : "Undo edit";
+                // A remote preview remains editable, but only a local edit
+                // should lock the rest of this device's controls.
+                if (binding.mirrored) return;
                 if (changed === !!draft) return;
                 if (changed) {
                     draft = {status:status.textContent, disabled:apply.disabled};
@@ -1060,10 +1110,13 @@ window.RecipeMembership = (() => {
                 field.oninput();
             }
             item.addEventListener("toggle", () => {
-                if (!item.open && draft) cancelEdit();
+                if (!item.open && activeField === binding) {
+                    if (binding.mirrored) clearField();
+                    else cancelEdit();
+                }
             });
             revert.onclick = () => {
-                if (draft) {
+                if (draft || binding.mirrored) {
                     cancelEdit();
                     field.focus();
                     return;
@@ -1073,9 +1126,12 @@ window.RecipeMembership = (() => {
                 review({candidate,invalid,id});
             };
             field.oninput = () => {
+                if (activeField !== binding) clearField();
+                else releaseMirror();
                 error.textContent = "";
                 field.removeAttribute("aria-invalid");
                 updateDraft();
+                activeField = draft ? binding : null;
                 stageField(draft ? {kind:"total",id,name:line.name,value:field.value} : null);
             };
             editor.onsubmit = event => {
@@ -1089,10 +1145,12 @@ window.RecipeMembership = (() => {
                 candidate.set(id,{id,version,entry});
                 cancelEdit();
                 review({candidate,id,advance:checking,invalid(message) {
+                    activeField = binding;
                     field.value = entry;
                     invalid(message);
                 }});
             };
+            return binding;
         }
         function resetProjection(lines = currentLines || []) {
             clearSelection.hidden = resetSelected.hidden = true;
@@ -1105,6 +1163,7 @@ window.RecipeMembership = (() => {
             return [...parent.querySelectorAll("[data-quantity-id]")].find(el => el.dataset.quantityId === id)?.querySelector("summary");
         }
         function review({candidate,invalid,id,advance,addition,rescale,restoring,groupMessage,remote=false} = {}) {
+            if (remote || activeField?.mirrored) clearField();
             const generation = ++revision;
             reviewingRemote = remote;
             clearTimeout(draftTimer);
@@ -1143,6 +1202,7 @@ window.RecipeMembership = (() => {
                 showResetActions();
                 if (!remote) publishPreview();
                 reviewingRemote = false;
+                if (remote) showField(sharedDraft?.state.field);
                 catchUp();
                 return;
             }
@@ -1223,6 +1283,7 @@ window.RecipeMembership = (() => {
                     apply.disabled = false;
                     if (!remote) publishPreview();
                     reviewingRemote = false;
+                    if (remote) showField(sharedDraft?.state.field);
                     if (candidate && !remote) {
                         const next = groupMessage ? groups.querySelector("button:enabled") :
                             advance && totals.querySelector(".rl-check summary");
@@ -1342,13 +1403,11 @@ window.RecipeMembership = (() => {
         }
         function publishPreview() {
             if (!snapshot?.cart_basis || pendingCart || !recipes.length) return;
-            draftHint.hidden = true;
             queuedDraft = draftState();
             flushDraft();
         }
         function stageField(field) {
             if (!snapshot?.cart_basis || pendingCart || !recipes.length) return;
-            draftHint.hidden = true;
             queuedDraft = draftState(field);
             clearTimeout(draftTimer);
             draftTimer = setTimeout(flushDraft,250);
@@ -1387,57 +1446,79 @@ window.RecipeMembership = (() => {
             pendingCart = {...snapshot,draft,draftConflict:true};
             updateNotice.firstElementChild.textContent = "Draft changed elsewhere. Loading it will replace your edits.";
             updateNotice.hidden = false;
-            draftHint.hidden = apply.hidden = true;
+            apply.hidden = true;
+        }
+        function syncText(input,value) {
+            if (input.value === value) return;
+            // Updating a control directly never emits another input event.
+            // Keep a selection or caret in place when the field already has focus.
+            const {selectionStart,selectionEnd,selectionDirection} = input;
+            input.value = value;
+            if (input === document.activeElement)
+                input.setSelectionRange(selectionStart,selectionEnd,selectionDirection);
+        }
+        function releaseMirror() {
+            if (!activeField?.mirrored) return;
+            apply.disabled = activeField.wasDisabled;
+            activeField.mirrored = false;
+        }
+        function clearField() {
+            releaseMirror();
+            activeField?.clear();
+            activeField = null;
+        }
+        function sameField(field) {
+            return activeField && activeField.kind === field?.kind && activeField.id === field.id;
         }
         function showField(field) {
-            draftHint.hidden = !field;
-            if (!field) return;
-            const description = field.kind === "add" ? "Add " + (field.name || "ingredient") : field.name;
-            draftHint.firstElementChild.textContent = "Draft · " + description + (field.value ? " · " + field.value : "");
-            draftHint.lastElementChild.onclick = () => {
-                if (tools.inert || quantity.inert || content.inert) return;
+            if (!field) return clearField();
+            if (!sameField(field)) {
+                clearField();
                 if (field.kind === "add") {
-                    add.click();
-                    const [name,amount] = tools.querySelectorAll(".rl-ingredient-form input");
-                    name.value = field.name;
-                    amount.value = field.value;
-                    (name.value ? amount : name).focus();
+                    openIngredient(true);
                 } else {
                     const parent = currentTotals.hidden ? totals : currentTotals;
                     const item = summaryFor(parent,field.id)?.parentElement;
                     if (!item) return;
-                    const fill = () => {
-                        const input = item.querySelector(".rl-total-editor input");
-                        if (!input) return;
-                        input.value = field.value;
-                        input.oninput();
-                        input.focus();
-                    };
-                    if (item.open) fill();
-                    else {
-                        item.addEventListener("toggle",fill,{once:true});
-                        item.open = true;
-                    }
+                    item.open = true;
+                    activeField = lineEditors.get(item)();
+                    activeField.mirrored = true;
+                    item.scrollIntoView({block:"nearest"});
                 }
-                draftHint.hidden = true;
-            };
+                // The current apply token doesn't include unfinished text.
+                activeField.wasDisabled = apply.disabled;
+                apply.disabled = true;
+            }
+            activeField.fill(field);
         }
         function receiveDraft(draft) {
             if (!snapshot?.cart_basis || !recipes.length) return;
             if (draft?.basis !== snapshot.cart_basis) draft = null;
             if (draft?.id === sharedDraft?.id) return;
-            if (quantity.inert || (tools.inert && !reviewingRemote) || queuedDraft !== undefined || pendingCart) {
+            const previous = sharedDraft?.state;
+            const state = draft?.state;
+            const projection = value => value && (value.action !== "skip" || value.edits.length)
+                ? JSON.stringify([value.action,value.quantity,value.edits]) : "";
+            const samePreview = projection(previous) === projection(state);
+            // A peer can continue typing or finish an acknowledged field. An
+            // unrelated preview must not replace locally typed text.
+            const prior = previous?.field;
+            const continued = activeField?.matches(prior) && (
+                (samePreview && (!state?.field || sameField(state.field))) ||
+                state?.edits.some(edit => prior.kind === "add"
+                    ? edit.operation === "add" && edit.name === prior.name.trim() && edit.value === prior.value.trim()
+                    : edit.id === prior.id && edit.entry === prior.value.trim()));
+            if (((quantity.inert || (tools.inert && !reviewingRemote)) && !continued) ||
+                queuedDraft !== undefined || pendingCart) {
                 deferDraft(draft);
                 return;
             }
-            const previous = sharedDraft?.state;
             sharedDraft = draft;
-            const state = draft?.state;
-            showField(state?.field);
-            // Typing alone should not move the other device's focus or rebuild its rows.
-            const projection = value => value && (value.action !== "skip" || value.edits.length)
-                ? JSON.stringify([value.action,value.quantity,value.edits]) : "";
-            if (projection(previous) === projection(state)) return;
+            if (samePreview) {
+                // An in-flight preview will create its rows before filling the field.
+                if (!reviewingRemote) showField(state?.field);
+                return;
+            }
             restoreControls(state || {action:"skip",quantity:chosen[0].quantity});
             const candidate = new Map();
             for (const edit of state?.edits || []) {
@@ -1474,7 +1555,6 @@ window.RecipeMembership = (() => {
             }
             pendingCart = data;
             updateNotice.firstElementChild.textContent = "Cart updated elsewhere. Loading it will discard your draft.";
-            draftHint.hidden = true;
             catchUp();
         }
         function catchUp() {
@@ -1506,7 +1586,7 @@ window.RecipeMembership = (() => {
             sharedDraft = null;
             queuedDraft = undefined;
             clearTimeout(draftTimer);
-            draftHint.hidden = true;
+            clearField();
             updateNotice.hidden = true;
             clearTimeout(timer);
             revision++;
@@ -1564,15 +1644,8 @@ window.RecipeMembership = (() => {
             latest.type = "button";
             latest.onclick = loadLatest;
             status.before(updateNotice);
-            draftHint = document.createElement("div");
-            draftHint.className = "rl-draft-hint";
-            draftHint.hidden = true;
-            append(draftHint,"span");
-            append(draftHint,"button","Continue").type = "button";
-            status.before(draftHint);
             controller.signal.addEventListener("abort",() => {
                 clearTimeout(draftTimer);
-                draftHint.remove();
                 updateNotice.remove();
             },{once:true});
             window.addEventListener("pagehide",flushDraft,{signal:controller.signal});

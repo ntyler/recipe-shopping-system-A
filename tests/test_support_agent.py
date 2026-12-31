@@ -203,6 +203,121 @@ def test_reopening_alerts_staff_and_next_customer_message_can_get_help(support):
 LEGACY = "/feedback/FB-1001"
 
 
+def hand_back(client, path, **fields):
+    data = dict(action="hand_back", csrf=inbox(client)["csrf"], revision=latest()["staff_updated_at"])
+    return post(client, path + "/admin", **{**data, **fields})
+
+
+def test_admin_can_hand_back_a_legacy_ticket_without_replaying_messages(support):
+    client, requests = support
+    sign_in(client, "admin-1")
+    assert post(client, LEGACY + "/admin", action="takeover", csrf=inbox(client)["csrf"]).json["ok"]
+    assert "agent" not in latest() and latest()["assigned_to"] == "admin-1"
+    assert "Hand back to AI" in client.get(LEGACY + "/thread?view=admin").json["html"]
+    sign_in(client, "user-1")
+    assert "Hand back to AI" not in client.get(LEGACY + "/thread").json["html"]
+    assert not hand_back(client, LEGACY).json["ok"]
+    assert post(client, LEGACY + "/comment", commentText="I have a recipe link").json["ok"]
+    assert not requests
+    before = latest()
+    alerts = staff_alerts(client)
+    sign_in(client, "admin-1")
+    assert post(client, LEGACY + "/admin", action="hand_back").status_code == 403
+    assert not hand_back(client, LEGACY, revision="outdated").json["ok"]
+    assert not hand_back(client, LEGACY, support_comment="Do not publish").json["ok"]
+    assert latest() == before
+    assert hand_back(client, LEGACY).json["ok"]
+    ready = latest()
+    assert not ready["assigned_to"] and not ready["assigned_name"]
+    assert ready["agent"]["state"] == "ready" and agent.can_follow_up(ready)
+    assert ready["timeline"][-1]["event"] == agent.HAND_BACK_EVENT
+    assert ready["timeline"][-1]["actorUid"] == "admin-1"
+    assert ready["timeline"][:len(before["timeline"])] == before["timeline"]
+    assert ready["comments"] == before["comments"] and ready["notifications"] == before["notifications"]
+    assert ready["status"] == before["status"] and not requests
+    assert not hand_back(client, LEGACY).json["ok"]
+    assert tickets.ticket_summary(ready, None)["routing"] == "ai"
+    assert staff_alerts(client) == alerts
+    html = client.get(LEGACY + "/thread").json["html"]
+    assert "AI will review your next message" in html and "Did this solve" not in html
+    assert post(client, LEGACY + "/comment", commentText="Where do I paste it?").json["ok"]
+    assert [t["text"] for t in requests[0][0]["conversation"][-2:]] == ["I have a recipe link", "Where do I paste it?"]
+    assert latest()["comments"][-1]["commentText"] == FIRST_REPLY and staff_alerts(client) == alerts
+    sign_in(client, "admin-1")
+    assert post(client, LEGACY + "/admin", action="reply", support_comment="I can take it from here.").json["ok"]
+    assert not agent.can_follow_up(latest())
+    assert hand_back(client, LEGACY).json["ok"]
+    assert [e["event"] for e in latest()["timeline"] if e["event"] in {"Human takeover", agent.HAND_BACK_EVENT}] == [
+        "Human takeover", agent.HAND_BACK_EVENT, "Human takeover", agent.HAND_BACK_EVENT,
+    ]
+    sign_in(client, "user-1")
+    assert post(client, LEGACY + "/assistant", csrf=inbox(client)["csrf"], action="requested").json["ok"]
+    assert latest()["agent"]["reason"] == "requested" and len(requests) == 1
+
+
+@pytest.mark.parametrize("block", ["requested", "flagged", "sensitive", "impact", "text", "closed", "resolved",
+                                   "disabled", "no_key"])
+def test_hand_back_cannot_override_protected_tickets_or_settings(support, monkeypatch, block):
+    client, requests = support
+    fields = {"sensitive": {"description": "I need a refund."}, "impact": {"description": "The site is down."}}
+    path = submit(client, **fields.get(block, {}))
+    if block in {"requested", "flagged"}:
+        assert post(client, path + "/assistant", action=block, csrf=inbox(client)["csrf"]).json["ok"]
+    sign_in(client, "admin-1")
+    assert post(client, path + "/admin", action="takeover", csrf=inbox(client)["csrf"]).json["ok"]
+    if block == "text":
+        sign_in(client, "user-1")
+        assert post(client, path + "/comment", commentText="I want a human please").json["ok"]
+        sign_in(client, "admin-1")
+    if block in {"closed", "resolved"}:
+        assert post(client, path + "/admin", action="details", status=block.title()).json["ok"]
+    if block == "disabled":
+        assert post(client, "/feedback/assistant/settings", csrf=inbox(client)["csrf"], mode="off", limit="2").json["ok"]
+    if block == "no_key":
+        monkeypatch.setattr(agent, "available", lambda: False)
+    before = latest()
+    assert "Hand back to AI" not in client.get(path + "/thread?view=admin").json["html"]
+    assert not hand_back(client, path).json["ok"]
+    assert latest() == before and not agent.can_follow_up(before)
+
+
+def test_admin_can_hand_back_own_ticket_and_get_a_private_draft(support):
+    client, requests = support
+    payload = tickets.load_feedback_payload()
+    payload["feedback"][0]["user"] = make_user("admin-1", "admin@example.com")
+    payload["support_settings"] = {"mode": "draft"}
+    tickets.save_feedback_payload(payload)
+    sign_in(client, "admin-1")
+    assert post(client, LEGACY + "/admin", action="takeover", csrf=inbox(client)["csrf"]).json["ok"]
+    assert "Hand back to AI" not in client.get(LEGACY + "/thread?view=mine").json["html"]
+    assert hand_back(client, LEGACY).json["ok"]
+    assert post(client, LEGACY + "/comment", commentText="How do I import a recipe?").json["ok"]
+    assert len(requests) == 1 and latest()["comments"][-1]["authorType"] == "user"
+    assert latest()["agent"]["reason"] == "review"
+    assert FIRST_REPLY in client.get(LEGACY + "/thread?view=admin").json["html"]
+    assert FIRST_REPLY not in client.get(LEGACY + "/thread?view=mine").json["html"]
+
+
+def test_hand_back_resets_reply_allowance_and_retains_history_and_usage(support):
+    client, requests = support
+    sign_in(client, "admin-1")
+    assert post(client, "/feedback/assistant/settings", csrf=inbox(client)["csrf"], mode="auto", limit="1").json["ok"]
+    sign_in(client, "user-1")
+    path = submit(client)
+    assert post(client, path + "/comment", commentText="Still stuck").json["ok"]
+    assert latest()["agent"]["reason"] == "limit"
+    sign_in(client, "admin-1")
+    assert post(client, path + "/admin", action="takeover", csrf=inbox(client)["csrf"]).json["ok"]
+    assert hand_back(client, path).json["ok"]
+    sign_in(client, "user-1")
+    assert post(client, path + "/comment", commentText="What can I try now?").json["ok"]
+    state = latest()["agent"]
+    assert state["state"] == "active" and len(state["steps"]) == len(state["calls"]) == 2
+    assert agent.review(latest())["steps"] == [FIRST_REPLY, NEXT_REPLY]
+    assert post(client, path + "/comment", commentText="Any other ideas?").json["ok"]
+    assert latest()["agent"]["reason"] == "limit" and len(requests) == 2
+
+
 def test_generates_from_conversation_without_any_product_references(support, monkeypatch):
     client, _ = support
     sign_in(client, "admin-1")

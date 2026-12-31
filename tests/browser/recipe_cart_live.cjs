@@ -6,6 +6,13 @@ module.exports = async function liveCart(desktop,phone) {
     });
     const servings = device => device.dialog.locator("footer .rl-quantity input");
     const ready = device => device.dialog.locator("[data-apply]:visible:enabled").waitFor();
+    async function mirrored(device,locator,value) {
+        await locator.waitFor();
+        const input = await locator.elementHandle();
+        await device.page.waitForFunction(({input,value})=>input.isConnected && input.value===value,{input,value});
+        assert.equal(await locator.inputValue(),value);
+        assert.equal(await device.button("Continue").count(),0);
+    }
     async function save(device) {
         await device.dialog.locator("[data-apply]:visible:enabled").tap();
         await device.dialog.waitFor({state:"hidden"});
@@ -52,9 +59,27 @@ module.exports = async function liveCart(desktop,phone) {
     await phone.dialog.locator("[data-servings]").filter({hasText:"8 servings"}).waitFor();
     await desktop.dialog.locator(".rl-add-ingredient").tap();
     const form = desktop.dialog.locator(".rl-ingredient-form");
+    const remoteForm = phone.dialog.locator(".rl-ingredient-form");
+    const phoneDrafts = phone.drafts();
+    await form.getByLabel("Ingredient").fill("Min");
+    await mirrored(phone,remoteForm.getByLabel("Ingredient"),"Min");
+    assert.ok(!await remoteForm.evaluate(el=>el.contains(document.activeElement)));
     await form.getByLabel("Ingredient").fill("Mint");
-    await form.getByLabel("Amount").fill("1 cup");
-    await phone.dialog.locator(".rl-draft-hint").filter({hasText:"Mint · 1 cup"}).waitFor();
+    await form.getByLabel("Amount").fill("1/");
+    await mirrored(phone,remoteForm.getByLabel("Amount"),"1/");
+    assert.equal(await remoteForm.getByLabel("Ingredient").inputValue(),"Mint");
+    // Restore the unfinished fields after the serving preview has loaded.
+    await phone.close();
+    await phone.open();
+    await mirrored(phone,remoteForm.getByLabel("Amount"),"1/");
+    assert.equal(await remoteForm.getByLabel("Ingredient").inputValue(),"Mint");
+    assert.ok(await phone.dialog.locator("[data-apply]").isDisabled());
+    assert.equal(phone.drafts(),phoneDrafts);
+    await phone.shot("incoming-ingredient");
+    await form.getByLabel("Amount").evaluate(el=>el.setSelectionRange(1,1));
+    await remoteForm.getByLabel("Amount").fill("1 cup");
+    await mirrored(desktop,form.getByLabel("Amount"),"1 cup");
+    assert.ok(await form.getByLabel("Amount").evaluate(el=>el===document.activeElement && el.selectionStart===1));
     await phone.shot("unfinished-phone");
     await form.getByRole("button",{name:"Add",exact:true}).tap();
     await ready(desktop);
@@ -75,16 +100,26 @@ module.exports = async function liveCart(desktop,phone) {
     await desktop.button("Reset all removed ingredients (1)").waitFor();
     // A recipient can edit the refreshed rows using their new quantity versions.
     await phone.open();
-    await line(desktop,"Shrimp").locator("summary").tap();
-    await edit(phone,"Shrimp","9 oz");
-    await desktop.dialog.locator(".rl-draft-hint").filter({hasText:"Shrimp · 9 oz"}).waitFor();
-    await desktop.button("Continue").tap();
-    assert.equal(await line(desktop,"Shrimp").locator("input").inputValue(),"9 oz");
+    assert.ok(!await line(desktop,"Shrimp").evaluate(el=>el.open));
+    const desktopDrafts = desktop.drafts();
+    const partial = await edit(phone,"Shrimp","8/");
+    const desktopTotal = line(desktop,"Shrimp").locator("input");
+    await mirrored(desktop,desktopTotal,"8/");
+    assert.ok(!await desktopTotal.evaluate(el=>el===document.activeElement));
+    assert.equal(desktop.drafts(),desktopDrafts);
+    await line(desktop,"Shrimp").getByRole("button",{name:"Cancel edit"}).tap();
+    await mirrored(phone,partial,"4 oz");
+    await partial.fill("9 o");
+    await mirrored(desktop,desktopTotal,"9 o");
+    await desktop.shot("incoming-quantity");
+    await desktopTotal.fill("9 oz");
+    await mirrored(phone,partial,"9 oz");
+    await desktop.shot("unfinished-desktop");
     await line(desktop,"Shrimp").getByRole("button",{name:"Set total"}).tap();
     await ready(desktop);
+    await ready(phone);
     await save(desktop);
-    await phone.dialog.locator(".rl-cart-update").filter({hasText:"Cart updated elsewhere"}).waitFor();
-    await phone.button("Load latest").tap();
+    await phone.button("Open shopping list").waitFor();
     await desktop.open();
     const updated = line(desktop,"Shrimp");
     await updated.locator("summary").tap();
@@ -95,7 +130,7 @@ module.exports = async function liveCart(desktop,phone) {
     await desktop.shot("quantity-desktop");
     // A new save must not overwrite a total still being typed.
     const typed = await edit(desktop,"Shrimp","13 oz");
-    await phone.dialog.locator(".rl-draft-hint").filter({hasText:"13 oz"}).waitFor();
+    await mirrored(phone,line(phone,"Shrimp").locator("input"),"13 oz");
     await scale(phone,1.5);
     await desktop.dialog.locator(".rl-cart-update").filter({hasText:"Draft changed elsewhere"}).waitFor();
     assert.equal(await typed.inputValue(),"13 oz");
@@ -118,7 +153,7 @@ module.exports = async function liveCart(desktop,phone) {
     await phone.dialog.locator(".rl-add-ingredient").tap();
     const draft = phone.dialog.locator(".rl-ingredient-form");
     await draft.getByLabel("Ingredient").fill("Basil");
-    await desktop.dialog.locator(".rl-draft-hint").filter({hasText:"Basil"}).waitFor();
+    await mirrored(desktop,desktop.dialog.locator(".rl-ingredient-form").getByLabel("Ingredient"),"Basil");
     await edit(desktop,"Shrimp","10 oz");
     await line(desktop,"Shrimp").getByRole("button",{name:"Set total"}).tap();
     await save(desktop);

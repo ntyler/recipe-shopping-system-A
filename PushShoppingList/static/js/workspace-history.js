@@ -350,7 +350,7 @@
         try {
             const data = await reverse(area,record,{id},direction);
             await refresh({area},data.result);
-            const text = (area==='planner' ? 'Meal plan' : area==='pantry' ? 'Pantry' : 'Shopping list') +
+            const text = (area==='planner' ? 'Meal plan' : area==='pantry' ? 'Pantry' : area==='stores' ? 'Store' : 'Shopping list') +
                 (direction==='undo' ? ' change undone.' : ' change restored.');
             if (area==='shopping' && target.area==='recipe' && current().record===target.record && typeof shoppingPreviewStatus==='function') {
                 shoppingPreviewStatus(text,data.result.list_count);
@@ -388,6 +388,8 @@
                     libraryShopping = libraryCart;
                     libraryPlanner = false;
                 }
+                if (area==='stores' && dest.pathname==='/api/stores/bulk-enabled')
+                    toast('Store settings updated.', 'undo', ()=>moveAddition(id,'undo',key,area));
                 if (libraryCart) toast('Shopping cart updated','undo',()=>moveAddition(id));
                 else if (area==='shopping' || area==='planner') window.dispatchEvent(new Event('recipe-cart-changed'));
                 mayHaveHistory = true;

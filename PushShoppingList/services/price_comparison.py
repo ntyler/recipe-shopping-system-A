@@ -12,6 +12,8 @@ from . import shopping_workspace as shop, shopping_totals as totals, pantry_bala
 from . import food_rules_service as food, history_workspaces as history, meal_plan_service as meals
 from . import product_selection_service as products
 from .shopping_estimates import quantity_key
+from .store_settings_service import valid_store_keys
+from .store_directory_service import _link
 from .recipe_quantity_service import format_fraction
 
 MAX_AGE = timedelta(days=7)
@@ -161,7 +163,7 @@ def _quote(offer, raw, row, target, now, rules, store_label, method, locked):
     )
 
 
-def _snapshot(user, before):
+def _snapshot(user, before, body):
     ctx = {}
     data = shop.workspace(include_amounts=True, comparison=ctx)
     active, method = data["active"], data["method"]
@@ -171,7 +173,12 @@ def _snapshot(user, before):
     # Allocate the whole list once, before selecting or filtering.
     balance.reconcile(rows, active)
     settings = shop.load_store_settings(include_credentials=False)
-    stores = {k: settings["stores"].get(k, {}).get("label") or k for k in settings["enabled_stores"]}
+    enabled = settings["enabled_stores"]
+    keys = body.get("store_keys", enabled)
+    scoped = "store_keys" in body
+    if scoped and (not valid_store_keys(keys) or not set(keys).issubset(settings["stores"])):
+        raise ValueError("Choose one or more existing stores to compare.")
+    stores = {k: settings["stores"].get(k, {}).get("label") or k for k in keys}
     record = ctx["lists"][active]
     now = datetime.now(timezone.utc)
     rules = food.load_food_rules(list_id=active)
@@ -296,6 +303,14 @@ def _snapshot(user, before):
         stores=[dict(key=k, label=v) for k, v in stores.items()],
         items=items,
     )
+    if scoped:
+        snapshot["scoped"] = True
+        on = set(enabled)
+        available = {v["store"] for r in items for v in r["offers"] if not v["disabled"]}
+        for store in snapshot["stores"]:
+            k = store["key"]
+            store.update(enabled=k in on, available=k in available,
+                         refreshable=bool(_link(settings["stores"][k].get("url"))))
     snapshot["version"] = shop.key(user, data["revision"], before["state"], snapshot)
     return snapshot, targets
 
@@ -305,6 +320,7 @@ def _review(snapshot, entries):
         raise ValueError("Choose shopping items to review.")
     available = {r["key"]: r for r in snapshot["items"]}
     lines = []
+    temporary = {s["key"] for s in snapshot["stores"] if s.get("enabled") is False}
     for entry in entries:
         if not isinstance(entry, dict) or not isinstance(entry.get("key"), str):
             raise ValueError("Invalid price selection.")
@@ -336,6 +352,7 @@ def _review(snapshot, entries):
                 total=count * offer["cents"],
                 method=snapshot["method"],
                 location=snapshot["location"],
+                **({"temporary_store": True} if offer["store"] in temporary else {}),
             )
         )
     if len({line["currency"] for line in lines}) != 1:
@@ -385,7 +402,7 @@ def _refresh(body, user):
     ):
         raise ValueError("Confirm which prices to refresh.")
     with history.lock("shopping"), meals.MEAL_PLAN_LOCK:
-        initial, _ = _snapshot(user, history.read("shopping"))
+        initial, _ = _snapshot(user, history.read("shopping"), body)
         if body.get("version") != initial["version"] or body.get("list") != initial["active"]:
             raise shop.Changed("Reload the list before refreshing prices.")
         wanted = set(keys)
@@ -399,15 +416,19 @@ def _refresh(body, user):
         )
         if not names:
             raise ValueError("Select items you still need to buy.")
+    lookup = [s["key"] for s in initial["stores"] if s.get("refreshable", True)]
+    if not lookup:
+        raise ValueError("No selected stores support a price lookup.")
     # No list locks during provider requests. Lookup alone never saves product picks.
     try:
-        result = products.grab_best_products(items=names, comparison_only=True)
+        options = {"store_keys": lookup} if initial.get("scoped") else {}
+        result = products.grab_best_products(items=names, comparison_only=True, **options)
     except Exception as exc:
         raise ValueError("Could not refresh prices. Saved offers are unchanged.") from exc
-    enabled = {s["key"] for s in initial["stores"]}
+    enabled = set(lookup)
     updated = 0
     with history.lock("shopping"), meals.MEAL_PLAN_LOCK:
-        latest, _ = _snapshot(user, history.read("shopping"))
+        latest, _ = _snapshot(user, history.read("shopping"), body)
         if latest["version"] != initial["version"]:
             raise shop.Changed("Shopping details changed during the lookup. Reload the list.")
         state = products.load_product_choices()
@@ -459,7 +480,7 @@ def execute(body, user):
         return _refresh(body, user)
     with history.lock("shopping"), meals.MEAL_PLAN_LOCK:
         before = history.read("shopping")
-        snapshot, targets = _snapshot(user, before)
+        snapshot, targets = _snapshot(user, before, body)
         if body["action"] == "price_index":
             return snapshot
         if body.get("list") != snapshot["active"] or body.get("version") != snapshot["version"]:
@@ -488,7 +509,8 @@ def attach_picks(data, rows, ctx):
     if not picks:
         return
     offers = {v["id"]: v for v in data["offers"]}
-    enabled = shop.load_store_settings(include_credentials=False)["enabled_stores"]
+    settings = shop.load_store_settings(include_credentials=False)
+    enabled = set(settings["enabled_stores"])
     state = products.load_item_state() if active == "current" else {}
     rules = food.load_food_rules(list_id=active)
     now = datetime.now(timezone.utc)
@@ -501,7 +523,7 @@ def attach_picks(data, rows, ctx):
         if (
             not v
             or v["disabled"]
-            or v["store"] not in enabled
+            or v["store"] not in (settings["stores"] if pick.get("temporary_store") else enabled)
             or any(pick[k] != p[k] for k in ("amount", "unit", "name"))
             or any(pick[k] != data[k] for k in ("method", "location"))
         ):

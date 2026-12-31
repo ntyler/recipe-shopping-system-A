@@ -77,10 +77,12 @@ MANAGEMENT_REFS = ("management_events_actor", "management_support_actor", "manag
 MANAGEMENT_FILTERS = {key: options[0] for key, options in MANAGEMENT_CHOICES.items()}
 MANAGEMENT_FILTERS.update({key: "" for pair in MANAGEMENT_DATES for key in pair})
 MANAGEMENT_FILTERS.update(dict.fromkeys(MANAGEMENT_REFS, ""))
+MAINTENANCE_TOOLS = ("overview", "pdf", "images", "guests", "log")
+ADMIN_DEFAULTS = {**MANAGEMENT_FILTERS, "maintenance_tool": "overview"}
 DEFAULTS = {"enabled": True, "bindings": BINDINGS, "language": "system",
             "date": "system", "time": "system", "numbers": "system",
             "hide_ai_inferred_recipe_badges": True, "appearance": "system",
-            **JOB_FILTERS, **TICKET_FILTERS, **MANAGEMENT_FILTERS}
+            **JOB_FILTERS, **TICKET_FILTERS, **ADMIN_DEFAULTS}
 # Mod is Ctrl on Windows/Linux and Command on macOS. Avoid browser, editing,
 # and system shortcuts, including switching tabs and closing a window.
 RESERVED = {
@@ -163,9 +165,10 @@ def valid_record(data):
     # Older records can predate the display preferences and filters.
     fields = DEFAULTS.keys() | {"revision"}
     required = (fields - {"hide_ai_inferred_recipe_badges", "appearance"}
-                - JOB_FILTERS.keys() - TICKET_FILTERS.keys() - MANAGEMENT_FILTERS.keys())
+                - JOB_FILTERS.keys() - TICKET_FILTERS.keys() - ADMIN_DEFAULTS.keys())
     if (not isinstance(data, dict) or not required <= data.keys() <= fields
             or not valid_job_filters(data) or not valid_ticket_filters(data) or not valid_management_filters(data)
+            or data.get("maintenance_tool", "overview") not in MAINTENANCE_TOOLS
             or type(data.get("hide_ai_inferred_recipe_badges", True)) is not bool
             or data.get("appearance", "system") not in ("system", "light", "dark")
             or type(data["revision"]) is not int or data["revision"] < 1
@@ -226,11 +229,13 @@ def _update(user, patch):
     updated = {**current, **changes, "revision": current["revision"] + 1}
     if not valid_job_filters(updated):
         return {"error": "Check the job filters. The From date must be on or before the To date."}, 400
-    if changes.keys() & MANAGEMENT_FILTERS.keys():
+    if changes.keys() & ADMIN_DEFAULTS.keys():
         from PushShoppingList.services.admin_support_service import active_admin
 
         if not active_admin(user):
-            return {"error": "Administrator access is required to save directory filters."}, 403
+            return {"error": "Administrator access is required to save these preferences."}, 403
+        if updated["maintenance_tool"] not in MAINTENANCE_TOOLS:
+            return {"error": "Choose a valid System Maintenance view."}, 400
         if not valid_management_filters(updated):
             return {"error": "Check the directory filters. Each From date must be on or before its Through date."}, 400
     if changes.keys() & TICKET_FILTERS.keys():
@@ -244,8 +249,8 @@ def _update(user, patch):
             return {"error": "Check your ticket filters and try again."}, 400
     if not valid_record(updated):
         return {"error": "Check your preferences for invalid or duplicate shortcuts."}, 400
-    # Keep unused administrator filters out of guest cookies and unrelated account records.
-    stored = {k: v for k, v in updated.items() if k not in MANAGEMENT_FILTERS or v != MANAGEMENT_FILTERS[k]}
+    # Keep unused administrator preferences out of guest cookies and unrelated account records.
+    stored = {k: v for k, v in updated.items() if k not in ADMIN_DEFAULTS or v != ADMIN_DEFAULTS[k]}
     if user is None:
         session["guest_preferences"] = stored
     else:

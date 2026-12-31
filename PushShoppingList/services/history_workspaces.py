@@ -38,6 +38,7 @@ ROUTES = {
     },
     "stores": {
         "store_bp.stores_enabled": "Change enabled stores",
+        "store_bp.stores_bulk_enabled": "Change selected stores",
         "store_bp.save_store_settings_route": "Change enabled stores",
     },
     "shopping": {
@@ -469,7 +470,12 @@ def capture(area, label, before, after, args):
         if path[-1] in ("quantity", "manual_qty", "planned_servings", "name", "date", "language") and old and new:
             label += f" ({old[0]} → {new[0]})"
             break
-    bulk = (len(rows) > 1 or "selected" in label.lower() or bool(body.get("clear"))
+    store_batch = request.endpoint == "store_bp.stores_bulk_enabled"
+    if store_batch:
+        count = len(set(before["enabled"]) ^ set(after["enabled"]))
+        verb = "Enable" if body["enabled"] else "Disable"
+        label = f"{verb} {count} store{'s' if count != 1 else ''}"
+    bulk = (store_batch or len(rows) > 1 or "selected" in label.lower() or bool(body.get("clear"))
             or len(body.get("changes") or []) + len(body.get("additions") or []) > 1)
     change = {"changes": delta}
     if area == "planner" and body.get("library_action") == "save":

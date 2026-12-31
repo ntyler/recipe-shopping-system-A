@@ -116,3 +116,15 @@
 .pc-dialog.pick-dialog footer button.pick-primary:not(:disabled):hover {
     background:color-mix(in srgb,var(--shop-fill) 84%,white);
 }
+
+[data-pc-scope] {
+    padding:12px; margin:12px 0; border:var(--shop-line); border-radius:12px;
+    background:var(--shop-panel); overflow-wrap:anywhere;
+}
+[data-pc-scope] > div { display:flex; flex-wrap:wrap; gap:6px; }
+[data-pc-scope] .pc-store-chips { max-height:24dvh; overflow:auto; margin:10px 0; padding:2px; }
+[data-price-root] [data-pc-scope] button { width:auto; min-height:42px; font-size:14px; padding:6px 10px; }
+[data-price-root] .pc-store-chips button {
+    color:var(--shop-accent); border-radius:20px; text-align:left;
+    background:color-mix(in srgb,var(--shop-accent) 8%,transparent);
+}

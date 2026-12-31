@@ -194,7 +194,7 @@ def submit_feedback_route():
 
 @feedback_bp.route("/feedback/<feedback_id>/admin", methods=["POST"])
 def update_feedback_admin_route(feedback_id):
-    if request.form.get("action") == "takeover" and not management.valid_token(request.form.get("csrf")):
+    if request.form.get("action") in {"takeover", "hand_back"} and not management.valid_token(request.form.get("csrf")):
         abort(403)
     result = update_feedback_as_admin(
         current_public_user(),

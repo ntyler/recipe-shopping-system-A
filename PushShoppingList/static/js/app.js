@@ -1050,6 +1050,7 @@ async function openSettingsSection(sectionKey = "profile", options = {}) {
     }
     if (activeSection === "language") activePanel.dispatchEvent(new Event("preferences:show"));
     if (activeSection === "user-management") activePanel.dispatchEvent(new Event("management:show"));
+    if (activeSection === "admin-support") window.maintenancePreferences?.refresh();
     if (modelSection) {
         const region = appMainScrollRegion();
         if (region) region.scrollTop = 0;
@@ -1063,12 +1064,16 @@ async function openSettingsSection(sectionKey = "profile", options = {}) {
         if (placeholder) {
             placeholder.hidden = false;
         }
-        await loadLazySection(lazySection, {
+        const loaded = await loadLazySection(lazySection, {
             focus: false,
             targetId: options.targetId || "",
             userInitiated: true,
         });
         if (workspace.hidden || activePanel.hidden) return false;
+        if (activeSection === "admin-support" && loaded?.dataset.lazyLoaded) {
+            delete loaded.dataset.maintenanceShortcut;
+            restoreMaintenanceView(loaded, true);
+        }
     }
 
     restoreStoreOptionsDisplaySettings();
@@ -22419,6 +22424,34 @@ function showMaintenanceTool(panel, key) {
     });
 }
 
+function restoreMaintenanceView(panel, opening = false) {
+    const key = window.maintenancePreferences?.read().maintenance_tool;
+    if (!key || !panel?.dataset.lazyLoaded || panel.dataset.maintenanceShortcut) return;
+    const current = panel.querySelector("[data-tool]:not([hidden])");
+    if (!current) return;
+    const status = document.querySelector("#adminSupportSection .pref-status");
+    // Leave a local review, scan, or open log entry in place until the next visit.
+    const inUse = current.matches('[aria-busy="true"]') || current.contains(document.activeElement) ||
+        current.querySelector("form:not([hidden]), details[open], .pdf-share-status:not(:empty), " +
+            "[data-cloudflare-orphan-pdf-list]:not([hidden]), [data-guest-feedback]:not([hidden]), [data-guest-result]:not([hidden])");
+    if (!opening && current.dataset.tool !== key && inUse) {
+        if (status && !status.classList.contains("pref-error")) {
+            status.dataset.deferredView = key;
+            status.textContent = "Your saved view changed on another device. It will open on your next visit.";
+        }
+        return;
+    }
+    if (status?.dataset.deferredView) {
+        delete status.dataset.deferredView;
+        if (!status.classList.contains("pref-error")) status.textContent = "Maintenance view synced.";
+    }
+    if (current.dataset.tool !== key) showMaintenanceTool(panel, key);
+}
+
+document.getElementById("adminSupportSection")?.addEventListener("maintenance:sync", () => {
+    restoreMaintenanceView(document.getElementById("adminSupportContent"));
+});
+
 let maintenanceRefresh;
 async function refreshMaintenanceSummary(full = false) {
     const panel = document.getElementById("adminSupportContent");
@@ -22569,7 +22602,14 @@ document.getElementById("adminSupportSection")?.addEventListener("click", event 
         button.closest("[data-guest-group]").querySelector("[data-guest-preview]").focus();
     } else if (button.dataset.openTool) {
         const panel = button.closest("#adminSupportContent");
-        showMaintenanceTool(panel, button.dataset.openTool);
+        const key = button.dataset.openTool;
+        delete panel.dataset.maintenanceShortcut;
+        const preferences = window.maintenancePreferences;
+        if (preferences && preferences.read().maintenance_tool !== key) {
+            showMaintenanceTool(panel, key);
+            preferences.save({maintenance_tool:key});
+        } else if (preferences) restoreMaintenanceView(panel, true);
+        else showMaintenanceTool(panel, key);
         if (button.closest(".um-overview")) panel.querySelector(".um-tabs [aria-pressed=true]").focus();
     } else if (button.hasAttribute("data-refresh")) {
         const panel = document.getElementById("adminSupportContent");

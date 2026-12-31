@@ -19,5 +19,6 @@ data-app-initial-page="storesPage"
 <script type="application/json" id="storesInitial">{{ store_catalog|tojson }}</script>
 {% endblock %}
 {% block workspace_start %}
+<script src="{{ url_for('static', filename='js/store-selection.js') }}"></script>
 <script src="{{ url_for('static', filename='js/stores-workspace.js') }}"></script>
 {% endblock %}

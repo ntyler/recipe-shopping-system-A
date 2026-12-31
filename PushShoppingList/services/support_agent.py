@@ -11,6 +11,7 @@ from threading import BoundedSemaphore
 
 
 IDENTITY = {"user_id": "system:support-ai", "first_name": "AI Pantry Assistant"}
+HAND_BACK_EVENT = "Handed back to AI"
 MODES = {"auto": "Autonomous", "draft": "Drafts for review", "off": "Human support only"}
 LOG = logging.getLogger(__name__)
 _capacity = BoundedSemaphore(3)
@@ -137,29 +138,54 @@ def available():
     return bool(os.getenv("OPENAI_API_KEY", "").strip())
 
 
+def takeover_in_effect(ticket):
+    """The latest ownership event wins. Keep all prior events for the audit trail."""
+    for entry in reversed(ticket["timeline"]):
+        if entry["event"] in {"Human takeover", HAND_BACK_EVENT}:
+            return entry["event"] == "Human takeover"
+    return False
+
+
+def staff_in_control(ticket):
+    return bool(ticket["assigned_to"] or ticket.get("agent", {}).get("state") == "human"
+                or takeover_in_effect(ticket))
+
+
+def customer_requested_staff(ticket):
+    if ticket.get("agent", {}).get("reason") in {"requested", "flagged"}:
+        return True
+    if any(entry["event"] == "Human support requested" for entry in ticket["timeline"]):
+        return True
+    # Legacy tickets lack a routing state. Respect earlier customer opt-outs,
+    # but don't mistake a staff reply or private note for a customer request.
+    if _HUMAN.search(ticket["subject"]) or _HUMAN.search(ticket["description"]):
+        return True
+    return any(
+        comment["authorType"] == "user" and comment["visibility"] == "public"
+        and _HUMAN.search(comment["commentText"])
+        for comment in ticket["comments"]
+    )
+
+
 def can_follow_up(ticket):
     """Check ownership and prior handoffs locally before preparing model input."""
-    if ticket["status"] in {"Closed", "Resolved"} or ticket["assigned_to"]:
+    if ticket["status"] in {"Closed", "Resolved"} or staff_in_control(ticket):
         return False
     state = ticket.get("agent", {})
-    if state.get("state") == "human":
-        return False
     if state.get("state") == "escalated" and state.get("reason") not in {
         "unavailable", "uncertain", "changed", "attachment", "reopened",
     }:
         # Staff must finish sensitive cases, draft reviews and exhausted attempts.
         return False
-    if any(entry["event"] in {"Human takeover", "Human support requested"} for entry in ticket["timeline"]):
-        return False
-    # Legacy tickets lack a routing state. Respect earlier customer opt-outs,
-    # but don't mistake a staff reply or private note for a customer request.
-    if _HUMAN.search(ticket["subject"]) or _HUMAN.search(ticket["description"]):
-        return False
-    return not any(
-        comment["authorType"] == "user" and comment["visibility"] == "public"
-        and _HUMAN.search(comment["commentText"])
-        for comment in ticket["comments"]
-    )
+    return not customer_requested_staff(ticket)
+
+
+def can_hand_back(ticket, config):
+    return (config["mode"] != "off" and available()
+            and ticket["status"] not in {"Closed", "Resolved"}
+            and staff_in_control(ticket) and not customer_requested_staff(ticket)
+            and ticket["feedback_type"] != "Account & Billing"
+            and ticket.get("agent", {}).get("reason") not in {"sensitive", "impact", "length"})
 
 
 def review(ticket):
@@ -237,7 +263,9 @@ def _generate(context, references):
 
 def decide(ticket, config, *, conversation, files=False):
     """Send the complete redacted dialogue or hand off without truncating it."""
-    previous = ticket.get("agent", {}).get("steps", [])
+    state = ticket.get("agent", {})
+    # A deliberate staff hand-back starts a new allowance without losing prior replies or costs.
+    replies = len(state.get("steps", [])) - state.get("steps_at_hand_back", 0)
     intake = ticket.get("intake", {})
     impact = intake.get("impact", {})
     if sum(len(text) for _, text in conversation) > MAX_CONVERSATION_CHARS:
@@ -257,7 +285,7 @@ def decide(ticket, config, *, conversation, files=False):
         return Decision(reason="attachment")
     if config["mode"] == "off" or not available():
         return Decision(reason="unavailable")
-    if len(previous) >= config["limit"]:
+    if replies >= config["limit"]:
         return Decision(reason="limit")
     context = {
         "category": ticket["feedback_type"], "subject": _PRIVATE.sub("[removed]", ticket["subject"]),

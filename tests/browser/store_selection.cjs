@@ -1,0 +1,165 @@
+const {chromium,webkit} = require(process.argv[1]);
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const base = process.argv[2];
+const {cookie} = JSON.parse(fs.readFileSync(0,"utf8"));
+
+(async()=>{
+    const engine = process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome";
+    const browser = engine==="webkit" ? await webkit.launch() : await chromium.launch({channel:engine});
+    const page = await browser.newPage({viewport:{width:390,height:844},reducedMotion:"reduce",isMobile:true,hasTouch:true});
+    const errors=[], warnings=[], output=process.env.RECIPE_SCREENSHOTS;
+    const snap = async name=>{
+        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+        if (output) await page.screenshot({path:path.join(output,engine+"-"+name+".png")});
+    };
+    const stores = page.locator("#storesPage");
+    const select = stores.locator("[data-store-select]");
+    const search = stores.getByRole("searchbox");
+    const row = key=>stores.locator(`[data-store-row="${key}"]`);
+    const name = key=>row(key).locator(".store-name");
+    const bar = page.locator(".store-pick-bar");
+    const count = bar.locator("strong");
+    const modal = page.locator(".store-pick-dialog");
+    const click = async k=>(await modal.isVisible()?modal:bar).locator(`[data-ss="${k}"]`).click();
+    const hold = await require("./recipe_hold.cjs")(page,engine);
+    const pc = page.locator("#priceComparisonPage");
+    const chips = pc.locator("[data-pc=removeStore]");
+    const sizes = async label=>{
+        for (const width of [320,360,390,430,768,1024,1440,1920]) {
+            await page.setViewportSize({width,height:844});
+            await snap(label+"-"+width);
+            const bad = await page.evaluate(()=>[...document.querySelectorAll(
+                "#storesPage,.store-line,.store-pick-bar,.store-pick-dialog,.store-pick-dialog .pick-body,[data-price-root],[data-pc-scope]")].
+                filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>el.className));
+            assert.deepEqual(bad,[],label+" horizontal overflow at "+width+" "+bad.join());
+        }
+        await page.setViewportSize({width:390,height:844});
+    };
+    page.setDefaultTimeout(10000);
+    await page.context().addCookies([{...cookie,url:base}]);
+    page.on("pageerror",err=>errors.push(page.url()+" "+page.viewportSize().width+" "+err.message));
+    page.on("console",m=>{
+        if (m.type()==="error") errors.push(m.text());
+        if (m.type()==="warning") warnings.push(m.text());
+    });
+    await page.route("**/*",r=>{
+        const u=new URL(r.request().url());
+        if(u.origin!==base || u.pathname.endsWith("/firebase-auth.js")) return r.fulfill({contentType:"text/javascript",body:""});
+        if(u.pathname==="/api/device-status") return r.fulfill({json:{ok:true}});
+        if(r.request().postData()?.includes("price_refresh")) throw Error("Unexpected provider request");
+        return r.continue();
+    });
+    const theme = async ()=>{
+        await page.evaluate(t=>window.aiPantryTheme.setPreference(t),engine==="chrome"?"dark":"light");
+    };
+    try {
+        await page.goto(base+"/stores");
+        await name("market").waitFor();
+        await theme();
+        assert.equal(await stores.locator(".stores-list").getAttribute("data-ready"),"1000");
+        await name("market").evaluate(el=>el.scrollIntoView({block:"center"}));
+        await hold(name("market"),true);
+        assert(!await bar.isVisible());
+        await hold(name("market"));
+        assert.equal(await count.innerText(),"1 selected");
+        await name("grocer").tap();
+        assert.equal(await count.innerText(),"2 selected");
+        await sizes("selection");
+        await click("manage");
+        assert.match(await modal.innerText(),/1 enabled .* 1 disabled/);
+        await snap("mixed");
+        await page.keyboard.press("Escape");
+        await click("more");
+        await modal.locator("[data-group=pricedtrue]").waitFor();
+        await sizes("shortcuts");
+        await modal.locator("[data-group=all]").click();
+        assert.match(await count.innerText(),/^1000 selected/);
+        assert(await stores.locator("[data-store-row]").count()<60);
+        await stores.locator(".stores-list").evaluate(el=>el.scrollIntoView({block:"end"}));
+        await row("s995").locator("[aria-checked=true][data-store-pick]").waitFor();
+        await click("more");
+        await modal.locator("[data-ss=clear]").click();
+        await click("more");
+        await modal.locator("[data-group=visible]").click();
+        assert(+((await count.textContent()).split(" ")[0])<8);
+        const y=()=>name("s995").evaluate(el=>el.getBoundingClientRect().top);
+        const top=await y();
+        await click("cancel");
+        await snap("cancel");
+        assert(Math.abs(await y()-top)<2,"Cancel moved the list");
+        await search.fill("Grocer");
+        await select.click();
+        await select.press("Control+a");
+        assert.match(await count.innerText(),/^1 selected/);
+        await search.fill("Orchard");
+        assert.match(await count.innerText(),/1 hidden/);
+        await name("orchard").tap();
+        await search.fill("");
+        await click("compare");
+        await chips.nth(1).waitFor();
+        assert.equal(await chips.count(),2);
+        assert.match(await chips.first().innerText(),/Grocer .* Disabled/);
+        await theme();
+        await sizes("comparison");
+        await chips.last().click();
+        await pc.getByText(/1 selected store /).waitFor();
+        assert.equal(await chips.count(),1);
+        await pc.locator("[data-pc=changeStores]").click();
+        await count.getByText("1 selected").waitFor();
+        assert.equal(await row("grocer").locator("[role=switch]").getAttribute("aria-checked"),"false");
+        await click("more");
+        await click("refresh");
+        const refresh=page.getByRole("dialog",{name:"Refresh prices?"});
+        await refresh.waitFor();
+        assert.match(await refresh.innerText(),/Grocer/);
+        await refresh.getByText("Cancel",{exact:true}).click();
+        await pc.locator("[data-pc=allStores]").click();
+        await pc.getByText(/2 enabled stores/).first().waitFor();
+        assert.equal(await chips.count(),0);
+        await page.goto(base+"/#storesPage");
+        await select.click();
+        await name("market").click();
+        await name("orchard").click({modifiers:["Shift"]});
+        assert.equal(await count.innerText(),"3 selected");
+        await click("manage");
+        await click("apply-on");
+        await bar.waitFor({state:"hidden"});
+        assert.equal(await row("grocer").locator("[role=switch]").getAttribute("aria-checked"),"true");
+        const notice=page.locator(".eh-notice");
+        await notice.getByText("Undo",{exact:true}).click();
+        await row("grocer").locator("[role=switch][aria-checked=false]").waitFor();
+        await notice.getByText("Redo",{exact:true}).click();
+        await row("grocer").locator("[role=switch][aria-checked=true]").waitFor();
+        await select.click();
+        await name("grocer").click();
+        assert.equal(await bar.locator("[data-ss=manage]").innerText(),"Disable stores");
+        await page.keyboard.press("Escape");
+        assert(!await bar.isVisible());
+        // Follow the temporary comparison and verify Back restores the filtered catalog.
+        await search.fill("Market 09");
+        await select.click();
+        await stores.locator(".stores-list").evaluate(el=>el.scrollIntoView({block:"center"}));
+        const middle = stores.locator(".store-name").filter({hasText:"Market 0947"});
+        await middle.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
+        await middle.click();
+        const before = await middle.evaluate(el=>el.getBoundingClientRect().top);
+        await click("compare");
+        await chips.first().waitFor();
+        assert.match(await chips.first().innerText(),/Market 0947/);
+        await page.goBack();
+        await middle.waitFor();
+        await snap("back");
+        assert.equal(await search.inputValue(),"Market 09");
+        assert(Math.abs(await middle.evaluate(el=>el.getBoundingClientRect().top)-before)<4,"Back moved the list");
+        assert(!await bar.isVisible());
+        assert(!await page.locator("vite-error-overlay,nextjs-portal").count());
+        if(output) fs.writeFileSync(path.join(output,engine+"-console.json"),JSON.stringify({errors,warnings}));
+        console.log(JSON.stringify({errors,warnings}));
+    } catch(err) {
+        await snap("failure");
+        console.error(page.url(),errors,warnings.slice(0,2),await bar.allInnerTexts(),await modal.allInnerTexts());
+        throw err;
+    } finally { await browser.close(); }
+})().catch(e=>{console.error(e);process.exitCode=1;});

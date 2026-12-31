@@ -155,6 +155,8 @@ const cookie = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
         assert.equal(await qty.inputValue(),"8");
         const increment = review.locator("[data-step='1']");
         const decrement = review.locator("[data-step='-1']");
+        const ingredientBar = review.locator(".rl-ingredient-bar");
+        const first = review.locator(".rl-check details").first();
         for (const [width,height] of [[1440,960],[390,844],[387,497],[320,568],[667,375]]) {
             await page.setViewportSize({width,height});
             if (width===390) await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
@@ -163,8 +165,12 @@ const cookie = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
             if (process.env.RECIPE_SCREENSHOTS) await review.screenshot({
                 path:process.env.RECIPE_SCREENSHOTS+"/cart-"+width+".png", animations:"disabled"
             });
+            assert.ok(await ingredientBar.isVisible());
+            const rowBefore = await first.boundingBox();
             await scale.tap();
             const box = await presets.boundingBox();
+            assert.ok(await ingredientBar.isHidden());
+            assert.deepEqual(await first.boundingBox(),rowBefore);
             const trigger = await scale.boundingBox();
             assert.ok(box.x >= 0 && box.x+box.width <= width && box.y+box.height <= height);
             assert.ok(box.y >= trigger.y+trigger.height && box.y <= trigger.y+trigger.height+10);
@@ -172,8 +178,9 @@ const cookie = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
             // Tap outside the scale menu without changing the quantity.
             await review.locator(".rl-check .rl-line-heading").tap();
             await presets.waitFor({state:"hidden"});
+            assert.ok(await ingredientBar.isVisible());
+            assert.deepEqual(await first.boundingBox(),rowBefore);
         }
-        const first = review.locator(".rl-check details").first();
         await first.locator("summary").click();
         assert.match(await first.innerText(),/Whole list needs[\s\S]*In pantry/);
         const body = review.locator(".rl-review-body");

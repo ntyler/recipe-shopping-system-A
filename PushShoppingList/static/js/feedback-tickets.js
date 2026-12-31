@@ -180,7 +180,7 @@
     const config = queue?.querySelector("[data-config]");
     let refreshSupportSettings;
     if (config) {
-        const toggle = queue.querySelector("[data-support-toggle]");
+        const toggles = queue.querySelectorAll('[aria-controls="supportConfig"]');
         const button = config.querySelector('[type="submit"]');
         const message = config.querySelector("[data-save-result]");
         const guides = [...config.querySelectorAll("[name=guide]")];
@@ -193,7 +193,7 @@
         let saved = signature(readForm());
         let requestId = 0;
         function updateMode(value) {
-            const mode = toggle.querySelector("[data-ai-mode]");
+            const mode = queue.querySelector("[data-ai-mode]");
             if (mode.textContent !== "Unavailable") {
                 mode.textContent = [...config.elements.mode.options].find(option => option.value === value).textContent;
                 intake.querySelector("[data-ai-consent]").hidden = value === "off";
@@ -229,11 +229,12 @@
         document.addEventListener("visibilitychange", refreshSupportSettings);
         for (const event of ["focus", "online", "pageshow"]) window.addEventListener(event, refreshSupportSettings);
         setInterval(refreshSupportSettings, 60000);
-        toggle.onclick = () => {
+        function toggleSupportSettings() {
             config.hidden = !config.hidden;
-            toggle.setAttribute("aria-expanded", String(!config.hidden));
+            for (const toggle of toggles) toggle.setAttribute("aria-expanded", String(!config.hidden));
             if (!config.hidden) refreshSupportSettings();
-        };
+        }
+        for (const toggle of toggles) toggle.addEventListener("click", toggleSupportSettings);
         config.addEventListener("submit", async event => {
             event.preventDefault();
             if (button.disabled) return;

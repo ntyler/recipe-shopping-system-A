@@ -9,6 +9,7 @@
 <form method="post" data-manage action="{{ url_for('feedback_bp.update_feedback_admin_route' if staff else 'feedback_bp.support_action_route', feedback_id=ticket) }}">
     <input type="hidden" name="csrf" value="{{ session.get('admin_csrf', '') }}">
     <input type="hidden" name="action" value="{{ action }}">
+    {% if action == "hand_back" %}<input type="hidden" name="revision" value="{{ feedback.sort_updated_at }}">{% endif %}
     <button type="submit" class="{{ 'desk-primary' if primary else 'desk-secondary' }}">{{ label }}</button>
     <div class="desk-error" role="alert"></div>
 </form>
@@ -91,11 +92,21 @@
             <a class="desk-email" href="mailto:{{ feedback.support_public_email }}">{{ feedback.support_public_email }}</a>
         </details>
         <div class="desk-main">
-            {% if feedback.ai_followup or feedback.ai_state in ('active', 'escalated') %}
+            {% if staff and feedback.can_hand_back %}
+            <div class="desk-routing" data-routing="human">
+                <div>
+                    <strong>{{ svg_icon("user") }} Human support</strong>
+                    <div class="desk-sub">This clears the assignment. AI will {{ "draft a reply to" if feedback.draft_mode else "review" }} the next customer message.</div>
+                </div>
+                {{ agent_action("hand_back", "Hand back to AI") }}
+            </div>
+            {% elif feedback.ai_followup or feedback.ai_state in ('active', 'escalated') %}
             <div class="desk-routing" data-routing="{{ feedback.ai_state or 'available' }}">
                 <strong>{{ svg_icon("sparkles" if feedback.ai_followup else "user") }}
                     {% if feedback.ai_state == "escalated" %}Escalated to human support
                     {% elif feedback.ai_state == "active" %}AI support
+                    {% elif feedback.ai_state == "ready" and staff %}AI will {{ "draft a reply to" if feedback.draft_mode else "review" }} the next customer message
+                    {% elif feedback.ai_state == "ready" %}AI will review your next message
                     {% else %}AI may assist with your next message{% endif %}
                 </strong>
                 {% if staff %}

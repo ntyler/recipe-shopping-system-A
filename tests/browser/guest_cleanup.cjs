@@ -17,7 +17,7 @@ const base = process.argv[2];
             const {origin, pathname} = new URL(request.url());
             if (pathname === "/static/js/firebase-auth.js") return route.fulfill({contentType:"text/javascript",body:""});
             if (origin !== base) return route.fulfill({body:""});
-            if (request.method() !== "GET" && !pathname.startsWith("/account/admin-support/"))
+            if (request.method() !== "GET" && pathname !== "/account/preferences" && !pathname.startsWith("/account/admin-support/"))
                 return route.fulfill({json:{ok:true}});
             return route.continue();
         });

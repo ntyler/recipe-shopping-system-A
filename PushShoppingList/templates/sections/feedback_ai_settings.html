@@ -11,42 +11,50 @@
     </label>
     <button class="desk-secondary" type="button" data-support-toggle aria-expanded="false" aria-controls="supportConfig">
         {{ svg_icon("sparkles") }} AI support <span data-ai-mode>{{ panel.modes[panel.mode] if panel.available else "Unavailable" }}</span>
+        {{ svg_icon("chevron-down") }}
     </button>
 </div>
-<form id="supportConfig" class="desk-config" data-config method="post" action="{{ url_for('feedback_bp.support_settings_route') }}" hidden>
-    <input type="hidden" name="csrf" value="{{ session.get('admin_csrf', '') }}">
-    <strong>AI support for new tickets and customer replies</strong>
-    {% if not panel.available %}<p role="status">The model is unavailable. New tickets go directly to staff.</p>{% endif %}
-    <p class="desk-sub">AI writes each reply using the full conversation visible to the customer. Autonomous mode sends replies directly. Drafts stay private for staff review. Sensitive issues, attachments and uncertain answers go to staff.</p>
-    <div class="desk-config-fields">
-        <label>Response mode
-            <select name="mode">{% for key, title in panel.modes.items() %}
-                <option value="{{ key }}" {% if key == panel.mode %}selected{% endif %}>{{ title }}</option>
-            {% endfor %}</select>
-        </label>
-        <label>Hand off after
-            <select name="limit">
-                <option value="1" {% if panel.limit == 1 %}selected{% endif %}>1 AI reply</option>
-                <option value="2" {% if panel.limit == 2 %}selected{% endif %}>2 AI replies</option>
-            </select>
-        </label>
-    </div>
-    <details class="desk-fold">
-        <summary>Product references</summary>
-        <p class="desk-sub">Choose which product details to share with the assistant. It can still answer from the conversation when none are selected.</p>
-        {% for key, entry in panel.guides.items() %}
-        <label class="desk-answer">
-            <input type="checkbox" name="guide" value="{{ key }}" {% if key not in panel.disabled %}checked{% endif %}>
-            <span>{{ entry[0] }}<small>{{ entry[1] }}</small></span>
-        </label>
-        {% endfor %}
-    </details>
-    <div class="desk-sub">Customer-confirmed resolutions · {{ panel.resolved }} of {{ panel.answered }} answered tickets{% if panel.rate is not none %} ({{ panel.rate }}%){% endif %}
-        · {{ panel.flagged }} reported incorrect · {{ panel.tokens }} tokens
-        {% if panel.cost is not none %} · Estimated cost {{ "$%.4f"|format(panel.cost) }}{% endif %}
-    </div>
-    <div class="desk-config-fields">
-        <button class="desk-primary" type="submit">Save support settings</button>
-        <span data-save-result role="status"></span>
-    </div>
-</form>
+<section class="desk-config">
+    <h4>
+        <button type="button" data-support-heading aria-expanded="false" aria-controls="supportConfig">
+            AI support for new tickets and customer replies
+            {{ svg_icon("chevron-down") }}
+        </button>
+    </h4>
+    <form id="supportConfig" data-config method="post" action="{{ url_for('feedback_bp.support_settings_route') }}" hidden>
+        <input type="hidden" name="csrf" value="{{ session.get('admin_csrf', '') }}">
+        {% if not panel.available %}<p role="status">The model is unavailable. New tickets go directly to staff.</p>{% endif %}
+        <p class="desk-sub">AI writes each reply using the full conversation visible to the customer. Autonomous mode sends replies directly. Drafts stay private for staff review. Sensitive issues, attachments and uncertain answers go to staff.</p>
+        <div class="desk-config-fields">
+            <label>Response mode
+                <select name="mode">{% for key, title in panel.modes.items() %}
+                    <option value="{{ key }}" {% if key == panel.mode %}selected{% endif %}>{{ title }}</option>
+                {% endfor %}</select>
+            </label>
+            <label>Hand off after
+                <select name="limit">
+                    <option value="1" {% if panel.limit == 1 %}selected{% endif %}>1 AI reply</option>
+                    <option value="2" {% if panel.limit == 2 %}selected{% endif %}>2 AI replies</option>
+                </select>
+            </label>
+        </div>
+        <details class="desk-fold">
+            <summary>Product references</summary>
+            <p class="desk-sub">Choose which product details to share with the assistant. It can still answer from the conversation when none are selected.</p>
+            {% for key, entry in panel.guides.items() %}
+            <label class="desk-answer">
+                <input type="checkbox" name="guide" value="{{ key }}" {% if key not in panel.disabled %}checked{% endif %}>
+                <span>{{ entry[0] }}<small>{{ entry[1] }}</small></span>
+            </label>
+            {% endfor %}
+        </details>
+        <div class="desk-sub">Customer-confirmed resolutions · {{ panel.resolved }} of {{ panel.answered }} answered tickets{% if panel.rate is not none %} ({{ panel.rate }}%){% endif %}
+            · {{ panel.flagged }} reported incorrect · {{ panel.tokens }} tokens
+            {% if panel.cost is not none %} · Estimated cost {{ "$%.4f"|format(panel.cost) }}{% endif %}
+        </div>
+        <div class="desk-config-fields">
+            <button class="desk-primary" type="submit">Save support settings</button>
+            <span data-save-result role="status"></span>
+        </div>
+    </form>
+</section>

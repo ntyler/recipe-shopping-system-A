@@ -19,7 +19,7 @@ const { screens } = JSON.parse(fs.readFileSync(0, "utf8"));
                 return route.fulfill({contentType:"text/javascript", body:""});
             if (origin !== base) return route.fulfill({status:200,body:""});
             if (pathname === "/api/device-status") return route.fulfill({json:{ok:true}});
-            if (request.method() !== "GET") {
+            if (request.method() !== "GET" && pathname !== "/account/preferences") {
                 if (pathname.includes("model") || pathname.includes("openai") || pathname.includes("admin-support") || pathname.includes("cloudflare_unlinked") || pathname.includes("test-local")) writes.push(pathname);
                 return route.fulfill({json:{ok:true}});
             }

@@ -198,6 +198,32 @@ def test_ticket_preferences_sync_by_account_and_queue(rules_app, monkeypatch, tm
     assert response.cache_control.private and response.cache_control.no_store
 
 
+def test_maintenance_view_is_private_and_requires_current_admin_access(rules_app, monkeypatch):
+    monkeypatch.setattr(accounts, "ADMIN_EMAIL", "user-a@example.com")
+    monkeypatch.setattr(accounts, "SUPPORT_ADMIN_EMAILS", {"user-b@example.com"})
+    desktop, phone = signed_in(rules_app), signed_in(rules_app)
+    other = signed_in(rules_app, "user-b")
+    initial = desktop.get(URL).json
+    assert initial["preferences"]["maintenance_tool"] == "overview"
+    for invalid in ({"maintenance_tool": "delete"}, {"maintenance_tool": None}, {"maintenance_tool": []},
+                    {"maintenance_tool": "pdf", "maintenance_keys": ["file.pdf"]}, {"maintenance_approval": "test"}):
+        assert save(desktop, initial, **invalid).status_code == 400
+    assert save(desktop, initial, maintenance_tool="pdf", management_all_sort="name").status_code == 200
+    synced = phone.get(URL).json
+    assert synced["preferences"]["maintenance_tool"] == "pdf"
+    assert save(phone, synced, maintenance_tool="log").status_code == 200
+    latest = desktop.get(URL).json
+    assert latest["preferences"]["maintenance_tool"] == "log"
+    assert latest["preferences"]["management_all_sort"] == "name"
+    separate = other.get(URL).json
+    assert separate["preferences"]["maintenance_tool"] == "overview"
+    assert save(other, separate, maintenance_tool="images").status_code == 200
+    monkeypatch.setattr(accounts, "SUPPORT_ADMIN_EMAILS", set())
+    assert save(other, other.get(URL).json, maintenance_tool="guests").status_code == 403
+    assert save(desktop, latest, maintenance_tool="overview").status_code == 200
+    assert "maintenance_tool" not in accounts.find_user_by_id("user-a")["interface_preferences"]
+
+
 def test_reject_invalid_and_conflicting_preferences(rules_app):
     client = signed_in(rules_app)
     config = client.get(URL).json
@@ -227,6 +253,7 @@ def test_guest_preferences_and_admin_visibility(rules_app, monkeypatch):
     assert config["guest"]
     assert save(client, config, feedback_newest_first=False).status_code == 403
     assert save(client, config, management_all_sort="name").status_code == 403
+    assert save(client, config, maintenance_tool="pdf").status_code == 403
     assert not config["import_local_badges"]
     assert not config["import_local_appearance"]
     assert save(client, config, time="24", hide_ai_inferred_recipe_badges=False,
@@ -254,7 +281,7 @@ def test_interface_preferences_in_encrypted_profile(rules_app, tmp_path, monkeyp
     record["interface_preferences"] = {**prefs.DEFAULTS, "revision": 1, "date": "DD/MM/YYYY"}
     del record["interface_preferences"]["hide_ai_inferred_recipe_badges"]  # Pre-sync record
     del record["interface_preferences"]["appearance"]
-    for key in prefs.JOB_FILTERS.keys() | prefs.TICKET_FILTERS.keys() | prefs.MANAGEMENT_FILTERS.keys():
+    for key in prefs.JOB_FILTERS.keys() | prefs.TICKET_FILTERS.keys() | prefs.ADMIN_DEFAULTS.keys():
         del record["interface_preferences"][key]
     source, _ = migrate_accounts(monkeypatch, tmp_path, [record])
     before = source.read_bytes()
@@ -265,12 +292,13 @@ def test_interface_preferences_in_encrypted_profile(rules_app, tmp_path, monkeyp
     assert {k: config["preferences"][k] for k in prefs.JOB_FILTERS} == prefs.JOB_FILTERS
     assert {k: config["preferences"][k] for k in prefs.TICKET_FILTERS} == prefs.TICKET_FILTERS
     assert {k: config["preferences"][k] for k in prefs.MANAGEMENT_FILTERS} == prefs.MANAGEMENT_FILTERS
+    assert config["preferences"]["maintenance_tool"] == "overview"
     assert config["preferences"]["hide_ai_inferred_recipe_badges"] is True
     assert config["import_local_badges"]
     assert config["import_local_appearance"]
     assert save(client, config, bindings={"home": "Alt+H"}, hide_ai_inferred_recipe_badges=False,
                 appearance="dark", job_activity_items="passed", feedback_mine_sort="asc",
-                management_devices_size="50").status_code == 200
+                management_devices_size="50", maintenance_tool="guests").status_code == 200
     stored = accounts.load_users()["users"][0]
     assert stored["interface_preferences"]["bindings"]["home"] == "Alt+H"
     assert stored["interface_preferences"]["hide_ai_inferred_recipe_badges"] is False
@@ -278,6 +306,7 @@ def test_interface_preferences_in_encrypted_profile(rules_app, tmp_path, monkeyp
     assert stored["interface_preferences"]["job_activity_items"] == "passed"
     assert stored["interface_preferences"]["feedback_mine_sort"] == "asc"
     assert stored["interface_preferences"]["management_devices_size"] == "50"
+    assert stored["interface_preferences"]["maintenance_tool"] == "guests"
     assert stored["interface_preferences"]["date"] == "DD/MM/YYYY"
     assert stored["two_factor"] == record["two_factor"]
     assert source.read_bytes() == before

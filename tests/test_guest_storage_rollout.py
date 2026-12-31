@@ -272,6 +272,13 @@ def test_admin_review_and_scope(ready_app, monkeypatch):
     assert audit[1]["recipe_rows_deleted"] == 1
 
 
+def test_maintenance_view_sync_browser(ready_app):
+    support.record_maintenance(admin_user(), "scan_unlinked_pdfs", {"ok": True, "unlinked_pdf_count": 1})
+    script = Path(__file__).with_name("browser") / "maintenance_sync.cjs"
+    report = run_browser(ready_app, script.read_text(encoding="utf-8"), {"screens": os.getenv("RECIPE_SCREENSHOTS")})
+    assert report["errors"] == []
+
+
 @pytest.mark.parametrize("ready_app", ["json", "db_only"], indirect=True)
 def test_guest_cleanup_browser(ready_app):
     script = Path(__file__).with_name("browser") / "guest_cleanup.cjs"

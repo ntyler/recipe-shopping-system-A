@@ -10,9 +10,11 @@ const data = JSON.parse(require("node:fs").readFileSync(0,"utf8"));
         // Each page gets its own independent cookie jar and browser storage.
         const page = await browser.newPage({viewport:{width,height},hasTouch:true,reducedMotion:"reduce"});
         page.setDefaultTimeout(15000);
-        let reads = 0, writes = 0;
+        let reads = 0, writes = 0, drafts = 0;
         page.on("request",req=>{
-            if (new URL(req.url()).pathname !== "/api/recipe-library/cart/preferences") return;
+            const path = new URL(req.url()).pathname;
+            if (path === "/api/recipe-library/cart/draft") drafts++;
+            if (path !== "/api/recipe-library/cart/preferences") return;
             if (req.method() === "GET") reads++;
             else writes++;
         });
@@ -39,7 +41,7 @@ const data = JSON.parse(require("node:fs").readFileSync(0,"utf8"));
             row=>row.getAttribute("aria-expanded")==="true"));
         async function open() {
             await card.tap();
-            await dialog.locator(".rl-add-ingredient").waitFor();
+            await dialog.locator(".rl-add-ingredient:visible,.rl-ingredient-form:visible").first().waitFor();
         }
         async function close() {
             await dialog.locator("header [data-close]").tap();
@@ -55,7 +57,7 @@ const data = JSON.parse(require("node:fs").readFileSync(0,"utf8"));
                 path:process.env.RECIPE_SCREENSHOTS+"/"+name+".png",animations:"disabled"
             });
         }
-        return {page,dialog,button,check,layout,open,close,saved,shot,reads:()=>reads,writes:()=>writes};
+        return {page,dialog,button,check,layout,open,close,saved,shot,reads:()=>reads,writes:()=>writes,drafts:()=>drafts};
     }
     try {
         const desktop = await device(data.desktop,1440,960);

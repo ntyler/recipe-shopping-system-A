@@ -23,6 +23,8 @@ def test_autonomous_ticket_workflow(rules_app, tmp_path, monkeypatch, firebase_w
         turns = context["conversation"]
         reply = ("For the link you mentioned, use Website URL under Import → Recipes."
                  if len(turns) > 1 else "Choose Website URL under Import → Recipes, then paste the recipe link.")
+        if turns[-1]["text"] == "Where can I see its progress?":
+            reply = "Check the progress of your website import in Settings → Job Activity."
         return {"action": "reply", "reply": reply, "confidence": "high"}, "support-model", {"totalTokens": 120}
 
     monkeypatch.setattr(agent, "_generate", generate)
@@ -39,6 +41,7 @@ def test_autonomous_ticket_workflow(rules_app, tmp_path, monkeypatch, firebase_w
     }, timeout=240)
     assert result["errors"] == []
     legacy, record = tickets.load_feedback_payload()["feedback"]
-    assert legacy["agent"]["state"] == "active"
+    assert legacy["agent"]["state"] == "active" and len(legacy["agent"]["steps"]) == 2
+    assert not legacy["assigned_to"] and agent.can_follow_up(legacy)
     assert record["assigned_to"] == "user-a" and record["agent"]["state"] == "human"
     assert agent.settings(tickets.load_feedback_payload())["mode"] == "draft"

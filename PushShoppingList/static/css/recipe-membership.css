@@ -122,6 +122,7 @@
         & .rl-review-recipes .rl-quantity { flex-direction:column; gap:4px; }
         & .rl-line-group { padding:16px var(--gutter) 6px; }
         & .rl-ingredient-tools { padding:8px var(--gutter); border-bottom:var(--line); background:var(--panel); }
+        &:has(.rl-scale-presets:popover-open) .rl-ingredient-bar { visibility:hidden; }
         & :is(.rl-ingredient-bar,.rl-removed > div,.rl-ingredient-form > div) {
             display:flex; align-items:center; justify-content:space-between; gap:10px;
         }
@@ -239,14 +240,11 @@
             & .rl-total-editor { gap:8px; }
             & .rl-total-editor button { padding-inline:9px; }
         }
-        & :is(.rl-cart-update,.rl-draft-hint):not([hidden]) {
+        & .rl-cart-update:not([hidden]) {
             display:flex; flex:none; justify-content:space-between; align-items:center; gap:12px; padding:9px var(--gutter);
             border-top:var(--line); background:var(--tint); font-size:13px; font-weight:500;
         }
-        & .rl-draft-hint span {
-            min-width:0; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden;
-        }
-        & :is(.rl-cart-update,.rl-draft-hint) button {
+        & .rl-cart-update button {
             flex:none; min-height:44px; padding:6px 10px; background:var(--panel);
             border:var(--line); border-radius:8px; font-size:13px; font-weight:650;
         }

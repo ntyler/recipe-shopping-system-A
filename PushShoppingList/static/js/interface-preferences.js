@@ -157,6 +157,8 @@
         "feedback_", "ticket-filters:sync", "Ticket preferences saved to your account.");
     window.managementPreferences = filterPreferences(!guest && byId("settingsUserManagementPanel"),
         "management_", "management-filters:sync", "Directory preferences saved to your account.");
+    window.maintenancePreferences = filterPreferences(!guest && byId("adminSupportSection"),
+        "maintenance_", "maintenance:sync", "Maintenance view saved to your account.");
 
     // Display options apply immediately, including in sections mounted during a save.
     let pendingDisplay = {};

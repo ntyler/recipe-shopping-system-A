@@ -9,8 +9,8 @@
     <div class="desk-ticket-meta">
         <span class="desk-reference">{{ feedback.display_feedback_id }}</span>
         <span class="desk-badge" data-status="{{ feedback.status }}">{{ feedback.status }}</span>
-        {% if feedback.ai_state in ('active','resolved','escalated') %}
-        <span class="desk-route-label">{{ {"active":"AI support", "resolved":"AI resolved", "escalated":"Human support requested"}[feedback.ai_state] }}</span>
+        {% if feedback.ai_state in ('ready','active','resolved','escalated') %}
+        <span class="desk-route-label">{{ {"ready":"AI ready", "active":"AI support", "resolved":"AI resolved", "escalated":"Human support requested"}[feedback.ai_state] }}</span>
         {% endif %}
         <span class="desk-unread" {% if not feedback.unread_notifications_count %}hidden{% endif %}>Unread</span>
         <time class="desk-sub" title="Updated {{ feedback.display_updated_at }}" datetime="{{ feedback.sort_updated_at }}">

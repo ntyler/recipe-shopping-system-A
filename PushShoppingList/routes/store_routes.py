@@ -15,7 +15,9 @@ from PushShoppingList.services.store_settings_service import clean_store_setting
 from PushShoppingList.services.store_settings_service import delete_store
 from PushShoppingList.services.store_settings_service import load_store_settings
 from PushShoppingList.services.store_settings_service import save_enabled_stores
-from PushShoppingList.services.store_settings_service import set_store_enabled
+from PushShoppingList.services.store_settings_service import set_selected_stores, set_store_enabled
+from PushShoppingList.services.store_directory_service import store_selection_info
+from PushShoppingList.services.user_management_service import valid_token
 from PushShoppingList.services.store_settings_service import update_store
 from PushShoppingList.services.store_settings_service import update_store_credentials
 from PushShoppingList.services.user_account_service import current_public_user
@@ -63,6 +65,29 @@ def stores_branches(store_key):
     if store_key not in load_store_settings(include_credentials=False)["stores"]:
         abort(404)
     return _directory_response(**store_branches(store_key))
+
+
+@store_bp.get("/api/stores/selection-info")
+def stores_selection_info():
+    _check_viewer()
+    return _directory_response(**store_selection_info())
+
+
+@store_bp.post("/api/stores/bulk-enabled")
+def stores_bulk_enabled():
+    _check_viewer()
+    if not valid_token(request.headers.get("X-CSRF-Token")):
+        abort(403)
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        abort(400)
+    try:
+        enabled = set_selected_stores(body.get("keys"), body.get("enabled"), body.get("previously_enabled"))
+    except ValueError:
+        abort(400)
+    if enabled is None:
+        return _directory_response(ok=False, error="Stores changed. Review the selection again."), 409
+    return _directory_response(ok=True, enabled=enabled)
 
 
 @store_bp.post("/api/stores/<store_key>/enabled")

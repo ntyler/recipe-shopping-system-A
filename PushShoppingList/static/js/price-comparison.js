@@ -27,10 +27,13 @@
         const selected=new Set();
         let data, rows=new Map(), matches=[], picking=false, anchor, limit=40, generation=0;
         let currency, draft, busy=false, stale=false, previousFocus;
+        let scope = null;
+        const lookupStores = () => data.stores.filter(s => s.refreshable !== false);
         const money = cents => cents==null ? '—' : new Intl.NumberFormat(undefined,
             {style:'currency',currency,minimumFractionDigits:2,maximumFractionDigits:2}).format(cents/100);
         const request = (action,extra={}) => window.shoppingWorkspace.selectionRequest({
-            action, list:data?.active, version:data?.version, ...extra
+            action, list:data?.active, version:data?.version, ...extra,
+            ...(scope ? {store_keys:scope.keys} : {})
         });
         const chosen = () => [...selected].map(key=>rows.get(key)).filter(Boolean);
         const eligible = (r,v) => v && !v.disabled && !r.checked && v.currency===currency;
@@ -100,10 +103,20 @@
             const split=sum(priced,r=>price(proposal(r)));
             const baseline=sum(comparable,r=>price(current(r)));
             const saved=baseline-sum(comparable,r=>price(proposal(r)));
-            const coverage=data.stores.map(s=>{
-                const lines=needed.filter(r=>proposal(r,s.key));
-                return {...s,n:lines.length, total:sum(lines,r=>price(proposal(r,s.key)))};
-            }).sort((a,b)=>b.n-a.n || a.total-b.total);
+            // Offers are cheapest first. Count one eligible package choice per
+            // item and store, without rescanning every item for every store.
+            const totals=new Map(data.stores.map(s=>[s.key,{...s,n:0,total:0}]));
+            for (const row of needed) {
+                const seen=new Set();
+                for (const offer of row.offers) {
+                    if (seen.has(offer.store) || !clean(row,offer) || (row.manual && row.current!==offer.id)) continue;
+                    seen.add(offer.store);
+                    const entry=totals.get(offer.store);
+                    entry.n++;
+                    entry.total+=price(offer);
+                }
+            }
+            const coverage=[...totals.values()].sort((a,b)=>b.n-a.n || a.total-b.total);
             const single=coverage.find(s=>s.n && s.n===needed.length);
             const count=new Set(priced.map(r=>proposal(r).store)).size;
             return {needed,priced,comparable,split,baseline,saved,coverage,single,count};
@@ -240,7 +253,7 @@
             }).join('');
             const canReview=scope.some(r=>r.offers.some(v=>eligible(r,v)));
             panel('Compare prices',summary(scope,true)+'<h3>Item breakdown</h3>'+saved,
-                button('refresh','Refresh prices',!scope.some(r=>!r.checked && !r.purchased && !r.covered) || !data.stores.length?'disabled':'')+
+                button('refresh','Refresh prices',!scope.some(r=>!r.checked && !r.purchased && !r.covered) || !lookupStores().length?'disabled':'')+
                 button('review','Review choices',primary+(canReview?'':' disabled')));
             dialog.querySelector('[data-pc=review]').onclick=e=>{ e.stopPropagation();review(scope); };
             dialog.querySelector('[data-pc=refresh]').onclick=e=>{ e.stopPropagation();refreshPrices(scope); };
@@ -361,6 +374,7 @@
                     ${[...groups.values()].map(lines=>`<h3>${esc(lines[0].label)} · ${money(sum(lines,l=>l.total))}</h3>
                         ${lines.map(l=>`<div class="pc-stat"><span>${esc(l.name)}<small>${l.count} × ${esc(l.product)} ${esc(l.size)}</small></span><b>${money(l.total)}</b></div>`).join('')}`).join('')}
                     <h3>Estimated total · ${money(result.total)}</h3>
+                    ${result.lines.some(l=>l.temporary_store) ? '<p>A disabled store will be used for these items only. Your enabled stores stay the same.</p>' : ''}
                     <p>Save the package and store choices on this shopping list. Recipe amounts, pantry stock and checked items stay unchanged. No order will be placed.</p>`,
                     button('back','Back')+button('save','Save choices',primary));
                 dialog.querySelector('[data-pc=back]').onclick=()=>review(scope,{strategy,draft});
@@ -375,13 +389,41 @@
         }
         function refreshPrices(scope) {
             scope=scope.filter(r=>!r.checked && !r.purchased && !r.covered);
-            panel('Refresh prices?',`<p>Look up ${scope.length} needed item(s) at ${data.stores.length} enabled store(s). This may use AI credits and take a few minutes. Your product selections stay unchanged.</p>`,
+            const lookup = lookupStores();
+            if (!scope.length || !lookup.length) {
+                panel('Refresh prices', !scope.length ? 'No items still need to be purchased.' : 'No selected stores support price lookups.');
+                return;
+            }
+            panel('Refresh prices?',`<p>Look up ${scope.length} needed item(s) at ${lookup.length} ${data.scoped?'selected':'enabled'} store(s). This may use AI credits and take a few minutes. Your product selections stay unchanged.</p>
+                ${data.scoped ? `<p>${esc(lookup.map(s=>s.label).join(', '))}</p>` : ''}`,
                 button('close','Cancel')+button('lookup','Refresh prices',primary));
             dialog.querySelector('[data-pc=lookup]').onclick=()=>run(async()=>{
                 const result=await request('price_refresh',{keys:scope.map(r=>r.key),confirm:true});
                 stale=true;
                 panel('Price refresh',`<p>${esc(result.message)}</p>`,button('reload','View results',primary));
             });
+        }
+
+        function renderStores() {
+            const el = $('[data-pc-scope]');
+            el.hidden = !data.scoped;
+            if (!data.scoped) { el.replaceChildren(); return; }
+            const chips = data.stores.map((s,i) => {
+                const notes = [!s.enabled && 'Disabled', !s.refreshable && 'No lookup',
+                    !s.available && 'No usable prices'].filter(Boolean);
+                const label = [s.label,...notes].join(' · ');
+                return button('removeStore', label + ' ×',
+                    `data-index="${i}" aria-label="Remove ${esc(s.label)} from comparison"`);
+            });
+            el.innerHTML = `<strong>Selected stores (${chips.length})</strong>
+                <small>Only for this comparison. Your saved settings stay the same.</small>
+                <div class="pc-store-chips">${chips.join('')}</div>
+                <div>${button('changeStores','Change stores') + button('allStores','Use all enabled')}</div>`;
+        }
+
+        function setStores(keys) {
+            scope = keys.length ? {...scope, keys} : null;
+            reload();
         }
 
         function mount(snapshot) {
@@ -404,6 +446,7 @@
             if (!$('[data-search]')) root.innerHTML=`<div class="pc-main">
                 <div class="pc-head"><div><h3 data-list-title></h3><small data-method></small></div>
                 ${button('select','Select')}</div>
+                <section data-pc-scope hidden aria-label="Comparison stores"></section>
                 <div class="pc-tools">
                     <input data-search type="search" aria-label="Search shopping items" placeholder="Search items or stores">
                     <select aria-label="Filter items" data-filter>
@@ -422,13 +465,23 @@
             $('[data-currency]').innerHTML=currencies.map(k=>option(k,k)).join('');
             $('[data-currency]').value=currency;
             $('[data-list-title]').textContent=data.list_name;
-            $('[data-method]').textContent=data.stores.length+' enabled stores · '+data.method+' · Saved prices';
+            $('[data-method]').textContent=data.stores.length+(data.scoped?' selected':' enabled')+
+                (data.stores.length===1?' store':' stores')+' · '+data.method+' · Saved prices';
+            renderStores();
             render();
+            if (scope?.refresh) {
+                scope.refresh = false;
+                refreshPrices(data.items);
+            }
         }
         async function reload() {
             if (page.hidden) return;
             if (busy || dialog.open) { stale=true;return; }
+            const transfer = window.StoreSelection?.takeComparison();
+            if (transfer) scope = transfer;
             const id=++generation;
+            root.inert=true;
+            bar.inert=true;
             stale=false;
             root.setAttribute('aria-busy','true');
             try {
@@ -439,9 +492,13 @@
             } catch (err) {
                 if (generation!==id) return;
                 bar.hidden=true;
-                root.innerHTML=`<div role="alert">${esc(err.message)} ${button('reload','Retry')}</div>`;
+                root.innerHTML=`<div role="alert">${esc(err.message)} ${button('reload','Retry')}
+                    ${scope ? button('allStores','Use all enabled') : ''}</div>`;
             } finally {
-                if (generation===id) root.setAttribute('aria-busy','false');
+                if (generation===id) {
+                    root.inert=bar.inert=false;
+                    root.setAttribute('aria-busy','false');
+                }
             }
         }
         window.PriceComparison={reload};
@@ -465,6 +522,9 @@
             render();
         });
         const actions={
+            changeStores:()=>window.storesWorkspace.choose(scope.keys,scope.saved),
+            allStores:()=>setStores([]),
+            removeStore:el=>setStores(scope.keys.filter((k,i)=>i!==Number(el.dataset.index))),
             select:()=>{if (picking) clear();else { picking=true;sync(); }},
             all:()=>bulk(matches,!matches.every(r=>selected.has(r.key))),
             visible:()=>{bulk(matches.slice(0,limit));dialog.close();},
@@ -483,8 +543,8 @@
                 else compare([rows.get(row.dataset.priceKey)]);
                 return;
             }
-            const action=e.target.closest('[data-pc]')?.dataset.pc;
-            if (action && !busy) actions[action]?.();
+            const control=e.target.closest('[data-pc]');
+            if (control && !busy) actions[control.dataset.pc]?.(control);
         };
         for (const el of [root,bar,dialog]) el.addEventListener('click',handle);
         dialog.addEventListener('cancel',e=>{if (busy) e.preventDefault();});
@@ -492,6 +552,8 @@
         new MutationObserver(()=>{
             if (page.hidden) {
                 ++generation;
+                scope=null;
+                root.replaceChildren();
                 dialog.close();
                 bar.hidden=true;
                 picking=false;

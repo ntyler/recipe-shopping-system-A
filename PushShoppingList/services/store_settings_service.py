@@ -112,6 +112,33 @@ def load_store_settings(*, include_credentials=True):
     return data
 
 
+def valid_store_keys(keys):
+    return (isinstance(keys, list) and bool(keys)
+            and all(isinstance(k, str) and k.strip() for k in keys)
+            and len(set(keys)) == len(keys))
+
+
+def set_selected_stores(keys, enabled, previous):
+    """Check only the reviewed memberships and commit the batch under one lock."""
+    if (not valid_store_keys(keys) or type(enabled) is not bool
+            or (previous != [] and not valid_store_keys(previous))
+            or not set(previous).issubset(keys)):
+        raise ValueError("Invalid store selection.")
+    selected, reviewed = set(keys), set(previous)
+    with STORE_SETTINGS_LOCK:
+        settings = load_store_settings()
+        current = settings["enabled_stores"]
+        if (not selected.issubset(settings["stores"])
+                or selected.intersection(current) != reviewed):
+            return None
+        updated = (current + [k for k in keys if k not in reviewed]
+                   if enabled else [k for k in current if k not in selected])
+        if updated != current:
+            settings["enabled_stores"] = updated
+            save_store_settings(settings)
+        return updated
+
+
 def set_store_enabled(store_key, enabled):
     """Change just one membership without replacing other stores from a stale form."""
     with STORE_SETTINGS_LOCK:

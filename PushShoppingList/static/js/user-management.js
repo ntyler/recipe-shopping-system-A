@@ -539,6 +539,8 @@
             await openSettingsSection("admin-support");
             const panel = document.getElementById("adminSupportContent");
             if (panel && !panel.closest("[hidden]")) {
+                // This shortcut is temporary, including while an account refresh is in flight.
+                panel.dataset.maintenanceShortcut = "guests";
                 showMaintenanceTool(panel, "guests");
                 panel.querySelector('.um-tabs [data-open-tool="guests"]')?.focus();
             }

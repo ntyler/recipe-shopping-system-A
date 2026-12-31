@@ -44,13 +44,21 @@
         return el;
     }
 
-    async function request(path, {signal, body} = {}) {
+    async function request(path, {signal, body, json} = {}) {
+        const headers = {"X-Requested-With": "fetch"};
+        if (json) {
+            headers["Content-Type"] = "application/json";
+            headers["X-CSRF-Token"] = await window.shoppingQuantityToken();
+            headers["X-Viewer-User-Id"] = viewer;
+            body = JSON.stringify(json);
+        }
         const url = new URL(path, location.origin);
         if (viewer) url.searchParams.set("viewer_user_id", viewer);
         const response = await fetch(url, {
             method: body ? "POST" : "GET", body, signal, cache: "no-store",
-            headers: {"X-Requested-With": "fetch"},
+            headers,
         });
+        if (response.status === 409) throw new Error("Stores changed. Review your selection again.");
         if (!response.ok || response.redirected) throw new Error("Store request failed");
         const data = await response.json();
         if (data.ok === false) throw new Error(data.error);
@@ -159,6 +167,7 @@
         entry.append(line);
         updateToggle(entry, store);
         updateLocation(entry, store);
+        selection.decorate(entry);
         return entry;
     }
 
@@ -261,6 +270,7 @@
             status.textContent += " · No saved distances";
         }
         layout();
+        selection.sync();
         const returning = restore && (!needsLocation || locations);
         if (returning) {
             anchor = restore;
@@ -405,8 +415,11 @@
             const data = initial || await request("/api/stores/catalog", {signal});
             if (signal.aborted) return;
             const anchor = snapshot();
+            const previous = enabled;
             acceptCatalog(data);
             render(anchor);
+            if (previous && (previous.size !== enabled.size || data.enabled.some(key => !previous.has(key))))
+                syncShopping();
             // Let the list paint before requesting the saved location summary.
             await new Promise(requestAnimationFrame);
             if (signal.aborted) return;
@@ -426,7 +439,31 @@
         }
     }
 
-    // Price comparisons display the first five enabled stores. Other shopping
+    async function applyBulk(json) {
+        if (pending.size) throw new Error("Wait for the current store change to finish.");
+        const token = Symbol();
+        pending.add(token);
+        try {
+            const result = await request("/api/stores/bulk-enabled", {json});
+            loading?.abort();
+            catalog.enabled = result.enabled;
+            enabled = new Set(result.enabled);
+            if (active) {
+                for (const [id, entry] of mounted) updateToggle(entry, byKey.get(id));
+                render(snapshot());
+                if (!locations) refresh(catalog);
+            } else dirty = true;
+            channel?.postMessage("changed");
+            syncShopping();
+        } catch (err) {
+            invalidate(false);
+            throw err;
+        } finally {
+            pending.delete(token);
+        }
+    }
+
+    // The shopping rail displays the first five enabled stores. Other shopping
     // workspaces and the advanced settings form refresh on their next visit.
     function syncShopping() {
         const target = document.querySelector('[data-lazy-section="store-options"]');
@@ -573,8 +610,31 @@
     sort.addEventListener("change", resetView);
     search.addEventListener("input", resetView);
 
-    const resize = new ResizeObserver(() => {
-        if (active && !page.hidden) layout();
+    const selection = window.StoreSelection.attach({
+        page, list, mounted, byKey, viewer, request, applyBulk, scrollRoot,
+        state: () => ({active, rows, enabled, pending, catalog}),
+        remember: () => { remember(); return position; },
+    });
+
+    function choose(keys, saved) {
+        if (saved) {
+            preferencesFrom(saved);
+            position = saved;
+        }
+        selection.choose(keys);
+        window.openAppPage("storesPage", {targetId: "storesPage"});
+    }
+
+    // Changing a virtual row's height also changes the observed card height.
+    // Only respond to width changes and write layout outside the observer turn.
+    let lastWidth, resizeFrame;
+    const resize = new ResizeObserver(([entry]) => {
+        if (lastWidth === entry.contentRect.width) return;
+        lastWidth = entry.contentRect.width;
+        cancelAnimationFrame(resizeFrame);
+        resizeFrame = requestAnimationFrame(() => {
+            if (active && !page.hidden) layout();
+        });
     });
     const container = find(".app-page-table-card");
     function open() {
@@ -604,9 +664,11 @@
         if (!active) return;
         remember();
         active = false;
+        selection.clear(false);
         loading?.abort();
         cancelAnimationFrame(frame);
         frame = 0;
+        cancelAnimationFrame(resizeFrame);
         resize.disconnect();
         document.removeEventListener("scroll", schedule, true);
         if (dialog.open) dialog.close();
@@ -627,5 +689,5 @@
     window.addEventListener("pageshow", event => {
         if (event.persisted && !page.hidden) { dirty = true; open(); }
     });
-    window.storesWorkspace = {open, leave, invalidate};
+    window.storesWorkspace = {open, leave, invalidate, choose};
 })();

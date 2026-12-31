@@ -45,6 +45,7 @@ TIMELINE_EVENTS = [
     "Assignment Changed",
     "Escalated to support",
     "Human takeover",
+    agent.HAND_BACK_EVENT,
     "Human support requested",
     "Submitted",
     "Acknowledged",
@@ -479,6 +480,7 @@ def ticket_summary(item, current_user, include_user=False):
     )
     description = item["description"]
     state = item.get("agent", {}).get("state", "")
+    ai_assigned = state in {"ready", "active"}
     return {
         "feedback_id": item["feedback_id"],
         "preview": description[:480].rstrip() + ("…" if len(description) > 480 else ""),
@@ -489,11 +491,11 @@ def ticket_summary(item, current_user, include_user=False):
         "priority": item["priority"],
         "status": status,
         "ai_state": state,
-        "routing": ("ai-resolved" if state == "resolved" else "ai" if state == "active"
+        "routing": ("ai-resolved" if state == "resolved" else "ai" if ai_assigned
                     else "waiting" if status == "Awaiting Customer" else "human"),
         "requester": owner.get("display_name") or owner.get("username") or owner["email"],
         "assigned_to": item["assigned_to"] if staff else "",
-        "assigned_name": agent.IDENTITY["first_name"] if state == "active" else item["assigned_name"],
+        "assigned_name": agent.IDENTITY["first_name"] if ai_assigned else item["assigned_name"],
         "created_at": item["created_at"],
         "display_created_at": format_display_datetime(item["created_at"]),
         "display_updated_at": format_display_datetime(updated),
@@ -520,7 +522,9 @@ def feedback_view(item, current_user=None, include_user=False):
     view = ticket_summary(item, current_user, include_user)
     staff = view["staff"]
     if staff and item.get("agent"):
-        view["ai_review"] = agent.review(item)
+        review = agent.review(item)
+        if any(review.values()):
+            view["ai_review"] = review
     if staff and item.get("intake"):
         view["intake_sections"] = intake.staff_sections(item["intake"])
         view["suggested_priority"] = clean_priority(item["intake"].get("suggested_priority"))
@@ -631,8 +635,11 @@ def ticket_for_reader(user, feedback_id, staff=False):
     if not item or (not staff and user["user_id"] != item["user"]["user_id"]):
         return None
     result = feedback_view(item, user, include_user=staff)
-    result["ai_followup"] = (agent.settings(payload)["mode"] != "off" and agent.available()
-                             and agent.can_follow_up(item))
+    config = agent.settings(payload)
+    result["ai_followup"] = config["mode"] != "off" and agent.available() and agent.can_follow_up(item)
+    if staff:
+        result["can_hand_back"] = agent.can_hand_back(item, config)
+        result["draft_mode"] = config["mode"] == "draft"
     if is_feedback_admin(user) and item["user"]["user_id"] == user["user_id"]:
         result["other_row"] = ticket_summary(item, user, include_user=not staff)
     return result
@@ -886,7 +893,7 @@ def human_takeover(item, user, timestamp):
     if item.get("agent"):
         item["agent"]["state"] = "human"
         item["agent"].pop("draft", None)
-    if not any(entry["event"] == "Human takeover" for entry in item["timeline"]):
+    if not agent.takeover_in_effect(item):
         append_timeline_event(item, "Human takeover", user, "support", timestamp)
 
 
@@ -947,13 +954,33 @@ def update_feedback_as_admin(admin_user, feedback_id, form, files):
         return {"ok": False, "errors": ["Feedback item was not found."]}
 
     action = form.get("action", "legacy")
-    if action not in {"legacy", "reply", "note", "details", "takeover"}:
+    if action not in {"legacy", "reply", "note", "details", "takeover", "hand_back"}:
         return {"ok": False, "errors": ["Choose a valid ticket action."]}
     text = str(form.get("support_comment") or "").strip()
     uploaded = has_uploads(files)
     timestamp = now_iso()
     destination = []
     event = None
+    if action == "hand_back":
+        if text or uploaded or form.get("resolution_notes") or form.get("admin_notes"):
+            return {"ok": False, "errors": ["Send replies and files separately before handing back to AI."]}
+        if form.get("revision") != item["staff_updated_at"]:
+            return {"ok": False, "errors": ["This ticket changed. Reopen it before handing back to AI."]}
+        if not agent.can_hand_back(item, agent.settings(payload)):
+            return {"ok": False, "errors": ["AI support is unavailable for this ticket. Refresh to see its current routing."]}
+        if item["assigned_to"]:
+            item["assigned_to"] = item["assigned_name"] = ""
+            append_timeline_event(item, "Assignment Changed", admin_user, "support", timestamp)
+        state = item.setdefault("agent", {"steps": [], "calls": []})
+        state.update(state="ready", steps_at_hand_back=len(state["steps"]))
+        state.pop("reason", None)
+        state.pop("draft", None)
+        append_timeline_event(item, agent.HAND_BACK_EVENT, admin_user, "support", timestamp)
+        item["updated_at"] = item["staff_updated_at"] = timestamp
+        # Routing alone must not replay an old message or send a reply notification.
+        save_feedback_payload(payload)
+        return {"ok": True, "feedback_id": item["feedback_id"]}
+
     if action in {"reply", "note"} and not (text or uploaded):
         return {"ok": False, "errors": ["Write a message or attach a file."]}
     if action == "details" and (uploaded or text):
@@ -1121,7 +1148,7 @@ def add_feedback_comment(user, feedback_id, comment_text, files=None):
     config = agent.settings(snapshot)
     if (item and user.get("user_id") and item["user"]["user_id"] == user["user_id"]
             and agent.can_follow_up(item)
-            and (item.get("agent", {}).get("state") == "active"
+            and (item.get("agent", {}).get("state") in {"active", "ready"}
                  or (config["mode"] != "off" and agent.available()))):
         decision = agent.triage(snapshot, user["user_id"], item, config,
                                 conversation=support_conversation(item, comment_text), files=has_uploads(files))

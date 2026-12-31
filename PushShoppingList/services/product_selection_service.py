@@ -1869,7 +1869,7 @@ def find_store_result(choice, store_key):
     return None
 
 
-def grab_best_products(items=None, job_id=None, *, comparison_only=False):
+def grab_best_products(items=None, job_id=None, *, comparison_only=False, store_keys=None):
     usage_user_id = active_user_id()
     shopping_items = items if items is not None else load_items()
     raw_ingredients = [
@@ -1890,6 +1890,10 @@ def grab_best_products(items=None, job_id=None, *, comparison_only=False):
         for key in store_settings.get("enabled_stores", [])
         if key in stores
     ]
+    if store_keys is not None:
+        if not comparison_only or not store_keys or not set(store_keys).issubset(stores):
+            raise ValueError("Invalid comparison stores.")
+        enabled_stores = list(dict.fromkeys(store_keys))
     home_address = load_home_address()
     full_address = home_address.get("full_address", "")
     quantity_context_by_item = load_item_quantity_context(ingredients)

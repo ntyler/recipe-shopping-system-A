@@ -260,6 +260,39 @@
     font-size: 15px;
 }
 #settingsFeedbackPanel :is(.desk-config,.desk-ai-consent) { margin: 0 0 16px; font-size: 14px; }
+#settingsFeedbackPanel .desk-config { padding: 0; }
+#settingsFeedbackPanel .desk-config > h4 { margin: 0; }
+#settingsWorkspaceSection #settingsFeedbackPanel [data-support-heading] {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    min-height: 44px;
+    margin: 0;
+    padding: 10px 14px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--app-text-strong);
+    font-size: 15px;
+    font-weight: 700;
+    text-align: left;
+    cursor: pointer;
+}
+#settingsWorkspaceSection #settingsFeedbackPanel [data-support-heading]:hover {
+    color: var(--app-primary-hover);
+    background: var(--app-primary-soft);
+}
+#settingsFeedbackPanel [aria-controls="supportConfig"]:focus-visible {
+    outline: 2px solid var(--app-primary);
+    outline-offset: 2px;
+}
+#settingsFeedbackPanel [aria-controls="supportConfig"][aria-expanded="true"] > svg:last-child {
+    transform: rotate(180deg);
+}
+#settingsFeedbackPanel [data-config] { margin: 0; padding: 0 14px 12px; }
+#settingsFeedbackPanel [data-config] > p:first-of-type { margin-top: 0; }
 #settingsFeedbackPanel .desk-config-fields { margin: 12px 0 0; gap: 12px 22px; }
 #settingsFeedbackPanel .desk-config .desk-fold { margin: 14px 0; padding: 12px 0; border-bottom: var(--desk-line); }
 #settingsFeedbackPanel .desk-config summary { cursor: pointer; font-weight: 600; }

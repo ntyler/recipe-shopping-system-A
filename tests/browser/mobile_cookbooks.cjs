@@ -388,19 +388,25 @@ const base = process.argv[2];
         await info.tap();
         await choose("0 of 7 recipes linked");
         const reviewSearch = sheet.getByRole("searchbox", {name:"Find a recipe to review"});
+        const clearFilters = sheet.getByRole("button", {name:"Clear all filters", exact:true});
+        const showSelected = sheet.getByRole("switch", {name:"Show selected only"});
         const statuses = sheet.getByRole("group", {name:"Restaurant link statuses"});
         const status = name => statuses.getByRole("button", {name});
         const activeStatuses = () => statuses.getByRole("button", {pressed:true}).allTextContents();
         const categories = sheet.getByRole("group", {name:"Menu categories"});
         const category = name => categories.getByRole("button", {name});
         const activeCategories = () => categories.getByRole("button", {pressed:true}).allTextContents();
-        const visibleNames = () => unlinked.getByRole("checkbox").evaluateAll(checks =>
+        const visibleNames = options => unlinked.getByRole("checkbox", options).evaluateAll(checks =>
             checks.map(check => check.labels[0].querySelector("span").firstChild.textContent));
+        assert.ok(await clearFilters.isDisabled());
+        assert.ok(await showSelected.isDisabled());
+        assert.equal(await showSelected.getAttribute("aria-checked"), "false");
         assert.deepEqual(await categories.getByRole("button").allTextContents(),
             ["All categories (7)", "Appetizers (3)", "Entrées (3)", "Misc (1)"]);
         assert.deepEqual(await activeCategories(), ["All categories (7)"]);
         assert.deepEqual(await activeStatuses(), ["All statuses (7)"]);
         await status("No restaurant").tap();
+        assert.ok(await clearFilters.isEnabled());
         await status("Needs syncing").press("Space");
         assert.deepEqual(await activeStatuses(), ["No restaurant (4)", "Needs syncing (1)"]);
         assert.deepEqual(await visibleNames(), ["Tomato soup", "Salad", "Stew", "Wrap", "Pie"]);
@@ -481,25 +487,60 @@ const base = process.argv[2];
         if (process.env.RECIPE_SCREENSHOTS) await page.screenshot({
             path: process.env.RECIPE_SCREENSHOTS + "/cookbook-filtered-selection.png", animations: "disabled"
         });
+        await showSelected.press("Space");
+        assert.equal(await showSelected.getAttribute("aria-checked"), "true");
+        assert.deepEqual(await visibleNames(), ["Tomato soup", "Onion soup", "Salad"]);
+        assert.ok(await reviewSearch.isHidden() && await statuses.isHidden() && await categories.isHidden());
+        assert.ok(await selectAll.isDisabled());
+        await sheet.getByText("3 recipes selected · Filters paused").waitFor();
+        if (process.env.RECIPE_SCREENSHOTS) await sheet.screenshot({
+            path: process.env.RECIPE_SCREENSHOTS + "/cookbook-selected-only-desktop.png", animations: "disabled"
+        });
         await choose("Apply to selected (3)");
         assert.equal(await selectedRecipes.getByRole("listitem").count(), 3);
         assert.match(await selectedRecipes.innerText(), /Salad/);
         await choose("Cancel");
+        assert.equal(await showSelected.getAttribute("aria-checked"), "true");
+        assert.deepEqual(await visibleNames(), ["Tomato soup", "Onion soup", "Salad"]);
+        await showSelected.tap();
+        assert.deepEqual(await visibleNames(), ["Onion soup"]);
         assert.deepEqual(await activeStatuses(), ["Different restaurant (1)"]);
         assert.deepEqual(await activeCategories(), ["Appetizers (1)", "Entrées (0)"]);
         assert.equal(await reviewSearch.inputValue(), "SOUP");
-        await status("Different restaurant").tap();
         await status("Needs syncing").tap();
+        assert.deepEqual(await visibleNames(), ["Onion soup"]);
+        await clearFilters.press("Enter");
+        assert.equal(await reviewSearch.inputValue(), "");
+        assert.deepEqual(await activeStatuses(), ["All statuses (7)"]);
+        assert.deepEqual(await activeCategories(), ["All categories (7)"]);
+        assert.equal((await visibleNames()).length, 7);
+        assert.deepEqual(await visibleNames({checked:true}), ["Tomato soup", "Onion soup", "Salad"]);
+        assert.ok(await clearFilters.isDisabled());
+        assert.ok(await clearSelection.isEnabled());
+        assert.ok(await selectAll.isEnabled());
+        await sheet.getByRole("button", {name:"Apply to selected (3)"}).scrollIntoViewIfNeeded();
+        if (process.env.RECIPE_SCREENSHOTS) await sheet.screenshot({
+            path: process.env.RECIPE_SCREENSHOTS + "/cookbook-filters-cleared.png", animations: "disabled"
+        });
+        await reviewSearch.fill("missing");
         await sheet.getByText("No matching recipes.").waitFor();
         assert.ok(await selectAll.isDisabled());
-        await reviewSearch.fill("missing");
-        assert.ok(await selectAll.isDisabled());
+        assert.ok(await clearFilters.isEnabled());
+        await showSelected.tap();
+        await unlinked.getByRole("checkbox", {name:/Salad/}).press("Space");
+        assert.deepEqual(await visibleNames(), ["Tomato soup", "Onion soup"]);
+        assert.ok(await unlinked.getByRole("checkbox", {name:/Onion soup/}).evaluate(el => el === document.activeElement));
+        await choose("Apply to selected (2)");
+        assert.doesNotMatch(await selectedRecipes.innerText(), /Salad/);
+        await choose("Cancel");
         await clearSelection.tap();
+        assert.equal(await showSelected.getAttribute("aria-checked"), "false");
+        assert.ok(await showSelected.isDisabled());
+        await sheet.getByText("No matching recipes.").waitFor();
         assert.ok(await clearSelection.isDisabled());
         assert.equal(await reviewSearch.inputValue(), "missing");
-        await reviewSearch.clear();
-        await status("All statuses").tap();
-        await category("All categories").tap();
+        await clearFilters.tap();
+        assert.equal((await visibleNames()).length, 7);
         assert.equal(await unlinked.getByRole("checkbox", {checked:true}).count(), 0);
         await category("Appetizers").tap();
         await category("Entrées").tap();
@@ -524,6 +565,21 @@ const base = process.argv[2];
         if (process.env.RECIPE_SCREENSHOTS) await page.screenshot({
             path: process.env.RECIPE_SCREENSHOTS + "/cookbook-link-status-mobile.png", animations: "disabled"
         });
+        await reviewSearch.fill("missing");
+        await sheet.getByText("No matching recipes.").waitFor();
+        await showSelected.tap();
+        assert.deepEqual(await visibleNames(), ["Tomato soup", "Salad", "Stew", "Wrap"]);
+        assert.ok(await sheet.evaluate(el => el.scrollWidth <= el.clientWidth));
+        await sheet.getByRole("button", {name:"Apply to selected (4)"}).scrollIntoViewIfNeeded();
+        if (process.env.RECIPE_SCREENSHOTS) await page.screenshot({
+            path: process.env.RECIPE_SCREENSHOTS + "/cookbook-selected-only-mobile.png", animations: "disabled"
+        });
+        await clearFilters.tap();
+        assert.equal(await showSelected.getAttribute("aria-checked"), "false");
+        assert.equal(await reviewSearch.inputValue(), "");
+        assert.deepEqual(await visibleNames({checked:true}), ["Tomato soup", "Salad", "Stew", "Wrap"]);
+        assert.equal((await visibleNames()).length, 7);
+        assert.ok(await clearFilters.isDisabled());
         await choose("Apply to selected (4)");
         assert.equal(await selectedRecipes.getByRole("listitem").count(), 4);
         assert.doesNotMatch(await selectedRecipes.innerText(), /Onion soup|Tacos|Pie/);
@@ -531,6 +587,20 @@ const base = process.argv[2];
         await sheet.getByRole("button", {name:"4 of 7 recipes linked"}).waitFor();
         assert.deepEqual(await visibleNames(), ["Onion soup", "Tacos", "Pie"]);
         assert.deepEqual(await activeStatuses(), ["All statuses (3)"]);
+        assert.equal(await reviewSearch.count(), 0);
+        await category("Misc").tap();
+        assert.deepEqual(await visibleNames(), ["Pie"]);
+        await selectAll.tap();
+        await category("Appetizers").tap();
+        await category("Misc").tap();
+        assert.deepEqual(await visibleNames(), ["Onion soup"]);
+        await showSelected.tap();
+        assert.deepEqual(await visibleNames(), ["Pie"]);
+        await unlinked.getByRole("checkbox", {name:/Pie/}).press("Space");
+        assert.ok(await showSelected.isDisabled());
+        assert.deepEqual(await visibleNames(), ["Onion soup"]);
+        await clearFilters.tap();
+        assert.deepEqual(await visibleNames(), ["Onion soup", "Tacos", "Pie"]);
         await category("Appetizers").tap();
         await category("Entrées").tap();
         await selectAll.tap();

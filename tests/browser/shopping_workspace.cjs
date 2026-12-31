@@ -146,6 +146,18 @@ const {cookie,totals,estimates,mealHtml,purchaseHistory}=JSON.parse(fs.readFileS
             assert.equal(recipes.close.height,44);
             const closeStyle={...recipePickerStyle,buttonHeight:44};
             assert.deepEqual(await actionStyle('[data-shop=close]'),closeStyle,'Recipe cart close style at '+width);
+            assert.deepEqual(await actionStyle('[data-shop=remove-recipe]'),closeStyle,'Recipe trash button style at '+width);
+            const trash=await loc('#shopCart [data-shop=remove-recipe]').boundingBox();
+            assert.equal(trash.width,recipes.close.width);
+            assert.ok(trash.x+trash.width<=recipes.close.x+recipes.close.width);
+            for (const selector of ['[data-shop=recipe-step]:first-child','[data-shop=recipe-step]:last-child']) {
+                assert.deepEqual(await actionStyle(selector),closeStyle,'Serving button style for '+selector+' at '+width);
+                const step=await loc('#shopCart '+selector).boundingBox();
+                assert.equal(step.width,trash.width);
+                if (step.y===trash.y) assert.ok(step.x+step.width<=trash.x);
+                else assert.ok(step.y>=trash.y+trash.height);
+            }
+            if (width===1912) await snap('recipe-controls');
             await click('#shopCart [data-shop=view-shopping-list]');
             await loc('#shopCart [data-shop=view-recipes]').waitFor();
             await paint();

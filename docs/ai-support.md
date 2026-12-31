@@ -6,11 +6,17 @@ New tickets and new customer messages on existing open tickets use autonomous su
 
 Customers can request human support during submission or in the conversation. The assistant can suggest instructions and ask for troubleshooting details. Customers can confirm resolution, report an incorrect answer, or reopen a resolved ticket. Reopening alerts staff. A subsequent customer message can receive AI help if the ticket is still unclaimed. AI replies are labeled in the conversation. Support never changes billing, accounts, orders or inventory.
 
-Historical replies on unassigned tickets do not count as a takeover. A recorded takeover, assignment, new public staff reply or customer request for a person keeps the conversation with staff. The assistant checks older customer messages locally for human requests. Staff notes and priority edits alone do not claim a ticket. Existing sensitive handoffs, reported incorrect answers, pending staff drafts and exhausted troubleshooting limits remain with staff.
+Historical replies on unassigned tickets do not count as a takeover. A takeover, assignment or new public staff reply keeps the conversation with staff until an administrator explicitly hands it back. The assistant checks older customer messages locally for human requests. Staff notes and priority edits alone do not claim a ticket.
 
 ## Staff workflow
 
 **Needs attention** shows open tickets waiting on staff and work already in progress. The other queues show AI conversations, human tickets waiting on customers, AI resolutions, or all tickets within the open or closed view. Staff can take over an AI conversation, reply, or assign the ticket. Private notes do not interrupt the assistant.
+
+To return an open ticket to AI, open it in **Admin Ticket Queue** and select **Hand back to AI** above the conversation. This clears the staff assignment, records the change in Activity history and moves the ticket to **AI handling**. The ticket keeps its status, conversation and usage history. No message or notification is sent by the handoff itself.
+
+The next customer message starts a fresh allowance under the configured reply limit. In draft mode, staff still review the reply before sending it. An administrator testing their own ticket should send that message from **My Tickets**. A public reply from the admin queue takes the ticket back for staff.
+
+Hand-back is unavailable when AI support is off or unconfigured, the ticket is closed or resolved, or the customer requested a person or reported an incorrect AI answer. Sensitive and high-impact handoffs also stay with staff.
 
 The in-app bell uses **New tickets** for human handoffs. Staff see one notification for the handoff, then normal notifications for subsequent customer activity. Existing per-person notification preferences still apply. The ticket history contains the conversation and staff can review the handoff reason, suggestions already made and model used. Private drafts become public only when staff send a reply.
 
