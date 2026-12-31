@@ -180,7 +180,7 @@ def test_home_status_is_batched_private_and_matches_library(scheduled_library, r
     assert other.get(CART + "?view=recent").json == dict(ok=True, recipes={}, meal_plans={})
 
 
-@pytest.mark.parametrize("scenario", ["recipe_library_status", "home_recipe_actions"])
+@pytest.mark.parametrize("scenario", ["recipe_library_status", "home_recipe_actions", "home_recipe_selection"])
 def test_schedule_browser(rules_app, scheduled_library, scenario):
     library = scheduled_library
     cookie = library.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])

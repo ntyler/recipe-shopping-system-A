@@ -9,12 +9,26 @@
     .app-content:has(#recipesPage:not([hidden]) .rl.is-selecting) { padding-bottom:0; }
     /* Switching back to block when Cancel hides the bar resets scrolling in WebKit. */
     #recipesPage #currentRecipeUrlLogCard.rl { display:flex; flex-direction:column; }
-    body:has(#recipesPage:not([hidden]) .rl.is-selecting) {
+    body:has(#recipesPage:not([hidden]) .rl.is-selecting, [data-app-home-dashboard]:not([hidden]) #homeRecentRecipes.is-selecting) {
         --rl-nav-offset:calc(70px + max(6px,env(safe-area-inset-bottom,0px)));
         --rl-selection-offset:calc(var(--rl-nav-offset) + 138px);
         /* A recent Undo/Redo notice must leave the selection controls reachable. */
         & > .eh-notice { bottom:var(--rl-selection-offset); }
     }
+}
+.app-home-recent-recipes .app-home-panel-header {
+    & h2 { margin-right:auto; }
+    & [data-recent-select] {
+        display:inline-flex; align-items:center; justify-content:center;
+        width:auto; flex:none; min-height:44px; min-width:44px; padding:0 4px; margin:0;
+        background:transparent; border:0; color:var(--app-primary-hover);
+        font:inherit; font-size:13px; font-weight:600; cursor:pointer;
+    }
+    & [data-recent-select][aria-pressed=true] { text-decoration:underline; text-underline-offset:4px; }
+    & [data-recent-select][hidden] { display:none; }
+}
+@media (max-width:1099px) {
+    .app-home-recent-recipes.is-home-folded [data-recent-select] { display:none; }
 }
 #recipesPage .rl-loading:not([data-lazy-state=error]) .rl-retry { display:none; }
 #homeRecentRecipes[hidden], #homeRecentRecipes + .app-home-empty-state[hidden] { display:none !important; }
@@ -210,10 +224,10 @@
         -webkit-tap-highlight-color:transparent;
     }
     @media (prefers-reduced-motion:no-preference) {
-        & .rl-card[data-current-recipe-row] { transition:background-color .14s,border-color .14s,box-shadow .14s; }
+        & .rl-card { transition:background-color .14s,border-color .14s,box-shadow .14s; }
     }
     @media (any-pointer:coarse) {
-        &:not(.is-reordering) [data-current-recipe-row] :is(.rl-photo,.rl-photo img,h3,.rl-body h3 a,.rl-meta,.rl-energy,.rl-labels span) {
+        &:not(.is-reordering) .rl-card :is(.rl-photo,.rl-photo img,h3,.rl-body h3 a,.rl-meta,.rl-energy,.rl-labels span) {
             -webkit-touch-callout:none; -webkit-user-select:none; user-select:none;
         }
     }
@@ -398,6 +412,10 @@
     }
     /* Keep four cards beside the meal plan when space allows, and preserve the mobile strip. */
     & .app-home-recipe-grid .rl-card { scroll-snap-align:start; content-visibility:visible; }
+    & .app-home-recipe-grid + .rl-bulk {
+        /* Home's scroll container already reserves space for the bottom nav. */
+        top:auto; bottom:0; margin:12px auto 0;
+    }
     @container recipe-body (width >= 292px) {
         /* A second date line should not offset the actions on neighboring cards. */
         & .app-home-recipe-grid .recipe-membership button { min-height:62px; }

@@ -28,7 +28,11 @@ window.recipeLibrary = (() => {
     const home = document.getElementById("homeRecentRecipes");
     const dashboard = home?.closest("[data-app-home-dashboard]");
     const recentGrid = home?.querySelector(".app-home-recipe-grid");
+    const recentSelect = home?.parentElement.querySelector("[data-recent-select]");
     const recentByUrl = new Map();
+    // Home works before the library loads and never changes the library's selection.
+    // null means selection mode is off. An empty Set keeps the checkboxes visible.
+    let recentSelection = null;
     function checkInitialMembership(index, collection) {
         if ((index.dataset.today && index.dataset.today !== window.syncAppLocalCalendarDate?.()) ||
             collection.some(row => !window.RecipeMembership.valid(row.cart, row.meal_plan))) queueRefresh();
@@ -219,13 +223,12 @@ window.recipeLibrary = (() => {
     }
     mobileToolbar.addEventListener("change", layoutSelectionActions);
 
-    // Only the photo, title and inert parts of a library card can select it.
-    // The recent-recipes strip and every embedded control keep their own actions.
+    // Only the photo, title and inert parts of these two collections can select a card.
     const previewTargets = ".rl-photo, .rl-body h3 a";
     function selectionCard(target) {
         if (!(target instanceof Element)) return;
-        const card = target.closest("[data-current-recipe-row]");
-        if (!card || card.parentElement !== grid) return;
+        const card = target.closest("[data-current-recipe-row], [data-recent-recipe-row]");
+        if (!card || (card.parentElement !== grid && card.parentElement !== recentGrid)) return;
         const control = target.closest("a, button, label, input, select, textarea, summary, [contenteditable], [popover], .rl-move, .rl-scale");
         if (!control || control.matches(previewTargets)) return card;
     }
@@ -235,10 +238,15 @@ window.recipeLibrary = (() => {
             [...document.querySelectorAll('[aria-modal=true]')].some(el => el.getClientRects().length);
     }
 
-    function toggleCard(card) {
+    function toggleCard(card, checked) {
+        const recent = card.parentElement === recentGrid;
+        const selection = recent ? recentSelection : selected;
+        if (!selection) return;
         const url = card.dataset.recipeUrl;
-        if (!selected.delete(url)) selected.add(url);
-        syncSelection();
+        if (checked ?? !selection.has(url)) selection.add(url);
+        else selection.delete(url);
+        if (recent) syncRecentSelection();
+        else syncSelection();
     }
 
     let press, heldCard;
@@ -247,26 +255,31 @@ window.recipeLibrary = (() => {
         press = null;
     }
 
-    if (tab) {
+    if (tab || recentGrid) {
         // Listen outside the card too, so a second finger anywhere cancels the hold.
         document.addEventListener("pointerdown", event => {
             cancelPress();
             heldCard = null;
-            if (!root || selecting || reordering || purging || pendingOrder || event.pointerType !== "touch" ||
+            if (event.pointerType !== "touch" ||
                 !event.isPrimary || event.button !== 0) return;
             const card = selectionCard(event.target);
             if (!card || overlayOpen()) return;
+            const recent = card.parentElement === recentGrid;
+            const blocked = () => recent ? !recentSelect || recentSelection || dashboard.hidden
+                : !root || selecting || reordering || purging || pendingOrder;
+            if (blocked()) return;
             press = {card, id:event.pointerId, x:event.clientX, y:event.clientY};
             press.timer = setTimeout(() => {
                 press = null;
-                if (selecting || reordering || purging || pendingOrder || document.hidden ||
-                    !card.isConnected || card.parentElement !== grid || card.closest("[hidden], [inert]") || overlayOpen()) return;
+                if (blocked() || document.hidden || !card.isConnected || !card.getClientRects().length ||
+                    card.closest("[hidden], [inert]") || overlayOpen()) return;
                 heldCard = card;
                 const top = card.getBoundingClientRect().top;
-                selecting = true;
-                toggleCard(card);
+                if (recent) recentSelection = new Set();
+                else selecting = true;
+                toggleCard(card, true);
                 const delta = card.getBoundingClientRect().top - top;
-                if (delta) scroller.scrollBy({top:delta,behavior:"instant"});
+                if (delta) card.closest("[data-app-content]").scrollBy({top:delta,behavior:"instant"});
             }, 500);
         }, true);
         document.addEventListener("pointermove", event => {
@@ -282,33 +295,41 @@ window.recipeLibrary = (() => {
         for (const type of ["blur","pagehide","hashchange","popstate","resize","scroll"]) {
             window.addEventListener(type, cancelPress, {capture:type === "scroll", passive:true});
         }
-        tab.addEventListener("contextmenu", event => {
-            if (selectionCard(event.target) && (press || heldCard || (selecting && event.pointerType === "touch"))) {
+        function suppressCallout(event) {
+            const active = event.currentTarget === home ? recentSelection : selecting;
+            if (selectionCard(event.target) && (press || heldCard || (active && event.pointerType === "touch"))) {
                 event.preventDefault();
             }
-        });
+        }
         // Capture before the inline preview links. Lifting a held finger can
         // synthesize a click, even if the selection checkbox now covers it.
-        tab.addEventListener("click", event => {
+        function selectOnClick(event) {
             if (heldCard && (event.detail || event.pointerType === "touch")) {
                 heldCard = null;
                 event.preventDefault();
                 event.stopPropagation();
                 return;
             }
-            if (!selecting || purging) return;
+            if (event.currentTarget === home ? !recentSelection : !selecting || purging) return;
             const card = selectionCard(event.target);
             if (!card) return;
             event.preventDefault();
             event.stopPropagation();
             toggleCard(card);
-        }, true);
+        }
+        for (const pane of [tab,home]) {
+            pane?.addEventListener("contextmenu", suppressCallout);
+            pane?.addEventListener("click", selectOnClick, true);
+        }
         document.addEventListener("keydown", event => {
             if (event.key === "Escape") cancelPress();
-            if (!selecting || purging || event.defaultPrevented || tab.hidden || event.isComposing) return;
+            if (event.defaultPrevented || event.isComposing) return;
+            const recent = recentSelection && !dashboard.hidden;
+            if (!recent && (!selecting || purging || tab?.hidden)) return;
             if (event.key === "Escape" && !overlayOpen()) {
                 event.preventDefault();
-                cancelSelection();
+                if (recent) cancelRecentSelection();
+                else cancelSelection();
             } else if (event.key === " " && event.target.matches?.(previewTargets)) {
                 const card = selectionCard(event.target);
                 if (card) {
@@ -317,6 +338,32 @@ window.recipeLibrary = (() => {
                 }
             }
         });
+    }
+
+    function chosenRecent() {
+        return [...recentByUrl.values()].filter(row => recentSelection?.has(row.url));
+    }
+
+    function syncRecentSelection() {
+        const bar = home.querySelector(".rl-bulk");
+        const chosen = chosenRecent();
+        if (!recentSelection) bar.querySelector(":popover-open")?.hidePopover();
+        home.classList.toggle("is-selecting", !!recentSelection);
+        recentSelect.setAttribute("aria-pressed", String(!!recentSelection));
+        bar.hidden = !recentSelection;
+        bar.querySelector("strong").textContent = chosen.length + " selected";
+        bar.querySelector("[data-action=clear-selection]").disabled = !chosen.length;
+        syncBulkButtons(bar, chosen);
+        for (const card of recentGrid.children)
+            syncCardSelection(card, recentByUrl.get(card.dataset.recipeUrl), recentSelection);
+    }
+
+    function cancelRecentSelection() {
+        if (!recentSelection) return;
+        const restoreFocus = document.activeElement?.closest("#homeRecentRecipes :is(.rl-bulk,.rl-select)");
+        recentSelection = null;
+        syncRecentSelection();
+        if (restoreFocus && !dashboard.hidden) recentSelect.focus({preventScroll:true});
     }
 
     function prepareCard(row, position) {
@@ -334,8 +381,7 @@ window.recipeLibrary = (() => {
             const books = '[data-popup="book"]';
             template.querySelector(books).replaceWith(cardTemplate.querySelector(books).cloneNode(true));
         }
-        // The same recipe can be mounted in both panes. Never move its image
-        // between them or include a dashboard entry in the batch selection.
+        // Each pane owns its card nodes and selection even for the same URL.
         recentByUrl.clear();
         const cards = collection.slice(0, 4).map((source, index) => {
             const row = {...source, cover:null};
@@ -347,6 +393,12 @@ window.recipeLibrary = (() => {
         });
         recentGrid.replaceChildren(...cards);
         home.hidden = !cards.length;
+        if (recentSelect) recentSelect.hidden = home.hidden;
+        if (recentSelection) {
+            for (const url of recentSelection) if (!recentByUrl.has(url)) recentSelection.delete(url);
+            if (home.hidden) recentSelection = null;
+            syncRecentSelection();
+        }
         home.parentElement.querySelector(".app-home-empty-state").hidden = !!cards.length;
         bindRecipeQuantityInputs(recentGrid);
         recentGrid.scrollLeft = left;
@@ -622,14 +674,14 @@ window.recipeLibrary = (() => {
             .map(row => row.url);
     }
 
-    function syncCardSelection(card, row) {
-        const checked = selected.has(row.url);
+    function syncCardSelection(card, row, selection = selecting ? selected : null) {
+        const checked = selection?.has(row.url) ?? false;
         const box = card.querySelector("[data-recipe-batch-select]");
-        const pressed = selecting ? String(checked) : null;
+        const pressed = selection ? String(checked) : null;
         if (box.checked === checked && card.querySelector(".rl-photo").getAttribute("aria-pressed") === pressed) return;
         box.checked = checked;
         for (const link of card.querySelectorAll(previewTargets)) {
-            if (selecting) {
+            if (selection) {
                 link.setAttribute("role","button");
                 link.setAttribute("aria-pressed",pressed);
                 link.setAttribute("aria-label","Select " + row.name);
@@ -657,15 +709,19 @@ window.recipeLibrary = (() => {
         root.classList.toggle("is-selecting", selecting);
         get('.rl-toolbar [data-action="select"]').setAttribute("aria-pressed", String(selecting));
         get('#rl-tools [data-action="select"]').hidden = selecting;
-        const chosen = [...selected].map(url => byUrl.get(url));
+        syncBulkButtons(root, [...selected].map(url => byUrl.get(url)), purging);
+        for (const card of all(".rl-grid .rl-card")) syncCardSelection(card, byUrl.get(card.dataset.recipeUrl));
+    }
+
+    function syncBulkButtons(container, chosen, busy = false) {
         const eligible = {
             stub: chosen.some(row => row.needs_ai_recipe),
             menu: chosen.some(isMenu),
-            add: chosen.some(row => row.cart?.direct || Object.keys(row.ingredients).length),
+            add: chosen.some(row => row.cart?.direct || (row.has_ingredients ?? Object.keys(row.ingredients || {}).length)),
             remove: chosen.some(row => row.cart?.direct),
         };
-        for (const el of all("[data-selected]")) el.disabled = purging || !(eligible[el.dataset.selected] ?? count);
-        for (const card of all(".rl-grid .rl-card")) syncCardSelection(card, byUrl.get(card.dataset.recipeUrl));
+        for (const el of container.querySelectorAll("[data-selected]"))
+            el.disabled = busy || !(eligible[el.dataset.selected] ?? chosen.length);
     }
 
     function render(anchor, fallbackIndex = 0) {
@@ -748,7 +804,7 @@ window.recipeLibrary = (() => {
             el.dataset.recipeNumber = number;
             el.dataset.recipeName = row.name;
         });
-        if (!recentTemplate) find("[data-recipe-batch-select]").setAttribute("aria-label","Select " + row.name);
+        find("[data-recipe-batch-select]")?.setAttribute("aria-label","Select " + row.name);
         setRecipeFavoriteButtonState(find("[data-recipe-favorite]"),row.favorite);
         find("h3 a").textContent = row.name;
         bindMembership(card, row);
@@ -1137,6 +1193,7 @@ window.recipeLibrary = (() => {
                 if (wasIncluded !== collectionMatch(row, mode)) changed = true;
                 if (cart && cart.quantity !== row.quantity && !pendingScale(row.url)) syncQuantity(row.url, cart.quantity);
             }
+            if (recentSelection) syncRecentSelection();
             if (!library) return;
             if (changed) {
                 const active = document.activeElement;
@@ -1169,12 +1226,12 @@ window.recipeLibrary = (() => {
     }
     window.RecipeMembership.watch(queueRefresh, () => !tab?.hidden || (dashboard && !dashboard.hidden));
 
-    function moveSelection() {
-        const urls = [...selected];
-        const {dialog,content,status,apply,busy,append} = window.RecipeMembership.dialogFor(get(".rl-review"), "Move to cookbook");
+    function moveSelection(container, urls, onSaved) {
+        const template = container === home ? home.querySelector("[data-recent-card]").content : cardTemplate;
+        const {dialog,content,status,apply,busy,append} = window.RecipeMembership.dialogFor(container.querySelector(".rl-review"), "Move to cookbook");
         const label = append(content, "label", "Destination for " + urls.length + " selected");
         const select = append(label, "select");
-        for (const book of cardTemplate.querySelectorAll("[data-popup=book] button[data-cookbook-id]:not(.rl-danger)")) {
+        for (const book of template.querySelectorAll("[data-popup=book] button[data-cookbook-id]:not(.rl-danger)")) {
             select.add(new Option(book.dataset.cookbookName, book.dataset.cookbookId));
         }
         apply.textContent = "Move recipes";
@@ -1188,7 +1245,7 @@ window.recipeLibrary = (() => {
             try {
                 await submitCookbookApi("/api/cookbooks/move_recipes", form);
                 dialog.close();
-                clearSelection();
+                onSaved();
                 await finishRecipeLogCookbookChange("Recipes moved.");
             } catch (error) { status.textContent = error.message; }
             finally { busy(false); }
@@ -1196,10 +1253,10 @@ window.recipeLibrary = (() => {
         dialog.showModal();
     }
 
-    function openCart(chosen, action = "add", bulk = false) {
-        window.RecipeMembership.openCart(get(".rl-review"), chosen, action, {
+    function openCart(chosen, action = "add", container = root, finish) {
+        window.RecipeMembership.openCart(container.querySelector(".rl-review"), chosen, action, {
             onSaved() {
-                if (bulk) clearSelection();
+                finish?.();
                 return refreshCart();
             }
         });
@@ -1221,9 +1278,7 @@ window.recipeLibrary = (() => {
     function change(event) {
         const el = event.target;
         if (el.matches("[data-recipe-batch-select]")) {
-            if (el.checked) selected.add(el.dataset.recipeUrl);
-            else selected.delete(el.dataset.recipeUrl);
-            syncSelection();
+            toggleCard(el.closest(".rl-card"), el.checked);
         } else if (el.matches("[data-collection]")) {
             setCollection(el.value);
         } else if (el.matches("[data-display]")) {
@@ -1260,11 +1315,21 @@ window.recipeLibrary = (() => {
         if (d.recipeTab) return setCollection(d.recipeTab);
         if (d.action === "retry-membership") return refreshCart({retry:true});
         if (el.closest(".recipe-membership")) return openCardAction(row, el);
-        if (d.cart) return openCart(row ? [row] : rows.filter(r => selected.has(r.url)), d.cart, !row);
-        if (d.action === "move-selection") return moveSelection();
-        if (d.action === "plan") {
-            const chosen = rows.filter(r => selected.has(r.url));
-            return window.openLibraryMealPlan(chosen, {clearSelection});
+        if (recent && el.closest(".rl-bulk")) {
+            if (!recentSelection) return;
+            if (d.action === "cancel") return cancelRecentSelection();
+            if (d.action === "visible" || d.action === "clear-selection") {
+                recentSelection = new Set(d.action === "visible" ? recentByUrl.keys() : []);
+                return syncRecentSelection();
+            }
+        }
+        if (d.cart && row) return openCart([row], d.cart, event.currentTarget);
+        if (d.cart || d.action === "move-selection" || d.action === "plan") {
+            const chosen = recent ? chosenRecent() : rows.filter(r => selected.has(r.url));
+            const finish = recent ? cancelRecentSelection : clearSelection;
+            if (d.cart) return openCart(chosen, d.cart, event.currentTarget, finish);
+            if (d.action === "move-selection") return moveSelection(event.currentTarget, chosen.map(r => r.url), finish);
+            return window.openLibraryMealPlan(chosen, {clearSelection:finish});
         }
         if (d.view) {
             reordering = false;
@@ -1548,12 +1613,23 @@ window.recipeLibrary = (() => {
     if (recentGrid) {
         const index = home.querySelector("[data-recent-index]");
         bindCardActions(home);
+        home.addEventListener("change", change);
+        recentSelect?.addEventListener("click", () => {
+            if (recentSelection) return cancelRecentSelection();
+            recentSelection = new Set();
+            syncRecentSelection();
+        });
         const recent = JSON.parse(index.textContent);
         renderRecent(recent);
         checkInitialMembership(index, recent);
         new MutationObserver(() => {
-            if (!dashboard.hidden) queueRefresh();
+            if (dashboard.hidden) cancelRecentSelection();
+            else queueRefresh();
         }).observe(dashboard, {attributes:true, attributeFilter:["hidden"]});
+        new MutationObserver(() => {
+            if (mobileToolbar.matches && home.parentElement.classList.contains("is-home-folded"))
+                cancelRecentSelection();
+        }).observe(home.parentElement, {attributes:true, attributeFilter:["class"]});
         index.remove();
     }
     return {mount,batch,syncFavorite,reveal,selectionWarning,invalidate,remember,returnToCard,syncQuantity,pendingScale,queueImport};

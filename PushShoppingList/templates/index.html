@@ -217,6 +217,8 @@ data-app-menus-path="{{ url_for('menu_bp.menus_page') }}"
             <section class="app-home-panel app-home-recent-recipes" aria-label="Recent recipes" data-home-section="recipes">
                 <div class="app-home-panel-header">
                     <h2>Recent Recipes</h2>
+                    <button type="button" data-recent-select aria-controls="homeRecentRecipes" aria-pressed="false"
+                            {% if not recent_recipe_cards %}hidden{% endif %}>Select</button>
                     <a href="#recipesPage"
                        data-app-nav-link
                        data-app-nav-action="app-page"
@@ -229,7 +231,6 @@ data-app-menus-path="{{ url_for('menu_bp.menus_page') }}"
                     {% with recent_cards_only=true %}
                         {% include "sections/current_recipe_url_log.html" %}
                     {% endwith %}
-                    <div class="app-home-recipe-grid" role="group" aria-label="Recent recipe cards"></div>
                 </div>
                 <div class="app-home-empty-state"{% if recent_recipe_cards %} hidden{% endif %}>
                     <strong>No recipes yet.</strong>
