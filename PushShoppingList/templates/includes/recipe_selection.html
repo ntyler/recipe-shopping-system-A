@@ -13,8 +13,8 @@
         <div id="{{ menu_id }}"{% if not library %} class="{{ 'related-menu' if scope == 'related' else 'rl-menu' }}" popover{% endif %} role="group" aria-label="More selection actions">
             <button type="button" data-selected="remove" data-cart="remove">Remove from cart</button>
             <button type="button" data-selected data-action="move-selection">Move to cookbook</button>
-            <button type="button" data-action="visible">{{ 'Select all recent' if scope == 'recent' else 'Select visible recipes' if scope == 'related' else 'Select visible' }}</button>
-            {% if library %}<button type="button" data-action="matches">Select all matching</button>{% endif %}
+            <button type="button" data-action="visible">{{ 'Select all recent' if scope == 'recent' else 'Select visible recipes' if scope in ('related', 'cookbook') else 'Select visible' }}</button>
+            {% if library or scope == "cookbook" %}<button type="button" data-action="matches">Select all matching</button>{% endif %}
             <button type="button" data-action="clear-selection">Clear selection</button>
             {% if library %}<button type="button" popovertarget="rl-tools">Recipe Tools {{ shell.svg_icon("chevron-down") }}</button>{% endif %}
         </div>

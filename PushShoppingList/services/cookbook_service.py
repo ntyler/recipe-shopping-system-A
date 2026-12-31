@@ -2464,6 +2464,7 @@ def move_recipes_to_cookbook(
     overwrite_existing=False,
     insert_before_recipe_url="",
     insert_after_recipe_url="",
+    source_cookbook_id="",
 ):
     available_recipes = recipe_snapshot_lookup(recipe_rows)
 
@@ -2474,8 +2475,19 @@ def move_recipes_to_cookbook(
         if target is None:
             raise ValueError("Choose a cookbook.")
 
+        # An in-book move uses that book's stored menu details and leaves other copies alone.
+        affected = payload["cookbooks"]
+        if source_cookbook_id:
+            source = find_cookbook(payload, source_cookbook_id)
+            if not source or source is target:
+                raise ValueError("Choose a different cookbook.")
+            affected = (source, target)
+            available_recipes = {recipe_key(row["url"]): row for row in source["recipes"]}
+            if any(recipe_key(url) not in available_recipes for url in recipe_urls):
+                raise ValueError("This cookbook changed. Refresh it and review your selection.")
+
         stored_recipes = {}
-        for cookbook in payload["cookbooks"]:
+        for cookbook in affected:
             for recipe in cookbook.get("recipes", []):
                 record = clean_recipe_record(recipe)
                 if not record:
@@ -2522,7 +2534,7 @@ def move_recipes_to_cookbook(
         if conflicts:
             raise CookbookRecipeConflict(conflicts)
 
-        for cookbook in payload["cookbooks"]:
+        for cookbook in affected:
             cookbook["recipes"] = [
                 recipe
                 for recipe in cookbook.get("recipes", [])

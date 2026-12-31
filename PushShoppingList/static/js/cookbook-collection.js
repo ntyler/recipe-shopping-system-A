@@ -192,6 +192,7 @@ function cookbookCollection(container, key, build, changePage, pageKey) {
         for (let i = 0; i < Math.min(4, rows.length); i++) near.add(i);
         if (rows.length <= 16) progress();
         else schedule();
+        return rows;
     }
     function reveal(index) {
         if (limit !== "all" && index >= 0 && page !== Math.floor(index / Number(limit))) {

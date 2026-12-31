@@ -1,3 +1,4 @@
+{% from "includes/recipe_selection.html" import recipe_selection_bar %}
 {% with cart_container="cookbookCart" %}
     {% include "includes/recipe_card_actions.html" %}
 {% endwith %}
@@ -39,6 +40,7 @@
         </div>
         <div class="cb-detail-bar">
             <span data-cb-count aria-live="polite"></span>
+            <button type="button" class="cb-select" aria-pressed="false" aria-label="Select recipes" disabled>{{ shell.svg_icon("check") }} Select</button>
             <button type="button" data-cb="add">{{ shell.svg_icon("plus") }} Add recipes</button>
         </div>
         <div class="cb-tabs" role="group" aria-label="Cookbook view" hidden>
@@ -48,6 +50,7 @@
         <div class="cb-recipes"></div>
         <div class="cb-menu" hidden></div>
         <button type="button" class="cb-manage" data-cb="advanced">{{ shell.svg_icon("settings") }} Manage cookbook</button>
+        {{ recipe_selection_bar("cookbook") }}
     </section>
     <button type="button" class="cb-top" hidden>↑ Back to top</button>
     <button type="button" class="cb-back cb-return" hidden>{{ shell.svg_icon("chevron-right") }} Back to Cookbooks</button>
@@ -69,6 +72,7 @@
             <button type="button" class="cb-more" aria-haspopup="dialog">{{ shell.svg_icon("more") }}</button>
         </article>
     </template>
+    <template id="cbNoPhoto"><span class="cb-no-photo" aria-hidden="true">{{ shell.svg_icon("recipes") }}</span></template>
     <template id="cbBrowser">
         <div id="mobileBookRecipes">
             {% set sheet_id = "mobileBookSheet" %}

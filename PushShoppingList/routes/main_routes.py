@@ -7355,7 +7355,10 @@ def iter_recipe_cards(cookbook=None, menu_store=None, *, discovery=False, only_u
             )
         if cookbook:
             card.update(mobile_menu_item_fields(record, saved))
+            if key != url:
+                card["selection_key"] = key
             card["saved_recipe"] = bool(saved and not saved.get("needs_ai_recipe")
+                                        and saved.get("recipe_status") != "stub"
                                         and saved.get("source_type") != "menu_item_stub"
                                         and not saved.get("archived_at") and not saved.get("deleted_at"))
         yield card
@@ -7569,8 +7572,11 @@ def collection_recipe_membership(collection):
     links = body.get("urls") if isinstance(body, dict) else None
     if not isinstance(links, list) or len(links) > 24 or not all(isinstance(u, str) and u.strip() for u in links):
         abort(400)
+    source = body.get("cookbook_id") if collection == "cookbooks" else None
+    if source is not None and (not isinstance(source, str) or not source):
+        abort(400)
     recipes = collection_membership(viewer, links, request_local_calendar_date(),
-                                    include_library=collection != "cookbooks")
+                                    include_library=collection != "cookbooks", cookbook_id=source)
     return jsonify(recipes=recipes), 200, {"Cache-Control": "private, no-store"}
 
 
@@ -8139,12 +8145,14 @@ def reorder_cookbooks_route():
 
 @main_bp.route("/api/cookbooks/move_recipes", methods=["POST"])
 def move_cookbook_recipes_route():
+    source_id = request.form.get("source_cookbook_id", "")
     try:
         move_recipes_to_cookbook(
             request.form.get("cookbook_id", ""),
             request.form.getlist("recipe_urls"),
-            recipe_view_rows(recipe_url_rows()),
+            None if source_id else recipe_view_rows(recipe_url_rows()),
             overwrite_existing=request.form.get("overwrite_existing") == "1",
+            source_cookbook_id=source_id,
             insert_before_recipe_url=request.form.get("insert_before_recipe_url", ""),
             insert_after_recipe_url=request.form.get("insert_after_recipe_url", ""),
         )

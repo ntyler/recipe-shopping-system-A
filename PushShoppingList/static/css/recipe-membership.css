@@ -1,4 +1,4 @@
-#recipePreviewPage .reading-related .rl-bulk, :is(#recipePreviewCart, #cookbookCart, #menuCart, #searchCart, #discoveryCart), :is(#recipePreviewPage, #cookbooksPage, #menuDishes, #searchResultsPage, #recipeDiscovery) .recipe-membership {
+#mobileCookbooks .cb-detail .rl-bulk, #recipePreviewPage .reading-related .rl-bulk, :is(#recipePreviewCart, #cookbookCart, #menuCart, #searchCart, #discoveryCart), :is(#recipePreviewPage, #cookbooksPage, #menuDishes, #searchResultsPage, #recipeDiscovery) .recipe-membership {
     --line: 1px solid var(--app-border);
     --panel: var(--app-surface);
     --soft: var(--app-surface-soft);
@@ -161,8 +161,8 @@
     :is(#recipePreviewPage, #cookbooksPage, #menuDishes, #searchResultsPage, #recipeDiscovery) .recipe-membership, :is(#recipePreviewCart, #cookbookCart, #menuCart, #searchCart, #discoveryCart), #libraryMealPlan { display:none !important; }
 }
 
-/* The three recipe collections share the selection bar, with placement scoped to each pane. */
-:is(#recipesPage #currentRecipeUrlLogCard.rl, #homeRecentRecipes.rl, #recipePreviewPage .reading-related) {
+/* Recipe collections share the selection bar, with placement scoped to each pane. */
+:is(#recipesPage #currentRecipeUrlLogCard.rl, #homeRecentRecipes.rl, #recipePreviewPage .reading-related, #mobileCookbooks .cb-detail) {
     & .rl-bulk {
         display:flex; flex-wrap:wrap; align-items:center; gap:8px; position:sticky; z-index:5;
         padding:10px 12px;

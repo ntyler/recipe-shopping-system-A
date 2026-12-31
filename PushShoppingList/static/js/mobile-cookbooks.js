@@ -13,7 +13,14 @@
     const sheet = find("#cbSheet");
     const options = find(".cb-options");
     const counter = find("[data-cb-count]");
-    const membership = window.RecipeCollectionActions(page, "cookbook");
+    const membership = window.RecipeCollectionActions(page, "cookbook", changed => selection.status(changed));
+    const selection = cookbookRecipeSelection(detail, membership,
+        async signal => (await get("library", "", signal)).books, afterMove);
+
+    function addActions(card, row) {
+        membership.addActions(card, row);
+        selection.add(card, row);
+    }
     const scope = "cookbooks:" + recipeFavoriteSyncScope() + ":";
     const collator = new Intl.Collator(undefined, {numeric: true, sensitivity: "base"});
     const orders = {
@@ -221,6 +228,19 @@
         else location.assign("/#importPage");
     }
 
+    async function afterMove() {
+        const legacy = lazySectionElement("cookbooks");
+        if (legacy) legacy.dataset.lazyLoaded = "";
+        window.recipeLibrary?.invalidate();
+        const top = scroller.scrollTop;
+        const id = current?.id;
+        browser?.remember();
+        await invalidate();
+        if (page.hidden || id !== current?.id) return;
+        scroller.scrollTop = top;
+        showRecipeQuantityUpdatedMessage("", "", "", "Recipes moved.");
+    }
+
     async function submit(control, url, values, method, message) {
         if (control.disabled) return;
         control.disabled = true;
@@ -388,22 +408,26 @@
             const group = element("details");
             group.open = !collapsed.has(name);
             group.ontoggle = () => {
+                // Setting the initial open state also queues a toggle event.
+                if (!group.isConnected || group.open === !collapsed.has(name)) return;
                 if (group.open) collapsed.delete(name);
                 else collapsed.add(name);
                 safeStorageSet(sessionStorage, sectionKey, JSON.stringify([...collapsed]));
+                if (!menu.hidden) selection.view();
             };
             group.append(element("summary", name + " · " + rows.length));
             for (const row of rows) {
                 const item = element("article");
+                const placeholder = () => find("#cbNoPhoto").content.cloneNode(true);
                 const photo = image(row);
                 if (photo) {
                     photo.sizes = "110px";
                     photo.loading = "lazy";
                     if (row.srcset) photo.srcset = row.srcset;
                     photo.src = row.image;
-                    photo.onerror = () => photo.remove();
+                    photo.onerror = () => photo.replaceWith(placeholder());
                     item.append(photo);
-                }
+                } else item.append(placeholder());
                 const body = element("div");
                 const title = element("a", row.name);
                 title.href = recipeEditPageUrl(row.url);
@@ -424,7 +448,7 @@
                 more.setAttribute("aria-label", "Actions for " + row.name);
                 end.append(more);
                 item.append(body, end);
-                membership.addActions(item, row);
+                addActions(item, row);
                 group.append(item);
             }
             menu.append(group);
@@ -476,9 +500,11 @@
         } else {
             counter.textContent = recipeCount(Number(detail.dataset.total));
         }
+        selection.view();
     }
 
     function showDetail() {
+        selection.enter(current);
         find(".cb-detail h2").textContent = current.name;
         find(".cb-tabs").hidden = !current.menu;
         const holder = find(".cb-recipes");
@@ -486,7 +512,7 @@
         find(".cb-menu").replaceChildren();
         holder.replaceChildren(find("#cbBrowser").content.cloneNode(true));
         browser = createMobileRecipeBrowser(holder.firstElementChild, {
-            id: current.id, actions: recipeActions, add: () => addRecipes(current), addActions: membership.addActions,
+            id: current.id, actions: recipeActions, add: () => addRecipes(current), addActions, results: selection.results,
             updateCount: count => {
                 detail.dataset.total = count;
                 if (!holder.hidden) counter.textContent = recipeCount(count);
@@ -512,6 +538,7 @@
         detail.hidden = true;
         try {
             const id = decodeURIComponent(rawId || "");
+            if (mode === "manage" || mode === "tools" || id !== current?.id) selection.leave();
             if ((mode === "manage" && id) || mode === "tools") {
                 await manage(id);
                 return;
@@ -520,6 +547,7 @@
                 pendingCards?.abort();
                 pendingCards = null;
                 library.hidden = false;
+                selection.enter(null);
                 current = data = null;
                 browser?.destroy();
                 browser = null;
@@ -582,6 +610,7 @@
             if (!page.hidden) browser.open();
         } catch (err) {
             if (ticket !== revision) return;
+            selection.leave();
             data = null;
             error.hidden = false;
             error.querySelector("p").textContent = "Couldn’t load this collection.";

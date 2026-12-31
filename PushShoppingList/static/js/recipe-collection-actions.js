@@ -1,5 +1,5 @@
 // One controller per collection, shared by every copy of a recipe across its views.
-window.RecipeCollectionActions = function (page, kind) {
+window.RecipeCollectionActions = function (page, kind, onStatus) {
     "use strict";
     const ui = window.RecipeMembership;
     const discovery = kind === "discovery";
@@ -70,6 +70,7 @@ window.RecipeCollectionActions = function (page, kind) {
         cancel();
         cache.clear();
         expired = true;
+        onStatus?.(true);
         // A review opened in the previous workspace cannot be applied here.
         if (dialog.open) dialog.close();
         const planner = document.querySelector("#libraryMealPlan[open]");
@@ -109,12 +110,34 @@ window.RecipeCollectionActions = function (page, kind) {
         request = null;
         for (const url of urls) {
             const value = states?.[url];
-            const ok = value === null || (value?.url && ui.valid(value.cart, value.meal_plan) &&
-                Number.isFinite(value.cart.quantity) && value.cart.quantity > 0 && typeof value.has_ingredients === "boolean");
+            const ok = value === null || valid(value);
             cache.set(url, ok ? {value, ready:true} : {value:cache.get(url)?.value, failed:true});
             slots.get(url)?.forEach(display);
         }
+        onStatus?.(false);
         queue();
+    }
+
+    function valid(value) {
+        return value?.url && ui.valid(value.cart, value.meal_plan) &&
+            Number.isFinite(value.cart.quantity) && value.cart.quantity > 0 && typeof value.has_ingredients === "boolean";
+    }
+
+    // A bulk review needs every selected recipe, including pages the observer has never seen.
+    async function verify(rows, cookbookId, signal) {
+        const chosen = new Map();
+        for (let i=0; i<rows.length; i+=24) {
+            const batch = rows.slice(i,i+24);
+            const result = await window.RecipeCardStatus.lookup(endpoint, viewer, batch.map(r=>r.url), signal, cookbookId);
+            if (signal.aborted || accountChanged(result.denied)) return;
+            for (const row of batch) {
+                const value = result.states?.[row.url];
+                if (value === null) throw new Error(row.name + " is no longer available here. Deselect it or refresh this cookbook.");
+                if (!valid(value)) throw new Error("Could not check every selected recipe. Try again.");
+                chosen.set(value.url, {...value, name:row.name, image:row.image, quantity:value.cart.quantity});
+            }
+        }
+        return [...chosen.values()];
     }
 
     function refresh() {
@@ -224,5 +247,6 @@ window.RecipeCollectionActions = function (page, kind) {
         button.setAttribute("aria-busy", "true");
         queue();
     }, {signal:lifetime.signal});
-    return {addActions, enter, refresh, hasChoices:url => cache.get(url)?.ready && cache.get(url).value?.has_choices};
+    return {addActions, enter, refresh, verify, status:url => cache.get(url)?.ready ? cache.get(url).value : undefined,
+        hasChoices:url => cache.get(url)?.ready && cache.get(url).value?.has_choices};
 };

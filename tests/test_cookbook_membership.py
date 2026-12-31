@@ -79,9 +79,54 @@ def test_cookbook_batch(collection, rules_app, monkeypatch):
     assert len(cart.call_args.args[0]) == len(URLS)
 
 
-def test_cookbook_actions(collection, rules_app):
+def test_cookbook_selection_scope(collection):
+    selected = {"urls": [URLS[0], URLS[4]], "cookbook_id": "supper"}
+    values = collection.post(API + "user-a", json=selected).json["recipes"]
+    assert values[URLS[0]]["url"] == URLS[0]
+    assert values[URLS[4]] is None
+    for destination in ("supper", "soups"):
+        response = collection.post("/api/cookbooks/move_recipes", data={
+            "source_cookbook_id": "supper", "cookbook_id": destination, "recipe_urls": selected["urls"]})
+        assert response.status_code == 400
+        assert collection.post(API + "user-a", json=selected).json["recipes"] == values
+
+
+def test_cookbook_move_keeps_menu_details_and_other_copies(collection, rules_app):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        catalog = books.load_cookbooks()
+        entry = books.find_cookbook(catalog, "supper")["recipes"][0]
+        alternate = dict(entry, menu_section="Lunch")
+        catalog["cookbooks"].append({"id": "cafe", "name": "Cafe", "recipes": [alternate]})
+        books.save_cookbooks(catalog)
+    form = {"source_cookbook_id": "supper", "cookbook_id": "soups", "recipe_urls": [URLS[0]]}
+    assert collection.post("/api/cookbooks/move_recipes", data=form).json["ok"]
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        updated = books.load_cookbooks()
+        assert entry not in books.find_cookbook(updated, "supper")["recipes"]
+        assert entry == books.find_cookbook(updated, "soups")["recipes"][-1]
+        assert alternate == books.find_cookbook(updated, "cafe")["recipes"][0]
+
+
+@pytest.mark.parametrize("scenario", ["cookbook_membership", "cookbook_selection"])
+def test_cookbook_actions(collection, rules_app, scenario):
+    if scenario == "cookbook_selection":
+        # Cross both the 16-card streaming and 50-card pagination boundaries.
+        with rules_app.test_request_context("/"):
+            session["user_id"] = "user-a"
+            catalog = books.load_cookbooks()
+            entries = []
+            for i in range(56):
+                url = f"https://example.com/menu{i}"
+                name = f"Vegetable soup {i}" if i < 53 else f"Salad {i}"
+                editor.save_recipe_output(url, {"source_url": url, "recipe_title": name,
+                    "ingredients": [{"ingredient": "potato", "quantity": "1", "unit": "piece"}]})
+                entries.append(dict(url=url, name=name))
+            catalog["cookbooks"].append({"id": "seasonal", "name": "Seasonal", "recipes": entries})
+            books.save_cookbooks(catalog)
     cookie = collection.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
-    script = Path(__file__).with_name("browser") / "cookbook_membership.cjs"
+    script = Path(__file__).with_name("browser") / (scenario + ".cjs")
     result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {
         "name": cookie.key, "value": cookie.value,
     })

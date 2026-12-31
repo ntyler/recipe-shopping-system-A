@@ -82,7 +82,7 @@ def card_membership(records, today):
     return result
 
 
-def collection_membership(user_id, links, today, *, include_library=False):
+def collection_membership(user_id, links, today, *, include_library=False, cookbook_id=None):
     """Search and Menus can also reference saved library recipes without a cookbook."""
     from .ingredient_option_service import substitution_rows
 
@@ -94,7 +94,11 @@ def collection_membership(user_id, links, today, *, include_library=False):
             requested[link] = None
     if not requested:
         return {}
-    catalog = books.cookbook_recipe_index()["records_by_key"]
+    index = books.cookbook_recipe_index()
+    catalog = index["records_by_key"]
+    if cookbook_id:
+        source = books.find_cookbook(index, cookbook_id)
+        catalog = {key_for(row["url"]): row for row in source["recipes"]} if source else {}
     current = {key_for(url): url for url in urls.load_recipe_urls()}
     records = {}
     for key in set(requested.values()):

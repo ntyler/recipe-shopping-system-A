@@ -207,8 +207,7 @@ window.recipeLibrary = (() => {
 
     function bindCardActions(container) {
         container.addEventListener("click", click);
-        container.addEventListener("keydown", menuKeys);
-        container.addEventListener("beforetoggle", positionMenu, true);
+        window.RecipeSelection.bindMenus(container, () => toolsTrigger);
     }
 
     const mobileToolbar = matchMedia("(max-width:1099px)");
@@ -1287,33 +1286,6 @@ window.recipeLibrary = (() => {
             default: return;
         }
         render();
-    }
-
-    // Native popovers provide Escape, outside-click dismissal and top-layer placement.
-    function positionMenu(event) {
-        const menu = event.target;
-        if (event.newState !== "open" || !menu.matches(".rl-menu")) return;
-        const trigger = (menu.id === "rl-tools" && toolsTrigger?.isConnected && toolsTrigger) ||
-            event.source || event.currentTarget.querySelector('[popovertarget="' + menu.id + '"]') || document.activeElement;
-        const rect = trigger.getBoundingClientRect();
-        const below = innerHeight - rect.bottom - 12;
-        const above = rect.top - 12;
-        const up = below < Math.min(410,above);
-        menu.style.maxHeight = Math.max(100,up ? above : below) + "px";
-        menu.style.top = up ? "auto" : rect.bottom + 4 + "px";
-        menu.style.bottom = up ? innerHeight - rect.top + 4 + "px" : "auto";
-        const width = window.visualViewport?.width || document.documentElement.clientWidth;
-        menu.style.width = Math.min(304,width - 16) + "px";
-        menu.style.left = Math.max(8,Math.min(width - 312,rect.right - 304)) + "px";
-        if (trigger.matches(":focus-visible")) requestAnimationFrame(() => menu.querySelector("button:not(:disabled),a")?.focus());
-    }
-
-    function menuKeys(event) {
-        const menu = event.target.closest(".rl-menu");
-        if (!menu || !["ArrowDown","ArrowUp"].includes(event.key)) return;
-        const items = [...menu.querySelectorAll("button:enabled, a, summary, input")].filter(el => el.getClientRects().length);
-        event.preventDefault();
-        items[(items.indexOf(event.target) + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
     }
 
     function canMove() {

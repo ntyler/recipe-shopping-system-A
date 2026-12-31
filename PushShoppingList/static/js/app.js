@@ -4340,11 +4340,11 @@ window.RecipeCardStatus = (() => {
         document.addEventListener("visibilitychange", () => { if (!document.hidden) check(); }, {signal});
     }
 
-    async function lookup(endpoint, viewer, urls, signal) {
+    async function lookup(endpoint, viewer, urls, signal, cookbookId) {
         window.syncAppLocalCalendarDate?.();
         const response = await fetch(endpoint + "?viewer_user_id=" + encodeURIComponent(viewer), {
             method:"POST", headers:{"Content-Type":"application/json"}, cache:"no-store",
-            signal, body:JSON.stringify({urls:[...urls]})
+            signal, body:JSON.stringify({urls:[...urls], cookbook_id:cookbookId})
         });
         if ([401,403].includes(response.status)) return {denied:true};
         return {states:response.ok ? (await response.json()).recipes : null};

@@ -157,7 +157,8 @@ function createMobileRecipeBrowser(root, cookbook) {
         const criteria = {...filters, query: searchText(filters.query || "")};
         const visible = records.filter(row => matches(row, criteria, favorites));
         if (order !== "original") visible.sort(compare);
-        collection.render(visible, resetScroll, loading, loading || resetScroll || !anchor ? null : restoreCard);
+        const pageRows = collection.render(visible, resetScroll, loading, loading || resetScroll || !anchor ? null : restoreCard);
+        cookbook.results(visible, pageRows || [], loading);
         if (!loading) cookbook.updateCount(visible.length);
         updateToolbar();
         if (loading) {
