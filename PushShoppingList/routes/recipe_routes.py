@@ -1578,6 +1578,10 @@ def recipe_discovery(job_id=None):
 
 def start_import_background_job(job_type, payload, total_items=0):
     payload = payload if isinstance(payload, dict) else {}
+    from PushShoppingList.services.job_service import import_payload_is_menu
+    if job_type == "menu-import" or (job_type == "doc-photo-import" and import_payload_is_menu(payload)):
+        from PushShoppingList.services.menu_completion import prepare_import
+        payload = prepare_import(payload)
     user_id = active_user_id()
     guest_session_id = active_guest_session_id()
     queue_name = queue_name_for_job(job_type, payload)
@@ -2211,7 +2215,7 @@ def commit_menu_import_result(
         if on_item_saved:
             on_item_saved(len(newly_created))
 
-    if new_recipe_entries:
+    if new_recipe_entries and context != "job-menu-media":
         _menu_progress(
             progress_callback,
             "Preparing recipe checklists",
@@ -2283,6 +2287,7 @@ def commit_menu_import_result(
                 "result": pdf_result,
             })
 
+    if new_recipe_entries:
         _menu_progress(
             progress_callback,
             "Categorizing new recipes",

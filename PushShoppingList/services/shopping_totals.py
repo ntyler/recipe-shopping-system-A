@@ -238,6 +238,26 @@ def _combination_reason(totals):
     return "Different preparations"
 
 
+def _shopping_measure(family, amount, units):
+    # Keep the original subtotals. Break large US measures into exact,
+    # convenient shopping amounts without changing the ingredient type.
+    if family == 1 and amount >= 16:
+        whole, remainder = divmod(amount, 16)
+        return f"{whole} lb" + (" + " + _compact(format_fraction(remainder)) + " oz" if remainder else "")
+    if family == 0 and amount >= 96:
+        cups, teaspoons = divmod(amount, 48)
+        if teaspoons % 6 == 0:
+            return _compact(_format("cup", amount / 48, ["cup"]))
+        spoons, rest = divmod(teaspoons, 3)
+        parts = [f"{cups} cups"]
+        if spoons:
+            parts.append(f"{spoons} tbsp")
+        if rest:
+            parts.append(_compact(format_fraction(rest)) + " tsp")
+        return " + ".join(parts)
+    return _compact(_format(family, amount, units))
+
+
 def summarize(name, sources, *, buckets=None):
     """Combine only compatible measurements and retain every contributing line."""
     details, parsed = [], []
@@ -336,11 +356,12 @@ def summarize(name, sources, *, buckets=None):
         # Different forms require consent. Only offer an exact conversion
         # within one unit family, and never hide an unknown remainder.
         families = {family for _, family, _ in totals}
-        if not partial and len(families) == 1:
+        if not partial and len(families) == 1 and not any(
+                re.search(r"\b(?:cooked|uncooked)\b", s, re.I) for s in lines):
             family = next(iter(families))
             amount = sum(n for n, _ in totals.values())
             units = [unit for _, group in totals.values() for unit in group]
-            result["combined_quantity"] = _compact(_format(family, amount, units))
+            result["combined_quantity"] = _shopping_measure(family, amount, units)
     if primary["status"] in ("partial", "review"):
         if any(s.get("amount_unspecified") for s in sources):
             result["missing_demand"] = True

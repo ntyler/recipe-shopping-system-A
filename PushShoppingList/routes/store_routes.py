@@ -40,7 +40,7 @@ def _store_save_response(settings):
         return redirect("/#store-options")
     if request.form.get("view") == "directory":
         return _directory_response(ok=True, **store_catalog(settings))
-    return jsonify(ok=True, logos=logos.logo_catalog(settings["stores"]), **clean_store_settings(settings))
+    return jsonify(ok=True, **logos.logo_catalog(settings["stores"]), **clean_store_settings(settings))
 
 
 def _check_viewer():
@@ -59,15 +59,18 @@ def stores_catalog():
 def store_logos():
     _check_viewer()
     settings = load_store_settings(include_credentials=False)
-    return _directory_response(logos=logos.logo_catalog(settings["stores"]))
+    return _directory_response(**logos.logo_catalog(settings["stores"]))
 
 
+@store_bp.get("/api/stores/logos/<ref>/original", defaults={"original": True})
 @store_bp.get("/api/stores/logos/<ref>")
-def store_logo(ref):
+def store_logo(ref, original=False):
     _check_viewer()
+    if original and not current_user_can_manage_stores():
+        abort(403)
     stores = load_store_settings(include_credentials=False)["stores"]
     try:
-        png = logos.read_logo(stores, ref)
+        png = logos.read_original(stores, ref) if original else logos.read_logo(stores, ref)
     except KeyError:
         abort(404)
     except (OSError, ValueError):
@@ -169,10 +172,12 @@ def add_store_route():
         return redirect("/#store-options")
 
     try:
-        png = logos.prepare_upload(request.files.get("store_logo"), cropped=request.form.get("logo_cropped") == "1")
+        edit = logos.prepare_edit(request.files, request.form)
+        if edit.base:
+            raise ValueError("Select a logo for the new store.")
+        settings = add_store(request.form, logo_edit=edit)
     except ValueError as error:
         return jsonify(ok=False, error=str(error)), 400
-    settings = add_store(request.form, logo_png=png)
     return _store_save_response(settings)
 
 
@@ -183,12 +188,14 @@ def update_store_route(store_key):
 
     if user and is_admin_user(user):
         try:
-            png = logos.prepare_upload(request.files.get("store_logo"), cropped=request.form.get("logo_cropped") == "1")
+            edit = logos.prepare_edit(request.files, request.form)
+            settings = update_store(store_key, request.form, logo_edit=edit)
         except ValueError as error:
             return jsonify(ok=False, error=str(error)), 400
-        settings = update_store(store_key, request.form, logo_png=png)
     else:
-        if request.files.get("store_logo") or request.form.get("reset_logo"):
+        if (request.files.get("store_logo") or request.files.get("store_logo_original")
+                or any(field in request.form for field in ("reset_logo", "remove_logo_background",
+                                                           "restore_logo", "logo_position", "logo_base"))):
             return forbidden_store_response("Only the administrator can change store logos.")
         settings = update_store_credentials(store_key, request.form)
     return _store_save_response(settings)

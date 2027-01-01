@@ -54,7 +54,10 @@ def update_recipe_quantity(url, quantity, *, local_only=False):
             recipe_data = load_saved_recipe_output(url)
         recipe_data = recipe_data_with_sql_requirements(url, recipe_data)
         selections = load_recipe_option_selections(url)
-        calculate = calculate_scaled_values_locally if local_only else calculate_scaled_recipe_values
+        # A linked cart must reflect the saved amounts exactly. Do not replace
+        # the deterministic projection with a second AI scaling pass.
+        linked = recipe_record.get("shopping_active") and recipe_record.get("shopping_source")
+        calculate = calculate_scaled_values_locally if local_only or linked else calculate_scaled_recipe_values
         scaled = calculate(recipe_data, quantity, selections)
     # Other cards may have saved into this same index during calculation.
     with SHOPPING_LIST_LOCK:
@@ -77,12 +80,15 @@ def update_recipe_quantity(url, quantity, *, local_only=False):
 
 
 def update_recipe_ingredient_quantity(url, ingredient_name, quantity, unit):
-    recipe_path, recipe_data = load_saved_recipe_output_with_path(url)
+    from copy import deepcopy
+    from . import recipe_edit_service as editor
+    previous = editor.load_recipe_output(url)
+    recipe_data = deepcopy(previous)
     ingredient_name = str(ingredient_name or "").strip()
     quantity = str(quantity or "").strip()
     unit = str(unit or "").strip()
 
-    if not recipe_path or not recipe_data or not ingredient_name:
+    if not recipe_data or not ingredient_name:
         return {
             "ok": False,
             "error": "Recipe ingredient not found.",
@@ -112,14 +118,14 @@ def update_recipe_ingredient_quantity(url, ingredient_name, quantity, unit):
             "error": "Recipe ingredient not found.",
         }
 
-    recipe_path.write_text(
-        json.dumps(recipe_data, indent=2, ensure_ascii=False),
-        encoding="utf-8",
-    )
-
+    # Update the authoritative requirements too. Writing the compatibility
+    # JSON alone left the cart reading the previous quantity from SQL.
+    recipe_data = editor.save_recipe_output_with_requirements(url, recipe_data, previous_recipe_data=previous)
     recipe_meta = load_recipe_ingredients().get(normalize_recipe_url_key(url), {})
     recipe_quantity = normalize_recipe_quantity(recipe_meta.get("quantity", 1))
-    scaled = update_recipe_quantity(url, recipe_quantity)
+    editor.update_recipe_ingredient_record(url, recipe_quantity, recipe_data, sync_master=False)
+    scaled = update_recipe_quantity(url, recipe_quantity, local_only=True)
+    editor.sync_meal_recipe_ingredients(url, recipe_data)
 
     return {
         "ok": True,

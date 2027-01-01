@@ -660,13 +660,36 @@ const base = process.argv[2];
         assert.ok(await page.locator(master).isChecked());
         assert.ok(!await page.locator(push).isChecked());
         await page.locator("[data-inbox-summary]").filter({hasText:/reminders are on/}).waitFor();
+        const lead = "[data-keep-reminder-hours]";
+        async function chooseTiming(device, hours, label) {
+            const saved = device.waitForResponse(res => res.url().includes("/account/notifications?") &&
+                res.request().method()==="POST" && res.ok());
+            const refreshed = device.waitForResponse(res => res.url() === base+"/api/notifications" &&
+                res.request().method()==="GET" && res.ok() &&
+                res.json().then(data => data.preferences?.some(p => p.key === "pantry_keep_history" &&
+                    p.description.startsWith(label + " before"))));
+            await device.locator(lead).selectOption(String(hours));
+            assert.deepEqual((await saved).request().postDataJSON(), {pantry_keep_reminder_hours:hours});
+            await device.locator(lead+'[data-saved="'+hours+'"]').waitFor();
+            assert.ok(await device.locator("[data-push-notifications-status]").isHidden());
+            assert.equal(await device.locator("[data-keep-timing-status]").textContent(), "Saved.");
+            const data = await (await refreshed).json();
+            return data.drawer.find(row => row.category === "pantry");
+        }
+        assert.equal(new URL(page.url()).hash, "#settingsNotificationsPanel");
+        assert.match(await page.title(), /Notifications/);
+        assert.equal(await page.locator(lead).inputValue(), "24");
+        assert.equal(await page.locator(lead+" option").count(), 8);
+        assert.equal(await chooseTiming(page,6,"6 hours"), undefined);
         await capture(page,"notification-settings");
+        if (screens) await page.locator(".notification-account").screenshot({path:screens+"/timing-desktop.png"});
         await page.locator("[data-open-phone-setup]").click();
         await page.locator("[data-phone-setup][open] [data-phone-code]").waitFor();
         await page.locator("[data-phone-setup] summary").click();
         await page.locator("[data-inbox-settings]").click();
         const dialog = page.locator("#noticePreferences");
         const choice = dialog.getByRole("switch",{name:"Pantry Undo & Redo"});
+        await dialog.getByText(/6 hours before Keep history/).waitFor();
         await choice.uncheck();
         await dialog.locator('[type="submit"]').click();
         await dialog.waitFor({state:"hidden"});
@@ -680,6 +703,8 @@ const base = process.argv[2];
         await phone.goto(base+"/#settingsNotificationsPanel");
         await phone.locator("[data-notifications-bound]").waitFor();
         await phone.locator(".keep-reminder-muted").waitFor();
+        assert.equal(await phone.locator(lead).inputValue(),"6");
+        assert.ok(await phone.locator(".notification-account").evaluate(el => el.scrollWidth <= el.clientWidth+1));
         assert.ok(!await phone.locator(master).isChecked());
         await phone.getByText("Push paused",{exact:true}).waitFor();
         await capture(phone,"notification-settings-mobile");
@@ -695,8 +720,14 @@ const base = process.argv[2];
         await phone.locator(".keep-reminder-muted").waitFor({state:"hidden"});
         await phone.locator(master).check();
         await phone.locator('[data-notifications-bound][aria-busy="false"]').waitFor();
+        const restored = await chooseTiming(phone,72,"3 days");
+        assert.equal(restored.unread, false);
+        await phone.locator(".notification-account").scrollIntoViewIfNeeded();
+        await capture(phone,"timing-mobile-full");
+        if (screens) await phone.locator(".notification-account").screenshot({path:screens+"/timing-mobile.png"});
         await page.reload();
         await page.locator(master+":checked").waitFor();
+        assert.equal(await page.locator(lead).inputValue(),"72");
         await page.locator("#notificationBell").click();
         await notice.waitFor();
         assert.ok(!await notice.locator("[data-notice-read]").count());

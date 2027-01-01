@@ -12,9 +12,7 @@ from flask import request
 from flask import send_file
 from flask import url_for
 
-from PushShoppingList.routes.recipe_routes import commit_menu_import_result
 from PushShoppingList.routes.recipe_routes import ensure_menu_recipe_serving_basis_estimate
-from PushShoppingList.routes.recipe_routes import menu_recipe_progress_payload
 from PushShoppingList.routes.recipe_routes import require_admin_for_menu_import
 from PushShoppingList.routes.recipe_routes import require_account_for_import
 from PushShoppingList.routes.recipe_routes import selected_import_cookbook_from_form
@@ -45,9 +43,6 @@ from PushShoppingList.services.menu_store_service import menu_pdf_logs_for_cookb
 from PushShoppingList.services.menu_store_service import selected_items_as_sections
 from PushShoppingList.services.menu_store_service import update_menu_fields
 from PushShoppingList.services.menu_store_service import upsert_menu_from_facts
-from PushShoppingList.services.recipe_extract_service import build_menu_extract_result_from_items
-from PushShoppingList.services.recipe_extract_service import resolve_menu_model
-from PushShoppingList.services.recipe_extract_service import resolve_menu_model_source
 from PushShoppingList.services.user_account_service import current_public_user
 
 
@@ -340,51 +335,22 @@ def menu_import_generate_route():
         )
 
     menu = menu_detail.get("menu", {})
-    source_url = menu.get("source_url") or menu.get("source_uploaded_file_path") or f"menu://{menu_id}"
-    result = build_menu_extract_result_from_items(
-        source_url,
-        sections,
-        source_name=menu.get("menu_title", ""),
-        source_type=menu.get("source_type", "imported_menu"),
-        extracted_text="",
-        diagnostics={
-            "staged_menu_import": True,
-            "restaurant_id": menu.get("restaurant_id", ""),
-            "menu_id": menu_id,
-            "selected_menu_item_count": len(item_ids),
-        },
-    )
-
-    cookbook = selected_cookbook_from_menu(menu_detail)
-    committed = commit_menu_import_result(
-        result,
-        cookbook,
-        context="staged-menu-import",
-    )
-    progress_items = [
-        menu_recipe_progress_payload(recipe_result)
-        for recipe_result in result.get("recipes", [])
-        if isinstance(recipe_result, dict)
-    ]
-
+    from PushShoppingList.routes.job_routes import create_and_enqueue
+    cookbook = selected_cookbook_from_menu(menu_detail) or {}
+    response, status = create_and_enqueue("menu-import", {
+        "urls": [menu.get("source_url") or f"menu://{menu_id}"],
+        "selected_menu_id": menu_id, "menu_item_ids": item_ids,
+        "extraction_mode": "menu_extract", "import_origin": "menus",
+        "cookbook_id": cookbook.get("id", ""), "cookbook_name": cookbook.get("name", ""),
+        "auto_generate_recipes": True,
+    }, total_items=sum(len(section["items"]) for section in sections))
     if wants_json_response():
-        return jsonify(with_openai_usage_dashboard({
-            **committed,
-            "menu_id": menu_id,
-            "progress_items": progress_items,
-        })), 200 if committed.get("ok") else 400
-
-    return render_template(
-        "menus/menu_recipe_progress.html",
-        **menu_template_context(
-            menu_detail=get_menu(menu_id),
-            generation_result=committed,
-            progress_items=progress_items,
-            selected_count=len(item_ids),
-            model_used=result.get("model_used") or resolve_menu_model(),
-            model_source=result.get("model_source") or resolve_menu_model_source(),
-        ),
-    ), 200 if committed.get("ok") else 400
+        return response, status
+    if status != 202:
+        return render_menu_preview(menu_detail, validation_message=response.get_json().get("error")
+                                   or "Could not start the menu import.", status_code=status)
+    flash("Menu import started. Follow progress in the notification bell.")
+    return redirect("/#importPage")
 
 
 @menu_bp.route("/menu-import/status/<job_id>", methods=["GET"])

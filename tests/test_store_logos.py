@@ -235,8 +235,91 @@ def test_manual_builtin_and_bad_uploads(admin, website):
     assert not website
 
 
+def test_background_removal_belongs_to_each_store(admin, website):
+    common = dict(ajax="1", homepage_url="https://grocer.org")
+    admin.post("/add_store", data=dict(common, store_label="North Market", remove_logo_background="0"))
+    result = admin.post("/add_store", data=dict(common, store_label="South")).json
+    assert result["logos"]["north_market"] == result["logos"]["south"]
+    assert result["logo_background_removal"] == {"north_market": False, "north market": False}
+    update = "/update_store/north_market"
+    result = admin.post(update, data=dict(ajax="1", store_label="New North")).json
+    prefs = {"north_market": False, "new north": False}
+    assert result["logo_background_removal"] == prefs
+    for url in ("/api/stores/logos", "/api/stores/catalog"):
+        assert admin.get(url).json["logo_background_removal"] == prefs
+    assert admin.post(update, data=dict(ajax="1", remove_logo_background="1")).json[
+        "logo_background_removal"]["north_market"] is True
+    result = admin.post("/update_store/aldi", data=dict(ajax="1", remove_logo_background="0")).json
+    assert result["logo_background_removal"]["aldi"] is False
+    sign_in(admin, "user-b")
+    assert not admin.get("/api/stores/logos").json["logo_background_removal"]
+
+
+def test_recrop_restore_and_replace_preserve_only_the_current_source(admin, tmp_path):
+    url = "/update_store/aldi"
+    endpoint = "/api/stores/logos/"
+    source = padded_artwork() + b"private metadata"
+    crop = padded_artwork(size=(256, 150))
+    position = dict(zoom=175, x=31.5, y=-8)
+
+    def recrop(**extra):
+        return admin.post(url, data=dict(ajax="1", logo_position=json.dumps(position), logo_cropped="1",
+                                         store_logo=(BytesIO(crop), "card.png"), **extra))
+
+    first = recrop(store_logo_original=(BytesIO(source), "full.png")).json
+    ref = first["logos"]["aldi"]
+    assert first["logo_crops"]["aldi"] == dict(position, builtin=False)
+    original = admin.get(endpoint + ref + "/original")
+    assert original.cache_control.private and original.cache_control.no_store
+    assert Image.open(BytesIO(original.data)).size == (1200, 900)
+    assert b"private metadata" not in original.data
+    assert admin.get(endpoint + ref + "/original?viewer_user_id=user-b").status_code == 403
+    sign_in(admin, "user-b")
+    assert admin.get(endpoint + ref + "/original").status_code == 403
+    sign_in(admin, "user-a")
+
+    second = recrop(logo_base=ref).json["logos"]["aldi"]
+    assert second != ref and admin.get(endpoint + ref + "/original").status_code == 404
+    assert admin.get(endpoint + second + "/original").data == original.data
+    assert recrop(logo_base=ref).status_code == 400  # Stale open editor.
+    assert recrop(store_logo_original=(BytesIO(b"invalid"), "bad.png")).status_code == 400
+    restored = admin.post(url, data=dict(ajax="1", restore_logo="1", logo_base=second)).json
+    assert "aldi" not in restored["logo_crops"]
+    saved = endpoint + restored["logos"]["aldi"]
+    assert Image.open(BytesIO(admin.get(saved).data)).size == (140, 60)
+    assert admin.get(saved + "/original").data == original.data
+    assert admin.get(endpoint + second).status_code == 404
+    replacement = admin.post(url, data=dict(ajax="1", store_logo=(BytesIO(artwork()), "new.png"))).json
+    assert admin.get(saved + "/original").status_code == 404
+    originals = data_dir(tmp_path) / "store-logo-originals"
+    assert [p.stem for p in originals.glob("*.png")] == [replacement["logos"]["aldi"]]
+    admin.post(url, data=dict(ajax="1", reset_logo="1"))
+    assert not list(originals.glob("*.png"))
+
+
+def test_auto_logo_crop_keeps_source_across_link_changes(admin, website, tmp_path):
+    result = admin.post("/add_store", data=dict(ajax="1", store_label="Market", homepage_url="https://grocer.org")).json
+    ref = result["logos"]["market"]
+    endpoint = "/api/stores/logos/"
+    admin.get(endpoint + ref)
+    original = admin.get(endpoint + ref + "/original").data
+    assert Image.open(BytesIO(original)).size == (360, 210)
+    result = admin.post("/update_store/market", data=dict(
+        ajax="1", homepage_url="https://fresh.org", logo_base=ref, logo_position='{"zoom":120,"x":0,"y":0}',
+        store_logo=(BytesIO(padded_artwork(size=(256, 150))), "card.png"))).json
+    active = result["logos"]["market"]
+    assert admin.get(endpoint + active + "/original").data == original
+    assert website == ["https://grocer.org/", "https://grocer.org/brand.png"]
+    admin.post("/delete_store/market", data=dict(ajax="1"))
+    assert admin.get(endpoint + active + "/original").status_code == 404
+    for folder in ("store-logo-originals", "store-logo-uploads"):
+        assert not list((data_dir(tmp_path) / folder).glob("*"))
+
+
 def test_credential_editor_cannot_set_or_clear_upload(viewer):
-    for fields in (dict(store_logo=(BytesIO(artwork()), "mark.png")), dict(reset_logo="1")):
+    for fields in (dict(store_logo=(BytesIO(artwork()), "mark.png")), dict(reset_logo="1"),
+                   dict(remove_logo_background="0"), dict(restore_logo="1"),
+                   dict(store_logo_original=(BytesIO(artwork()), "source.png"))):
         assert viewer.post("/update_store/aldi", data=dict(ajax="1", **fields)).status_code == 403
     assert "aldi" not in viewer.get("/api/stores/logos").json["logos"]
 
@@ -266,6 +349,7 @@ def test_failed_replacement_keeps_original_upload(admin, tmp_path, monkeypatch):
         replace()
     assert admin.get("/api/stores/logos/" + ref).status_code == 200
     assert [path.stem for path in (data_dir(tmp_path) / "store-logo-uploads").glob("*")] == [ref]
+    assert [path.stem for path in (data_dir(tmp_path) / "store-logo-originals").glob("*")] == [ref]
 
 
 def test_structured_logo_and_icon_fallback(monkeypatch):
@@ -292,6 +376,15 @@ def test_only_public_sites(monkeypatch):
     assert logos._read("http://shop.org/", time.monotonic()+1) is None
 
 
+def logo_on_paper():
+    # The near-white corners remain after rectangular margin trimming.
+    image = Image.new("RGB", (240, 180), "#fafbff")
+    image.paste("#358650", (45, 29, 165, 89))
+    image.paste("#358650", (35, 39, 175, 79))
+    image.paste("white", (70, 41, 140, 77))
+    return logos._png(image)
+
+
 def test_logo_browser(admin, rules_app, website, tmp_path):
     path = data_dir(tmp_path) / "store_settings.json"
     saved = json.loads(path.read_text(encoding="utf8"))
@@ -303,7 +396,7 @@ def test_logo_browser(admin, rules_app, website, tmp_path):
     report = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})",
                          dict(cookie=dict(name=cookie.key, value=cookie.value),
                               logo=base64.b64encode(artwork()).decode("ascii"),
-                              padded=base64.b64encode(padded_artwork(size=(240, 180))).decode("ascii")))
+                              padded=base64.b64encode(logo_on_paper()).decode("ascii")))
     assert report["errors"] == []
     assert website == ["https://fresh.org/", "https://fresh.org/icon.png",
                        "https://grocer.org/", "https://grocer.org/brand.png"]

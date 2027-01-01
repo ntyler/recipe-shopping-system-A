@@ -54,6 +54,22 @@ def test_notification_changes_are_partial_and_account_scoped(rules_app):
     assert guest.get(url, headers={"Accept": "application/json"}).status_code in (401, 403)
 
 
+def test_keep_reminder_time_is_validated_and_account_scoped(rules_app):
+    first, second = signed_in(rules_app), signed_in(rules_app)
+    url = "/account/notifications?viewer_user_id=user-a"
+    key = "pantry_keep_reminder_hours"
+    assert first.get(url).json["user"][key] == 24
+    for hours in (1, 6, 12, 24, 48, 72, 168, 336):
+        assert first.post(url, json={key: hours}).json["user"][key] == hours
+    for invalid in (None, False, True, 0, -1, 25, 720, "6", 1.0, [], {}):
+        assert first.post(url, json={key: invalid}).status_code == 400
+    saved = second.post(url, json={"preferences": {"pantry_keep_history": True}}).json["user"]
+    assert saved[key] == 336 and second.get(url).json["user"][key] == 336
+    other = signed_in(rules_app, "user-b")
+    assert other.post(url, json={key: 1}).status_code == 403
+    assert other.get("/account/notifications?viewer_user_id=user-b").json["user"][key] == 24
+
+
 def test_global_pause_keeps_individual_choices_and_schedules(rules_app):
     first, second = signed_in(rules_app), signed_in(rules_app)
     url = "/account/notifications?viewer_user_id=user-a"
@@ -78,6 +94,15 @@ def test_notification_sync_between_browsers(rules_app, monkeypatch, firebase_web
     monkeypatch.setenv("OPENAI_API_KEY", "")
     monkeypatch.setattr(accounts, "WEB_PUSH_PUBLIC_KEY", "AQID")
     monkeypatch.setattr(accounts, "generate_ntfy_topic", lambda: "shopping-user-sample-only-notifications-qa")
+    # Exercise the real custom-test route and history without contacting ntfy.
+    attempts = []
+
+    def publish(*args):
+        attempts.append(args)
+        if len(attempts) == 3:
+            raise RuntimeError("Simulated rejection")
+
+    monkeypatch.setattr(accounts, "_publish_push", publish)
     accounts.update_notification_settings("user-a", enabled=True)
     cookie = signed_in(rules_app).get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
     scenario = Path(__file__).with_name("browser") / "notification_settings_sync.cjs"
@@ -85,3 +110,4 @@ def test_notification_sync_between_browsers(rules_app, monkeypatch, firebase_web
         "name": cookie.key, "value": cookie.value,
     })
     assert report["errors"] == []
+    assert len(attempts) == 4 and attempts[2] == attempts[3]

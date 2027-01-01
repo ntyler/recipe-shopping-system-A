@@ -136,7 +136,11 @@ window.PurchaseSpending = function PurchaseSpending({root,esc,icon,storeMark,loc
         const date=day.format(new Date(row.date+'T12:00:00'));
         const name=byStore?date:row.name;
         const note=byStore?(row.receipt?'Receipt total':'Recorded items'):`${row.store} · ${date}`;
-        return `<li><span>${esc(name)}<small>${esc(note)}</small></span><strong>${money(row.amount)}</strong></li>`;
+        const label=byStore?`View purchase at ${row.store}, ${date}, ${note}`:`View purchase for ${name}, ${note}`;
+        return `<li><button type="button" data-ph="open-purchase" data-id="${esc(row.group)}"
+            ${row.uid?`data-line="${esc(row.uid)}"`:''} aria-label="${esc(label)}, ${money(row.amount)}">
+            <span>${esc(name)}<small>${esc(note)}</small></span><strong>${money(row.amount)}</strong>
+            ${icon('next')}</button></li>`;
     }
     function byStore(rows) {
         const total=sum(rows);
@@ -154,7 +158,7 @@ window.PurchaseSpending = function PurchaseSpending({root,esc,icon,storeMark,loc
         return `<section class="sp-panel sp-stores"><h3>By store</h3>${stores}</section>`;
     }
     function byCategory(rows) {
-        const items=rows.flatMap(r=>r.items.map(item=>({...item,date:r.date,store:r.store})));
+        const items=rows.flatMap(r=>r.items.map(item=>({...item,group:r.group,date:r.date,store:r.store})));
         const categories=ranking(items,'category');
         const positive=sum(categories.filter(c=>c.amount>0));
         const colors=['var(--ph-green)','#51adf1','#f4b75a','#ae91ed','#f38186','#46cbca','#e998cb','#94c969'];

@@ -1329,6 +1329,7 @@ def shell_context(active_public_user=None):
         "receipts_css_version": static_asset_version("css/pantry-receipts.css"),
         "settings_css_version": static_asset_version("css/settings-workspace.css"),
         "settings_js_version": static_asset_version("js/settings-workspace.js"),
+        "receipt_storage_js_version": static_asset_version("js/receipt-storage.js"),
         "tickets_js_version": static_asset_version("js/feedback-tickets.js"),
         "management_js_version": static_asset_version("js/user-management.js"),
         "management_css_version": static_asset_version("css/user-management.css"),

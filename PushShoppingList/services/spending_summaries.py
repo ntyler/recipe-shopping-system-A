@@ -8,7 +8,7 @@ from . import biweekly_spending, custom_schedules, custom_spending, daily_spendi
 from . import quarterly_spending, semiannual_spending, weekly_spending, yearly_spending
 from . import user_account_service as accounts
 from .file_lock_service import process_lock
-from .storage_service import workspace_data_root
+from .storage_service import user_data_root
 
 
 CALENDAR_MONTHS = {
@@ -144,14 +144,18 @@ def due(report, user, now, entry=None):
     return target
 
 
+def delivery_lock(uid, report, timeout_seconds=12):
+    path = user_data_root(uid) / ".locks" / (report.PREFERENCE.replace("_", "-") + ".guard")
+    return process_lock(path, timeout_seconds=timeout_seconds)
+
+
 def _deliver(app, uid, report, now, custom_id=None):
     from .budget_push import account_context
     with account_context(app, uid) as viewer:
         if not viewer:
             return
         # Recheck after taking the workspace lock in case another process sent it.
-        lock = workspace_data_root() / ".locks" / (report.PREFERENCE.replace("_", "-") + ".guard")
-        with process_lock(lock, timeout_seconds=12):
+        with delivery_lock(uid, report):
             user = accounts.find_user_by_id(uid)
             if not user:
                 return
@@ -169,7 +173,7 @@ def _deliver(app, uid, report, now, custom_id=None):
                 schedule = user[report.PREFERENCE + "_schedule"]
                 message = report.build(day)
             result = accounts.send_user_notification(
-                uid, title, message, preference_key=report.PREFERENCE, tags="shopping_cart",
+                uid, title, message, preference_key=report.PREFERENCE, tags=accounts.SPENDING_PUSH_TAGS,
                 summary_delivery=(schedule, day.isoformat()), custom_entry=entry)
             if not result.get("ok") and not result.get("skipped"):
                 app.logger.warning("%s delivery failed. Will retry on the next check.", report.PREFERENCE)

@@ -4,7 +4,11 @@ const path = require('node:path');
 
 module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
     const audit = {title:await page.title(),url:page.url(),errors};
-    page.on('console',m=>{if (['error','warning'].includes(m.type())) errors.push(m.text());});
+    page.on('console',m=>{
+        if (estimates==='network' && m.location().url.includes('/api/shopping/estimates?') &&
+            m.text().includes('net::ERR_CONNECTION_RESET')) return;
+        if (['error','warning'].includes(m.type())) errors.push(m.text());
+    });
     page.on('response',r=>{if (r.status()>=400) errors.push(r.status()+' '+r.url());});
     const drawer = '#shopCart', full='#sectionView', saved='#mealPlanShoppingListsDialog';
     const editor = page.locator('#shoppingReview[open]');
@@ -125,6 +129,105 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
         await shot('review-small');
         return;
     }
+    if (estimates==='confidence') {
+        await button(drawer,8).click();
+        const scope=editor.getByRole('combobox',{name:'Filter review results'});
+        await action(editor,'Deep AI review (8)');
+        await editor.getByText(/4 suggested · 4 without suggestions/).waitFor();
+        assert.equal(await editor.locator('[data-choice]').count(),0);
+        await action(editor,'Select high & medium (3)');
+        assert.equal(await editor.locator('[data-choice=accept]').count(),3);
+        assert.equal(await card('Lemon').getAttribute('data-choice'),null);
+        await action(editor,'Deselect estimates');
+        await scope.selectOption('high');
+        await card('Evaporated milk').getByText('8 cups',{exact:true}).waitFor();
+        await scope.selectOption('medium');
+        assert.equal(await editor.locator('section:visible').count(),2);
+        await expand('Red bell pepper');
+        await card('Red bell pepper').getByText('4 each',{exact:true}).waitFor();
+        if(output) await editor.screenshot({path:path.join(output,'confidence.png')});
+        await scope.selectOption('combine');
+        await card('Lemon juice').getByRole('button',{name:'Combine · 9 tbsp'}).waitFor();
+        await scope.selectOption('manual');
+        await card('Potato').getByText(/Confirm its unit first/).waitFor();
+        await scope.selectOption('cleanup');
+        await size(390,844);
+        await expand('Water OR fish stock');
+        await action(card('Water OR fish stock'),'fish stock');
+        assert.equal(await card('Water OR fish stock').locator('[data-replacement]').inputValue(),'fish stock');
+        for (const width of [390,320]) {
+            await size(width,width===390?844:680);
+            assert.ok(await editor.evaluate(d=>[d,...d.querySelectorAll('header,.st-body,.st-cleanup,footer')]
+                .every(el=>el.scrollWidth<=el.clientWidth+1)));
+            if(output) await editor.screenshot({path:path.join(output,'cleanup-'+width+'.png')});
+        }
+        await action(card('Water OR fish stock'),'Save name on this list');
+        await editor.getByText('Name corrected on this list.').waitFor();
+        await page.locator('.eh-notice button').filter({hasText:'Undo'}).click();
+        await card('Water OR fish stock').waitFor();
+        return;
+    }
+    if (estimates==='network') {
+        // Drop connections before the API receives them. Chromium rejects fetch()
+        // with a TypeError, a different path from a JSON error returned by Flask.
+        const failures=[], requests=[];
+        page.on('requestfailed',r=>{
+            if (r.url().includes('/api/shopping/estimates?')) failures.push(r.failure().errorText);
+        });
+        let quick=0, deep=0, stalled;
+        await page.route('**/api/shopping/estimates?*',route=>{
+            const body=route.request().postDataJSON();
+            requests.push(body.action);
+            if ((body.action==='suggest' && ++quick===1) || (body.action==='deep_suggest' && ++deep===2))
+                return route.abort('connectionreset');
+            if (body.action==='suggest' && quick===2) {
+                stalled=route;
+                return;
+            }
+            return route.fallback();
+        });
+        await button(drawer,169).click();
+        await editor.getByRole('heading',{name:'Review quantities'}).waitFor();
+        assert.deepEqual(requests,[]);
+        await action(editor,'AI suggestions');
+        const alert=editor.locator('header [role=alert]');
+        await alert.getByRole('button',{name:'Retry'}).waitFor();
+        assert.doesNotMatch(await alert.innerText(),/failed to fetch/i);
+        await expand('Lemon-lime soda');
+        await action(card('Lemon-lime soda'),'Set shopping total');
+        const manual=card('Lemon-lime soda').locator('[data-unit-amount]');
+        await manual.fill('4 bottles');
+        // Exercise the actual client deadline without a one-minute pause.
+        await page.clock.install();
+        const sent=page.waitForRequest('**/api/shopping/estimates?*');
+        await action(alert,'Retry');
+        await sent;
+        await alert.waitFor({state:'hidden'});
+        await page.clock.fastForward(61000);
+        await alert.getByRole('button',{name:'Retry'}).waitFor();
+        assert.match(await alert.innerText(),/timed out.*still enter quantities/i);
+        assert.equal(await manual.inputValue(),'4 bottles');
+        await stalled.fulfill({json:{ok:false,error:'Late response'}});
+        await action(alert,'Retry');
+        await editor.getByText(/1 suggested/).waitFor();
+        assert.ok(await alert.isHidden());
+        await expand('Yellow onion');
+        await action(card('Yellow onion'),'Skip');
+        await action(editor,'Deep AI review (166)');
+        await alert.waitFor();
+        assert.doesNotMatch(await alert.innerText(),/failed to fetch/i);
+        assert.equal(await editor.locator('[data-edit=accept]').count(),13);
+        await action(editor,'Deep AI review (154)');
+        await editor.getByText(/167 suggested/).waitFor({timeout:90000});
+        assert.equal(await editor.locator('[data-edit=accept]').count(),167);
+        assert.equal(await manual.inputValue(),'4 bottles');
+        assert.equal(await card('Yellow onion').getAttribute('data-choice'),'skip');
+        assert.ok(await alert.isHidden());
+        assert.deepEqual(failures.filter(e=>e!=='net::ERR_ABORTED'),['net::ERR_CONNECTION_RESET','net::ERR_CONNECTION_RESET']);
+        assert.equal(quick,3);
+        assert.equal(deep,15);
+        return;
+    }
     if (estimates==='deep') {
         assert.ok(audit.title && new URL(audit.url).pathname==='/recipe/edit');
         assert.equal(await page.locator('vite-error-overlay,nextjs-portal').count(),0);
@@ -145,14 +248,14 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
             return route.fallback();
         });
         await action(editor,'Deep AI review (14)');
-        await editor.getByText('AI review interrupted.').waitFor();
+        await editor.locator('header [role=alert]').filter({hasText:'AI review interrupted.'}).waitFor();
         assert.equal(await editor.locator('[data-edit=accept]').count(),12);
         await action(editor,'Deep AI review (2)');
         await editor.getByText(/14 suggested/).waitFor();
         assert.equal(await editor.locator('[data-edit=accept]').count(),14);
         assert.equal(await editor.locator('[data-choice=accept]').count(),0);
         await expand('Squash C');
-        await card('Squash C').getByText(/Low confidence/).waitFor();
+        await card('Squash C').locator('.st-confidence').filter({hasText:/Low confidence/}).waitFor();
         assert.equal(await editor.locator('.st-selection').filter({hasText:'Rough estimate'}).count(),14);
         for (const width of [1920,390]) {
             await size(width,width===390?844:1080);
@@ -160,11 +263,19 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
                 .every(el=>el.scrollWidth<=el.clientWidth+1) && d.getBoundingClientRect().bottom<=innerHeight));
             if(output) await editor.screenshot({path:path.join(output,'deep-'+width+'.png')});
         }
-        await action(editor,'Select suggestions (14)');
+        const scope=editor.getByRole('combobox',{name:'Filter review results'});
+        assert.ok(await editor.locator('[data-edit=select-suggestions]').isHidden());
+        await scope.selectOption('low');
+        assert.equal(await editor.locator('section:visible').count(),14);
+        await action(editor,'Select low confidence (14)');
         assert.equal(await editor.locator('[data-choice=accept]').count(),14);
         await action(editor,'Deselect estimates');
         assert.equal(await editor.locator('[data-choice=accept]').count(),0);
-        await action(editor,'Select suggestions (14)');
+        await action(editor,'Select low confidence (14)');
+        await scope.selectOption('pending');
+        assert.equal(await editor.locator('section:visible').count(),2);
+        assert.equal(await editor.locator('.st-next span').innerText(),'1 selected');
+        await scope.selectOption('all');
         assert.equal(await card('Squash A').locator('[data-unit-amount]').inputValue(),'5 each');
         assert.equal(await card('Squash B').getAttribute('data-choice'),'skip');
         await save('Apply selected');

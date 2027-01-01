@@ -156,10 +156,10 @@
         node.append(img);
         img.src = urls.shift();
     }
-    function render(node, {matches, stale}) {
+    function render(node, {matches, stale, image}) {
         if (!node.isConnected) return;
         const {imName:name, imMode:mode='name'} = node.dataset;
-        if (mode==='image') return renderImage(node, !stale && matches.length===1 ? matches[0] : null);
+        if (mode==='image') return renderImage(node, stale ? null : image || (matches.length===1 ? matches[0] : null));
         const label = mode==='name' ? node.textContent : mode==='action' ? 'Open master ingredient' : '';
         let control;
         if (mode==='link') {

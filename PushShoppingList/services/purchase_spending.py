@@ -65,7 +65,8 @@ def records(groups):
             merchant = store if total is not None else line.get("store") or store
             key = _store_key(merchant)
             merchants.setdefault(key, merchant)
-            priced[unit, key].append(dict(name=line["name"], category=_category(line), amount=amount))
+            priced[unit, key].append(dict(uid=line.get("uid"), name=line["name"],
+                                          category=_category(line), amount=amount))
         if total is not None:
             items = priced[currency, base["storeKey"]]
             diff = total - sum(item["amount"] for item in items)

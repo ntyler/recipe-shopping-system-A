@@ -394,6 +394,8 @@ def include_current_amounts(rows, *, document=None, editing=False, only=None, in
     project(rows, "current", document if document is not None else plans.load_shopping_plans(), editing=editing)
     if not editing:
         shopping_totals.format_additions(rows)
+        from .shopping_origin_history import annotate
+        annotate(rows, projection)
 
 
 def full_list_groups(items, item_state, *, amounts=False):

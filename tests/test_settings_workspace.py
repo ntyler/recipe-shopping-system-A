@@ -64,9 +64,10 @@ def test_notification_and_feedback_settings(rules_app, tmp_path, monkeypatch, fi
     assert 'id="accountPushNotificationsPanel"' not in guest_page
 
     scenario = Path(__file__).with_name("browser") / "settings_contact.cjs"
+    screens = os.getenv("SETTINGS_CONTACT_QA")
     report = run_browser(rules_app, f"require({json.dumps(str(scenario.resolve()))})", {
-        "cookies": cookies, "screens": os.getenv("SETTINGS_CONTACT_QA"),
-    })
+        "cookies": cookies, "screens": screens,
+    }, timeout=360 if screens else 180)
     assert report["errors"] == []
     assert report["flashes"] == 0
     tickets = feedback.load_feedback_payload()["feedback"]

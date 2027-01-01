@@ -177,8 +177,21 @@
                 <details><summary>Menu details {{ icon('down') }}</summary>
                     <label>Restaurant<input data-field="restaurant" maxlength="100"></label>
                     <label>Menu title<input data-field="title" maxlength="80"></label>
+                    <label>Cuisine line<input data-field="cuisine" maxlength="140"></label>
+                    <label>Address<input data-field="address" maxlength="180"></label>
+                    <label>Phone<input type="tel" data-field="phone" maxlength="60"></label>
                     <label><input data-field="prices" type="checkbox"> Show prices</label>
                     <label><input data-field="descriptions" type="checkbox"> Show descriptions</label>
+                </details>
+                <details id="msCategories">
+                    <summary>Section notes &amp; photos {{ icon('down') }}</summary>
+                    <label>Menu section<select id="msCategory"></select></label>
+                    <label>Ordering notes<textarea rows="4" id="msNote" maxlength="900" placeholder="Broth choices, add-ons or serving times"></textarea></label>
+                    <img id="msSectionImage" hidden alt="Section photo">
+                    {% if current_user and current_user.is_admin %}
+                    <label>Section photo<input type="file" id="msSectionUpload" accept="image/png,image/jpeg,image/webp"></label>
+                    {% endif %}
+                    <button id="msDropImage" hidden type="button">Remove photo</button>
                 </details>
                 <details><summary>Dishes {{ icon('down') }}</summary>
                     <button id="msAdd">{{ icon('plus') }} Add from cookbook</button>
@@ -251,6 +264,9 @@
         <div class="ms-row"><h2 id="msDishTitle">Edit dish</h2>{{ close_button() }}</div>
         <label>Cookbook recipe<select name="recipe"></select></label><a id="msRecipe" target="_blank" rel="noopener">Open recipe {{ icon('next') }}</a>
         <label>Dish name<input name="dish" maxlength="160" required></label>
+        <label>Menu code or prefix<input name="code" maxlength="24" placeholder="R1, LE5 or Kids"></label>
+        <label><input type="checkbox" name="spicy"> Show chili marker</label>
+        <label><input type="checkbox" name="breakBefore"> Start a new group before this dish</label>
         <label>Section<input name="section" list="msSections" maxlength="100" required></label><datalist id="msSections"></datalist>
         <label>Description<textarea name="description" rows="3" maxlength="500"></textarea></label>
         <label>Price<input name="price" maxlength="60"></label>

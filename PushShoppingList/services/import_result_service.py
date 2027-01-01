@@ -43,12 +43,24 @@ def import_summary(job):
         details.append(f'{result["linked_count"]} linked')
     if result.get("photo_count"):
         details.append(f'{result["photo_count"]} restaurant photos')
+    if result.get("finish_menu"):
+        for field, noun, action in (("recipe_inference_completed", "recipe", " ready"),
+                                    ("nutrition_completed", "nutrition estimate", ""),
+                                    ("images_generated", "image", " generated"),
+                                    ("pdfs_completed", "PDF", " published")):
+            count = result.get(field)
+            if count:
+                details.append(f"{count} {noun}{'' if count == 1 else 's'}{action}")
     if result.get("missing_images"):
         details.append(f'{result["missing_images"]} missing images')
     if duplicates:
         details.append(f"{duplicates} already imported" if not images else f"{duplicates} skipped")
     if failed or outcome == "partial":
-        details.append(f"{failed or 1} failed")
+        if result.get("finish_menu"):
+            details.append(f"{failed or 1} {'need' if failed > 1 else 'needs'} attention")
+            details.extend(result.get("incomplete_stages") or [])
+        else:
+            details.append(f"{failed or 1} failed")
     description = " · ".join(filter(None, [name, *details]))
     return dict(origin=data.get("import_origin"), cookbook_id=book, cookbook_name=name,
                 menu=menu, outcome=outcome, saved=saved, failed=failed, sections=sections,
@@ -74,6 +86,12 @@ def finished_imports(uid):
                            'linked_count', json_extract(result_payload, '$.linked_count'),
                            'missing_images', json_extract(result_payload, '$.missing_images'),
                            'photo_count', json_extract(result_payload, '$.photo_count'),
+                           'finish_menu', json_extract(result_payload, '$.finish_menu'),
+                           'incomplete_stages', json_extract(result_payload, '$.incomplete_stages'),
+                           'recipe_inference_completed', json_extract(result_payload, '$.recipe_inference_completed'),
+                           'nutrition_completed', json_extract(result_payload, '$.nutrition_completed'),
+                           'images_generated', json_extract(result_payload, '$.images_generated'),
+                           'pdfs_completed', json_extract(result_payload, '$.pdfs_completed'),
                            'auto_enrich', json_extract(result_payload, '$.auto_enrich'),
                            'generate_dish_images', json_extract(result_payload, '$.generate_dish_images'),
                            'partial_failure', json_extract(result_payload, '$.partial_failure'),

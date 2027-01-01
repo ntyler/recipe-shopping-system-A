@@ -241,6 +241,11 @@ def lock(area, restoring=False):
             stack.enter_context(plans.SHOPPING_PLAN_LOCK)
         elif area in ("planner", "family"):
             from .meal_plan_service import MEAL_PLAN_LOCK
+            if not restoring and request.endpoint in (
+                "main_bp.delete_meal_plan_entry_route", "main_bp.delete_meal_prep_batch_route",
+                "main_bp.update_meal_plan_ingredient_options_route", "main_bp.saved_meal_plan_route"
+            ):
+                stack.enter_context(lock("shopping"))
             if not restoring and request.endpoint == "main_bp.add_meal_prep_batches_route":
                 body = request.get_json(silent=True)
                 if isinstance(body, dict) and body.get("library_action") and body.get("cart"):

@@ -33,7 +33,7 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
     const insights=window.PurchaseInsights?.create({esc,icon,photo,day,money,selected});
     const overview=get('.ph-spending');
     const spending=window.PurchaseSpending({root:overview,esc,icon,storeMark,locale});
-    let mode='trips', activeProduct, productList=[], preferredProduct, focusTrip;
+    let mode='trips', activeProduct, productList=[], preferredProduct, focusTrip, spendingRow;
     function switchView(next,id) {
         mode=next;
         panes.dataset.mode=mode;
@@ -44,10 +44,15 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         overview.hidden=!showingSpend;
         if (showingSpend) {
             panes.hidden=notice.hidden=true;
+            // Keep the expanded store, its filters and scroll position on a direct return.
+            if (spendingRow) {
+                spendingRow.focus();
+                spendingRow=null;
+                return;
+            }
             return spending.open(store.value,month.value);
         }
         trips.setAttribute('aria-label',mode==='prices'?'Products':'Shopping trips and receipts');
-        get('.ph-return span').textContent=mode==='prices'?'All products':'All purchases';
         if (id && mode==='trips') focusTrip=lines.get(id).group;
         if (id && mode==='prices') {
             const line=lines.get(id), query=normalize(search.value);
@@ -57,12 +62,38 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         }
         filter();
         if (id && !panes.hidden) {
-            if (mode==='trips') {
-                const row=[...list.querySelectorAll('[data-purchase]')].find(el=>el.dataset.purchase===id);
-                row?.focus({preventScroll:true});
-                row?.scrollIntoView({block:'nearest'});
-            } else get('.ph-heading h2')?.focus({preventScroll:true});
+            if (mode==='trips') focusLine(id);
+            else get('.ph-heading h2')?.focus({preventScroll:true});
         }
+    }
+    function focusLine(id,highlight=false) {
+        const item=list.querySelector(`[data-purchase="${CSS.escape(id)}"]`);
+        if (!item) return false;
+        if (highlight) item.setAttribute('aria-current','true');
+        item.focus({preventScroll:true});
+        item.scrollIntoView({block:'nearest'});
+        return true;
+    }
+    function openPurchase(row) {
+        const trip=buckets.find(b=>b.group.group===row.dataset.id);
+        if (!trip) return;
+        // Spending can show a different store or month, and always represents the full purchase.
+        search.value='';
+        if (store.value!==trip.storeKey) store.value='';
+        if (month.value!==trip.monthKey) month.value='';
+        focusTrip=trip.group;
+        switchView('trips');
+        spendingRow=row;
+        get('.ph-return span').textContent='Back to spending';
+        panes.classList.add('ph-open');
+        list.scrollTop=0;
+        const proof=list.querySelector('.ph-proof details');
+        if (proof) {
+            proof.classList.add('ph-preview');
+            proof.open=true;
+        }
+        if (!row.dataset.line || !focusLine(row.dataset.line,true))
+            list.querySelector('.ph-heading h2')?.focus({preventScroll:true});
     }
     function showProduct(product,open=false) {
         activeProduct=product;
@@ -158,7 +189,7 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
     function attachment({group,linked}) {
         if (group.receipt) return group;
         if (linked?.group.receipt) return linked.group;
-        return group.text ? group : linked?.group;
+        return group.text ? group : linked?.group.text ? linked.group : null;
     }
     function breakdown(group) {
         const values=[['Subtotal',group.subtotal],['Tax',group.tax],['Savings',group.savings]];
@@ -210,7 +241,7 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         else if (url && group.file_type==='pdf')
             preview=`<iframe loading="lazy" src="${url}" title="Receipt PDF"></iframe>`;
         return `<div class="ph-receipt">
-            ${url?`<a class="shop-link" href="${url}" target="_blank" rel="noopener">View receipt ${icon('arrow')}</a>`:''}
+            ${url?`<a class="shop-link" href="${url}" target="_blank" rel="noopener">Open original receipt ${icon('arrow')}</a>`:''}
             ${preview}${group.text?`<pre>${esc(group.text)}</pre>`:''}
             ${!url && !group.text?'<p>No receipt file or text was saved.</p>':''}</div>`;
     }
@@ -221,10 +252,10 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
     }
     function receiptSection(bucket) {
         const source=attachment(bucket), linked=bucket.linked?.group;
-        if (!source) return '';
+        if (!source && !linked) return '';
         if (!bucket.keys.length && !linked) return receiptBody(source);
         return `<div class="ph-proof">
-            <details><summary>View receipt</summary>${receiptBody(source)}</details>
+            ${source ? `<details><summary>View receipt</summary>${receiptBody(source)}</details>` : '<span>Originals removed</span>'}
             ${linked?`<button type="button" class="shop-link" data-ph="receipt" data-id="${esc(linked.group)}"
                 title="${esc(linked.match_reason || 'Linked receipt')}">Undo merge</button>`:''}
         </div>`;
@@ -262,6 +293,8 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         if (open && get('.ph-return').offsetWidth) get('.ph-return').focus({preventScroll:true});
     }
     function filter() {
+        spendingRow=null;
+        get('.ph-return span').textContent=mode==='prices'?'All products':'All purchases';
         matches.clear();
         const query=normalize(search.value);
         const links=new Map(buckets.filter(b=>b.group.matches?.includes(b.group.linked_to)).map(b=>[b.group.linked_to,b]));
@@ -636,6 +669,7 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         switch (action) {
             case 'price-item': switchView('prices',el.dataset.id); break;
             case 'visit': switchView('trips',el.dataset.id); break;
+            case 'open-purchase': openPurchase(el); break;
             case 'retry': start(); break;
             case 'reset':
                 search.value=store.value=month.value='';
@@ -643,6 +677,7 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
                 search.focus();
                 break;
             case 'trips':
+                if (spendingRow) return switchView('spending');
                 panes.classList.remove('ph-open');
                 trips.querySelector('[aria-current]')?.focus();
                 break;

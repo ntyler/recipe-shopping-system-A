@@ -205,6 +205,7 @@ const SETTINGS_SECTION_TARGETS = {
     settingsUsageBillingPanel: "usage-billing",
     accountUsageDashboardPanel: "usage-billing",
     settingsSecurityPanel: "security",
+    settingsReceiptStoragePanel: "privacy-storage",
     accountTwoFactorPanel: "security",
     settingsNotificationsPanel: "notifications",
     jobActivitySection: "job-activity",
@@ -1027,8 +1028,12 @@ async function openSettingsSection(sectionKey = "profile", options = {}) {
     window.settingsWorkspace?.activate(activePanel, targetId, options);
     const modelSection = activeSection === "chatgpt_models";
     setModelNavigationActive(modelSection);
+    const navTarget = {
+        "usage-billing": "accountUsageDashboardPanel",
+        "feedback-support": "feedbackSupportSection",
+    }[activeSection] || "settingsWorkspaceSection";
     const settingsLink = appShellPrimaryNavigationLinks()
-        .find(link => link.dataset.appNavTarget === "settingsWorkspaceSection");
+        .find(link => link.dataset.appNavTarget === navTarget);
     if (settingsLink) appShellSetActiveLink(settingsLink);
 
     workspace.querySelectorAll("[data-settings-panel]").forEach(panel => {
@@ -8912,7 +8917,8 @@ function setOpenAiUsageBudgetState(dashboard) {
     const meter = document.querySelector("[data-openai-usage-budget-meter]");
     const budgetText = document.querySelector("[data-openai-usage-budget-text]");
     const badge = document.querySelector("[data-openai-usage-budget-badge]");
-    const percent = Number(data.budget_percent);
+    // A missing budget has no percentage. A configured budget can be at zero.
+    const percent = data.budget_percent == null ? NaN : Number(data.budget_percent);
 
     if (meter) {
         if (Number.isFinite(percent)) {
@@ -17122,7 +17128,7 @@ function resetRecipeFileImageNextSteps() {
     setRecipeFileImageNextStepsPanelVisible(false);
 }
 
-async function submitRecipeMediaUpload(input, manualDescription = "", uploadMode = "read_text", importMode = null) {
+async function submitRecipeMediaUpload(input, manualDescription = "", uploadMode = "read_text", importMode = null, menuOptions = {}) {
     const fileInput = input && input.files ? input : getRecipeMediaUploadInput();
     const photoDescription = String(manualDescription || "").trim();
     const normalizedUploadMode = normalizeRecipeUploadMode(uploadMode);
@@ -17167,6 +17173,9 @@ async function submitRecipeMediaUpload(input, manualDescription = "", uploadMode
     formData.set("cookbook_id", destination.cookbookId || "");
     formData.set("cookbook_name", destination.cookbookName || "");
     formData.set("import_origin", window.importWorkspace?.origin() || "import");
+    if (isMenuExtract) {
+        for (const [key, value] of Object.entries(menuOptions)) formData.set(key, String(value));
+    }
     formData.set("upload_mode", normalizedUploadMode);
     formData.set("import_mode", normalizedImportMode);
     formData.set("extraction_mode", normalizedImportMode);
@@ -17216,6 +17225,7 @@ async function submitRecipeMediaUpload(input, manualDescription = "", uploadMode
 
         window.importActivity.started(run, jobId, fileInput.dataset.progressMode);
         const finishedJob = await waitForJobCompletion(jobId, {
+            timeoutMs: isMenuExtract ? IMPORT_JOB_COMPLETION_TIMEOUT_MS : JOB_COMPLETION_DEFAULT_TIMEOUT_MS,
             onUpdate(job) {
                 if (!job || !window.importResults.watching(run)) {
                     return;
@@ -69795,7 +69805,7 @@ async function submitStoreForm(form) {
     if (!response.ok || (data && !data.ok)) {
         throw new Error((data && data.error) || "Store update failed.");
     }
-    if (data?.logos) customElements.get("store-logo")?.setCatalog(data.logos);
+    if (data?.logos) customElements.get("store-logo")?.setCatalog(data);
 }
 
 async function refreshStoreMarkup(options = {}) {

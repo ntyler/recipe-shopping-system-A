@@ -1,13 +1,11 @@
-import mimetypes
+from PushShoppingList.routes import receipt_storage_routes
 
 from flask import Blueprint
-from flask import abort
 from flask import jsonify
 from PushShoppingList.services import pantry_cleanup
 from PushShoppingList.services.pantry_service import InventoryConflict
 from flask import redirect
 from flask import request
-from flask import render_template, send_file
 from flask import session
 from flask import url_for
 
@@ -21,12 +19,10 @@ from PushShoppingList.services.pantry_service import delete_pantry_items
 from PushShoppingList.services.pantry_service import move_pantry_items
 from PushShoppingList.services.pantry_service import generate_pantry_item_image
 from PushShoppingList.services import pantry_receipts, purchase_receipts, receipt_photos
-from PushShoppingList.services.pantry_service import receipt_file_for_record
 from PushShoppingList.services.file_lock_service import workspace_write_lock
 from PushShoppingList.services.pantry_service import load_pantry_inventory, save_pantry_inventory, stage_pantry_item
 from PushShoppingList.services.pantry_service import receipt_review, receipt_history_record, receipt_candidate_lifecycle_dates
 from PushShoppingList.services.pantry_service import pantry_name_suggestion
-from PushShoppingList.services.pantry_service import pantry_receipt_upload_file_path
 from PushShoppingList.services.pantry_service import receipt_candidate_display_storage_location
 from PushShoppingList.services.pantry_service import remove_pantry_storage_locations
 from PushShoppingList.services.pantry_service import rename_pantry_storage_location
@@ -428,34 +424,12 @@ def upload_receipt_route():
 
 @pantry_bp.route("/pantry/receipts/<receipt_id>/file")
 def view_pantry_receipt_file_route(receipt_id):
-    record = receipt_history_record(receipt_id)
-    photos = record.get("photos") or []
-    part = request.args.get("photo")
-    if photos and part is None:
-        return render_template("pantry_receipt_photos.html", receipt_id=receipt_id, count=len(photos),
-                               store=record.get("store_name"), date=record.get("purchase_date")), {
-                                   "Cache-Control": "private, no-store"}
-    if part is not None:
-        number = request.args.get("photo", type=int)
-        if not number or not 1 <= number <= len(photos):
-            abort(404)
-        receipt_path = receipt_file_for_record(photos[number-1])
-    else:
-        receipt_path = pantry_receipt_upload_file_path(receipt_id)
+    return receipt_storage_routes.view(receipt_id)
 
-    if not receipt_path:
-        text = record.get("pasted_text")
-        if text:
-            return text, {"Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff"}
-        abort(404)
 
-    return send_file(
-        receipt_path,
-        mimetype=mimetypes.guess_type(receipt_path.name)[0] or "application/octet-stream",
-        as_attachment=False,
-        download_name=photos[number-1]["filename"] if part is not None else receipt_path.name.removeprefix(receipt_id + "_"),
-        max_age=0,
-    )
+@pantry_bp.route("/api/pantry/receipt-storage", methods=["GET", "POST"])
+def receipt_storage_route():
+    return receipt_storage_routes.manage()
 
 
 @pantry_bp.route("/pantry/receipt/add", methods=["POST"])

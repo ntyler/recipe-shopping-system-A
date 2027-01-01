@@ -5,7 +5,7 @@ const base = process.argv[2];
 
 (async () => {
     const browser = await chromium.launch({channel: process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
-    const errors = [], writes = [];
+    const errors = [], writes = [], customTests = [];
     let testRequested = false;
     const open = async (permission, width) => {
         const page = await browser.newPage({timezoneId:width > 500 ? "America/New_York" : "America/Chicago", viewport: {width, height: 900}, reducedMotion: "reduce"});
@@ -33,6 +33,12 @@ const base = process.argv[2];
                 return route.fulfill({json:{success:true}});
             }
             if (pathname === "/account/notifications/custom-preview" && req.method() === "POST") return route.continue();
+            if (pathname === "/account/notifications/custom-test" && req.method() === "POST") {
+                customTests.push(req.postDataJSON());
+                return route.continue();
+            }
+            if (pathname === "/account/notifications/custom-history" && req.method() === "GET") return route.continue();
+            if (pathname === "/account/notifications/custom-history/resend" && req.method() === "POST") return route.continue();
             if (pathname.startsWith("/account/notifications/")) {
                 errors.push("Unexpected device action " + pathname);
                 return route.abort();
@@ -229,11 +235,18 @@ const base = process.argv[2];
         await custom(desktop).locator('[data-range="compare"] [data-kind]').selectOption("year_ago");
         await custom(desktop).locator("[data-detail][value=categories]").uncheck();
         await ready(desktop);
+        await custom(desktop).locator("[data-draft-test]").click();
+        await custom(desktop).locator("[data-draft-status]").filter({hasText:"Test sent"}).waitFor();
         assert.equal(writes.length, before);
+        assert.equal(customTests.length, 1);
+        assert.equal(customTests[0].name, first);
+        assert.match(customTests[0].draft_key, /^[a-f0-9]{32}$/);
+        assert.deepEqual(customTests[0].schedule.compare, {kind:"year_ago"});
+        assert.equal(customTests[0].schedule.include.includes("categories"), false);
         await custom(desktop).locator("[data-custom-save]").click();
         await state(desktop, first, "On");
         assert.deepEqual(writes.at(-1), {
-            custom_summary:{action:"create", name:first, schedule:{
+            custom_summary:{action:"create", name:first, draft_key:customTests[0].draft_key, schedule:{
                 interval:3, unit:"weeks", weekday:4, monthday:1, hour:9, timezone:"America/New_York",
                 period:{kind:"month_to_date"}, compare:{kind:"year_ago"},
                 include:["total", "change", "stores", "budget", "pace"]
@@ -241,6 +254,22 @@ const base = process.argv[2];
         });
         await refresh(phone);
         await state(phone, first, "On");
+        await row(phone, first).locator("[data-custom-history]").click();
+        await custom(phone).locator("[data-history-result]").filter({hasText:"Accepted by ntfy"}).waitFor();
+        assert.equal(await custom(phone).locator("[data-history-source]").innerText(), "Test");
+        assert.equal(await custom(phone).locator("[data-history-title]").innerText(), "AI Pantry | " + first);
+        const sentMessage = custom(phone).locator("[data-history-message]");
+        assert.ok((await sentMessage.innerText()).length > 0);
+        await custom(phone).locator(".history-entry summary").click();
+        await sentMessage.waitFor({state:"hidden"});
+        assert.equal(await custom(phone).locator("[data-history-name]").innerText(), first);
+        await custom(phone).locator("[data-history-kind]").selectOption("scheduled");
+        await custom(phone).locator("[data-history-notice]").filter({hasText:"No scheduled sends recorded"}).waitFor();
+        await custom(phone).locator("[data-history-kind]").selectOption("test");
+        await sentMessage.waitFor();
+        assert.equal(writes.length, before + 1);
+        await custom(phone).locator("[data-custom-back]").click();
+        assert.equal(await row(phone, first).locator("[data-custom-history]").evaluate(el => el === document.activeElement), true);
         await row(phone, first).locator("[data-custom-copy]").click();
         assert.equal(await custom(phone).locator("[data-interval]").inputValue(),"3");
         assert.equal(await custom(phone).locator("[data-detail][value=categories]").isChecked(),false);
@@ -259,6 +288,30 @@ const base = process.argv[2];
         await custom(phone).locator("[data-interval]").fill("4");
         await ready(phone);
         await row(desktop, first).locator("[data-custom-toggle]").click();
+        await state(desktop, first, "Paused");
+        const paused = row(desktop, first);
+        await paused.locator("[data-custom-test]").click();
+        await paused.locator("[data-test-status]").filter({hasText:"Test sent"}).waitFor();
+        await state(desktop, first, "Paused");
+        assert.equal(customTests.length, 2);
+        assert.deepEqual(customTests[1], {id:await paused.getAttribute("data-id"), revision:2});
+        // A failed test is retryable, without duplicating the push or resuming its schedule.
+        await paused.locator("[data-custom-test]").click();
+        await paused.locator('[data-test-status][data-result="error"]').waitFor();
+        await paused.locator("[data-custom-history]").click();
+        const entries = custom(desktop).locator(".history-entry");
+        const retry = entries.first().locator("[data-history-resend]");
+        await retry.waitFor();
+        const failedMessage = await entries.first().locator("[data-history-message]").innerText();
+        await retry.click();
+        await custom(desktop).locator("[data-resend-feedback]").filter({hasText:"Resend accepted by ntfy"}).waitFor();
+        await entries.first().locator("[data-history-resent]").waitFor();
+        assert.equal(await entries.first().locator("[data-history-message]").innerText(), failedMessage);
+        assert.equal(await entries.first().locator("[data-history-result]").innerText(), "Accepted by ntfy");
+        await entries.nth(1).locator("summary").click();
+        assert.match(await entries.nth(1).innerText(), /accepted a later attempt/);
+        assert.equal(await entries.nth(1).locator("[data-history-resend]").isVisible(), false);
+        await custom(desktop).locator("[data-custom-back]").click();
         await state(desktop, first, "Paused");
         await state(desktop, second, "On");
         await refresh(phone);

@@ -5,6 +5,7 @@ from uuid import uuid4
 FIELD = "custom_spending_summaries"
 LEGACY = "custom_spending_schedule"
 STALE = "This summary changed on another device. Reopen it before saving."
+STALE_TEST = "This summary changed on another device. Reopen it before sending a test."
 
 
 class Conflict(ValueError):
@@ -48,6 +49,25 @@ def valid_collection(items):
         ids.add(key)
         names.add(name.casefold())
     return True
+
+
+def for_test(user, payload):
+    """Return the sendable configuration and the saved version to recheck before publishing."""
+    from . import custom_spending, spending_summaries
+
+    reference, draft = {"id", "revision"}, {"name", "schedule"}
+    if not isinstance(payload, dict) or set(payload) not in (reference, draft, reference | draft):
+        raise ValueError("Choose a saved summary or enter a valid draft.")
+    saved = None
+    if "id" in payload:
+        saved = lookup(user, payload["id"])
+        if not saved or type(payload["revision"]) is not int or payload["revision"] != saved["revision"]:
+            raise Conflict(STALE_TEST)
+    if "schedule" not in payload:
+        return dict(name=saved["name"], schedule=spending_summaries.options(custom_spending, saved["schedule"])), saved
+    if not _valid_name(payload["name"]):
+        raise ValueError("Enter a summary name of up to 60 characters.")
+    return dict(name=payload["name"], schedule=payload["schedule"]), saved
 
 
 def restart(item, now):
@@ -100,3 +120,4 @@ def change(user, command, now):
     user[FIELD] = items
     user.pop(LEGACY, None)
     user.setdefault("notification_preferences", {})["custom_spending"] = any(row["enabled"] for row in items)
+    return item["id"]

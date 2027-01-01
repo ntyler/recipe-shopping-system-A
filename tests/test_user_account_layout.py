@@ -349,7 +349,7 @@ def test_usage_dashboard_menu_opens_visible_account_panel():
 
     assert 'id="accountUsageDashboardPanel"' in template
     assert "data-usage-dashboard-panel" in template
-    assert "<h3>AI Usage &amp; Billing</h3>" in template
+    assert "<h3>Monthly usage details</h3>" in template
     assert "data-usage-dashboard-close" in template
     assert "toggleUsageDashboardPanel(false)" in template
     assert "user-usage-dashboard-divider" in template

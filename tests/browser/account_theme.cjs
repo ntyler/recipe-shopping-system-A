@@ -195,8 +195,64 @@ const options = JSON.parse(fs.readFileSync(0, "utf8"));
         await inspect("#userProfileEditForm");
         await page.goBack();
         await click(overview + " .app-profile-cost-card button");
-        await inspect("#accountUsageDashboardPanel");
-        await capture("billing");
+        const billing = page.locator("#settingsUsageBillingPanel");
+        const details = billing.locator("[data-usage-dashboard-panel]");
+        const summary = billing.locator(".settings-summary-grid");
+        const billingNav = page.locator('[data-app-sidebar] [data-app-nav-action="usage-dashboard"]');
+        const checkBilling = async name => {
+            const overflow = await billing.evaluate(el => [el, ...el.querySelectorAll(
+                ".settings-panel-header, .membership-summary, .pt-meters, .settings-summary-grid, " +
+                ".user-usage-dashboard-panel, .user-usage-dashboard-grid, .user-usage-dashboard-card, " +
+                ".usage-breakdown, .usage-metrics, .user-usage-api-notice, .user-usage-activity-grid"
+            )].filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.className));
+            assert.deepEqual(overflow, [], name + " overflow");
+            await capture(name);
+        };
+        await details.waitFor();
+        assert.equal(await billingNav.getAttribute("aria-current"), "page");
+        assert.equal(await summary.isVisible(), false);
+        assert.match(await details.locator('[data-openai-usage-metric="monthly_total_tokens_label"]').innerText(), /7,800 tokens/);
+        assert.equal(await details.locator("[data-openai-usage-metric]").count(), 17);
+        await inspect("#settingsUsageBillingPanel");
+        await checkBilling("billing-light");
+        await set("dark");
+        await checkBilling("billing");
+        await billing.locator("[data-usage-dashboard-close]").click();
+        await summary.waitFor();
+        assert.equal(await details.isVisible(), false);
+        await checkBilling("billing-summary");
+        await summary.locator(".settings-panel-action").click();
+        await details.waitFor();
+        for (const width of [1024, 768, 390, 320]) {
+            await page.setViewportSize({width, height:844});
+            await set(width === 320 ? "light" : "dark");
+            await checkBilling("billing-" + width);
+            if (options.screens && width === 390) {
+                await page.setViewportSize({width, height:Math.ceil(await billing.evaluate(el => el.getBoundingClientRect().bottom)) + 92});
+                await capture("billing-mobile");
+            }
+        }
+        const disclosure = details.locator(".user-usage-api-notice");
+        await disclosure.locator("summary").focus();
+        await page.keyboard.press("Enter");
+        await disclosure.getByText("ChatGPT app usage", {exact:true}).waitFor();
+        await inspect("#settingsUsageBillingPanel");
+        await checkBilling("billing-notice");
+        await page.keyboard.press("Enter");
+        assert.equal(await disclosure.locator("ul").first().isVisible(), false);
+        await billing.locator("[data-usage-dashboard-close]").click();
+        await summary.waitFor();
+        await checkBilling("billing-small-summary");
+        await page.setViewportSize({width:1600, height:1000});
+        await set("dark");
+        await billingNav.click();
+        await details.waitFor();
+        await click('[data-shop="cart"]');
+        await page.locator("#shopCart").waitFor();
+        await checkBilling("billing-with-cart");
+        await click('[data-shop="cart"]');
+        await page.locator("#shopCart").waitFor({state:"hidden"});
+        await set("light");
         for (const [key, panel] of [
             ["security", "#accountTwoFactorPanel"],
             ["notifications", "#accountPushNotificationsPanel"],

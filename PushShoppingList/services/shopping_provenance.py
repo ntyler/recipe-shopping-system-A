@@ -1,11 +1,36 @@
 """Resolve cart lines against the selected recipe components, never a product search."""
 from collections import defaultdict
 from functools import lru_cache
+import re
 
 from .ingredient_option_service import shopping_item_name
 from .purchase_mapping_service import normalize_item_key as key
 from .recipe_extract_service import normalize_ingredient_for_shopping_list
 from .shopping_totals import identity
+
+
+# Some legacy rows have an explicit grocery count in the original line
+# but no unit. Never treat a bare number on a bulk ingredient as a count.
+_PIECES = re.compile(
+    r"(?:(?:fresh|whole|ripe|large|medium|small|green|red|yellow|white|black|sweet) )*"
+    r"(?:eggs?|onions?|tomato(?:es)?|carrots?|potato(?:es)?|limes?|lemons?|"
+    r"olives?|saltine crackers?|lettuce (?:leaf|leaves)|corn on the cob|scallions?|"
+    r"(?:bell|ají amarillo) peppers?|(?:hen|chicken) thighs?|bay (?:leaf|leaves)|"
+    r"whole red snapper|red snapper|peruvian chorizo|plantains?|hot dogs?|cinnamon sticks?|tea bags?)"
+)
+
+
+def counted_line(item):
+    """Require an explicit numeric count followed directly by the selected item."""
+    if any(item.get(k) for k in ("unit", "base_unit", "unit_raw", "unit_id", "unit_custom",
+                                 "unit_review_required", "unit_review_value", "package_size")):
+        return False
+    text = key(str(item.get("original_text") or "").partition(",")[0])
+    amount, _, name = text.partition(" ")
+    if not re.fullmatch(r"\d+(?:[./]\d+)?", amount) or not _PIECES.fullmatch(name):
+        return False
+    return (amount == str(item.get("quantity") or "").strip() and
+            name in {key(item.get("ingredient")), key(shopping_item_name(item))})
 
 
 def capture(recipe, components):
@@ -52,7 +77,7 @@ def fallback(meta):
         return dict(ingredients=rows, recipe_title=meta.get("name"), servings=meta.get("base_servings"))
 
 
-def resolver(meta, requested):
+def resolver(meta, requested, cart_names=()):
     """Return a single native list key, preserving the measured ingredient on the source."""
     declared = {key(n) for n in meta.get("ingredients", []) if isinstance(n, str)}
     declared_ids = {identity(n) for n in declared}
@@ -63,11 +88,17 @@ def resolver(meta, requested):
 
     def resolve(part):
         name = part["ingredient"]
+        shopping = shopping_item_name(part)
         if identity(name) in requested:
+            # Milk and whole milk can both be required on one list. When
+            # both are selected shopping names, send this amount only to
+            # the form selected by this recipe. An orphan alone is not proof.
+            if (identity(name) in cart_names and identity(shopping) != identity(name)
+                    and identity(shopping) in declared_ids and identity(shopping) in requested):
+                return shopping_key(shopping)
             return None
         # Re-run the same normalization used at insertion. Never use an
         # inferred buy-as mapping (e.g. juice -> lemons) as link evidence.
-        shopping = shopping_item_name(part)
         candidates = [shopping, shopping_key(shopping)]
         if part.get("recipe_ingredient_id"):
             for old in previous.get(_row_id(part), ()):

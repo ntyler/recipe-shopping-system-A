@@ -8,6 +8,8 @@
     const query = viewer ? "?viewer_user_id=" + encodeURIComponent(viewer) : "";
     const pasteShortcut = /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "⌘V" : "Ctrl+V";
     const fittedLogos = new Map();
+    let savedCrops = new Map();
+    let backgroundRemoval = new Map();
     let catalog, loading;
 
     customElements.define("store-logo", class extends HTMLElement {
@@ -17,23 +19,28 @@
             return images.has(key);
         }
 
-        static setCatalog(sources) {
-            if (!sources) return;
-            const previous = catalog;
-            catalog = new Map(Object.entries(sources));
+        static setCatalog(data) {
+            if (!data?.logos) return;
+            catalog = new Map(Object.entries(data.logos));
+            savedCrops = new Map(Object.entries(data.logo_crops || {}));
+            backgroundRemoval = new Map(Object.entries(data.logo_background_removal || {}));
             document.querySelectorAll("store-logo").forEach(mark => {
-                if (previous?.get(mark.key) !== catalog.get(mark.key)) mark.render();
+                if (mark.ref !== catalog.get(mark.key) || mark.removal !== mark.removeBackground) mark.render();
             });
-            document.querySelectorAll("store-logo-picker:not([hidden])").forEach(picker => picker.updateButtons());
+            document.querySelectorAll("store-logo-picker:not([hidden])").forEach(picker => picker.syncSettings());
         }
 
         get key() {
             return (this.getAttribute("brand") || "").trim().toLowerCase();
         }
 
+        get removeBackground() {
+            return this.previewRemoval ?? (backgroundRemoval.get(this.key) !== false);
+        }
+
         connectedCallback() {
             this.setAttribute("aria-hidden", "true");
-            if (!this.firstElementChild || this.ref !== catalog?.get(this.key)) this.render();
+            if (!this.firstElementChild || this.ref !== catalog?.get(this.key) || this.removal !== this.removeBackground) this.render();
         }
 
         attributeChangedCallback() {
@@ -44,6 +51,8 @@
             const key = this.key;
             const builtin = images.get(key);
             this.ref = catalog?.get(key);
+            const remove = this.removal = this.removeBackground;
+            this.toggleAttribute("keep-background", !remove);
             if (builtin) {
                 const image = builtin.cloneNode();
                 image.addEventListener("error", () => image.replaceWith(storefront.cloneNode(true)), {once: true});
@@ -54,7 +63,7 @@
             if (!catalog && !loading) {
                 loading = fetch(endpoint + query, {cache: "no-store"})
                     .then(response => response.ok && response.json())
-                    .then(data => { if (!catalog) this.constructor.setCatalog(data?.logos); })
+                    .then(data => { if (!catalog) this.constructor.setCatalog(data); })
                     .catch(() => { /* Keep the storefront when offline. */ })
                     .finally(() => { loading = null; });
             }
@@ -64,38 +73,101 @@
             image.alt = "";
             image.dataset.brand = "custom";
             image.onload = () => {
-                if (this.key !== key || catalog?.get(key) !== ref) return;
+                if (this.key !== key || catalog?.get(key) !== ref || this.removeBackground !== remove) return;
                 image.onload = null;
-                fitSavedLogo(image, ref);
-                this.replaceChildren(image);
+                this.replaceChildren(fitSavedLogo(image, ref, remove));
             };
             image.src = endpoint + "/" + encodeURIComponent(ref) + query;
         }
     });
 
-    // Older servers and cached thumbnails can still supply untrimmed artwork.
-    // Check each logo once per page and preserve the crop editor's exact frame.
-    function fitSavedLogo(image, ref) {
-        if (ref.startsWith("upload-") && image.naturalWidth === 256 && image.naturalHeight === 150) return;
-        if (!fittedLogos.has(ref)) {
-            const trimmed = trimMargins(image);
+    // Keep saved files unchanged. Cache only the display version and retain manual framing.
+    function fitSavedLogo(image, ref, remove) {
+        const cacheKey = ref + ":" + remove;
+        if (!fittedLogos.has(cacheKey)) {
+            const manual = ref.startsWith("upload-") && image.naturalWidth === 256 && image.naturalHeight === 150;
+            const {canvas, tone} = prepareLogo(image, manual, remove);
             if (fittedLogos.size >= 64) fittedLogos.delete(fittedLogos.keys().next().value);
-            fittedLogos.set(ref, trimmed?.toDataURL() || null);
+            fittedLogos.set(cacheKey, {url: canvas?.toDataURL(), tone});
         }
-        const fitted = fittedLogos.get(ref);
-        if (fitted) image.srcset = fitted;
+        const {url, tone} = fittedLogos.get(cacheKey);
+        const display = url ? image.cloneNode() : image;
+        if (url) display.srcset = url;
+        if (tone) display.dataset.logoTone = tone;
+        return display;
     }
 
-    // Mirror the server's edge detection locally. Keep the full source for manual
-    // cropping and don't transmit anything just to preview a file.
-    function trimMargins(image) {
+    // Flood only near-white paper reachable from an outer edge. Enclosed white
+    // details stay opaque. A sparse edge is more likely lettering than a backdrop.
+    function clearWhitePaper(pixels, stride, {left, top, width, height}) {
+        const right = left + width - 1, bottom = top + height - 1;
+        const queue = new Uint32Array(width * height);
+        let count = 0;
+        function visit(index) {
+            const i = index * 4;
+            if (!pixels[i + 3] || Math.min(pixels[i], pixels[i + 1], pixels[i + 2]) < 245) return;
+            pixels[i + 3] = 0;
+            queue[count++] = index;
+        }
+        for (let x = left; x <= right; x++) {
+            visit(top * stride + x);
+            visit(bottom * stride + x);
+        }
+        for (let y = top + 1; y < bottom; y++) {
+            visit(y * stride + left);
+            visit(y * stride + right);
+        }
+        // A tightly trimmed badge may have only four small patches left at the corners.
+        const corners = [top * stride + left, top * stride + right, bottom * stride + left, bottom * stride + right];
+        if (count < (width + height - 2) * 0.4 && corners.filter(i => !pixels[i * 4 + 3]).length < 2) return false;
+        for (let n = 0; n < count; n++) {
+            const index = queue[n], x = index % stride;
+            if (x > left) visit(index - 1);
+            if (x < right) visit(index + 1);
+            if (index >= (top + 1) * stride) visit(index - stride);
+            if (index < bottom * stride) visit(index + stride);
+        }
+        if (count >= width * height) return false;
+
+        // Undo the white matte on antialiased boundary pixels only when the
+        // color matches a blend of the adjacent artwork and white.
+        function soften(index, step) {
+            const i = index * 4, inner = (index + step) * 4;
+            if (pixels[i + 3] !== 255 || pixels[inner + 3] !== 255) return;
+            const strength = 255 - Math.min(pixels[i], pixels[i + 1], pixels[i + 2]);
+            const solid = 255 - Math.min(pixels[inner], pixels[inner + 1], pixels[inner + 2]);
+            if (solid < 70 || solid - strength < 10 || !strength) return;
+            const coverage = strength / solid;
+            for (let c = 0; c < 3; c++) {
+                const expected = 255 - (255 - pixels[inner + c]) * coverage;
+                if (Math.abs(expected - pixels[i + c]) > 12) return;
+            }
+            for (let c = 0; c < 3; c++) pixels[i + c] = pixels[inner + c];
+            pixels[i + 3] = Math.round(255 * coverage);
+        }
+        for (let y = top; y <= bottom; y++) {
+            for (let x = left; x <= right; x++) {
+                const index = y * stride + x;
+                if (!pixels[index * 4 + 3]) continue;
+                if (x < right && (x === left || !pixels[(index - 1) * 4 + 3])) soften(index, 1);
+                if (x > left && (x === right || !pixels[(index + 1) * 4 + 3])) soften(index, -1);
+                if (y < bottom && (y === top || !pixels[(index - stride) * 4 + 3])) soften(index, stride);
+                if (y > top && (y === bottom || !pixels[(index + stride) * 4 + 3])) soften(index, -stride);
+            }
+        }
+        return true;
+    }
+
+    // Work on a bounded copy, including for pasted images that have not been saved.
+    function prepareLogo(image, keepFrame, remove, limit = 768) {
         const canvas = document.createElement("canvas");
-        const scale = Math.min(1, 768 / Math.max(image.naturalWidth, image.naturalHeight));
+        const scale = Math.min(1, limit / Math.max(image.naturalWidth, image.naturalHeight));
         const w = canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
         const h = canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
         const ctx = canvas.getContext("2d", {willReadFrequently: true});
         ctx.drawImage(image, 0, 0, w, h);
-        const pixels = ctx.getImageData(0, 0, w, h).data;
+        const data = ctx.getImageData(0, 0, w, h);
+        const pixels = data.data;
         function bounds(whitePaper) {
             let left = w, top = h, right = 0, bottom = 0;
             for (let y = 0; y < h; y++) {
@@ -112,18 +184,43 @@
             return {left, top, width: right - left, height: bottom - top};
         }
         let box = bounds(false);
-        if (box.width < 1 || box.height < 1) return;
+        if (box.width < 1 || box.height < 1) return {};
         const visible = ctx.getImageData(box.left, box.top, box.width, box.height);
+        let cleared = false;
+        // Respect existing transparency, including white marks drawn on clear pixels.
         if (!visible.data.some((value, i) => i % 4 === 3 && value < 248)) {
             const ink = bounds(true);
-            if (ink.width >= 2 && ink.height >= 2) box = ink;
+            if (ink.width >= 2 && ink.height >= 2) {
+                cleared = remove && clearWhitePaper(pixels, w, box);
+                if (cleared) ctx.putImageData(data, 0, 0);
+                box = ink;
+            }
         }
-        if (box.width === w && box.height === h) return;
-        const cropped = ctx.getImageData(box.left, box.top, box.width, box.height);
-        canvas.width = box.width;
-        canvas.height = box.height;
-        ctx.putImageData(cropped, 0, 0);
-        return canvas;
+        if (!keepFrame && (box.width !== w || box.height !== h)) {
+            const cropped = ctx.getImageData(box.left, box.top, box.width, box.height);
+            canvas.width = box.width;
+            canvas.height = box.height;
+            ctx.putImageData(cropped, 0, 0);
+        } else if (!cleared) {
+            return {tone: logoTone(visible.data)};
+        }
+        return {canvas, tone: logoTone(ctx.getImageData(0, 0, canvas.width, canvas.height).data)};
+    }
+
+    // Contrast adjustments are for monochrome marks only and never change saved colors.
+    function logoTone(pixels) {
+        let ink = 0, dark = 0, light = 0, clear = false;
+        for (let i = 0; i < pixels.length; i += 4) {
+            if (pixels[i + 3] < 128) { clear = true; continue; }
+            const high = Math.max(pixels[i], pixels[i + 1], pixels[i + 2]);
+            const low = Math.min(pixels[i], pixels[i + 1], pixels[i + 2]);
+            ink++;
+            if (high - low > 25) return;
+            if (high < 120) dark++;
+            if (low > 220) light++;
+        }
+        if (clear && dark > ink * .65) return "dark";
+        if (clear && light > ink * .8) return "light";
     }
 
     // The 88 × 58 card has roughly 78 × 48 pixels inside its border and logo padding.
@@ -137,26 +234,36 @@
         const slider = find("input");
         const apply = find("[data-crop-apply]");
         const {image} = source;
+        const artwork = source.artwork || image;
+        if (source.tone) dialog.dataset.logoTone = source.tone;
         const {width, height} = canvas;
         const fit = Math.min(width / image.naturalWidth, height / image.naturalHeight);
         let {zoom, x, y} = source;
         let drag;
         ctx.imageSmoothingQuality = "high";
 
-        function draw() {
-            find("[role=alert]").textContent = "";
+        function paint(context, picture) {
             const w = image.naturalWidth * fit * zoom / 100;
             const h = image.naturalHeight * fit * zoom / 100;
             const limitX = Math.abs(width - w) / 2;
             const limitY = Math.abs(height - h) / 2;
             x = Math.max(-limitX, Math.min(limitX, x));
             y = Math.max(-limitY, Math.min(limitY, y));
-            ctx.clearRect(0, 0, width, height);
+            context.clearRect(0, 0, width, height);
             if (source.background) {
-                ctx.fillStyle = source.background;
-                ctx.fillRect(0, 0, width, height);
+                context.fillStyle = source.background;
+                context.fillRect(0, 0, width, height);
             }
-            ctx.drawImage(image, (width - w) / 2 + x, (height - h) / 2 + y, w, h);
+            // Fractional edges give opaque paper a translucent border, which
+            // would make it look like intentional transparency after saving.
+            const left = Math.round((width - w) / 2 + x);
+            const top = Math.round((height - h) / 2 + y);
+            context.drawImage(picture, left, top, Math.max(1, Math.round(w)), Math.max(1, Math.round(h)));
+        }
+
+        function draw() {
+            find("[role=alert]").textContent = "";
+            paint(ctx, artwork);
             result.clearRect(0, 0, width, height);
             result.drawImage(canvas, 0, 0);
         }
@@ -220,7 +327,13 @@
             }
             const draft = {...source, x, y, zoom};
             apply.disabled = true;
-            canvas.toBlob(blob => {
+            // Export the original pixels in the chosen frame. Background removal
+            // is a display preference and must still be reversible after saving.
+            const output = canvas.cloneNode();
+            const outputContext = output.getContext("2d");
+            outputContext.imageSmoothingQuality = "high";
+            paint(outputContext, image);
+            output.toBlob(blob => {
                 if (!dialog.open) return;
                 if (!blob) {
                     find("[role=alert]").textContent = "Couldn’t create this crop. Try again.";
@@ -245,6 +358,14 @@
             this.append(document.querySelector("template[data-store-logo-picker]").content.cloneNode(true));
             this.file = this.querySelector("[name=store_logo]");
             this.reset = this.querySelector("[name=reset_logo]");
+            this.removalField = this.querySelector("[name=remove_logo_background]");
+            this.removalSwitch = this.querySelector("[data-remove-logo-background]");
+            this.removalField.value = backgroundRemoval.get(this.key) === false ? "0" : "1";
+            this.removalSwitch.onclick = () => {
+                this.removalField.disabled = false;
+                this.removalField.value = this.removalField.value === "1" ? "0" : "1";
+                this.show(Boolean(this.reset.value), this.cropDraft, this.restoring);
+            };
             this.choose = this.querySelector("[data-choose-logo]");
             this.undo = this.querySelector("[data-reset-logo]");
             this.preview = this.querySelector(".store-logo-preview");
@@ -252,11 +373,14 @@
             this.querySelector("[data-paste-shortcut]").textContent = pasteShortcut;
             this.choose.onclick = () => this.file.click();
             this.querySelector("[data-paste-logo]").onclick = () => this.pasteLogo();
-            this.querySelector("[data-crop-logo]").onclick = () => this.cropLogo();
+            this.crop = this.querySelector("[data-crop-logo]");
+            this.restore = this.querySelector("[data-restore-logo]");
+            this.crop.onclick = () => this.cropLogo();
+            this.restore.onclick = () => this.cropLogo(true);
             this.file.onchange = () => this.show();
             this.undo.onclick = () => {
                 if (this.cropDraft?.file) return this.selectFiles([this.cropDraft.file]);
-                const restoreDefault = !this.reset.value && !this.file.files.length;
+                const restoreDefault = !this.reset.value && !this.file.files.length && !this.restoring;
                 this.file.value = "";
                 this.show(restoreDefault);
             };
@@ -265,10 +389,31 @@
             this.show();
         }
 
+        syncSettings() {
+            const value = backgroundRemoval.get(this.key) === false ? "0" : "1";
+            if (this.removalField.disabled && this.removalField.value !== value) {
+                this.removalField.value = value;
+                this.show(Boolean(this.reset.value), this.cropDraft, this.restoring);
+            } else this.updateButtons();
+        }
+
         bindTransfers() {
             const editor = this.closest("dialog, [role=dialog]");
             this.listeners = new AbortController();
             const options = {signal: this.listeners.signal};
+            // Both store editors construct FormData at save time. Send the full
+            // source only on the first crop of a newly selected image.
+            this.closest("form").addEventListener("formdata", ({formData}) => {
+                if (this.restoring) {
+                    formData.set("restore_logo", "1");
+                    formData.set("logo_base", this.restoring.base);
+                } else if (this.cropDraft) {
+                    const {x, y, zoom, file, base} = this.cropDraft;
+                    formData.set("logo_position", JSON.stringify({x, y, zoom}));
+                    if (file) formData.set("store_logo_original", file);
+                    else formData.set("logo_base", base);
+                }
+            }, options);
             document.addEventListener("paste", event => {
                 if (event.defaultPrevented || (event.target !== document.body && !editor.contains(event.target))) return;
                 const files = Array.from(event.clipboardData?.files || []).filter(file => file.type.startsWith("image/"));
@@ -320,15 +465,45 @@
             }
         }
 
-        cropLogo() {
-            const image = this.preview.querySelector("img");
-            if (!image?.naturalWidth) return this.notice("Wait for the logo to finish loading.");
+        async cropLogo(restore = false) {
             this.pendingPaste = null;
-            // Keep the original while editing, so reopening the crop can recover the trimmed edges.
-            const source = this.cropDraft || {
-                image, file: this.file.files[0], zoom: 100, x: 0, y: 0,
-                background: image.dataset.brand === "walmart" ? getComputedStyle(image).backgroundColor : null,
-            };
+            let source = this.cropDraft || this.restoring;
+            if (!source) {
+                const file = this.file.files[0];
+                const base = catalog?.get(this.key);
+                const saved = savedCrops.get(this.key);
+                let image = this.preview.querySelector("img");
+                if (!file && base) {
+                    // The card only has a reduced preview. Fetch full pixels on demand.
+                    const request = this.sourceRequest = {};
+                    image = new Image();
+                    image.alt = "Original logo";
+                    if (saved?.builtin) {
+                        image.dataset.brand = this.key;
+                        image.src = images.get(this.key).getAttribute("src");
+                    } else image.src = endpoint + "/" + encodeURIComponent(base) + "/original" + query;
+                    try {
+                        await image.decode();
+                    } catch {
+                        if (request === this.sourceRequest) this.notice("Couldn’t load the original logo. Reopen the store and try again.");
+                        return;
+                    }
+                    if (request !== this.sourceRequest || base !== catalog.get(this.key)) return;
+                }
+                if (!image?.naturalWidth) return this.notice("Wait for the logo to finish loading.");
+                const position = !file && !restore && saved;
+                source = {
+                    image, file, base: base || "builtin", zoom: position?.zoom ?? 100,
+                    x: position?.x ?? 0, y: position?.y ?? 0,
+                    background: image.dataset.brand === "walmart" ? "#0053e2" : null,
+                };
+            }
+            if (restore) return this.show(false, null, source);
+            if (!source.image.dataset.brand) {
+                const prepared = prepareLogo(source.image, true, this.removalField.value === "1", 1536);
+                source.artwork = prepared.canvas;
+                source.tone = prepared.tone;
+            }
             this.cropDialog = editCrop(source, (file, draft) => this.selectFiles([file], draft));
             this.cropDialog.addEventListener("close", event => {
                 if (this.cropDialog === event.target) this.cropDialog = null;
@@ -352,28 +527,49 @@
 
         updateButtons() {
             const uploaded = catalog?.get(this.key)?.startsWith("upload-");
-            const pending = this.file.files.length || this.reset.value;
-            this.choose.textContent = (this.file.files.length || (uploaded && !pending)) ? "Replace logo" : "Upload logo";
-            this.undo.hidden = !uploaded && !pending;
+            const pending = this.file.files.length || this.reset.value || this.restoring;
+            const saved = !pending && savedCrops.get(this.key);
+            this.restore.hidden = !saved;
+            this.crop.textContent = saved ? "Recrop" : "Crop";
+            this.crop.title = saved ? "Recrop from original logo" : "Crop and zoom logo";
+            this.crop.setAttribute("aria-label", this.crop.title);
+            this.choose.textContent = (this.file.files.length || (uploaded && !this.reset.value)) ? "Replace logo" : "Upload logo";
+            this.undo.hidden = (!uploaded && !pending) || Boolean(saved?.builtin);
             this.undo.textContent = pending ? "Undo" : images.has(this.key) ? "Restore default" : "Use automatic";
         }
 
-        show(reset = false, draft = null) {
+        show(reset = false, draft = null, restoring = null) {
+            this.sourceRequest = null;
             this.cropDraft = draft;
+            this.restoring = restoring;
             const cropped = this.querySelector("[name=logo_cropped]");
             if (cropped) cropped.value = draft ? "1" : "";
-            this.querySelector("[data-crop-logo]").hidden = reset;
+            this.crop.hidden = reset;
             this.pendingPaste = null;
             this.releasePreview();
             this.reset.value = reset ? "1" : "";
+            const remove = this.removalField.value === "1";
+            this.removalSwitch.setAttribute("aria-checked", String(remove));
             const alert = this.closest("form")?.querySelector("[data-store-form-error]");
             if (alert) alert.textContent = "";
             const file = this.file.files[0];
             this.hint.textContent = reset
-                ? "Save to remove your upload."
+                ? "Save to remove the upload and its original."
                 : "PNG, JPG or WebP up to 5 MB";
             this.hint.removeAttribute("role");
-            if (file) {
+            if (restoring) {
+                if (restoring.image.dataset.brand) {
+                    const mark = document.createElement("store-logo");
+                    mark.setAttribute("brand", this.key);
+                    mark.previewRemoval = remove;
+                    mark.setAttribute("default-only", "");
+                    this.preview.replaceChildren(mark);
+                } else {
+                    this.preview.replaceChildren(restoring.image);
+                    this.fitPreview(restoring.image, false, remove);
+                }
+                this.hint.textContent = "Save to restore the original logo.";
+            } else if (file) {
                 if (file.size > 5 * 1024 * 1024 || (file.type && !this.file.accept.split(",").includes(file.type))) {
                     this.invalid("Choose a PNG, JPG or WebP file up to 5 MB.");
                     return;
@@ -385,12 +581,8 @@
                     if (Math.min(image.naturalWidth, image.naturalHeight) < 12 ||
                             image.naturalWidth * image.naturalHeight > 6000000) {
                         this.invalid("Use an image at least 12 pixels on each side and up to 6 megapixels.");
-                    } else if (!draft) {
-                        const trimmed = trimMargins(image);
-                        if (trimmed) {
-                            trimmed.setAttribute("aria-label", "Logo with blank margins trimmed");
-                            image.after(trimmed);
-                        }
+                    } else {
+                        this.fitPreview(image, Boolean(draft), remove);
                     }
                 };
                 image.onerror = () => {
@@ -399,14 +591,24 @@
                 this.previewUrl = URL.createObjectURL(file);
                 image.src = this.previewUrl;
                 this.preview.replaceChildren(image);
-                this.hint.textContent = "Save to use this logo across the app.";
+                this.hint.textContent = draft ? "Save to apply this crop and keep the original." : "Save to use this logo across the app.";
             } else {
                 const mark = document.createElement("store-logo");
                 mark.setAttribute("brand", this.key);
+                mark.previewRemoval = remove;
                 mark.toggleAttribute("default-only", reset);
                 this.preview.replaceChildren(mark);
             }
             this.updateButtons();
+        }
+
+        fitPreview(image, keepFrame, remove) {
+            const {canvas, tone} = prepareLogo(image, keepFrame, remove);
+            if (tone) (canvas || image).dataset.logoTone = tone;
+            if (canvas) {
+                canvas.setAttribute("aria-label", "Store logo preview");
+                image.after(canvas);
+            }
         }
 
         invalid(message) {
@@ -424,12 +626,14 @@
         close() {
             this.hidden = true;
             this.cropDialog?.close();
-            this.cropDialog = this.cropDraft = null;
+            this.cropDialog = this.cropDraft = this.restoring = this.sourceRequest = null;
             this.listeners?.abort();
             this.pendingPaste = null;
             this.removeAttribute("data-dragging");
             this.releasePreview();
             this.replaceChildren();
+            this.removalSwitch = this.removalField = null;
+            this.crop = this.restore = null;
             this.file = this.preview = this.reset = this.choose = this.undo = this.hint = null;
         }
 

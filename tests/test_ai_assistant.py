@@ -464,6 +464,14 @@ def test_keep_reminder_lifetime_and_read_identity(chat, monkeypatch):
     assert client.post(BASE + "/trash-keeps", headers=HEADERS, json=preview).status_code == 200
     split, = inbox()
     assert split["id"] == first["id"] and not split["unread"] and "Undo and Redo" in split["title"]
+    url = "/account/notifications?viewer_user_id=user-a"
+    assert client.post(url, json={"pantry_keep_reminder_hours": 1}).status_code == 200
+    now = deadline - 3601
+    assert not inbox()
+    now += 1
+    later, = inbox()
+    assert later["id"] == first["id"] and not later["unread"]
+    assert later["expires_at"] == deadline and later["created_at"] != first["created_at"]
     with monkeypatch.context() as patch:
         patch.setattr(ai.workspace, "profile", lambda: ("Different profile", "other"))
         assert inbox() == []
@@ -508,9 +516,16 @@ def test_keep_reminder_global_preferences_and_phone_delivery(chat, monkeypatch):
     run()
     assert not messages
     configure(all_notifications=True)
+    assert client.post(url, json={"pantry_keep_reminder_hours": 6}).status_code == 200
+    assert not visible()
+    run()
+    assert not messages
+    assert client.post(url, json={"pantry_keep_reminder_hours": 72}).status_code == 200
     assert visible()
     run()
     run()
+    assert "within 3 days" in messages[-1][1]
+    assert client.post(url, json={"pantry_keep_reminder_hours": 168}).status_code == 200
     assert client.post(BASE + "/trash-keeps", headers=HEADERS, json=preview).status_code == 200
     run()
     assert len(messages) == 2  # One failure, one successful retry, no duplicate after the split.

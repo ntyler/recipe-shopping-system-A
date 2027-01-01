@@ -2,7 +2,7 @@
 <section class="pr-combined" {% if photo_review.checks %}data-check-required{% endif %}>
     <div class="pr-combined-heading">
         <h3>{{ photo_review.pages|length }} receipt photos combined</h3>
-        <a target="_blank" rel="noopener" href="{{ url_for('pantry_bp.view_pantry_receipt_file_route',receipt_id=rid) }}">View all photos</a>
+        {% if pantry_receipt_review.metadata.has_file %}<a target="_blank" rel="noopener" href="{{ url_for('pantry_bp.view_pantry_receipt_file_route',receipt_id=rid) }}">View all photos</a>{% endif %}
     </div>
     {% if photo_review.checks %}
         {% if duplicate %}
@@ -23,7 +23,7 @@
         <section class="pr-photo-sheet">
             <div class="pr-combined-heading">
                 <h4>Photo {{ page.number }}</h4>
-                <a target="_blank" rel="noopener" href="{{ url_for('pantry_bp.view_pantry_receipt_file_route',receipt_id=rid,photo=page.number) }}">Open photo {{ page.number }}</a>
+                {% if pantry_receipt_review.metadata.has_file %}<a target="_blank" rel="noopener" href="{{ url_for('pantry_bp.view_pantry_receipt_file_route',receipt_id=rid,photo=page.number) }}">Open photo {{ page.number }}</a>{% endif %}
             </div>
             {% if page.check %}<p class="pr-attention">{{ page.check }}</p>{% endif %}
             {% for row in page.rows %}

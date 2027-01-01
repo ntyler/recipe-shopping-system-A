@@ -174,6 +174,11 @@ def require_admin_for_menu_import_job():
 
 def create_and_enqueue(job_type, payload, total_items=0, *, retry_of=""):
     actor = actor_context()
+    if not retry_of:
+        payload.pop("_retry_dishes", None)
+    if job_type == "menu-import" or (job_type == "doc-photo-import" and payload_is_menu_extract(payload)):
+        from PushShoppingList.services.menu_completion import prepare_import
+        payload = prepare_import(payload)
     if job_type in ("menu-import", "recipe-import", "doc-photo-import"):
         origin = payload.get("import_origin")
         payload["import_origin"] = origin if origin in ("cookbook", "menus") else "import"
@@ -949,6 +954,12 @@ def retry_job_route(job_id):
         if job["status"] != "failed" and not (job["status"] == "completed" and
                 (failed or job["result_payload"].get("partial_failure"))):
             return jsonify(ok=False, error="There are no failed imports to retry."), 400
+        if payload.get("finish_menu") and job["result_payload"].get("incomplete_recipe_urls"):
+            # Only the owner's stored failures may be resumed. Never trust client-supplied recipe URLs.
+            payload["_retry_dishes"] = job["result_payload"]["incomplete_recipe_urls"]
+            payload["urls"] = failed
+            return create_and_enqueue(kind, payload, total_items=len(failed) + len(payload["_retry_dishes"]),
+                                      retry_of=job_id)
         if kind == "doc-photo-import":
             from pathlib import Path
             if not Path(payload.get("source_path") or "").is_file():

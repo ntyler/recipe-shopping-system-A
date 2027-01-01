@@ -69,7 +69,8 @@
 .feedback-files .app-icon-svg, #feedbackImageViewer .app-icon-svg { width: 20px; height: 20px; }
 .feedback-files .feedback-browse .app-icon-svg { width: 26px; height: 26px; }
 .feedback-browse strong, .feedback-browse svg, .feedback-mobile svg,
-.feedback-progress, .feedback-saved > strong { color: var(--app-primary-hover); }
+.feedback-saved > strong { color: var(--desk-action, var(--app-primary-hover)); }
+.feedback-progress { color: var(--app-primary-hover); }
 .feedback-desktop + strong { text-transform: lowercase; }
 #feedbackSupportSection .feedback-mobile { display: none; }
 #feedbackSupportSection .feedback-file-list {
@@ -104,8 +105,8 @@
     height: 52px;
     width: 52px;
     border-radius: 6px;
-    background: var(--app-primary-soft);
-    color: var(--app-primary-hover);
+    background: var(--desk-quiet, var(--app-primary-soft));
+    color: var(--desk-action, var(--app-primary-hover));
     font-size: 11px;
     font-weight: 700;
 }

@@ -1,3 +1,5 @@
+import { bindPushHistory, renderPushMessage } from "./custom-push-history.js";
+
 // An explicit save keeps custom drafts separate from the preset checkboxes' auto-save.
 export function bindCustomSpending(panel, request, save) {
     const section = panel.querySelector("[data-custom-push]");
@@ -28,7 +30,57 @@ export function bindCustomSpending(panel, request, save) {
     const alertsOn = () => panel.dataset.notificationsEnabled === "1";
     const current = item => summaries.find(row => row.id === item.id);
     const target = item => ({id:item.id, revision:item.revision});
-    let editing, lastView, feedbackTimer;
+    let editing, lastView, feedbackTimer, draftKey;
+
+    const draftTest = get("draft-test"), draftStatus = get("draft-status");
+    const canTest = () => alertsOn() && Boolean(panel.dataset.notificationTopic);
+    const history = bindPushHistory(get, request, canTest);
+    const stale = () => editing && current(editing)?.revision !== editing.revision;
+    let draftVersion = 0, draftCanTest;
+
+    function testResult(output, text, result = "") {
+        output.dataset.result = result;
+        output.textContent = text;
+    }
+
+    function draftHint() {
+        draftVersion++;
+        draftCanTest = canTest();
+        const hint = !draftCanTest ? "Enable push and set up your phone above." :
+            !name.value.trim() ? "Enter a name to test this draft." : "Sends to connected devices without saving.";
+        testResult(draftStatus, hint);
+    }
+
+    async function sendTest(button, output, payload) {
+        if (button.disabled || !canTest() || panel.getAttribute("aria-busy") === "true") return;
+        const version = draftVersion;
+        const relevant = () => output.isConnected && (button !== draftTest || draftVersion === version);
+        button.disabled = true;
+        button.setAttribute("aria-busy", "true");
+        if (button === draftTest) {
+            submit.disabled = true;
+            if (!editing) {
+                draftKey ??= Array.from(crypto.getRandomValues(new Uint8Array(16)),
+                    n => n.toString(16).padStart(2, "0")).join("");
+                payload.draft_key = draftKey;
+            }
+        }
+        testResult(output, "Sending…");
+        try {
+            const result = await request("/custom-test", {
+                method:"POST", body:JSON.stringify(payload), cache:"no-store"
+            });
+            const last = panel.querySelector("[data-push-last-test-label]");
+            if (last && result.last_test_notification_label) last.textContent = result.last_test_notification_label;
+            if (relevant()) testResult(output, "Test sent. Check your phone.", "sent");
+        } catch (err) {
+            if (relevant()) testResult(output, err.message || "Could not send the test. Try again.", "error");
+        } finally {
+            button.removeAttribute("aria-busy");
+            if (button === draftTest) validateName();
+            else button.disabled = !canTest();
+        }
+    }
 
     function periodLabel(value) {
         if (value.kind === "dates") return value.start + " – " + value.end;
@@ -73,6 +125,20 @@ export function bindCustomSpending(panel, request, save) {
         field("period-label").textContent = reportLabel(item.schedule);
         tools.setAttribute("aria-label", item.name);
         field("custom-toggle").textContent = item.enabled ? "Pause" : "Resume";
+        const test = field("custom-test");
+        test.disabled = !canTest();
+        test.title = "Send once to connected devices without changing this schedule.";
+        test.setAttribute("aria-label", "Send test for " + item.name);
+        test.onclick = () => sendTest(test, field("test-status"), target(item));
+        const showHistory = field("custom-history");
+        showHistory.setAttribute("aria-label", "Notification history for " + item.name);
+        showHistory.onclick = () => {
+            get("heading").textContent = "Notification history";
+            add.hidden = get("manager").hidden = true;
+            get("custom-back").hidden = false;
+            history.open(item);
+            section.scrollIntoView({block:"start"});
+        };
         field("custom-edit").onclick = () => openEditor(item);
         field("custom-copy").onclick = () => openEditor(item, true);
 
@@ -88,7 +154,7 @@ export function bindCustomSpending(panel, request, save) {
         field("custom-toggle").onclick = () => change(item.enabled ? "pause" : "resume");
         function confirmDelete(show) {
             field("confirm").hidden = !show;
-            tools.hidden = show;
+            tools.hidden = row.querySelector(".custom-delivery").hidden = show;
             field(show ? "keep" : "custom-delete").focus({preventScroll:true});
         }
         field("custom-delete").onclick = () => confirmDelete(true);
@@ -98,7 +164,7 @@ export function bindCustomSpending(panel, request, save) {
     }
 
     function renderList() {
-        const view = JSON.stringify([alertsOn(), summaries]);
+        const view = JSON.stringify([alertsOn(), canTest(), summaries]);
         if (lastView === view) return;
         lastView = view;
         const on = summaries.filter(item => item.enabled).length;
@@ -107,8 +173,8 @@ export function bindCustomSpending(panel, request, save) {
         const sharedZone = zones.size === 1 ? summaries[0].schedule.timezone.replaceAll("_", " ") : "";
         get("custom-description").textContent = !summaries.length
             ? "Choose when to get a recap, which dates to compare and what to include."
-            : alertsOn() ? on + " active · " + paused + " paused" + (sharedZone ? " · " + sharedZone : "")
-                : "Account notifications are off. Enable them above to receive summaries.";
+            : canTest() ? on + " active · " + paused + " paused" + (sharedZone ? " · " + sharedZone : "")
+                : "Enable push and connect your phone above to test or receive summaries.";
         list.replaceChildren(...summaries.map(item => rowFor(item, !sharedZone || !alertsOn())));
     }
 
@@ -128,7 +194,8 @@ export function bindCustomSpending(panel, request, save) {
         get("name-problem").hidden = !problem;
         get("preview-name").textContent = label || "Notification preview";
         name.setAttribute("aria-invalid", String(duplicate));
-        submit.disabled = !label || duplicate || !previewed;
+        submit.disabled = !label || duplicate || !previewed || draftTest.hasAttribute("aria-busy");
+        draftTest.disabled = submit.disabled || !canTest() || stale();
     }
 
     function readRange(range) {
@@ -214,7 +281,8 @@ export function bindCustomSpending(panel, request, save) {
         const draft = selection();
         draw(draft);
         showError("");
-        submit.disabled = true;
+        submit.disabled = draftTest.disabled = true;
+        draftHint();
         get("next").textContent = "";
         const invalid = validationMessage(draft);
         message.textContent = invalid || "Updating preview…";
@@ -226,18 +294,11 @@ export function bindCustomSpending(panel, request, save) {
                     method:"POST", body:JSON.stringify(draft), cache:"no-store", signal:controller.signal
                 }, {summary_id: editing?.id || "new"});
                 if (controller.signal.aborted) return;
-                message.replaceChildren();
-                for (const [index, line] of result.message.split("\n").entries()) {
-                    if (index) message.append("\n");
-                    if (line === "Top stores" || line === "Top categories") {
-                        const heading = document.createElement("b");
-                        heading.textContent = line;
-                        message.append(heading);
-                    } else message.append(line);
-                }
+                renderPushMessage(message, result.message);
                 const next = new Date(result.next_on + "T00:00:00Z").toLocaleDateString(undefined,
                     {weekday:"short", month:"short", day:"numeric", year:"numeric", timeZone:"UTC"});
-                const label = editing && !editing.enabled ? "Next if resumed" : alertsOn() ? "Next delivery" : "If enabled";
+                const label = !editing || !alertsOn() ? "First delivery if enabled" :
+                    editing.enabled ? "Next delivery" : "Next if resumed";
                 get("next").textContent = label + " · " + next + " at " + textFor(draft.hour);
                 previewed = JSON.stringify(draft);
                 validateName();
@@ -249,19 +310,24 @@ export function bindCustomSpending(panel, request, save) {
 
     function close() {
         cancelPreview();
+        draftVersion++;
         editor.hidden = true;
         message.replaceChildren();
         add.hidden = get("manager").hidden = false;
         get("custom-back").hidden = true;
         get("heading").textContent = "Custom spending summaries";
         renderList();
-        const row = Array.from(list.children).find(child => child.dataset.id === editing?.id);
-        (row?.querySelector("[data-custom-edit]") || add).focus({preventScroll:true});
+        const source = history.id || editing?.id;
+        const button = history.id ? "[data-custom-history]" : "[data-custom-edit]";
+        const row = Array.from(list.children).find(child => child.dataset.id === source);
+        history.close();
+        (row?.querySelector(button) || add).focus({preventScroll:true});
         section.scrollIntoView({block:"nearest"});
         editing = null;
     }
 
     function openEditor(item, copy = false) {
+        draftKey = null;
         editing = copy ? null : item;
         const config = item?.schedule || defaults;
         listError("");
@@ -289,20 +355,31 @@ export function bindCustomSpending(panel, request, save) {
 
     add.onclick = () => openEditor(null);
     editor.addEventListener("input", event => {
-        if (event.target === name) validateName();
-        else updatePreview();
+        if (event.target === name) {
+            draftHint();
+            validateName();
+        } else updatePreview();
     });
     get("local").addEventListener("click", () => { zone = deviceZone; updatePreview(true); });
     get("custom-back").onclick = get("custom-cancel").onclick = close;
+    draftTest.onclick = () => {
+        if (stale()) return showError("This summary changed on another device. Reopen it before testing.");
+        const schedule = selection();
+        if (JSON.stringify(schedule) !== previewed) return updatePreview(true);
+        sendTest(draftTest, draftStatus, {
+            ...(editing ? target(editing) : {}), name:name.value.trim(), schedule
+        });
+    };
     submit.addEventListener("click", async () => {
         if (panel.getAttribute("aria-busy") === "true") return;
-        if (editing && current(editing)?.revision !== editing.revision) {
+        if (stale()) {
             return showError("This summary changed on another device. Reopen it before saving.");
         }
         const draft = selection();
         if (JSON.stringify(draft) !== previewed) return updatePreview(true);
         const action = editing ? {action:"update", ...target(editing)} : {action:"create"};
         const custom = {...action, name:name.value.trim(), schedule:draft};
+        if (!editing && draftKey) custom.draft_key = draftKey;
         const result = await save(panel, null, {custom, onError:showError});
         if (result) {
             confirmChange(editing ? "Saved" : "Created");
@@ -313,10 +390,16 @@ export function bindCustomSpending(panel, request, save) {
     return {
         apply(user) {
             summaries = user.custom_spending_summaries || [];
+            if (history.id) {
+                const item = current(history);
+                if (!item) return close();
+                history.update(item);
+            }
             if (editor.hidden) renderList();
             else {
+                if (draftCanTest !== canTest()) draftHint();
                 validateName();
-                if (editing && current(editing)?.revision !== editing.revision && panel.getAttribute("aria-busy") !== "true") {
+                if (stale() && panel.getAttribute("aria-busy") !== "true") {
                     showError("This summary changed on another device. Reopen it before saving.");
                 }
             }

@@ -253,6 +253,7 @@
             if (!usage.hidden) scheduleOpenAiUsageDashboardRefresh(0);
         }
         loadDocument(panel);
+        if (panel.dataset.settingsPanel === "privacy-storage") panel.dispatchEvent(new Event("receipts:show"));
         requestAnimationFrame(() => {
             if (workspace.hidden || active !== panel) return;
             const showMenu = menu && mobile.matches;

@@ -214,7 +214,7 @@ def _cook(selected, plan, stock, options, result):
         result["blocked"] = "All selected meals have already been recorded."
 
 
-def _affected_cart(cart, draft, selected, result):
+def _affected_cart(cart, draft, selected, result, *, original_plan=None):
     """Keep existing ingredient exclusions and independent contributions on edits."""
     from .purchase_mapping_service import purchase_mapping_for_item
     from .product_selection_service import load_item_quantity_context
@@ -240,7 +240,16 @@ def _affected_cart(cart, draft, selected, result):
         previous = {r["id"]: r for r in source["items"]}
         updated = fresh.get(source["id"])
         if updated:
-            updated["items"] = [r for r in updated["items"] if r["id"] in previous]
+            if original_plan is not None:
+                # A switched ingredient option can introduce new items. Retain
+                # only exclusions that were actually possible in the prior meal.
+                old_ids = [m["id"] for m in original_plan["meals"] if library._reference(m) == source["id"]]
+                _, old_selection, _ = shopping._selection({"meal_ids": old_ids}, original_plan)
+                old = shopping._source_requirements(*old_selection[0], cart["state"], recipes={})
+                excluded = {r["id"] for r in old["items"]} - previous.keys()
+                updated["items"] = [r for r in updated["items"] if r["id"] not in excluded]
+            else:
+                updated["items"] = [r for r in updated["items"] if r["id"] in previous]
             if source.get("buy_full"):
                 updated["buy_full"] = True
             if updated["items"]:
@@ -254,6 +263,13 @@ def _affected_cart(cart, draft, selected, result):
     for key in touched:
         current.setdefault("checked", {})[key] = False
     owned = set(current.get("owned_item_keys", []))
+    if original_plan is not None:
+        incoming = [r["name"] for c in fresh.values() for r in c["items"]]
+        from .recipe_shopping_sync import reconcile
+        after["items"] = reconcile(cart["items"], {}, {}, current, cart["state"], incoming=incoming)
+        owned.update(purchase_mapping_for_item(n, cart["state"])["purchase_group_key"]
+                     for n in after["items"] if n not in cart["items"])
+        current["owned_item_keys"] = sorted(owned)
     removed = {shopping._cart_key(r["name"], owned) for source in linked for r in source["items"]}
     retained = {shopping._cart_key(r["name"], owned) for c in current["contributions"] for r in c["items"]}
     candidates = (owned & removed) - retained
@@ -261,11 +277,51 @@ def _affected_cart(cart, draft, selected, result):
         context = load_item_quantity_context(cart["items"])
         removable = {k for k in candidates if not any(not s.get("meal_plan_source_id")
                      for s in context.get(k, {}).get("sources", []))}
-        after["items"] = [n for n in cart["items"] if
+        after["items"] = [n for n in after["items"] if
                           purchase_mapping_for_item(n, cart["state"])["purchase_group_key"] not in removable]
         current["owned_item_keys"] = sorted(owned - removable)
     after["plans"] = history._project(document)
     return after
+
+
+def save_edited_plan(draft):
+    """Use the same cart transaction and joint undo for single edits as for bulk edits."""
+    from flask import g, has_request_context
+    from .recipe_shopping_sync import notify
+    if not (storage_service.active_user_id() or storage_service.active_guest_session_id()):
+        return meals.save_meal_plan(draft)
+    current = library._current(shopping.load_shopping_plans()) or {}
+    linked = {c["id"] for c in current.get("contributions", [])
+              if c.get("kind") in ("meal", "batch") and not c.get("added_by_user")}
+    if not linked:
+        return meals.save_meal_plan(draft)
+    before = meals.load_meal_plan()
+
+    def demand(plan):
+        by_ref = defaultdict(list)
+        for meal in plan["meals"]:
+            ref = library._reference(meal)
+            if ref in linked:
+                by_ref[ref].append(tuple(meal.get(k) for k in (
+                    "id", "recipe_url", "planned_servings", "member_portions", "date",
+                    "ingredients", "ingredient_option_selections", "ingredient_base_servings")))
+        for batch in plan["batches"]:
+            ref = "batch:" + batch["id"]
+            if ref in by_ref:
+                by_ref[ref].append(batch["batch_servings"])
+        return by_ref
+
+    previous, upcoming = demand(before), demand(draft)
+    changed = {ref for ref in previous if previous[ref] != upcoming.get(ref)}
+    selected = [m for m in before["meals"] if library._reference(m) in changed]
+    if not selected:
+        return meals.save_meal_plan(draft)
+    cart = history.read("shopping")
+    after = _affected_cart(cart, draft, selected, {"cart_changes": []}, original_plan=before)
+    library._commit(before, draft, cart, after)
+    if has_request_context() and after != cart:
+        g.library_cart_changes = list(history._changes(cart, after))
+        notify()
 
 
 def _quantities(draft, selected, result):

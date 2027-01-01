@@ -330,7 +330,7 @@ def test_purchase_insights_browser(shop):
     assert result == {"errors": []}
 
 
-def test_purchase_spending_browser(shop):
+def test_purchase_spending_browser(shop, tmp_path, monkeypatch):
     """Spending reconciles to dated receipts without mixing currencies, uploads or linked trips."""
     records, items = [], []
 
@@ -346,12 +346,18 @@ def test_purchase_spending_browser(shop):
 
     receipt("2026-06-28", "Meijer", "11.50", [("Milk", "DAIRY & EGGS", "6.50"), ("Apples", "PRODUCE", "4")])
     receipt("2026-06-28", "Meijer", "11.50", [])  # Link the scan to its already itemized purchase.
+    monkeypatch.setattr(pantry, "PANTRY_RECEIPT_UPLOAD_DIR", tmp_path)
+    original = "Meijer\nMilk       6.50\nApples     4.00\nTotal 11.50"
+    (tmp_path / "spend1.txt").write_text(original, encoding="utf8")
+    records[-1].update(stored_path="spend1.txt", pasted_text=original)
     receipt("2026-06-24", "Kroger", None, [("Oranges", "PRODUCE", "2.15"), ("Bread", "BAKERY", None)])
+    records[-1]["pasted_text"] = ""
     receipt("2026-06-17", "ALDI", "5.00", [])
     receipt("2026-06-15", "Market", None, [])
     receipt("2026-06-09", "Market", "44", [], "CAD")
     receipt("2026-06-03", "Market", "13", [], "")
-    receipt("2026-05-31", "Meijer", "10", [("Fish", "MEAT & SEAFOOD", "12")])
+    # Identical names and prices still need distinct targets, including below the fold.
+    receipt("2026-05-31", "Meijer", "10", [("Tuna", "CANNED", "1")] * 12)
     receipt("2025-11-11", "Meijer", "4", [])
     receipt("", "Market", "99", [])
     with shop.app.test_request_context("/"):
@@ -362,7 +368,7 @@ def test_purchase_spending_browser(shop):
     with c.session_transaction() as auth:
         auth.update(user_id="user-a", admin_csrf="test")
     dataset = groups(c)
-    scan = next(g for g in dataset if g["text"] == "Receipt spend1")
+    scan = next(g for g in dataset if g.get("receipt") == "spend1")
     post(c, dict(action="purchase_receipt_link", receipt=scan["group"], purchase=scan["matches"][0], link=True))
     cookie = c.get_cookie(shop.app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).parent / "browser" / "purchase_spending.cjs"

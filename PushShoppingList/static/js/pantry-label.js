@@ -1,26 +1,35 @@
-// A check never changes inventory. Only a reviewed package can be handed to the add form.
+// Both entry points use the same camera and photo reader. Only an explicit save changes inventory.
 window.pantryLabel = (() => {
-    const markup = `
-        <div class="fl-page">
-            <div class="pp-photo-tools">
+    const photoTools = hintId => `<div class="pp-photo-tools">
                 <button type="button" data-camera>Scan with camera</button>
                 <button type="button" data-upload>Upload photo</button>
             </div>
-            <p id="ppBarcodeHint">Photograph the barcode, ingredients or date on one package.</p>
+            <p id="${hintId}">Photograph the barcode, ingredients or date on one package.</p>
             <div class="pp-analysis" hidden>
                 <div class="pp-photos"></div>
                 <small>Reading photos sends them to the AI provider and uses your allowance. Photos are cached privately for up to 7 days.</small>
                 <button type="button" data-read>Read photos with AI</button>
             </div>
-            <div class="pp-scan-note" aria-live="polite"></div>
+            <div class="pp-scan-note" aria-live="polite"></div>`;
+    const dateType = `<label>Date type<select name="expiration_date_type">
+                        <option value="use_by">Use by</option><option value="best_by">Best by</option>
+                        <option value="expires">Expires</option>
+                    </select></label>`;
+    const labelFields = hintId => `<div class="pp-code-row">
+                <label>Barcode<input type="text" inputmode="numeric" name="barcode" maxlength="18" pattern="[0-9]{6,18}"
+                    placeholder="6–18 digits" aria-describedby="${hintId}"></label>
+            </div>
+            <label>Ingredients and label claims<textarea name="label" rows="3" maxlength="12000"
+                placeholder="Type or paste the text from the package"></textarea></label>`;
+    const readingPanel = `<div class="pp-reading" aria-live="polite" hidden>Reading photos…</div>`;
+    const markup = `
+        <div class="fl-page">
+            ${photoTools("ppBarcodeHint")}
             <div class="pp-intake" hidden>
                 <label>Item name<input name="product_name" type="text" maxlength="240" autocomplete="off"
                     placeholder="Name on the package"></label>
                 <div class="pp-stamp">
-                    <label>Date type<select name="expiration_date_type">
-                        <option value="use_by">Use by</option><option value="best_by">Best by</option>
-                        <option value="expires">Expires</option>
-                    </select></label>
+                    ${dateType}
                     <label>Printed date (optional)<input type="date" name="expiration_date" max="9999-12-31"></label>
                 </div>
                 <div class="pp-date-tools">
@@ -28,98 +37,40 @@ window.pantryLabel = (() => {
                     <small>Check the stamp on this package. Leave blank to skip.</small>
                 </div>
             </div>
-            <div class="pp-code-row">
-                <label>Barcode<input type="text" inputmode="numeric" name="barcode" maxlength="18" pattern="[0-9]{6,18}"
-                    placeholder="6–18 digits" aria-describedby="ppBarcodeHint"></label>
-            </div>
-            <label>Ingredients and label claims<textarea name="label" rows="3" maxlength="12000"
-                placeholder="Type or paste the text from the package"></textarea></label>
+            ${labelFields("ppBarcodeHint")}
             <div role="status"></div>
         </div>
-        <div class="pp-reading" aria-live="polite" hidden>Reading photos…</div>`;
+        ${readingPanel}`;
 
-    function mount({dialog,viewer,review,run,check}) {
+    // Share camera, AI upload and correction handling. Each caller owns its form and save action.
+    function connectPhotos({dialog,form,root,viewport,viewer,show,changed,clearResults}) {
         const scanner = window.foodLabelScanner;
         const controller = new AbortController(), {signal} = controller;
-        const form = dialog.querySelector('form'), fields = form.elements;
-        const find = selector => form.querySelector(selector);
-        const root = find('.pp-body'), footer = find('footer'), submit = find('[type=submit]');
-        const results = find('[role=status]'), note = find('.pp-scan-note'), alert = find('[role=alert]');
+        const fields = form.elements, find = selector => form.querySelector(selector);
+        const footer = find('footer'), note = find('.pp-scan-note');
         const code = fields.barcode, label = fields.label, name = fields.product_name;
         const day = fields.expiration_date, kind = fields.expiration_date_type;
         const photos = [], reading = find('.pp-reading');
-        let adding = false, analyzed = false, partial = false, lookup;
-        const show = message => { alert.textContent = message; };
-        const camera = scanner.createCapture({root,viewport:root,show,addFiles});
-        const add = document.createElement('button');
-        add.type = 'button';
-        add.textContent = 'Add to pantry';
-        submit.before(add);
-        add.onclick = () => run(async () => {
-            if (code.value && !code.validity.valid) throw Error('Enter a barcode with 6–18 digits.');
-            if (code.value && !lookup && !name.value) await checkLabel();
-            mode(true);
-        });
-        const clearResults = () => {
-            results.replaceChildren();
-            lookup = null;
-            show('');
-        };
-        code.oninput = () => {
-            if (lookup && name.value === lookup.name) name.value = '';
-            clearResults();
-        };
-        label.oninput = clearResults;
+        let analyzed = false, partial = false;
+        const camera = scanner.createCapture({root,viewport,show,addFiles});
         day.oninput = kind.onchange = () => {
-            // A corrected date must replace the earlier suggestion everywhere.
             note.textContent = partial ? 'Partial ingredient list. Verify it against the package.' : '';
             show('');
         };
-
-        function mode(value) {
-            adding = value;
-            find('.pp-intake').hidden = !adding;
-            name.required = adding && !review;
-            add.hidden = adding;
-            submit.textContent = adding ? (review ? 'Use details' : 'Save item') : 'Check rules';
-            find('#ppTitle').lastChild.textContent = adding ? (review ? 'Scan package' : 'Add to pantry') : 'Check product label';
-            show('');
-            root.scrollTop = 0;
-        }
-        if (review) {
-            name.value = review.product_name || '';
-            code.value = review.barcode || '';
-            label.value = review.ingredients || '';
-            day.value = review.expiration_date || '';
-            kind.value = review.expiration_date_type || 'use_by';
-            analyzed = review.analyzed === '1';
-            mode(true);
-        }
-
-        async function checkLabel() {
-            lookup = await check(partial);
-            if (!name.value && lookup.ingredient_name) name.value = lookup.name;
-        }
         function dispose() {
             controller.abort();
             camera.stopCamera();
             photos.forEach(photo => URL.revokeObjectURL(photo.url));
             photos.length = 0;
         }
-        function back() {
-            if (camera.active) return camera.stopCamera();
-            if (adding && !review) return mode(false);
-            dispose();
-            if (review) dialog.close();
-            else return false;
-        }
         dialog.addEventListener('close',dispose,{once:true,signal});
         dialog.addEventListener('cancel',event => {
             if (camera.active) {
                 event.preventDefault();
+                event.stopImmediatePropagation();
                 camera.stopCamera();
             }
-        },{signal});
+        },{signal,capture:true});
         scanner.cameraButton(find('[data-camera]')).onclick = () => camera.startCamera();
         find('[data-upload]').onclick = () => camera.picker();
         scanner.cameraButton(find('[data-date]')).onclick = () => camera.startCamera();
@@ -154,7 +105,7 @@ window.pantryLabel = (() => {
             const incoming = Array.from(files,file => ({file,url:URL.createObjectURL(file)}));
             photos.push(...incoming);
             drawPhotos();
-            root.scrollTop = 0;
+            viewport.scrollTop = 0;
             note.textContent = 'Read the photos to fill in the label and any visible date.';
             if (!window.BarcodeDetector || code.value) return;
             for (const photo of incoming) {
@@ -166,7 +117,8 @@ window.pantryLabel = (() => {
                     if (!match || !photos.includes(photo) || code.value || signal.aborted || !reading.hidden) continue;
                     code.value = match.rawValue;
                     clearResults();
-                    note.textContent = 'Barcode found. Check rules now or read the photos for ingredients and dates.';
+                    changed();
+                    note.textContent = 'Barcode found. Read the photos for ingredients and dates.';
                     return;
                 } catch {
                     // Unsupported image formats and browsers still have the photo reader.
@@ -205,6 +157,7 @@ window.pantryLabel = (() => {
                     kind.value = result.expiration_date_type;
                 }
                 analyzed = true;
+                changed();
                 for (const photo of photos.splice(0)) URL.revokeObjectURL(photo.url);
                 drawPhotos();
                 const message = [];
@@ -219,38 +172,129 @@ window.pantryLabel = (() => {
             } catch (error) {
                 if (!signal.aborted) show(error.message);
             } finally {
-                reading.hidden = true;
-                find('.fl-page').hidden = footer.hidden = false;
-                root.scrollTop = 0;
+                if (!signal.aborted) {
+                    reading.hidden = true;
+                    find('.fl-page').hidden = footer.hidden = false;
+                    viewport.scrollTop = 0;
+                }
             }
         }
-
-        async function submitLabel() {
-            if (camera.active || !reading.hidden) return;
-            if (!adding) return checkLabel();
-            if (!review && !name.value.trim()) throw Error('Enter an item name.');
-            if (photos.length && !confirm('These photos haven’t been read with AI. Continue with only the values shown?')) return;
-            const values = {from_label:'1', viewer, analyzed:analyzed ? '1' : '0',
-                product_name:name.value.trim(), barcode:code.value.trim(), ingredients:label.value.trim(),
-                expiration_date:day.value, expiration_date_type:kind.value};
-            if (review) {
-                review.apply(values);
-                dialog.close();
-                return;
+        function prepare(values,force=false) {
+            if (camera.active || !reading.hidden) return false;
+            if (photos.length && !confirm('These photos haven’t been read with AI. Continue with only the values shown?')) return false;
+            // Untouched manual additions retain their original merge and shelf-life behavior.
+            values.delete('label');
+            if (force || analyzed || code.value || label.value.trim() || (day.value && kind.value !== 'use_by')) {
+                values.set('from_label','1');
+                values.set('viewer',viewer);
+                values.set('analyzed',analyzed ? '1' : '0');
+                values.set('ingredients',label.value.trim());
+                values.set('barcode',code.value.trim());
             }
-            const payload = new FormData();
-            for (const [key,value] of Object.entries(values)) payload.set(key,value);
-            payload.set('ingredient_name', lookup?.ingredient_name || values.product_name);
+            return true;
+        }
+        return {camera,dispose,prepare,get partial() { return partial; }};
+    }
+
+    function attachEditor({dialog,form,viewer,changed}) {
+        const fields = form.elements, viewport = form.querySelector('.pw-editor-fields');
+        const more = viewport.querySelector('details');
+        more.querySelector('summary').after(...['store_section','category','purchased_date','freeze_by_date','frozen_date']
+            .map(key => fields[key].parentElement));
+        viewport.insertAdjacentHTML('afterbegin',`<div class="pw-capture wide">${photoTools("pwBarcodeHint")}
+            <div class="pw-scan-error" role="alert"></div></div>`);
+        const date = fields.expiration_date.parentElement;
+        fields.storage_location.parentElement.insertAdjacentHTML('beforebegin',`<div class="pw-stamp wide">${dateType}
+            <button type="button" data-date>Scan date</button></div>`);
+        date.firstChild.textContent = 'Printed date (optional)';
+        fields.expiration_date.max = '9999-12-31';
+        viewport.querySelector('.pw-stamp').append(date);
+        more.insertAdjacentHTML('beforebegin',`<details class="wide pw-label-details">
+            <summary>Product label</summary>${labelFields("pwBarcodeHint")}</details>`);
+        const details = viewport.querySelector('.pw-label-details');
+        details.querySelector('summary').after(fields.product_name.parentElement);
+        form.insertAdjacentHTML('beforeend',readingPanel);
+        const show = message => {
+            form.querySelector('.pw-scan-error').textContent = message;
+            if (message) viewport.scrollTop = 0;
+        };
+        return connectPhotos({dialog,form,root:form,viewport,viewer,show,
+            clearResults:() => { details.open = true; },
+            changed:() => {
+                if (fields.product_name.value && !fields.ingredient_name.value.trim())
+                    fields.ingredient_name.value = fields.product_name.value;
+                if (fields.product_name.value || fields.barcode.value || fields.label.value) details.open = true;
+                changed();
+            },
+        });
+    }
+
+    function mount({dialog,viewer,run,check}) {
+        const form = dialog.querySelector('form'), fields = form.elements;
+        const find = selector => form.querySelector(selector);
+        const root = find('.pp-body'), footer = find('footer'), submit = find('[type=submit]');
+        const results = find('[role=status]'), alert = find('[role=alert]');
+        const code = fields.barcode, label = fields.label, name = fields.product_name;
+        const day = fields.expiration_date, kind = fields.expiration_date_type;
+        const show = message => { alert.textContent = message; };
+        let adding = false, lookup;
+        const add = document.createElement('button');
+        add.type = 'button';
+        add.textContent = 'Add to pantry';
+        submit.before(add);
+        add.onclick = () => run(async () => {
+            if (code.value && !code.validity.valid) throw Error('Enter a barcode with 6–18 digits.');
+            if (code.value && !lookup && !name.value) await checkLabel();
+            mode(true);
+        });
+        const clearResults = () => {
+            results.replaceChildren();
+            lookup = null;
+            show('');
+        };
+        code.oninput = () => {
+            if (lookup && name.value === lookup.name) name.value = '';
+            clearResults();
+        };
+        label.oninput = clearResults;
+        function mode(value) {
+            adding = value;
+            find('.pp-intake').hidden = !adding;
+            name.required = adding;
+            add.hidden = adding;
+            submit.textContent = adding ? 'Save item' : 'Check rules';
+            find('#ppTitle').lastChild.textContent = adding ? 'Add to pantry' : 'Check product label';
+            show('');
+            root.scrollTop = 0;
+        }
+        async function checkLabel() {
+            lookup = await check(scan.partial);
+            if (!name.value && lookup.ingredient_name) name.value = lookup.name;
+        }
+        const scan = connectPhotos({dialog,form,root,viewport:root,viewer,show,clearResults,changed:()=>{}});
+        function back() {
+            if (scan.camera.active) return scan.camera.stopCamera();
+            if (adding) return mode(false);
+            scan.dispose();
+            return false;
+        }
+        async function submitLabel() {
+            if (!adding) return checkLabel();
+            if (!name.value.trim()) throw Error('Enter an item name.');
+            const payload = new FormData(form);
+            if (!scan.prepare(payload,true)) return;
+            payload.set('product_name',name.value.trim());
+            payload.set('ingredient_name',lookup?.ingredient_name || name.value.trim());
             payload.set('quantity','1');
             const response = await fetch('/pantry/items/add',{method:'POST',body:payload,
                 headers:{'X-Pantry-Workspace':'1','X-Requested-With':'fetch'}});
             const saved = await response.json().catch(() => null);
             if (!response.ok || !saved?.ok) throw Error(saved?.error || saved?.message ||
                 'Couldn’t confirm the save. Check your pantry before retrying.');
-            dispose();
+            scan.dispose();
             const success = document.createElement('p');
             success.setAttribute('role','status');
-            success.textContent = values.product_name + ' added to pantry.' + (day.value ?
+            success.textContent = name.value.trim() + ' added to pantry.' + (day.value ?
                 ' ' + kind.selectedOptions[0].text + ' ' + day.value + '.' : ' No date saved.');
             root.replaceChildren(success);
             footer.remove();
@@ -260,5 +304,5 @@ window.pantryLabel = (() => {
         }
         return {back,submit:submitLabel};
     }
-    return {markup,mount};
+    return {markup,mount,attachEditor};
 })();

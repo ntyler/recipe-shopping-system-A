@@ -101,8 +101,19 @@ const base = process.argv[2];
         }
         const flow = page.locator("#menuUrlPage:visible");
         await flow.locator("textarea").fill(url);
+        for (const option of ["photos","recipes","nutrition","images","pdfs"]) {
+            assert.ok(await flow.locator("[data-dish-"+option+"]").isChecked(),option);
+        }
+        if (scenario === "automatic-bell") {
+            page.once("dialog", dialog => dialog.accept());
+        } else {
+            // Keep exercising the original basic-only import and manual image picker.
+            await flow.locator("[data-dish-images]").uncheck();
+            await flow.locator("[data-dish-recipes]").uncheck();
+            assert.ok(!await flow.locator("[data-dish-pdfs]").isChecked());
+        }
         if (!bellFlow) await flow.locator("[data-import-progress]").selectOption("watch");
-        if (bellFlow) {
+        if (bellFlow && scenario !== "automatic-bell") {
             assert.ok(await flow.locator("[data-dish-photos]").isChecked());
             await flow.locator("[data-dish-nutrition]").check();
             assert.ok(await flow.locator("[data-dish-recipes]").isChecked());
@@ -152,6 +163,13 @@ const base = process.argv[2];
             assert.equal(page.url(),stay);
             assert.equal(await live.count(),0);
             await shot("done-"+scenario);
+            if (scenario === "automatic-bell") {
+                assert.equal(await done.count(),1);
+                assert.match(await done.innerText(), /2 PDFs published/);
+                assert.equal(await done.getByRole("button",{name:"Generate images"}).count(),0);
+                console.log(JSON.stringify({errors}));
+                return;
+            }
             await done.getByRole("button",{name:"Generate images"}).click();
             const picker = page.getByRole("dialog",{name:"Generate missing images"});
             await picker.getByText("Miso Soup",{exact:true}).click();

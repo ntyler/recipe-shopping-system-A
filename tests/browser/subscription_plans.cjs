@@ -13,6 +13,7 @@ const errors = [];
             viewport: {width: 1680, height: 1100}, colorScheme: "dark", reducedMotion: "reduce",
         });
         page.setDefaultTimeout(12000);
+        page.setDefaultNavigationTimeout(30000);
         page.on("pageerror", error => errors.push(error.message));
         page.on("console", msg => {
             if (msg.type() === "error") errors.push(msg.text() + " " + msg.location().url);
@@ -45,6 +46,16 @@ const errors = [];
         await page.goto(base + "/#settingsUsageBillingPanel");
         await usage.waitFor();
         await page.evaluate(() => window.aiPantryTheme.setPreference("dark"));
+        await usage.locator(".settings-panel-action").click();
+        const details = usage.locator("#accountUsageDashboardPanel");
+        await details.waitFor();
+        await page.evaluate(() => applyOpenAiUsageDashboard({budget_percent:null, monthly_budget_configured:false, has_usage:false}));
+        assert.equal(await details.locator("[data-openai-usage-budget-text]").innerText(), "OpenAI API tokens returned from this app");
+        assert.equal(await details.locator("[data-openai-usage-budget-badge]").innerText(), "Not configured");
+        assert.match(await details.locator("[data-openai-usage-empty-state]").innerText(), /No OpenAI API usage/);
+        await capture("usage-empty");
+        await details.locator("[data-usage-dashboard-close]").click();
+        await usage.locator(".settings-summary-grid").waitFor();
         await settings.click();
         await expectPlans();
         assert.match(await page.title(), /Choose Your AI Pantry Plan/);

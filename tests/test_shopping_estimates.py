@@ -206,11 +206,11 @@ def test_shopping_estimates_browser(shop, staged):
     assert len(staged)==1
 
 
-def deep_reply(row, rates, unit="each"):
-    return dict(id=row["id"], unit=row["unit"] or unit, rates=rates, reason="Allow one per portion.")
+def deep_reply(row, additions, unit="each"):
+    return dict(id=row["id"], unit=row["unit"] or unit, additions=additions, reason="Allow one per portion.")
 
 
-def test_deep_amounts_keep_measures_and_require_all_rates():
+def test_deep_amounts_keep_measures_and_require_all_additions():
     def build(name, *sources):
         row = dict(name=name, **totals.summarize(name, sources))
         return deep._candidate(row, 0)
@@ -221,13 +221,13 @@ def test_deep_amounts_keep_measures_and_require_all_rates():
     assert "Private" not in str(prompt) and "example.com" not in str(prompt)
     assert prompt["gaps"] == [dict(count="2", per="missing recipe amount")]
     assert prompt["unit"] == "tablespoon"
-    reply = deep_reply(prompt, ["4"])
+    reply = deep_reply(prompt, ["8"])
     assert deep._calculate(candidate, reply)["entry"] == "17 tablespoon"
-    for bad in (dict(reply, unit="gram"), dict(reply, rates=[]), dict(reply, rates=["1","2"]),
+    for bad in (dict(reply, unit="gram"), dict(reply, additions=[]), dict(reply, additions=["1","2"]),
                 dict(reply, reason="<script>"), dict(reply, unit=[]), dict(reply, amount=5)):
         assert deep._calculate(candidate, bad) is None
     for value in (True, None, {}, "0", "-2", "1/0", "2e4", "Infinity", "99999", "3 cups"):
-        assert deep._calculate(candidate, dict(reply, rates=[value])) is None
+        assert deep._calculate(candidate, dict(reply, additions=[value])) is None
     pepper = build("Red bell pepper", *[dict(quantity="0.5") for _ in range(6)], dict(quantity="1"))
     assert deep._calculate(pepper, deep_reply(pepper[0], []))["display"] == "≈ 4 each"
     garlic = build("Garlic", dict(quantity="68 cloves"), dict(quantity="3 cloves", preparation="crushed"))
@@ -262,7 +262,7 @@ def test_deep_scoped_batch_approval_uses_fresh_sources(shop, staged, monkeypatch
         assert not plans.SHOPPING_PLAN_LOCK._is_owned() and not shopping.SHOPPING_LIST_LOCK._is_owned()
         assert action == deep.ACTION and system == deep.SYSTEM and len(batch) == 1
         assert all(text not in str(batch) for text in (item, "https", "user-a", "Garden salsa", "meal:"))
-        return [deep_reply(batch[0], ["1"])]
+        return [deep_reply(batch[0], ["2"])]
     monkeypatch.setattr(ai, "_request", respond)
     subset = {item:versions[item]}
     proposal = post(subset).json["proposals"][item]
@@ -619,6 +619,48 @@ def test_shopping_correction_browser(shop, correction_recipes, scenario):
             assert (item["unit"], item["quantity"], item["preparation"]) == ("bottle", "2", "chilled")
 
 
+def test_review_photos_match_only_safe_account_labels_and_keep_links(shop):
+    from PushShoppingList.services import ingredient_links, recipe_master_data_service as master
+
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        with master.recipe_master_connection() as db:
+            def seed(name, image="", owner="user-a"):
+                return master.upsert_master_record(db, "ingredients", owner, name, image_url=image)["id"]
+            milk, whole = seed("Milk", "/milk.png"), seed("Whole milk", "/whole.png")
+            carrot, carrots = seed("carrot", "/one.png"), seed("carrots")
+            cooked = seed("cooked rice")
+            seed("rice", "/dry.png")
+            seed("cup of white rice, cooked", "/cooked.png")
+            seed("cup of white beans, cooked", "/beans.png")
+            seed("mixed bell peppers (red, yellow, green)", "/peppers.png")
+            seed("large plantains, sliced", "/plantains.png")
+            seed("beef, sliced thin", "/beef.png")
+            seed("beef broth", "/broth.png")
+            seed("chicken, diced", "/chicken.png")
+            seed("chicken stock", "/stock.png")
+            foreign = seed("chicken, chopped", "/other.png", "user-b")
+            seed("bouillon cubes")
+            seed("bouillon cubes, diced", "/private.png", "user-b")
+            seed("celery, diced", "/celery1.png")
+            seed("celery, chopped", "/celery2.png")
+        # No direct ID or exact match in this entire batch.
+        labels = ["beef", "chicken", "mixed bell peppers", "white beans", "large plantains"]
+        photos = ingredient_links.resolve([dict(name=name, image=True) for name in labels])
+        assert [r["image"]["image_url"] for r in photos] == [
+            "/beef.png", "/chicken.png", "/peppers.png", "/beans.png", "/plantains.png"]
+        assert all(not r["matches"] for r in photos)
+        assert ingredient_links.resolve([dict(name="beef")]) == [dict(matches=[], stale=False)]
+        items = [dict(name="MILK", ids=[whole, milk]), dict(name="carrot", ids=[carrots, carrot]),
+                 dict(name="cooked rice", ids=[cooked]), dict(name="bouillon cubes"), dict(name="celery"),
+                 dict(name="chicken", ids=[foreign]), dict(name="milk", ids=[milk, foreign])]
+        result = ingredient_links.resolve([dict(item, image=True) for item in items])
+        assert [r["image"]["image_url"] for r in result[:3]] == ["/milk.png", "/one.png", "/cooked.png"]
+        assert result[0]["matches"] == ingredient_links.resolve(items)[0]["matches"]
+        assert all("image" not in r for r in result[3:])
+        assert all(r["stale"] for r in result[-2:])
+
+
 def test_master_ingredient_navigation_is_scoped_explicit_and_read_only(shop):
     from PushShoppingList.services import recipe_master_data_service as master
 
@@ -889,6 +931,35 @@ def test_review_quantities_browser(shop, staged):
     assert not staged
 
 
+def test_review_quantities_network_recovery(shop, staged, monkeypatch):
+    """A dropped browser connection must leave the shopping review recoverable."""
+    from PushShoppingList.services import product_selection_service as products
+    monkeypatch.setattr(products, "recipe_url_rows", lambda: [])
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        # 169 unresolved rows, including one with evidence for quick suggestions.
+        extras = [f"Squash {chr(65+i//26)}{chr(65+i%26)}" for i in range(166)]
+        shopping.save_items(["Garlic", "Yellow onion", "Lemon-lime soda", *extras])
+    batches = []
+    def respond(batch, **kwargs):
+        if kwargs.get("action") != deep.ACTION:
+            staged.append(batch)
+            return confirm(batch)
+        batches.append([r["ingredient"] for r in batch])
+        return [deep_reply(r, ["2"]) for r in batch]
+    monkeypatch.setattr(ai, "_request", respond)
+    cookie = shop.client.get_cookie(shop.app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).parent / "browser" / "shopping_workspace.cjs"
+    result = run_browser(shop.app, f"require({json.dumps(str(script.resolve()))})",
+                         dict(cookie=dict(name=cookie.key, value=cookie.value), estimates="network"))
+    assert result == {"errors": []}
+    assert len(staged) == 1 and len(staged[0]) == 1
+    assert all(1 <= len(batch) <= ai.BATCH for batch in batches)
+    names = [name for batch in batches for name in batch]
+    assert sorted(names) == sorted(extras)
+    assert len(pending(shop.client.get(API+"&view=cart").json["rows"])) == 169
+
+
 def test_review_quantity_recipe_lines_are_independent(shop, correction_recipes):
     from test_shopping_workspace import editor
     headers = {"X-CSRF-Token": shop.client.get(API+"&view=cart").json["csrf"]}
@@ -927,3 +998,107 @@ def test_review_quantity_lemon_juice_examples():
         dict(quantity="1 cup", preparation="fresh"), dict(quantity="1 tbsp"), dict(quantity="")])
     missing = totals.summarize("Tomato", [dict(quantity="2"), dict(quantity="1 cup")])
     assert missing["sources"][0]["suggested_unit"] == "each"
+
+
+def test_review_math_counts_and_cleanup(monkeypatch):
+    def row(name, *parts):
+        return dict(name=name, **totals.summarize(name, parts))
+    rows = {
+        "flour": row("all-purpose flour", dict(quantity="8 cups"), dict(quantity="150 g")),
+        "milk": row("evaporated milk", dict(quantity="6 1/2 cups"), dict(quantity="1 can", preparation="12 fl oz")),
+        "pepper": row("red bell pepper", *[dict(quantity="0.5") for _ in range(6)], dict(quantity="1")),
+        "lemon": row("lemon juice", dict(quantity="1/2 cup", preparation="fresh"), dict(quantity="1 tbsp")),
+        "potato": row("potato", dict(quantity="3 lb"), dict(quantity="18")),
+        "rice": row("white rice", dict(quantity="1/2 cup"), dict(quantity="20 cups", preparation="cooked")),
+        "label": row("boneless", dict(quantity="", missing=True)),
+        "unit": row("tablespoons", dict(quantity="", missing=True)),
+        "choice": row("water OR fish stock", dict(quantity="", missing=True)),
+        "omitted": row("orange", dict(quantity="")),
+        "duplicate": row("parsley", dict(quantity="")),
+        "skip": row("garam masala", dict(quantity="")),
+    }
+    def respond(batch, **kw):
+        assert [it["ingredient"] for it in batch] == ["all-purpose flour", "orange", "parsley", "garam masala"]
+        repeated = deep_reply(batch[2], ["2"])
+        return [deep_reply(batch[0], ["1.1"]), repeated, repeated, dict(id=batch[3]["id"], skip="missing_context")]
+    monkeypatch.setattr(ai, "_request", respond)
+    reasons = {}
+    proposals, warning = deep.suggest(rows, reasons=reasons)
+    assert not warning and set(proposals) == {"flour", "milk", "pepper"}
+    assert totals._parse(proposals["flour"]["entry"], "flour") == totals._parse("9.1 cups", "flour")
+    assert proposals["milk"]["entry"] == "8 cup" and proposals["milk"]["confidence"] == "high"
+    assert proposals["pepper"]["entry"] == "4 each"
+    thighs = row("chicken thighs", dict(quantity="4", preparation="boneless, cut in pieces"))
+    assert deep.suggest({"thighs": thighs})[0]["thighs"]["entry"] == "4 each"
+    assert rows["lemon"]["combined_quantity"] == "9 tbsp"
+    assert "combined_quantity" not in rows["rice"]
+    assert {i: r["kind"] for i, r in reasons.items()} == {
+        "potato":"manual", "lemon":"combine", "rice":"separate", "unit":"cleanup",
+        "choice":"cleanup", "label":"cleanup", "omitted":"omitted", "duplicate":"duplicate", "skip":"skipped"}
+    candidate = deep._candidate(rows["flour"], 0)
+    for too_much in ("165", "173", "0.01"):
+        assert deep._calculate(candidate, deep_reply(candidate[0], [too_much])) is None
+    assert deep._calculate(candidate, dict(id="0", unit="cup", rates=["1.1"], reason="Old format")) is None
+    assert totals.summarize("oil", [dict(quantity="409 tsp"), dict(quantity="20 cups", preparation="for frying")])[
+        "combined_quantity"] == "28 cups + 8 tbsp + 1 tsp"
+
+
+def test_review_cleanup_replacement_is_explicit(shop, staged, monkeypatch):
+    from PushShoppingList.services import product_selection_service as products
+    monkeypatch.setattr(products, "recipe_url_rows", lambda: [])
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        shopping.save_items(["cup", "Fish broth OR water", "Onions"])
+    snapshot = shop.client.get(API+"&view=cart").json
+    headers = {"X-CSRF-Token":snapshot["csrf"]}
+    def replace(name, value):
+        row = next(row for row in snapshot["rows"] if row["name"] == name)
+        return shop.client.post(ENDPOINT, headers=headers, json=dict(
+            action="review_sources", list="current", id=row["quantity_id"],
+            version=row["quantity_version"], replacement=value))
+    assert replace("Onions", "Garlic").status_code == 400
+    assert replace("cup", "Onions").status_code == 400
+    assert replace("cup", "teaspoon").status_code == 400
+    assert replace("Fish broth OR water", "Fish broth").status_code == 200
+    assert replace("Fish broth OR water", "water").status_code == 409
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert shopping.load_items() == ["cup", "Fish broth", "Onions"]
+    assert not staged
+
+
+def test_review_confidence_browser(shop, staged, monkeypatch):
+    from PushShoppingList.services import product_selection_service as products
+    monkeypatch.setattr(products,"recipe_url_rows",lambda:[])
+    measures = {
+        "Evaporated milk": ["6 1/2 cups", "1 can"],
+        "Lemon juice": ["1/2 cup", "1 tbsp"],
+        "Red bell pepper": ["2", "2"],
+        "Potato": ["3 lb", "18"],
+        "Flour": ["8 cups", "150 g"],
+    }
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        shopping.save_items([*measures, "Lemon", "Water OR fish stock", "tablespoons"])
+        doc=plans.load_shopping_plans()
+        for i in range(2):
+            entries=[]
+            for name, pair in measures.items():
+                prep="fresh" if name=="Lemon juice" and not i else "12 fl oz" if name=="Evaporated milk" and i else ""
+                entries.append(dict(id=name.lower(), name=name, quantity=pair[i], quantity_parts=[
+                    dict(ingredient=name,quantity=pair[i],preparation=prep)]))
+            doc["lists"][-1]["contributions"][i]["items"]=entries
+        doc["lists"][-1]["contributions"]=doc["lists"][-1]["contributions"][:2]
+        plans._save(doc)
+    def reply(batch,**kwargs):
+        assert {r["ingredient"] for r in batch} == {"Lemon","Flour"}
+        return [deep_reply(r, ["1.1"] if r["ingredient"]=="Flour" else ["2"]) for r in batch]
+    monkeypatch.setattr(ai,"_request",reply)
+    cookie = shop.client.get_cookie(shop.app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).parent / "browser" / "shopping_workspace.cjs"
+    snapshot = shop.client.get(API+"&view=cart").json["rows"]
+    assert len(pending(snapshot))==8, [(r["name"],r["totals"]) for r in snapshot]
+    result = run_browser(shop.app, f"require({json.dumps(str(script.resolve()))})",
+                         dict(cookie=dict(name=cookie.key, value=cookie.value), estimates="confidence"))
+    assert result == {"errors": []}
+    assert shop.client.get(API+"&view=cart").json["rows"] == snapshot

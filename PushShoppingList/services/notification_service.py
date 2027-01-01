@@ -12,7 +12,7 @@ from PushShoppingList.services.storage_service import scoped_package_path
 
 
 CUSTOMER_TOPICS = {
-    "pantry_keep_history": ("Pantry Undo & Redo", "24 hours before Keep history and its saved checkbox selections expire."),
+    "pantry_keep_history": ("Pantry Undo & Redo", "{lead} before Keep history and its saved checkbox selections expire."),
     "budget_alerts": ("Budget alerts", "When a monthly grocery or category budget is close to, at or over its limit."),
     "meal": ("Meal plans", "When meals are added to your plan."),
     "price": ("Price drops", "When a saved product drops in price."),
@@ -47,8 +47,9 @@ def topics_for(user):
 
 def preferences(payload, user):
     muted = payload.get("notification_mutes", {}).get(user["user_id"], [])
+    lead = accounts_service.KEEP_REMINDER_OPTIONS[accounts_service.keep_reminder_hours(user)]
     return [
-        {"key": key, "label": label, "description": description,
+        {"key": key, "label": label, "description": description.format(lead=lead),
          "view": "admin" if key in STAFF_TOPICS else "mine", "enabled": key not in muted}
         for key, (label, description) in topics_for(user).items()
     ]
@@ -126,15 +127,16 @@ def _read_positions():
     return positions
 
 
-def _shopping_events(uid, muted):
+def _shopping_events(user, muted):
     from PushShoppingList.services.storage_service import active_user_id
+    uid = user["user_id"]
     if active_user_id() != uid:
         return
     from PushShoppingList.services import meal_plan_service, product_selection_service, shopping_workspace
     read = _read_positions()
     if keep_reminders.TOPIC not in muted:
         try:
-            for notice in keep_reminders.due(uid):
+            for notice in keep_reminders.due(user):
                 notice["unread"] = notice["id"] not in read
                 yield notice, None, notice["id"]
         except (sqlite3.Error, OSError, ValueError):
@@ -224,7 +226,7 @@ def _events(payload, user):
     muted = payload.get("notification_mutes", {}).get(uid, [])
     if not accounts_service.alerts_allowed(user):
         return
-    yield from _shopping_events(uid, muted)
+    yield from _shopping_events(user, muted)
     if "recipe_pdfs" not in muted:
         yield from _pdf_events(uid)
     if "imports" not in muted:

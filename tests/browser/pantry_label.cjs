@@ -5,34 +5,40 @@ const {cookie,image} = JSON.parse(fs.readFileSync(0,'utf8'));
 
 (async () => {
     const browser = await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || 'chrome'});
-    const page = await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce'});
     const errors = [];
-    page.setDefaultTimeout(25000);
-    page.on('pageerror',e=>errors.push(e.stack));
-    page.on('console',msg=>{ if (['warning','error'].includes(msg.type())) errors.push(msg.text()); });
-    await page.context().addCookies([{...cookie,url:base}]);
-    await page.route('**/*',route=>{
-        const {origin,pathname} = new URL(route.request().url());
-        if (origin !== base || pathname === '/static/js/firebase-auth.js')
-            return route.fulfill({contentType:'text/javascript',body:''});
-        if (pathname === '/api/device-status') return route.fulfill({json:{ok:true}});
-        return route.continue();
-    });
+    const openPage = async options => {
+        const page = await browser.newPage({...options,colorScheme:'dark',reducedMotion:'reduce'});
+        page.setDefaultTimeout(25000);
+        page.on('pageerror',e=>errors.push(e.stack));
+        page.on('console',msg=>{ if (['warning','error'].includes(msg.type())) errors.push(msg.text()); });
+        await page.context().addCookies([{...cookie,url:base}]);
+        await page.route('**/*',route=>{
+            const {origin,pathname} = new URL(route.request().url());
+            if (origin !== base || pathname === '/static/js/firebase-auth.js')
+                return route.fulfill({contentType:'text/javascript',body:''});
+            if (pathname === '/api/device-status') return route.fulfill({json:{ok:true}});
+            return route.continue();
+        });
+        return page;
+    };
+    let page = await openPage({viewport:{width:1440,height:900}});
     const dialog = page.locator('.pp-dialog[open]');
     const click = name=>dialog.getByRole('button',{name,exact:true}).click();
     const shot = async name=>{
-        if (process.env.RULES_QA) await page.screenshot({path:process.env.RULES_QA+'/pantry-'+name+'.png'});
+        if (process.env.RULES_QA) await page.screenshot({animations:'disabled',path:process.env.RULES_QA+'/pantry-'+name+'.png'});
     };
     const fit = async () => assert(await dialog.evaluate(d =>
         [d,...d.querySelectorAll('form,.pp-body,.pp-stamp,footer')].every(n => n.scrollWidth <= n.clientWidth+1)));
-    const upload = async () => {
+    const upload = async (scope=dialog,capture=false) => {
         const picker = page.waitForEvent('filechooser');
-        await click('Upload photo');
-        await (await picker).setFiles({name:'label.png',mimeType:'image/png',buffer:Buffer.from(image,'base64')});
-        await click('Read photos with AI');
-        await dialog.getByText(/Best by 2032-02-29/).waitFor();
-        assert.equal(await dialog.locator('[name=barcode]').inputValue(),'001234567890');
-        assert.match(await dialog.locator('textarea').inputValue(),/May contain soy/);
+        await scope.getByRole('button',{name:capture?'Scan with camera':'Upload photo',exact:true}).click();
+        const chooser = await picker;
+        if (capture) assert.equal(await chooser.element().getAttribute('capture'),'environment');
+        await chooser.setFiles({name:'label.png',mimeType:'image/png',buffer:Buffer.from(image,'base64')});
+        await scope.getByRole('button',{name:'Read photos with AI',exact:true}).click();
+        await scope.getByText(/Best by 2032-02-29/).waitFor();
+        assert.equal(await scope.locator('[name=barcode]').inputValue(),'001234567890');
+        assert.match(await scope.locator('[name=label]').inputValue(),/May contain soy/);
     };
     try {
         await page.goto(base+'/purchase-history');
@@ -93,18 +99,66 @@ const {cookie,image} = JSON.parse(fs.readFileSync(0,'utf8'));
         await click('Save item');
         await dialog.getByText(/added to pantry.*2032-02-27/).waitFor();
         await click('Close');
-        await page.setViewportSize({width:1440,height:900});
+        await page.close();
+        page = await openPage({viewport:{width:393,height:704},hasTouch:true,isMobile:true});
         await page.goto(base+'/pantry');
+        assert.equal(new URL(page.url()).pathname,'/pantry');
         assert.match(await page.title(),/Pantry/);
-        await page.locator('.pw-head [data-pw=add]').click();
-        const form=page.locator('#pwDialog form');
+        await page.evaluate(()=>{delete window.BarcodeDetector;window.aiPantryTheme.setPreference('dark');});
+        await page.locator('.pw-head [data-pw=add]').tap();
+        const form = page.locator('#pwDialog form');
+        const scan = form.getByRole('button',{name:'Scan with camera'});
+        await scan.waitFor();
+        assert.equal(await page.locator('dialog[open]').count(),1);
+        assert.equal(await form.locator('input:focus').count(),0);
+        await shot('inline');
+        const datePicker = page.waitForEvent('filechooser');
+        await form.getByRole('button',{name:'Scan date'}).tap();
+        const dateCamera = await datePicker;
+        assert.equal(await dateCamera.element().getAttribute('capture'),'environment');
+        await dateCamera.setFiles([]);
         await form.locator('[name=quantity]').fill('3');
-        await form.getByText('Scan label or date').click();
-        await upload();
-        await click('Use details');
+        const location = form.locator('[name=storage_location]');
+        await location.selectOption({index:1});
+        const selected = await location.inputValue();
+        await upload(form,true);
+        assert.equal(await page.locator('dialog[open]').count(),1);
+        assert.equal(await form.locator('[name=ingredient_name]').inputValue(),'Sample Stock Mix');
         assert.equal(await form.locator('[name=expiration_date]').inputValue(),'2032-02-29');
+        assert.equal(await form.locator('[name=expiration_date_type]').inputValue(),'best_by');
         assert.equal(await form.locator('[name=quantity]').inputValue(),'3');
-        await form.getByText('Best by',{exact:true}).waitFor();
+        assert.equal(await location.inputValue(),selected);
+        await shot('scanned');
+        await form.locator('[name=barcode]').scrollIntoViewIfNeeded();
+        await shot('barcode');
+        await form.getByText('More details',{exact:true}).click();
+        for (const [width,height] of [[320,568],[375,667],[393,704],[430,932],[1440,900]]) {
+            await page.setViewportSize({width,height});
+            const result = await form.evaluate(f=>{
+                const scroller = f.querySelector('.pw-editor-fields');
+                scroller.scrollTop = scroller.scrollHeight;
+                const box = el=>el.getBoundingClientRect();
+                const head = box(f.closest('dialog').querySelector('.pw-head'));
+                const foot = box(f.querySelector('footer'));
+                const body = box(scroller);
+                const dates = [...f.querySelectorAll('input[type=date]')];
+                return {
+                    scrollable:scroller.scrollWidth <= scroller.clientWidth+1 && body.height>0,
+                    dates:dates.length===5 && dates.every(el=>{
+                        const r = box(el), parent = box(el.parentElement);
+                        return r.width>0 && r.left>=parent.left-1 && r.right<=parent.right+1 &&
+                            (innerWidth>599 || r.width>body.width*.85);
+                    }),
+                    controls:head.top>=0 && head.bottom<=body.top+1 && foot.top>=body.bottom-1 && foot.bottom<=innerHeight+1,
+                };
+            });
+            assert.deepEqual(result,{scrollable:true,dates:true,controls:true},'Editor layout at '+width+'px '+JSON.stringify(result));
+            if (width===393 && process.env.RULES_QA) {
+                await form.locator('[name=purchased_date]').evaluate(el=>el.parentElement.scrollIntoView({block:'start'}));
+                await shot('dates');
+            }
+        }
+        await form.locator('.pw-editor-fields').evaluate(el=>el.scrollTop=0);
         await shot('add');
         await form.locator('[type=submit]').click();
         await form.waitFor({state:'hidden'});
@@ -113,7 +167,7 @@ const {cookie,image} = JSON.parse(fs.readFileSync(0,'utf8'));
         console.log(JSON.stringify({errors}));
     } catch (error) {
         await shot('failure').catch(()=>{});
-        console.error(page.url(),errors,await dialog.allTextContents());
+        console.error(page.url(),errors,await page.locator('dialog[open]').allTextContents());
         throw error;
     } finally {
         await browser.close();

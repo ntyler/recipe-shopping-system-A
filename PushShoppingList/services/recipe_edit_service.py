@@ -109,7 +109,6 @@ from PushShoppingList.services.openai_throttle_service import throttled_image_ge
 from PushShoppingList.services.purchase_mapping_service import apply_purchase_mapping_to_ingredient
 from PushShoppingList.services.recipe_ingredient_service import load_recipe_ingredient_metadata
 from PushShoppingList.services.recipe_ingredient_service import load_recipe_ingredients
-from PushShoppingList.services.recipe_ingredient_service import ingredient_detail_records
 from PushShoppingList.services.recipe_ingredient_service import recipe_ingredients_for_key
 from PushShoppingList.services.recipe_ingredient_service import remove_unused_ingredients_from_shopping_list
 from PushShoppingList.services.recipe_ingredient_service import save_recipe_ingredients
@@ -130,7 +129,7 @@ from PushShoppingList.services.recipe_master_data_service import remove_recipe_m
 from PushShoppingList.services.recipe_master_data_service import resolve_ingredient_store_section
 from PushShoppingList.services.recipe_master_data_service import selected_ingredient_master_metadata
 from PushShoppingList.services.recipe_master_data_service import sync_recipe_master_records
-from PushShoppingList.services.shopping_list_service import add_items
+from PushShoppingList.services.shopping_list_service import SHOPPING_LIST_LOCK, add_items
 from PushShoppingList.services.shopping_list_service import load_recipe_option_selections
 from PushShoppingList.services.shopping_list_service import save_recipe_option_selections
 from PushShoppingList.services.restaurant_hours_service import normalize_weekly_hours
@@ -7894,6 +7893,9 @@ def save_editable_recipe(original_url, payload, require_existing=False, *, previ
             status_code=422,
         )
 
+    # Canonicalization supplies 1x for a missing multiplier. A partial save
+    # must keep the cart's chosen scale unless a new one was submitted.
+    supplied_quantity = payload.get("quantity") not in (None, "")
     payload = canonicalize_recipe_scale_payload(payload)
 
     submitted_recipe_id = str(payload.get("recipe_id") or "").strip()
@@ -8214,7 +8216,10 @@ def save_editable_recipe(original_url, payload, require_existing=False, *, previ
             )
             raise
 
-    quantity = normalize_recipe_quantity(payload.get("quantity", 1))
+    prior_meta = previous_recipe_data.get(normalize_recipe_url_key(original_url), {})
+    quantity = normalize_recipe_quantity(payload["quantity"])
+    if not supplied_quantity and quantity == 1:
+        quantity = normalize_recipe_quantity(prior_meta.get("quantity", 1))
     display_name = str(payload.get("display_name") or "").strip()
 
     warnings = []
@@ -11322,20 +11327,17 @@ def resolved_recipe_shopping_item_names(recipe_data, selections=None):
 def sync_saved_recipe_with_shopping_list(recipe_data, previous_ingredients):
     records = load_recipe_ingredients()
     key = normalize_recipe_url_key(recipe_data.get("source_url", ""))
-    if not records.get(key, {}).get("shopping_active", True):
-        sync_meal_recipe_ingredients(recipe_data.get("source_url"), recipe_data)
-        return
-    selections = saved_recipe_shopping_selections(recipe_data, persist=True)
-    ingredients = resolved_recipe_shopping_item_names(recipe_data, selections)
-
-    if ingredients:
-        add_items(ingredients)
-
-    remove_unused_ingredients_from_shopping_list(
-        previous_ingredients,
-        records,
-    )
-    sort_ingredients()
+    record = records.get(key, {})
+    # Modern saves already published the cart with the index. Older callers
+    # may supply a names-only index and the previous recipe separately.
+    if record and record.get("shopping_active", True) and "shopping_source" not in record:
+        selections = saved_recipe_shopping_selections(recipe_data, persist=True)
+        names = resolved_recipe_shopping_item_names(recipe_data, selections)
+        with SHOPPING_LIST_LOCK:
+            if names:
+                add_items(names)
+            remove_unused_ingredients_from_shopping_list(previous_ingredients, records)
+            sort_ingredients()
     sync_meal_recipe_ingredients(recipe_data.get("source_url"), recipe_data)
 
 
@@ -11836,8 +11838,20 @@ def update_recipe_ingredient_record(
     *,
     sync_master=True,
 ):
+    with SHOPPING_LIST_LOCK:
+        record = _publish_recipe_record(url, quantity, recipe_data, preserve_existing_cover)
+    if sync_master:
+        sync_recipe_master_records(
+            url,
+            ingredients=record.get("ingredients", []),
+            recipe_data=recipe_data,
+            force_store_sections_from_recipe=True,
+        )
+
+
+def _publish_recipe_record(url, quantity, recipe_data, preserve_existing_cover):
+    from . import recipe_shopping_sync
     from .recipe_ingredient_service import shopping_fields
-    from .shopping_provenance import capture
     data = load_recipe_ingredients()
     key = normalize_recipe_url_key(url)
     existing = data.get(key, {})
@@ -11846,11 +11860,6 @@ def update_recipe_ingredient_record(
         cover_image = existing.get("cover_image")
     selections = saved_recipe_shopping_selections(recipe_data, persist=True)
     resolved_items = resolved_recipe_shopping_items(recipe_data, selections)
-    resolved_names = [
-        shopping_item_name(item)
-        for item in resolved_items
-        if shopping_item_name(item)
-    ]
     record = {
         **shopping_fields(existing),
         "url": url,
@@ -11863,28 +11872,14 @@ def update_recipe_ingredient_record(
         "inactive_time": recipe_data.get("inactive_time") or existing.get("inactive_time"),
         "cook_time": recipe_data.get("cook_time") or existing.get("cook_time"),
         "base_servings": recipe_data.get("servings") or existing.get("base_servings"),
-        "scaled_servings": existing.get("scaled_servings"),
-        "scaled_ingredients": existing.get("scaled_ingredients", {}),
-        "ingredients": resolved_names,
-        "shopping_source": capture(recipe_data, resolved_items),
-        "ingredient_details": ingredient_detail_records(
-            ingredients=resolved_items,
-            recipe_metadata={"ingredients": resolved_items},
-        ),
     }
 
     if cover_image:
         record["cover_image"] = cover_image
 
-    data[key] = record
-    save_recipe_ingredients(data)
-    if sync_master:
-        sync_recipe_master_records(
-            url,
-            ingredients=record.get("ingredients", []),
-            recipe_data=recipe_data,
-            force_store_sections_from_recipe=True,
-        )
+    recipe_shopping_sync.prepare(record, existing, recipe_data, resolved_items, selections)
+    recipe_shopping_sync.publish(data, {key: record}, save_recipe_ingredients)
+    return record
 
 
 def recipe_edit_log_value(value):

@@ -177,24 +177,32 @@ def _logo_site(store_key, store, homepage_url):
         store.pop("logo_site", None)
 
 
-def _save_with_logo(settings, key, png, reset=False):
+def _save_with_logo(settings, key, edit, form_data, *, update=False):
     store = settings["stores"][key]
-    previous = logos.uploaded_ref(store)
-    if png:
-        store["logo_upload"] = logos.save_upload(png)
-    elif reset:
-        store.pop("logo_upload", None)
+    removal = form_data.get("remove_logo_background")
+    if removal in ("0", "1"):
+        store["remove_logo_background"] = removal == "1"
+    previous = logos.upload_refs(store)
     try:
+        # Resolve the crop against the original links before applying any URL edits.
+        logos.apply_edit(key, store, edit)
+        if update:
+            previous_links = (store.get("url", ""), store.get("urlStoreSelector", ""))
+            for field, attr in (("store_label", "label"), ("store_url", "url"), ("urlStoreSelector", "urlStoreSelector")):
+                store[attr] = str(form_data.get(field, store.get(attr, "")) or "").strip()
+            if "homepage_url" in form_data or not store.get("logo_site") or previous_links != (store["url"], store["urlStoreSelector"]):
+                _logo_site(key, store, form_data.get("homepage_url"))
+            save_store_credentials_for_form(key, form_data)
         save_store_settings(settings)
     except Exception:
-        if png:
-            logos.discard_upload(store["logo_upload"])
+        for ref in logos.upload_refs(store) - previous:
+            logos.discard_upload(ref)
         raise
-    if previous and (png or reset):
-        logos.discard_upload(previous)
+    for ref in previous - logos.upload_refs(store):
+        logos.discard_upload(ref)
 
 
-def add_store(form_data, *, logo_png=None):
+def add_store(form_data, *, logo_edit=None):
     label = str(form_data.get("store_label", "") or "").strip()
     homepage_url = str(form_data.get("homepage_url", "") or "").strip()
     search_url = str(form_data.get("store_url", "") or "").strip()
@@ -213,27 +221,18 @@ def add_store(form_data, *, logo_png=None):
         _logo_site(key, settings["stores"][key], homepage_url)
         if key not in settings["enabled_stores"]:
             settings["enabled_stores"].append(key)
-        _save_with_logo(settings, key, logo_png)
+        _save_with_logo(settings, key, logo_edit, form_data)
     return load_store_settings()
 
 
-def update_store(store_key, form_data, *, logo_png=None):
+def update_store(store_key, form_data, *, logo_edit=None):
     with STORE_SETTINGS_LOCK:
         settings = load_store_settings()
         store = settings["stores"].get(store_key)
         if not store:
             return settings
 
-        previous_links = (store.get("url", ""), store.get("urlStoreSelector", ""))
-        store["label"] = str(form_data.get("store_label", store.get("label", "")) or "").strip()
-        store["url"] = str(form_data.get("store_url", store.get("url", "")) or "").strip()
-        store["urlStoreSelector"] = str(
-            form_data.get("urlStoreSelector", store.get("urlStoreSelector", "")) or ""
-        ).strip()
-        if "homepage_url" in form_data or not store.get("logo_site") or previous_links != (store["url"], store["urlStoreSelector"]):
-            _logo_site(store_key, store, form_data.get("homepage_url"))
-        save_store_credentials_for_form(store_key, form_data)
-        _save_with_logo(settings, store_key, logo_png, form_data.get("reset_logo") == "1")
+        _save_with_logo(settings, store_key, logo_edit, form_data, update=True)
     return load_store_settings()
 
 
@@ -259,7 +258,8 @@ def delete_store(store_key):
         delete_store_credentials(store_key)
         save_store_settings(settings)
         if removed:
-            logos.discard_upload(logos.uploaded_ref(removed))
+            for ref in logos.upload_refs(removed):
+                logos.discard_upload(ref)
     return load_store_settings()
 
 

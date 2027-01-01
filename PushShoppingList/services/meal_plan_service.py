@@ -766,13 +766,15 @@ def add_meal(meal):
 
 def delete_meal(meal_id):
     meal_id = clean_text(meal_id)
-    with MEAL_PLAN_LOCK:
+    from .history_workspaces import lock
+    from .meal_plan_selection import save_edited_plan
+    with lock("shopping"), MEAL_PLAN_LOCK:
         payload = load_meal_plan()
         remaining = [meal for meal in payload["meals"] if meal["id"] != meal_id]
         if len(remaining) == len(payload["meals"]):
             return False
         payload["meals"] = remaining
-        save_meal_plan(payload)
+        save_edited_plan(payload)
     return True
 
 
@@ -874,7 +876,9 @@ def validate_edited_slots(meals, remaining, previous=()):
 
 def update_meal(meal_id, patch, *, draft=None):
     validate_meal_edit_fields(patch, {"date", "meal_type", "planned_servings", "member_portions", "portion_mode", "prep_notes"}, "meal")
-    with MEAL_PLAN_LOCK:
+    from .history_workspaces import lock
+    from .meal_plan_selection import save_edited_plan
+    with lock("shopping"), MEAL_PLAN_LOCK:
         payload = load_meal_plan() if draft is None else draft
         existing = next((item for item in payload["meals"] if item["id"] == clean_text(meal_id)), None)
         if not existing:
@@ -889,7 +893,7 @@ def update_meal(meal_id, patch, *, draft=None):
             batch["batch_servings"] = normalize_positive_servings(servings_number(total), "Batch servings")
         payload["meals"] = [meal if item["id"] == existing["id"] else item for item in payload["meals"]]
         if draft is None:
-            save_meal_plan(payload)
+            save_edited_plan(payload)
         return meal_plan_entry_detail(meal["id"], payload)
 
 
@@ -922,11 +926,13 @@ def edited_prep_steps(value, previous):
 
 
 def update_meal_prep_batch(batch_id, patch):
-    with MEAL_PLAN_LOCK:
+    from .history_workspaces import lock
+    from .meal_plan_selection import save_edited_plan
+    with lock("shopping"), MEAL_PLAN_LOCK:
         payload = load_meal_plan()
         result = _update_meal_prep_batch(payload, batch_id, patch)
         if result:
-            save_meal_plan(payload)
+            save_edited_plan(payload)
         return result
 
 
@@ -1039,7 +1045,9 @@ def update_saved_meal_plan(plan_id, entries, revision, editor_state=None):
     """Replace this saved group in one write; keep all other groups untouched."""
     if not isinstance(entries, list) or not 1 <= len(entries) <= 100:
         raise ValueError("Add between 1 and 100 recipe plans.")
-    with MEAL_PLAN_LOCK:
+    from .history_workspaces import lock
+    from .meal_plan_selection import save_edited_plan
+    with lock("shopping"), MEAL_PLAN_LOCK:
         payload = load_meal_plan()
         detail = saved_meal_plan_detail(plan_id, payload)
         if not detail:
@@ -1083,7 +1091,7 @@ def update_saved_meal_plan(plan_id, entries, revision, editor_state=None):
         payload["meals"] = external_meals + meals
         plan = next(row for row in payload["plans"] if row["id"] == plan_id)
         save_plan_editor_state(plan, editor_state, batches, payload)
-        save_meal_plan(payload)
+        save_edited_plan(payload)
         return saved_meal_plan_detail(plan_id, payload)
 
 
@@ -1211,14 +1219,16 @@ def _append_meal_prep_batch(payload, batch, allocations, ingredient_data=None, *
 
 def delete_meal_prep_batch(batch_id):
     batch_id = clean_text(batch_id)
-    with MEAL_PLAN_LOCK:
+    from .history_workspaces import lock
+    from .meal_plan_selection import save_edited_plan
+    with lock("shopping"), MEAL_PLAN_LOCK:
         payload = load_meal_plan()
         remaining = [batch for batch in payload["batches"] if batch["id"] != batch_id]
         if len(remaining) == len(payload["batches"]):
             return False
         payload["batches"] = remaining
         payload["meals"] = [meal for meal in payload["meals"] if meal.get("batch_id") != batch_id]
-        save_meal_plan(payload)
+        save_edited_plan(payload)
     return True
 
 
@@ -1254,7 +1264,9 @@ def update_meal_ingredient_option_selections(
         )
         if clean_text(value)
     ]
-    with MEAL_PLAN_LOCK:
+    from .history_workspaces import lock
+    from .meal_plan_selection import save_edited_plan
+    with lock("shopping"), MEAL_PLAN_LOCK:
         payload = load_meal_plan()
         target = next(
             (meal for meal in payload["meals"] if meal["id"] == meal_id),
@@ -1271,11 +1283,13 @@ def update_meal_ingredient_option_selections(
                 target["ingredient_base_servings"] = normalize_positive_servings(ingredient_base_servings, "Ingredient recipe yield")
             else:
                 target.pop("ingredient_base_servings", None)
-        save_meal_plan(payload)
+        save_edited_plan(payload)
         return normalize_meal(target)
 
 
 def sync_meal_recipe_ingredients(recipe_url, recipe_data):
+    from copy import deepcopy
+    from .recipe_shopping_sync import refresh_planned
     recipe_key = normalize_recipe_url_key(recipe_url)
     if not recipe_key:
         return 0
@@ -1284,9 +1298,12 @@ def sync_meal_recipe_ingredients(recipe_url, recipe_data):
     updated_count = 0
     with MEAL_PLAN_LOCK:
         payload = load_meal_plan()
+        before = None
         for meal in payload["meals"]:
             if normalize_recipe_url_key(meal.get("recipe_url")) != recipe_key:
                 continue
+            if before is None:
+                before = deepcopy(payload)
             resolution = resolve_ingredient_requirements(
                 recipe_data,
                 meal.get("ingredient_option_selections"),
@@ -1303,6 +1320,8 @@ def sync_meal_recipe_ingredients(recipe_url, recipe_data):
 
         if updated_count:
             save_meal_plan(payload)
+    if updated_count:
+        refresh_planned(recipe_key, before, payload)
     return updated_count
 
 

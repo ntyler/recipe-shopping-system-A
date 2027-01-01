@@ -353,6 +353,46 @@
             });
         });
     });
+    const category=$("Category");
+    function showSection() {
+        const info=draft.sectionDetails?.find(s=>s.name===category.value);
+        $("Note").value=info?.note || "";
+        $("SectionImage").hidden=$("DropImage").hidden=!info?.image;
+        if (info?.image) $("SectionImage").src=info.image;
+        else $("SectionImage").removeAttribute("src");
+    }
+    function chooseSection() {
+        showSection();
+        const index=draft.dishes.findIndex(r=>r.section===category.value);
+        showPage(pages.findIndex(el=>el.querySelector('[data-index="'+index+'"]')));
+    }
+    category.onchange=chooseSection;
+    function updateSection(values) {
+        change(doc=>{
+            doc.sectionDetails??=[];
+            let info=doc.sectionDetails.find(s=>s.name===category.value);
+            if (!info) {
+                info={name:category.value,note:"",image:""};
+                doc.sectionDetails.push(info);
+            }
+            Object.assign(info,values);
+        });
+        chooseSection();
+    }
+    $("Note").onchange=()=>updateSection({note:$("Note").value.trim()});
+    $("DropImage").onclick=()=>updateSection({image:""});
+    if ($("SectionUpload")) $("SectionUpload").onchange=()=>{
+        const file=$("SectionUpload").files[0];
+        if (!file) return;
+        $("SectionUpload").value="";
+        const body=new FormData();
+        body.append("role","banner");
+        body.append("artwork",file);
+        run("Preparing the section photo…",async ()=>{
+            const result=await post(base+"/studio/artwork",body);
+            updateSection({image:result.image});
+        });
+    };
     const controls=root.querySelectorAll("[data-field]");
     controls.forEach(el => el.onchange=() => {
         let value=el.type==="checkbox" ? el.checked : el.value.trim();
@@ -362,8 +402,9 @@
             doc[el.dataset.field]=el.dataset.field==="columns" ? Number(value) : value;
         });
     });
-    function issue(row) {
+    function issue(row,hasMarkers) {
         return [!byId.has(row.recipe) && "Match recipe",row.check && "Check source",
+            hasMarkers && !row.spicy && /\bspicy\b/i.test(row.name) && "Check chili marker",
             !row.price ? "No price" : row.origin==="estimate" && "Estimate",
             !row.description && "No description"].filter(Boolean).join(" · ");
     }
@@ -387,12 +428,17 @@
         markTheme($("Editor"),draft.theme);
         renderBrand();
         renderDimensions();
+        const current=category.value;
+        const sections=[...new Set(draft.dishes.map(r=>r.section))];
+        category.replaceChildren(...sections.map(s=>new Option(s,s)));
+        if (sections.includes(current)) category.value=current;
+        showSection();
         const colors=paper.colors(draft);
         controls.forEach(el => {
             const key=el.dataset.field;
             if (el.type==="checkbox") el.checked=draft[key];
             else if (el.type==="color") el.value=colors[["paper","ink","accent"].indexOf(key)];
-            else el.value=draft[key];
+            else el.value=draft[key] ?? "";
         });
         $("Dishes").replaceChildren();
         $("Checks").replaceChildren();
@@ -400,10 +446,11 @@
         const info=document.createElement("small");
         info.textContent=matched+" of "+draft.dishes.length+" dishes linked to this cookbook.";
         $("Checks").append(info);
+        const hasMarkers=draft.mode==="recreate" && draft.dishes.some(row=>row.spicy);
         let warnings=0;
         draft.dishes.forEach((row,i) => {
-            $("Dishes").append(listItem(row,i,row.section));
-            const warning=issue(row);
+            $("Dishes").append(listItem(row,i,[row.code,row.section].filter(Boolean).join(" · ")));
+            const warning=issue(row,hasMarkers);
             if (warning) {
                 warnings++;
                 $("Checks").append(listItem(row,i,warning));
@@ -427,6 +474,9 @@
         $("Sections").replaceChildren(...Array.from(new Set(draft.dishes.map(r=>r.section)),s=>new Option(s,s)));
         function populate(item) {
             fields.dish.value=item?.name || "";
+            fields.code.value=item?.code || "";
+            fields.spicy.checked=!!item?.spicy;
+            fields.breakBefore.checked=!!item?.breakBefore;
             fields.section.value=item?.section || draft.dishes.at(-1).section;
             fields.description.value=item?.description || "";
             fields.price.value=item?.price || "";
@@ -461,6 +511,7 @@
         const old=draft.dishes[selected];
         const price=fields.price.value.trim(), recipe=fields.recipe.value;
         const row={name:fields.dish.value.trim(),section:fields.section.value.trim(),price,recipe,
+            code:fields.code.value.trim(),spicy:fields.spicy.checked,breakBefore:fields.breakBefore.checked,
             description:fields.description.value.trim(),check:false,origin:!price ? "" :
             fields.estimate.checked ? "estimate" :
             (old?.price===price && old.origin==="source") || byId.get(recipe)?.price===price ? "source" : "manual"};

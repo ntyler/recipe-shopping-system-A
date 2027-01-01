@@ -159,7 +159,8 @@ def _calculate(row, candidate, result):
                 explanation=basis + primary.get("explanation", "Combined using compatible units."))
 
 
-def suggest(pending):
+def suggest(pending, *, reasons=None):
+    reasons = {} if reasons is None else reasons
     candidates = {i: c for i, row in pending.items() if (c := _candidate(row))}
     proposals, warning = {}, ""
     ids = list(candidates)
@@ -180,6 +181,14 @@ def suggest(pending):
             if len(matches) == 1:
                 proposal = _calculate(pending[item], candidates[item], matches[0])
                 if proposal:
-                    proposals[item] = proposal
+                    proposals[item] = dict(proposal, confidence="medium", method="interpretation")
+            if item not in proposals:
+                why = ("AI returned no interpretation." if not matches else
+                       "AI returned duplicate interpretations." if len(matches) > 1 else
+                       "The proposed interpretation did not match the source units and preparation.")
+                reasons[item] = dict(kind="quick", reason=why)
+    for item in pending.keys() - proposals.keys() - reasons.keys():
+        reasons[item] = dict(kind="quick", reason=warning if item in candidates else
+                             "Quick review needs more measurement details. Try Deep AI review or enter an amount.")
     return proposals, warning
 

@@ -444,10 +444,14 @@ def enqueue_job(job_id, queue_name_override=""):
     try:
         connection, Queue = redis_queue_connection()
         queue = Queue(target_queue_name, connection=connection)
+        # A large restaurant can take hours of image rendering and PDF verification.
+        queued_job = get_job(job_id) or {}
+        menu = (queued_job.get("job_type") in ("menu-import", "doc-photo-import")
+                and (queued_job.get("input_payload") or {}).get("finish_menu"))
         rq_job = queue.enqueue(
             "PushShoppingList.workers.job_worker.run_job",
             job_id,
-            job_timeout=os.getenv("RQ_JOB_TIMEOUT", "30m"),
+            job_timeout=os.getenv("RQ_MENU_IMPORT_TIMEOUT", "24h") if menu else os.getenv("RQ_JOB_TIMEOUT", "30m"),
             result_ttl=int(os.getenv("RQ_RESULT_TTL_SECONDS", "86400")),
             failure_ttl=int(os.getenv("RQ_FAILURE_TTL_SECONDS", "86400")),
         )

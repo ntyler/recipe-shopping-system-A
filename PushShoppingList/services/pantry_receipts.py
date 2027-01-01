@@ -174,7 +174,7 @@ def summary(record):
     stored = Path(str(record.get("stored_path") or "")).name
     view["filename"] = record.get("original_filename") or stored.removeprefix(str(record["receipt_id"]) + "_")
     view["photo_count"] = len(record.get("photos") or [])
-    view["has_file"] = bool(stored)
+    view["has_file"] = bool(stored or record.get("cloud_id"))
     view["has_text"] = bool(record.get("pasted_text"))
     view["can_resume"] = bool(record.get("pending_candidates") and record.get("status") == "pending")
     return view

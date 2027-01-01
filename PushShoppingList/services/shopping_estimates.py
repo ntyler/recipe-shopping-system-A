@@ -8,7 +8,7 @@ from . import meal_plan_shopping_service as plans
 from . import shopping_list_service as shopping
 from . import shopping_totals as totals
 from . import shopping_workspace as workspace
-from . import shopping_estimate_ai as ai
+from . import shopping_estimate_ai as ai, shopping_review_rules as rules
 from .recipe_quantity_service import format_fraction
 from .shopping_yields import YIELDS
 
@@ -47,6 +47,10 @@ def project(rows, list_id, document, *, editing=False):
         if not saved or saved["basis"] != basis:
             saved = None
         row["quantity_version"] = workspace.key(item, basis, saved)
+        if row["primary"]["status"] in UNRESOLVED:
+            hint = rules.guidance(row, list_id)
+            if hint:
+                row["review_hint"] = hint
         if saved:
             row["calculated"] = row["primary"]
             row["primary"] = saved["primary"]
@@ -89,7 +93,7 @@ def _manual(row, text):
 
 
 def _signer():
-    return URLSafeTimedSerializer(current_app.secret_key, salt="shopping-quantity-proposal-v1")
+    return URLSafeTimedSerializer(current_app.secret_key, salt="shopping-quantity-proposal-v2")
 
 
 def _decision(change, row, viewer, list_id):
@@ -196,12 +200,14 @@ def handle(viewer, body):
     if versions != requested:
         raise workspace.Changed(STALE)
     # Network requests must never hold either the shopping or planner lock.
+    reasons = {}
     if deep:
         from . import shopping_deep_estimates
-        suggestions, warning = shopping_deep_estimates.suggest(pending)
+        suggestions, warning = shopping_deep_estimates.suggest(pending, reasons=reasons)
     else:
-        suggestions, warning = ai.suggest(pending)
-    if suggestions:
+        eligible = {i: r for i, r in pending.items() if not r.get("review_hint")}
+        suggestions, warning = ai.suggest(eligible, reasons=reasons) if eligible else ({}, "")
+    if suggestions or reasons:
         fresh = _rows(list_id, plans.load_shopping_plans())
         if any(fresh.get(i, {}).get("quantity_version") != version for i, version in versions.items()):
             raise workspace.Changed(STALE)
@@ -210,6 +216,6 @@ def handle(viewer, body):
         scope = [viewer, list_id, item, versions[item]]
         proposals[item] = dict(primary=primary, token=_signer().dumps(dict(scope=scope, primary=primary)))
     if deep:
-        return dict(proposals=proposals, warning=warning)
-    return dict(rows=[_public(r) for r in pending.values()], proposals=proposals, warning=warning)
+        return dict(proposals=proposals, warning=warning, reasons=reasons)
+    return dict(rows=[_public(r) for r in pending.values()], proposals=proposals, warning=warning, reasons=reasons)
 

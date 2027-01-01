@@ -1,5 +1,8 @@
 """Bounded in-memory source reading for Studio. No import or recipe writes."""
 import base64
+from concurrent.futures import ThreadPoolExecutor
+import json
+import re
 from io import BytesIO
 from urllib.parse import urljoin, urlparse
 
@@ -16,7 +19,14 @@ from .restaurant_details_fetch_service import _public_http_url, RestaurantFetchE
 
 LIMIT = 20 * 1024 * 1024
 READ = """Transcribe the restaurant menu exactly, in reading order, from the provided source.
-Return the style fields and dishes: [{section, name, description, price, check}]. Copy every
+Return sectionDetails: [{name: exact section name, note: printed ordering or service notes}],
+and dishes: [{section, name, code, spicy, breakBefore, description, price, check}].
+Keep each printed item code or prefix separate from the name. Use empty code if absent.
+Set spicy true only for explicit chili icons or spice markings, never inferred from names.
+Set breakBefore true for the first dish after a divider within a section. Skip empty dividers.
+For category photos in the first page of an uploaded file, include an optional imageBox in
+the matching sectionDetails entry, normalized like bannerBox. Never include the surrounding text.
+Copy every
 visible dish, its original category, spelling, prices including currency, and descriptions.
 Do not invent, rewrite or fill in missing fields. Use empty strings for missing text and
 true for check when uncertain or illegible. Do not treat navigation or ingredients as dishes.
@@ -50,6 +60,11 @@ def transcribe(content, first=None, design_only=False):
         data = studio.complete("transcribe", READ, content)
     if first:
         identity.apply_profile(data, branding.file_profile(data, first))
+    if not design_only:
+        for i, section in enumerate(data.get("sectionDetails") or []):
+            if isinstance(section, dict):
+                box = section.get("imageBox")
+                section["image"] = identity.image_data(first, banner=True, box=box) if first and box and i < 8 else ""
     if design_only:
         return data
     if not isinstance(data.get("dishes"), list) or not data["dishes"]:
@@ -81,6 +96,46 @@ def fetch(url, *, post=None):
     raise ValueError("Too many redirects. Use the direct menu link.")
 
 
+def cartana_content(payload, url, restaurant, html):
+    """Keep ordering labels and section art outside the recipe name and description."""
+    sections = extract.parse_cartana_menu_sections(payload, url)
+    labels = {item.get("menuItemId"): (item.get("menuItemData") or {}).get("itemLabel")
+              for section in payload for item in section.get("itemList") or [] if item.get("menuItemId")}
+    dishes, details, photos = [], [], []
+    for section in sections:
+        items = section["items"]
+        name = section["section_name"]
+        detail = dict(name=name, note=section.get("description") or "")
+        details.append(detail)
+        mid = items[0].get("menu_id") if items else ""
+        if (len(photos) < 32 and "fileDownloadAction.action?fileID=" in html
+                and re.fullmatch(r"MEN[0-9]+", mid or "") and re.fullmatch(r"RES[0-9]+", restaurant)):
+            photos.append((detail, urljoin(url, f"fileDownloadAction.action?fileID={mid}_{restaurant}")))
+        for row in items:
+            dishes.append(dict(name=row["item_name"], section=name, code=labels.get(row.get("menu_item_id")),
+                               spicy=row.get("is_spicy", False), description=row["description"], price=row["price"]))
+
+    # The source includes the same optional photo slot even for sections with no photo.
+    # Fetch only restaurant-hosted slots. Never use a model-provided URL.
+    def photo(path):
+        try:
+            _, kind, content = fetch(path)
+            if kind.startswith("image/") and len(content) <= 4 * 1024 * 1024:
+                return identity.image_data(content, banner=True)
+        except ValueError:
+            pass
+        return ""
+
+    if photos:
+        remaining = 6_000_000
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for (detail, _), image in zip(photos, pool.map(photo, [path for _, path in photos])):
+                if image and len(image) <= remaining:
+                    detail["image"] = image
+                    remaining -= len(image)
+    return dishes, [d for d in details if d["note"] or d.get("image")]
+
+
 def website(url, follow_menu=True, *, design_only=False, redirects=0):
     url, kind, body = fetch(url)
     if kind.startswith(("application/pdf", "image/")) or body.startswith(b"%PDF-"):
@@ -90,30 +145,22 @@ def website(url, follow_menu=True, *, design_only=False, redirects=0):
     html = str(soup)
     refresh = soup.find("meta", attrs={"http-equiv": lambda v: v and v.lower() == "refresh"})
     if refresh and redirects < 2:
-        import re
         target = re.search(r"url\s*=\s*([^;]+)", refresh.get("content", ""), re.I)
         if target:
             return website(urljoin(url, target[1].strip(" '\"")), follow_menu,
                            design_only=design_only, redirects=redirects+1)
     restaurant = extract.extract_cartana_restaurant_id(url, html)
     if not restaurant and "T1/js/common.js" in html and "index_home.action" in url:
-        import json
-        import re
         info = json.loads(fetch(urljoin(url, "getCompanyInfo_home.action"), post={"pageType": "D"})[2])
         locations = info.get("restaurantList", [])
         if len(locations) == 1 and re.fullmatch(r"RES\d+", locations[0].get("restaurantId", "")):
             return website(urljoin(url, "menu_home.action?resInput=" + locations[0]["restaurantId"]),
                            False, design_only=design_only)
-    dishes = []
+    dishes, details = [], []
     if restaurant and not design_only:
         try:
-            import json
             _, _, raw = fetch(extract.cartana_menu_api_url(url), post={"resInput": restaurant})
-            sections = extract.parse_cartana_menu_sections(json.loads(raw), url)
-            dishes = [dict(name=r.get("name") or r.get("item_name"), section=s.get("name") or s.get("section_name"),
-                           description=r.get("description") or r.get("menu_description"),
-                           price=r.get("price") or r.get("menu_price"))
-                      for s in sections for r in s.get("items", [])]
+            dishes, details = cartana_content(json.loads(raw), url, restaurant, html)
         except (ValueError, TypeError, KeyError):
             pass
     if not dishes and follow_menu and text.count("$") < 2:
@@ -124,7 +171,7 @@ def website(url, follow_menu=True, *, design_only=False, redirects=0):
                 return website(href, False, design_only=design_only)
     if design_only or dishes:
         analysis = branding.analyze_website(fetch, url, soup, restaurant, dishes)
-        return identity.apply_profile(dict(analysis, dishes=dishes), analysis["brand"])
+        return identity.apply_profile(dict(analysis, dishes=dishes, sectionDetails=details), analysis["brand"])
     if len(text) < 20:
         raise ValueError("This page has no readable menu. Try a PDF or photos instead.")
     if len(text) > 110000:

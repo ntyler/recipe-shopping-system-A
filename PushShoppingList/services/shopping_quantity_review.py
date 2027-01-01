@@ -81,10 +81,27 @@ def _stage(row, raw, record, body, doc, after, rows, inputs):
                 targets[part["id"]] = member
         selection._apply(dict(operation="remove", ids=removed), dict(groups=groups),
                          targets, {}, record, doc, after)
-        if record["id"] == "current":
-            after["items"] = remove_empty_sections(after["items"])
     doc.get("quantity_decisions", {}).get(record["id"], {}).pop(row["quantity_id"], None)
     return any(v is None for updates in changes.values() for v in updates.values())
+
+
+def _replacement(row, body, rows, items):
+    """Only rename a standalone stray list entry. Never relabel linked demand."""
+    hint = row.get("review_hint", {})
+    raw = body.get("replacement")
+    if not hint.get("can_replace") or not isinstance(raw, str):
+        raise ValueError("Only unlinked cleanup items can be renamed here.")
+    value = " ".join(raw.split())
+    if (not value or len(value) > 100 or not any(c.isalpha() for c in value)
+            or any(c in value for c in "<>=/\\:") or estimates.rules.label_issue(value)):
+        raise ValueError("Enter a single ingredient name, without amounts or alternatives.")
+    if any(totals.identity(value) == totals.identity(name)
+           for other in rows.values() for name in other.get("members", [other["name"]])):
+        raise ValueError("This ingredient is already on the list. Review that entry before removing this one.")
+    positions = [i for i, n in enumerate(items) if totals.key(n) == totals.key(row["name"])]
+    if len(positions) != 1:
+        raise workspace.Changed(estimates.STALE)
+    return positions[0], value
 
 
 def save(list_id, body):
@@ -104,9 +121,19 @@ def save(list_id, body):
         if not record:
             record = dict(id=list_id, name="Current shopping list", checked={}, contributions=[])
             doc["lists"].append(record)
+        rename = "replacement" in body
+        if rename:
+            index, value = _replacement(row, body, rows, after["items"])
+            body = {"remove": True}
         removed = _stage(row, inputs[id(row)], record, body, doc, after, rows, inputs)
+        if rename:
+            after["items"].insert(index, value)
+        if list_id == "current" and removed:
+            after["items"] = remove_empty_sections(after["items"])
         after["plans"] = history._project(doc)
         label = "Remove from list" if body.get("remove") is True else "Exclude contribution" if removed else "Edit shopping quantities"
+        if rename:
+            label = "Correct shopping item"
         g.shopping_selection_label = f'{label} · {row["name"]}'
         history._save_shopping(before, after)
         return dict(message=g.shopping_selection_label)

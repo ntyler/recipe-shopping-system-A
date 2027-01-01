@@ -116,12 +116,15 @@
         <input type="file" name="store_logo" accept="image/png,image/jpeg,image/webp" hidden>
         <input type="hidden" name="reset_logo">
         <input type="hidden" name="logo_cropped">
+        <input type="hidden" name="remove_logo_background" disabled>
         <button type="button" data-choose-logo>Upload logo</button>
         <button type="button" data-paste-logo aria-label="Paste logo from clipboard" title="Paste logo from clipboard">Paste</button>
         <button type="button" data-crop-logo aria-label="Crop and zoom logo" title="Crop and zoom logo">Crop</button>
+        <button type="button" data-restore-logo hidden>Restore original</button>
         <button type="button" data-reset-logo hidden></button>
         <span class="store-logo-drop-hint">Drop an image or press <span data-paste-shortcut>Ctrl+V</span></span>
         <small aria-live="polite"></small>
+        <button type="button" role="switch" aria-checked="true" data-remove-logo-background>Remove white background</button>
     </div>
 </template>
 <template data-logo-crop-editor>

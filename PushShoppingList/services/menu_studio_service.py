@@ -31,6 +31,14 @@ def book_name(book):
     return re.sub(r"[-_]+", " ", clean(book.get("name"))).strip()
 
 
+def is_menu_separator(name, description, price):
+    """Some ordering feeds use empty dash-only rows as section dividers."""
+    if clean(description) or not re.fullmatch(r"[-‐‑‒–—―−\s]+", clean(name)):
+        return False
+    value = clean(price)
+    return not value or bool(re.fullmatch(r"[$€£¥]?\s*0+(?:[.,]0+)?", value))
+
+
 def catalog(book):
     result = {}
     for row in book.get("recipes", []):
@@ -41,6 +49,8 @@ def catalog(book):
             continue
         rid = sha256(key.encode()).hexdigest()[:20]
         desc = clean(row.get("menu_description") or row.get("description") or row.get("short_description"), 500)
+        if is_menu_separator(name, desc, row.get("menu_price") or row.get("price")):
+            continue
         ingredients = []
         sections = row.get("sections")
         for group in sections.values() if isinstance(sections, dict) else []:
@@ -81,6 +91,31 @@ def validated_style(data):
     )
 
 
+def section_details(raw, dishes):
+    if not raw:
+        return []
+    if not isinstance(raw, list) or len(raw) > MAX_DISHES:
+        raise ValueError("Check the menu sections.")
+    names = {dish["section"] for dish in dishes}
+    result = []
+    remaining = 6_000_000
+    for entry in raw:
+        if not isinstance(entry, dict):
+            raise ValueError("Check the menu sections.")
+        name = clean(entry.get("name"), 100)
+        if name not in names:
+            continue
+        names.remove(name)
+        image = identity.safe_image(entry.get("image"))
+        remaining -= len(image)
+        if remaining < 0:
+            raise ValueError("Choose smaller section photos.")
+        note = clean(entry.get("note"), 900)
+        if image or note:
+            result.append(dict(name=name, note=note, image=image))
+    return result
+
+
 def validate(draft, recipes):
     if not isinstance(draft, dict) or not isinstance(draft.get("dishes"), list):
         raise ValueError("Open a menu first.")
@@ -105,10 +140,15 @@ def validate(draft, recipes):
             origin = "estimate"
         dishes.append(dict(name=clean(row["name"]), section=clean(row.get("section"), 100) or "Menu",
                            description=clean(row.get("description"), 500), price=price,
-                           origin=origin if price else "", recipe=rid, check=row.get("check") is True))
+                           origin=origin if price else "", recipe=rid, check=row.get("check") is True,
+                           code=clean(row.get("code"), 24), spicy=row.get("spicy") is True,
+                           breakBefore=row.get("breakBefore") is True))
     return dict(restaurant=restaurant, title=clean(draft.get("title"), 80),
                 mode=mode, model=clean(draft.get("model"), 80), dishes=dishes, **validated_style(draft),
                 unit=identity.choice(draft.get("unit"), ("in", "mm", "cm")),
+                address=clean(draft.get("address"), 180), phone=clean(draft.get("phone"), 60),
+                cuisine=clean(draft.get("cuisine"), 140),
+                sectionDetails=section_details(draft.get("sectionDetails"), dishes),
                 brand=identity.profile(draft.get("brand")), **identity.dimensions(draft))
 
 
@@ -135,9 +175,16 @@ def match_original(data, book, recipes):
     for row in recipes.values():
         lookup[match_key(row["name"])].append(row)
     dishes = []
+    after_divider = False
     for item in data.get("dishes") or []:
         if not isinstance(item, dict) or not clean(item.get("name")):
             raise ValueError("One dish could not be read. Try a clearer copy of the menu.")
+        if is_menu_separator(item["name"], item.get("description"), item.get("price")):
+            after_divider = True
+            continue
+        if after_divider and dishes and dishes[-1].get("section") == item.get("section"):
+            item = dict(item, breakBefore=True)
+        after_divider = False
         matches = lookup.get(match_key(item["name"]), [])
         if len(matches) > 1:
             same_section = [r for r in matches if match_key(r["section"]) == match_key(item.get("section"))]
@@ -148,6 +195,8 @@ def match_original(data, book, recipes):
         rid = matches[0]["recipe"] if len(matches) == 1 else ""
         dishes.append(dict(item, recipe=rid, origin="source",
                            check=bool(item.get("check") or not clean(item.get("section")))))
+    if not dishes:
+        raise ValueError("No dishes were visible. Try the direct menu link, PDF or photos of the pages.")
     return validate(dict(data, mode="recreate", restaurant=clean(data.get("restaurant")) or book_name(book),
                          title=clean(data.get("title")) or "Menu", dishes=dishes), recipes)
 
@@ -231,7 +280,9 @@ def compose(book, recipes, data):
                    catalog=[[i, r["name"], r["section"], r["price"], r["description"][:150], r["ingredients"][:110]]
                             for i, r in enumerate(rows, 1)])
     if current:
-        request["current"] = {**current, "brand": identity.text_profile(current["brand"]), "dishes": [
+        request["current"] = {**current, "brand": identity.text_profile(current["brand"]),
+                              "sectionDetails": [dict(name=s["name"], note=s["note"]) for s in current["sectionDetails"]],
+                              "dishes": [
             [i, r["name"], r["section"], r["description"], r["price"]]
             for i, r in enumerate(current["dishes"], 1)]}
     elif style in THEMES:
@@ -333,6 +384,7 @@ def save(book, recipes, data):
                 item_name=dish["name"], menu_description=dish["description"], menu_price=dish["price"],
                 recipe_url=url, recipe_id=recipe_key(url), source_type="cookbook_recipe" if url else "imported",
                 source_menu_section=row.get("section"), studio_origin=dish["origin"], studio_check=dish["check"],
+                studio_code=dish["code"], studio_spicy=dish["spicy"], studio_break_before=dish["breakBefore"],
             ))
         store.replace_menu_sections_and_items(payload, menu, sections)
         store.save_menu_store(payload)
@@ -348,5 +400,7 @@ def saved_draft(detail):
             dishes.append(dict(name=row["item_name"], description=row.get("menu_description") or "",
                                section=group["section_name"], price=row.get("menu_price") or "",
                                origin=row.get("studio_origin", ""), check=row.get("studio_check", False),
+                               code=row.get("studio_code", ""), spicy=row.get("studio_spicy", False),
+                               breakBefore=row.get("studio_break_before", False),
                                recipe=sha256(key.encode()).hexdigest()[:20] if key else ""))
     return dict(doc, dishes=dishes)

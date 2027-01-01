@@ -1,6 +1,7 @@
 const {chromium} = require(process.argv[1]);
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const path = require("node:path");
 const {cookies, screens} = JSON.parse(fs.readFileSync(0, "utf8"));
 const base = process.argv[2];
 
@@ -10,6 +11,7 @@ const base = process.argv[2];
     let flashes = 0, failSave = false;
     const page = await browser.newPage({viewport: {width: 1440, height: 1080}, reducedMotion:"reduce"});
     page.setDefaultTimeout(8000);
+    if (screens) page.setDefaultNavigationTimeout(30000);
     page.on("response", res => {
         if (res.status() >= 400) errors.push(res.status() + " " + new URL(res.url()).pathname);
     });
@@ -18,6 +20,7 @@ const base = process.argv[2];
         if (["error", "warning"].includes(msg.type())) errors.push(msg.text().slice(0, 200));
     });
     await page.addInitScript(() => {
+        if (location.href === "about:blank") return;
         window.homeFlashes = 0;
         window.open = url => { window.subscriptionUrl = url; };
         window.prompts = 0;
@@ -48,6 +51,11 @@ const base = process.argv[2];
             return route.fulfill({contentType:"text/javascript", body:names.map(n=>"export function "+n+"(){return {}}").join("\n")});
         }
         if (origin !== base) return route.fulfill({body:""});
+        // Reuse the real scripts and styles without hundreds of loopback requests on each reload.
+        if (/^\/static\/(?:js|css)\/[\w.-]+\.(?:js|css)$/.test(pathname)) {
+            const file = path.join(__dirname, "../../PushShoppingList", pathname);
+            if (fs.existsSync(file)) return route.fulfill({path:file});
+        }
         if (pathname === "/api/device-status") return route.fulfill({json: {ok:true}});
         if (req.method() === "POST") {
             posts.push(pathname);
@@ -65,10 +73,15 @@ const base = process.argv[2];
         }
         return route.continue();
     });
-    const account = async key => page.context().addCookies([{...cookies[key], url:base}]);
+    const account = async key => {
+        // Stop the previous user's background requests before switching the session cookie.
+        if (page.url() !== "about:blank") await page.goto("about:blank");
+        await page.context().addCookies([{...cookies[key], url:base}]);
+    };
     const nav = key => page.locator('[data-settings-nav-button][data-settings-section="'+key+'"]');
     const notifications = page.locator("#settingsNotificationsPanel");
     const feedback = page.locator("#settingsFeedbackPanel");
+    const supportNav = page.locator('[data-app-sidebar] [data-app-nav-action="feedback-support"]');
     const frame = () => page.evaluate(() => new Promise(resolve =>
         requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const verify = async panel => {
@@ -80,6 +93,13 @@ const base = process.argv[2];
         assert.equal(await page.locator("vite-error-overlay,webpack-dev-server-client-overlay,[data-app-home-dashboard]:visible").count(), 0);
         assert.ok(await page.locator("[data-app-content]").evaluate(e => e.scrollWidth <= e.clientWidth + 1));
         assert.ok(await panel.evaluate(e => e.scrollWidth <= e.clientWidth + 1));
+        if (panel === feedback) {
+            assert.equal(await supportNav.getAttribute("aria-current"), "page");
+            const overflow = await panel.evaluate(root => Array.from(root.querySelectorAll(
+                ".desk-nav,.desk-filters,.desk-scopes,.desk-row,.desk-preview,.desk-queue-tools,.desk-tools,.intake-cards"
+            )).filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className));
+            assert.deepEqual(overflow, [], "Ticket controls at " + page.viewportSize().width);
+        }
     };
     const visit = async (hash, panel) => {
         flashes += await page.evaluate(() => window.homeFlashes || 0);
@@ -113,7 +133,7 @@ const base = process.argv[2];
         assert.equal(await notifications.locator("[data-notification-device]").count(), 3);
         assert.ok(await notifications.locator("[data-push-notifications-enable]").isHidden());
         assert.ok(await notifications.locator("[data-push-advanced-settings] code").isHidden());
-        await page.locator('[data-app-sidebar] [data-app-nav-action="feedback-support"]').click();
+        await supportNav.click();
         await verify(feedback);
         assert.equal(new URL(page.url()).hash, "#settingsFeedbackPanel");
         assert.equal(await feedback.locator('[data-feedback-ticket]').count(), 2);
@@ -136,6 +156,12 @@ const base = process.argv[2];
         await verify(feedback);
         await page.reload();
         await verify(feedback);
+        await page.locator('[data-shop="cart"]').click();
+        await page.locator("#shopCart").waitFor();
+        await verify(feedback);
+        await snap("support-with-cart");
+        await page.locator('[data-shop="cart"]').click();
+        await page.locator("#shopCart").waitFor({state:"hidden"});
         for (const width of [1440, 1920, 1024, 768, 430, 390, 375, 320]) {
             const height = width <= 430 ? 844 : 1080;
             await page.setViewportSize({width, height});
@@ -143,7 +169,19 @@ const base = process.argv[2];
                 await page.evaluate(value => window.aiPantryTheme.setPreference(value), theme);
                 for (const key of ["notifications","feedback-support"]) {
                     await switchTo(key);
-                    if ([390,1440].includes(width)) await snap(key+"-"+width+"-"+theme);
+                    if ([390,1440].includes(width) || (key === "feedback-support" && width === 320)) await snap(key+"-"+width+"-"+theme);
+                    if (key === "feedback-support" && width === 320 && theme === "dark") {
+                        const ticket = feedback.locator("[data-desk-list=mine] .desk-row:visible").first();
+                        const preview = ticket.locator(".desk-preview summary");
+                        await preview.press("Enter");
+                        await ticket.locator(".desk-preview p").waitFor();
+                        await verify(feedback);
+                        const left = await preview.boundingBox();
+                        const right = await ticket.locator("[data-view-ticket]").boundingBox();
+                        assert.ok(left.x + left.width <= right.x, "Ticket actions must not overlap");
+                        await preview.press("Enter");
+                        assert.ok(await ticket.locator(".desk-preview p").isHidden());
+                    }
                     const last = key === "notifications" ? notifications.locator("[data-push-advanced-settings] summary") :
                         feedback.locator("[data-feedback-ticket]:visible").last();
                     await last.evaluate(e => e.scrollIntoView({block:"center",behavior:"instant"}));
@@ -218,6 +256,7 @@ const base = process.argv[2];
         await verify(feedback);
         assert.equal(await feedback.locator(".admin-feedback-section,[data-feedback-ticket]").count(), 0);
         await feedback.locator(".feedback-empty").waitFor();
+        await snap("support-empty");
         await feedback.locator("[data-desk-tab=new]").click();
         const form = feedback.locator("#feedbackForm");
         await require("./feedback_intake.cjs")({page,feedback,form,verify:()=>verify(feedback),snap});

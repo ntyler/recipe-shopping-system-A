@@ -224,6 +224,9 @@
 #msBrandResult { margin-top:16px; overflow-wrap:anywhere; }
 .ms #msBrandResult .ms-row { justify-content:flex-start; gap:12px; margin-bottom:9px; }
 #msMark { max-width:76px; height:50px; object-fit:contain; border-radius:3px; }
+#msSectionImage { display:block; width:100%; aspect-ratio:4.2; object-fit:cover; margin:12px 0; border-radius:5px; }
+.ms #msDropImage { margin-top:12px; }
+.ms #msCategories textarea { min-height:95px; resize:vertical; }
 .ms #msBrandName { font-size:15px; font-weight:600; }
 .ms #msFontNote { margin:4px 0 16px; }
 .ms #msVisual :is(input,select) { font-size:15px; padding-inline:9px; }

@@ -433,7 +433,7 @@
 
     function acceptCatalog(data) {
         catalog = data;
-        customElements.get("store-logo")?.setCatalog(data.logos);
+        customElements.get("store-logo")?.setCatalog(data);
         enabled = new Set(data.enabled);
         byKey.clear();
         for (const row of data.rows) {

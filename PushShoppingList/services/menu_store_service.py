@@ -460,6 +460,9 @@ def replace_menu_sections_and_items(payload, menu, sections):
                 # Keep the exact printed price, including currency, variants and spacing.
                 normalized_item.update(menu_price=raw_item.get("menu_price") or None,
                                        studio_origin=raw_item.get("studio_origin", ""),
+                                       studio_code=raw_item.get("studio_code", ""),
+                                       studio_spicy=bool(raw_item.get("studio_spicy")),
+                                       studio_break_before=bool(raw_item.get("studio_break_before")),
                                        studio_check=bool(raw_item.get("studio_check")))
             item = {
                 "id": new_id("item"),

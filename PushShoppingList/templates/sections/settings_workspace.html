@@ -69,18 +69,23 @@
                         <h3>Usage &amp; Billing</h3>
                         <p>Membership, monthly activity and estimated AI cost.</p>
                     </div>
-                    {% if current_user %}
-                        <button type="button"
-                                class="settings-panel-action"
-                                onclick="return toggleUsageDashboardPanel(true)">
-                            Open Details
-                        </button>
-                    {% endif %}
+                    <a href="#subscriptionPlans" data-app-nav-link data-app-nav-action="settings-section"
+                       data-app-nav-target="subscriptionPlans">Plans &amp; Membership {{ shell.svg_icon("chevron-right") }}</a>
                 </div>
-                <div class="membership-summary">
-                    <div>
-                        <strong>{% if plan_tester %}Actual membership · {% endif %}{{ membership.label if membership else ("None" if plan_tester else "No confirmed membership") }}</strong>
-                        {% if membership and not plan_tester %}
+                <section class="membership-summary" aria-label="Membership">
+                    {% if plan_tester %}
+                    <section class="pt-summary">
+                        <div class="usage-plan-title">
+                            <strong data-pt-current></strong>
+                            <span>Actual membership · {{ membership.label if membership else "None" }}</span>
+                        </div>
+                        <span data-pt-explanation></span>
+                        <div class="pt-meters" data-pt-meters></div>
+                    </section>
+                    {% else %}
+                    <div class="usage-membership-name">
+                        <strong>{{ membership.label if membership else "No confirmed membership" }}</strong>
+                        {% if membership %}
                             <p>Estimated remaining this month ·
                                 {{ shell.allowance_remaining(openai_usage, "monthly_recipe_import_count", membership.imports) }} of {{ membership.imports }} imports ·
                                 {% if "scans" in membership.planned %}
@@ -92,18 +97,18 @@
                             <p>Based on recorded activity. Allowances reset on the first of each month (UTC). Limits are inactive.</p>
                         {% endif %}
                     </div>
-                    <a href="#subscriptionPlans" data-app-nav-link data-app-nav-action="settings-section"
-                       data-app-nav-target="subscriptionPlans">Plans &amp; Membership {{ shell.svg_icon("chevron-right") }}</a>
-                </div>
-                {% if plan_tester %}
-                <section class="pt-summary">
-                    <strong data-pt-current></strong>
-                    <span data-pt-explanation></span>
-                    <div class="pt-meters" data-pt-meters></div>
-                    <strong>Actual activity this month</strong>
+                    {% endif %}
                 </section>
-                {% endif %}
                 <div class="settings-summary-grid">
+                    <div class="usage-summary-header">
+                        <h4>{{ "Actual activity this month" if plan_tester else "Activity this month" }}</h4>
+                        {% if current_user %}
+                            <button type="button" class="settings-panel-action" aria-controls="accountUsageDashboardPanel"
+                                    onclick="return toggleUsageDashboardPanel(true)">
+                                Open Details {{ shell.svg_icon("chevron-right") }}
+                            </button>
+                        {% endif %}
+                    </div>
                     <article>
                         <span>API workspace</span>
                         <strong>{{ openai_usage.plan_label or "Personal Workspace" }}</strong>
@@ -128,6 +133,10 @@
                 </div>
                 <div data-settings-host="accountUsageDashboardPanel"></div>
             </section>
+
+            {% if current_user and not is_guest_demo %}
+                {% include "sections/receipt_storage.html" %}
+            {% endif %}
 
             <section id="settingsSecurityPanel"
                      class="settings-panel"

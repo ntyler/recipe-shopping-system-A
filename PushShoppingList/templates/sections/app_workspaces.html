@@ -911,6 +911,20 @@
     </section>
 </section>
 
+{% macro menu_options(website=false) %}
+    <fieldset class="im-extras">
+        <legend>Finish new dishes in the background</legend>
+        {% if website %}
+        <label><input type="checkbox" data-dish-photos checked> Import available restaurant photos</label>
+        <label><input type="checkbox" data-dish-recipes checked> Generate ingredients and instructions</label>
+        {% endif %}
+        <label><input type="checkbox" data-dish-nutrition checked> Estimate nutrition per serving</label>
+        <label><input type="checkbox" data-dish-images checked> Generate missing dish images with AI</label>
+        <label><input type="checkbox" data-dish-pdfs checked> Publish recipe PDFs · Anyone with the link can open them</label>
+        <small data-dish-estimate></small>
+        <small>Follow progress in the notification bell. You’ll get one summary when the import finishes.</small>
+    </fieldset>
+{% endmacro %}
 {% macro file_panel(action, formats) %}
     <div class="im-panel">
         <button type="button" class="im-choose" data-import-choose>
@@ -927,6 +941,7 @@
             </div>
         </div>
         <p class="im-status" data-import-message role="status"></p>
+        {% if formats == 'menu' %}{{ menu_options() }}{% endif %}
         {{ import_submit(action) }}
         <div class="im-status" data-recipe-media-upload-status-mirror role="status"></div>
     </div>
@@ -956,14 +971,7 @@
     {% if can_import_menus %}
         <div class="im-panel">
             {{ url_field("menuUrlsTextarea", true) }}
-            <fieldset class="im-extras">
-                <legend>Menu options</legend>
-                <label><input type="checkbox" data-dish-photos checked> Import available restaurant photos</label>
-                <label><input type="checkbox" data-dish-images> Generate missing dish images with AI</label>
-                <label><input type="checkbox" data-dish-recipes> Generate full recipes</label>
-                <label><input type="checkbox" data-dish-nutrition> Calculate nutrition for generated recipes</label>
-                <small data-dish-estimate>Existing images will be kept. Restaurant photos use no AI.</small>
-            </fieldset>
+            {{ menu_options(true) }}
             {{ import_submit("Import menu links") }}
         </div>
     {% endif %}

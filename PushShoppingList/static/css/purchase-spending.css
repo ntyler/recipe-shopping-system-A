@@ -87,7 +87,16 @@
 .sp-merchant i { display:block; margin-top:9px; border-radius:3px; height:4px; background:linear-gradient(to right,var(--ph-secondary) var(--share),var(--ph-rule) var(--share)); }
 .sp-stores summary strong { min-width:6.8em; }
 .sp-panel ul { padding:0 6px 10px 23px; }
-.sp-panel li { justify-content:space-between; font-size:.91rem; padding:7px 0; }
+.sp-panel li { font-size:.91rem; }
+.ph-root .sp-panel li button {
+    display:flex; align-items:center; gap:10px; width:100%; padding:9px 8px;
+    border:0; border-radius:8px; background:none; text-align:left;
+    font-size:inherit; font-weight:600; color:var(--ph-ink);
+}
+.sp-panel li button span { min-width:0; overflow-wrap:anywhere; }
+.sp-panel li button strong { margin-left:auto; }
+.sp-panel li button svg { width:16px; height:16px; color:var(--ph-green); }
+.ph-root .sp-panel li button:is(:hover,:focus-visible) { background:var(--ph-tint); color:var(--ph-green); }
 .sp-distribution { display:grid; grid-template-columns:minmax(0,30%) minmax(0,1fr); gap:var(--sp-gap); align-items:center; }
 .sp-ring,.sp-ring span { display:flex; align-items:center; justify-content:center; border-radius:50%; aspect-ratio:1; }
 .sp-ring { width:100%; max-width:215px; justify-self:center; }

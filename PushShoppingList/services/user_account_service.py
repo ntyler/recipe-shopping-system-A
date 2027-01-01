@@ -23,7 +23,7 @@ from werkzeug.security import check_password_hash
 from werkzeug.security import generate_password_hash
 from werkzeug.utils import secure_filename
 
-from PushShoppingList.services import custom_schedules
+from PushShoppingList.services import custom_push_history, custom_schedules
 from PushShoppingList.services.firebase_auth_service import delete_firebase_auth_user
 from PushShoppingList.services.two_factor_service import ISSUER_NAME
 from PushShoppingList.services.two_factor_service import backup_codes_remaining
@@ -166,6 +166,11 @@ TWO_FACTOR_TRUST_DAYS = 30
 TWO_FACTOR_RECOVERY_TTL_MINUTES = 30
 NTFY_TOPIC_PREFIX = os.getenv("SHOPPING_APP_NTFY_TOPIC_PREFIX", "shopping-user").strip() or "shopping-user"
 WEB_PUSH_PUBLIC_KEY = os.getenv("SHOPPING_APP_WEB_PUSH_PUBLIC_KEY", os.getenv("VAPID_PUBLIC_KEY", "")).strip()
+DEFAULT_KEEP_REMINDER_HOURS = 24
+KEEP_REMINDER_OPTIONS = {
+    1: "1 hour", 6: "6 hours", 12: "12 hours", 24: "24 hours",
+    48: "2 days", 72: "3 days", 168: "7 days", 336: "14 days",
+}
 NOTIFICATION_PREFERENCE_OPTIONS = (
     ("all_notifications", "Allow notifications"),
     ("pantry_keep_history", "Pantry Keep history reminders"),
@@ -463,6 +468,15 @@ def ntfy_deep_link(topic):
     return f"ntfy://ntfy.sh/{topic}"
 
 
+def valid_keep_reminder_hours(value):
+    return type(value) is int and value in KEEP_REMINDER_OPTIONS
+
+
+def keep_reminder_hours(user):
+    value = user.get("pantry_keep_reminder_hours")
+    return value if valid_keep_reminder_hours(value) else DEFAULT_KEEP_REMINDER_HOURS
+
+
 def normalize_notification_preferences(preferences):
     normalized = DEFAULT_NOTIFICATION_PREFERENCES.copy()
 
@@ -701,6 +715,8 @@ def public_user(user):
         "ntfy_deep_link": ntfy_deep_link(ntfy_topic),
         "notifications_enabled": notifications_enabled(user),
         "notification_preferences": notification_preferences,
+        "pantry_keep_reminder_hours": keep_reminder_hours(user),
+        "pantry_keep_reminder_options": list(KEEP_REMINDER_OPTIONS.items()),
         "custom_spending_summaries": custom_schedules.entries(user),
         "custom_spending_schedule": user.get("custom_spending_schedule"),
         "daily_spending_schedule": user.get("daily_spending_schedule"),
@@ -1716,6 +1732,13 @@ def delete_account_with_token(token):
 
     user_id = str(user.get("user_id") or "")
     deleted_user = public_user(user)
+    # The validated deletion token may belong to a different account than the signed-in browser.
+    from flask import current_app
+    from . import receipt_storage
+    try:
+        receipt_storage.purge_account(current_app, user_id)
+    except (receipt_storage.StorageError, OSError, TimeoutError):
+        return {"ok": False, "errors": ["Could not clear private receipt storage. Please retry account deletion."]}
     firebase_delete_result = delete_firebase_auth_user(user.get("firebase_uid"))
     if not firebase_delete_result.get("ok"):
         print(
@@ -2384,6 +2407,7 @@ def update_notification_settings(
     daily_schedule=None,
     custom_schedule=None,
     custom_summary=None,
+    pantry_keep_reminder_hours=None,
 ):
     payload = load_users()
     user = find_user_by_id_in_payload(payload, user_id)
@@ -2405,6 +2429,10 @@ def update_notification_settings(
     was_on = {key: _push_configured(user, key) for key in choices}
     if enabled is not None and not isinstance(enabled, bool):
         return {"ok": False, "errors": ["Choose whether to enable notifications."]}
+    if pantry_keep_reminder_hours is not None:
+        if not valid_keep_reminder_hours(pantry_keep_reminder_hours):
+            return {"ok": False, "errors": ["Choose a valid Pantry reminder time."]}
+        user["pantry_keep_reminder_hours"] = pantry_keep_reminder_hours
     if preferences is not None:
         if not isinstance(preferences, dict) or any(
             key not in DEFAULT_NOTIFICATION_PREFERENCES or not isinstance(value, bool)
@@ -2425,10 +2453,14 @@ def update_notification_settings(
     explicit_legacy = custom_schedule is not None or (preferences and "custom_spending" in preferences)
     if explicit_legacy and (custom_summary is not None or custom_schedules.FIELD in user):
         return {"ok": False, "status": 409, "errors": ["Reload Settings to manage individual summaries."]}
+    draft_scope = None
     try:
         now = datetime.now(timezone.utc)
         if custom_summary is not None:
-            custom_schedules.change(user, custom_summary, now)
+            if isinstance(custom_summary, dict) and custom_summary.get("action") == "create" and "draft_key" in custom_summary:
+                custom_summary = dict(custom_summary)
+                draft_scope = custom_push_history.draft_scope(custom_summary.pop("draft_key"))
+            changed_id = custom_schedules.change(user, custom_summary, now)
         if enabled and not was_on["custom_spending"]:
             for item in user.get(custom_schedules.FIELD, []):
                 if item["enabled"]:
@@ -2482,6 +2514,10 @@ def update_notification_settings(
 
     user["updated_at"] = now_iso()
     save_users(payload)
+    if draft_scope:
+        custom_push_history.attach_draft(user_id, draft_scope, changed_id)
+    elif custom_summary and custom_summary["action"] == "delete":
+        custom_push_history.remove(user_id, changed_id)
     return {"ok": True, "user": public_user(user)}
 
 
@@ -2517,7 +2553,8 @@ def start_device_notification_subscription(user_id, device_type):
 
 
 @_users_registry_write_lock()
-def record_notification_sent(user_id, timestamp=None, *, test=False, summary_sent=None, custom_id=None):
+def record_notification_sent(user_id, timestamp=None, *, test=False, summary_sent=None, custom_id=None,
+                             custom_revision=None):
     # Delivery can take several seconds. Record it against the latest account settings.
     payload = load_users()
     user = find_user_by_id_in_payload(payload, user_id)
@@ -2533,6 +2570,8 @@ def record_notification_sent(user_id, timestamp=None, *, test=False, summary_sen
         if custom_id:
             entry = custom_schedules.lookup(user, custom_id)
             schedule = entry and entry["schedule"]
+            if entry and custom_revision is not None and entry["revision"] != custom_revision:
+                schedule = None
         else:
             schedule = user.get(key + "_schedule")
         if schedule:
@@ -2541,6 +2580,24 @@ def record_notification_sent(user_id, timestamp=None, *, test=False, summary_sen
     user["updated_at"] = timestamp
     save_users(payload)
     return public_user(user)
+
+
+SPENDING_PUSH_TAGS = "shopping_cart"
+
+
+def _publish_push(topic, title, message, tags="", priority=""):
+    headers = {"Title": str(title or "Recipe Shopping List").strip() or "Recipe Shopping List"}
+    if tags:
+        headers["Tags"] = str(tags)
+    if priority:
+        headers["Priority"] = str(priority)
+    response = requests.post(
+        f"https://ntfy.sh/{topic}",
+        data=str(message or "").encode("utf-8"),
+        headers=headers,
+        timeout=5,
+    )
+    response.raise_for_status()
 
 
 def send_user_notification(
@@ -2573,32 +2630,66 @@ def send_user_notification(
     if not topic:
         return {"ok": False, "skipped": True, "reason": "missing_topic"}
 
-    headers = {"Title": str(title or "Recipe Shopping List").strip() or "Recipe Shopping List"}
-    if tags:
-        headers["Tags"] = str(tags)
-    if priority:
-        headers["Priority"] = str(priority)
-
     try:
-        response = requests.post(
-            f"https://ntfy.sh/{topic}",
-            data=str(message or "").encode("utf-8"),
-            headers=headers,
-            timeout=5,
-        )
-        response.raise_for_status()
+        summary_id = custom_entry["id"] if custom_entry else None
+        with custom_push_history.attempt(
+            user_id, summary_id, "scheduled", title, message,
+            scheduled_for=summary_delivery[1] if custom_entry and summary_delivery else None,
+            revision=custom_entry["revision"] if custom_entry else None,
+        ):
+            _publish_push(topic, title, message, tags, priority)
     except Exception:
         return {"ok": False, "error": "The notification could not be sent."}
 
     if summary_delivery:
         recorded = record_notification_sent(
             user_id, summary_sent=(preference_key, summary_delivery[1]),
-            custom_id=custom_entry["id"] if custom_entry else None)
+            custom_id=custom_entry["id"] if custom_entry else None,
+            custom_revision=custom_entry["revision"] if custom_entry else None)
         return {"ok": True, "user": recorded}
     return {"ok": True, "user": record_notification_sent(user_id)}
 
 
-def send_test_notification(user_id):
+def resend_custom_notification(user_id, summary_id, attempt_id):
+    """Send only the saved snapshot to the current account's connected devices."""
+    from . import custom_spending, spending_summaries
+
+    with spending_summaries.delivery_lock(user_id, custom_spending, timeout_seconds=2):
+        user = find_user_by_id(user_id)
+        if not user or not account_can_sign_in(user):
+            return {"ok": False, "status": 401, "error": "Sign in again before resending."}
+        entry = custom_schedules.lookup(user, summary_id)
+        if not entry:
+            return {"ok": False, "status": 404, "error": "This summary is no longer available."}
+        # Like Send test, one explicit send does not turn on a paused schedule.
+        topic = notification_topic(user)
+        if not notifications_enabled(user) or not topic:
+            return {"ok": False, "status": 409, "error": "Enable push and connect your phone before resending."}
+
+        claim = custom_push_history.claim_resend(user_id, summary_id, attempt_id)
+        if not claim:
+            return {"ok": False, "status": 404, "error": "This notification is no longer available."}
+        row_id, source = claim
+        try:
+            with custom_push_history.outcome(user_id, row_id):
+                _publish_push(topic, source["title"], source["message"], SPENDING_PUSH_TAGS)
+        except requests.HTTPError:
+            return {"ok": False, "status": 502, "error": "ntfy rejected the resend. Check the latest attempt."}
+        except (requests.RequestException, TimeoutError, ConnectionError):
+            return {"ok": False, "status": 502, "error": "Resend unconfirmed. Check your phone before trying again."}
+        except Exception:
+            return {"ok": False, "status": 502, "error": "Resend failed. Check the latest attempt."}
+
+        # Satisfy only the original scheduled occurrence, never today's unrelated send.
+        if source["kind"] == "scheduled" and source["scheduled_for"]:
+            record_notification_sent(user_id, summary_sent=(custom_spending.PREFERENCE, source["scheduled_for"]),
+                                     custom_id=summary_id, custom_revision=source["schedule_revision"])
+        else:
+            record_notification_sent(user_id, test=source["kind"] == "test")
+        return {"ok": True, "attempt_id": row_id}
+
+
+def send_test_notification(user_id, *, custom_push=None, saved=None, draft_scope=None):
     payload = load_users()
     user = find_user_by_id_in_payload(payload, user_id)
 
@@ -2608,18 +2699,23 @@ def send_test_notification(user_id):
     if not notifications_enabled(user):
         return {"ok": False, "errors": ["Enable push notifications before sending a test notification."]}
 
-    topic = notification_topic(user) or notification_topic(ensure_user_ntfy_topic(user_id))
+    # A manual test, like the generic phone test, does not opt the user into automatic pushes.
+    if custom_push is not None:
+        if not account_can_sign_in(user) or (saved and custom_schedules.lookup(user, saved["id"]) != saved):
+            return {"ok": False, "status": 409, "errors": [custom_schedules.STALE_TEST]}
+        topic = notification_topic(user)
+        title, message = custom_push
+        tags = SPENDING_PUSH_TAGS
+    else:
+        topic = notification_topic(user) or notification_topic(ensure_user_ntfy_topic(user_id))
+        title, message, tags = "Recipe Shopping List", "Test notification from Recipe Shopping List", ""
     if not topic:
-        return {"ok": False, "errors": ["Unable to find a notification subscription."]}
+        return {"ok": False, "status": 409, "errors": ["Unable to find a notification subscription."]}
 
     try:
-        response = requests.post(
-            f"https://ntfy.sh/{topic}",
-            data=b"Test notification from Recipe Shopping List",
-            headers={"Title": "Recipe Shopping List"},
-            timeout=5,
-        )
-        response.raise_for_status()
+        summary_id = saved["id"] if saved else draft_scope
+        with custom_push_history.attempt(user_id, summary_id, "test", title, message):
+            _publish_push(topic, title, message, tags)
     except Exception:
         return {"ok": False, "errors": ["The test notification could not be sent. Try again in a moment."]}
 

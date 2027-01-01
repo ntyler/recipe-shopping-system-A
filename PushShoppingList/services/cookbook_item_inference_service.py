@@ -2045,6 +2045,7 @@ def save_inferred_recipe(recipe_url, recipe_data, cookbook_id=""):
         sync_master=False,
     )
     recipe_edit_service.update_recipe_quantity(recipe_url, quantity)
+    recipe_edit_service.sync_meal_recipe_ingredients(recipe_url, recipe_data)
     update_cookbook_recipe_snapshot(cookbook_id, recipe_url, recipe_data)
     return recipe_url
 

@@ -14360,7 +14360,9 @@ Rules:
 - Use the existing predicted_equipment only when it fits the inferred recipe.
 - Do not return nutrition estimates.
 - Do not create PDFs.
-- Keep instructions brief and practical.
+- Write complete, ordered home-kitchen steps for the stated yield. Include practical amounts, times and doneness cues.
+- Match the menu description, accompaniments and portion size. If the menu lists alternatives, use one consistent version and note the options.
+- Check that each measured ingredient is used in the instructions and every ingredient in the steps is listed. For drinks, include the serving volume, ice and preparation method when applicable.
 - Skip no items in the response; every provided menu_item_id must have one result.
 - If an item is vague, return conservative plausible ingredients/instructions with lower confidence.
 - Mark ingredients inferred=true unless the menu title or description explicitly contains that ingredient name.
@@ -16259,6 +16261,7 @@ def build_menu_stub_extract_result_from_items(
     menu_snapshot=None,
     skip_cleanup=False,
     menu_source_pdf=None,
+    persist_stubs=True,
 ):
     source_url = canonical_menu_source_url(source_url) or str(source_url or "").strip()
     diagnostics = diagnostics if isinstance(diagnostics, dict) else {}
@@ -16368,7 +16371,9 @@ def build_menu_stub_extract_result_from_items(
         stub = normalize_menu_item_stub(source_url, menu_item, index, source_name=source_name)
         apply_menu_source_pdf_metadata(stub, menu_source_pdf)
         recipe_url = stub["recipe_record_url"]
-        save_extracted_recipe_json(recipe_url, stub)
+        # Background imports write only after commit checks for an existing recipe.
+        if persist_stubs:
+            save_extracted_recipe_json(recipe_url, stub)
         result = build_extract_result(recipe_url, stub, "menu_stub")
         apply_menu_source_pdf_metadata(result, menu_source_pdf)
         result.update({
@@ -17600,6 +17605,7 @@ def extract_menu_stubs_from_url(
             cancellation_check=cancellation_check,
             menu_snapshot=menu_snapshot,
             menu_source_pdf=menu_source_pdf,
+            persist_stubs=not import_job_id,
         )
         # Keep photo availability outside AI cleanup, which can rename or reorder items.
         # Some restaurants publish dish photos without marking hasImage.

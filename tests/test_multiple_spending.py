@@ -172,3 +172,109 @@ def test_deletion_during_build_cancels_only_that_delivery(client, rules_app, mon
     assert sent == ["Café\nSpending"]
     survivor, = client.get(URL).json["user"][FIELD]
     assert survivor["id"] == other["id"] and survivor["schedule"]["last_sent"] == "2032-03-01"
+
+
+TEST_PUSH = "/account/notifications/custom-test?viewer_user_id=user-a"
+
+
+@pytest.fixture
+def pushes(monkeypatch):
+    sent = []
+
+    def publish(url, **params):
+        sent.append((url, params))
+        return SimpleNamespace(raise_for_status=lambda: None)
+
+    monkeypatch.setattr(accounts.requests, "post", publish)
+    return sent
+
+
+def test_draft_and_saved_tests_match_the_real_delivery_without_consuming_it(client, rules_app, monkeypatch, pushes):
+    # The same instant falls on March 2 in the summary's time zone.
+    options = draft(timezone="Pacific/Kiritimati", hour=4, interval=1, include=["stores"],
+                    period={"kind": "today"})
+    item = dict(name="Grocery check", schedule=options)
+    monkeypatch.setattr(custom, "build", lambda day, schedule: f"{day} {schedule['include'][0]}")
+    before = client.get(URL).json["user"]
+    result = client.post(TEST_PUSH, json=item)
+    assert result.status_code == 200 and result.json["success"]
+    assert result.cache_control.no_store and result.json["last_test_notification_label"]
+    user = client.get(URL).json["user"]
+    assert user[FIELD] == [] and user["notification_preferences"] == before["notification_preferences"]
+    assert pushes == [("https://ntfy.sh/" + user["notification_topic"], {
+        "headers": {"Tags": "shopping_cart", "Title": "AI Pantry | Grocery check"},
+        "data": b"2032-03-02 stores", "timeout": 5})]
+
+    row, = change(client, dict(action="create", **item))
+    target = dict(id=row["id"], revision=row["revision"])
+    assert client.post(TEST_PUSH, json=target).status_code == 200
+    assert client.get(URL).json["user"][FIELD] == [row]
+    monitor.run_due(rules_app, FIRST)
+    monitor.run_due(rules_app, FIRST + timedelta(minutes=5))
+    assert len(pushes) == 3 and pushes[0] == pushes[1] == pushes[2]
+    assert client.get(URL).json["user"][FIELD][0]["schedule"]["last_sent"] == "2032-03-02"
+
+
+def test_paused_and_edited_tests_are_independent_and_use_the_selected_fields(client, pushes):
+    first, = change(client, create("Unrelated", include=["total"]))
+    _, second = change(client, create("Market", include=["stores"]))
+    _, paused = change(client, command("pause", second))
+    accounts.update_notification_settings("user-a", preferences={"all_notifications": False})
+    before = client.get(URL).json["user"]
+    target = dict(id=paused["id"], revision=paused["revision"])
+    assert client.post(TEST_PUSH, json=target).status_code == 200
+    assert pushes[-1][1]["headers"]["Title"] == "AI Pantry | Market"
+    assert b"No store breakdown available" in pushes[-1][1]["data"]
+    edited = dict(target, name="Café", schedule=draft(include=["categories"]))
+    assert client.post(TEST_PUSH, json=edited).status_code == 200
+    assert pushes[-1][1]["headers"]["Title"] == custom.TITLE
+    assert pushes[-1][1]["data"].decode().startswith("Café\n")
+    assert b"No category breakdown available" in pushes[-1][1]["data"]
+    after = client.get(URL).json["user"]
+    assert after[FIELD] == before[FIELD] == [first, paused]
+    assert after["notification_preferences"] == before["notification_preferences"]
+    assert not after[FIELD][-1]["enabled"] and not after["notification_preferences"]["all_notifications"]
+
+
+def test_manual_push_rejects_stale_cross_account_or_forged_settings(client, rules_app, pushes):
+    row, = change(client, create("Budget"))
+    target = dict(id=row["id"], revision=row["revision"])
+    stranger = signed_in(rules_app, "user-b")
+    accounts.update_notification_settings("user-b", enabled=True)
+    assert stranger.post(TEST_PUSH, json=target).status_code == 403
+    assert stranger.post(TEST_PUSH.replace("user-a", "user-b"), json=target).status_code == 409
+    assert rules_app.test_client().post(TEST_PUSH, json=target, headers={"Accept":"application/json"}).status_code in (401, 403)
+    for invalid in [{}, dict(target, message="arbitrary"), dict(name="Bad\nName", schedule=draft()),
+                    dict(name="Trial", schedule=draft(hour=24)), dict(name="Trial", schedule=draft(include=[])),
+                    dict(name="Trial", schedule=draft(), topic="someone-else"), dict(name="Trial", schedule=row["schedule"])]:
+        assert client.post(TEST_PUSH, json=invalid).status_code == 400
+    changed, = change(client, command("pause", row))
+    assert client.post(TEST_PUSH, json=target).status_code == 409
+    change(client, command("delete", changed))
+    assert client.post(TEST_PUSH, json=dict(target, revision=changed["revision"])).status_code == 409
+    accounts.update_notification_settings("user-a", enabled=False)
+    assert client.post(TEST_PUSH, json=dict(name="Trial", schedule=draft())).status_code == 409
+    assert not pushes
+
+
+def test_manual_push_rechecks_edits_and_handles_provider_failure(client, monkeypatch, pushes):
+    row, = change(client, create("Delivery"))
+    target = dict(id=row["id"], revision=row["revision"])
+
+    def modify(day, schedule):
+        accounts.update_notification_settings("user-a", custom_summary=command("pause", row))
+        return "Outdated"
+
+    monkeypatch.setattr(custom, "build", modify)
+    assert client.post(TEST_PUSH, json=target).status_code == 409
+    assert not pushes
+
+    def timeout(*args, **kwargs):
+        raise TimeoutError
+
+    monkeypatch.setattr(custom, "build", lambda day, schedule: "Sample")
+    monkeypatch.setattr(accounts.requests, "post", timeout)
+    before = client.get(URL).json["user"]
+    failed = client.post(TEST_PUSH, json={"name": "Draft", "schedule": draft()})
+    assert failed.status_code == 502 and not failed.json["success"]
+    assert client.get(URL).json["user"] == before

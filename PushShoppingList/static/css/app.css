@@ -6403,167 +6403,123 @@ body {
             line-height: 1.35;
         }
 
+        /* Usage & Billing reuses the account dashboard inside the Settings workspace. */
+        #settingsUsageBillingPanel,
         .user-usage-dashboard-panel {
-            margin-top: 12px;
+            --usage-panel: var(--shop-panel, var(--app-surface));
+            --usage-line: var(--shop-line, 1px solid var(--app-border));
+            --usage-inset: clamp(14px, 2.3cqi, 20px);
+            --usage-quiet: color-mix(in srgb, var(--app-text) 5%, var(--usage-panel));
+            min-width: 0;
             padding: 0;
             border: 0;
             border-radius: 0;
             background: transparent;
             grid-template-columns: minmax(0, 1fr);
-        }
-
-        .user-usage-dashboard-divider {
-            width: 100%;
-            max-width: none;
-            margin: 4px 0 14px;
-        }
-
-        .user-usage-dashboard-header h3 {
-            text-align: left;
-        }
-
-        .user-usage-dashboard-close {
-            min-width: 76px !important;
-            min-height: 38px;
-            padding: 8px 12px !important;
-            font-size: 13px;
-        }
-
-        .user-usage-api-notice {
-            display: grid;
-            gap: 10px;
-            min-width: 0;
-            padding: 12px;
-            border: 1px solid var(--app-border);
-            border-radius: 8px;
-            background: var(--app-surface-soft);
             color: var(--app-text);
+            font-variant-numeric: tabular-nums;
+            overflow-wrap: anywhere;
             text-align: left;
         }
 
-        .user-usage-api-notice-copy {
+        .user-usage-dashboard-panel { gap: 14px; }
+        .user-usage-dashboard-divider { width: 100%; max-width: none; margin: 4px 0; }
+
+        .user-usage-dashboard-header,
+        .usage-summary-header,
+        .user-usage-budget-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+        #settingsUsageBillingPanel :is(h4, .user-usage-dashboard-header h3) {
+            margin: 0;
+            font-size: 1.1rem;
+            line-height: 1.25;
+            font-weight: 700;
+            color: var(--app-text-strong);
+            letter-spacing: -.015em;
+            text-align: left;
+        }
+
+        .user-usage-dashboard-grid,
+        .user-usage-activity-grid,
+        .usage-breakdown,
+        .user-usage-budget-grid,
+        .user-usage-api-notice-columns {
             display: grid;
+            min-width: 0;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 14px;
+        }
+
+        .user-usage-dashboard-grid,
+        .user-usage-activity-grid,
+        .usage-metrics,
+        .user-usage-budget-panel,
+        .user-usage-api-notice {
+            background: var(--usage-panel);
+            border: var(--usage-line);
+            border-radius: 12px;
+        }
+
+        .user-usage-dashboard-grid,
+        .user-usage-activity-grid,
+        .user-usage-budget-grid {
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 0;
+            padding-block: var(--usage-inset);
+        }
+
+        .user-usage-dashboard-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        .user-usage-dashboard-card,
+        .user-usage-budget-grid > div {
+            display: grid;
+            align-content: start;
             gap: 6px;
             min-width: 0;
+            padding-inline: var(--usage-inset);
         }
 
-        .user-usage-api-notice-copy p,
-        .user-usage-budget-panel p,
-        .user-usage-empty-state p {
-            margin: 0;
-            color: var(--app-text);
-            font-size: 13px;
-            font-weight: 800;
-            line-height: 1.35;
+        :is(.user-usage-dashboard-grid, .user-usage-activity-grid, .user-usage-budget-grid) > :not(:first-child) {
+            border-left: var(--usage-line);
         }
 
-        .user-usage-info-badge,
-        .user-usage-budget-badge {
-            display: inline-flex;
-            align-items: center;
-            justify-content: flex-start;
-            width: fit-content;
-            min-height: 24px;
-            padding: 4px 8px;
-            border: 1px solid var(--app-primary);
-            border-radius: 999px;
-            background: var(--app-primary-soft);
-            color: var(--app-primary-hover);
-            font-size: 11px;
-            font-weight: 900;
-            text-transform: uppercase;
-        }
-
-        .user-usage-budget-badge {
-            border-color: var(--app-warning);
-            background: var(--app-warning-soft);
-            color: var(--app-warning);
-        }
-
-        .user-usage-api-notice-columns,
-        .user-usage-budget-grid,
-        .user-usage-dashboard-grid {
-            display: grid;
-            grid-template-columns: repeat(3, minmax(0, 1fr));
-            gap: 8px;
-            min-width: 0;
-        }
-
-        .user-usage-api-notice-columns {
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
-
-        .user-usage-api-notice-columns div {
-            min-width: 0;
-            padding: 10px;
-            border: 1px solid var(--app-border);
-            border-radius: 8px;
-            background: var(--app-surface);
-        }
-
-        .user-usage-api-notice-columns strong,
-        .user-usage-budget-grid span,
-        .user-usage-dashboard-section-title {
+        .user-usage-dashboard-card > span,
+        .user-usage-budget-grid span {
             color: var(--app-muted);
-            font-size: 12px;
-            font-weight: 900;
-            text-transform: uppercase;
+            font-size: .88rem;
+            font-weight: 500;
         }
 
-        .user-usage-api-notice-columns ul {
-            display: grid;
-            gap: 5px;
-            margin: 7px 0 0;
-            padding-left: 18px;
-            color: var(--app-text);
-            font-size: 12px;
-            font-weight: 800;
-            line-height: 1.35;
-        }
-
-        .user-usage-dashboard-card {
-            display: grid;
-            gap: 5px;
-            min-width: 0;
-            padding: 10px;
-            border: 1px solid var(--app-border);
-            border-radius: 8px;
-            background: var(--app-surface-soft);
-            color: var(--app-text);
-            text-align: left;
-        }
-
-        .user-usage-dashboard-card span {
-            color: var(--app-muted);
-            font-size: 12px;
-            font-weight: 900;
-            text-transform: uppercase;
-        }
-
-        .user-usage-dashboard-card strong {
+        .user-usage-dashboard-card strong,
+        .user-usage-budget-grid strong {
+            font-weight: 700;
+            font-size: 1.12rem;
+            line-height: 1.25;
             color: var(--app-text-strong);
-            font-size: 14px;
-            font-weight: 900;
-            overflow-wrap: anywhere;
         }
 
-        .user-usage-dashboard-card-wide {
-            grid-column: span 2;
+        .user-usage-dashboard-card-wide strong {
+            font-size: clamp(1.3rem, 2.65cqi, 1.7rem);
+            letter-spacing: -.025em;
         }
 
         .user-usage-dashboard-card small {
             color: var(--app-muted);
-            font-size: 11px;
-            font-weight: 800;
-            line-height: 1.25;
+            font-size: .82rem;
+            font-weight: 500;
+            line-height: 1.4;
         }
 
         .user-usage-meter {
-            height: 8px;
+            height: 7px;
             overflow: hidden;
-            border: 1px solid var(--app-border);
             border-radius: 999px;
-            background: var(--app-surface-soft);
+            background: var(--app-border);
         }
 
         .user-usage-meter span {
@@ -6574,90 +6530,77 @@ body {
             background: var(--app-primary);
         }
 
-        .user-usage-dashboard-note {
-            margin: 2px 0 0;
-            color: var(--app-muted);
-            font-size: 12px;
-            font-weight: 800;
-            text-align: left;
-        }
-
-        .user-usage-token-note {
-            padding: 8px 10px;
-            border: 1px solid var(--app-border);
-            border-radius: 8px;
-            background: var(--app-surface-muted);
-        }
-
-        .user-usage-dashboard-section-title {
-            margin: 4px 0 -2px;
-            letter-spacing: 0.04em;
-        }
-
-        .user-usage-activity-grid {
-            display: grid;
-            grid-template-columns: repeat(4, minmax(0, 1fr));
-            gap: 8px;
-            min-width: 0;
-        }
-
-        .user-usage-activity-card {
-            border-color: var(--app-border);
-            background: var(--app-surface-muted);
-        }
-
-        .user-usage-budget-panel {
-            display: grid;
-            gap: 10px;
-            min-width: 0;
-            padding: 12px;
-            border: 1px solid var(--app-border);
-            border-radius: 8px;
-            background: var(--app-surface-soft);
-            text-align: left;
-        }
-
-        .user-usage-budget-header {
+        .usage-metrics { min-width: 0; padding: var(--usage-inset) var(--usage-inset) 6px; }
+        .usage-metrics .user-usage-dashboard-card {
             display: flex;
-            gap: 10px;
-            align-items: center;
             justify-content: space-between;
-            min-width: 0;
+            align-items: baseline;
+            gap: 14px;
+            padding: 11px 0;
         }
 
-        .user-usage-budget-header h4 {
+        .usage-metrics .user-usage-dashboard-card + .user-usage-dashboard-card {
+            border-top: var(--usage-line);
+        }
+
+        .usage-metrics .user-usage-dashboard-card strong {
+            font-size: .92rem;
+            font-weight: 600;
+            text-align: right;
+            max-width: 62%;
+        }
+
+        .user-usage-activity-card strong { font-size: 1.25rem; }
+        #settingsUsageBillingPanel .user-usage-dashboard-section-title { margin-top: 4px; }
+        .user-usage-budget-panel { padding: var(--usage-inset); }
+        .user-usage-budget-grid { margin: 14px calc(-1 * var(--usage-inset)) 0; padding: 0; }
+        .user-usage-budget-panel p { margin: 8px 0 0; color: var(--app-muted); font-size: .9rem; }
+
+        .user-usage-info-badge,
+        .user-usage-budget-badge {
+            padding: 4px 8px;
+            border-radius: 6px;
+            color: var(--app-text);
+            background: var(--usage-quiet);
+            font-size: .82rem;
+            font-weight: 600;
+        }
+
+        .user-usage-info-badge { background: var(--app-primary-soft); color: var(--app-primary-hover); }
+
+        .user-usage-dashboard-note,
+        .user-usage-api-notice {
             margin: 0;
-            color: var(--app-text-strong);
-            font-size: 15px;
-            font-weight: 900;
-            text-align: left;
+            color: var(--app-muted);
+            font-size: .875rem;
+            font-weight: 500;
+            line-height: 1.5;
         }
 
-        .user-usage-budget-grid div {
-            display: grid;
-            gap: 4px;
-            min-width: 0;
-            padding: 10px;
-            border: 1px solid var(--app-border);
-            border-radius: 8px;
-            background: var(--app-surface);
+        .user-usage-api-notice summary {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            min-height: 44px;
+            list-style: none;
+            padding: 14px var(--usage-inset);
+            border-radius: inherit;
+            cursor: pointer;
         }
 
-        .user-usage-budget-grid strong {
-            color: var(--app-text-strong);
-            font-size: 13px;
-            font-weight: 900;
-            overflow-wrap: anywhere;
-        }
-
-        .user-usage-empty-state {
-            display: grid;
-            gap: 7px;
-            padding: 10px;
-            border: 1px solid var(--app-border);
-            border-radius: 8px;
-            background: var(--app-surface-soft);
-        }
+        .user-usage-api-notice summary::-webkit-details-marker { display: none; }
+        .user-usage-api-notice summary:hover { background: var(--usage-quiet); }
+        .user-usage-api-notice summary:focus-visible { outline: 2px solid var(--app-focus); outline-offset: -3px; }
+        .user-usage-api-notice svg { width: 19px; height: 19px; flex: none; }
+        .user-usage-api-notice[open] summary svg:last-child { transform: rotate(180deg); }
+        .user-usage-api-notice-copy { display: grid; flex: 1; gap: 2px; }
+        .user-usage-api-notice strong { font-size: .94rem; color: var(--app-text-strong); font-weight: 650; }
+        .user-usage-api-notice-columns { padding: 8px var(--usage-inset) 0; color: var(--app-text); }
+        .user-usage-api-notice-columns ul { padding-left: 18px; margin: 6px 0 0; }
+        .user-usage-token-note { margin: 14px var(--usage-inset) 0; padding: 14px 0; border-top: var(--usage-line); }
+        .user-usage-empty-state { display: grid; gap: 4px; }
+        .user-usage-empty-state p { margin: 0; }
+        .user-usage-empty-state p:first-child { color: var(--app-text-strong); font-weight: 650; }
 
         .user-feedback-support-panel {
             margin-top: 12px;
@@ -12995,20 +12938,12 @@ body {
             .user-ntfy-link-row,
             .user-ntfy-topic,
             .user-push-status-grid,
-            .user-usage-api-notice-columns,
-            .user-usage-dashboard-grid,
-            .user-usage-activity-grid,
-            .user-usage-budget-grid,
             .user-push-control-row,
             .user-push-devices,
             .user-push-preferences-grid,
             .user-account-edit-form .user-phone-field,
             .user-phone-field {
                 grid-template-columns: minmax(0, 1fr);
-            }
-
-            .user-usage-dashboard-card-wide {
-                grid-column: auto;
             }
 
             .user-push-panel-header {
@@ -13022,14 +12957,6 @@ body {
 
             .user-push-panel-close {
                 width: 100% !important;
-            }
-
-            .user-usage-dashboard-header {
-                align-items: flex-start;
-            }
-
-            .user-usage-dashboard-header h3 {
-                text-align: left;
             }
 
             .user-usage-dashboard-close {
@@ -34945,11 +34872,17 @@ store-logo > img[data-brand] {
     object-fit: contain;
     padding: 5%;
     border-radius: inherit;
-    background: #fff;
+    background: transparent;
 }
 store-logo > img[data-brand=walmart] { background: #0053e2; }
 store-logo > img[data-brand=target] { padding: 6%; }
 store-logo > img[data-brand=costco] { padding: 4%; }
+store-logo[keep-background] > img[data-brand]:not([data-brand=walmart],[data-brand=custom]) { background: white; }
+html[data-public-auth-theme="dark"] store-logo:not([keep-background]) > img[data-brand=kroger] { filter: brightness(1.8); }
+html[data-public-auth-theme="dark"] :is(img,canvas)[data-logo-tone=dark],
+html[data-public-auth-theme="dark"] .logo-crop[data-logo-tone=dark] canvas,
+html[data-public-auth-theme="light"] :is(img,canvas)[data-logo-tone=light],
+html[data-public-auth-theme="light"] .logo-crop[data-logo-tone=light] canvas { filter: invert(.94); }
 store-logo.store-inline { margin-inline-end: 6px; }
 store-logo-picker:not([hidden]) {
     display: flex;
@@ -34993,7 +34926,7 @@ store-logo-picker:not(:has(.store-logo-preview img)) [data-crop-logo] { display:
 .store-logo-preview > :is(img,canvas) {
     box-sizing: border-box;
     object-fit: contain;
-    background: white;
+    background: transparent;
     padding: 5%;
     border: 1px solid var(--app-border);
 }
@@ -35027,6 +34960,32 @@ store-logo-picker:not(:has(.store-logo-preview img)) [data-crop-logo] { display:
 }
 .store-logo-controls small { flex-basis: 100%; font-size: 13px; color: var(--app-muted); line-height: 1.4; }
 .store-logo-controls small[role=alert], #storesPage .stores-dialog small[role=alert] { color: var(--app-danger); }
+.store-logo-controls button[data-remove-logo-background],
+#storesPage .stores-dialog .store-logo-controls button[data-remove-logo-background] {
+    display: flex;
+    flex-basis: 100%;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 8px;
+    padding: 3px 0;
+    border: 0;
+    background: transparent;
+    color: var(--app-text);
+    min-height: 34px;
+    font-size: 13px;
+    line-height: 1.3;
+    text-align: left;
+}
+.store-logo-controls [data-remove-logo-background]::before {
+    content: "";
+    flex: 0 0 32px;
+    height: 18px;
+    border-radius: 12px;
+    background: radial-gradient(circle at 9px, var(--app-surface) 6px, transparent 6.5px) var(--app-muted);
+}
+.store-logo-controls [data-remove-logo-background][aria-checked=true]::before {
+    background: radial-gradient(circle at 23px, var(--app-surface) 6px, transparent 6.5px) var(--app-primary);
+}
 
 dialog.logo-crop {
     box-sizing: border-box;
@@ -35052,7 +35011,7 @@ dialog.logo-crop::backdrop { background: rgb(4 14 25 / 65%); backdrop-filter: bl
     position: relative;
     overflow: hidden;
     border-radius: 9px;
-    background: white;
+    background: var(--app-surface-soft);
     box-shadow: 0 0 0 1px var(--app-border-strong);
     margin: 0 1px 18px;
 }
@@ -35115,7 +35074,7 @@ dialog.logo-crop::backdrop { background: rgb(4 14 25 / 65%); backdrop-filter: bl
     height: 58px;
     object-fit: contain;
     padding: 4px;
-    background: white;
+    background: transparent;
     border: 1px solid var(--app-border);
     box-sizing: border-box;
     border-radius: 10px;

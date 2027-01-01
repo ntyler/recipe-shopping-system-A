@@ -11,17 +11,18 @@ from .file_lock_service import process_lock
 
 
 TOPIC = "pantry_keep_history"
-WARNING_SECONDS = 24 * 60 * 60
 
 
 def _path():
     return storage_service.workspace_data_root() / ".assistant.sqlite3"
 
 
-def due(uid, now=None):
+def due(user, now=None):
     """Return one notice per original change, even when a partial Undo split it."""
+    uid = user["user_id"]
     if storage_service.active_user_id() != uid or not _path().is_file():
         return []
+    warning_seconds = accounts.keep_reminder_hours(user) * 3600
     now = time.time() if now is None else now
     cutoff = now - keep_history.KEEP_UNDO_SECONDS
     with closing(sqlite3.connect(_path(), timeout=0.25)) as db:
@@ -30,7 +31,7 @@ def due(uid, now=None):
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trash_keep_undo'").fetchone():
             return []
         if not db.execute("SELECT 1 FROM trash_keep_undo WHERE created>? AND created<=? LIMIT 1",
-                          (cutoff, cutoff + WARNING_SECONDS)).fetchone():
+                          (cutoff, cutoff + warning_seconds)).fetchone():
             return []
         from . import assistant_workspace as workspace
         from ..routes.pantry_routes import pantry_local_day
@@ -41,18 +42,19 @@ def due(uid, now=None):
         history = keep_history.load(db, profile, now)
         kept = keep_history.kept_batches(db, profile)
 
-    if not any(step.expires_at <= now + WARNING_SECONDS for stack in history.values() for step in stack):
+    if not any(step.expires_at <= now + warning_seconds for stack in history.values() for step in stack):
         return []
     expired = {row["id"] for row in workspace.pantry_rows(pantry_local_day())
                if row["lifecycle_status"]["urgency"] == "expired"}
     groups = {}
     for direction, stack in keep_history.available_steps(history, kept, expired).items():
         for step in stack:
-            if now < step.expires_at <= now + WARNING_SECONDS:
+            if now < step.expires_at <= now + warning_seconds:
                 groups.setdefault(step.expires_at, []).append((direction.title(), step))
 
     notices = []
     for deadline, steps in groups.items():
+        # Changing the reminder time must preserve reads and delivery receipts.
         identity = uuid.uuid5(uuid.NAMESPACE_URL, f"pantry-keep/{uid}/{profile}/{deadline}").hex
         actions = " and ".join(dict.fromkeys(direction for direction, _ in steps))
         count = sum(len(step.ids) for _, step in steps)
@@ -63,7 +65,7 @@ def due(uid, now=None):
             subject=f"{count} {'item' if count == 1 else 'items'} · {selected} selected · "
                     "History and saved checkboxes expire",
             expires_at=deadline,
-            created_at=datetime.fromtimestamp(deadline - WARNING_SECONDS, timezone.utc).isoformat(),
+            created_at=datetime.fromtimestamp(deadline - warning_seconds, timezone.utc).isoformat(),
         ))
     return notices
 
@@ -76,7 +78,10 @@ def _enabled(user):
 def _deliver(uid):
     from . import feedback_service
     with process_lock(_path().parent / ".locks" / "keep-reminders.guard", timeout_seconds=12):
-        notices = due(uid)
+        user = accounts.find_user_by_id(uid)
+        if not user or not _enabled(user):
+            return
+        notices = due(user)
         if not notices or TOPIC in feedback_service.load_feedback_payload().get("notification_mutes", {}).get(uid, []):
             return
         with closing(sqlite3.connect(_path(), timeout=5)) as db:
@@ -90,9 +95,10 @@ def _deliver(uid):
                        if n["id"] not in sent and n["expires_at"] > time.time()]
             if not pending:
                 return
+            lead = accounts.KEEP_REMINDER_OPTIONS[accounts.keep_reminder_hours(user)]
             result = accounts.send_user_notification(
                 uid, "AI Pantry | Keep history",
-                "Pantry Undo or Redo history and saved checkbox selections expire within 24 hours. "
+                f"Pantry Undo or Redo history and saved checkbox selections expire within {lead}. "
                 "Open Pantry, then Expired and Keep history to review them.",
                 preference_key=TOPIC, tags="hourglass_flowing_sand", priority="default")
             if result.get("ok") and not result.get("skipped"):
@@ -106,7 +112,7 @@ def run_due(app):
         try:
             if _enabled(user):
                 with account_context(app, user["user_id"]) as viewer:
-                    if viewer and _enabled(viewer) and _path().is_file():
+                    if viewer and _path().is_file():
                         _deliver(viewer["user_id"])
         except Exception:
             app.logger.exception("Could not process Pantry Keep reminders")

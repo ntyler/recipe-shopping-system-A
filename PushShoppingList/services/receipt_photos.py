@@ -125,7 +125,7 @@ def _combine(rid, photos, texts, digests):
     record = dict(receipt_id=rid, created_at=pantry.now_iso(), status="pending",
                   original_filename=f"{len(photos)} receipt photos", stored_path=photos[0]["stored_path"],
                   photos=photos, photo_rows=rows, photo_checks=checks, checkout=checkout,
-                  text_excerpt=combined[:500], **meta)
+                  **meta)
     _assemble(record, skipped)
     return record
 
@@ -170,7 +170,7 @@ def review(record):
         return None
     skipped = set(record["photo_skips"])
     pages = [dict(number=i, rows=[], check=record["photo_checks"].get(str(i)))
-             for i in range(1, len(record["photos"])+1)]
+             for i in range(1, record.get("review_photo_count", len(record.get("photos", [])))+1)]
     for index, row in enumerate(record["photo_rows"]):
         pages[row["photo_number"]-1]["rows"].append(dict(
             index=index, skip=index in skipped, name=row["product_name"], quantity=row["quantity"],

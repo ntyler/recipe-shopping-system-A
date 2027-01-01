@@ -77,7 +77,8 @@ def _parts(row, raw, record):
         if uid in seen:
             continue
         seen.add(uid)
-        missing = source.get("missing") and not source.get("quantity")
+        # An amount entered on an orphan line does not establish its origin.
+        missing = source.get("missing")
         manual = bool(source.get("addition") or source.get("manual") or
                       not (missing or origin or source.get("url") or source.get("ref")))
         if current and totals.key(member) not in members and len(members) == 1:
@@ -396,7 +397,11 @@ def _add_ingredient(body, key, info, matched, targets, record, after, *, factor=
         row = targets[part["id"]]
         if identity in (totals.identity(part["member"]), totals.identity(row["name"])):
             raise ValueError(f"This recipe already includes {name}. Edit its quantity instead.")
-    quantity = _quantity(dict(quantity=""), name, dict(mode="set", value=body.get("value"), display_units=True))
+    # A shopper can identify the source of an existing line before knowing
+    # the measurement. New items still require a valid quantity.
+    pending = repair_member is not None and body.get("value") == ""
+    quantity = "" if pending else _quantity(dict(quantity=""), name, dict(
+        mode="set", value=body.get("value"), display_units=True))
     if factor != 1:
         from .shopping_recipe_servings import _scale_text
         quantity = _quantity(dict(quantity=""), name, dict(mode="set", value=_scale_text(quantity, factor),
@@ -409,6 +414,8 @@ def _add_ingredient(body, key, info, matched, targets, record, after, *, factor=
         name = repair_member or existing["name"]
     section = existing.get("section") if existing else sections.classify([name])[name]["section"]
     item = dict(id=shop.key("recipe-item", key, identity), name=name, quantity=quantity, section=section)
+    if pending:
+        item["amount_unspecified"] = True
     if not existing:
         _insert(after["items"], item)
 

@@ -405,7 +405,7 @@ def load_item_quantity_context(items=None, *, for_shopping=False, projection=Non
     if for_shopping:
         from .ingredient_unit_service import normalize_fraction_text, unit_registry_payload
         from .shopping_projection_cache import recipe_projections
-        from .shopping_provenance import fallback, resolver
+        from .shopping_provenance import counted_line, fallback, resolver
         from .shopping_totals import identity, recipe_images
         requested = {identity(item) for item in items or []}
         from .shopping_sections import approved_labels
@@ -418,7 +418,11 @@ def load_item_quantity_context(items=None, *, for_shopping=False, projection=Non
                 if label:
                     native_names["id:" + label[0]] = item
                     native_names["name:" + normalize_item_key(label[1])] = item
-        scope = recipe_projections.scope(item_state, sorted(item_keys), sorted(requested), unit_registry_payload(), native_names)
+        cart_names = {identity(name) for row in recipes
+                      for name in recipe_meta.get(normalize_recipe_url_key(row["url"]), {}).get("ingredients", [])
+                      if isinstance(name, str)}
+        scope = recipe_projections.scope(item_state, sorted(item_keys), sorted(requested), unit_registry_payload(),
+                                         native_names, sorted(cart_names & requested))
         # The cart and the correction queue need the whole list. Read the
         # recipe directory and shopping choices once per calculation.
         recipe_keys = {normalize_recipe_url_key(row.get("url", "")) for row in recipes}
@@ -478,7 +482,7 @@ def load_item_quantity_context(items=None, *, for_shopping=False, projection=Non
         if for_shopping:
             recipe_label = recipe_data.get("recipe_title") or meta.get("name") or recipe_label
 
-        recover = resolver(meta, requested) if for_shopping else None
+        recover = resolver(meta, requested, cart_names) if for_shopping else None
         for index, ingredient in enumerate(resolved_ingredients):
             if not isinstance(ingredient, dict):
                 continue
@@ -514,6 +518,8 @@ def load_item_quantity_context(items=None, *, for_shopping=False, projection=Non
             base_quantity = recipe_base_ingredient_quantity(ingredient, recipe_data)
             base_unit = recipe_base_ingredient_unit(ingredient, recipe_data)
             unit = scaled_unit if scaled_unit is not None else base_unit
+            if for_shopping and not unit and counted_line(ingredient):
+                unit = "each"
 
             structured = not display or scaled_quantity not in (None, "")
             if for_shopping and structured:

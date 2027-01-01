@@ -355,6 +355,7 @@ data-app-menus-path="{{ url_for('menu_bp.menus_page') }}"
 {% if current_user and current_user.is_admin and current_user.account_status == "active" and not is_guest_demo %}
 <script src="{{ url_for('static', filename='js/user-management.js', v=management_js_version) }}"></script>
 {% endif %}
+<script src="{{ url_for('static', filename='js/receipt-storage.js', v=receipt_storage_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/settings-workspace.js', v=settings_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/subscription-plans.js') }}"></script>
 <script src="{{ url_for('static', filename='js/home-address.js', v=home_address_js_version) }}"></script>

@@ -186,6 +186,9 @@ def update_import_job_progress(
         if direct_percent is not None
         else import_workflow_percent(processed_items, total_source_items, item_stage_percent)
     )
+    if (current_job.get("input_payload") or {}).get("finish_menu"):
+        # Reading and saving menu items is the first part of this same job.
+        candidate = round(candidate * .20)
     percent_complete = max(current_percent, max(0, min(99, candidate)))
     stable_progress = {
         **(result_payload if isinstance(result_payload, dict) else {}),
@@ -840,14 +843,25 @@ def run_menu_import_job(job_id, payload):
         "auto_generate_recipes": import_menu_url_auto_enrich_enabled(payload),
         "create_source_pdf": import_menu_url_create_source_pdf_enabled(payload),
     }
+    if payload.get("_retry_dishes") and not payload.get("urls"):
+        return retry_menu_dishes(job_id, payload)
     return run_import_urls_job(job_id, payload, menu_extract=True)
+
+
+def retry_menu_dishes(job_id, payload):
+    from .menu_completion import finish
+    urls = payload["_retry_dishes"]
+    return finish(job_id, payload, {
+        "ok": True, "recipe_urls": urls, "links": recipe_links(urls, job_id=job_id),
+        **import_destination_result(selected_cookbook_from_payload(payload), urls),
+    })
 
 
 def run_recipe_import_job(job_id, payload):
     return run_import_urls_job(job_id, payload if isinstance(payload, dict) else {}, menu_extract=False)
 
 
-def run_menu_generate_recipes_job(job_id, payload):
+def run_menu_generate_recipes_job(job_id, payload, *, import_progress=None):
     from PushShoppingList.routes.recipe_routes import apply_imported_recipe_category_routine
     from PushShoppingList.routes.recipe_routes import ensure_menu_recipe_serving_basis_estimate
     from PushShoppingList.routes.recipe_routes import import_recipe_title
@@ -1008,6 +1022,8 @@ def run_menu_generate_recipes_job(job_id, payload):
 
     def update_menu_progress(progress_stage, **kwargs):
         progress_started = time.perf_counter()
+        if import_progress:
+            return import_progress(**kwargs)
         result = update_job_progress(job_id, **kwargs)
         log_menu_enrichment_stage(
             "progress_update",
@@ -1056,7 +1072,7 @@ def run_menu_generate_recipes_job(job_id, payload):
         }
 
     def load_menu_enrichment_stub(recipe_url):
-        if fast_mode:
+        if fast_mode or import_progress:
             raw_stub = load_recipe_output(recipe_url)
             if isinstance(raw_stub, dict) and raw_stub:
                 return raw_stub
@@ -1109,6 +1125,9 @@ def run_menu_generate_recipes_job(job_id, payload):
             str(stub.get("recipe_status") or "").strip().lower() == "generated"
             and not stub.get("needs_ai_recipe")
         ) or str(inference.get("status") or "").strip().lower() == "generated"
+        if import_progress:
+            # Preserve dishes supplied by file imports and edits made since extraction.
+            already_generated = bool(stub.get("ingredients") and stub.get("instructions"))
         if already_generated and not force_reprocess:
             skipped_urls.append(recipe_url)
             continue
@@ -1604,6 +1623,10 @@ def run_menu_generate_recipes_job(job_id, payload):
                     model=batch_result.get("model") or model_info.get("model_used"),
                     model_source=batch_result.get("model_source") or model_info.get("model_source"),
                 )
+                if import_progress and result.get("ok"):
+                    raw = result.get("raw") or {}
+                    if not raw.get("ingredients") or not raw.get("instructions"):
+                        result = {"ok": False, "error": "Missing ingredients or instructions."}
             except Exception as exc:
                 result = {
                     "ok": False,
@@ -1956,6 +1979,9 @@ def run_menu_generate_recipes_job(job_id, payload):
         )
 
     raise_if_menu_enrichment_cancelled("before_complete_or_followup")
+    if import_progress:
+        # The parent import owns the remaining stages and the single terminal event.
+        return failed_recipe_items
     if fast_mode and (created_urls or skipped_urls):
         total_failed_items = failed_items
         retry_failed_recipe_urls = [
@@ -4162,7 +4188,7 @@ def run_import_urls_job(job_id, payload, menu_extract=False):
     menu_create_source_pdf = import_menu_url_create_source_pdf_enabled(payload) if menu_extract else False
     menu_target_seconds = import_menu_url_target_seconds() if menu_extract else 0
     cookbook = selected_cookbook_from_payload(payload)
-    created_urls = []
+    created_urls = list(payload.get("_retry_dishes") or []) if menu_extract else []
     failed_sources = []
     existing_count = 0
     failed_items = 0
@@ -4281,7 +4307,10 @@ def run_import_urls_job(job_id, payload, menu_extract=False):
             )
 
         try:
-            if menu_extract:
+            if menu_extract and payload.get("selected_menu_id"):
+                from .menu_completion import selected_dishes
+                result = selected_dishes(payload, lambda: ensure_not_cancelled(job_id))
+            elif menu_extract:
                 result = extract_menu_stubs_from_url(
                     url,
                     progress_callback=progress_callback,
@@ -4627,6 +4656,10 @@ def run_import_urls_job(job_id, payload, menu_extract=False):
             target_seconds=menu_target_seconds,
         )
 
+    if menu_extract and payload.get("finish_menu") and created_urls:
+        from .menu_completion import finish
+        return finish(job_id, payload, result_payload)
+
     completed_job = complete_job(
         job_id,
         result_payload=result_payload,
@@ -4712,12 +4745,15 @@ def run_doc_photo_import_job(job_id, payload):
     from PushShoppingList.services.recipe_extract_service import MODEL
 
     payload = payload if isinstance(payload, dict) else {}
+    if payload.get("_retry_dishes") and payload.get("finish_menu"):
+        return retry_menu_dishes(job_id, payload)
     source_path = Path(str(payload.get("source_path") or ""))
     if not source_path.is_file():
         return fail_job(job_id, "Uploaded file is no longer available.")
 
     import_mode = str(payload.get("import_mode") or payload.get("extraction_mode") or "recipe").strip().lower()
     menu_extract = import_mode in {"menu", "menu_extract", "menu-extract"}
+    finishing = menu_extract and payload.get("finish_menu")
     upload_mode = str(payload.get("upload_mode") or "auto").strip().lower()
     manual_description = str(payload.get("manual_description") or "").strip()
     cookbook = selected_cookbook_from_payload(payload)
@@ -4745,7 +4781,7 @@ def run_doc_photo_import_job(job_id, payload):
         with job_hooks(lambda message: update_job_progress(job_id, current_step=message),
                        lambda: ensure_not_cancelled(job_id)):
             if menu_extract:
-                update_job_progress(job_id, current_step="Extracting menu sections", progress_percent=25)
+                update_job_progress(job_id, current_step="Extracting menu sections", progress_percent=13 if finishing else 25)
                 result = extract_menu_recipes_from_upload(uploaded)
             else:
                 update_job_progress(job_id, current_step="Inferring ingredients", progress_percent=25)
@@ -4756,7 +4792,7 @@ def run_doc_photo_import_job(job_id, payload):
                 )
 
     ensure_not_cancelled(job_id)
-    update_job_progress(job_id, current_step="Creating recipe records", progress_percent=70)
+    update_job_progress(job_id, current_step="Creating recipe records", progress_percent=17 if finishing else 70)
     with workspace_write_lock("recipe-imports"):
         if menu_extract:
             if result.get("ok"):
@@ -4811,6 +4847,11 @@ def run_doc_photo_import_job(job_id, payload):
     }
     if result.get("item_failures"):
         result_payload["failed_items"] = len(result["item_failures"])
+    if finishing and result.get("ok") and result.get("created_urls"):
+        from .menu_completion import finish
+        urls = result["created_urls"]
+        result_payload.update(recipe_urls=urls, links=recipe_links(urls, job_id=job_id))
+        return finish(job_id, payload, result_payload)
     update_job_progress(
         job_id,
         current_step="Finalizing results",

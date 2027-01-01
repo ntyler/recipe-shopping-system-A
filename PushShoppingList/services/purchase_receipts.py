@@ -128,6 +128,7 @@ def prepare(group, record):
         group["total"] = facts["receipt_total"]
     if "currency_code" not in record and facts.get("currency_code"):
         group["currency"] = facts["currency_code"]
+    group["_original_removed"] = record.get("original_removed")
     group["_digest"] = facts.get("file_digest")
     group["_items"] = facts.get("items", [])
     group["_separate"] = record.get("separate_purchase_group")
@@ -319,7 +320,7 @@ def _match_day(groups):
     ordered = sorted(groups, key=lambda g: (-len(g["lines"]), g["kind"] == "receipt", g["group"]))
     candidates = {}
     for i, source in enumerate(ordered):
-        if source["kind"] != "receipt" or not (source.get("receipt") or source.get("text")):
+        if source["kind"] != "receipt" or not (source.get("receipt") or source.get("text") or source.get("_original_removed")):
             continue
         for target in ordered[:i]:
             if source["lines"]:
@@ -378,7 +379,7 @@ def resolve(groups):
                 target[field] = source[field]
         _fill_lines(target["lines"], source.get("_items", []), target.get("currency"))
     for group in groups:
-        for field in ("transaction_id", "_digest", "_items", "_separate"):
+        for field in ("transaction_id", "_digest", "_items", "_separate", "_original_removed"):
             group.pop(field, None)
         tax, total = _cents(group.get("tax")), _cents(group.get("total"))
         if tax is not None and total is not None and not group.get("subtotal"):

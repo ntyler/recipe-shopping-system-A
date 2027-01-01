@@ -206,7 +206,7 @@ _OBJECT_FIELDS = {
 }
 _ARRAY_FIELDS = {"firebase_provider_ids", "notification_devices", "custom_spending_summaries"}
 KNOWN_ACCOUNT_FIELDS = frozenset(
-    _STRING_FIELDS | _BOOLEAN_FIELDS | _OBJECT_FIELDS | _ARRAY_FIELDS
+    _STRING_FIELDS | _BOOLEAN_FIELDS | _OBJECT_FIELDS | _ARRAY_FIELDS | {"pantry_keep_reminder_hours"}
 )
 
 PROFILE_FIELDS = frozenset({
@@ -222,6 +222,7 @@ PROFILE_FIELDS = frozenset({
     "last_test_notification",
     "notification_devices",
     "notification_preferences",
+    "pantry_keep_reminder_hours",
     "custom_spending_summaries",
     "custom_spending_schedule",
     "daily_spending_schedule",
@@ -572,6 +573,9 @@ def _validate_account_record(record: object) -> Mapping[str, object]:
         _validate_notification_devices(record["notification_devices"])
     if "notification_preferences" in record:
         _validate_notification_preferences(record["notification_preferences"])
+    if "pantry_keep_reminder_hours" in record and not user_account_service.valid_keep_reminder_hours(
+            record["pantry_keep_reminder_hours"]):
+        raise _AccountShapeError("invalid_pantry_keep_reminder_hours")
     if "custom_spending_summaries" in record:
         from PushShoppingList.services import custom_schedules
         if custom_schedules.LEGACY in record or not custom_schedules.valid_collection(record[custom_schedules.FIELD]):

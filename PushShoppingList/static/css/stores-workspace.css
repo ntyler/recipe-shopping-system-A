@@ -429,7 +429,15 @@
 }
 @media (max-width: 420px) {
     #storesPage .stores-dialog .app-dialog-card { padding: 12px; gap: 10px; }
-    #storesPage .stores-dialog .stores-actions { gap: 4px; }
+    #storesPage .stores-dialog .stores-actions {
+        position: sticky;
+        bottom: 0;
+        z-index: 1;
+        background: var(--shop-panel);
+        padding-block: 10px;
+        margin-bottom: -10px;
+        gap: 4px;
+    }
     #storesPage .stores-dialog .stores-actions button { padding-inline: 8px; font-size: 13px; }
 }
 

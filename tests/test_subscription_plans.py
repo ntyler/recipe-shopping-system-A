@@ -87,6 +87,7 @@ def test_priced_preview_keeps_pro_separate_from_api_billing(rules_app, monkeypat
                    if plan.id != "free" else plan for plan in subscriptions.PLANS)
     monkeypatch.setattr(subscriptions, "PLANS", priced)
     monkeypatch.setenv("SHOPPING_APP_OPENAI_PLAN_LABEL", "Example API workspace")
+    monkeypatch.setenv("SHOPPING_APP_OPENAI_MONTHLY_BUDGET_USD", "10")
     user = accounts.find_user_by_id("user-a")
     user["membership"] = {"status": "active", "plan_id": "pro"}
     accounts.save_current_user_record(user)
@@ -103,6 +104,7 @@ def test_priced_preview_keeps_pro_separate_from_api_billing(rules_app, monkeypat
         try {
             const page = await browser.newPage();
             page.setDefaultTimeout(10000);
+            page.setDefaultNavigationTimeout(30000);
             await page.context().addCookies([{...cookie,url:base}]);
             await page.route("**/*", route => {
                 const url = new URL(route.request().url());
@@ -127,6 +129,39 @@ def test_priced_preview_keeps_pro_separate_from_api_billing(rules_app, monkeypat
                       summary.includes("80 monthly pantry scans (planned)"),summary);
             await page.evaluate(() => applyOpenAiUsageDashboard({monthly_recipe_import_count:201}));
             assert.ok((await usage.locator(".membership-summary").innerText()).includes("0 of 200"));
+            await usage.locator(".settings-panel-action").click();
+            const details = usage.locator("#accountUsageDashboardPanel");
+            await details.waitFor();
+            await page.evaluate(async () => {
+                await refreshOpenAiUsageDashboard();
+                applyOpenAiUsageDashboard({
+                    plan_label:"Example API workspace", monthly_recipe_import_count:150, monthly_pantry_scan_count:11,
+                    monthly_total_tokens:18250, monthly_request_count:175, monthly_prompt_tokens:14250,
+                    monthly_completion_tokens:4000, lifetime_total_tokens:76000, last_used_at_label:"Today",
+                    monthly_budget_configured:true, monthly_budget_label:"$10.00", monthly_budget_remaining_label:"$3.50",
+                    monthly_estimated_cost_label:"$5.00", monthly_billable_cost_label:"$6.50", budget_percent:65,
+                    has_usage:true
+                });
+            });
+            assert.equal(await details.locator("[data-openai-usage-budget-meter]").evaluate(el=>el.style.width),"65%");
+            assert.equal(await details.locator("[data-openai-usage-budget-badge]").innerText(),"Configured");
+            assert.equal(await details.locator(".user-usage-budget-grid strong").count(),4);
+            assert.match(await details.innerText(),/18,250 tokens/);
+            for (const width of [1440,390,320]) {
+                await page.setViewportSize({width, height:1000});
+                assert.ok(await usage.evaluate(root=>[root,...root.querySelectorAll(
+                    ".user-usage-budget-grid,.user-usage-budget-header,.membership-summary,.usage-metrics"
+                )].every(el=>el.scrollWidth<=el.clientWidth+1)), "Budget overflow at " + width);
+                const costRows = await details.locator(".user-usage-dashboard-grid article:not(.user-usage-dashboard-card-wide) strong")
+                    .evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().top));
+                assert.equal(costRows[0], costRows[1], "Costs should align at " + width);
+                if (process.env.PROFILE_QA) await page.screenshot({
+                    path:process.env.PROFILE_QA + "/usage-member-" + width + ".png", animations:"disabled"
+                });
+            }
+            await details.locator("[data-usage-dashboard-close]").click();
+            await usage.locator(".settings-summary-grid").waitFor();
+            assert.ok((await usage.locator(".settings-summary-grid").innerText()).includes("$5.00"));
             console.log(JSON.stringify({verified:true}));
         } finally { await browser.close(); }
     })().catch(error => {console.error(error);process.exitCode = 1;});

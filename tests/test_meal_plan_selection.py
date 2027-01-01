@@ -102,6 +102,29 @@ def test_shop_and_resize(planner, rules_app):
         assert pantry.load_pantry_inventory()["items"][0]["quantity"] == 2
 
 
+def test_single_meal_and_batch_changes_follow_current_cart_and_undo(planner, rules_app):
+    submit(planner, "abcd", "cart", pantry=False)
+
+    def amounts():
+        with rules_app.test_request_context("/"):
+            session["user_id"] = "user-a"
+            current = next(l for l in shopping.load_shopping_plans()["lists"] if l["id"] == "current")
+            return {c["id"]:c["items"][0]["quantity"] for c in current["contributions"] if c.get("kind")}
+
+    old = amounts()
+    result = planner.patch("/api/meal-plan/a", json={"planned_servings": 5})
+    assert result.status_code == 200, result.data
+    assert amounts()["meal:a"].startswith("5 ")
+    reverse(planner, json.loads(result.headers["X-Edit-History"])[2])
+    assert amounts() == old
+    for path, ref in (("b", "meal:b"), ("batches/batch", "batch:batch")):
+        result = planner.delete("/api/meal-plan/" + path)
+        assert result.status_code == 200, result.data
+        assert amounts() == {k:v for k,v in old.items() if k != ref}
+        reverse(planner, json.loads(result.headers["X-Edit-History"])[2])
+        assert amounts() == old
+
+
 def test_cook_and_reverse(planner, rules_app):
     data, uid = submit(planner, "ab", "cook", servings={"meal:a":1})
     assert len(data["cooking"]) == 2

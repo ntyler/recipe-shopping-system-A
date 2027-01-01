@@ -1,0 +1,88 @@
+"""Private, account-scoped delivery and management for receipt originals."""
+from datetime import datetime, timezone
+from io import BytesIO
+import mimetypes
+from zipfile import ZipFile
+
+from flask import abort, jsonify, make_response, render_template, request, send_file
+
+from PushShoppingList.services import pantry_service, receipt_storage, storage_service
+from PushShoppingList.services.file_lock_service import WorkspaceLockTimeout
+from PushShoppingList.services.user_management_service import csrf_token, valid_token
+
+
+def _private(response):
+    response.headers.update({"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+                             "Referrer-Policy": "no-referrer", "Cross-Origin-Resource-Policy": "same-origin",
+                             "Content-Security-Policy": "frame-ancestors 'self'; object-src 'none'; base-uri 'none'"})
+    return response
+
+
+def manage():
+    if not storage_service.active_user_id() or storage_service.active_guest_session_id():
+        abort(403)
+    if request.method == "POST":
+        if not valid_token(request.headers.get("X-CSRF-Token")):
+            abort(403)
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            abort(400)
+    try:
+        with receipt_storage.locked_history() as history:
+            if request.method == "POST":
+                receipt_storage.change(history, body)
+            else:
+                receipt_storage.cleanup_due(history)
+            state = receipt_storage.overview(history)
+        return _private(jsonify(**state, csrf=csrf_token()))
+    except receipt_storage.StorageError as exc:
+        return _private(jsonify(error=str(exc))), 409
+    except (OSError, WorkspaceLockTimeout):
+        return _private(jsonify(error="Receipt storage is busy or unavailable. Please retry.")), 503
+
+
+def _download(record, index, attachment):
+    photos = record.get("photos") or []
+    if photos and index is None:
+        if not attachment:
+            return make_response(render_template("pantry_receipt_photos.html", receipt_id=record["receipt_id"],
+                                                 count=len(photos), store=record.get("store_name"),
+                                                 date=record.get("purchase_date")))
+        buffer = BytesIO()
+        with ZipFile(buffer, "w") as archive:
+            for i in range(1, len(photos)+1):
+                archive.writestr(f"{i:02d}-" + receipt_storage.filename(record, i),
+                                 receipt_storage.read_original(record, i))
+        buffer.seek(0)
+        mime, name = "application/zip", "Receipt-photos.zip"
+    else:
+        if index is not None:
+            index = request.args.get("photo", type=int)
+            if not index or not 1 <= index <= len(photos):
+                abort(404)
+        index = index or 1
+        name = receipt_storage.filename(record, index)
+        mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        if mime in ("text/csv", "text/plain"):
+            mime = "text/plain"
+        buffer = BytesIO(receipt_storage.read_original(record, index))
+    return send_file(buffer, mimetype=mime, as_attachment=attachment, download_name=name,
+                     conditional=True, etag=False, max_age=0)
+
+
+def view(receipt_id):
+    # Resolve the ID in the active account or isolated guest workspace on every request.
+    if not (storage_service.active_user_id() or storage_service.active_guest_session_id()):
+        abort(404)
+    history = pantry_service.load_receipt_history()
+    record = next((r for r in history["receipts"] if r["receipt_id"] == receipt_id), None)
+    if not record or not receipt_storage.location(record):
+        abort(404)
+    if receipt_storage.expired(record, receipt_storage.preferences(history)["days"], datetime.now(timezone.utc)):
+        abort(404)
+    try:
+        return _private(_download(record, request.args.get("photo"), request.args.get("download") == "1"))
+    except FileNotFoundError:
+        abort(404)
+    except (OSError, receipt_storage.StorageError):
+        return _private(jsonify(error="The receipt cannot be retrieved right now.")), 503

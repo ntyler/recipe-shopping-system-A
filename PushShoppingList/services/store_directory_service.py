@@ -37,7 +37,7 @@ def store_catalog(settings=None):
             if site and site != (website(row["url"]) or website(row["selector"])):
                 row["website"] = site
         rows.append(row)
-    return dict(rows=rows, enabled=enabled, can_manage=admin, logos=logo_catalog(settings["stores"]))
+    return dict(rows=rows, enabled=enabled, can_manage=admin, **logo_catalog(settings["stores"]))
 
 
 def _miles(location, current):

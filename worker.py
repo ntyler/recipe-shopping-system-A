@@ -30,7 +30,17 @@ def worker_class():
     return Worker
 
 
+def configure_worker_logging():
+    """A redirected Windows console may use a legacy code page without emoji."""
+    for stream in (sys.stdout, sys.stderr):
+        # Python uses surrogateescape for stdout on Windows pipes. It still
+        # raises for ordinary Unicode characters missing from the code page.
+        if hasattr(stream, "reconfigure") and getattr(stream, "errors", None) in {"strict", "surrogateescape"}:
+            stream.reconfigure(errors="backslashreplace")
+
+
 def main():
+    configure_worker_logging()
     apply_openai_model_overrides()
     log_job_queue_startup_diagnostics(force=True)
     try:

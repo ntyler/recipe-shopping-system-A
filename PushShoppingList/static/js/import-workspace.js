@@ -262,7 +262,7 @@
                 input.files = transfer.files;
                 message(page, "");
                 await submitRecipeMediaUpload(input, "", mode(page) === "generate" ? "vision" : "read_text",
-                    menu ? "menu_extract" : "recipe");
+                    menu ? "menu_extract" : "recipe", settings.menuOptions);
             }
         } catch (error) {
             message(page, error.message || "Unable to start import. Try again.", true);

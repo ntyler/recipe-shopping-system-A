@@ -1,6 +1,6 @@
 /* Ticket lists, conversation and staff tools share the Settings theme. */
 #settingsFeedbackPanel [data-ticket-preference-status] {
-    margin: -6px 0 14px;
+    margin: 10px 0 16px;
     font-size: 13px;
     color: var(--app-muted);
 }
@@ -11,16 +11,19 @@
     margin-top: 12px;
     padding: 8px 12px;
     border-radius: 8px;
-    background: var(--app-primary-soft);
+    background: var(--desk-quiet);
     overflow-wrap: anywhere;
 }
 #settingsWorkspaceSection #settingsFeedbackPanel {
     width: 100%;
-    max-width: 1520px;
     min-width: 0;
+    --desk-panel: var(--shop-panel, var(--app-surface));
+    --desk-line: var(--shop-line, 1px solid var(--app-border));
+    --desk-action: var(--app-text);
+    --desk-quiet: color-mix(in srgb, var(--app-text) 5%, var(--desk-panel));
+    --desk-hover: color-mix(in srgb, var(--app-text) 10%, var(--desk-panel));
 }
 #settingsFeedbackPanel [data-ticket-workspace] {
-    --desk-line: 1px solid var(--app-border);
     --desk-amber: color-mix(in srgb, var(--app-warning) 75%, var(--app-text-strong));
     color: var(--app-text);
     font-size: 15px;
@@ -44,7 +47,7 @@
     border-bottom: var(--desk-line);
     padding-bottom: 10px;
 }
-#settingsFeedbackPanel .desk-nav { margin-bottom: 20px; }
+#settingsFeedbackPanel .desk-nav { margin-bottom: 14px; }
 #settingsWorkspaceSection #settingsFeedbackPanel :is(.desk-nav button,.desk-modes button,.desk-secondary,.desk-primary,.desk-scopes button,[data-order],[data-back],[data-reset],[data-jump]) {
     background: transparent;
     display: inline-flex;
@@ -54,20 +57,25 @@
     padding: 8px 14px;
     margin: 0;
     color: var(--app-muted);
-    font-size: 15px;
+    font-size: .9rem;
     font-weight: 600;
     border: 1px solid transparent;
 }
-#settingsWorkspaceSection #settingsFeedbackPanel :is(.desk-nav,.desk-modes) button[aria-pressed=true],
-#settingsWorkspaceSection #settingsFeedbackPanel :is(.desk-nav button,.desk-modes button,.desk-secondary,[data-jump]):hover {
-    color: var(--app-primary-hover);
-    background: var(--app-primary-soft);
+#settingsWorkspaceSection #settingsFeedbackPanel :is(.desk-nav,.desk-modes) button[aria-pressed=true] {
+    color: var(--app-text-strong);
+    background: var(--desk-hover);
+}
+#settingsWorkspaceSection #settingsFeedbackPanel :is(.desk-nav button,.desk-modes button,.desk-secondary,[data-jump],.desk-scopes button):hover {
+    color: var(--app-text-strong);
+    background: var(--desk-quiet);
 }
 #settingsWorkspaceSection #settingsFeedbackPanel .desk-nav button span {
-    font-size: 13px;
-    border-radius: 16px;
-    padding: 1px 7px;
-    background: var(--app-surface-soft);
+    font-size: .8rem;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    border-radius: 6px;
+    padding: 2px 7px;
+    background: var(--desk-quiet);
 }
 #settingsFeedbackPanel .desk-nav button.has-unread span::before {
     content: "";
@@ -79,15 +87,36 @@
     background: var(--app-primary);
 }
 #settingsWorkspaceSection #settingsFeedbackPanel button.desk-secondary {
-    border-color: var(--app-border-strong);
+    border: var(--desk-line);
+    background: var(--desk-quiet);
     color: var(--app-text);
 }
-#settingsWorkspaceSection #settingsFeedbackPanel button.desk-primary:not(:disabled) {
+#settingsWorkspaceSection #settingsFeedbackPanel button.desk-secondary:hover {
+    border-color: var(--app-border-strong);
+    background: var(--desk-hover);
+}
+/* In a conversation or form, keep the green action on the reply or submission itself. */
+#settingsWorkspaceSection #settingsFeedbackPanel .desk-nav .desk-primary {
+    margin-left: auto;
+    background: var(--desk-quiet);
+    border: var(--desk-line);
+    color: var(--app-text);
+}
+#settingsWorkspaceSection #settingsFeedbackPanel .desk-nav .desk-primary:hover { background: var(--desk-hover); }
+#settingsWorkspaceSection #settingsFeedbackPanel :is(
+    .desk-nav:has(~ [data-desk-list]:not([hidden])),
+    .desk-compose, .intake-summary, [data-confirmation], [data-config]
+) button.desk-primary:not(:disabled) {
     background: var(--app-primary);
+    border-color: transparent;
     color: var(--app-on-primary, #071912);
 }
+#settingsWorkspaceSection #settingsFeedbackPanel :is(.desk-routing,.desk-ai-feedback) .desk-primary {
+    color: var(--app-text-strong);
+    background: var(--desk-hover);
+    border: var(--desk-line);
+}
 #settingsWorkspaceSection #settingsFeedbackPanel button.desk-primary:not(:disabled):hover { filter: brightness(1.06); }
-#settingsWorkspaceSection #settingsFeedbackPanel .desk-nav .desk-primary { margin-left: auto; }
 #settingsWorkspaceSection #settingsFeedbackPanel button.desk-primary:disabled {
     background: var(--app-surface-soft);
     color: var(--app-muted);
@@ -124,20 +153,21 @@
 #settingsFeedbackPanel :is(.desk-filters,.desk-refine) :is(input,select) {
     width: 100%;
     min-width: 0;
-    border: 1px solid var(--app-border-strong);
+    border: var(--desk-line);
     border-radius: var(--app-radius-md);
     color: var(--app-text);
-    background: var(--app-surface-soft);
+    background: var(--desk-panel);
     padding: 9px;
     margin: 0;
     min-height: 44px;
     font-size: 14px;
+    font-weight: 500;
 }
 #settingsFeedbackPanel .desk-filters input[type=search] { padding-left: 40px; }
 #settingsFeedbackPanel .desk-scopes {
     display: flex;
     padding: 3px;
-    background: var(--app-surface-soft);
+    background: var(--desk-panel);
     border: var(--desk-line);
     border-radius: var(--app-radius-md);
 }
@@ -148,45 +178,52 @@
     min-height: 36px;
     font-size: 14px;
 }
-#settingsFeedbackPanel .desk-scopes button span { opacity: .8; font-size: 12px; }
-#settingsWorkspaceSection #settingsFeedbackPanel :is(.desk-scopes button[aria-pressed=true], [data-filter-toggle].has-filters) {
-    color: var(--app-primary-hover);
-    background: var(--app-primary-soft);
+#settingsFeedbackPanel .desk-scopes button span { font-variant-numeric: tabular-nums; font-size: 13px; }
+#settingsWorkspaceSection #settingsFeedbackPanel :is(.desk-scopes button[aria-pressed=true], [data-filter-toggle]:is([aria-expanded=true],.has-filters)) {
+    color: var(--app-text-strong);
+    background: var(--desk-hover);
+    border: var(--desk-line);
+}
+#settingsFeedbackPanel [data-filter-toggle].has-filters::after {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--app-primary);
 }
 #settingsWorkspaceSection #settingsFeedbackPanel [data-filter-toggle] { min-height: 44px; }
 #settingsFeedbackPanel .desk-counts { justify-content: space-between; min-height: 44px; }
+#settingsFeedbackPanel .desk-counts:has([data-result-count]:empty):has([data-reset][hidden]) { display: none; }
 #settingsFeedbackPanel :is(.desk-sub,.desk-counts,.desk-author time,.desk-fold small) { color: var(--app-muted); font-weight: 500; font-size: 13px; }
-#settingsFeedbackPanel .desk-rows { display: grid; gap: 12px; }
+#settingsFeedbackPanel .desk-rows { display: grid; overflow: clip; }
+#settingsFeedbackPanel .feedback-empty { font-weight: 500; text-align: left; text-wrap: pretty; }
+#settingsFeedbackPanel :is(.desk-rows:has(.desk-row:not([hidden])), .feedback-empty, .feedback-sign-in-panel) {
+    background: var(--desk-panel);
+    border: var(--desk-line);
+    border-radius: 12px;
+}
 #settingsFeedbackPanel .desk-row {
     position: relative;
     display: grid;
     grid-template-columns: minmax(0,1fr) auto;
     align-items: center;
-    gap: 8px 18px;
-    padding: 16px 20px;
-    border: var(--desk-line);
-    border-left: 3px solid var(--app-primary);
-    background: var(--app-surface-soft);
-    border-radius: 10px;
+    gap: 6px 16px;
+    padding: 16px 20px 12px;
     overflow-wrap: anywhere;
 }
-#settingsFeedbackPanel .desk-row[data-group=closed] { border-left-color: var(--app-border-strong); }
-#settingsFeedbackPanel .desk-row:is(:hover,:focus-within) { border-color: var(--app-border-strong); border-left-color: var(--app-primary); }
+#settingsFeedbackPanel .desk-row:not([hidden]) ~ .desk-row { border-top: var(--desk-line); }
+#settingsFeedbackPanel .desk-row:is(:hover,:focus-within) { background: var(--desk-quiet); }
 #settingsFeedbackPanel .desk-ticket-meta { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
 #settingsFeedbackPanel .desk-ticket-meta time { margin-left: auto; display: flex; align-items: center; gap: 6px; }
 #settingsFeedbackPanel .desk-ticket-meta svg { width: 15px; height: 15px; }
 #settingsFeedbackPanel .desk-file-count { display: flex; gap: 4px; align-items: center; color: var(--app-muted); font-size: 13px; }
 #settingsFeedbackPanel :is(.desk-row-main,.desk-manage) { display: grid; gap: 5px; }
-#settingsFeedbackPanel .desk-row-main strong { font-size: 17px; color: var(--app-text-strong); }
+#settingsFeedbackPanel .desk-row-main strong { font-size: 1.06rem; color: var(--app-text-strong); line-height: 1.35; }
 #settingsWorkspaceSection #settingsFeedbackPanel button[data-view-ticket] {
     position: static;
     font-size: 14px;
-    background: var(--app-surface);
-    border-color: var(--app-border-strong);
-}
-#settingsWorkspaceSection #settingsFeedbackPanel button[data-view-ticket]:hover {
-    color: var(--app-primary-hover);
-    border-color: var(--app-primary);
+    padding: 7px 10px;
+    gap: 4px;
 }
 #settingsFeedbackPanel [data-view-ticket]::after { content: ""; position: absolute; inset: 0; border-radius: 10px; }
 #settingsFeedbackPanel .desk-preview { grid-column: 1 / -1; }
@@ -194,27 +231,28 @@
     position: relative;
     display: inline-flex;
     gap: 5px;
-    color: var(--app-primary-hover);
+    color: var(--app-muted);
     align-items: center;
     cursor: pointer;
     font-size: 13px;
-    font-weight: 650;
+    font-weight: 600;
     padding: 4px 0;
 }
+#settingsFeedbackPanel .desk-preview summary:is(:hover,:focus-visible) { color: var(--app-text-strong); }
 #settingsFeedbackPanel .desk-preview[open] svg { transform: rotate(180deg); }
 #settingsFeedbackPanel .desk-preview > div { position: relative; border-top: var(--desk-line); margin-top: 10px; font-size: 14px; }
 #settingsFeedbackPanel .desk-preview p { margin: 14px 0; white-space: pre-wrap; color: var(--app-text); }
 #settingsFeedbackPanel .desk-preview dl { margin: 0; display: grid; grid-template-columns: repeat(auto-fit,minmax(min(190px,100%),1fr)); gap: 12px; }
 #settingsFeedbackPanel .desk-preview dt { color: var(--app-muted); font-size: 12px; }
 #settingsFeedbackPanel .desk-preview dd { margin: 2px 0; font-weight: 600; }
-#settingsFeedbackPanel .desk-reference { font-size: 13px; font-weight: 700; color: var(--app-primary-hover); }
+#settingsFeedbackPanel .desk-reference { font-size: 13px; font-weight: 600; color: var(--app-muted); font-variant-numeric: tabular-nums; }
 #settingsFeedbackPanel :is(.desk-badge,.desk-priority,.desk-unread,.desk-role) {
     font-size: 12px;
     font-weight: 650;
     line-height: 1.4;
-    border-radius: 20px;
-    padding: 4px 10px;
-    background: var(--app-surface-soft);
+    border-radius: 6px;
+    padding: 3px 8px;
+    background: var(--desk-quiet);
     color: var(--app-muted);
 }
 #settingsFeedbackPanel .desk-badge:is([data-status="In Progress"],[data-status="Resolved"]),
@@ -236,7 +274,7 @@
 #settingsFeedbackPanel :is(.desk-routing,.desk-config,.desk-ai-consent) {
     padding: 12px 14px;
     border-radius: 8px;
-    background: var(--app-surface-soft);
+    background: var(--desk-panel);
     border: var(--desk-line);
 }
 #settingsFeedbackPanel :is(.desk-routing strong,.desk-queue-tools label,.desk-config-fields label,.desk-answer) {
@@ -247,14 +285,16 @@
     color: var(--app-text-strong);
     font-size: 14px;
     font-weight: 600;
+    letter-spacing: normal;
+    text-transform: none;
     margin: 0;
 }
 #settingsFeedbackPanel :is(.desk-queue-tools,.desk-config-fields) select {
     width: auto;
     max-width: 100%;
-    min-height: 40px;
+    min-height: 44px;
     color: var(--app-text);
-    background-color: var(--app-surface);
+    background-color: var(--desk-panel);
     border: var(--desk-line);
     border-radius: 8px;
     padding: 6px 10px;
@@ -282,11 +322,10 @@
     cursor: pointer;
 }
 #settingsWorkspaceSection #settingsFeedbackPanel [data-support-heading]:hover {
-    color: var(--app-primary-hover);
-    background: var(--app-primary-soft);
+    background: var(--desk-quiet);
 }
 #settingsFeedbackPanel [aria-controls="supportConfig"]:focus-visible {
-    outline: 2px solid var(--app-primary);
+    outline: 2px solid var(--app-focus);
     outline-offset: 2px;
 }
 #settingsFeedbackPanel [aria-controls="supportConfig"][aria-expanded="true"] > svg:last-child {
@@ -303,10 +342,11 @@
 #settingsFeedbackPanel .desk-ai-consent p { margin: 0 0 8px; }
 #settingsFeedbackPanel .desk-ai-feedback { margin: 10px 0; }
 #settingsFeedbackPanel :is(.desk-ai-feedback,.desk-routing) form { margin: 0; }
-#settingsFeedbackPanel :is(.desk-routing strong,.desk-route-label,[data-ai-mode]) { color: var(--app-primary-hover); }
+#settingsFeedbackPanel :is(.desk-route-label,[data-ai-mode]) { color: var(--app-muted); }
 #settingsFeedbackPanel .desk-route-label { font-size: 13px; font-weight: 600; }
 #settingsFeedbackPanel [data-routing="escalated"] strong { color: var(--desk-amber); }
-#settingsWorkspaceSection #settingsFeedbackPanel :is([data-back],[data-reset]) { padding: 0; color: var(--app-primary-hover); }
+#settingsWorkspaceSection #settingsFeedbackPanel :is([data-back],[data-reset]) { padding: 0; color: var(--app-text); }
+#settingsWorkspaceSection #settingsFeedbackPanel :is([data-back],[data-reset],[data-jump]):hover { text-decoration: underline; text-underline-offset: 3px; }
 #settingsFeedbackPanel [data-back] svg { transform: rotate(180deg); }
 #settingsFeedbackPanel .desk-heading .desk-tags { margin-left: auto; }
 #settingsWorkspaceSection #settingsFeedbackPanel .desk-heading h4 { font-size: 23px; flex: 0 0 100%; }
@@ -322,7 +362,8 @@
     grid-row: 1;
     min-width: 0;
     border: var(--desk-line);
-    border-radius: 10px;
+    background: var(--desk-panel);
+    border-radius: 12px;
     padding: 16px;
     overflow-wrap: anywhere;
 }
@@ -333,9 +374,9 @@
     padding: 12px;
     border-radius: 8px;
     margin: 2px 0 16px;
-    background: var(--app-surface-soft);
+    background: var(--desk-quiet);
 }
-#settingsFeedbackPanel .desk-assignee svg { color: var(--app-primary-hover); }
+#settingsFeedbackPanel .desk-assignee svg { color: var(--app-muted); }
 #settingsFeedbackPanel .desk-assignee small { display: block; color: var(--app-muted); }
 #settingsFeedbackPanel .desk-workflow ol { padding: 0 0 4px; margin: 0; list-style: none; }
 #settingsFeedbackPanel .desk-workflow li { position: relative; padding: 0 0 14px 22px; font-size: 13px; }
@@ -364,7 +405,7 @@
 #settingsFeedbackPanel .desk-workflow li small { margin-top: 1px; font-size: 12px; }
 #settingsFeedbackPanel .desk-conversation-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 0 0 10px; }
 #settingsWorkspaceSection #settingsFeedbackPanel [data-order] { padding: 6px 0 6px 4px; font-size: 13px; }
-#settingsWorkspaceSection #settingsFeedbackPanel [data-order]:hover { color: var(--app-primary-hover); }
+#settingsWorkspaceSection #settingsFeedbackPanel [data-order]:hover { color: var(--app-text-strong); }
 
 #settingsFeedbackPanel .desk-details summary { font-size: 15px; font-weight: 700; padding: 12px 0; cursor: pointer; }
 #settingsFeedbackPanel .desk-details > summary { display: flex; align-items: center; justify-content: space-between; padding-top: 0; font-size: 17px; }
@@ -381,7 +422,7 @@
 #settingsFeedbackPanel .desk-fold { border-top: var(--desk-line); }
 #settingsFeedbackPanel .desk-fold > div { padding: 7px 0; font-size: 14px; }
 #settingsFeedbackPanel .desk-fold small { display: block; margin-top: 3px; }
-#settingsWorkspaceSection #settingsFeedbackPanel [data-jump] { text-align: left; padding: 8px 4px; color: var(--app-primary-hover); }
+#settingsWorkspaceSection #settingsFeedbackPanel [data-jump] { text-align: left; padding: 8px 4px; color: var(--app-text); }
 #settingsFeedbackPanel .desk-email { display: block; border-top: var(--desk-line); padding-top: 15px; }
 #settingsFeedbackPanel .desk-manage { gap: 12px; margin-bottom: 14px; }
 #settingsFeedbackPanel .desk-manage :is(select,textarea) { width: 100%; min-width: 0; font-size: 14px; }
@@ -399,9 +440,9 @@
     gap: var(--message-gap);
 }
 #settingsFeedbackPanel .desk-message {
-    --marker: var(--app-primary);
-    --card: color-mix(in srgb, var(--app-primary-soft) 64%, var(--app-surface));
-    --edge: color-mix(in srgb, var(--marker) 40%, var(--app-border));
+    --marker: var(--app-muted);
+    --card: var(--desk-panel);
+    --edge: var(--app-border);
     max-width: 86%;
     align-self: flex-start;
     flex: none;
@@ -414,12 +455,10 @@
     overflow-wrap: anywhere;
 }
 #settingsFeedbackPanel .desk-message[data-role=user] {
-    --marker: var(--app-focus);
-    --card: var(--app-surface-soft);
+    --card: var(--desk-quiet);
 }
 #settingsFeedbackPanel .desk-message[data-side=right] { align-self: flex-end; }
-html[data-app-resolved-theme=light] #settingsFeedbackPanel .desk-message[data-role=user] { --marker: var(--app-muted); }
-#settingsFeedbackPanel .desk-message[data-kind=note] { --marker: var(--desk-amber); --card: var(--app-warning-soft); }
+#settingsFeedbackPanel .desk-message[data-kind=note] { --marker: var(--desk-amber); --edge: var(--marker); --card: var(--app-warning-soft); }
 #settingsFeedbackPanel .desk-message[data-kind=resolution] { --edge: var(--app-primary); }
 #settingsFeedbackPanel .desk-message:focus-visible { outline: 2px solid var(--app-focus); outline-offset: 2px; }
 #settingsFeedbackPanel .desk-author { font-size: 14px; gap: 5px 8px; padding: 13px 16px 0; }
@@ -519,7 +558,7 @@ html[data-app-resolved-theme=light] #settingsFeedbackPanel .desk-message[data-ro
 #settingsFeedbackPanel .desk-ended { justify-content: space-between; background: var(--app-surface-soft); border-radius: 8px; padding: 12px; }
 #settingsFeedbackPanel .desk-modes { padding: 6px 0; border-top: var(--desk-line); border-bottom: 0; margin-top: 10px; }
 #settingsWorkspaceSection #settingsFeedbackPanel .desk-modes [data-mode=note][aria-pressed=true] { color: var(--desk-amber); background: var(--app-warning-soft); }
-#settingsFeedbackPanel .desk-compose { padding: 12px; border: 1px solid var(--app-border-strong); border-radius: 12px; display: grid; gap: 8px; }
+#settingsFeedbackPanel .desk-compose { padding: 12px; border: var(--desk-line); background: var(--desk-panel); border-radius: 12px; display: grid; gap: 8px; }
 #settingsWorkspaceSection #settingsFeedbackPanel .desk-compose textarea { min-width: 0; width: 100%; background: transparent; border: none; resize: vertical; padding: 5px; height: 62px; min-height: 56px; font-size: 16px; scroll-margin-block: 120px 180px; }
 #settingsFeedbackPanel .desk-tools { align-items: flex-start; justify-content: space-between; }
 #settingsFeedbackPanel .desk-tools .desk-primary { margin-left: auto; }
@@ -533,10 +572,10 @@ html[data-app-resolved-theme=light] #settingsFeedbackPanel .desk-message[data-ro
     flex-direction: row;
     padding: 6px 9px;
     width: auto;
-    color: var(--app-primary-hover);
+    color: var(--app-text);
     font-weight: 600;
 }
-#settingsWorkspaceSection #settingsFeedbackPanel .desk-compact .feedback-drop button:hover { background: var(--app-primary-soft); }
+#settingsWorkspaceSection #settingsFeedbackPanel .desk-compact .feedback-drop button:hover { background: var(--desk-hover); }
 #settingsFeedbackPanel .desk-compact .feedback-drop.dragging { padding: 20px; background: var(--app-primary-soft); outline: 1px dashed var(--app-primary); }
 #settingsFeedbackPanel .desk-compact .feedback-drop.dragging::after { content: "Drop files here"; margin: auto; }
 #settingsFeedbackPanel .desk-compact .feedback-desktop { display:none; }
@@ -561,19 +600,26 @@ html[data-app-resolved-theme=light] #settingsFeedbackPanel .desk-message[data-ro
     #settingsFeedbackPanel .desk-message { max-width: 88%; }
     #settingsFeedbackPanel .desk-nav { gap: 4px; }
 }
-@container (max-width: 790px) {
+@container (max-width: 660px) {
     #settingsFeedbackPanel .desk-filters { grid-template-columns: minmax(0,1fr) auto; }
     #settingsFeedbackPanel .desk-scopes { grid-row: 2; }
     #settingsFeedbackPanel .desk-filters :is(input,select) { font-size: 16px; }
 }
 @container (max-width: 560px) {
-    #settingsFeedbackPanel .desk-row { grid-template-columns: minmax(0,1fr); padding: 14px; gap: 8px; }
-    #settingsWorkspaceSection #settingsFeedbackPanel [data-view-ticket] { grid-row: 4; width: 100%; }
-    #settingsFeedbackPanel .desk-preview summary { min-height: 38px; }
+    #settingsFeedbackPanel .desk-row { padding: 14px; gap: 8px; }
+    #settingsFeedbackPanel .desk-row-main { grid-column: 1 / -1; }
+    #settingsWorkspaceSection #settingsFeedbackPanel [data-view-ticket] {
+        grid-area: 3 / 2;
+        align-self: start;
+        padding-inline: 7px;
+    }
+    #settingsFeedbackPanel .desk-preview { grid-area: 3 / 1; }
+    #settingsFeedbackPanel .desk-preview[open] { grid-column: 1 / -1; }
+    #settingsFeedbackPanel .desk-preview summary { min-height: 44px; }
+    #settingsFeedbackPanel .desk-preview[open] summary { max-width: calc(100% - 116px); }
     #settingsFeedbackPanel .desk-ticket-meta time { margin-left: 0; }
     #settingsFeedbackPanel .desk-author { padding: 12px 10px 0; }
     #settingsWorkspaceSection #settingsFeedbackPanel :is(.desk-nav,.desk-modes) button { font-size: 14px; padding: 6px 8px; }
-    #settingsWorkspaceSection #settingsFeedbackPanel .desk-nav .desk-primary { margin-left: 0; }
     #settingsFeedbackPanel .desk-heading .desk-tags { margin-left: 0; }
     #settingsWorkspaceSection #settingsFeedbackPanel .desk-heading h4 { font-size: 20px; }
     #settingsFeedbackPanel .desk-bubble { padding: 10px; }
@@ -621,9 +667,30 @@ html[data-app-resolved-theme=light] #settingsFeedbackPanel .desk-message[data-ro
     #settingsFeedbackPanel .desk-compose { margin-top: 8px; }
 }
 
+@container (max-width: 475px) {
+    #settingsFeedbackPanel .desk-nav:has([data-desk-tab=admin]) {
+        display: grid;
+        grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+        gap: 8px;
+    }
+    #settingsWorkspaceSection #settingsFeedbackPanel .desk-nav:has([data-desk-tab=admin]) .desk-primary {
+        grid-column: 1 / -1;
+        margin-left: 0;
+    }
+}
+@container (max-width: 320px) {
+    #settingsWorkspaceSection #settingsFeedbackPanel .desk-nav button:not(.desk-primary) {
+        gap: 4px;
+        padding-inline: 3px;
+        font-size: 13px;
+    }
+    #settingsWorkspaceSection #settingsFeedbackPanel .desk-nav button span { padding-inline: 4px; }
+}
 @container (max-width: 430px) {
-    #settingsFeedbackPanel .desk-filters { grid-template-columns: 1fr 1fr; }
+    #settingsFeedbackPanel .desk-filters { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
     #settingsFeedbackPanel .desk-filters :is(.desk-search,.desk-scopes) { grid-column: 1 / -1; }
     #settingsWorkspaceSection #settingsFeedbackPanel .desk-scopes button { padding: 6px; }
     #settingsFeedbackPanel .desk-filters select { font-size: 14px; }
+    #settingsFeedbackPanel .desk-queue-tools > * { flex: 1 1 100%; }
+    #settingsFeedbackPanel .desk-queue-tools select { flex-grow: 1; }
 }

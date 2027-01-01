@@ -29,6 +29,15 @@
     </div>
 </div>
 {% endmacro %}
+{% macro send_test(draft=false) %}
+<button type="button" class="secondary custom-test" {% if draft %}data-draft-test{% else %}data-custom-test{% endif %} disabled>
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M22 2 9 15M22 2l-7 20-6-7-7-6z"></path>
+    </svg>
+    Send test
+</button>
+{% endmacro %}
 <section class="spending-summary custom-push" data-custom-push data-ranked-summary
          data-summaries='{{ current_user.custom_spending_summaries|default([])|tojson }}'>
     <div class="summary-title">
@@ -51,8 +60,19 @@
                     <strong data-item-name></strong>
                     <span class="custom-state" data-state></span>
                 </div>
+                <div class="custom-delivery">
+                    {{ send_test() }}
+                    <button type="button" class="secondary" data-custom-history aria-controls="customPushHistory">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M3 4v5h5M3 9a9 9 0 1 1 1 8M12 7v5l3 2"></path>
+                        </svg>
+                        History
+                    </button>
+                </div>
                 <p data-schedule-label></p>
                 <small data-period-label></small>
+                <small class="custom-test-result" data-test-status role="status"></small>
             </div>
             <div class="custom-tools" role="group">
                 <button type="button" class="secondary" data-custom-edit>Edit</button>
@@ -61,12 +81,65 @@
                 <button type="button" class="secondary" data-custom-delete>Delete</button>
             </div>
             <div class="custom-confirm" data-confirm hidden>
-                <strong>Delete this summary?</strong>
+                <strong>Delete this summary and its history?</strong>
                 <button type="button" class="secondary" data-keep>Cancel</button>
                 <button type="button" data-remove>Delete summary</button>
             </div>
         </li>
     </template>
+    <div id="customPushHistory" data-history-panel hidden>
+        <div class="history-controls">
+            <strong data-history-name tabindex="-1"></strong>
+            <select data-history-kind aria-label="Filter notifications">
+                <option value="all">All sends</option>
+                <option value="scheduled">Scheduled</option>
+                <option value="test">Tests</option>
+            </select>
+            <button class="secondary" type="button" data-history-refresh>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                     stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M20 4v6h-6M4 20v-6h6M20 10a8 8 0 0 0-15-2M4 14a8 8 0 0 0 15 2"></path>
+                </svg>
+                Refresh
+            </button>
+        </div>
+        <p class="summary-help">Accepted means ntfy received the message. Delivery to your phone isn’t confirmed.</p>
+        <p data-resend-feedback role="status" tabindex="-1"></p>
+        <div class="history-list" data-history-list></div>
+        <p class="summary-help" data-history-notice role="status"></p>
+        <button class="secondary" type="button" data-history-older hidden>Load older</button>
+        <template data-history-template>
+            <details class="history-entry">
+                <summary>
+                    <time><strong data-history-date></strong> <span data-history-time></span></time>
+                    <span class="history-origin">
+                        <span data-history-source></span>
+                        <span data-history-resent hidden>Resend</span>
+                    </span>
+                    <span data-history-result></span>
+                    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none"
+                         stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+                </summary>
+                <div class="history-delivery" data-history-delivery hidden>
+                    <div>
+                        <p data-history-reason></p>
+                        <span data-history-followup></span>
+                    </div>
+                    <button type="button" data-history-resend hidden>
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M3 4v6h6M3 10a9 9 0 1 1 2.6 8.5"></path>
+                        </svg>
+                        <span data-history-action>Resend</span>
+                    </button>
+                </div>
+                <div class="summary-preview">
+                    <strong data-history-title></strong>
+                    <div data-history-message></div>
+                </div>
+            </details>
+        </template>
+    </div>
     <div id="customSpendingEditor" data-custom-editor hidden>
         <div class="custom-layout">
             <div class="custom-controls">
@@ -126,6 +199,10 @@
                 <div class="summary-preview">
                     <strong data-preview-name>Notification preview</strong>
                     <div data-custom-message role="status"></div>
+                </div>
+                <div class="custom-send">
+                    {{ send_test(true) }}
+                    <small class="custom-test-result" data-draft-status role="status"></small>
                 </div>
                 <small data-next></small>
                 <small>ntfy may show the selected amounts and names on your lock screen.</small>

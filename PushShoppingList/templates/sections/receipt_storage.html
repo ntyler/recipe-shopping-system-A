@@ -1,0 +1,69 @@
+<section id="settingsReceiptStoragePanel" class="settings-panel" data-settings-panel="privacy-storage"
+         data-url="{{ url_for('pantry_bp.receipt_storage_route') }}" hidden>
+    <div class="settings-panel-header">
+        <div>
+            <h3>Privacy &amp; Storage</h3>
+            <p>Control how AI Pantry keeps your original receipts.</p>
+        </div>
+        <button type="button" class="settings-panel-action" data-refresh>Refresh</button>
+    </div>
+    <p data-notice role="status" aria-live="polite"></p>
+    <div data-storage hidden>
+        <div class="rs-heading">
+            <h4>Receipt storage</h4>
+            <span>{{ shell.svg_icon("shield-check") }} Private to your account</span>
+        </div>
+        <div class="rs-summary">
+            <div><span>Saved receipts</span><strong data-count></strong></div>
+            <div><span>Local server</span><strong data-local></strong></div>
+            <div><span>Private cloud</span><strong data-cloud></strong></div>
+        </div>
+        <form data-preferences>
+            <fieldset>
+                <legend>New uploads</legend>
+                <label>
+                    <input type="radio" name="mode" value="local">
+                    <span><strong>Local server</strong>Keep originals on the computer running AI Pantry.</span>
+                </label>
+                <label>
+                    <input type="radio" name="mode" value="cloud">
+                    <span><strong>Private cloud</strong><span data-cloud-note></span></span>
+                </label>
+                <label>
+                    <input type="radio" name="mode" value="history">
+                    <span><strong>Purchase history only</strong>Remove the original after you confirm the import. Keep items, totals and duplicate checks.</span>
+                </label>
+            </fieldset>
+            <p>Uploads are processed on this server. Canceling a new review removes its original. Changing the default leaves existing files in place.</p>
+            <div class="rs-retention">
+                <label for="rs-days">Automatically delete saved originals</label>
+                <select id="rs-days" name="days">
+                    <option value="0">Never</option>
+                    <option value="30">After 30 days</option>
+                    <option value="90">After 90 days</option>
+                    <option value="365">After 365 days</option>
+                </select>
+                <button type="submit" data-save>Save preferences</button>
+            </div>
+            <p>Retention runs from the upload date and applies to existing and new originals, including pending reviews.</p>
+        </form>
+        <section class="rs-library">
+            <div class="rs-heading">
+                <h4>Saved originals</h4>
+                <button type="button" data-retry hidden>Retry cleanup</button>
+            </div>
+            <p>Deleting files also removes saved receipt text. Your purchase history and Pantry quantities stay the same.</p>
+            <p data-pending hidden></p>
+            <div class="rs-actions" data-bulk></div>
+            <ul data-originals aria-label="Saved receipt originals"></ul>
+        </section>
+    </div>
+    <dialog aria-labelledby="rs-title">
+        <h4 id="rs-title"></h4>
+        <p data-question></p>
+        <form method="dialog" class="rs-actions">
+            <button value="cancel" type="submit" autofocus>Cancel</button>
+            <button value="yes" type="submit" data-confirm></button>
+        </form>
+    </dialog>
+</section>

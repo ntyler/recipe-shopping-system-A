@@ -1067,6 +1067,7 @@ def update_notification_settings_route():
                                            "Cross-Origin-Resource-Policy": "same-origin"}
         fields = (
             "user_id", "notifications_enabled", "notification_preferences", "notification_devices",
+            "pantry_keep_reminder_hours",
             "browser_push_connected", "notification_topic", "ntfy_url", "ntfy_deep_link",
             "last_test_notification_label", "custom_spending_schedule", "custom_spending_summaries",
             "daily_spending_schedule", "weekly_spending_schedule",
@@ -1082,8 +1083,11 @@ def update_notification_settings_route():
         return jsonify(success=False, errors=["Invalid notification settings."]), 400
     if "custom_summary" in payload and not isinstance(payload["custom_summary"], dict):
         return jsonify(success=False, errors=["Invalid custom summary."]), 400
+    if "pantry_keep_reminder_hours" in payload and payload["pantry_keep_reminder_hours"] is None:
+        return jsonify(success=False, errors=["Choose a valid Pantry reminder time."]), 400
     result = update_notification_settings(
         session.get("user_id"),
+        pantry_keep_reminder_hours=payload.get("pantry_keep_reminder_hours"),
         custom_summary=payload.get("custom_summary"),
         enabled=payload.get("enabled"),
         preferences=payload.get("preferences"),
@@ -1113,6 +1117,87 @@ def start_device_notification_subscription_route():
         payload.get("device_type") or payload.get("device") or "",
     )
     return json_account_result(result)
+
+
+@account_bp.route("/account/notifications/custom-history", methods=["GET"])
+def custom_spending_history():
+    import sqlite3
+    from PushShoppingList.services import custom_push_history, custom_schedules
+
+    error = notification_account_error()
+    if error:
+        return error
+    headers = {"Cache-Control": "private, no-store"}
+    summary_id = request.args.get("summary_id")
+    if not custom_schedules.lookup(current_public_user() or {}, summary_id):
+        return jsonify(success=False, errors=["This summary is no longer available."]), 404, headers
+    try:
+        result = custom_push_history.page(session["user_id"], summary_id, request.args.get("kind", "all"),
+                                          request.args.get("before"))
+    except ValueError as exc:
+        return jsonify(success=False, errors=[str(exc)]), 400, headers
+    except (OSError, sqlite3.Error):
+        return jsonify(success=False, errors=["History is temporarily unavailable. Try again."]), 503, headers
+    return jsonify(success=True, **result), 200, headers
+
+
+@account_bp.route("/account/notifications/custom-history/resend", methods=["POST"])
+def resend_custom_spending_history():
+    import sqlite3
+    from PushShoppingList.services import custom_push_history
+    from PushShoppingList.services.file_lock_service import WorkspaceLockTimeout
+
+    error = notification_account_error()
+    if error:
+        return error
+    headers = {"Cache-Control": "private, no-store"}
+    payload = request.get_json(silent=True)
+    if (not isinstance(payload, dict) or set(payload) != {"summary_id", "attempt_id"}
+            or not isinstance(payload["summary_id"], str) or type(payload["attempt_id"]) is not int
+            or not 0 < payload["attempt_id"] < 2**63):
+        return jsonify(success=False, errors=["Choose a failed notification from history."]), 400, headers
+    try:
+        result = accounts.resend_custom_notification(session["user_id"], payload["summary_id"], payload["attempt_id"])
+    except custom_push_history.AlreadyHandled as exc:
+        return jsonify(success=False, errors=[str(exc)]), 409, headers
+    except WorkspaceLockTimeout:
+        return jsonify(success=False, errors=["Another summary is sending. Refresh history in a moment."]), 409, headers
+    except (OSError, sqlite3.Error):
+        return jsonify(success=False, errors=["History is unavailable. Refresh to check the latest result."]), 503, headers
+    if not result["ok"]:
+        return jsonify(success=False, errors=[result["error"]]), result["status"], headers
+    return jsonify(success=True, attempt_id=result["attempt_id"]), 200, headers
+
+
+@account_bp.route("/account/notifications/custom-test", methods=["POST"])
+def test_custom_spending_push():
+    from PushShoppingList.services import custom_push_history, custom_schedules, custom_spending, spending_summaries
+
+    error = notification_account_error()
+    if error:
+        return error
+    user = current_public_user()
+    if not user:
+        return jsonify(success=False, errors=["Sign in to test notifications."]), 401
+    if not user["notifications_enabled"] or not user["notification_topic"]:
+        return jsonify(success=False, errors=["Enable push and connect your phone before sending a test."]), 409
+    try:
+        payload = request.get_json(silent=True)
+        draft_scope = None
+        if isinstance(payload, dict) and "id" not in payload and "draft_key" in payload:
+            draft_scope = custom_push_history.draft_scope(payload.pop("draft_key"))
+        item, saved = custom_schedules.for_test(user, payload)
+        zone = spending_summaries.validate(custom_spending, item["schedule"])
+        push = custom_spending.notification(datetime.now(zone).date(), item)
+    except custom_schedules.Conflict as exc:
+        return jsonify(success=False, errors=[str(exc)]), 409
+    except ValueError as exc:
+        return jsonify(success=False, errors=[str(exc)]), 400
+    result = send_test_notification(session["user_id"], custom_push=push, saved=saved, draft_scope=draft_scope)
+    if not result["ok"]:
+        return jsonify(success=False, errors=result["errors"]), result.get("status", 502)
+    return jsonify(success=True, last_test_notification_label=result["user"]["last_test_notification_label"]), 200, {
+        "Cache-Control": "private, no-store"}
 
 
 @account_bp.route("/account/notifications/test", methods=["POST"])

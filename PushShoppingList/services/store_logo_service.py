@@ -1,4 +1,5 @@
 """Resolve account-specific store artwork from manual uploads or public websites."""
+from dataclasses import dataclass
 from hashlib import sha256
 import http.client
 from io import BytesIO
@@ -23,6 +24,7 @@ from .storage_service import scoped_extractor_data_path
 
 _CACHE = scoped_extractor_data_path("store-logos")
 _UPLOADS = scoped_extractor_data_path("store-logo-uploads")
+_ORIGINALS = scoped_extractor_data_path("store-logo-originals")
 _UPLOAD_LIMIT = 5 * 1024 * 1024
 _UPLOAD_FORMATS = ("PNG", "JPEG", "WEBP")
 _UPLOAD_REF = re.compile(r"upload-[a-f0-9]{32}")
@@ -68,6 +70,16 @@ def uploaded_ref(store):
     return ref if isinstance(ref, str) and _UPLOAD_REF.fullmatch(ref) else None
 
 
+def crop_ref(store):
+    crop = store.get("logo_crop")
+    ref = crop.get("ref") if isinstance(crop, dict) else None
+    return ref if isinstance(ref, str) and _UPLOAD_REF.fullmatch(ref) else None
+
+
+def upload_refs(store):
+    return {ref for ref in (uploaded_ref(store), crop_ref(store)) if ref}
+
+
 def logo_sources(stores):
     from .store_settings_service import DEFAULT_STORES
 
@@ -75,7 +87,7 @@ def logo_sources(stores):
     for key, store in stores.items():
         if not isinstance(store, dict):
             continue
-        if ref := uploaded_ref(store):
+        if ref := crop_ref(store) or uploaded_ref(store):
             yield key, None, ref
             continue
         if key in DEFAULT_STORES:
@@ -87,13 +99,27 @@ def logo_sources(stores):
 
 def logo_catalog(stores):
     sources = {}
+    removal = {}
+    crops = {}
     for key, _, ref in logo_sources(stores):
         sources[key] = ref
-        # Receipts and purchase history sometimes retain only a display name.
-        name = str(stores[key].get("label") or "").strip().lower()
-        if name and name not in stores:
-            sources.setdefault(name, ref)
-    return sources
+    for key, store in stores.items():
+        if not isinstance(store, dict):
+            continue
+        if isinstance(store.get("remove_logo_background"), bool):
+            removal[key] = store["remove_logo_background"]
+        if crop_ref(store):
+            crop = store["logo_crop"]
+            crops[key] = dict(zoom=crop["zoom"], x=crop["x"], y=crop["y"],
+                              builtin=not uploaded_ref(store))
+        # The same website can supply two stores with different display settings.
+        # For receipts with only a label, use the same owner as the artwork.
+        name = str(store.get("label") or "").strip().lower()
+        if name and name not in stores and key in sources and name not in sources:
+            sources[name] = sources[key]
+            if key in removal:
+                removal[name] = removal[key]
+    return dict(logos=sources, logo_background_removal=removal, logo_crops=crops)
 
 
 def read_logo(stores, ref):
@@ -105,14 +131,32 @@ def read_logo(stores, ref):
     raise KeyError(ref)
 
 
-def prepare_upload(file, *, cropped=False):
+def read_original(stores, ref):
+    """Resolve the editor source from the active display token in this account."""
+    for key, site, token in logo_sources(stores):
+        if ref != token:
+            continue
+        if site:
+            source = _CACHE / (token + ".original.png")
+            fallback = _CACHE / (token + ".png")
+        elif base := uploaded_ref(stores[key]):
+            source = _ORIGINALS / (base + ".png")
+            fallback = _UPLOADS / (base + ".png")
+        else:
+            break  # The original is a bundled SVG.
+        # Pre-existing uploads and cached sites have only a display copy.
+        return (source if source.is_file() else fallback).read_bytes()
+    raise KeyError(ref)
+
+
+def prepare_upload(file, *, original=False, cropped=False):
     if not file:
         return None
     data = file.read(_UPLOAD_LIMIT + 1)
     if len(data) > _UPLOAD_LIMIT:
         raise ValueError("Choose a logo that’s 5 MB or smaller.")
     try:
-        png = _thumbnail(data, formats=_UPLOAD_FORMATS, cropped=cropped)
+        png = _thumbnail(data, formats=_UPLOAD_FORMATS, cropped=cropped, original=original)
     except (OSError, ValueError, Image.DecompressionBombError, SyntaxError, IndexError, OverflowError):
         png = None
     if not png:
@@ -120,11 +164,80 @@ def prepare_upload(file, *, cropped=False):
     return png
 
 
-def save_upload(png):
+@dataclass
+class LogoEdit:
+    original: bytes | None = None
+    frame: bytes | None = None
+    position: dict | None = None
+    base: str = ""
+    restore: bool = False
+    reset: bool = False
+    legacy_crop: bool = False
+
+
+def prepare_edit(files, form):
+    """A new crop includes its source file once. Subsequent crops reuse the saved source."""
+    file = files.get("store_logo")
+    source = files.get("store_logo_original")
+    edit = LogoEdit(base=form.get("logo_base", ""), restore=form.get("restore_logo") == "1",
+                    reset=form.get("reset_logo") == "1")
+    if form.get("logo_position"):
+        try:
+            position = json.loads(form["logo_position"])
+            x, y, zoom = (float(position[k]) for k in ("x", "y", "zoom"))
+            if not (-640 <= x <= 640 and -375 <= y <= 375 and 50 <= zoom <= 500):
+                raise ValueError
+        except (ValueError, TypeError, KeyError, OverflowError):
+            raise ValueError("Choose a valid logo crop.") from None
+        if not file or bool(source) == bool(edit.base) or edit.restore or edit.reset:
+            raise ValueError("Choose an original logo before applying a crop.")
+        edit.position = dict(x=x, y=y, zoom=zoom)
+        edit.frame = prepare_upload(file, cropped=True)
+        with Image.open(BytesIO(edit.frame)) as frame:
+            if frame.size != (256, 150):
+                raise ValueError("Apply the logo crop again.")
+        edit.original = prepare_upload(source, original=True)
+    elif source or (edit.restore and (not edit.base or file or edit.reset)):
+        raise ValueError("Choose a single logo to save.")
+    elif file:
+        edit.original = prepare_upload(file, original=True)
+        # Older clients submit a single already-cropped image.
+        edit.legacy_crop = form.get("logo_cropped") == "1"
+    return edit
+
+
+def apply_edit(key, store, edit):
+    """Keep the uncropped upload immutable. Only the display frame changes on recrop."""
+    if not edit:
+        return
+    if edit.base:
+        _, site, active = next(logo_sources({key: store}), (key, None, "builtin"))
+        if active != edit.base or (edit.restore and not crop_ref(store)):
+            raise ValueError("The logo changed. Reopen the store and try again.")
+        if site and edit.frame:
+            # Pin the website artwork being edited, even if the store link changes later.
+            try:
+                edit.original = read_original({key: store}, active)
+            except OSError:
+                raise ValueError("Reopen the store to load the original logo.") from None
+    if edit.reset or edit.restore or edit.original:
+        store.pop("logo_crop", None)
+    if edit.reset:
+        store.pop("logo_upload", None)
+    elif edit.original:
+        thumb = _thumbnail(edit.original, cropped=edit.legacy_crop)
+        store["logo_upload"] = save_upload(thumb, edit.original)
+    if edit.frame:
+        store["logo_crop"] = dict(edit.position, ref=save_upload(edit.frame))
+
+
+def save_upload(png, original=None):
     ref = "upload-" + uuid4().hex
     path = _UPLOADS / (ref + ".png")
     try:
         path.write_bytes(png)
+        if original:
+            (_ORIGINALS / (ref + ".png")).write_bytes(original)
     except OSError:
         discard_upload(ref)
         raise
@@ -136,6 +249,7 @@ def discard_upload(ref):
         return
     try:
         (_UPLOADS / (ref + ".png")).unlink(missing_ok=True)
+        (_ORIGINALS / (ref + ".png")).unlink(missing_ok=True)
     except OSError:
         # The reference is already revoked. Cleanup must not turn a completed save into a failed one.
         logging.getLogger(__name__).warning("Could not remove an unused store logo.", exc_info=True)
@@ -257,7 +371,7 @@ def _fit_saved_logo(png, *, uploaded):
         return png if trimmed is pixels else _png(trimmed)
 
 
-def _thumbnail(payload, *, formats=("PNG", "JPEG", "WEBP", "ICO", "GIF"), cropped=False):
+def _thumbnail(payload, *, formats=("PNG", "JPEG", "WEBP", "ICO", "GIF"), cropped=False, original=False):
     # Only decoded pixels survive. Never serve a remote SVG, HTML, or metadata.
     with Image.open(BytesIO(payload), formats=formats) as image:
         if min(image.size) < 12 or image.width * image.height > 6_000_000:
@@ -266,6 +380,8 @@ def _thumbnail(payload, *, formats=("PNG", "JPEG", "WEBP", "ICO", "GIF"), croppe
         pixels.info.clear()
         if not pixels.getbbox():
             return None
+        if original:
+            return _png(pixels)
         # Trim before shrinking so a small mark on a large white page stays sharp.
         if not (cropped and pixels.size == (256, 150)):
             pixels = _trim_margins(pixels)
@@ -292,7 +408,7 @@ def discover(site):
             break
         try:
             result = _read(candidate, deadline)
-            if result and (png := _thumbnail(result[1])):
+            if result and (png := _thumbnail(result[1], original=True)):
                 return png
         except image_errors:
             continue
@@ -310,7 +426,10 @@ def cached_logo(site):
                 return path.read_bytes()
         except FileNotFoundError:
             pass
-        png = discover(site)
+        original = discover(site)
+        png = _thumbnail(original) if original else b""
+        if original:
+            (_CACHE / (ref + ".original.png")).write_bytes(original)
         path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
             tmp.write(png)

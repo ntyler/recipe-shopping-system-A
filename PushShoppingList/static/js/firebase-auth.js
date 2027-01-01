@@ -435,13 +435,17 @@ function firebaseEmailActionSettings() {
 }
 
 let notificationStatusTimer;
-function setPushNotificationsStatus(message, type = "success") {
-    const status = document.querySelector("[data-push-notifications-status]");
+function setPushNotificationsStatus(message, type = "success", inline = false) {
+    const general = document.querySelector("[data-push-notifications-status]");
+    const reminder = document.querySelector("[data-keep-timing-status]");
+    const status = inline && reminder ? reminder : general;
 
     if (!status) {
         return;
     }
 
+    if (general) general.hidden = true;
+    if (reminder) reminder.hidden = true;
     status.textContent = message || "";
     status.classList.toggle("success", type === "success");
     status.classList.toggle("error", type === "error");
@@ -466,6 +470,7 @@ function setPushNotificationsBusy(panel, busy, allowPreferenceChanges = false) {
         button.disabled = busy;
     });
     panel.querySelector(".notification-preferences").disabled = busy && !allowPreferenceChanges;
+    panel.querySelector("[data-keep-reminder-hours]").disabled = busy && !allowPreferenceChanges;
     panel.querySelector('[data-notification-preference="all_notifications"]').disabled = busy && !allowPreferenceChanges;
 }
 
@@ -551,6 +556,10 @@ function applyNotificationSettingsUser(panel, user) {
     updatePushNotificationDevices(panel, user.notification_devices || []);
 
     const preferences = user.notification_preferences || {};
+    const timing = panel.querySelector("[data-keep-reminder-hours]");
+    if (user.pantry_keep_reminder_hours != null) {
+        timing.value = timing.dataset.saved = String(user.pantry_keep_reminder_hours);
+    }
     panel.querySelectorAll("[data-notification-preference]").forEach((input) => {
         const key = String(input.dataset.notificationPreference || "");
 
@@ -764,6 +773,8 @@ function bindNotificationSync(panel) {
 async function saveNotificationSettings(panel, enabled = null, options = {}) {
     const preferences = collectNotificationPreferences(panel);
     const body = {};
+    const timing = panel.querySelector("[data-keep-reminder-hours]");
+    if (timing.value !== timing.dataset.saved) body.pantry_keep_reminder_hours = Number(timing.value);
     if (options.custom) body.custom_summary = options.custom;
     if (Object.keys(preferences).length) body.preferences = preferences;
     for (const summary of spendingSummaries) body[summary.key] = summary.changes();
@@ -785,7 +796,9 @@ async function saveNotificationSettings(panel, enabled = null, options = {}) {
     }
 
     setPushNotificationsBusy(panel, true);
-    setPushNotificationsStatus(options.statusMessage || "Saving notification settings...", "pending");
+    const changingTiming = body.pantry_keep_reminder_hours !== undefined;
+    if (changingTiming) setPushNotificationsStatus("Saving…", "pending", true);
+    else setPushNotificationsStatus(options.statusMessage || "Saving notification settings...", "pending");
 
     try {
         const result = await notificationAccountRequest("", {
@@ -796,16 +809,18 @@ async function saveNotificationSettings(panel, enabled = null, options = {}) {
         if (!result.user) throw new Error("Could not save notification settings. Please try again.");
         applyNotificationSettingsUser(panel, result.user);
         panel.dispatchEvent(new Event("notifications:saved"));
-        setPushNotificationsStatus(options.custom ? "" : options.successMessage || "Notification settings saved.",
+        if (changingTiming) setPushNotificationsStatus("Saved.", "success", true);
+        else setPushNotificationsStatus(options.custom ? "" : options.successMessage || "Notification settings saved.",
             options.successType || "success");
         return result;
     } catch (error) {
+        timing.value = timing.dataset.saved;
         panel.querySelectorAll("[data-notification-preference]").forEach(input => {
             input.checked = input.defaultChecked;
         });
         for (const summary of spendingSummaries) summary.reset();
         options.onError?.(error.message);
-        setPushNotificationsStatus(error.message, "error");
+        setPushNotificationsStatus(error.message, "error", changingTiming);
     } finally {
         setPushNotificationsBusy(panel, false);
         updatePushNotificationControls(panel, panel.dataset.notificationsEnabled === "1");
@@ -1127,7 +1142,7 @@ function bindPushNotificationsPanel() {
     document.addEventListener("visibilitychange", () => {
         if (document.hidden) flushPreferences();
     });
-    panel.querySelectorAll("[data-notification-preference], .summary-schedule select").forEach(input => {
+    panel.querySelectorAll("[data-notification-preference], [data-keep-reminder-hours], .summary-schedule select").forEach(input => {
         input.addEventListener("change", () => {
             window.clearTimeout(preferenceSaveTimer);
             setPushNotificationsBusy(panel, true, true);

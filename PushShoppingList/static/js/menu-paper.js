@@ -34,6 +34,11 @@ window.MenuPaper = (() => {
         img.src = src;
         return img;
     }
+    function contact(parent,doc) {
+        if (doc.cuisine) parent.append(node("div","mp-cuisine",doc.cuisine));
+        if (doc.address) parent.append(node("div","mp-contact",doc.address));
+        if (doc.phone) parent.append(node("div","mp-contact",doc.phone));
+    }
     function brandedHeader(el,doc,first,height) {
         const b=doc.brand;
         for (const key of ["border","section","price","bold","separators","uppercase"]) el.dataset[key]=b[key];
@@ -45,7 +50,13 @@ window.MenuPaper = (() => {
         el.style.setProperty("--desc",Math.max(12,b.size-1)+"px");
         el.style.setProperty("--section",b.sectionSize+"px");
         el.style.setProperty("--gap",Math.round(b.gap*(doc.compact ? .58 : 1))+"px");
-        const hero=first && b.showBanner && b.banner;
+        if (!first) {
+            const running=node("div","mp-running");
+            running.append(node("span","",doc.restaurant),node("span","",doc.title));
+            el.append(running);
+            return;
+        }
+        const hero=b.showBanner && b.banner;
         if (hero) {
             const strip=node("div","mp-banner");
             strip.style.height=Math.min(180,height*.12)+"px";
@@ -55,12 +66,14 @@ window.MenuPaper = (() => {
         }
         const head=node("div","mp-identity");
         const wordmark=node("div","mp-wordmark");
-        wordmark.style.textAlign=b.alignment;
+        const local=doc.cuisine || doc.phone || doc.address;
+        wordmark.style.textAlign=local && b.alignment==="center" ? "left" : b.alignment;
         const name=node("div","mp-name",doc.restaurant);
-        name.style.fontSize=Math.min(first ? 42 : 24,Math.max(19,900/doc.restaurant.length))+"px";
+        name.style.fontSize=Math.min(local ? 32 : 42,Math.max(19,900/doc.restaurant.length))+"px";
         wordmark.append(name);
         if (doc.title && !(hero && b.bannerText)) wordmark.append(node("div","mp-service",doc.title));
-        const mark=first && b.showLogo && b.logo;
+        contact(wordmark,doc);
+        const mark=b.showLogo && b.logo;
         if (mark) {
             const logo=artwork(b.logo,"mp-logo");
             logo.style.height=Math.min(height*.144,180)+"px";
@@ -105,6 +118,7 @@ window.MenuPaper = (() => {
         name.style.fontSize = Math.max(28,Math.min(doc.compact ? 48 : 70, 1370 / Math.max(1,doc.restaurant.length)))+"px";
         header.append(name);
         if (doc.title) header.append(node("div","mp-title",doc.title));
+        if (first) contact(header,doc);
         el.append(header,node("div","mp-columns"));
         return page;
     }
@@ -113,7 +127,16 @@ window.MenuPaper = (() => {
         item.dataset.index = i;
         if (interactive) item.type = "button";
         const heading = node("span","mp-heading");
-        heading.append(node("span","mp-dish-name",row.name));
+        const name=node("span","mp-dish-name");
+        if (row.spicy) {
+            const chili=artwork(pepper,"mp-chili");
+            chili.alt="Spicy";
+            chili.title="Spicy";
+            name.append(chili);
+        }
+        if (row.code) name.append(node("span","mp-code",row.code+" "));
+        name.append(document.createTextNode(row.name));
+        heading.append(name);
         if (doc.prices && row.price) {
             const price = node("span","mp-price",row.price);
             if (row.origin === "estimate") {
@@ -126,75 +149,138 @@ window.MenuPaper = (() => {
         if (doc.descriptions && row.description) item.append(node("span","mp-desc",row.description));
         return item;
     }
-    // Measure at print scale. Never separate a heading from its first dish.
+    // Pack complete rows at their measured print sizes. Prefer a section boundary
+    // over a split and penalize pages with only one row from a longer section.
+    function planColumns(rows,first,regular,slots) {
+        const n=rows.length;
+        function choices(capacity,following) {
+            const best=Array(n+1);
+            best[n]={cost:0,end:n};
+            for (let start=n-1;start>=0;start--) {
+                let used=0;
+                for (let j=start;j<n;j++) {
+                    const r=rows[j];
+                    used+=r.height+(j===start ? r.intro : r.space+(r.first ? r.intro : 0));
+                    if (used>capacity && j>start) break;
+                    const next=rows[j+1];
+                    const split=next && !next.first && !next.divider;
+                    const lone=split && (j===start || r.first || !rows[j+2] || rows[j+2].first);
+                    const waste=Math.max(0,1-used/capacity);
+                    const cost=1 + 1.8*waste*waste + (split ? .47 : 0) + (lone ? .85 : 0)
+                        + (following || best)[j+1].cost;
+                    if (!best[start] || cost<best[start].cost) best[start]={cost,end:j+1};
+                }
+            }
+            return best;
+        }
+        const standard=choices(regular);
+        const front=[];
+        for (let i=slots-1;i>=0;i--) front[i]=choices(first,front[i+1] || standard);
+        const breaks=[];
+        for (let i=0;i<n;) {
+            i=(front[breaks.length] || standard)[i].end;
+            breaks.push(i);
+        }
+        return breaks;
+    }
+    const pepper="data:image/svg+xml,"+encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'+
+        '<path fill="#dc341e" d="M1 21c8-1 10-6 13-13 2-4 9-1 7 4-3 6-10 11-20 10z"/>'+
+        '<path fill="#397344" d="M13 9q3-5 6-3l2-5 2 1-2 5q2 2 0 6l-2-4-2 1-1-2z"/>'+
+        '<path stroke="#ffb587" fill="none" d="M14 13q-2 4-7 7"/></svg>');
+    function sectionHeader(name,info) {
+        const block=node("div","mp-intro");
+        const title=node("div","mp-section");
+        title.append(node("span","",name));
+        block.append(title);
+        if (info?.image) block.append(artwork(info.image,"mp-section-photo"));
+        if (info?.note) block.append(node("div","mp-note",info.note));
+        return block;
+    }
     function render(root,doc,sprig,interactive=false) {
         root.replaceChildren();
+        if (!doc.dishes.length) return [];
         const [width]=dimensions(doc);
-        const count=Math.min(doc.columns || 1, Math.max(1,Math.floor((width-65)/250)));
+        const count=Math.min(doc.columns || 1,Math.max(1,Math.floor((width-65)/250)));
         const across=doc.theme==="source" && doc.brand?.flow==="rows";
-        let area, col, previous;
-        const pages = [];
-        function nextColumn() {
-            if (!area || across || area.childElementCount >= count) {
-                const page = sheet(doc,sprig,!pages.length,count);
-                root.append(page);
-                pages.push(page);
-                area=page.firstChild.lastChild;
-                if (across) area.classList.add("mp-across");
-                const head=area.previousSibling;
-                if (area.clientHeight < 300) {
-                    head.style.zoom=Math.max(.3,1-(300-area.clientHeight)/head.offsetHeight);
-                }
+        const slots=across ? 1 : count;
+        const pages=[];
+        const details=new Map((doc.sectionDetails || []).map(s=>[s.name,s]));
+        function addPage() {
+            const page=sheet(doc,sprig,!pages.length,count);
+            const area=page.firstChild.lastChild;
+            if (across) area.classList.add("mp-across");
+            for (let i=0;i<slots;i++) area.append(node("div","mp-column"));
+            root.append(page);
+            pages.push(page);
+            const head=area.previousSibling;
+            if (area.clientHeight<300 && head.offsetHeight) {
+                head.style.zoom=Math.max(.25,1-(300-area.clientHeight)/head.offsetHeight);
             }
-            col = node("div","mp-column");
-            area.append(col);
-            previous = null;
+            return area.firstChild;
         }
-        nextColumn();
+        const first=addPage(), probe=addPage();
+        const gap=parseFloat(getComputedStyle(probe).getPropertyValue("--gap")) || 15;
+        const photoHeight=Math.round(Math.min(175,probe.clientWidth*.237,first.clientHeight*.27));
+        root.style.setProperty("--photo-height",photoHeight+"px");
+        const rows=[];
+        let previous;
         for (let i=0;i<doc.dishes.length;) {
-            const row=doc.dishes[i];
-            let item;
-            if (across) {
-                item=node("div","mp-grid");
-                item.style.gridTemplateColumns="repeat("+count+",minmax(0,1fr))";
-                while (item.childElementCount<count && doc.dishes[i]?.section===row.section) {
-                    item.append(dish(doc,doc.dishes[i],i,interactive));
-                    i++;
-                }
-            } else {
-                item=dish(doc,row,i,interactive);
+            const row=doc.dishes[i], start=i;
+            const firstInGroup=previous!==row.section;
+            const divider=!firstInGroup && row.breakBefore;
+            const label=sectionHeader(row.section,firstInGroup ? details.get(row.section) : null);
+            const block=node("div","mp-grid");
+            const size=across ? count : 1;
+            block.style.gridTemplateColumns="repeat("+size+",minmax(0,1fr))";
+            do {
+                block.append(dish(doc,doc.dishes[i],i,interactive));
                 i++;
+            } while (i-start<size && doc.dishes[i]?.section===row.section && !doc.dishes[i].breakBefore);
+            probe.append(label,block);
+            rows.push({block,label,first:firstInGroup,divider,
+                space:Math.round(gap*(firstInGroup ? 1.65 : divider ? 2.05 : 1))});
+            previous=row.section;
+        }
+        // Batch all DOM reads so editing a long menu doesn't reflow it once per dish.
+        for (const row of rows) {
+            row.intro=row.label.offsetHeight;
+            row.height=row.block.offsetHeight;
+        }
+        const ends=planColumns(rows,first.clientHeight-3,probe.clientHeight-3,slots);
+        probe.replaceChildren();
+        if (ends.length<=slots) pages.pop().remove();
+        let start=0;
+        ends.forEach((end,k)=>{
+            const pageIndex=Math.floor(k/slots);
+            if (!pages[pageIndex]) addPage();
+            const col=pages[pageIndex].firstChild.lastChild.children[k%slots];
+            for (let j=start;j<end;j++) {
+                const row=rows[j];
+                const header=j===start || row.first;
+                if (header) col.append(row.label);
+                if (j>start) (header ? row.label : row.block).style.marginTop=row.space+"px";
+                col.append(row.block);
             }
-            const label = node("div","mp-section");
-            label.append(node("span","",row.section));
-            const hadRows = col.childElementCount > 0;
-            if (row.section !== previous) col.append(label);
-            col.append(item);
-            if (col.scrollHeight > col.clientHeight + 1 && hadRows) {
-                item.remove();
-                label.remove();
-                nextColumn();
-                col.append(label,item);
-            }
-            if (col.scrollHeight > col.clientHeight + 1) {
-                // Exceptionally long names, price variants or transcriptions.
-                item.classList.add("mp-small");
+            start=end;
+        });
+        if (doc.theme!=="source" && slots===2 && ends.length%slots===1) {
+            const last=pages.at(-1).firstChild.lastChild;
+            last.lastChild.remove();
+            last.classList.add("mp-single-end");
+        }
+        pages.forEach((page,i)=>{
+            const el=page.firstChild;
+            for (const col of el.lastChild.children) {
                 if (col.scrollHeight>col.clientHeight+1) {
+                    // Very small formats or unusually long transcriptions.
                     col.style.zoom=(col.clientHeight-3)/col.scrollHeight;
                 }
             }
-            previous = row.section;
-        }
-        // A final half sheet reads as an intentional centered list.
-        if (doc.theme!=="source" && count===2 && area.childElementCount===1) {
-            area.classList.add("mp-single-end");
-        }
-        pages.forEach((el,i) => {
-            const number = pages.length > 1 ? (i+1)+" / "+pages.length : "";
-            const footer = node("div","mp-foot");
+            const footer=node("div","mp-foot");
             if (el.querySelector(".mp-star")) footer.append(node("span","","* Estimated price"));
-            footer.append(node("span","",number));
-            el.firstChild.append(footer);
+            footer.append(node("span","",pages.length>1 ? (i+1)+" / "+pages.length : ""));
+            el.append(footer);
         });
         return pages;
     }

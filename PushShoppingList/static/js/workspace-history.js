@@ -390,6 +390,12 @@
         if (saving) {pending++;update();}
         try {
             const res = await original.call(this,input,init);
+            if (res.ok && res.headers?.get?.('X-Recipe-Shopping-Changed')==='1') {
+                // The cart drawer and full list share this refresh and its
+                // cross-tab notification, including quantity-only changes.
+                window.dispatchEvent(new Event('pantry-updated'));
+                window.dispatchEvent(new Event('recipe-cart-changed'));
+            }
             if (res.ok && /^\/(?:admin|api)\/master-data\/ingredients\/(?:\d+(?:\/store-section)?|reclassify-misc(?:\/undo)?)$/.test(dest.pathname))
                 window.dispatchEvent(new Event('pantry-updated'));
             const marker = res.headers?.get?.('X-Edit-History');

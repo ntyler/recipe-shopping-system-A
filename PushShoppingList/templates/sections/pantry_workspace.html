@@ -151,26 +151,28 @@
     </template>
     <template id="pwEditor">
         <form class="pw-form">
-            <label class="wide">Ingredient name<input name="ingredient_name" required autocomplete="off"></label>
-            <label class="wide">Product name<input name="product_name" autocomplete="off"></label>
-            <label>Quantity<input name="quantity" type="number" min="0.000001" step="any" value="1" required></label>
-            <label>Unit<input name="unit" data-unit-picker placeholder="e.g. oz"></label>
-            <label>Storage location<select name="storage_location"><option value="">Unset</option></select></label>
-            <label>Status<select name="status">
-                <option value="available">Available</option><option value="opened">Opened</option>
-                <option value="frozen">Frozen</option>
-            </select></label>
-            <label>Store section<select name="store_section"><option value="">Auto</option></select></label>
-            <label>Category<input name="category"></label>
-            <label>Purchased<input type="date" name="purchased_date"></label>
-            <label>Use by<input type="date" name="expiration_date"></label>
-            <label>Freeze by<input type="date" name="freeze_by_date"></label>
-            <label>Frozen on<input type="date" name="frozen_date"></label>
-            <details class="wide"><summary>More details</summary>
-                <label>Opened<input name="opened_date" type="date"></label>
-                <label>Notes<textarea name="notes" rows="2"></textarea></label>
-                <div class="pw-source"></div>
-            </details>
+            <div class="pw-editor-fields fl-page">
+                <label class="wide">Ingredient name<input name="ingredient_name" required autocomplete="off"></label>
+                <label class="wide">Product name<input name="product_name" autocomplete="off"></label>
+                <label>Quantity<input name="quantity" type="number" min="0.000001" step="any" value="1" required></label>
+                <label>Unit<input name="unit" data-unit-picker placeholder="e.g. oz"></label>
+                <label>Storage location<select name="storage_location"><option value="">Unset</option></select></label>
+                <label>Status<select name="status">
+                    <option value="available">Available</option><option value="opened">Opened</option>
+                    <option value="frozen">Frozen</option>
+                </select></label>
+                <label>Store section<select name="store_section"><option value="">Auto</option></select></label>
+                <label>Category<input name="category"></label>
+                <label>Purchased<input type="date" name="purchased_date"></label>
+                <label>Use by<input type="date" name="expiration_date"></label>
+                <label>Freeze by<input type="date" name="freeze_by_date"></label>
+                <label>Frozen on<input type="date" name="frozen_date"></label>
+                <details class="wide"><summary>More details</summary>
+                    <label>Opened<input name="opened_date" type="date"></label>
+                    <label>Notes<textarea name="notes" rows="2"></textarea></label>
+                    <div class="pw-source"></div>
+                </details>
+            </div>
             <footer class="wide"><button type="button" data-pw="close">Cancel</button>
                 <button type="submit" class="pw-primary">Save item</button></footer>
         </form>

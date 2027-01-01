@@ -45,17 +45,20 @@
         extra.dataset.ready = "1";
         const recipe = page.querySelector("[data-dish-recipes]");
         const nutrition = page.querySelector("[data-dish-nutrition]");
-        extra.onchange = event => {
-            if (event.target === nutrition && nutrition.checked) recipe.checked = true;
-            if (!recipe.checked) nutrition.checked = false;
+        const pdfs = page.querySelector("[data-dish-pdfs]");
+        function estimate(event) {
+            if (recipe && [nutrition, pdfs].includes(event?.target) && event.target.checked) recipe.checked = true;
+            if (recipe && !recipe.checked) nutrition.checked = pdfs.checked = false;
             const estimates = [];
             if (page.querySelector("[data-dish-images]").checked) estimates.push("one image per missing photo");
-            if (recipe.checked) estimates.push("one recipe per new dish");
+            if (!recipe || recipe.checked) estimates.push("one recipe per new dish");
             if (nutrition.checked) estimates.push("one nutrition estimate per generated recipe");
             extra.querySelector("small").textContent = estimates.length
                 ? "Estimated AI use · " + estimates.join(", ") + ". Existing images will be kept."
                 : "Existing images will be kept. Restaurant photos use no AI.";
-        };
+        }
+        extra.onchange = estimate;
+        estimate();
     }
     function ask() {
         return new Promise(resolve => {
@@ -77,12 +80,14 @@
         if (!progressMode) return null;
         const menuOptions = {};
         if (extra) {
-            menuOptions.import_dish_photos = extra.querySelector("[data-dish-photos]").checked;
+            menuOptions.import_dish_photos = !!extra.querySelector("[data-dish-photos]")?.checked;
             menuOptions.generate_dish_images = extra.querySelector("[data-dish-images]").checked;
-            menuOptions.auto_generate_recipes = extra.querySelector("[data-dish-recipes]").checked;
+            menuOptions.auto_generate_recipes = extra.querySelector("[data-dish-recipes]")?.checked ?? true;
             menuOptions.estimate_nutrition = extra.querySelector("[data-dish-nutrition]").checked;
+            menuOptions.generate_recipe_pdfs = extra.querySelector("[data-dish-pdfs]").checked;
             if ((menuOptions.auto_generate_recipes || menuOptions.generate_dish_images) &&
                 !confirm(extra.querySelector("small").textContent +
+                    (menuOptions.generate_recipe_pdfs ? "\nRecipe PDFs will be accessible to anyone with the link." : "") +
                     "\nThe size of this menu is unknown. This applies to every new dish and may use your AI allowance. Continue?")) return null;
         }
         if (select) select.value = "";
@@ -165,7 +170,7 @@
             refreshList(dialog.list, jobs);
             if (!jobs.length) dialog.list.textContent = "All background tasks have finished.";
         }
-        if (finished.some(job => job.job_type === "dish-images")) {
+        if (finished.some(job => ["dish-images","menu-import","doc-photo-import"].includes(job.job_type))) {
             window.mobileCookbooks?.invalidate();
             window.recipeLibrary?.invalidate();
         }

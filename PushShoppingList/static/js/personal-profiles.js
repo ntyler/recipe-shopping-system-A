@@ -335,7 +335,7 @@
         select.onchange();
     }
 
-    function barcode(review) {
+    function barcode() {
         let scan;
         back=()=>{ if (scan.back()===false) choose(); };
         page("Check product label",`<p class="pp-shopping-for">Shopping for <strong>${esc(summary(data.selected))}</strong></p>
@@ -343,7 +343,7 @@
         find("form").classList.add("pp-barcode");
         const icon=document.querySelector('template[data-global-search-icon-template="barcode"]');
         if (icon) find("#ppTitle").prepend(icon.content.cloneNode(true));
-        scan=window.pantryLabel.mount({dialog,viewer,review,run,check:async partial=>{
+        scan=window.pantryLabel.mount({dialog,viewer,run,check:async partial=>{
             const result=await request({action:"label",barcode:find("[name=barcode]").value.trim(),label:find("[name=label]").value.trim()});
             const results=find("[role=status]");
             results.innerHTML=`<strong>${esc(result.name || "Label check")}</strong>
@@ -449,10 +449,7 @@
             return `<button type="button" class="pp-share" data-person="${combined?"inspect":"assign"}" data-id="${esc(id)}">${esc(appliesTo(id))}</button>`;
         }};
     }
-    window.personalProfiles={mount,scanPackage:review=>run(async()=>{
-        data=await request();
-        barcode(review);
-    })};
+    window.personalProfiles={mount};
     let headerVersion=0;
     async function refreshHeading(initial=false) {
         const version=++headerVersion;

@@ -142,27 +142,27 @@
 }
 .pp-barcode [hidden], .pp-barcode:has(.fl-camera-view) footer { display:none !important; }
 .pp-barcode .fl-page { padding-top:12px; }
-.pp-barcode .pp-photo-tools, .pp-barcode .pp-date-tools, .pp-barcode .fq-actions,
-.pp-barcode .pp-reading { display:flex; align-items:center; gap:10px; }
-.pp-barcode .pp-photo-tools button { flex:1; padding-inline:6px; }
+:is(.pp-barcode,.pw-form) .pp-photo-tools, .pp-barcode .pp-date-tools, :is(.pp-barcode,.pw-form) .fq-actions,
+:is(.pp-barcode,.pw-form) .pp-reading { display:flex; align-items:center; gap:10px; }
+:is(.pp-barcode,.pw-form) .pp-photo-tools button { flex:1; padding-inline:6px; }
 .pp-dialog .pp-barcode [data-camera], .pp-dialog .pp-barcode [data-read] {
     background:color-mix(in srgb,var(--barcode-accent) 11%,var(--barcode-panel));
     color:var(--barcode-accent); border-color:color-mix(in srgb,var(--barcode-accent) 40%,transparent);
 }
-.pp-barcode .fl-camera { display:inline-flex; width:18px; height:18px; flex:none; }
-.pp-barcode .fl-camera-view { display:grid; gap:12px; }
-.pp-barcode .fl-camera-view video { width:100%; max-height:44dvh; border-radius:9px; background:#111; }
-.pp-barcode .pp-analysis, .pp-barcode .pp-intake { display:grid; gap:12px; margin-bottom:16px; }
-.pp-barcode .pp-analysis, .pp-barcode .pp-scan-note:not(:empty) {
+:is(.pp-barcode,.pw-form) .fl-camera { display:inline-flex; width:18px; height:18px; flex:none; }
+:is(.pp-barcode,.pw-form) .fl-camera-view { display:grid; gap:12px; }
+:is(.pp-barcode,.pw-form) .fl-camera-view video { width:100%; max-height:44dvh; border-radius:9px; background:#111; }
+:is(.pp-barcode,.pw-form) .pp-analysis, .pp-barcode .pp-intake { display:grid; gap:12px; margin-bottom:16px; }
+:is(.pp-barcode,.pw-form) .pp-analysis, :is(.pp-barcode,.pw-form) .pp-scan-note:not(:empty) {
     padding:12px; background:var(--barcode-control); border-radius:9px;
 }
-.pp-barcode .pp-scan-note:not(:empty) { font-size:13px; margin-bottom:14px; }
-.pp-barcode .pp-photos { display:flex; flex-wrap:wrap; gap:8px; }
-.pp-barcode .pp-photos button { padding:3px 6px 3px 3px; font-size:18px; }
-.pp-barcode .pp-photos img { width:48px; height:48px; object-fit:cover; border-radius:6px; }
+:is(.pp-barcode,.pw-form) .pp-scan-note:not(:empty) { font-size:13px; margin-bottom:14px; }
+:is(.pp-barcode,.pw-form) .pp-photos { display:flex; flex-wrap:wrap; gap:8px; }
+:is(.pp-barcode,.pw-form) .pp-photos button { padding:3px 6px 3px 3px; font-size:18px; }
+:is(.pp-barcode,.pw-form) .pp-photos img { width:48px; height:48px; object-fit:cover; border-radius:6px; }
 .pp-barcode .pp-stamp { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,3fr); gap:12px; }
 .pp-barcode .pp-stamp label { min-width:0; }
-.pp-barcode .pp-stamp :is(input,select) { width:100%; min-width:0; height:46px; }
+.pp-barcode .pp-stamp :is(input,select) { width:100%; min-width:0; max-width:100%; height:46px; }
 .pp-barcode .pp-date-tools button { flex:none; }
 .pp-barcode .pp-intake { padding-bottom:16px; border-bottom:var(--barcode-line); }
 .pp-barcode .pp-intake small { line-height:1.4; }
@@ -170,12 +170,15 @@
 .pp-dialog .pp-barcode footer > :first-child { margin-right:auto; }
 .pp-dialog .pp-barcode footer { gap:8px; }
 @media (max-width:480px) {
+    .pp-barcode .pp-stamp { grid-template-columns:minmax(0,1fr); }
+    @supports (-webkit-touch-callout:none) {
+        .pp-barcode .pp-stamp input[type=date] { -webkit-appearance:none; appearance:none; }
+    }
     .pp-dialog .pp-barcode footer button { padding-inline:8px; font-size:13px; }
     .pp-dialog .pp-barcode .pp-photo-tools { gap:6px; }
     .pp-dialog .pp-barcode .pp-photo-tools button { font-size:13px; gap:5px; }
 }
 @media (max-width:365px) {
-    .pp-barcode .pp-stamp { grid-template-columns:minmax(0,1fr); }
     .pp-barcode .pp-photo-tools { flex-direction:column; align-items:stretch; }
     .pp-dialog .pp-barcode footer { padding-inline:8px; gap:5px; }
     .pp-dialog .pp-barcode footer button { padding-inline:6px; font-size:12px; }

@@ -66,6 +66,49 @@ def test_original_price_and_name_ties(book):
     assert not missing["recipe"] and missing["price"] == "€7" and missing["check"]
 
 
+def test_import_skips_empty_dividers_only(book):
+    dishes = [dict(name="   --", price=0.0), dict(name=" — ", price="$0.00"), dict(name="- -"),
+              dict(name="Sushi", price="$0.00"), dict(name="Stir-fry", price=""),
+              dict(name="--", description="Special of the day"), dict(name="--", price="$8")]
+    draft = studio.match_original(dict(dishes=dishes), book, studio.catalog(book))
+    assert [row["name"] for row in draft["dishes"]] == ["Sushi", "Stir-fry", "--", "--"]
+    assert draft["dishes"][0]["recipe"]
+    with pytest.raises(ValueError, match="No dishes"):
+        studio.match_original(dict(dishes=dishes[:3]), book, studio.catalog(book))
+    book["recipes"].append(dict(name="--", menu_price="0", menu_section="Lunch", url="https://example.org/d"))
+    assert len(studio.catalog(book)) == 3
+
+
+def test_cartana_reconstruction_drops_dividers_before_linking(monkeypatch, book):
+    import json
+    url = "https://example.org/rs/menu_home.action?resInput=RES4902"
+    feed = [{"menu": {"menuId": "MEN1", "menuData": {"enMenuTitle": "Dinner"}},
+             "itemList": [{"menuItemData": {"enItemTitle": name}, "price": price}
+                          for name, price in [("Curry", 17), ("   --", 0.0), ("   --", 0.0), ("Sushi", 0.0)]]}]
+
+    feed[0]["menu"]["menuData"]["enMenuText"] = "Served with rice."
+    first = feed[0]["itemList"][0]
+    first.update(menuItemId="MIT1", isSpicy=True)
+    first["menuItemData"]["itemLabel"] = "D1"
+
+    def fetch(url, *, post=None):
+        if post:
+            return url, "application/json", json.dumps(feed).encode()
+        return url, "text/html", b"<h1>Menu</h1>"
+
+    monkeypatch.setattr(sources, "fetch", fetch)
+    monkeypatch.setattr(sources.branding, "analyze_website",
+                        lambda *args: dict(brand=studio.identity.profile(dict(columns=2))))
+    recipes = studio.catalog(book)
+    draft = sources.reconstruct(book, recipes, url, [])
+    assert [(item["name"], item["recipe"]) for item in draft["dishes"]] == [
+        ("Curry", list(recipes)[1]), ("Sushi", list(recipes)[2])]
+    assert draft["sectionDetails"] == [dict(name="Dinner", note="Served with rice.", image="")]
+    curry, sushi = draft["dishes"]
+    assert curry["spicy"] and curry["code"] == "D1" and not curry["breakBefore"]
+    assert sushi["breakBefore"] and not sushi["spicy"] and not sushi["code"]
+
+
 def test_refinement_keeps_source_and_unmentioned_dishes(book, monkeypatch):
     rows = studio.catalog(book)
     before = studio.from_cookbook(book, rows)
@@ -83,7 +126,9 @@ def test_save_reopen_ownership_conflict_and_import_permissions(client):
     for action in ("import", "artwork", "brand"):
         assert client.post(path + action, data={"photos": (BytesIO(b"test"), "photo.jpg")}).status_code == 403
     draft = client.post(path + "original", json={}).get_json()["draft"]
-    draft["dishes"][1].update(price="$8", origin="estimate")
+    draft["dishes"][1].update(price="$8", origin="estimate", code="D2", spicy=True, breakBefore=True)
+    draft.update(address="Main Street", phone="555-0100", cuisine="Japanese",
+                 sectionDetails=[dict(name="Dinner", note="Served with rice.", image="")])
     draft.update(width=11.81102, height=7.87402, unit="mm")
     studio.identity.apply_profile(draft, studio.identity.profile(dict(body="Verdana", columns=2, flow="rows")))
     saved = client.post(path + "save", json={"draft": draft}).get_json()

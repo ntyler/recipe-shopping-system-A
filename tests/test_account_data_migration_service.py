@@ -94,6 +94,7 @@ def account_record(account_id=ACCOUNT_ID, email="MixedCase@Example.test "):
         "ntfy_topic_created_at": "2026-01-01T00:00:00Z",
         "notifications_enabled": True,
         "notification_preferences": {"security_alerts": True},
+        "pantry_keep_reminder_hours": 72,
         "notification_devices": [{
             "key": "browser",
             "name": "Browser",
@@ -306,6 +307,7 @@ def test_apply_preserves_identity_and_hashes_while_encrypting_recoverable_secret
     assert account["created_at"] == "2025-12-31T23:59:59.987654Z"
     assert account["updated_at"] == "2026-01-02T03:04:06.654321Z"
     assert account["profile"]["email"] == "MixedCase@Example.test "
+    assert account["profile"]["pantry_keep_reminder_hours"] == 72
     assert account["encryption_key_id"] == "account-test-key-v1"
 
     auth = account["auth_metadata"]

@@ -2460,7 +2460,9 @@ def receipt_history_record_for_line(raw_line):
             str(receipt.get(field) or "")
             for field in ("text_excerpt", "pasted_text")
         )
-        if receipt.get("stored_path") and raw_line in receipt_text:
+        if (receipt.get("stored_path") or receipt.get("cloud_id")) and (
+                raw_line in receipt_text or any(row.get("raw") == raw_line
+                                               for row in receipt.get("checkout", {}).get("items", []))):
             return dict(receipt)
 
     return {}
@@ -2511,14 +2513,14 @@ def pantry_item_source_receipt(item):
         raw_line = item.get("source_receipt_line") or receipt_raw_line_from_notes(item.get("notes"))
         receipt = receipt_history_record_for_line(raw_line)
 
-    if not receipt or not receipt.get("stored_path"):
+    if not receipt or not (receipt.get("stored_path") or receipt.get("cloud_id")):
         return {}
 
     receipt_id = str(receipt.get("receipt_id") or "").strip()
-    if not receipt_id or not pantry_receipt_upload_file_path(receipt_id):
+    if not receipt_id or (not receipt.get("cloud_id") and not pantry_receipt_upload_file_path(receipt_id)):
         return {}
 
-    label = pantry_receipt_file_label(receipt)
+    label = receipt.get("original_filename") or pantry_receipt_file_label(receipt)
     return {
         "receipt_id": receipt_id,
         "file_label": label,
@@ -2761,9 +2763,8 @@ def save_receipt_upload(upload=None, pasted_text=""):
             "receipt_id": receipt_id,
             "created_at": timestamp,
             "stored_path": f"pantry_receipts/{path.name}" if path else "",
-            "original_filename": Path(upload.filename).name[:200] if path else "",
+            "original_filename": filename if path else "",
             "pasted_text": receipt_text if not path else "",
-            "text_excerpt": receipt_text[:500],
             "candidate_count": len(candidates),
             "total_item_count": sum(parse_quantity(candidate.get("quantity"), default=1) for candidate in candidates),
             "status": "pending" if candidates else "failed",
@@ -2829,6 +2830,7 @@ def load_receipt_history():
         return {"receipts": []}
 
     return {
+        **({"receipt_storage": payload["receipt_storage"]} if isinstance(payload.get("receipt_storage"), dict) else {}),
         "receipts": [
             receipt
             for receipt in payload.get("receipts", [])
@@ -2840,8 +2842,8 @@ def load_receipt_history():
 def append_receipt_history(record):
     with pantry_receipts.HISTORY_LOCK, workspace_write_lock("receipt-history", timeout_seconds=8):
         payload = load_receipt_history()
-        payload["receipts"].append(record)
-        save_receipt_history(payload)
+        from . import receipt_storage
+        receipt_storage.append(payload, record)
     return record
 
 
@@ -2859,13 +2861,15 @@ def update_receipt_history_status(receipt_id, status, added_count=0, metadata=No
             receipt.pop("photo_revision", None)
             if metadata:
                 receipt.update(metadata)
-            break
-
-    save_receipt_history(payload)
+            from . import receipt_storage
+            receipt_storage.finalize(payload, receipt)
+            return
 
 
 def save_receipt_history(payload):
     normalized = {"receipts": payload.get("receipts", [])}
+    if "receipt_storage" in payload:
+        normalized["receipt_storage"] = payload["receipt_storage"]
     result = durable_runtime.save_json_document(
         normalized,
         lambda value: durable_runtime.atomic_write_json(

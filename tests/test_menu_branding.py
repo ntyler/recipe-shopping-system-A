@@ -66,6 +66,9 @@ def test_custom_ai_style_and_refine_preserve_size_and_art(monkeypatch):
     assert (draft["theme"], draft["columns"]) == ("source", 3)
     draft.update(width=8.25, height=14)
     draft["brand"]["logo"] = identity.image_data(image_bytes())
+    draft["sectionDetails"] = [dict(name=draft["dishes"][0]["section"], note="Served hot",
+                                    image=draft["brand"]["logo"])]
+    draft["dishes"][0].update(code="T1", spicy=True)
 
     def refine(action, rules, content):
         assert action == "refine" and "data:image" not in content
@@ -74,6 +77,7 @@ def test_custom_ai_style_and_refine_preserve_size_and_art(monkeypatch):
     monkeypatch.setattr(studio, "complete", refine)
     result = studio.compose(book, recipes, dict(mode="refine", brief="Dotted prices", draft=draft))
     assert result["brand"]["logo"] == draft["brand"]["logo"]
+    assert result["sectionDetails"] == draft["sectionDetails"]
     assert result["dishes"] == draft["dishes"] and result["brand"]["price"] == "dots"
     assert result["theme"] == "source" and result["width"] == 8.25 and result["height"] == 14
 

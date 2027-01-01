@@ -16,6 +16,7 @@ from PushShoppingList.services.recipe_master_data_service import remove_recipe_m
 from PushShoppingList.services.recipe_master_data_service import sync_recipe_master_records
 from PushShoppingList.services.recipe_url_service import normalize_recipe_url_key
 from PushShoppingList.services.shopping_list_service import load_items
+from PushShoppingList.services.shopping_list_service import SHOPPING_LIST_LOCK
 from PushShoppingList.services.shopping_list_service import save_items
 from PushShoppingList.services.storage_service import scoped_extractor_data_path
 from PushShoppingList.services.user_account_service import current_public_user
@@ -187,24 +188,7 @@ def save_ingredients_for_recipe(url, ingredients, recipe_metadata=None, *, add_t
     if not url:
         return
 
-    data = load_recipe_ingredients()
-    key = normalize_recipe_url_key(url)
-    data[key] = recipe_ingredients_record(
-        url,
-        ingredients,
-        recipe_metadata,
-        existing=data.get(key, {}),
-        user=current_public_user(),
-    )
-    if add_to_cart:
-        data[key]["shopping_active"] = True
-        data[key]["shopping_uses"] = data[key].get("shopping_uses", 0) + 1
-        if isinstance(recipe_metadata, dict) and recipe_metadata.get("shopping_source"):
-            data[key]["shopping_source"] = recipe_metadata["shopping_source"]
-    else:
-        data[key].setdefault("library_imported_at", datetime.now(timezone.utc).isoformat())
-    save_recipe_ingredients(data)
-    sync_recipe_master_records(url, ingredients=ingredients, recipe_data=recipe_metadata)
+    _save_import_records([(url, ingredients, recipe_metadata)], add_to_cart=add_to_cart)
 
 
 def save_ingredients_for_recipes(records):
@@ -222,20 +206,38 @@ def save_ingredients_for_recipes(records):
     if not cleaned_records:
         return
 
-    data = load_recipe_ingredients()
+    _save_import_records(cleaned_records)
+
+
+def _save_import_records(cleaned_records, *, add_to_cart=False):
+    from . import recipe_shopping_sync
     user = current_public_user()
+    with SHOPPING_LIST_LOCK:
+        data = load_recipe_ingredients()
+        changes = {}
+        for url, ingredients, recipe_metadata in cleaned_records:
+            key = normalize_recipe_url_key(url)
+            prior = data.get(key, {})
+            record = recipe_ingredients_record(url, ingredients, recipe_metadata, existing=prior, user=user)
+            if add_to_cart:
+                record["shopping_active"] = True
+                record["shopping_uses"] = record.get("shopping_uses", 0) + 1
+                if isinstance(recipe_metadata, dict) and recipe_metadata.get("shopping_source"):
+                    record["shopping_source"] = recipe_metadata["shopping_source"]
+            else:
+                record.setdefault("library_imported_at", datetime.now(timezone.utc).isoformat())
+                recipe_shopping_sync.prepare_import(record, prior, recipe_metadata or {})
+            changes[key] = record
+        recipe_shopping_sync.publish(data, changes, save_recipe_ingredients)
     for url, ingredients, recipe_metadata in cleaned_records:
-        key = normalize_recipe_url_key(url)
-        data[key] = recipe_ingredients_record(
-            url,
-            ingredients,
-            recipe_metadata,
-            existing=data.get(key, {}),
-            user=user,
-        )
-        data[key].setdefault("library_imported_at", datetime.now(timezone.utc).isoformat())
-    save_recipe_ingredients(data)
-    for url, ingredients, recipe_metadata in cleaned_records:
+        # Menu extraction returns deduplicated shopping names at the top level.
+        # SQL supplies the ingredients read by nutrition, the editor and PDFs.
+        # Keep each measured row (including repeated ingredients) in that store.
+        if isinstance(recipe_metadata, dict) and recipe_metadata.get("source_type") == "menu_item_inferred":
+            raw = recipe_metadata.get("raw")
+            rows = raw.get("ingredients") if isinstance(raw, dict) else None
+            if isinstance(rows, list) and rows:
+                recipe_metadata = {**recipe_metadata, "ingredients": rows}
         sync_recipe_master_records(url, ingredients=ingredients, recipe_data=recipe_metadata)
 
 

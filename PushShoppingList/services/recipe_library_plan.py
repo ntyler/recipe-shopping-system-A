@@ -63,7 +63,7 @@ def membership(urls, today, *, plan=None):
 
 
 def remove_scheduled_meal(meal_id, revision, today):
-    with planner.MEAL_PLAN_LOCK:
+    with history.lock("shopping"), planner.MEAL_PLAN_LOCK:
         meals = _active(planner.load_meal_plan()["meals"], today)
         meal = next((m for m in meals if m["id"] == meal_id), None)
         if not meal or not revision.contains(_digest(meal)):

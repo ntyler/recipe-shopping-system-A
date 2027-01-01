@@ -20,7 +20,7 @@
 #settingsWorkspaceSection #settingsFeedbackPanel [data-intake] h4 { font-size: 23px; }
 #settingsFeedbackPanel [data-intake] h4:focus { outline: none; }
 #settingsFeedbackPanel [data-intake] :is(button,input,select,textarea,summary):focus-visible {
-    outline: 2px solid var(--app-primary);
+    outline: 2px solid var(--app-focus);
     outline-offset: 2px;
 }
 #settingsFeedbackPanel [data-intake] :is(p,small) { font-size: 14px; color: var(--app-muted); margin: 0; line-height: 1.45; }
@@ -35,7 +35,7 @@
     display: inline-flex;
     align-items: center;
     background: none;
-    color: var(--app-primary-hover);
+    color: var(--app-text);
     font-size: 14px;
     font-weight: 600;
     padding: 5px 0;
@@ -48,8 +48,12 @@
 #settingsFeedbackPanel .intake-link[data-return] svg { transform: rotate(180deg); }
 #settingsFeedbackPanel .intake-cards {
     display: grid;
-    grid-template-columns: repeat(3,minmax(0,1fr));
-    gap: 14px;
+    grid-template-columns: repeat(2,minmax(0,1fr));
+    gap: 1px;
+    overflow: hidden;
+    background: var(--app-border);
+    border: var(--desk-line);
+    border-radius: 12px;
     margin: 20px 0;
 }
 #settingsWorkspaceSection #settingsFeedbackPanel [data-category-card] {
@@ -57,26 +61,26 @@
     grid-template-columns: auto minmax(0,1fr) auto;
     align-items: center;
     gap: 14px;
-    min-height: 96px;
-    padding: 16px;
+    min-height: 82px;
+    padding: 14px 18px;
     margin: 0;
     width: 100%;
-    background: var(--app-surface-soft);
+    background: var(--desk-panel);
     color: var(--app-text-strong);
     text-align: left;
     white-space: normal;
     line-height: 1.3;
-    border: 1px solid var(--app-border-strong);
-    border-radius: var(--app-radius-md);
+    border: 0;
+    border-radius: 0;
 }
-#settingsFeedbackPanel [data-category-card] svg:first-child { width: 27px; height: 27px; color: var(--app-primary-hover); }
+#settingsFeedbackPanel [data-category-card] svg:first-child { width: 22px; height: 22px; color: var(--app-text); }
 #settingsFeedbackPanel [data-category-card] svg:last-child { color: var(--app-muted); }
 #settingsFeedbackPanel [data-category-card] strong { font-size: 16px; font-weight: 700; }
 #settingsFeedbackPanel [data-category-card] small { display: block; margin-top: 4px; font-weight: 400; }
 #settingsWorkspaceSection #settingsFeedbackPanel [data-category-card]:is(:hover,:focus-visible,[aria-pressed=true]) {
-    border-color: var(--app-primary);
-    background: var(--app-primary-soft);
+    background: var(--desk-quiet);
 }
+#settingsWorkspaceSection #settingsFeedbackPanel [data-category-card]:focus-visible { outline-offset: -3px; }
 #settingsFeedbackPanel [data-intake] .desk-email { margin-top: 20px; font-size: 14px; }
 #settingsFeedbackPanel .intake-crumbs { gap: 5px; font-size: 14px; margin-bottom: 12px; }
 #settingsFeedbackPanel .intake-crumbs svg { width: 14px; height: 14px; color: var(--app-muted); }
@@ -122,7 +126,8 @@
     min-width: 0;
     font-size: 15px;
     box-sizing: border-box;
-    background: var(--app-surface-soft);
+    background: var(--desk-panel);
+    font-weight: 400;
 }
 #settingsFeedbackPanel #feedbackForm textarea { resize: vertical; }
 #settingsFeedbackPanel #feedbackForm [data-extras] textarea { height: 84px; }
@@ -146,9 +151,9 @@
 }
 #settingsFeedbackPanel #feedbackForm .intake-consent input { min-height: 18px; width: 18px; height: 18px; flex: none; accent-color: var(--app-primary); }
 #settingsFeedbackPanel :is(.intake-summary,[data-confirmation]) {
-    background: var(--app-surface-soft);
+    background: var(--desk-panel);
     border: var(--desk-line);
-    border-radius: var(--app-radius-md);
+    border-radius: 12px;
     padding: 20px;
     min-width: 0;
 }
@@ -162,7 +167,8 @@
     border-bottom: var(--desk-line);
 }
 #settingsFeedbackPanel [data-intake] dt { display: flex; align-items: center; gap: 7px; color: var(--app-muted); align-self: start; }
-#settingsFeedbackPanel [data-intake] :is(dt,h4) svg { color: var(--app-primary-hover); }
+#settingsFeedbackPanel [data-intake] dt svg { color: var(--app-muted); }
+#settingsFeedbackPanel [data-intake] h4 svg { color: var(--app-primary-hover); }
 #settingsFeedbackPanel [data-intake] dd { margin: 0; text-align: right; font-weight: 600; }
 #settingsFeedbackPanel .intake-summary ul { margin: 14px 0; padding: 0 0 16px; border-bottom: var(--desk-line); }
 #settingsFeedbackPanel .intake-summary li { display: flex; gap: 10px; align-items: center; margin: 8px 0; }
@@ -178,13 +184,13 @@
     #settingsFeedbackPanel #feedbackForm [data-assessment] { grid-template-columns: minmax(0,1fr); }
 }
 @container intake (max-width: 920px) {
-    #settingsFeedbackPanel .intake-cards { grid-template-columns: repeat(2,minmax(0,1fr)); }
     #settingsFeedbackPanel .intake-layout { grid-template-columns: minmax(0,1fr); }
     #settingsFeedbackPanel .intake-summary { position: static; }
 }
 @container intake (max-width: 600px) {
     #settingsWorkspaceSection #settingsFeedbackPanel [data-intake] h4 { font-size: 20px; }
-    #settingsFeedbackPanel .intake-cards, #settingsFeedbackPanel #feedbackForm .intake-grid { grid-template-columns: minmax(0,1fr); gap: 10px; }
+    #settingsFeedbackPanel .intake-cards { grid-template-columns: minmax(0,1fr); }
+    #settingsFeedbackPanel #feedbackForm .intake-grid { grid-template-columns: minmax(0,1fr); gap: 10px; }
     #settingsWorkspaceSection #settingsFeedbackPanel [data-category-card] { padding: 12px; min-height: 78px; gap: 10px; }
     #settingsFeedbackPanel .intake-summary { padding: 14px; }
     #settingsFeedbackPanel #feedbackForm .intake-field :is(input,select,textarea) { font-size: 16px; }

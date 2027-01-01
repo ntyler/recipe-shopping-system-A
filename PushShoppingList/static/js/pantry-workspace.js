@@ -119,7 +119,7 @@
         const keepSteps = [...keepNotice.querySelectorAll("[data-keep-step]")];
         let keepHistory = {}, keepNoticeTimer, keepClock, checkKeepPreview;
         let kept = new Set(), keepProfile = "", keptOnly = false, savingKeep = null, keepRequest = 0;
-        let disposeReceipts;
+        let disposePanel;
         const entries = new Map();
         const stateKey = prefix + "inventory:state";
         let restored;
@@ -218,16 +218,16 @@
             if (saving || (dirty && !confirm("Discard unsaved changes?"))) return;
             checkKeepPreview = null;
             dialog.close();
-            disposeReceipts?.();
-            disposeReceipts = null;
+            disposePanel?.();
+            disposePanel = null;
             body.replaceChildren();
             dirty = false;
             ++modalVersion;
         }
         function panel(title, wide = false) {
             checkKeepPreview = null;
-            disposeReceipts?.();
-            disposeReceipts = null;
+            disposePanel?.();
+            disposePanel = null;
             ++modalVersion;
             dirty = false;
             warning.hidden = true;
@@ -534,9 +534,7 @@
                         saved = result.selection;
                     }
                     message.textContent = "Selection saved";
-                    if (entry.expires_at * 1000 - Date.now() <= 86400000) {
-                        document.dispatchEvent(new Event("notifications:changed"));
-                    }
+                    document.dispatchEvent(new Event("notifications:changed"));
                 } catch (err) {
                     if (err.selection) {
                         showSelection(err.selection, "Updated on another device. Review your selection.");
@@ -1485,7 +1483,7 @@
                 }
                 const photo = node("details",null,"wide");
                 photo.append(node("summary","Item photo"), showImage({...item,...full}));
-                form.querySelector("footer").before(photo);
+                form.querySelector(".pw-editor-fields").append(photo);
                 form.querySelector("button[type=submit]").textContent = "Save changes";
             } else {
                 fields.purchased_date.value = data.today;
@@ -1495,31 +1493,17 @@
                 input.name = "store";
                 store.append(input);
                 form.querySelector("details").append(store);
-                if (window.personalProfiles?.scanPackage) {
-                    const scanButton = btn("Scan label or date", () => window.personalProfiles.scanPackage({
-                        ...scan, product_name:fields.product_name.value, expiration_date:fields.expiration_date.value,
-                        apply(values) {
-                            if (version !== modalVersion) return;
-                            scan = values;
-                            fields.product_name.value = values.product_name;
-                            if (!fields.ingredient_name.value) fields.ingredient_name.value = values.product_name;
-                            fields.expiration_date.value = values.expiration_date;
-                            updateDateLabel(values);
-                            dirty = true;
-                        },
-                    }), "wide");
-                    form.prepend(window.foodLabelScanner.cameraButton(scanButton));
+                const viewer = document.querySelector(".pp-trigger")?.dataset.profileViewer;
+                if (viewer && window.pantryLabel) {
+                    scan = window.pantryLabel.attachEditor({form, dialog, viewer, changed: () => { dirty = true; }});
+                    disposePanel = scan.dispose;
                 }
             }
             form.onsubmit = event => {
                 event.preventDefault();
                 const values = new FormData(form);
-                if (scan) {
-                    for (const [key,value] of Object.entries(scan)) {
-                        if (!values.has(key)) values.set(key,value);
-                    }
-                }
-                if (!item && !scan && data.items.some(i => !i.separate_batch && i.status !== "used" && !isExpired(i) &&
+                if (scan && !scan.prepare(values)) return;
+                if (!item && !values.has("from_label") && data.items.some(i => !i.separate_batch && i.status !== "used" && !isExpired(i) &&
                     (!fields.purchased_date.value || !i.purchased_date || i.purchased_date === fields.purchased_date.value) &&
                     (!fields.expiration_date.value || !i.expiration_date || i.expiration_date === fields.expiration_date.value) &&
                     (!fields.storage_location.value || !i.storage_location || fields.storage_location.value === i.storage_location) &&
@@ -1530,7 +1514,7 @@
             };
             body.append(form);
             bindRecipeIngredientUnitPickerTrigger(fields.unit);
-            fields.ingredient_name.focus({preventScroll:true});
+            if (!scan || !matchMedia("(pointer: coarse)").matches) fields.ingredient_name.focus({preventScroll:true});
         }
 
         function itemActions(item) {
@@ -1695,7 +1679,7 @@
                 if (version !== modalVersion) return;
                 body.innerHTML = html;
                 const leave = () => !saving && (!dirty || confirm("Discard unsaved changes?"));
-                disposeReceipts = window.mountPantryReceipts({
+                disposePanel = window.mountPantryReceipts({
                     dialog, body, warning, start, items: data.items, get, submit, error, showImage,
                     node, btn, link, name, text, collator,
                     markDirty: value => { dirty = value; },
