@@ -247,7 +247,8 @@ def shopping_receipts(records, inventory, *, pending_hours=24):
 
     offered = []
     for record in records:
-        if record.get("status") != "pending" or record.get("repeat_review") or not record.get("pending_candidates"):
+        if (record.get("status") != "pending" or record.get("repeat_review") or record.get("continuation")
+                or not record.get("pending_candidates")):
             continue
         # A multi-photo review can change row indices. Only commit it in receipt review.
         if record.get("photos") or review_expired(record, pending_hours):
@@ -375,9 +376,16 @@ def duplicate_import(record, *, records=None, inventory=None, corrections=None, 
     original = next(r for r in records if r["receipt_id"] == prior["receipt_id"])
     warning = ("Possible duplicate receipt detected" if kind != "exact"
                else "This receipt has already been imported.")
-    return dict(purchase=group, confirmation=confirmation, added_count=count,
+    extension = None
+    incoming = _comparison(record)
+    if preview and kind == "fragment" and len(matches) == 1:
+        from . import receipt_continuation
+        extension = receipt_continuation.offer(original, record)
+        if extension:
+            incoming["items"] = receipt_continuation.comparison(record["pending_candidates"], extension)
+    return dict(purchase=group, confirmation=confirmation, added_count=count, extension=extension,
                 original_id=prior["receipt_id"] if prior["has_file"] or prior["has_text"] else None,
-                saved=_comparison(original), incoming=_comparison(record),
+                saved=_comparison(original), incoming=incoming,
                 kind=kind, matching_lines=overlap, warning=warning,
                 store_name=prior.get("store_name"), purchase_date=prior.get("purchase_date"),
                 receipt_total=prior.get("receipt_total"), currency_code=prior.get("currency_code"))
@@ -394,13 +402,23 @@ class UploadMatch(Exception):
 
 def check_upload(history, record, review_token, photo_choice=""):
     """Run under the account receipt lock before storing any new original or draft."""
-    from . import receipt_storage as storage, receipt_fragments, receipt_photos
+    from . import receipt_storage as storage, receipt_fragments, receipt_photos, receipt_continuation
 
     records = history["receipts"]
     hours = storage.preferences(history)["pending_hours"]
     facts = record.get("checkout") or {}
     inventory = pantry.load_pantry_inventory()
+    receipt_continuation.recover(history, inventory)
     match = duplicate_import(record, records=records, inventory=inventory, preview=True)
+    plan = match and match.get("extension")
+    if plan and photo_choice == "extend-" + plan["confirmation"]:
+        parent = next(r for r in records if r["receipt_id"] == plan["source"])
+        receipt_continuation.begin(history, parent, record, plan)
+        return None
+    if photo_choice.startswith("extend-"):
+        if match:
+            raise UploadMatch(duplicate=match)
+        raise ValueError(receipt_continuation.STALE)
     if match and review_token != match["confirmation"]:
         raise UploadMatch(duplicate=match)
     for draft in reversed(records):
@@ -426,7 +444,14 @@ def check_upload(history, record, review_token, photo_choice=""):
             combined = receipt_photos.combine_review(history, draft, record, prepend)
             # The joined photos may identify a checkout that neither fragment did alone.
             match = duplicate_import(combined, records=records, inventory=inventory, preview=True)
-            if match and review_token != match["confirmation"]:
+            if draft.get("continuation"):
+                plan = match and match.get("extension")
+                if not plan or plan["source"] != draft["continuation"]["source"]:
+                    raise ValueError("Finish the earlier photo review before adding this section.")
+                receipt_continuation.check_limits(receipt_continuation.parent_for(history, draft), draft, record)
+                combined["continuation"] = plan
+                match = None
+            elif match and review_token != match["confirmation"]:
                 raise UploadMatch(duplicate=match)
             join = draft, combined, prepend
         elif photo_choice != "separate-" + token:

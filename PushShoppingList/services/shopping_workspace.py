@@ -435,12 +435,16 @@ def current_item_count(items, item_state):
 
 
 def mark_review_groups(rows, purchases):
-    """Check a top-up with its base. Distinct recipe labels still get individual comparisons."""
+    """Share cart identity for display without merging distinct quantity checks."""
     for purchase in purchases:
         group = [rows[p] for p in purchase["positions"]]
-        if any(r.get("extra_number") for r in group) and all(r.get("quantity_id") for r in group):
-            ids = [r["quantity_id"] for r in group]
-            for row in group:
+        if not all(r.get("quantity_id") for r in group):
+            continue
+        ids = [r["quantity_id"] for r in group]
+        top_up = any(r.get("extra_number") for r in group)
+        for row in group:
+            row["shopping_item_id"] = ids[0]
+            if top_up:
                 row["quantity_group"] = ids
 
 

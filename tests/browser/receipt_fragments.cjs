@@ -1,6 +1,6 @@
 const {chromium} = require(process.argv[1]);
 const assert = require("node:assert/strict");
-const {cookie, photos} = JSON.parse(require("node:fs").readFileSync(0,"utf8"));
+const {cookie, photos, continueReceipt, screenshots} = JSON.parse(require("node:fs").readFileSync(0,"utf8"));
 const base = process.argv[2];
 
 (async () => {
@@ -36,6 +36,7 @@ const base = process.argv[2];
         assert.equal(await page.locator("vite-error-overlay, #webpack-dev-server-client-overlay").count(),0);
         assert((await root.innerText()).length>15);
         await root.locator(".pw-upload").click();
+        if (!n) return {page,dialog};
         await dialog.locator("[name=receipt_file]").setInputFiles({
             name:"photo.png",mimeType:"image/png",buffer:Buffer.from(photos[n-1],"base64")
         });
@@ -45,7 +46,60 @@ const base = process.argv[2];
         assert(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+2));
         return {page,dialog,panel};
     };
+    const checkNewItems = async dialog => {
+        await dialog.locator(".pr-extension").waitFor();
+        const rows = dialog.locator("[data-pantry-review-row]");
+        assert.equal(await rows.count(), 2);
+        const add = dialog.locator("[data-add-new]");
+        const select = rows.first().locator("[name=candidate_index]");
+        await select.uncheck();
+        assert.equal(await add.innerText(), "Add 1 new item");
+        await select.check();
+        assert.equal(await add.innerText(), "Add 2 new items");
+        return add;
+    };
+    const capture = async (target, name) => {
+        if (screenshots) await target.screenshot({path:require("node:path").join(screenshots,name+".png")});
+    };
     try {
+        if (continueReceipt) {
+            const first = await open(2);
+            assert.match(await first.panel.innerText(), /2 overlapping lines/);
+            assert.equal(await first.panel.locator(".pr-skip").count(), 2);
+            assert.equal(await first.panel.locator(".pr-new").count(), 2);
+            await capture(first.panel,"continue-offer");
+            await first.panel.getByText("Continue existing receipt",{exact:true}).click();
+            await checkNewItems(first.dialog);
+            await first.page.close();
+
+            const resumed = await open(null,true);
+            await resumed.dialog.locator("#pr-history-tab").click();
+            const review = resumed.dialog.getByText("Review new items",{exact:true});
+            await review.waitFor();
+            assert.equal(await resumed.dialog.locator(".pr-card").count(), 1);
+            await review.click();
+            const add = await checkNewItems(resumed.dialog);
+            const rows = resumed.dialog.locator("[data-pantry-review-row]");
+            assert.match(await rows.first().innerText(), /black tea/i);
+            assert.match(await rows.last().innerText(), /fresh limes/i);
+            await resumed.dialog.locator(".pr-extension").scrollIntoViewIfNeeded();
+            await capture(resumed.page,"continue-review");
+            await add.click();
+            await resumed.dialog.waitFor({state:"hidden"});
+            await resumed.page.close();
+
+            const last = await open(3,true);
+            await last.panel.getByText("Continue existing receipt",{exact:true}).click();
+            await (await checkNewItems(last.dialog)).click();
+            await last.dialog.waitFor({state:"hidden"});
+            await last.page.close();
+            const repeat = await open(2);
+            assert.equal(await repeat.panel.getByText("Continue existing receipt").count(), 0);
+            await repeat.panel.getByText("Cancel").click();
+            await repeat.dialog.waitFor({state:"hidden"});
+            process.stdout.write(JSON.stringify({errors,warnings}));
+            return;
+        }
         const abandoned = await open(2);
         assert.match(await abandoned.panel.innerText(), /2 product lines overlap/);
         assert(await abandoned.panel.getByText("Keep separate").isVisible());

@@ -1,6 +1,6 @@
 const {chromium} = require(process.argv[1]);
 const assert = require("node:assert/strict");
-const {emailId, ...cookie} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const {emailId, phoneId, ...cookie} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
 const base = process.argv[2];
 
 (async () => {
@@ -26,6 +26,37 @@ const base = process.argv[2];
         });
         await page.goto(base + "/#notificationsPage");
         await page.locator("[data-notifications-bound]").waitFor({state:"attached"});
+        if (phoneId) {
+            const selector = '[data-kind="summary-email-push-failure"]';
+            const phone = page.locator("#notificationCenter " + selector);
+            assert.match(await phone.innerText(), /Phone alert failed after 2 retries/);
+            assert.match(await phone.innerText(), /Saturday market/);
+            assert.match(await phone.innerText(), /HTTP 429/);
+            const link = phone.locator(".notice-open");
+            assert.equal(new URL(await link.getAttribute("href")).searchParams.get("summary_email_push"), String(phoneId));
+            await link.click();
+            await page.waitForURL(/#settingsNotificationsPanel/);
+            const history = page.locator("#summaryEmailPushHistory");
+            const selected = history.locator(".mail-history-entry[open]");
+            await selected.getByText("Push retry 2").waitFor();
+            await selected.getByText(/HTTP 429/).waitFor();
+            assert.equal(await page.locator("#summaryEmailHistory").isVisible(), false);
+            await page.locator("#notificationBell").click();
+            const drawer = page.locator("#notificationPopover " + selector);
+            const send = drawer.getByRole("button", {name:"Resend phone alert for Saturday market"});
+            await send.waitFor();
+            // The drawer can briefly show its previous snapshot while the read update loads.
+            await drawer.locator("[data-notice-read]").waitFor({state:"detached"});
+            await send.evaluate(button => {
+                button.click();
+                button.click();
+            });
+            await drawer.waitFor({state:"detached"});
+            await history.locator(".mail-history-entry").first().getByText("Manual resend").waitFor();
+            await page.locator("#notificationPopover [data-summary-status]").filter({hasText:"ntfy accepted"}).waitFor();
+            console.log(JSON.stringify({errors}));
+            return;
+        }
         if (emailId) {
             const email = page.locator('#notificationCenter [data-kind="summary-email-failure"]');
             assert.match(await email.innerText(), /Email failed · retries off/);

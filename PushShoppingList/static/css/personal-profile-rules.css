@@ -71,6 +71,21 @@ html:has(.pp-rules-page) { overflow-y:auto; overscroll-behavior:contain; }
         border-color:transparent; background:var(--account-button); color:var(--account-on-button);
         &:enabled:hover { color:var(--account-on-button); background:var(--account-button-hover); }
     }
+    & .fd-heading .fr-actions {
+        display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:stretch; width:min(320px,100%);
+    }
+    & .fd-heading [data-rule-select][hidden] + .fr-ai { grid-row:span 2; }
+    & .fd-heading button.fr-create-card {
+        grid-area:1 / 2 / span 2; flex-direction:column; gap:6px; min-height:94px; padding:8px;
+        border:2px dashed var(--app-border-strong); border-radius:12px;
+        background:var(--app-surface); font-size:15px; font-weight:650;
+        transition:background-color .15s, border-color .15s;
+        & svg {
+            width:24px; height:24px; padding:8px; box-sizing:content-box;
+            background:var(--fr-control); border-radius:50%;
+        }
+        &:enabled:is(:hover,:focus-visible) { border-color:var(--fr-accent); background:var(--fr-control); }
+    }
     /* Let the current task take precedence over starting another rule. */
     &:has(.fd-draft:not([hidden]) [data-table-action=save]:enabled, #frNew .fr-edit) .fd-heading [data-fr=new],
     &.fr-picking .fd-heading [data-fr=new] {
@@ -203,7 +218,6 @@ html:has(.pp-rules-page) { overflow-y:auto; overscroll-behavior:contain; }
         & .fr-summary button { justify-content:center; width:100%; min-height:38px; }
         & .fr-summary :is(button,span) { padding:4px 7px; }
         & .fd-heading .fr-actions { flex:auto; }
-        & .fd-heading .fr-actions button { flex:auto; }
         & .fr-line:not(.fr-footer) .fr-options { width:auto; margin-left:auto; }
         & .fd-filters, & .fd-filters:has([data-clear]:enabled) { grid-template-columns:minmax(0,1fr) auto; gap:8px; margin-bottom:12px; }
         & .fr-search label { font-size:0; gap:0; }

@@ -16,6 +16,7 @@
             <button type="button" data-associate aria-haspopup="dialog">{{ icons.svg_icon("link-plus") }} Associate Existing Menu</button>
             <a class="ml-button ml-main" data-create>{{ icons.svg_icon("plus") }} Create Menu</a>
             {% endif %}
+            <button type="button" data-schedule aria-haspopup="dialog">{{ icons.svg_icon("clock") }} Manage schedule</button>
             <button type="button" data-open="import">{{ icons.svg_icon("import") }} Import</button>
             <button type="button" data-open="filter">{{ icons.svg_icon("filter") }} Filter</button>
             <button type="button" data-open="sort">{{ icons.svg_icon("sort") }} Sort</button>
@@ -87,7 +88,13 @@
             <label>Restaurant<select name="restaurant"></select></label>
             <label>Cookbook<select name="book"></select></label>
             <label>Source<select name="source"></select></label>
-            <label>Menu status<select name="activity"><option value="">All menus</option><option value="active">Active</option><option value="scheduled">Scheduled</option><option value="newer">Newer version available</option><option value="inactive">Inactive</option></select></label>
+            <label>Menu status<select name="activity">
+                <option value="">All menus</option><option value="active">Active now</option>
+                <option value="scheduled">Scheduled</option><option value="recurring">Recurring</option>
+                <option value="next">Up next</option><option value="temporary">Temporary override</option>
+                <option value="unscheduled">Unscheduled</option>
+                <option value="newer">Newer version available</option><option value="inactive">Inactive</option>
+            </select></label>
             <label>PDFs<select name="pdfs"><option value="">All menus</option><option value="yes">With PDFs</option><option value="no">Without PDFs</option></select></label>
             <button type="submit" class="ml-main">Apply filters</button>
         </form>

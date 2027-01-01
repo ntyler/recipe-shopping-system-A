@@ -583,6 +583,7 @@
     function draw() {
         $("[data-profile]").textContent = "Shopping for " + state.profile;
         $("[data-welcome]").hidden = !!state.turns.length;
+        $("[data-prompts]").hidden = !!state.turns.length;
         prompts();
         renderChats();
         trashReview = null;
@@ -611,7 +612,7 @@
             if (options.childElementCount) answer.append(options);
             log.append(question,answer);
         }
-        conversation.scrollTop = conversation.scrollHeight;
+        conversation.scrollTop = state.turns.length ? conversation.scrollHeight : 0;
     }
     async function load(chat, select=false) {
         if (!await flushDraft()) return;
@@ -663,11 +664,15 @@
     $("[data-close]").onclick = () => closePanel();
     $("[data-history]").onclick = () => showHistory(archive.hidden);
     $("[data-return]").onclick = () => showHistory(false);
-    $("[data-new]").onclick = () => run("Starting chat…",async () => {
-        recognition?.abort();
-        showHistory(false);
-        await load("", true);
-    });
+    async function startChat() {
+        await run("Starting chat…",async () => {
+            recognition?.abort();
+            showHistory(false);
+            await load("", true);
+        });
+        if (!panel.hidden && !conversation.hidden && error.hidden && conflict.hidden) input.focus({preventScroll:true});
+    }
+    panel.querySelectorAll("[data-new]").forEach(control => control.onclick = startChat);
     $("[data-photo]").onclick = () => file.click();
     $("[data-remove-photo]").onclick = event => {
         // Keep keyboard navigation in the composer when the focused control disappears.

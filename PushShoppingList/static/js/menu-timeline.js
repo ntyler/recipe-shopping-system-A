@@ -8,7 +8,10 @@ window.createMenuTimeline = function createMenuTimeline(root, view, covers, life
     const wide = matchMedia("(min-width:840px)");
     const names = {existing:"Existing version",create:"Created",edit:"Edited",copy:"Copy",import:"Imported",
         design:"Redesigned",merge:"Merged",backup:"Backup",restore:"Restored",ai:"AI refinement",pdf:"PDF exported",
-        activated:"Activated",deactivated:"Deactivated",scheduled:"Scheduled",cancelled:"Schedule cancelled"};
+        activated:"Activated",deactivated:"Deactivated",scheduled:"Scheduled",cancelled:"Schedule cancelled",
+        schedule_created:"Schedule created",schedule_updated:"Schedule updated",automatic:"Automatic activation",
+        service_end:"Service ended",synced:"Auto-synced",override:"Temporary override",end_override:"Override ended",
+        pause:"Schedule paused",resume:"Schedule resumed",remove:"Schedule removed"};
     const kinds = {added:"Added",removed:"Removed",increase:"Price up",decrease:"Price down",price:"Price",
         renamed:"Renamed",category:"Category",code:"Item code",spicy:"Spicy label",description:"Description",
         details:"Details",design:"Design",review:"Check match",estimate:"Estimate"};
@@ -319,7 +322,7 @@ window.createMenuTimeline = function createMenuTimeline(root, view, covers, life
         const body = node("div","mh-body"), line = node("div","mh-meta");
         const badge = text => line.append(node("span","mh-badge",text));
         if (row.current) badge("Current");
-        for(const a of row.activations || []) badge((a.kind==="active"?"Active":"Scheduled")+" · "+a.name);
+        for(const a of row.activations || []) badge(ActiveMenus.badge(a)+" · "+a.name);
         if (row.pinned) badge("Pinned");
         if (row.protected) badge("Protected");
         if (row.archived) badge("Archived");

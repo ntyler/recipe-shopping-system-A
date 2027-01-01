@@ -13,6 +13,12 @@ _ADDRESS = re.compile(
 )
 
 
+def product_candidates(candidates):
+    # A street address in a header can look like a short product code.
+    return [row for i, row in enumerate(candidates)
+            if i >= 10 or not _ADDRESS.fullmatch(row["raw_line"])]
+
+
 def _identity(row):
     code = re.match(r"^\*?(\d{4,14})\s", row["raw_line"])
     name = receipts.normalized(row["product_name"]).replace(" ", "")
@@ -167,13 +173,9 @@ def combine_review(history, draft, incoming, prepend):
     # Preserve manual decisions at every earlier join. Only compare the two adjacent pages.
     offset = int(prepend)
 
-    def items(record):
-        return [row for i, row in enumerate(record["pending_candidates"])
-                if i >= 10 or not _ADDRESS.fullmatch(row["raw_line"])]
-
     old = [dict(row, photo_number=row.get("photo_number", 1)+offset)
-           for row in draft.get("photo_rows") or items(draft)]
-    new = [dict(row, photo_number=1 if prepend else count+1) for row in items(incoming)]
+           for row in draft.get("photo_rows") or product_candidates(draft["pending_candidates"])]
+    new = [dict(row, photo_number=1 if prepend else count+1) for row in product_candidates(incoming["pending_candidates"])]
     rows = new + old if prepend else old + new
     split = 1 if prepend else count
     left = [r for r in rows if r["photo_number"] == split]
@@ -189,7 +191,7 @@ def combine_review(history, draft, incoming, prepend):
     return combined
 
 
-def save(uploads, *, review_token=""):
+def save(uploads, *, review_token="", photo_choice=""):
     if not 2 <= len(uploads) <= receipts.PHOTO_LIMIT:
         raise ValueError(f"Choose up to {receipts.PHOTO_LIMIT} photos of one receipt.")
     rid = uuid.uuid4().hex
@@ -215,7 +217,7 @@ def save(uploads, *, review_token=""):
                 raise ValueError(f"Couldn’t read photo {page}. Replace it with a clearer photo and try again.")
             texts.append(text)
         record = _combine(rid, photos, texts, digests, created_at)
-        pantry.append_receipt_history(record, review_token=review_token)
+        pantry.append_receipt_history(record, review_token=review_token, photo_choice=photo_choice)
     return dict(receipt_id=rid, record=record, candidates=record["pending_candidates"])
 
 

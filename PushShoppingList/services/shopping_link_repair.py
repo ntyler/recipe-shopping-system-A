@@ -61,6 +61,7 @@ def _review(snapshot, targets, relink=None):
     planned = {p["url"] for group in snapshot["groups"] for p in group["parts"]
                if p.get("url") and p.get("origin") and not p.get("recipe_extra")}
     return dict(rows_to_review=rows, recovered=recovered, checked_count=len(snapshot["groups"]),
+                ingredient_count=snapshot["ingredient_count"], package_count=snapshot["package_count"],
                 recipes=[dict(url=url, label=label, planned=url in planned,
                               scale=snapshot["recipe_servings"][url]["scale"])
                          for url, label in sorted(recipes.items(), key=lambda x: x[1].lower())

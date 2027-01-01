@@ -1,6 +1,6 @@
 # AI Assistant
 
-Sign in and open **Tools → AI Assistant**, or use the sparkle button on the desktop toolbar. On a phone, open **More → AI Assistant**. Use **+** for a new chat. The clock shows previous conversations and the setting for automatic single-item additions.
+Sign in and open **Tools → AI Assistant**, or use the sparkle button on the desktop toolbar. On a phone, open **More → AI Assistant**. Select **Start New Chat** at the top of the conversation or use **+** in the header. The clock shows previous conversations and the setting for automatic single-item additions.
 
 The assistant remembers whether you left it open or closed and which conversation you selected, including a blank **New chat**. Sign in to the same account on another device to resume. If you left the panel closed, reopening it resumes that conversation. A conversation is only available under the shopping profile you used for it.
 

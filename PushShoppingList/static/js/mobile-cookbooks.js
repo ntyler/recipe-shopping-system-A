@@ -913,7 +913,7 @@
     function publicationKey(saved) {
         const {active,scheduled,previous}=saved;
         return JSON.stringify([active?.id,active?.key,active?.latest,active?.title,active?.mode,
-            scheduled?.target?.key,scheduled?.at,previous?.id,previous?.key]);
+            scheduled?.target?.key,scheduled?.at,previous?.id,previous?.key,saved.schedule]);
     }
     async function recheckMenu() {
         const saved=data?.book?.publication;
@@ -1049,7 +1049,7 @@
         menu.append(find("#cbMenu").content.cloneNode(true));
         const links = menu.querySelector(".cb-menu-links");
         if (data.book.publication && viewer) links.before(ActiveMenus.bar(data.book.publication,data.book.menuName));
-        if (data.menuRows && !data.links.length) links.append(element("strong", data.book.menuName));
+        if (data.menuRows && !data.links.length && !data.book.publication?.closed) links.append(element("strong", data.book.menuName));
         for (const link of data.links) links.append(externalLink(link.name, link.url));
         links.append(externalLink("AI Restaurant Menu Studio", "/cookbooks/" + encodeURIComponent(current.id) + "/menu-builder"));
         links.hidden = !links.childElementCount;
@@ -1109,7 +1109,8 @@
         if (!groups.length) {
             menu.querySelector(".cb-menu-side").hidden = true;
             status.hidden = false;
-            status.textContent = data.links.length ? "Open the linked menu above to view it." : "No menu items yet.";
+            status.textContent = data.book.publication?.closed ? "Closed now. No dishes are available for this service." :
+                data.links.length ? "Open the linked menu above to view it." : "No menu items yet.";
             return;
         }
         if (data.banner?.ordersUrl && (!data.menuRows || data.menuRows.some(row => row.url))) {
@@ -1286,7 +1287,8 @@
         Object.assign(current, data.book);
         current.menu = !current.system && data.book.menu === true;
         cancelSwitch?.();
-        cancelSwitch = ActiveMenus.timer(data.book.publication?.scheduled?.at,updateRestaurantMenu);
+        const publication = data.book.publication;
+        cancelSwitch = ActiveMenus.timer(publication?.schedule?.until || publication?.scheduled?.at,updateRestaurantMenu,publication?.serverTime);
         renderDetailHeader();
         browser.setCards(data.cards, !!data.complete);
         if (!data.complete) {

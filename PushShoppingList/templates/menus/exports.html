@@ -10,7 +10,7 @@
     <p class="ml-export-note">Menu PDFs stay here even after you delete the menu.</p>
     <div class="ml-tools">
         <label class="ml-search">{{ icons.svg_icon("search") }}
-            <input type="search" aria-label="Search exported PDFs" placeholder="Search menus, versions or restaurants">
+            <input type="search" aria-label="Search exported PDFs" placeholder="Search PDFs, versions or restaurants">
         </label>
         <div class="ml-line ml-controls">
             <select aria-label="Filter by menu status" data-status>
@@ -48,6 +48,7 @@
     <template class="ml-template">
         <article class="ml-card">
             <label class="ml-export-check" hidden><input type="checkbox" autocomplete="off"></label>
+            <button class="ml-rename-pdf" type="button" aria-haspopup="dialog" title="Rename PDF" hidden>{{ icons.svg_icon("edit") }}</button>
             <a class="ml-link" target="_blank" rel="noopener noreferrer">
                 <div class="ml-cover">{{ icons.svg_icon("document") }}</div>
                 <div class="ml-info">
@@ -69,6 +70,22 @@
             </div>
         </article>
     </template>
+    <dialog data-dialog="rename-pdf" aria-labelledby="renamePdfTitle" aria-describedby="renamePdfNote">
+        <div class="ml-line">
+            <h3 id="renamePdfTitle">Rename PDF</h3>
+            <button type="button" data-close aria-label="Close">{{ icons.svg_icon("x") }}</button>
+        </div>
+        <form>
+            <label for="renamePdfName">PDF name</label>
+            <input type="text" id="renamePdfName" name="name" maxlength="104" autocomplete="off" required autofocus>
+            <p id="renamePdfNote">The new name will appear in your library and future downloads. Your menus stay the same.</p>
+            <p role="alert" hidden></p>
+            <div class="ml-links">
+                <button type="button" data-close>Cancel</button>
+                <button type="submit" class="ml-main">Save name</button>
+            </div>
+        </form>
+    </dialog>
     <dialog data-dialog="merge-pdfs" aria-labelledby="mergePdfsTitle" aria-describedby="mergePdfsNote">
         <div class="ml-line">
             <h3 id="mergePdfsTitle">Merge PDFs</h3>
@@ -87,8 +104,17 @@
             </li>
         </template>
         <p role="status" data-merge-status></p>
+        {% if save_merge_url %}
+        <form class="ml-merge-save" action="{{ save_merge_url }}" method="post">
+            <label for="mergedPdfName">Name in library</label>
+            <div>
+                <input type="text" id="mergedPdfName" name="name" placeholder="e.g. Weekend menus" maxlength="104" required>
+                <button type="submit" class="ml-main">{{ icons.svg_icon("folder") }} Save to library</button>
+            </div>
+        </form>
+        {% endif %}
         <div class="ml-links">
-            <button type="button" class="ml-main" data-merge-download>{{ icons.svg_icon("download") }} Merge and download</button>
+            <button type="button" data-merge-download>{{ icons.svg_icon("download") }} Merge and download</button>
             <button type="button" data-close>Cancel</button>
         </div>
     </dialog>

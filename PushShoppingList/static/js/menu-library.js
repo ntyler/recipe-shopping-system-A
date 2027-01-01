@@ -193,12 +193,24 @@
         if (cookbook) root.dataset.activeBook = cookbook.id;
         const states = row => (row.activations || []).filter(a=>!cookbook || a.book===cookbook.id);
         const active = row => states(row).some(a=>a.kind==="active");
-        const matchesStatus = row => !state.activity || (state.activity==="inactive" ? !active(row) :
-            states(row).some(a=>state.activity==="newer" ? a.kind==="active" && a.newer : a.kind===state.activity));
+        const upcoming = row => states(row).filter(a=>a.at).map(a=>Date.parse(a.at)).sort((a,b)=>a-b)[0] ?? Infinity;
+        function matchesStatus(row) {
+            const list = states(row);
+            switch (state.activity) {
+                case "inactive": return !active(row);
+                case "newer": return list.some(a=>a.kind==="active" && a.newer);
+                case "scheduled": return list.some(a=>a.kind!=="active");
+                case "unscheduled": return list.every(a=>a.kind==="active");
+                case "next": return Number.isFinite(upcoming(row));
+                case "temporary": return list.some(a=>a.temporary);
+                default: return !state.activity || list.some(a=>a.kind===state.activity);
+            }
+        }
         let stopTimer;
         signal.addEventListener("abort",()=>stopTimer?.(),{once:true});
         const key = scope + (cookbook ? "linked:" + cookbook.id : "library");
         const {find, state, save, reset, restore, search, dialog} = controls(root, key, signal);
+        find("[data-schedule]").onclick = () => MenuSchedule.open(cookbook?.id || "");
         const grid = find(".ml-books");
         const template = find(".ml-template");
         const create = find("[data-create]");
@@ -215,6 +227,7 @@
         const orders = {
             original:["Collection order", null],
             active:["Active first",(a,b)=>Number(active(b))-Number(active(a))],
+            next:["Up next first",(a,b)=>upcoming(a)-upcoming(b)],
             asc:["Name A–Z", (a,b) => collator.compare(a.name, b.name)],
             desc:["Name Z–A", (a,b) => collator.compare(b.name, a.name)],
             most:["Most menu items", (a,b) => b.count - a.count],
@@ -292,13 +305,15 @@
             const badges = get(".ma-badges");
             item.classList.toggle("ma-active",active(row));
             for (const a of states(row)) {
-                const badge=node("small", (a.kind==="active" ? "Active" : "Scheduled")+
+                const badge=node("small", ActiveMenus.badge(a)+
                     (cookbook ? "" : " · "+a.name), "ma-badge");
+                badge.dataset.kind = a.kind;
                 badge.title = a.title+" · "+(a.mode==="fixed"?"Fixed version":"Auto-sync")+
                     (a.at ? " · "+new Date(a.at).toLocaleString() : "");
                 badges.append(badge);
                 if(a.newer && a.kind==="active") badges.append(node("small","Newer version available","ma-update"));
             }
+            if (!badges.childElementCount && row.history) badges.append(node("small","Unscheduled","ms-unscheduled"));
             badges.hidden=!badges.childElementCount;
             get(".ml-version").textContent = versionLabel(row);
             const stamp = row.updated || row.created;
@@ -485,7 +500,7 @@
                 });
                 for (const row of prior.values()) previews.forget(row.node?.querySelector(".ml-cover"));
                 stopTimer?.();
-                const nextDate=rows.flatMap(states).map(a=>a.at).filter(Boolean).sort()[0];
+                const nextDate=rows.flatMap(states).map(a=>a.refresh || a.at).filter(Boolean).sort()[0];
                 stopTimer=ActiveMenus.timer(nextDate,()=>open(false));
                 const first = !loaded;
                 loaded = true;
@@ -870,6 +885,10 @@
         const mergeSelected = find("[data-merge-selected]"), mergeDialog = dialog("merge-pdfs");
         const mergeList = find("[data-merge-order]"), mergeDownload = find("[data-merge-download]");
         const mergeStatus = find("[data-merge-status]");
+        const mergeForm = find(".ml-merge-save"), mergeName = find("#mergedPdfName");
+        const renameDialog = dialog("rename-pdf"), renameName = find("#renamePdfName");
+        const renameError = renameDialog?.querySelector("[role=alert]");
+        const pdfTitle = input => input.value.trim().replace(/(?:\.pdf)+$/i, "").trim();
         const selected = new Set();
         let preparing = null, mergeRows = [];
         let matches = new Set();
@@ -908,9 +927,10 @@
                 else all.focus();
             };
             deleteSelected.onclick = () => confirmRemoval([...selected]);
-            downloadSelected.onclick = () => downloadSelection([...selected]);
+            downloadSelected.onclick = () => downloadSelection([...selected].map(row => ({...row})));
             mergeSelected.onclick = () => {
                 mergeRows = [...selected];
+                mergeForm?.reset();
                 const hidden = mergeRows.filter(row => !matches.has(row)).length;
                 find("#mergePdfsTitle").textContent = "Merge " + pdfCount(mergeRows.length);
                 mergeStatus.classList.remove("ml-download-error");
@@ -920,11 +940,68 @@
                 mergeList.scrollTop = 0;
             };
             mergeDownload.onclick = () => downloadSelection(mergeRows, true);
+            if (mergeForm) mergeForm.onsubmit = saveMerge;
             mergeDialog.onclose = () => {
                 preparing?.abort();
                 mergeRows = [];
                 mergeList.replaceChildren();
             };
+        }
+        async function saveMerge(event) {
+            event.preventDefault();
+            if (preparing || mergeRows.length < 2) return;
+            const name = pdfTitle(mergeName);
+            if (!name || name.length > 100) {
+                mergeStatus.classList.add("ml-download-error");
+                mergeStatus.textContent = "Enter a PDF name of up to 100 characters.";
+                mergeName.focus();
+                return;
+            }
+            const sources = mergeRows.map(({id, revision}) => ({id, revision}));
+            // The server may have committed the file even if the connection is
+            // interrupted. Keep the dialog open until the save is acknowledged.
+            preparing = new AbortController();
+            const controls = mergeDialog.querySelectorAll("button:enabled, input:enabled");
+            for (const control of controls) control.disabled = true;
+            mergeDialog.oncancel = e => e.preventDefault();
+            mergeStatus.classList.remove("ml-download-error");
+            mergeStatus.textContent = "Saving merged PDF…";
+            updateSelection();
+            try {
+                const response = await fetch(mergeForm.action, {
+                    method:"POST", headers:{"Content-Type":"application/json", Accept:"application/json"},
+                    body:JSON.stringify({name, sources})
+                });
+                const result = await response.json();
+                if (!response.ok || !result.ok) {
+                    mergeStatus.classList.add("ml-download-error");
+                    mergeStatus.textContent = result.error || "Couldn’t save the PDF. Please try again.";
+                    return;
+                }
+                const row = result.export;
+                row.search = searchText(row);
+                rows.unshift(row);
+                selectRows([...selected], false);
+                if (status.value === "linked") status.value = "";
+                if (!row.search.includes(normalize(search.value))) search.value = "";
+                render(true);
+                const open = link("Open PDF", row.href);
+                open.target = "_blank";
+                open.rel = "noopener noreferrer";
+                downloadStatus.classList.remove("ml-download-error");
+                downloadStatus.replaceChildren("Saved “" + row.filename + "” · " + result.pages + " pages. ", open);
+                mergeDialog.close();
+                open.focus({preventScroll:true});
+            } catch {
+                mergeStatus.classList.add("ml-download-error");
+                mergeStatus.textContent = "Couldn’t confirm the save. Refresh the library before trying again.";
+            } finally {
+                preparing = null;
+                mergeDialog.oncancel = null;
+                for (const control of controls) control.disabled = false;
+                updateSelection();
+                if (mergeDialog.open) mergeName.focus();
+            }
         }
         function renderMergeOrder() {
             const template = find("[data-merge-row]").content.firstElementChild;
@@ -957,7 +1034,8 @@
             const controller = new AbortController();
             preparing = controller;
             const feedback = merging ? mergeStatus : downloadStatus;
-            const controls = merging ? [mergeDownload, ...mergeList.querySelectorAll("button:enabled")] : [];
+            const controls = merging ? [mergeDownload, ...mergeDialog.querySelectorAll(
+                "[data-move]:enabled, .ml-merge-save input, .ml-merge-save button")] : [];
             for (const button of controls) button.disabled = true;
             updateSelection();
             feedback.classList.remove("ml-download-error");
@@ -999,16 +1077,25 @@
         let rows;
         status.value = state.status || "";
         order.value = state.order || "recent";
+        function labelCard(item, row) {
+            const get = selector => item.querySelector(selector);
+            const label = cardLabel(row);
+            get("h3").textContent = row.name;
+            get(".ml-restaurant").textContent = row.restaurant === row.name ? "" : row.restaurant;
+            get(".ml-link").setAttribute("aria-label", "Open PDF in new tab · " + label);
+            get(".ml-download").setAttribute("aria-label", "Download " + label);
+            get(".ml-preview").setAttribute("aria-label", "Preview " + label);
+            get(".ml-export-check input")?.setAttribute("aria-label", "Select " + label + " · " + row.filename);
+            get(".ml-rename-pdf")?.setAttribute("aria-label", "Rename PDF · " + label);
+            get(".ml-delete-pdf")?.setAttribute("aria-label", "Delete PDF · " + label);
+        }
         function card(row) {
             const item = find(".ml-template").content.firstElementChild.cloneNode(true);
             const get = selector => item.querySelector(selector);
             item.dataset.row = row.id;
-            const label = cardLabel(row);
+            labelCard(item, row);
             get(".ml-link").href = row.href;
-            get(".ml-link").setAttribute("aria-label", "Open PDF in new tab · " + label);
-            get("h3").textContent = row.name;
             get(".ml-version").textContent = row.versionName;
-            get(".ml-restaurant").textContent = row.restaurant === row.name ? "" : row.restaurant;
             if (row.created) {
                 const time = get("time");
                 time.dateTime = new Date(row.created).toISOString();
@@ -1019,25 +1106,88 @@
             if (row.size) get(".ml-size").textContent = row.size >= 1048576 ?
                 (row.size / 1048576).toFixed(1) + " MB" : Math.ceil(row.size / 1024) + " KB";
             get(".ml-download").href = row.download;
-            get(".ml-download").setAttribute("aria-label", "Download " + label);
-            get(".ml-preview").setAttribute("aria-label", "Preview " + label);
             if (row.download) {
                 const box = get(".ml-export-check input");
                 if (box) {
                     box.parentElement.hidden = false;
-                    box.setAttribute("aria-label", "Select " + label + " · " + row.filename);
                     box.checked = selected.has(row);
                     box.onchange = () => selectRows([row], box.checked);
                 }
             }
+            if (row.rename && renameDialog) {
+                const rename = get(".ml-rename-pdf");
+                rename.hidden = false;
+                rename.onclick = () => {
+                    renameName.value = row.name.replace(/\.pdf$/i, "");
+                    renameError.hidden = true;
+                    renameName.oninput = () => { renameError.hidden = true; };
+                    renameDialog.querySelector("form").onsubmit = event => saveRename(event, row);
+                    renameDialog.showModal();
+                    renameName.select();
+                };
+            }
             if (row.delete && removal) {
                 const remove = get(".ml-delete-pdf");
                 remove.hidden = false;
-                remove.setAttribute("aria-label", "Delete PDF · " + label);
                 remove.onclick = () => confirmRemoval([row]);
             }
             previews.watch(get(".ml-cover"), row);
             return item;
+        }
+        async function saveRename(event, row) {
+            event.preventDefault();
+            if (renameName.disabled) return;
+            const name = pdfTitle(renameName);
+            function showError(text) {
+                renameError.textContent = text;
+                renameError.hidden = false;
+            }
+            if (!name || name.length > 100) {
+                showError("Enter a PDF name of up to 100 characters.");
+                renameName.focus();
+                return;
+            }
+            const controls = renameDialog.querySelectorAll("button, input");
+            const submit = renameDialog.querySelector("[type=submit]");
+            for (const control of controls) control.disabled = true;
+            renameDialog.oncancel = e => e.preventDefault();
+            renameError.hidden = true;
+            submit.textContent = "Saving…";
+            try {
+                const response = await fetch(row.rename, {
+                    method:"PATCH", headers:{"Content-Type":"application/json", Accept:"application/json"},
+                    body:JSON.stringify({name, revision:row.revision})
+                });
+                if (response.status === 401 || response.status === 403 || response.redirected) {
+                    showError("Refresh the library to check your account before continuing.");
+                    return;
+                }
+                const result = await response.json();
+                if (!response.ok || !result.ok) {
+                    showError(result.error || "Couldn’t rename the PDF. Please try again.");
+                    return;
+                }
+                // Selection and preview caches both use the row object as their key.
+                Object.assign(row, result.export);
+                row.search = searchText(row);
+                labelCard(row.node, row);
+                if (!row.search.includes(normalize(search.value))) search.value = "";
+                render();
+                if (!preparing) {
+                    downloadStatus.classList.remove("ml-download-error");
+                    downloadStatus.textContent = "Renamed to “" + row.filename + "”.";
+                }
+                renameDialog.close();
+                if (row.node.isConnected) row.node.querySelector(".ml-rename-pdf").focus();
+                else search.focus({preventScroll:true});
+            } catch {
+                showError("Couldn’t confirm the new name. Refresh the library before trying again.");
+            } finally {
+                renameDialog.oncancel = null;
+                submit.textContent = "Save name";
+                for (const control of controls) control.disabled = false;
+                if (renameDialog.open) renameName.focus();
+            }
         }
         function confirmRemoval(targets, errors = new Map()) {
             if (!targets.length) return;
@@ -1153,15 +1303,19 @@
             Object.assign(state, {query:search.value, status:status.value, order:order.value});
             save();
         }
+        function searchText(row) {
+            return normalize([row.name, row.versionName, row.restaurant, row.book].join(" "));
+        }
         async function load() {
             try {
                 const data = await request(root);
                 for (const row of rows || []) previews.forget(row.node?.querySelector(".ml-cover"));
                 selected.clear();
                 if (removal?.open) removal.close();
+                if (renameDialog?.open) renameDialog.close();
                 if (mergeDialog?.open) mergeDialog.close();
                 rows = data.exports;
-                for (const row of rows) row.search = normalize([row.name, row.versionName, row.restaurant, row.book].join(" "));
+                for (const row of rows) row.search = searchText(row);
                 render();
             } catch {
                 grid.setAttribute("aria-busy", "false");

@@ -837,6 +837,7 @@
         {% set receipt_candidates = pantry_receipt_review.candidates if pantry_receipt_review and pantry_receipt_review.candidates else [] %}
         {% if receipt_candidates %}
             {% set duplicate = pantry_receipt_review.duplicate %}
+            {% set continuation = pantry_receipt_review.continuation %}
             <section id="aiPantryReceiptReview" class="ai-pantry-section ai-pantry-review-section"
                      {% if duplicate %}data-duplicate='{{ duplicate|tojson }}'{% endif %}>
                 {% if pantry_receipt_review.review_expires_at %}
@@ -847,10 +848,17 @@
                         </span>
                     </p>
                 {% endif %}
+                {% if continuation %}
+                <div class="pr-extension" role="status">
+                    <strong>Continuing your saved receipt</strong>
+                    <p>{{ continuation.previous }} previously added · {{ continuation.skipped }} overlapping lines skipped · {{ continuation.new_count }} new {{ 'item' if continuation.new_count == 1 else 'items' }}</p>
+                    <p>Only new items are shown below. Canceling keeps your earlier purchase intact.</p>
+                </div>
+                {% endif %}
                 {% set photo_review = pantry_receipt_review.photo_review %}
                 {% if photo_review %}{% include "sections/pantry_photo_review.html" %}{% endif %}
                 <div class="ai-pantry-section-header" {% if photo_review and photo_review.checks %}hidden{% endif %}>
-                    <h3>Detected Purchases</h3>
+                    <h3>{{ 'Review new items' if continuation else 'Detected Purchases' }}</h3>
                     <div class="ai-pantry-review-header-actions">
                         <label class="ai-pantry-confidence-toggle">
                             <input type="checkbox"
@@ -1022,8 +1030,12 @@
                         {% endfor %}
                     </div>
                     <div class="ai-pantry-review-actions">
+                        {% if continuation %}
+                        <button type="submit" name="action" value="selected" data-add-new>Add {{ continuation.new_count }} new {{ 'item' if continuation.new_count == 1 else 'items' }}</button>
+                        {% else %}
                         <button type="submit" name="action" value="selected">Add Selected to Pantry</button>
                         <button type="submit" name="action" value="all">Add All to Pantry</button>
+                        {% endif %}
                         <button type="submit" name="action" value="cancel" formnovalidate class="secondary">Cancel</button>
                     </div>
                 </form>

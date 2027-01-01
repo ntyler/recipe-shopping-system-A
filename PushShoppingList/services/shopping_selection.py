@@ -131,7 +131,9 @@ def _snapshot(list_id, record, before, user, *, bindings=None):
     stores = [dict(key=k, label=settings["stores"].get(k, {}).get("label") or k)
               for k in settings["enabled_stores"]]
     version = shop.key(user, list_id, data["revision"], before["state"], result, stores, data["sections"])
+    packages = sum(bool(row.get("id")) for row in data["rows"])
     return dict(active=list_id, revision=data["revision"], groups=result, stores=stores, sections=data["sections"], lists=data["lists"],
+                ingredient_count=len(data["rows"]) - packages, package_count=packages,
                 recipe_servings=data.get("recipe_servings", {}), version=version), targets, {offer["id"]: offer for offer in data["offers"]}
 
 

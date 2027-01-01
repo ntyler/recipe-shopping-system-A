@@ -2732,14 +2732,24 @@ def receipt_review(reference, *, check_duplicate=True):
     if not candidates:
         return {}
     deadline = receipt_storage.review_deadline(record, hours)
+    plan = record.get("continuation")
+    info = receipt_summary(record)
+    if plan:
+        from . import receipt_continuation
+        parent = receipt_continuation.parent_for(history, record)
+        if not parent:
+            return {}
+        candidates = receipt_continuation.remaining(record)
+        info.update(receipt_continuation.metadata(parent, record))
     return hydrate_receipt_review_dates({
+        "continuation": plan,
         "review_expires_at": deadline.isoformat() if deadline else None,
         "pending_hours": hours,
-        "photo_review": receipt_photos.review(record),
-        "duplicate": purchase_receipts.duplicate_import(record) if check_duplicate and record else None,
+        "photo_review": None if plan else receipt_photos.review(record),
+        "duplicate": purchase_receipts.duplicate_import(record) if check_duplicate and not plan else None,
         **reference, "candidates": candidates,
-        "purchased_date": record.get("purchase_date") or reference.get("purchased_date", ""),
-        "metadata": receipt_summary(record) if record else {},
+        "purchased_date": info.get("purchase_date") or reference.get("purchased_date", ""),
+        "metadata": info,
     })
 
 
@@ -2764,6 +2774,9 @@ def save_receipt_upload(upload=None, pasted_text="", *, review_token="", photo_c
         lines = [line.strip() for line in receipt_text.splitlines() if line.strip()]
         from . import purchase_receipts
         candidates = parse_receipt_text(receipt_text)
+        if filename and Path(filename).suffix.lower() in pantry_receipts.IMAGE_FORMATS:
+            from . import receipt_photos
+            candidates = receipt_photos.product_candidates(candidates)
         record = {
             "checkout": purchase_receipts.checkout(receipt_text, data if path else None),
             "receipt_id": receipt_id,
@@ -2859,6 +2872,9 @@ def update_receipt_history_status(receipt_id, status, added_count=0, metadata=No
 
     for receipt in payload["receipts"]:
         if receipt.get("receipt_id") == receipt_id:
+            if status == "added":
+                from . import receipt_continuation
+                receipt_continuation.remember_lines(receipt)
             receipt["status"] = status
             receipt["added_count"] = added_count
             receipt["last_updated"] = now_iso()
@@ -2902,8 +2918,15 @@ def receipt_history_for_view(limit=8, *, inventory=None):
     lines = None
     has_links = any(r.get("linked_purchase_group") for r in history["receipts"])
     receipts = []
+    pending_parts = {r["continuation"]["source"]: r["receipt_id"] for r in history["receipts"]
+                     if r.get("continuation") and r.get("status") == "pending"
+                     and not receipt_storage.review_expired(r, hours, now)}
     for source in history["receipts"]:
+        if source.get("continuation"):
+            continue
         record = dict(source)
+        if record["receipt_id"] in pending_parts:
+            record["continuation_review_id"] = pending_parts[record["receipt_id"]]
         if record.get("status") == "canceled":
             record["status"] = "cancelled"
         deadline = receipt_storage.review_deadline(record, hours)

@@ -7740,9 +7740,13 @@ def require_cookbook_viewer():
         abort(403)
 
 
+@main_bp.route("/api/menu-schedules", methods=["GET","POST"], defaults={"recurring": True})
 @main_bp.route("/api/active-menus", methods=["GET","POST"])
-def active_menus_route():
-    from PushShoppingList.services.active_menu_service import manage
+def active_menus_route(recurring=False):
+    if recurring:
+        from PushShoppingList.services.menu_schedule_service import manage
+    else:
+        from PushShoppingList.services.active_menu_service import manage
     require_cookbook_viewer()
     write = request.method == "POST"
     if write and request.headers.get("X-Requested-With") != "fetch":
@@ -8053,7 +8057,9 @@ def mobile_cookbook_detail(book, catalog_data, *, stream=False):
     selection["linkedMenuCount"] = linked_menu_count(book, store, catalog_data)
     links, sections, menu_rows = [], [], None
     if selection["menu"]:
-        if selection["menuChoice"]:
+        if selection.get("publication", {}).get("closed"):
+            menu_rows = []
+        elif selection["menuChoice"]:
             links, menu_rows = catalog.selected_menu(book)
             sections = list(dict.fromkeys(row["section"] for row in menu_rows))
         else:

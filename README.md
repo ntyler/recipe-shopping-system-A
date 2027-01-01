@@ -814,6 +814,22 @@ Common files:
 - `output/*.json`: extracted recipe JSON output. Recipe PDF Cloudflare R2 metadata is saved in each recipe output under `pdf.r2_object_key`, `pdf.r2_public_url`, `pdf.uploaded_at`, and `pdf.cloud_status`.
 - `output/sorted_ingredients.txt`: sorted shopping-list text
 
+## Automated browser tests
+
+Run browser tests with pytest as usual. AI Pantry runs **one browser scenario at a time** by default, shared across pytest commands and workers using the same local temporary directory. Additional scenarios wait in arrival order. The queue also covers the shopping browser benchmarks and opt-in Chrome PDF tests. Ordinary unit tests and interactive Edge tabs stay outside it.
+
+Use `-s` to see a message showing how many jobs are ahead. Waiting does not use the scenario's browser timeout. Cancelling a queued run releases its place, and the next waiter can reclaim a crashed runner's slot. Already running jobs keep their place. Processes started before this change finish under their original code.
+
+To change the limit, set `AI_PANTRY_BROWSER_TEST_LIMIT` to a positive integer in the shells that launch pytest. This PowerShell example allows two concurrent scenarios for a run.
+
+```powershell
+$env:AI_PANTRY_BROWSER_TEST_LIMIT = '2'
+python -m pytest -s tests/test_menu_branding.py::test_branded_preview_and_print_pagination
+Remove-Item Env:AI_PANTRY_BROWSER_TEST_LIMIT
+```
+
+Use the same limit across shells. If limits differ, a job respects the lowest limit among itself and all jobs ahead of it. Use the shared `run_browser` helper for new scenarios. For a launcher that bypasses it, use `@browser_slot()` from `tests/browser_queue.py` once around the outer launch, before starting the test server.
+
 ## Troubleshooting
 
 If recipe extraction says `Missing OPENAI_API_KEY`, set `OPENAI_API_KEY` and restart the app.

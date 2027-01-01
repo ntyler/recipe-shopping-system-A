@@ -29,8 +29,8 @@
             <button type="button" class="fr-ai" data-fr="review" aria-haspopup="dialog">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3c1 7 2 8 9 9-7 1-8 2-9 9-1-7-2-8-9-9 7-1 8-2 9-9ZM19 2v6m-3-3h6"/></svg>Review with AI
             </button>
-            <button type="button" class="fr-primary" data-fr="new" aria-expanded="false" aria-controls="frNew">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>Add rule
+            <button type="button" class="{{ 'fr-create-card' if personal_editor else 'fr-primary' }}" data-fr="new" aria-expanded="false" aria-controls="frNew">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>{{ 'Add Food Rule' if personal_editor else 'Add rule' }}
             </button>
         </div>
         <div class="fd-actions fd-tools fr-advanced">

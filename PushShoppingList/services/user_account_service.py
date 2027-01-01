@@ -2730,17 +2730,19 @@ def resend_email_failure_push(user_id, attempt_id):
 
 
 @_users_registry_write_lock()
-def schedule_email_failure_push_retry(user_id, item, now):
+def resolve_failed_email_push(user_id, item, result, now):
     """Use the latest settings, even when the user edited them during the ntfy request."""
     user = find_user_by_id(user_id)
     if not summary_email_failure_push_enabled(user):
         return False
     delays = custom_schedules.email_retry_delays(custom_schedules.email_push_retry(user))
     index = item["tries"]
-    if index >= len(delays):
-        return False
-    custom_push_history.retry_email_failure_push(user_id, item, now + timedelta(minutes=delays[index]))
-    return True
+    if result["retryable"] and index < len(delays):
+        custom_push_history.retry_email_failure_push(user_id, item, now + timedelta(minutes=delays[index]))
+        return True
+    if index <= len(delays):
+        custom_push_history.mark_final_email_push_failure(user_id, item, result["attempt_id"], len(delays))
+    return False
 
 
 def send_email_failure_push(user_id, item):
@@ -2754,13 +2756,13 @@ def send_email_failure_push(user_id, item):
     name = item["summary_name"]
     title, message, tags = _email_failure_push(name, item["retry_limit"], item["reason"], has_body=item["has_body"])
     try:
-        with custom_push_history.email_push_attempt(user_id, name, title, message, item=item):
+        with custom_push_history.email_push_attempt(user_id, name, title, message, item=item) as attempt_id:
             _publish_push(notification_topic(user), title, message, tags)
     except requests.HTTPError as exc:
         code = exc.response.status_code if exc.response is not None else None
-        return {"retryable": code == 429 or (code is not None and 500 <= code < 600)}
+        return {"attempt_id": attempt_id, "retryable": code == 429 or (code is not None and 500 <= code < 600)}
     except (requests.RequestException, TimeoutError, ConnectionError) as exc:
-        return {"retryable": custom_push_history.could_not_connect(exc)}
+        return {"attempt_id": attempt_id, "retryable": custom_push_history.could_not_connect(exc)}
     record_notification_sent(user_id)
     return {"ok": True}
 

@@ -2,9 +2,13 @@
 from contextlib import ExitStack
 from datetime import datetime
 from hashlib import sha256
+from io import BytesIO
 import json
+import os
 from pathlib import Path
 import re
+from tempfile import NamedTemporaryFile
+import unicodedata
 from uuid import uuid4
 
 from flask import url_for
@@ -12,8 +16,15 @@ from flask import url_for
 from . import cloudflare_r2_storage as r2, cookbook_service as books, menu_pdf_service as pdf
 from . import storage_service as storage
 from .file_lock_service import workspace_write_lock
-from .menu_store_service import MENU_STORE_LOCK, load_menu_store, menu_store_file, save_menu_store
-from .menu_thumbnail_service import discard_preview
+from .menu_store_service import MENU_STORE_LOCK, load_menu_store, menu_store_file, save_menu_store, utc_now_iso
+from .menu_thumbnail_service import MAX_PDF_BYTES, discard_preview
+
+
+MAX_MERGE_BYTES = 200 * 1024 * 1024
+
+
+class ExportConflict(ValueError):
+    """A name is taken or a selected file has changed."""
 
 
 def _cloud_key(row):
@@ -55,6 +66,8 @@ def _metadata(store, logs):
             restaurant=restaurant.get("restaurant_name") or "", book=menu.get("cookbook_name") or "",
             generated_at=stamp, size=log.get("file_size_bytes"), cloudflare_pdf_path=key or _cloud_key(previous),
         )
+        if previous.get("custom_name"):
+            entries[name]["custom_name"] = previous["custom_name"]
     return entries
 
 
@@ -83,7 +96,7 @@ def _local_files(root, wanted=None):
         if path.name.startswith(".") or path.suffix.lower() != ".pdf":
             continue
         token = _export_id(root, path.name)
-        if wanted is not None and wanted != token:
+        if wanted is not None and token not in wanted:
             continue
         try:
             if path.is_symlink() or not path.is_file() or path.resolve().parent != root.resolve():
@@ -109,42 +122,204 @@ def _timestamp(row, stat):
         return int(stat.st_mtime * 1000) if stat else 0
 
 
+def _available_exports(root, metadata, wanted=None):
+    local = set()
+    for token, path, stat in _local_files(root, wanted):
+        local.add(path.name)
+        yield token, path.name, metadata.get(path.name, {}), stat
+    for name, info in metadata.items():
+        if name not in local and _cloud_key(info):
+            token = _export_id(root, name)
+            if wanted is None or token in wanted:
+                yield token, name, info, None
+
+
+def _download_name(name, info):
+    return info["custom_name"] + ".pdf" if info.get("custom_name") else name
+
+
+def _export_row(token, name, info, stat, viewer, menus):
+    mid = info.get("menu_id")
+    return dict(
+        id=token, name=info.get("custom_name") or info.get("title") or _fallback_title(name),
+        versionName=info.get("version", ""), restaurant=info.get("restaurant", ""),
+        book=info.get("book", ""), created=_timestamp(info, stat),
+        size=stat.st_size if stat else info.get("size"), linked=bool(mid and mid in menus),
+        href=url_for("menu_bp.exported_pdf", export_id=token),
+        download=url_for("menu_bp.exported_pdf", export_id=token, download=1),
+        preview=url_for("menu_bp.exported_pdf_preview", export_id=token),
+        rename=url_for("menu_bp.rename_exported_pdf", export_id=token, viewer_user_id=viewer) if viewer else "",
+        delete=url_for("menu_bp.delete_exported_pdf", export_id=token, viewer_user_id=viewer) if viewer else "",
+        revision=_revision(token, info, stat), filename=_download_name(name, info), uploaded=bool(_cloud_key(info)),
+    )
+
+
 def exported_pdfs():
     root = Path(pdf.MENU_PDF_DIR)
     viewer = storage.active_user_id()
     store = load_menu_store()
-    metadata = _metadata(store, store["pdf_logs"])
     menus = {menu.get("id") for menu in store["menus"]}
-    rows = []
-
-    def append(token, name, info, stat=None):
-        mid = info.get("menu_id")
-        href = url_for("menu_bp.exported_pdf", export_id=token)
-        rows.append(dict(
-            id=token, name=info.get("title") or _fallback_title(name),
-            versionName=info.get("version", ""), restaurant=info.get("restaurant", ""),
-            book=info.get("book", ""), created=_timestamp(info, stat),
-            size=stat.st_size if stat else info.get("size"), linked=bool(mid and mid in menus),
-            href=href, download=url_for("menu_bp.exported_pdf", export_id=token, download=1),
-            preview=url_for("menu_bp.exported_pdf_preview", export_id=token),
-            delete=url_for("menu_bp.delete_exported_pdf", export_id=token, viewer_user_id=viewer) if viewer else "",
-            revision=_revision(token, info, stat), filename=name, uploaded=bool(_cloud_key(info)),
-        ))
-
-    for token, path, stat in _local_files(root):
-        append(token, path.name, metadata.pop(path.name, {}), stat)
-    for name, info in metadata.items():
-        if _cloud_key(info):
-            append(_export_id(root, name), name, info)
+    metadata = _metadata(store, store["pdf_logs"])
+    rows = [_export_row(*entry, viewer, menus) for entry in _available_exports(root, metadata)]
     return sorted(rows, key=lambda row: row["created"], reverse=True)
 
 
-def find_export(token):
+def _pdf_title(value):
+    title = unicodedata.normalize("NFC", value.strip()) if isinstance(value, str) else ""
+    title = re.sub(r"(?i)(?:\.pdf)+$", "", title).strip()
+    if not title or title.startswith(".") or title.endswith("."):
+        raise ValueError("Enter a PDF name that doesn't start or end with a period.")
+    if (len(title) > 100 or re.search(r'[\\/:*?"<>|\x00-\x1f\ud800-\udfff]', title)
+            or len(title.encode("utf-8")) > 240
+            or re.match(r"(?i)^(con|prn|aux|nul|com[1-9]|lpt[1-9])\s*(?:\.|$)", title)):
+        raise ValueError("Use a valid filename of up to 100 characters without path separators or reserved characters.")
+    return title
+
+
+def _check_pdf_name(root, metadata, filename, *, current=None):
+    if root.is_symlink():
+        raise ExportConflict("Couldn’t verify the PDF storage folder.")
+    name_key = filename.casefold()
+
+    def conflicts(name):
+        return unicodedata.normalize("NFC", name).casefold() == name_key
+
+    if (any(name != current and (conflicts(name) or conflicts(_download_name(name, info)))
+            for name, info in metadata.items())
+            or (root.is_dir() and any(path.name != current and conflicts(path.name) for path in root.iterdir()))):
+        raise ExportConflict("A PDF with that name already exists. Choose a different name.")
+
+
+def rename_export(token, revision, name):
+    """Keep physical filenames, cloud keys and the menu's own history stable."""
+    title = _pdf_title(name)
+    with workspace_write_lock("restaurant-sources"), MENU_STORE_LOCK:
+        root = Path(pdf.MENU_PDF_DIR)
+        store = load_menu_store()
+        metadata = _metadata(store, store["pdf_logs"])
+        entry = next(_available_exports(root, metadata, {token}), None)
+        if not entry:
+            raise LookupError("This PDF is no longer available. Refresh the library.")
+        _, filename, info, stat = entry
+        if _revision(token, info, stat) != revision:
+            raise ExportConflict("This PDF changed. Refresh the library before renaming it.")
+        _check_pdf_name(root, metadata, title + ".pdf", current=filename)
+        # Linked PDFs get their description from live logs until the menu is removed.
+        exports = store["pdf_exports"]
+        for record in exports:
+            if record.get("filename") == filename:
+                record["custom_name"] = title
+                break
+        else:
+            exports.append(dict(filename=filename, custom_name=title))
+        menus = {menu.get("id") for menu in store["menus"]}
+        updated = dict(info, filename=filename, custom_name=title)
+        row = _export_row(token, filename, updated, stat, storage.active_user_id(), menus)
+        save_menu_store(store)
+        return row
+
+
+def _merge_sources(root, store, filename, revisions):
+    metadata = _metadata(store, store["pdf_logs"])
+    _check_pdf_name(root, metadata, filename)
+    found = {}
+    for token, name, info, stat in _available_exports(root, metadata, revisions):
+        if _revision(token, info, stat) != revisions[token]:
+            raise ExportConflict("A selected PDF changed. Refresh the library and select again.")
+        found[token] = (name, info, stat)
+    if len(found) != len(revisions):
+        raise ExportConflict("A selected PDF is no longer available. Refresh the library and select again.")
+    return [found[token] for token in revisions]
+
+
+def _merge_document(root, sources, title):
+    from pypdf import PdfReader, PdfWriter
+
+    writer = PdfWriter()
+    writer.add_metadata({"/Title": title})
+    remaining = MAX_MERGE_BYTES
+    for name, info, stat in sources:
+        if stat:
+            if stat.st_size > remaining:
+                raise ValueError("Select up to 200 MB of PDFs per merge.")
+            path = root / name
+            if path.is_symlink() or path.resolve().parent != root.resolve():
+                raise ExportConflict("A selected PDF changed. Refresh the library and select again.")
+            with path.open("rb") as source:
+                opened = os.fstat(source.fileno())
+                if not os.path.samestat(stat, opened) or opened.st_size != stat.st_size:
+                    raise ExportConflict("A selected PDF changed. Refresh the library and select again.")
+                content = source.read(stat.st_size + 1)
+        else:
+            result = r2.read_pdf_object_bytes(_cloud_key(info), max_bytes=min(MAX_PDF_BYTES, remaining) + 1)
+            content = result.get("bytes") if result.get("ok") else None
+        if not content or not content.startswith(b"%PDF-"):
+            raise ValueError(f"Couldn’t read “{name}”. Check the original PDF and try again.")
+        remaining -= len(content)
+        if remaining < 0:
+            raise ValueError("Select up to 200 MB of PDFs per merge.")
+        try:
+            reader = PdfReader(BytesIO(content))
+            if reader.is_encrypted or not reader.pages:
+                raise ValueError("No readable pages")
+            for page in reader.pages:
+                writer.add_page(page)
+        except Exception as exc:
+            raise ValueError(f"Couldn’t merge “{name}”. It may be damaged or password-protected.") from exc
+    return writer
+
+
+def save_merged_export(name, sources):
+    """Merge only the signed-in workspace's existing PDFs, in the requested order."""
+    title = _pdf_title(name)
+    filename = title + ".pdf"
+    revisions = {}
+    if not isinstance(sources, list) or len(sources) < 2:
+        raise ValueError("Select at least two PDFs.")
+    for source in sources:
+        if (not isinstance(source, dict) or not isinstance(source.get("id"), str)
+                or not isinstance(source.get("revision"), str) or source["id"] in revisions):
+            raise ValueError("Select distinct PDFs from the library.")
+        revisions[source["id"]] = source["revision"]
+    root = pdf.menu_pdf_storage_dir()
+    inputs = _merge_sources(root, load_menu_store(), filename, revisions)
+    document = _merge_document(root, inputs, title)
+    # Do the costly work outside the write lock. Hidden temporary files are
+    # excluded from the library even if the write is interrupted.
+    with ExitStack() as cleanup:
+        with NamedTemporaryFile(dir=root, prefix=".", suffix=".merging", delete=False) as stream:
+            staged = Path(stream.name)
+            cleanup.callback(staged.unlink, missing_ok=True)
+            document.write(stream)
+        with workspace_write_lock("restaurant-sources"), MENU_STORE_LOCK:
+            store = load_menu_store()
+            _merge_sources(root, store, filename, revisions)
+            target = root / filename
+            # Publish atomically without replacing a file created by another request.
+            try:
+                os.link(staged, target)
+            except FileExistsError as exc:
+                raise ExportConflict("A PDF with that name already exists. Choose a different name.") from exc
+            try:
+                stat = target.stat()
+                info = dict(filename=filename, title=title, size=stat.st_size, generated_at=utc_now_iso())
+                row = _export_row(_export_id(root, filename), filename, info, stat, storage.active_user_id(), set())
+                save_menu_store(dict(store, pdf_exports=[*store["pdf_exports"], info]))
+            except Exception:
+                target.unlink(missing_ok=True)
+                raise
+    return row, len(document.pages)
+
+
+def find_export(token, *, include_name=False):
     """Return a single-file proof for the existing viewer, never a live Studio design."""
     root = Path(pdf.MENU_PDF_DIR)
-    for _, path, stat in _local_files(root, token):
+    for _, path, stat in _local_files(root, {token}):
         log = dict(id=token, local_pdf_path=str(path), updated_at=stat.st_mtime_ns,
                    file_size_bytes=stat.st_size)
+        if include_name:
+            info = next((row for row in load_menu_store()["pdf_exports"] if row.get("filename") == path.name), {})
+            log["download_name"] = _download_name(path.name, info)
         break
     else:
         store = load_menu_store()
@@ -153,6 +328,8 @@ def find_export(token):
         if not info:
             return None
         log = dict(id=token, cloudflare_pdf_path=_cloud_key(info), updated_at=info["generated_at"])
+        if include_name:
+            log["download_name"] = _download_name(info["filename"], info)
     return {"menu": {"id": "export:" + token}, "pdf_logs": [log]}
 
 
@@ -216,7 +393,7 @@ def delete_export(token, revision):
         root = Path(pdf.MENU_PDF_DIR)
         store = load_menu_store()
         metadata = _metadata(store, store["pdf_logs"])
-        local = next(_local_files(root, token), None)
+        local = next(_local_files(root, {token}), None)
         if local:
             _, path, stat = local
             name = path.name

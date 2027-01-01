@@ -351,6 +351,10 @@
         }
         return data.rows.map((r,i)=>merged.has(i)?merged.get(i):r).filter(Boolean);
     }
+    function cartSummary(data, items) {
+        const packages=data.rows.filter(r=>r.id).length;
+        return window.ShoppingTotals.countSummary(data.rows.length-packages,items,packages);
+    }
     function display(data, force=false) {
         window.workspaceHistory?.update();
         if (editor) return editor.check(data);
@@ -380,6 +384,7 @@
         }
         cartButton.querySelector('span').textContent=n>99?'99+':String(n);
         cartButton.setAttribute('aria-label','Shopping list, '+n+' active lines');
+        cartButton.title=cartSummary(state,rows.length);
         storeButton.querySelector('span').textContent=data.home;
         storeButton.title=[data.home,methodName(),place()?.label || 'No preference',place()?.address].filter(Boolean).join(' · ');
         storeButton.setAttribute('aria-label','Shopping location, '+storeButton.title);
@@ -915,6 +920,7 @@
         return `<div class="shop-cart-header">
             <h2>${title} <span class="shop-cart-count ${showingRecipes?'shop-recipe-count':'shop-item-count'}" role="status">${itemCount}</span></h2>
             <button type="button" class="shop-control" data-shop="close" aria-label="Close ${title}">${icon('x')}</button>
+            <div class="shop-count-summary">${showingRecipes||!state.cartLoaded?'':cartSummary(state,itemCount)}</div>
             <div class="shop-cart-nav">
                 <div class="shop-cart-picker shop-control">
                     ${icon('shopping-cart')} My Shopping List ${loading?'':listSelector()}
@@ -972,15 +978,17 @@
         const host = cart.querySelector('.shop-recipes');
         // Use all rows, independent of the pantry filter. From a saved list,
         // read the current source index without changing the shopping destination.
-        let rows, servings;
+        let rows, servings, summary;
         if (state.active==='current' && state.cartLoaded && state.recipe_servings) {
             rows=shoppingRows(state);
             servings=state.recipe_servings;
+            summary=cartSummary(state,rows.length);
         } else {
             try {
                 const index=await api('',{action:'selection_index',list:'current'});
                 rows=index.groups;
                 servings=index.recipe_servings;
+                summary=window.ShoppingTotals.countSummary(index.ingredient_count,rows.length,index.package_count);
             } catch {
                 if (host.isConnected) host.innerHTML='<p role="alert">Could not load recipes.</p>'+btn('retry-recipes','Retry');
                 return;
@@ -988,6 +996,7 @@
             if (!host.isConnected) return;
         }
         const recipes = contributingRecipes(rows);
+        cart.querySelector('.shop-count-summary').textContent=summary;
         cart.querySelector('.shop-recipe-count').textContent=recipes.length;
         if (pendingResets.size) {
             const current=new Set(recipes.map(recipe=>recipe.url));
@@ -1578,7 +1587,13 @@
             const traced=rows.filter(r=>r.previous_recipes?.length).length;
             const units=rows.filter(r=>r.previous_recipes?.some(p=>p.unit_error)).length;
             notice.textContent=filter ? (rows.length?'Choose what to do with this item.':'This item no longer needs review.') :
-                `${data.checked_count} items checked · ${rows.length} ${rows.length===1?'entry needs':'entries need'} review`;
+                `${data.checked_count} ${data.checked_count===1?'item':'items'} checked · ${rows.length} ${rows.length===1?'entry needs':'entries need'} review`;
+            if (!filter) {
+                const counts=document.createElement('div');
+                counts.className='shop-count-summary';
+                counts.textContent=window.ShoppingTotals.countSummary(data.ingredient_count,data.checked_count,data.package_count);
+                notice.prepend(counts);
+            }
             if (traced && !filter) notice.textContent+=` · ${traced} traced to earlier recipes`;
             const restored=recovered.length?`<details><summary>${recovered.length} recipe ${recovered.length===1?'link':'links'} restored automatically</summary>
                 <ul>${recovered.map(r=>`<li>${escape(r.name)} · ${escape(r.recipe)} ${escape(r.quantity)}</li>`).join('')}</ul></details>`:'';
@@ -2266,11 +2281,14 @@
         const places = [{id:'',label:'No preference'}, ...state.places];
         locationOpener = trigger;
         dialog('Shopping location',`
-            <div class="shop-address">${icon('home')}<div><strong>${escape(state.home)}</strong>
-                <small>${escape(current||'No address saved')}</small></div>
+            <div class="shop-address">${icon('home')}<strong>${escape(state.home)}</strong>
+                <small>${escape(current||'No address saved')}</small>
                 <a class="shop-link" href="${home}#home-address-section">Manage addresses</a></div>
-            ${(addresses||[]).filter(a=>a.full_address && a.full_address!==current).map(a=>
-                btn('address',(a.label||'Saved address')+' · '+a.full_address,'data-id="'+escape(a.id)+'"')).join('')}
+            ${(addresses||[]).filter(a=>a.full_address && a.full_address!==current).map(a=>`
+                <button type="button" data-shop="address" data-id="${escape(a.id)}">
+                    ${icon('map-pin')}<span><strong>${escape(a.label||'Saved address')}</strong>
+                    <small>${escape(a.full_address)}</small></span>${icon('chevron-right')}
+                </button>`).join('')}
             <h3>Shopping method</h3>${methodControls()}
             <div class="shop-stores"><h3 id="shopPreferredStore">Preferred store</h3>
                 <a class="shop-link" href="${document.getElementById('storesPage') ? '#storesPage' : '/stores'}">Manage stores</a></div>
@@ -2285,10 +2303,10 @@
     async function scanPicker() {
         dialog('Scan products',`
             <div class="shop-scan-rules">
-                <button type="button" class="shop-primary" data-person="scan-rules" aria-haspopup="dialog" aria-describedby="shopScanNotice">
-                    ${icon('camera')}Use camera to verify rules
+                <button type="button" class="shop-scan-card" data-person="scan-rules" aria-haspopup="dialog" aria-describedby="shopScanNotice">
+                    ${icon('plus')}<span>Scan Product</span>
                 </button>
-                <small id="shopScanNotice">Rotate one package at a time and pause. The camera stays open and reads results aloud. AI checks up to 6 label photos and can take up to 3 extra date photos for pantry adds. Each read uses your allowance. Photos are cached privately for up to 7 days.</small>
+                <small id="shopScanNotice"><strong>Check labels against your food rules</strong>Rotate one package at a time and pause. The camera stays open and reads results aloud. AI checks up to 6 label photos and can take up to 3 extra date photos for pantry adds. Each read uses your allowance. Photos are cached privately for up to 7 days.</small>
                 <label class="shop-scan-commands">
                     <input type="checkbox" data-scan-commands aria-label="Voice commands" aria-describedby="shopCommandNotice">
                     <span>Voice commands <small id="shopCommandNotice">Use the mic to control scans and add products to your list or pantry. Your browser may process audio online.</small></span>

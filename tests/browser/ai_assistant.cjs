@@ -79,7 +79,7 @@ const base = process.argv[2];
     const closeAssistant = () => savedClick(button("Close assistant"), changes => changes.assistant_open === false);
     async function shot(name) {
         const overflow = await panel.evaluate(el => [el, ...el.querySelectorAll(
-            "header, .aa-body, .aa-prompts button, .aa-preview, .aa-options, .aa-answer, form, .aa-tools, footer"
+            "header, .aa-body, .aa-create-card, .aa-prompts button, .aa-preview, .aa-options, .aa-answer, form, .aa-tools, footer"
         )].filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.className || node.tagName));
         assert.deepEqual(overflow, [], name + " has horizontal overflow in " + overflow.join(", "));
         if (screens) {
@@ -756,6 +756,7 @@ const base = process.argv[2];
             return;
         }
         await shot("welcome");
+        assert.ok(await button("Start New Chat").locator("svg").isVisible());
         await say("Show me my expired items");
         await expectPantryTab(page, "expired", "#aiPantryExpired");
         await page.locator('#aiPantrySection [data-tab="expired"] span').filter({hasText:/^13$/}).waitFor();
@@ -785,8 +786,10 @@ const base = process.argv[2];
         await shot("saved");
         await button("Undo").click();
         await panel.getByText("Change undone.").waitFor();
-        await button("New chat").click();
+        await button("Start New Chat").press("Enter");
         await panel.getByText("How can I help?").waitFor();
+        assert.ok(await panel.locator("textarea").evaluate(el => el === document.activeElement));
+        assert.equal(await panel.locator(".aa-question").count(),0);
         await say("Add milk to my shopping list");
         await button("Cancel").click();
         await panel.getByText(/Cancelled/).waitFor();
@@ -928,7 +931,7 @@ const base = process.argv[2];
         await page.locator("[data-app-mobile-nav-drawer] [data-open-assistant]").click();
         await panel.getByText("Change undone.").waitFor();
         await shot("mobile");
-        await savedClick(button("New chat"));
+        await savedClick(button("Start New Chat"));
         await panel.getByText("How can I help?").waitFor();
         await shot("mobile-welcome");
         await page.setViewportSize({width:320,height:568});

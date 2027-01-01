@@ -7,6 +7,7 @@ import pytest
 
 from flask import session
 
+from browser_queue import browser_slot
 from PushShoppingList.services import ingredient_unit_service as units
 from PushShoppingList.services import recipe_master_data_service as master
 from PushShoppingList.services import recipe_edit_service as editor
@@ -155,6 +156,7 @@ def test_relevant_pdf_revisions_only_and_shopping_unchanged(recipe, unit_registr
         assert fingerprint(recipe) == rev
 
 @pytest.mark.skipif(os.getenv("AI_PANTRY_TEST_PDF") != "1", reason="Requires the Chrome PDF renderer")
+@browser_slot()
 def test_downloaded_pdf_respects_display_modes(recipe, unit_registry_app, monkeypatch, tmp_path):
     from pypdf import PdfReader
 

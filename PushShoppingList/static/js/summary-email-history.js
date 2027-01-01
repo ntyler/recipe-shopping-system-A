@@ -20,7 +20,7 @@ function bindAlertHistory(panel, request, channel) {
     const source = get("source"), status = get("status"), group = source.querySelector("optgroup");
     const feedback = get("feedback");
     const resendButton = push ? "[data-push-resend]" : "[data-mail-resend]";
-    let pending, before, sending = false, linkedEmail = null;
+    let pending, before, sending = false, linkedAttempt = null;
 
     async function resend(item, button) {
         if (sending) return;
@@ -112,12 +112,12 @@ function bindAlertHistory(panel, request, channel) {
 
     async function load(append = false, target = null) {
         if (history.hidden) return;
-        if (!target && !append) linkedEmail = null;
+        if (!target && !append) linkedAttempt = null;
         pending?.abort();
         const controller = pending = new AbortController();
         const query = {source:source.value, status:status.value};
         if (target) {
-            // Start at the requested snapshot, even when newer emails fill multiple pages.
+            // Open the requested snapshot even when newer attempts fill multiple pages.
             query.source = target.summaryId;
             query.status = "all";
             query.before = target.attemptId + 1;
@@ -142,7 +142,8 @@ function bindAlertHistory(panel, request, channel) {
             source.value = query.source;
             status.value = query.status;
             if (target && data.items[0]?.id !== target.attemptId) {
-                throw new Error("This email is no longer available. Refresh to see the latest emails.");
+                throw new Error(push ? "This push is no longer available. Refresh to see the latest pushes."
+                    : "This email is no longer available. Refresh to see the latest emails.");
             }
             const rows = data.items.map(entry);
             list.append(...rows);
@@ -177,7 +178,7 @@ function bindAlertHistory(panel, request, channel) {
         history.hidden = !history.hidden;
         toggle.setAttribute("aria-expanded", String(!history.hidden));
         feedback.textContent = "";
-        linkedEmail = null;
+        linkedAttempt = null;
         if (history.hidden) {
             pending?.abort();
             list.replaceChildren();
@@ -194,32 +195,36 @@ function bindAlertHistory(panel, request, channel) {
     panel.addEventListener("notifications:saved", () => load());
     document.addEventListener("summary-email:resent", () => load());
     if (push) {
-        panel.addEventListener("notifications:show", () => load());
+        document.addEventListener("summary-email-push:resent", () => load());
         panel.addEventListener("summary-email:push-test-failed", () => load());
-        return;
+    } else {
+        panel.addEventListener("summary-email:tested", () => load());
     }
-    panel.addEventListener("summary-email:tested", () => load());
 
     const params = new URL(location.href).searchParams;
     const summaryId = params.get("summary_history");
-    const attemptId = Number(params.get("summary_email"));
+    const attemptId = Number(params.get(push ? "summary_email_push" : "summary_email"));
     // Settings can activate again during startup. Retain the requested attempt
     // until an explicit refresh, filter change, close or resend replaces it.
-    linkedEmail = summaryId && Number.isSafeInteger(attemptId) && attemptId > 0 ? {summaryId, attemptId} : null;
+    linkedAttempt = summaryId && Number.isSafeInteger(attemptId) && attemptId > 0 ? {summaryId, attemptId} : null;
     function showHistory() {
-        if (!linkedEmail) return load();
+        if (!linkedAttempt) return load();
         history.hidden = false;
         toggle.setAttribute("aria-expanded", "true");
         feedback.textContent = "";
-        load(false, linkedEmail);
+        load(false, linkedAttempt);
         requestAnimationFrame(() => history.scrollIntoView({block:"start"}));
     }
     panel.addEventListener("notifications:show", showHistory);
-    document.addEventListener("summary-email:open-history", event => {
+    const openEvent = push ? "summary-email-push:open-history" : "summary-email:open-history";
+    document.addEventListener(push ? "summary-email:open-history" : "summary-email-push:open-history", () => {
+        linkedAttempt = null;
+    });
+    document.addEventListener(openEvent, event => {
         if (typeof window.openSettingsSection !== "function") return;
         event.preventDefault();
-        linkedEmail = event.detail;
+        linkedAttempt = event.detail;
         window.openSettingsSection("notifications");
     });
-    if (linkedEmail && !panel.closest("[hidden]")) showHistory();
+    if (linkedAttempt && !panel.closest("[hidden]")) showHistory();
 }

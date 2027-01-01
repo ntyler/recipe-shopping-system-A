@@ -9,10 +9,12 @@ from pathlib import Path
 import pytest
 from werkzeug.serving import make_server
 
+from browser_queue import browser_slot
 from test_unit_registry_management import unit_registry_app, sign_in
 from test_unit_edit_usage_flow import seed_usage, reference_measurements
 
 
+@browser_slot()
 def run_registry_browser(unit_registry_app, script):
     node = shutil.which('node')
     module = os.environ.get('AI_PANTRY_PLAYWRIGHT_MODULE', 'playwright')

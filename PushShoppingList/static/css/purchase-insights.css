@@ -105,7 +105,9 @@
 .ph-graph i:last-of-type { background:currentColor; box-shadow:0 0 0 5px color-mix(in srgb,currentColor 16%,transparent); }
 .ph-period { display:flex; justify-content:space-between; margin-top:12px; color:var(--ph-secondary); gap:6px; }
 .ph-period span:last-child { text-align:right; }
-.ph-root .ph-records { margin:24px 0 4px; }
+.ph-root .ph-records { display:flex; align-items:baseline; justify-content:space-between; margin:24px 0 4px; }
+.ph-root .ph-records small { display:none; font-weight:600; font-size:.9rem; color:var(--ph-green); }
+.ph-list:has(.ph-visit[aria-current=true]) .ph-records small { display:block; }
 .ph-root .ph-visit,.ph-visit-columns {
     display:grid; grid-template-columns:minmax(0,1fr) 23% 31% 18px;
     text-align:left; align-items:center; gap:8px;
@@ -115,8 +117,14 @@
     background:none; border:none; border-bottom:1px solid var(--ph-rule); border-radius:0;
 }
 .ph-root .ph-visit:hover { color:var(--ph-ink); background:var(--ph-subtle); border-color:var(--ph-rule); }
-.ph-root .ph-visit[aria-current=true] {
-    margin-inline:-9px; padding-inline:9px; width:calc(100% + 18px); border-radius:9px;
+.ph-visits:has([aria-current=true]) { margin-inline:-9px; }
+.ph-visits:has([aria-current=true]) .ph-visit {
+    padding-inline:9px; border-radius:9px;
+    background:color-mix(in srgb,var(--ph-green) 7%,var(--ph-bg));
+    box-shadow:inset 3px 0 color-mix(in srgb,var(--ph-green) 45%,transparent);
+}
+.ph-visits:has([aria-current=true]) .ph-visit:hover { background:var(--ph-tint); }
+.ph-root .ph-visits .ph-visit[aria-current=true] {
     background:var(--ph-tint); color:var(--ph-green); box-shadow:inset 3px 0 var(--ph-green);
 }
 .ph-root .ph-visit small { color:var(--ph-secondary); margin-top:4px; font-size:.9rem; }

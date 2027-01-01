@@ -33,7 +33,9 @@ from PushShoppingList.services.menu_import_service import extract_menu_facts_fro
 from PushShoppingList.services.menu_pdf_service import export_upload_menu_pdf
 from PushShoppingList.services.menu_pdf_service import generate_menu_pdf
 from PushShoppingList.services.menu_pdf_service import upload_menu_pdf
-from PushShoppingList.services.menu_export_service import delete_export, exported_pdfs, find_export
+from PushShoppingList.services.menu_export_service import (
+    ExportConflict, delete_export, exported_pdfs, find_export, rename_export, save_merged_export,
+)
 from PushShoppingList.services import cloudflare_r2_storage as r2
 from PushShoppingList.services.menu_library_service import (
     cookbook_menu_detail, delete_saved_menu, external_url, item_projection, library_projection, menu_recipe_links,
@@ -522,7 +524,9 @@ def exported_pdfs_page():
     auth = require_account_for_import(wants_json=False)
     if auth:
         return auth
-    return private_menu_response(render_template("menus/exports.html", **menu_template_context()))
+    viewer = active_user_id()
+    save_url = url_for("menu_bp.save_merged_pdf", viewer_user_id=viewer) if viewer else None
+    return private_menu_response(render_template("menus/exports.html", **menu_template_context(save_merge_url=save_url)))
 
 
 @menu_bp.get("/api/menu-exports")
@@ -531,6 +535,54 @@ def menu_exports():
     if auth:
         return auth
     return private_menu_response(jsonify(exports=exported_pdfs()))
+
+
+@menu_bp.post("/api/menu-exports")
+def save_merged_pdf():
+    auth = require_account_for_import(wants_json=True)
+    if auth:
+        return auth
+    viewer = active_user_id()
+    if not viewer or request.args.getlist("viewer_user_id") != [viewer]:
+        abort(403)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(error="Enter a name and select at least two PDFs."), 400
+    try:
+        row, pages = save_merged_export(data.get("name"), data.get("sources"))
+    except ExportConflict as exc:
+        return private_menu_response((jsonify(error=str(exc)), 409))
+    except ValueError as exc:
+        return private_menu_response((jsonify(error=str(exc)), 400))
+    except Exception:
+        current_app.logger.exception("Could not save a merged menu PDF")
+        return private_menu_response((jsonify(error="Couldn’t save the merged PDF. Please try again."), 503))
+    return private_menu_response((jsonify(ok=True, export=row, pages=pages), 201))
+
+
+@menu_bp.patch("/api/menu-exports/<export_id>")
+def rename_exported_pdf(export_id):
+    auth = require_account_for_import(wants_json=True)
+    if auth:
+        return auth
+    viewer = active_user_id()
+    if not viewer or request.args.getlist("viewer_user_id") != [viewer]:
+        abort(403)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get("revision"), str):
+        return private_menu_response((jsonify(error="Choose the PDF you want to rename."), 400))
+    try:
+        row = rename_export(export_id, data["revision"], data.get("name"))
+    except LookupError as exc:
+        return private_menu_response((jsonify(error=str(exc)), 404))
+    except ExportConflict as exc:
+        return private_menu_response((jsonify(error=str(exc)), 409))
+    except ValueError as exc:
+        return private_menu_response((jsonify(error=str(exc)), 400))
+    except Exception:
+        current_app.logger.exception("Could not rename a menu PDF")
+        return private_menu_response((jsonify(error="Couldn’t rename this PDF. Please try again."), 503))
+    return private_menu_response(jsonify(ok=True, export=row))
 
 
 @menu_bp.delete("/api/menu-exports/<export_id>")
@@ -561,21 +613,20 @@ def exported_pdf(export_id):
     auth = require_account_for_import(wants_json=False)
     if auth:
         return auth
-    detail = find_export(export_id)
+    detail = find_export(export_id, include_name=True)
     if not detail:
         abort(404)
     log = detail["pdf_logs"][0]
     if log.get("local_pdf_path"):
         source = Path(log["local_pdf_path"])
-        filename = source.name
     else:
         key = log["cloudflare_pdf_path"]
         result = r2.read_pdf_object_bytes(key, max_bytes=MAX_PDF_BYTES + 1)
         data = result.get("bytes", b"")
         if not result.get("ok") or not data.startswith(b"%PDF-") or len(data) > MAX_PDF_BYTES:
             abort(404)
-        source, filename = BytesIO(data), Path(key).name
-    response = send_file(source, mimetype="application/pdf", download_name=filename,
+        source = BytesIO(data)
+    response = send_file(source, mimetype="application/pdf", download_name=log["download_name"],
                          as_attachment=request.args.get("download") == "1", max_age=0)
     response.headers["X-Content-Type-Options"] = "nosniff"
     return private_menu_response(response)

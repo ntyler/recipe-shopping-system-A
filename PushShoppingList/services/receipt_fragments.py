@@ -71,11 +71,17 @@ def overlap(prior, previous, info, facts, *, edges_only=False):
             current[i] = size, first, start, distinct
             if not distinct:
                 continue
-            missed = i-first+1 + j-start+1 - 2*size
-            if missed > max(1, size//2):
-                continue
             after = i == len(a)-1 and start == 0
             before = j == len(b)-1 and first == 0
+            missed = i-first+1 + j-start+1 - 2*size
+            if missed > max(1, size//2):
+                # A misread price can count as a gap on both sides. Only allow
+                # one such row, between priced matches at a shared photo edge,
+                # with the same names and readable product codes throughout.
+                if not ((after or before) and i-first == j-start == size and all(
+                        x[0] == y[0] and x[2] and x[2] == y[2]
+                        for x, y in zip(a[first:i+1], b[start:j+1]))):
+                    continue
             # Two matching edge lines suggest a continuation. For an interior crop
             # require a longer run covering most of the smaller set of priced lines.
             if not (after or before) and (edges_only or size < 3 or size*5 < 3*min(len(a), len(b))):

@@ -41,8 +41,9 @@ def test_native_edit_and_removal(shop):
     assert combined["sources"][1]["ingredient"] == NAME
     # The two native rows share review targets only while the top-up exists.
     targets = [initial["rows"][0]["quantity_id"], extra["quantity_id"]]
-    assert original == dict(initial["rows"][0], quantity_group=targets)
+    assert original == dict(initial["rows"][0], quantity_group=targets, shopping_item_id=targets[0])
     assert extra["quantity_group"] == targets
+    assert extra["shopping_item_id"] == targets[0]
     assert c.get(CART).json["revision"] == state["revision"]
     with shop.app.test_request_context("/"):
         session["user_id"] = "user-a"
@@ -64,6 +65,31 @@ def test_native_edit_and_removal(shop):
     remaining, = result["rows"]
     assert remaining["manual_added"] and remaining["display_name"] == NAME
     assert remaining["primary"]["display"] == "6 tbsp" and not result.get("purchases")
+
+
+def test_cart_review_and_link_check_share_purchase_counts(shop):
+    from test_shopping_estimates import ENDPOINT
+    names = ["green onions", "scallions", NAME]
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        shopping.save_items(names)
+        parts = [dict(ingredient=n, quantity=q, unit=u) for n, q, u in
+                 zip(names, ("4", "2", "3"), ("stalk", "each", "tbsp"))]
+        recipe_ingredient_service.save_recipe_ingredients({URL:dict(
+            name="Salad", url=URL, ingredients=names,
+            shopping_preview_recipe=dict(recipe_title="Salad", ingredients=parts))})
+    c = shop.client
+    state = post(c, c.get(CART).json, freehand=True, additions=[EXTRA])
+    assert len(state["rows"]) == 4 and len(state["purchases"]) == 2
+    repair = post(c, state, action="repair_index")
+    assert (repair["ingredient_count"], repair["checked_count"], repair["package_count"]) == (4, 2, 0)
+    response = c.post(ENDPOINT, json=dict(action="review", list="current"),
+                      headers={"X-CSRF-Token": state["csrf"]})
+    assert response.status_code == 200
+    for rows in (state["rows"], response.json["rows"]):
+        assert len(rows) == 4 and len({r["shopping_item_id"] for r in rows}) == 2
+        assert len({r["quantity_id"] for r in rows}) == 4
+        assert {r["name"] for r in rows if not r.get("quantity_group")} == set(names[:2])
 
 
 @pytest.mark.parametrize("selected", ["current", "second"])
@@ -175,7 +201,9 @@ def test_purchase_browser(shop):
         dict(name="lemon", amount="3"), dict(name="tomatoes", amount="2"),
         dict(name="milk", amount="1/2", unit="cup")])
     second = seed(shop, selected="second")
-    second = post(shop.client, second, freehand=True, additions=[EXTRA])
+    # Every shopping item in this list is a group. Review must still be available.
+    second = post(shop.client, second, freehand=True, additions=[
+        EXTRA, dict(EXTRA, name="olive oil"), dict(EXTRA, name="lemon")])
     post(shop.client, second, action="preferences", list="current")
     cookie = shop.client.get_cookie(shop.app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).parent / "browser" / "shopping_purchases.cjs"

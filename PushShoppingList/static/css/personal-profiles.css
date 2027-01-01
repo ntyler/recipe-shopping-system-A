@@ -30,21 +30,7 @@
 .pp-dialog small { color:var(--app-muted); font-size:12px; }
 .pp-choice { display:flex; gap:10px; align-items:center; }
 .pp-choice label { flex:1; min-width:0; }
-.pp-dialog .pp-choice button { border-color:transparent; background:transparent; color:var(--app-primary-hover); }
-.pp-dialog .pp-choice button:hover { border-color:var(--app-border); }
-.pp-dialog .pp-choice:has([data-person=quick-edit]) { gap:4px; }
-.pp-dialog .pp-choice:has([data-person=quick-edit]) label {
-    display:grid; grid-template-columns:16px 30px minmax(0,1fr); column-gap:10px; row-gap:0;
-}
-.pp-dialog .pp-choice:has([data-person=quick-edit]) small { grid-column:3; margin:0; }
-.pp-dialog .pp-choice:has([data-person=quick-edit]) small:empty { display:none; }
-.pp-dialog .pp-choice:has([data-person=quick-edit]) label:has(small:empty) .pp-name { grid-row:1 / span 2; }
-.pp-dialog .pp-choice:has([data-person=quick-edit]) :is(input,.pp-icon) { grid-row:1 / span 2; }
-.pp-dialog .pp-choice .pp-shortcut { width:44px; height:44px; flex:none; color:var(--app-muted); }
-.pp-dialog .pp-choice [data-person=use] { min-width:44px; min-height:44px; flex:none; }
 .pp-dialog .pp-shortcut svg { width:18px; height:18px; stroke:currentColor; stroke-width:1.8; fill:none; stroke-linejoin:round; stroke-linecap:round; }
-.pp-dialog .pp-choice button:is(:hover,:focus-visible) { color:var(--app-primary-hover); background:var(--app-surface-soft); }
-.pp-dialog .pp-choice button:active { background:var(--app-border); }
 .pp-dialog button:focus-visible { outline:2px solid var(--app-primary-hover); outline-offset:1px; }
 .pp-dialog [data-person=rules] { color:var(--app-primary-hover); min-height:44px; }
 .pp-dialog.pp-rules {
@@ -78,20 +64,7 @@
 @media(max-width:480px) {
     .pp-dialog header,.pp-dialog footer,.pp-dialog .pp-body { padding:12px 14px; }
     .pp-dialog fieldset { padding:8px; }
-    .pp-dialog .pp-choice:has([data-person=quick-edit]) label { column-gap:7px; padding-inline:0; }
-    .pp-dialog .pp-choice [data-person=use] { padding-inline:5px; }
-    .pp-dialog .pp-choice:has([data-person=quick-edit]) { gap:0; }
     .pp-dialog form .pp-body input[type=text] { font-size:16px; }
-}
-@media(max-width:389px) {
-    .pp-dialog:has(.pp-shortcut) { max-width:calc(100% - 12px); }
-    .pp-dialog:has(.pp-shortcut) .pp-body { padding-inline:10px; }
-    .pp-dialog:has(.pp-shortcut) fieldset > .pp-person {
-        display:grid; grid-template-columns:16px 1fr; gap:0 7px; padding-inline:0;
-    }
-    .pp-dialog:has(.pp-shortcut) fieldset > .pp-person small { grid-column:2; margin:0; }
-    .pp-dialog .pp-choice:has([data-person=quick-edit]) label { grid-template-columns:16px 24px minmax(0,1fr); column-gap:5px; }
-    .pp-dialog .pp-choice:has(.pp-shortcut) .pp-icon { width:24px; height:24px; font-size:12px; }
 }
 .pp-person small { margin-left:auto; }
 .pp-dialog p { margin:0 0 12px; }
@@ -100,6 +73,91 @@
 .pp-dialog button.pp-primary { background:var(--app-primary); color:light-dark(white,#061711); font-weight:700; }
 .pp-dialog [role=alert]:not(:empty) { padding:10px 20px; color:var(--app-text); border-left:4px solid #df9e18; }
 .pp-dialog a { color:var(--app-primary-hover); }
+
+/* Shopping for shares its dialog with the editor, list settings and label scanner. */
+.pp-dialog:has(.pp-picker) {
+    width:min(560px,calc(100vw - 24px)); max-width:none; max-height:calc(100dvh - 28px);
+    background:var(--shop-panel); border:var(--shop-line); border-radius:12px; text-align:left;
+}
+.pp-dialog .pp-picker {
+    --picker-pad:18px;
+    --picker-gap:10px;
+    --picker-avatar:32px;
+    max-height:calc(100dvh - 30px); color:var(--nav-label);
+}
+.pp-picker :is(header,footer) { flex:none; padding:10px var(--picker-pad); }
+.pp-picker header { background:var(--nav-control); border-bottom:var(--shop-line); padding:8px 10px 8px var(--picker-pad); }
+.pp-picker h2 {
+    display:flex; align-items:center; gap:10px; color:var(--app-text-strong);
+    font-size:1.2rem; font-weight:650; line-height:1.25; letter-spacing:-.02em;
+}
+.pp-picker .app-icon-svg { flex:none; width:19px; height:19px; color:var(--app-muted); }
+.pp-picker h2 svg.app-icon-svg { width:21px; height:21px; }
+.pp-picker header button svg.app-icon-svg { color:inherit; }
+.pp-picker .pp-body { min-height:0; padding:14px var(--picker-pad) 10px; overscroll-behavior:contain; scrollbar-width:thin; }
+.pp-picker .pp-body > p { color:var(--app-muted); font-size:.875rem; margin:0 0 8px; }
+.pp-picker .pp-body > .pp-warning { color:var(--shop-warning); margin:8px 0; font-weight:500; }
+.pp-picker fieldset { margin:0; padding:0; border:0; gap:2px; grid-template-columns:minmax(0,1fr); }
+.pp-picker .pp-choice { gap:4px; padding-right:4px; border-radius:9px; }
+.pp-picker .pp-person {
+    display:grid; grid-template-columns:18px var(--picker-avatar) minmax(0,1fr);
+    gap:0 var(--picker-gap); min-height:44px; padding:8px var(--picker-gap);
+    color:var(--app-text-strong); font-size:.96rem; font-weight:600; line-height:1.35;
+}
+.pp-picker .pp-person input[type=checkbox] { width:18px; height:18px; cursor:pointer; }
+.pp-picker .pp-person :is(input,.pp-icon) { grid-row:1 / span 2; }
+.pp-picker .pp-person small { grid-column:3; margin:0; font-size:.82rem; line-height:1.4; font-weight:400; }
+.pp-picker .pp-person small:empty { display:none; }
+.pp-picker .pp-person:has(small:empty) .pp-name { grid-row:1 / span 2; }
+.pp-picker fieldset > .pp-person { grid-template-columns:18px minmax(0,1fr); border-radius:9px; }
+.pp-picker fieldset > .pp-person small { grid-column:2; }
+.pp-picker .pp-icon {
+    width:var(--picker-avatar); min-height:var(--picker-avatar); height:auto; font-size:.85rem;
+    color:var(--nav-label); background:var(--nav-control);
+}
+.pp-picker :is(.pp-choice,fieldset > .pp-person):has(input:checked:enabled) { background:var(--nav-control); }
+.pp-picker .pp-choice:has(:checked:enabled) .pp-icon { background:var(--nav-selected); color:var(--app-primary-hover); }
+.pp-picker .pp-person:has(:disabled), .pp-picker .pp-person input:disabled { cursor:default; color:var(--app-muted); }
+.pp-picker :is(.pp-choice,fieldset > .pp-person):has(input:enabled):hover { background:var(--nav-hover); }
+.pp-picker .pp-actions {
+    display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:2px 8px;
+    margin-top:10px; border-top:var(--shop-line); padding:8px 0 0;
+}
+.pp-dialog .pp-picker button {
+    flex:none; min-width:44px; min-height:44px; padding:8px 12px; border:0; border-radius:9px;
+    font-size:.9rem; font-weight:500; color:var(--nav-label); background:transparent;
+}
+.pp-picker .pp-actions button { justify-content:flex-start; text-align:left; padding-inline:var(--picker-gap); gap:10px; }
+.pp-picker header button, .pp-picker .pp-choice button { padding:4px; }
+.pp-picker .pp-choice .pp-shortcut { color:var(--app-muted); }
+.pp-picker .pp-choice [data-person=use] { padding-inline:9px; font-size:.875rem; }
+.pp-dialog .pp-picker button:is(:hover,:focus-visible) { background:var(--nav-hover); color:var(--app-text-strong); }
+.pp-dialog .pp-picker button:active { background:var(--app-border); }
+.pp-picker footer { border-top:var(--shop-line); }
+.pp-picker footer button.pp-primary { padding-inline:18px; background:var(--shop-fill); color:#032018; font-weight:650; }
+.pp-picker footer button.pp-primary:is(:hover,:focus-visible) { background:#36f6b2; color:#032018; }
+.pp-picker :is(button,input):focus-visible { outline:2px solid var(--app-focus); outline-offset:1px; }
+.pp-picker [role=alert]:not(:empty) { padding:8px var(--picker-pad); max-height:22dvh; overflow:auto; overflow-wrap:anywhere; }
+@media(max-width:520px) {
+    .pp-dialog .pp-picker { --picker-pad:12px; --picker-gap:7px; --picker-avatar:28px; }
+    .pp-picker h2 { font-size:1.08rem; gap:8px; }
+    .pp-picker .pp-choice { gap:0; }
+    .pp-picker .pp-choice [data-person=use] { padding-inline:5px; }
+    .pp-picker .pp-actions button { gap:7px; font-size:.875rem; }
+}
+@media(max-width:360px) {
+    .pp-dialog .pp-picker { --picker-pad:8px; --picker-gap:5px; --picker-avatar:24px; }
+    .pp-picker .pp-choice { padding-right:0; }
+    .pp-picker .pp-person { font-size:.9rem; }
+    .pp-picker .pp-actions { column-gap:2px; }
+    .pp-picker .pp-actions button { gap:5px; font-size:.82rem; }
+    .pp-picker .pp-actions .app-icon-svg { width:17px; height:17px; }
+}
+@media(max-height:600px) {
+    .pp-picker :is(header,footer) { padding-block:5px; }
+    .pp-picker .pp-body { padding-block:8px; }
+    .pp-picker .pp-person { padding-block:5px; }
+}
 
 /* Scan Barcode shares the profile dialog. Keep the other profile forms independent. */
 .pp-dialog:has(.pp-barcode) {

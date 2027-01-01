@@ -40,8 +40,21 @@
                 <ul>${overlaps.map(r=>`<li><b>${esc(r.recipe)}</b> · ${esc(r.reason)}<br>${esc(r.dishes.join(', '))}</li>`).join('')}</ul>`:''}
             </div></details>`;
     }
+    // Ingredient rows are editable separately even when they share a purchase.
+    function countSummary(ingredients, items, packages=0) {
+        const label = (n, noun) => n+' '+noun+(n===1?'':'s');
+        const shopping = label(items,'shopping item');
+        if (!Number.isInteger(ingredients)) return shopping;
+        const source = label(ingredients,'ingredient')+(packages?' + '+label(packages,'package'):'');
+        return source+(ingredients+packages>items?' combined into ':' · ')+shopping;
+    }
+    function reviewLabel(count) {
+        return 'Review quantities · Needs attention ('+count+')';
+    }
     function switcher(list, rows, drawer=false) {
         const count = rows.filter(row=>['partial','review'].includes(row.primary?.status)).length;
+        // Combined rows point to editable ingredients without a quantity ID of their own.
+        const reviewable = rows.some(row=>row.quantity_version || (row.positions?.length && row.primary));
         const sparkle = document.querySelector('#shopIcons')?.content.querySelector('[data-icon=sparkles]')?.innerHTML || '';
         const selected = mode(list);
         const buttons = ['Combined','Detailed'].map(label=>{
@@ -61,8 +74,8 @@
         const quantities=`
             ${list==='current'?`<button type="button" class="st-fix-units" data-shop="repair-links">
                 Repair missing recipe links${repairCount?' ('+repairCount+')':''}</button>`:''}
-            <button type="button" class="st-estimate" data-estimate="bulk" aria-controls="shoppingReview" ${rows.some(row=>row.quantity_version)?'':'hidden'}>
-            ${sparkle}<span>Review quantities (${count})</span></button>
+            <button type="button" class="st-estimate" data-estimate="bulk" aria-controls="shoppingReview" ${reviewable?'':'hidden'}>
+            ${sparkle}<span>${reviewLabel(count)}</span></button>
             <button type="button" class="st-fix-units" data-estimate="units" aria-controls="shoppingReview">Fix missing units</button>`;
         if (drawer) return `<div class="st-actions">${modes}
             <details class="le-tools" ${sessionStorage.getItem('shop-tools:'+viewer)==='open'?'open':''}>
@@ -460,7 +473,7 @@
             ${checks.map(c=>`<strong>${esc(c.recipe)}</strong><ul>${c.details.map(line=>`<li>${esc(line)}</li>`).join('')}</ul>`).join('')}
         </details>`;
     }
-    window.ShoppingTotals = {mountCurrent, switcher, breakdown, saved, stream, status, esc, references, recipeChecks,
+    window.ShoppingTotals = {mountCurrent, switcher, breakdown, saved, stream, status, esc, references, recipeChecks, countSummary, reviewLabel,
         recipeUrl, sourceLink, sourceNotes, previousRecipes, withRecipeReferences};
     mountCurrent();
 })();

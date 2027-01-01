@@ -59,8 +59,11 @@ const {cookie,previewFiles}=JSON.parse(fs.readFileSync(0,'utf8'));
             if (output) await tab.screenshot({path:path.join(output,engine+'-original-'+name+'.png')});
             return {tab,viewer};
         };
-        const checkSynced=async ({viewer},row,count=1)=>{
+        const checkSynced=async ({tab,viewer},row,count=1)=>{
             const id=await row.getAttribute('data-purchase');
+            // A different occurrence of the same item can already be highlighted.
+            await tab.waitForFunction(id=>new URL(document.querySelector('main.ph-original header a').href)
+                .searchParams.get('line')===id,id,{timeout:10000});
             const mark=viewer.locator('[data-receipt-item="'+id+'"] mark');
             await mark.waitFor({timeout:10000});
             assert.equal(await viewer.locator('.ph-paper mark').count(),count);
@@ -68,8 +71,6 @@ const {cookie,previewFiles}=JSON.parse(fs.readFileSync(0,'utf8'));
                 const box=el.closest('.ph-paper').getBoundingClientRect(), rect=el.getBoundingClientRect();
                 return rect.top>=Math.max(0,box.top) && rect.bottom<=Math.min(innerHeight,box.bottom);
             }));
-            const destination=await viewer.getByRole('link',{name:'View trip'}).getAttribute('href');
-            assert.equal(new URL(destination,base).searchParams.get('line'),id);
         };
         const storeMatch=view.locator('.sp-stores [aria-current=true]');
         const checkBreakdown=async (receiptLine,name)=>{
@@ -219,9 +220,42 @@ const {cookie,previewFiles}=JSON.parse(fs.readFileSync(0,'utf8'));
             await pdf.viewer.getByRole('button',{name:'Next receipt page'}).click();
             await checkBeans(2,2);
             if (output) await pdf.tab.screenshot({path:path.join(output,engine+'-recorded-prices-pdf.png')});
+            const lastBeanId=await pdf.viewer.getByRole('button',{name:/Show Green beans/}).last().getAttribute('data-receipt-item');
             await pdf.viewer.getByRole('button',{name:'Previous receipt page'}).click();
             await checkBeans(1,1);
-            await mode('trips');
+            // The PDF contributes three purchases and the June 3 text receipt contributes one.
+            const firstBean=pdf.viewer.getByRole('button',{name:/Show Green beans/});
+            await firstBean.click();
+            assert.equal(await detail.locator('.ph-visit[aria-current=true]').getAttribute('data-id'),
+                await firstBean.getAttribute('data-receipt-item'));
+            assert.equal(await detail.locator('.ph-records small').innerText(),'4 matches');
+            assert.equal(await detail.locator('.ph-visit').evaluateAll(rows=>
+                rows.filter(row=>getComputedStyle(row).boxShadow!=='none').length),4);
+            await snap('pdf-to-price-purchases');
+            // A purchase jumps to its own occurrence on page two and keeps all three matches.
+            await detail.locator('.ph-visit[data-id="'+lastBeanId+'"]').press('Enter');
+            const lastBean=rows.filter({hasText:'Green beans'}).last();
+            await checkSynced(pdf,lastBean,2);
+            await checkBeans(2,2,1);
+            assert.match(await pdf.viewer.locator('.ph-original-hint').innerText(),/Price history.*Green beans/);
+            assert.ok(await lastBean.evaluate(el=>document.activeElement===el));
+            if (output) await pdf.tab.screenshot({path:path.join(output,engine+'-price-transaction-all-pdf.png')});
+            await pdf.viewer.getByRole('button',{name:'Previous receipt page'}).click();
+            await checkBeans(1,1);
+            await tea.click();
+            await checkSynced(pdf,tea);
+            // Trips follows the clicked occurrence while retaining matches on other PDF pages.
+            await lastBean.click();
+            await checkSynced(pdf,lastBean,2);
+            await checkBeans(2,2,1);
+            assert.match(await pdf.viewer.locator('.ph-original-hint').innerText(),/Trips.*Green beans/);
+            await receiptMark.waitFor();
+            assert.equal(await receiptMark.count(),1);
+            assert.equal(await receiptMark.evaluate(el=>el.parentElement.dataset.receiptItem),
+                await lastBean.getAttribute('data-purchase'));
+            if (output) await pdf.tab.screenshot({path:path.join(output,engine+'-trips-all-pdf.png')});
+            await pdf.viewer.getByRole('button',{name:'Previous receipt page'}).click();
+            await checkBeans(1,1);
             await tea.click();
             await checkSynced(pdf,tea);
             let textReceipt;
@@ -370,13 +404,17 @@ const {cookie,previewFiles}=JSON.parse(fs.readFileSync(0,'utf8'));
         await repeated.tab.setViewportSize({width:480,height:410});
         await page.bringToFront();
         await rows.last().click();
-        await checkSynced(repeated,rows.last());
+        await checkSynced(repeated,rows.last(),12);
         assert.ok(await repeated.viewer.locator('.ph-paper').evaluate(el=>el.scrollTop>0));
+        assert.match(await repeated.viewer.locator('.ph-original-hint').innerText(),/Trips.*Tuna.*12 matches/);
+        assert.equal(await receiptMark.count(),1);
+        assert.equal(await occurrence(),11);
+        if (output) await repeated.tab.screenshot({path:path.join(output,engine+'-trips-all-text.png')});
         assert.match(await linked.viewer.locator('mark').innerText(),/Apples\s+4\.00/);
         assert.equal(context.pages().length,3);
         await linked.tab.close();
         await rows.first().press('Enter');
-        await checkSynced(repeated,rows.first());
+        await checkSynced(repeated,rows.first(),12);
         assert.equal(await repeated.viewer.locator('.ph-paper').evaluate(el=>el.scrollTop),0);
         await trips.filter({hasText:'$11.50'}).click();
         await repeated.viewer.locator('[data-receipt-item]').last().click();
@@ -488,8 +526,8 @@ const {cookie,previewFiles}=JSON.parse(fs.readFileSync(0,'utf8'));
         assert.ok(await receiptMark.evaluate(receiptInView));
         await snap('category-repeat');
         await rows.nth(9).click();
-        await cans.last().locator('mark').waitFor({state:'hidden'});
-        await checkSynced(canned,rows.nth(9));
+        await checkSynced(canned,rows.nth(9),12);
+        assert.match(await canned.viewer.locator('.ph-original-hint').innerText(),/Trips.*12 matches/);
         await canned.tab.close();
         assert.equal(await occurrence(),9);
         assert.ok(await receiptMark.evaluate(receiptInView));

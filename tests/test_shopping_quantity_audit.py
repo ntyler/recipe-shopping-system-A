@@ -122,3 +122,87 @@ def test_transport_records_model_usage(monkeypatch):
     meter = audit.Meter("unique", True)
     assert ai._request([dict(id="v0")], system=audit.VERIFY, action=audit.deep.ACTION, meter=meter) == []
     assert meter.summary() == dict(sent=1, requests=1, records=1, tokens=113, models=["mock"], cost=None)
+
+def check(name, display, *parts):
+    sources = [dict(quantity=p[0], preparation=p[1] if len(p) > 1 else "") for p in parts]
+    return audit.math_checks.calculate(dict(name=name, sources=sources), dict(display=display))
+
+
+@pytest.mark.parametrize("name,saved,parts,kind,term", [
+    ("cilantro", "7 bunches", [("5.875 cups", "chopped"), ("10 tbsp", "chopped")], "purchase", "19½ oz"),
+    ("ginger", "3 oz", [("10 tsp", "grated"), ("5 tbsp", "grated"), ("1 tbsp", "sliced")],
+     "conversion", "8⅓ tbsp grated"),
+    ("ají amarillo pepper", "12", [("11 each", "seeded and sliced"), ("1 tbsp", "minced")],
+     "purchase", "one extra"),
+    ("ají amarillo pepper", "11", [("11 each", "seeded and sliced"), ("1 tbsp", "minced")],
+     "conversion", "one extra"),
+    ("sweetened condensed milk", "2 cans", [("1 can", "14 oz"), ("3/4 cup",)], "purchase", "630 g"),
+    ("evaporated milk", "8 cups", [("1 can", "12 fl oz"), ("6.5 cups",)], "exact", "8 cups"),
+    ("rice", "⅚ cup", [("0.33 cup", "dry"), ("1/2 cup", "uncooked")], "rounding", "0.83 cup"),
+    ("rice", "⅚ cup", [("0.30 cup", "dry"), ("1/2 cup", "dry")], "difference", "differs"),
+    ("white rice", "7⅙ cups", [("1/2 cup", "dry"), ("4 cups", "cooked, promptly chilled and refrigerated"),
+                                ("16 cups", "cooked")], "purchase", "20 cups cooked ÷ 3"),
+    ("white rice", "7⅙ cups", [("1/2 cup",), ("20 cups", "cooked")], "conversion", "Confirm"),
+    ("unsalted butter", "≈ 627 g", [("2 cups", "softened"), ("175 g",)], "exact", "226 g/cup"),
+    ("lime juice", "6 cups + 8 tbsp + 2 tsp", [("6 cups",), ("26 tsp",)], "exact", "314 tsp"),
+    ("beef", "1 lb + 1 oz", [("17 oz",)], "exact", "17 oz"),
+])
+def test_preparation_arithmetic(name, saved, parts, kind, term):
+    result = check(name, saved, *parts)
+    assert result["kind"] == kind and term in result["reason"]
+
+
+def test_incompatible_measures_have_no_automatic_equivalence():
+    assert check("sweetened condensed milk", "2 cans", ("1 can", "14 fl oz"), ("3/4 cup",)) is None
+    assert check("evaporated milk", "8 cups", ("1 can", "12 oz"), ("6.5 cups",)) is None
+    assert check("ground ginger", "3 oz", ("9 tbsp", "grated")) is None
+    assert check("ají amarillo paste", "12", ("11 each",), ("1 tbsp", "minced")) is None
+    assert check("cilantro", "7 bunches", ("6.5 cups", "leaves")) is None
+
+
+def test_ai_arithmetic_conflicts_do_not_hide_real_discrepancies(cart, monkeypatch):
+    rows, body = cart
+    forgotten = list(rows)[-1]
+    for group in (body["groups"], body["versions"]):
+        del group[forgotten]
+    def respond(batch, *, meter, **kw):
+        meter.start(batch, "mock")
+        return [dict(id="v0", verdict="difference", reason="Mistaken arithmetic."),
+                dict(id="v1", verdict="match", reason="Mistaken agreement.")]
+    monkeypatch.setattr(ai, "_request", respond)
+    reply = est.handle("guest", body)
+    correct, wrong = reply["checks"].values()
+    assert correct["kind"] == "calculated" and correct["model"]["kind"] == "difference"
+    assert wrong["kind"] == "difference" and wrong["model"]["kind"] == "verified"
+    assert "3 cups" in wrong["reason"] and not reply["proposals"]
+
+
+def test_only_safe_forms_and_shared_requirements(monkeypatch):
+    def row(name, amount, form=""):
+        return dict(name=name, primary=dict(display=amount, status="exact"), sources=[
+            dict(quantity=amount, url="https://example.org/hidden", preparation=form, label="Private title")])
+    rows = [row("cilantro", "6.5 cups", "chopped"), row("Cilantro leaves", "3 cups"),
+            row("rice", "1 cup", "dry"), row("cooked rice", "6 cups"), row("white rice", "2 cups", "dry")]
+    before = deepcopy(rows)
+    audit.math_checks.annotate(rows, [], {}, False)
+    assert rows[0]["_shared"] == rows[1]["_shared"]
+    assert "6½ cups chopped plus 3 cups leaves" in rows[1]["_shared"]
+    assert "3 cups dry in total" in rows[2]["_shared"] == rows[3]["_shared"]
+    assert "_shared" not in rows[4]
+    assert [r["sources"] for r in before] == [r["sources"] for r in rows]
+    audit.math_checks.annotate(before, [], {"cilantro": {"brand": "private"}}, False)
+    assert "_shared" not in before[1]
+    item = row("white rice", "4 cups", "cooked, promptly chilled and refrigerated")
+    item["sources"].append(dict(quantity="1 cup", preparation="sliced https://private.invalid"))
+    payload = audit._payload(0, item, None)
+    assert payload["parts"] == ["4 cups · cooked, promptly chilled and refrigerated", "1 cup"]
+    assert "private" not in str(payload).lower() and "https" not in str(payload)
+
+
+def test_standalone_is_a_choice_even_when_provider_claims_difference():
+    row = dict(name="Bouillon cubes", sources=[dict(quantity="", addition=dict(standalone=True))])
+    local = audit.math_checks.calculate(row, dict(display="1 package"))
+    answer = dict(kind="difference", reason="Guess.")
+    assert audit.math_checks.reconcile(answer, local)["kind"] == "standalone"
+    row["sources"].append(dict(quantity="", url="https://example.org/stock"))
+    assert audit.math_checks.calculate(row, dict(display="1 package")) is None

@@ -133,13 +133,25 @@
     function choose(ids=data.selected) {
         directory?.abort();
         back=null;
-        page("Shopping for",`<p>Choose who you're shopping for. Use the pencil to edit a profile or the heart icon to manage food rules and health.</p>
+        page("Shopping for",`<p>Choose one or more people. Use the pencil to edit a profile or the heart to manage food rules and health.</p>
             ${picker(ids,"",true,true)}
-            <div class="pp-actions">${button("manage","Manage profiles")}${button("create","＋ Add person")}${button("lists","Shopping lists")}${button("barcode","Check label")}</div>
+            <div class="pp-actions">${button("manage","Manage profiles")}${button("create","Add person")}${button("lists","Shopping lists")}${button("barcode","Check label")}</div>
             ${data.lists.current?`<p class="pp-warning">Current list pinned to ${esc(summary(data.lists.current))}. Change this in Shopping lists.</p>`:""}`,
             "Use selection",()=>save({action:"select",people:selected()}));
-        for (const el of dialog.querySelectorAll('[data-person=use]'))
+        find("form").classList.add("pp-picker");
+        find("legend").classList.add("sr-only");
+        const icons=document.getElementById("shopIcons").content;
+        const icon=key=>icons.querySelector(`[data-icon="${key}"] svg`).cloneNode(true);
+        find("#ppTitle").prepend(icon("users"));
+        const close=find("header button");
+        close.setAttribute("aria-label","Close");
+        close.replaceChildren(icon("x"));
+        for (const [action,key] of Object.entries({manage:"settings",create:"user-plus",lists:"shopping-cart",barcode:"barcode"}))
+            find(`[data-person="${action}"]`).prepend(icon(key));
+        for (const el of dialog.querySelectorAll('[data-person=use]')) {
             el.setAttribute("aria-label","Shop only for "+name(el.dataset.id));
+            el.title=el.getAttribute("aria-label");
+        }
     }
     function startEditing(id,origin) {
         if (!active().some(p=>p.id===id)) return;

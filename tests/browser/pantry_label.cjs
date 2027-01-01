@@ -123,10 +123,12 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         await page.goto(base+'/cookbooks');
         assert.match(await page.title(),/Cookbooks/i);
         const picker = page.getByRole('dialog',{name:'Scan products',exact:true});
-        const rulesButton = scope => scope.getByRole('button',{name:'Use camera to verify rules'});
+        const rulesButton = scope => scope.getByRole('button',{name:'Scan Product',exact:true});
         await page.locator('.app-sidebar [data-shop=scan]').click();
         const search = picker.getByRole('searchbox');
         await search.waitFor();
+        assert(await rulesButton(picker).locator('svg').isVisible());
+        assert.equal(await rulesButton(picker).getAttribute('aria-describedby'),'shopScanNotice');
         await shot('rules-picker');
         await search.fill('unmatched recipe');
         await picker.getByText(/No matching recipes/).waitFor();
@@ -189,6 +191,8 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         await page.locator('[data-app-mobile-nav-drawer] [data-shop=scan]').tap();
         const mobilePicker = page.locator('.shop-scan-picker[open]');
         await mobilePicker.getByRole('searchbox').waitFor();
+        assert(await rulesButton(mobilePicker).locator('svg').isVisible());
+        assert(await mobilePicker.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
         const commands=mobilePicker.getByRole('checkbox',{name:'Voice commands'});
         assert(!await commands.isChecked());
         await commands.check();
@@ -231,6 +235,17 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
                 ctx.fillStyle='#fff';
                 ctx.fillRect(0,0,900,600);
                 if (side==='ingredients') ctx.drawImage(panel,0,90);
+                if (side==='coffee' || side==='smudge') {
+                    ctx.fillStyle='#552d12';
+                    ctx.fillRect(0,0,900,600);
+                    ctx.fillStyle='#fff';
+                    ctx.font='bold 64px sans-serif';
+                    if (side==='coffee') {
+                        ctx.fillText('COLD BREW',90,175);
+                        ctx.font='42px sans-serif';
+                        ctx.fillText('Ingredients: Water, coffee.',90,250);
+                    } else ctx.fillText('USE BY  ...  /  ...  /  ...',120,480);
+                }
                 if (side==='stamp') {
                     ctx.fillStyle='#194363';
                     ctx.fillRect(0,0,900,600);
@@ -368,9 +383,9 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         await finishSpeech();
         assert.equal(additions.length,1);
         assert.equal(additions[0].postDataJSON().additions[0].name,'Sample Stock Mix');
-        // Reuse an unambiguous stamp from the original package scan.
-        await say('Add to my pantry');
-        await hear('Best by February 29, 2032');
+        // A numeric quantity uses the stamp from the original scan only once.
+        await say('Add 4 of these to my pantry');
+        await hear('Added 4 packages of Sample Stock Mix to your pantry. Best by February 29, 2032');
         assert.equal(uploads.length,2);
         assert.equal(additions.length,2);
         await finishSpeech();
@@ -426,10 +441,71 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         assert.equal(uploads.length,4);
         assert.equal(checks.length,2);
         assert(await page.evaluate(()=>rulesStream.active));
+        // A failed close-up can be replaced by speech, without another photo.
+        await finishSpeech();
+        await say('Next product');
+        await finishSpeech();
+        await page.evaluate(()=>turnPackage('coffee'));
+        await hear('Cold Brew');
+        await finishSpeech();
+        await hear('Move this package out of view');
+        await finishSpeech();
+        await say('Add zero of these to my pantry');
+        await hear('whole number');
+        await finishSpeech();
+        await say('Add three of these to my pantry.');
+        await hear('say the month, day and year');
+        assert.match(await speaking(),/for all 3 packages/);
+        assert.equal(await rules.getByText(/whole number/).count(),0);
+        await finishSpeech();
+        await page.evaluate(()=>turnPackage('smudge'));
+        await hear('The date isn’t clear');
+        await shot('rules-dictate');
+        await finishSpeech();
+        for (const invalid of ['February 29th, 2031','04/06/2032','March 14','June eighth twenty eight']) {
+            await say(invalid);
+            await hear('full year');
+            await finishSpeech();
+        }
+        await say('It expires on March twenty-first, twenty thirty-two.');
+        await hear('Expires March 21, 2032');
+        await finishSpeech();
+        await say('Repeat that');
+        await hear('Expires March 21, 2032');
+        await finishSpeech();
+        await say('No');
+        await hear('Show the expiration date');
+        await finishSpeech();
+        await say('Best by May third two thousand and thirty two');
+        await hear('Best by May 3, 2032');
+        await finishSpeech();
+        await say('Use by February 29th, 2032.');
+        await hear('Use by February 29, 2032 for all 3 packages');
+        await finishSpeech();
+        await listening();
+        await rules.getByRole('button',{name:'Save date',exact:true}).waitFor();
+        await shot('rules-confirm-date');
+        await page.evaluate(()=>turnPackage('warnings'));
+        await page.waitForTimeout(1600);
+        await page.evaluate(()=>{ listeners.at(-1).say('yes',false); listeners.at(-1).say('do not save date'); });
+        await page.evaluate(()=>turnPackage('coffee'));
+        assert.equal(additions.length,4);
+        assert.equal(uploads.length,6);
+        await say('Yes.');
+        await hear('Added 3 packages of Cold Brew to your pantry. Use by February 29, 2032.');
+        assert.equal(additions.length,5);
+        assert.equal(checks.length,3);
+        assert(await page.evaluate(()=>rulesStream.active));
+        await finishSpeech();
+        await listening();
+        await shot('rules-saved-date');
+        await say('Add three of these to my pantry');
+        await hear('already added');
+        assert.equal(additions.length,5);
         await rules.getByRole('button',{name:'Done',exact:true}).tap();
         assert.equal(await speaking(),'');
         assert.equal(await page.evaluate(()=>rulesStream.active),false);
-        assert.equal(await rules.locator('textarea').inputValue(),'Water.');
+        assert.equal(await rules.locator('textarea').inputValue(),'Water, coffee.');
         await rules.locator('textarea').fill('Water');
         assert.equal(await rules.locator('[data-check=avoid]').count(),0);
         await rules.getByRole('button',{name:'Check rules'}).tap();
@@ -437,7 +513,7 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         await voice.tap();
         assert.equal(await speaking(),'');
         const beforeMute=await spoken();
-        assert.equal(uploads.length,4);
+        assert.equal(uploads.length,6);
         await rules.getByRole('button',{name:'Back',exact:true}).tap();
         await page.evaluate(()=>turnPackage('blank'));
         assert(await commands.isChecked());
@@ -479,11 +555,11 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         await rules.getByLabel('Remove photo 1').waitFor();
         assert.equal(await page.evaluate(()=>rulesStream.active),false);
         await rules.getByLabel('Remove photo 1').tap();
-        assert.equal(uploads.length,4);
+        assert.equal(uploads.length,6);
         await page.evaluate(()=>Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:undefined}));
         await addPhoto(rules,'Scan with camera',labelPhoto);
         await rules.locator('[data-check=avoid]').filter({hasText:'No Gluten'}).waitFor();
-        assert.equal(uploads.length,5);
+        assert.equal(uploads.length,7);
         assert.deepEqual(await spoken(),beforeMute);
         await voice.tap();
         assert.match(await speaking(),/Rule conflict.*No Gluten/);

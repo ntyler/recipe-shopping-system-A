@@ -22,7 +22,8 @@
     // Review every contribution, including unopened pages and pending rows.
     const reviewRow = r => ({
         name:r.display_name || r.name,hint:r.review_hint,combined:r.combined_quantity,master_ids:r.master_ids,recipe_images:r.recipe_images,id:r.quantity_id,
-        version:r.quantity_version,group:r.quantity_group,primary:r.primary,calculated:r.calculated,totals:r.totals,
+        version:r.quantity_version,group:r.quantity_group,shoppingItem:r.shopping_item_id || r.quantity_id,
+        primary:r.primary,calculated:r.calculated,totals:r.totals,
         combination:r.combination,missingDemand:r.missing_demand,sources:r.sources || []
     });
     const rowsOf = root => root.shoppingRows ? root.shoppingRows.filter(r=>r.quantity_version).map(reviewRow)
@@ -338,7 +339,7 @@
             </div>
             <div class="st-body" id="${id}" ${index===0?'':'hidden'}>
             ${mode==='bulk'?'<p class="st-list-scope">Changes here apply to this list only.</p>':''}
-            ${mode==='bulk'?'<p class="st-verdict" hidden></p><p class="st-review-reason" hidden></p>'+cleanupOptions(row):''}
+            ${mode==='bulk'?'<div class="st-verdict" hidden></div><p class="st-review-reason" hidden></p>'+cleanupOptions(row):''}
             ${window.IngredientLinks?.markup(row.name,row,'link') || ''}
             ${breakdownList(row,groups,id)}
             ${mode==='bulk' && !row.totals.length?'':basis(row,groups)}
@@ -639,7 +640,7 @@
             const button = root.querySelector('.st-estimate');
             if (button) {
                 button.hidden = !rowsOf(root).length;
-                button.querySelector('span').textContent = `Review quantities (${count})`;
+                button.querySelector('span').textContent = window.ShoppingTotals.reviewLabel(count);
             }
             root.scrollTop = scroll;
         });
@@ -802,7 +803,8 @@
             <div class="st-navigation">${trigger('back','← Shopping list')}${trigger('close','×','aria-label="Close panel"')}</div>
             <div class="st-title-row"><h2 id="st-title">${bulk?sparkle+'Review quantities':clear?'Clear shopping total?':'Set shopping quantity'}</h2>
                 ${bulk?trigger('units','Fix missing units'):''}</div>
-            ${bulk?`<div class="st-filters" role="group" aria-label="Review status">
+            ${bulk?`<div class="shop-count-summary"></div>
+                <div class="st-filters" role="group" aria-label="Review status">
                 <button type="button" data-filter="needs">Needs attention</button>
                 <button type="button" data-filter="resolved">Resolved</button></div>
                 <select data-review-scope aria-label="Filter review results" hidden></select>
@@ -810,7 +812,7 @@
                 <div class="st-options st-review-actions">${trigger('quick','Quick review')}${trigger('deep','Deep AI review')}</div>
                 <p data-deep-hint></p>
                 <details class="st-usage" hidden><summary></summary><div></div></details>
-                ${trigger('flag','Next discrepancy','hidden')}${trigger('another','New review','hidden')}
+                ${trigger('flag','Next discrepancy','hidden')}${trigger('yield','Check yield','hidden')}${trigger('another','New review','hidden')}
                 <div class="st-interpret" hidden>${trigger('suggest','AI suggestions','title="Interpret missing ingredient units and quantities with AI"')}<span>Interpret missing units with AI</span></div>
                 <div class="st-options" data-bulk-options hidden>${trigger('select-suggestions','Select suggestions')}
                 ${trigger('deselect','Deselect estimates')}</div>`:''}
@@ -854,6 +856,11 @@
             status('');
         } else renderPanel(rows,mode,s.checks);
         if (clear) return;
+        if (bulk) {
+            const items=new Set(rows.map(row=>row.shoppingItem || row.id)).size;
+            dialog.querySelector('.shop-count-summary').textContent=s.restoring?'':
+                window.ShoppingTotals.countSummary(rows.length,items);
+        }
         const sections=dialog.querySelectorAll('[data-edit-id]');
         const restoreOpen=bulk && (draft.open==='' || rows.some(row=>row.id===draft.open));
         let changed=false;
@@ -921,7 +928,8 @@
         }
     }
     const auditLabels={verified:'AI-verified',estimated:'AI-estimated',calculated:'Calculated',
-        manual:'Manual total',local_review:'Needs review',difference:'AI discrepancy',unsure:'AI uncertain'};
+        manual:'Manual total',local_review:'Needs review',difference:'Quantity discrepancy',unsure:'Needs confirmation',
+        rounding:'Rounding only',purchase:'Purchase estimate',conversion:'Check yield',standalone:'Standalone purchase'};
     function purchaseRows(s) {
         return s.rows.filter(r=>!r.group || r.group[0]===r.id);
     }
@@ -947,18 +955,32 @@
         tag.textContent=auditLabels[check.kind]+(check.combined?' · combined':'');
         const line=check.combined?'Combined '+check.combined+' · '+check.target+' — ':'';
         detail.textContent=line+check.reason+(row.primary.status==='manual'?' Manual total protected.':'');
+        if (check.shared) {
+            const shared=document.createElement('p');
+            shared.textContent=check.shared;
+            detail.append(shared);
+        }
+        if (check.model && check.reason!==check.model.reason) {
+            const raw=document.createElement('details');
+            const summary=document.createElement('summary');
+            const label={verified:'match',difference:'difference',unsure:'unsure'}[check.model.kind];
+            summary.textContent='Original AI response · '+label;
+            raw.append(summary,document.createTextNode(check.model.reason));
+            detail.append(raw);
+        }
     }
-    function flags(s) {
+    function flags(s,kind='difference') {
         return s.rows.filter(r=>{
             const check=s.draft.checks?.[r.id];
-            return check?.run===s.draft.audit?.id && check?.kind==='difference' && check.members[0]===r.id;
+            return check?.run===s.draft.audit?.id && check?.kind===kind && check.members[0]===r.id;
         });
     }
     function drawReceipt(s) {
         const a=s.draft.audit;
         const receipt=dialog.querySelector('.st-usage');
         const next=dialog.querySelector('[data-edit=flag]');
-        next.hidden=true;
+        const yields=dialog.querySelector('[data-edit=yield]');
+        next.hidden=yields.hidden=true;
         receipt.hidden=!a;
         if (!a) return;
         const counts={};
@@ -969,6 +991,11 @@
         const title=(a.paid?'Deep AI':'Quick')+' · '+done+' of '+a.total+' checked';
         const issues=counts.difference||0;
         receipt.querySelector('summary').textContent=title+' · '+issues+' discrepanc'+(issues===1?'y':'ies');
+        if (counts.conversion) {
+            receipt.querySelector('summary').textContent+=' · '+counts.conversion+' to confirm';
+            yields.hidden=!!s.busy;
+            yields.textContent='Check yield ('+counts.conversion+')';
+        }
         const details=receipt.querySelector('div');
         const cost=a.cost===null?'Price unavailable':'$'+a.cost.toFixed(4);
         const labels=Object.entries(counts).map(([k,n])=>n+' '+auditLabels[k].toLowerCase()).join(' · ');
@@ -980,8 +1007,8 @@
         next.hidden=!issues || !!s.busy;
         next.textContent='Next discrepancy ('+issues+')';
     }
-    function nextFlag(s) {
-        const found=flags(s);
+    function nextFlag(s,kind) {
+        const found=flags(s,kind);
         if (!found.length) return;
         remember();
         const row=found[(found.findIndex(r=>r.id===s.draft.open)+1)%found.length];
@@ -1011,7 +1038,8 @@
         const groups=purchaseRows(s);
         all.checked=entire;
         all.disabled=s.busy || !groups.length;
-        all.nextElementSibling.textContent='Review entire shopping list ('+groups.length+')';
+        // Review batches can check two recipe forms independently for one purchase.
+        all.nextElementSibling.textContent='Review entire shopping list';
         const count=reviewQueue(s,true).length;
         const free=reviewQueue(s,false).length;
         const suggest=dialog.querySelector('[data-edit=suggest]');
@@ -1019,7 +1047,8 @@
         suggest.disabled=s.busy;
         deep.hidden=!!s.quick || (!s.deep && !count);
         deep.disabled=s.busy && !s.deep;
-        deep.textContent=s.deep?'Stop AI review':'Deep AI review ('+count+')';
+        const checks=entire && groups.length!==s.rows.length ? (count===1?' check':' checks') : '';
+        deep.textContent=s.deep?'Stop AI review':'Deep AI review ('+count+checks+')';
         quick.hidden=!!s.deep || (!s.quick && !free) || (s.busy && !s.quick);
         quick.disabled=s.busy && !s.quick;
         quick.textContent=s.quick?'Stop quick review':'Quick review';
@@ -1436,6 +1465,7 @@
             if (!s || s.units || s.busy || s.saving || s.restoring || s.refreshSaved || s.list!==list || s.mode!=='bulk') return;
             const next=freshRows(s,rows.filter(row=>row.quantity_id && row.primary));
             if (s.rows.length===next.length && next.every((row,i)=>row.id===s.rows[i].id &&
+                row.shoppingItem===s.rows[i].shoppingItem &&
                 String(row.master_ids)===String(s.rows[i].master_ids) &&
                 JSON.stringify(row.recipe_images)===JSON.stringify(s.rows[i].recipe_images) &&
                 row.version===s.rows[i].version && (row.version || row.primary.display===s.rows[i].primary.display))) return;
@@ -1486,6 +1516,10 @@
         const root=opener.closest('[data-st-list]');
         const mode=opener.dataset.estimate;
         if (mode==='units') return start(root.dataset.stList,mode,[],opener);
+        // A full-list page can contain purchase summaries in place of the
+        // editable rows. Fetch the same ingredient list used by the dock.
+        if (mode==='bulk' && root.shoppingRows?.some(r=>r.positions?.length))
+            return start(root.dataset.stList,mode,[],opener,true);
         const rows=mode==='bulk'?rowsOf(root).sort((a,b)=>reviewRank(a)-reviewRank(b)):[read(opener.closest('.st-group').querySelector('[data-quantity-info]'))];
         if (rows.length) start(root.dataset.stList,mode,rows,opener);
     });
@@ -1582,6 +1616,7 @@
         else if (action==='units') openUnits(session);
         else if (action==='deep' || action==='quick') runReview(session,action==='deep');
         else if (action==='flag') nextFlag(session);
+        else if (action==='yield') nextFlag(session,'conversion');
         else if (action==='another') {
             session.draft.newReview=true;
             reviewTools(session);

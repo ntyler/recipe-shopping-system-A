@@ -140,6 +140,12 @@
     & .pr-card details[open] { grid-column: 2/-1; justify-self: stretch; }
     & .pr-empty { grid-column: 1/-1; text-align: center; padding: 48px 10px; }
     & #aiPantryReceiptReview > [hidden] { display: none; }
+    & .pr-extension {
+        margin-block: 12px; padding: 14px 18px; border-radius: 10px;
+        border-inline-start: 4px solid var(--app-primary); background: var(--shop-selected);
+        line-height: 1.5; overflow-wrap: anywhere;
+    }
+    & .pr-extension p { margin: 4px 0 0; color: var(--muted); }
     & .pr-duplicate {
         display: grid; gap: 10px; padding: 22px;
         background: var(--soft); border: var(--line); border-radius: 12px;
@@ -157,6 +163,9 @@
     & .pr-comparison ul { padding:0; margin:8px 0 0; max-height:200px; overflow:auto; }
     & .pr-comparison li { display:flex; justify-content:space-between; gap:8px; padding:4px 0; border-top:var(--line); }
     & .pr-comparison li span + span { flex:none; font-variant-numeric:tabular-nums; }
+    & .pr-comparison li small { display:inline-block; min-width:3em; margin-right:6px; text-align:center; font-weight:600; border-radius:4px; }
+    & .pr-comparison .pr-skip { color:var(--muted); border:var(--line); }
+    & .pr-comparison .pr-new { color:var(--text); background:var(--shop-selected); }
     & .pr-metadata { grid-template-columns: 1.6fr 1.3fr 1fr 1fr; margin-bottom: 18px; }
     & .pr-metadata p { grid-column: 1 / -1; }
     & .ai-pantry-review-dates { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; }

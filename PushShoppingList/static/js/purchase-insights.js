@@ -216,9 +216,9 @@ window.PurchaseInsights = (()=>{
                     <div><h2 tabindex="-1">${esc(latest.name)}</h2><p>${esc(caption)}</p></div>
                 </header>
                 ${trend(product,index)}
-                <h3 class="ph-records">Purchases</h3>
+                <h3 class="ph-records">Purchases${rows.length>1?`<small>${rows.length} matches</small>`:''}</h3>
                 <div class="ph-visit-columns"><span>Store and date</span><span>Quantity</span><span>Paid</span></div>
-                ${records}`;
+                <div class="ph-visits">${records}</div>`;
         }
         return {frequent,priceButton,priceList,details,trend};
     }

@@ -79,21 +79,26 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
     await click('#shopCart .le-tools summary');
     if (estimates==='entire') {
         await button(drawer,0).click();
-        const all=editor.getByRole('checkbox',{name:'Review entire shopping list (3)'});
+        assert.equal(await editor.locator('.shop-count-summary').innerText(),'4 ingredients · 4 shopping items');
+        const all=editor.getByRole('checkbox',{name:'Review entire shopping list',exact:true});
         await all.check();
         await action(editor,'Quick review');
         const receipt=editor.locator('.st-usage');
-        await receipt.getByText(/Quick · 3 of 3 checked/).waitFor();
+        await receipt.getByText(/Quick · 4 of 4 checked/).waitFor();
         assert.match(await receipt.innerText(),/0 API requests/);
-        await action(editor,'Deep AI review (3)');
-        await receipt.getByText(/Deep AI · 3 of 3 checked · 1 discrepancy/).waitFor();
-        assert.match(await receipt.innerText(),/3 sent to AI · 1 API request/);
+        await action(editor,'Deep AI review (4)');
+        await receipt.getByText(/Deep AI · 4 of 4 checked · 1 discrepancy · 1 to confirm/).waitFor();
+        assert.match(await receipt.innerText(),/4 sent to AI · 1 API request/);
         assert.match(await receipt.innerText(),/321 tokens/);
         assert.equal(await editor.locator('[data-edit=accept],[data-choice]').count(),0);
         assert.equal(await editor.locator('.st-result[data-kind=verified]').count(),2);
         await action(editor,'Next discrepancy (1)');
+        await card('Milk').getByText(/Original AI response · difference/).click();
         await card('Milk').getByText(/Manual total exceeds two cups/).waitFor();
         assert.match(await card('Milk').innerText(),/Manual total protected/);
+        await action(editor,'Check yield (1)');
+        await card('Ginger').getByText(/Actual yield depends/).waitFor();
+        assert.match(await card('Ginger').innerText(),/Manual total protected/);
         assert.ok(await editor.locator('footer button[type=submit]').isDisabled());
         for (const width of [1440,390]) {
             await size(width,width===390?844:900);

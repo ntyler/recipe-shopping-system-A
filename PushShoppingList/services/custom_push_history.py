@@ -56,7 +56,7 @@ def _store(user_id):
             message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'unknown', http_code INTEGER
         )""")
         db.execute("CREATE INDEX IF NOT EXISTS by_summary ON attempts(summary_id, id)")
-        if db.execute("PRAGMA user_version").fetchone()[0] < 9:
+        if db.execute("PRAGMA user_version").fetchone()[0] < 10:
             # Both the scheduler and a settings request can open an existing log on upgrade.
             with db:
                 db.execute("BEGIN IMMEDIATE")
@@ -122,7 +122,15 @@ def _store(user_id):
                         db.execute("ALTER TABLE email_push_attempts ADD COLUMN resend_of INTEGER")
                     db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS one_email_push_resend
                                   ON email_push_attempts(resend_of) WHERE resend_of IS NOT NULL""")
-                    db.execute("PRAGMA user_version = 9")
+                if version < 10:
+                    # A missing deadline can also mean cancelled or interrupted. Mark only
+                    # confirmed final failures, never infer them from pre-upgrade history.
+                    columns = {row["name"] for row in db.execute("PRAGMA table_info(email_push_attempts)")}
+                    if "retry_limit" not in columns:
+                        db.execute("ALTER TABLE email_push_attempts ADD COLUMN retry_limit INTEGER")
+                    db.execute("""CREATE INDEX IF NOT EXISTS exhausted_email_pushes ON email_push_attempts(email_id)
+                                  WHERE retry_limit IS NOT NULL""")
+                    db.execute("PRAGMA user_version = 10")
         yield db
 
 
@@ -374,7 +382,7 @@ def email_push_attempt(user_id, name, title, message, *, item=None):
     """, (item["email_id"] if item else None, name, item["tries"] if item else 0,
           title, message, datetime.now(timezone.utc).isoformat()))
     with email_push_outcome(user_id, row_id):
-        yield
+        yield row_id
 
 
 @contextmanager
@@ -439,6 +447,40 @@ def retry_email_failure_push(user_id, item, due):
         UPDATE email_failure_pushes SET due = ?
         WHERE email_id = ? AND tries = ? AND due IS NULL
     """, (due.astimezone(timezone.utc).isoformat(), item["email_id"], item["tries"] + 1))
+
+
+def mark_final_email_push_failure(user_id, item, attempt_id, retry_limit):
+    """A cancelled queue or an unconfirmed delivery must never generate an alert."""
+    if attempt_id:
+        _write(user_id, """
+            UPDATE email_push_attempts SET retry_limit = ?
+            WHERE id = ? AND email_id = ? AND status = 'failed' AND resend_of IS NULL
+              AND EXISTS (SELECT 1 FROM email_failure_pushes
+                          WHERE email_id = ? AND tries = ? AND due IS NULL)
+        """, (retry_limit, attempt_id, item["email_id"], item["email_id"], item["tries"] + 1))
+
+
+def exhausted_email_pushes(user_id, recipient):
+    """Keep one notice per failed phone alert until it or the underlying email is superseded."""
+    if not (user_data_root(user_id) / "custom-push-history.sqlite3").is_file():
+        return []
+    with _store(user_id) as db:
+        return db.execute("""
+            SELECT failed.id AS failure_id, failed.summary_name, failed.retry_number, failed.retry_limit,
+                   failed.completed_at, failed.reason AS original_reason, p.summary_id,
+                   latest.id AS attempt_id, latest.status, latest.completed_at AS latest_result,
+                   latest.reason, e.recipient = ? AS same_recipient
+            FROM email_push_attempts failed
+            JOIN email_attempts e ON e.id = failed.email_id
+            JOIN attempts p ON p.id = e.push_id
+            JOIN email_push_attempts latest ON latest.id = (
+                SELECT a.id FROM email_push_attempts a WHERE a.email_id = failed.email_id
+                ORDER BY a.id DESC LIMIT 1
+            )
+            WHERE failed.retry_limit IS NOT NULL AND failed.status = 'failed'
+              AND failed.resend_of IS NULL AND latest.status != 'accepted'
+              AND NOT EXISTS (SELECT 1 FROM email_attempts newer WHERE newer.push_id = e.push_id AND newer.id > e.id)
+        """, (recipient,)).fetchall()
 
 
 def exhausted_emails(user_id, recipient):

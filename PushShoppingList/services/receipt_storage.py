@@ -243,6 +243,41 @@ def _attach_photos(draft, record, combined, prepend):
     record.update(combined, photos=photos)
 
 
+def check_transfer(history, parent, part, digests):
+    """Verify the storage plan before crediting any new stock."""
+    for row in (parent, part):
+        finish_cleanup(history, row)
+    if (location(parent) and location(part) and not part.get("discard_after_review")
+            and (location(parent) != location(part) or parent.get("cloud_id") != part.get("cloud_id"))):
+        raise StorageError("Move both originals to the same storage location before continuing.")
+    if location(part) and not part.get("discard_after_review"):
+        if len(_parts(part)) != len(digests):
+            raise StorageError(MISSING)
+        for n, digest in enumerate(digests, 1):
+            try:
+                if sha256(read_original(part, n)).hexdigest() != digest:
+                    raise StorageError("The new receipt photo changed. Cancel this review and upload it again.")
+            except OSError:
+                raise StorageError(MISSING) from None
+
+
+def transfer_photos(parent, part, prepend):
+    """Move only logical references. Keep the purchase ID and all old physical objects."""
+    if not location(part):
+        return
+    if part.get("discard_after_review"):
+        parent["remove_copies"] = _copies(part)
+        return
+    original = dict(part)
+    if location(parent):
+        _attach_photos(parent, original, {}, prepend)
+        original["original_filename"] = f'{len(original["photos"])} receipt photos'
+    for field in ("original_filename", "photos", "stored_path", "cloud_id", "cloud_parts", "original_bytes"):
+        if field in original:
+            parent[field] = original[field]
+    parent.pop("original_removed", None)
+
+
 def append(history, record, *, join=None):
     """Run inside the existing receipt write lock, after parsing but before acknowledging an upload."""
     mode = preferences(history)["mode"]
@@ -379,6 +414,8 @@ def _cleanup_staging(history, now, hours):
 
 
 def cleanup_due(history, now=None):
+    from . import receipt_continuation
+    receipt_continuation.recover(history)
     now = now or datetime.now(timezone.utc)
     settings = preferences(history)
     credits = None
@@ -424,6 +461,8 @@ def overview(history):
 
 
 def change(history, body):
+    from . import receipt_continuation
+    receipt_continuation.recover(history)
     if body.get("revision") != revision(history):
         raise StorageError("Receipt storage changed. Refresh and review your selection.")
     action = body.get("action")

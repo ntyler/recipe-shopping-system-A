@@ -43,10 +43,10 @@ boneless cut in pieces bone from a stewing hen pork about casing removed
 _PACKAGE = re.compile(r"\d{1,4}(?:\.\d+)?\s*(?:fl oz|oz|g|ml|lb|kg|l)")
 
 
-def _form(text):
+def _form(text, *, vocabulary=_FORM_WORDS):
     text = text.strip().lower()
     if len(text) <= 60 and all(_PACKAGE.fullmatch(part.removeprefix("about ")) or
-                               set(re.split(r"[\s-]+", part)) <= _FORM_WORDS
+                               set(re.split(r"[\s-]+", part)) <= vocabulary
                                for part in re.split(r",\s*", text)):
         return text
     return "" if not text else None

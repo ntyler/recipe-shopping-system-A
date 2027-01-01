@@ -8,6 +8,7 @@ from time import perf_counter
 from flask import session
 import pytest
 
+from browser_queue import browser_slot
 from PushShoppingList.services import recipe_edit_service as editor, recipe_url_service
 from PushShoppingList.services import shopping_estimate_ai, recipe_quantity_service
 from test_shopping_estimates import (ENDPOINT, shop, packages, kitchen, studio, wheat_recipe,
@@ -50,6 +51,7 @@ def stage(shop, monkeypatch, count, size, *, browser=False):
 
 
 @pytest.mark.parametrize("count", [9, 36, 72])
+@browser_slot()
 def test_fresh_recipe_preview(shop, monkeypatch, count):
     """Three new Chrome processes per size. Report timings, don't gate CI on host speed."""
     from waitress.server import create_server

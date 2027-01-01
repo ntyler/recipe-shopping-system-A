@@ -227,9 +227,9 @@ def _send_email_failure_pushes(app, uid, now):
         if not custom_push_history.claim_email_failure_push(uid, item):
             continue
         result = accounts.send_email_failure_push(uid, item)
-        if result.get("retryable") and accounts.schedule_email_failure_push_retry(uid, item, now):
+        if result.get("ok") or result.get("skipped"):
             continue
-        if not (result.get("ok") or result.get("skipped")):
+        if not accounts.resolve_failed_email_push(uid, item, result, now):
             app.logger.warning("Could not send the phone alert for a failed summary email.")
 
 

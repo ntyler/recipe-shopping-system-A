@@ -8,6 +8,8 @@ from . import cookbook_service as books
 from . import menu_store_service as store
 from . import menu_version_service as history
 from . import menu_comparison_service as comparison
+from . import menu_schedule as schedule
+from . import menu_schedule_service as schedules
 from .file_lock_service import workspace_write_lock
 from .storage_service import active_user_id
 
@@ -51,6 +53,8 @@ def normalize(book, state):
     if scheduled and scheduled["at"] <= store.utc_now_iso():
         config.pop("scheduled")
         _switch(book, scheduled["target"], scheduled["at"], scheduled["actor"])
+    if config.get("recurring"):
+        schedules.project(book, store.utc_now_iso())
 
 
 def picker_change(book, key, payload):
@@ -58,6 +62,8 @@ def picker_change(book, key, payload):
         return False
     if book["menu_activation"].get("scheduled"):
         raise ValueError("Cancel the scheduled change in Active menu before switching.")
+    if schedules.live(book["menu_activation"]):
+        raise ValueError("Use Switch version for a temporary override, or pause the recurring schedule.")
     target = dict(id=key, mode="auto" if (key or "").startswith("menu:") else "original")
     book["menu_activation"]["current"] = _snapshot(payload,selection(book))
     _switch(book, _snapshot(payload,target),store.utc_now_iso(), active_user_id())
@@ -67,6 +73,8 @@ def picker_change(book, key, payload):
 
 def guard(book, keys):
     state = book.get("menu_activation", {})
+    if any(t["id"] in keys for t in schedule.targets(state.get("recurring", {}))):
+        raise ValueError("Remove the menu from the schedule for " + book["name"] + " first.")
     planned = state.get("scheduled", {}).get("target", {})
     if planned.get("id") in keys:
         raise ValueError("Cancel the scheduled menu for "+book["name"]+" first.")
@@ -122,8 +130,12 @@ def status(book, payload):
     if previous and (previous.get("id") or "").startswith("menu:") and (
             book.get("linked_menu_overrides",{}).get(previous["id"]) is False):
         previous = None
-    return dict(book=book["id"], name=book["name"], active=active, previous=previous,
-                scheduled=dict(at=planned["at"], target=_describe(payload,planned["target"])) if planned else None)
+    record = dict(book=book["id"], name=book["name"], active=active, previous=previous,
+                  scheduled=dict(at=planned["at"], target=_describe(payload,planned["target"])) if planned else None)
+    if state.get("recurring"):
+        record["schedule"] = schedules.publication(state, payload, store.utc_now_iso())
+        record["closed"] = book.get("menu_link") == ""
+    return record
 
 
 def card_states(catalog, payload):
@@ -132,10 +144,26 @@ def card_states(catalog, payload):
         if books.is_unclassified_cookbook(book) or not (book.get("menu_activation") or book.get("menu_link")):
             continue
         record = status(book, payload)
+        rotation = record.get("schedule", {})
         for kind, value in (("active",record["active"]), ("scheduled",(record["scheduled"] or {}).get("target"))):
             if value and (value.get("id") or "").startswith("menu:"):
                 result.setdefault(value["id"], []).append(dict(value, book=book["id"], name=book["name"],
-                    kind=kind, at=record["scheduled"]["at"] if kind=="scheduled" else ""))
+                    kind=kind, at=record["scheduled"]["at"] if kind=="scheduled" else "",
+                    temporary=rotation.get("kind") == "override", refresh=rotation.get("until")))
+        if rotation:
+            plan = book["menu_activation"]["recurring"]
+            upcoming = rotation.get("opening") or rotation.get("next") or {}
+            seen = set()
+            for target in schedule.targets(dict(plan, override=None)):
+                pair = (target["id"], target.get("key") if target["mode"] == "fixed" else "auto")
+                if pair in seen:
+                    continue
+                seen.add(pair)
+                item = _describe(payload, target)
+                if item:
+                    next_at = upcoming.get("at") if (upcoming.get("target") or {}).get("key") == item["key"] else ""
+                    result.setdefault(item["id"], []).append(dict(item, book=book["id"], name=book["name"],
+                        kind="recurring", paused=bool(rotation.get("paused")), at=next_at, refresh=rotation.get("until")))
     return result
 
 
@@ -145,6 +173,7 @@ def timeline(payload, entries):
     events = []
     owners = {r["mid"] for r in entries.values()}
     for book in catalog:
+        events.extend(schedules.timeline(book, entries))
         for n, event in enumerate(book.get("menu_activation",{}).get("events",[])):
             link = event["id"] or ""
             if not link.startswith("menu:") or link[5:] not in owners:
@@ -158,6 +187,8 @@ def timeline(payload, entries):
 
 def restaurant(book, store_data):
     record = status(book,store_data)
+    if record.get("schedule"):
+        record["serverTime"] = store.utc_now_iso()
     active = record["active"]
     if active and (active.get("id") or "").startswith("menu:"):
         mid = active["id"][5:]
@@ -194,6 +225,8 @@ def _date(value):
 
 def merge_choice(payload, book):
     if not book or books.is_unclassified_cookbook(book) or book.get("menu_activation",{}).get("scheduled"):
+        return None
+    if schedules.live(book.get("menu_activation", {})):
         return None
     chosen = _snapshot(payload,selection(book))
     return dict(book=book["id"],name=book["name"],current=chosen,
@@ -277,6 +310,11 @@ def manage(data, *, write=False):
         state = book.setdefault("menu_activation",{})
         action = data.get("action")
         now, actor = store.utc_now_iso(), active_user_id()
+        rotating = schedules.live(state)
+        if state.get("recurring") and action == "schedule":
+            raise ValueError("Use a dated exception for a one-time change to a recurring schedule.")
+        if rotating and action not in ("activate", "clear"):
+            raise ValueError("Use Manage schedule to edit this recurring menu.")
         if action == "cancel":
             plan = state.pop("scheduled",None)
             if not plan:
@@ -298,7 +336,9 @@ def manage(data, *, write=False):
                 target = dict(id="",mode="original")
             else:
                 raise ValueError("Choose a menu action.")
-            if action == "schedule":
+            if rotating:
+                schedules.override(book, target if action == "activate" else None, now, actor, data.get("until"))
+            elif action == "schedule":
                 at = _date(data.get("at"))
                 state["current"] = _snapshot(payload,selection(book))
                 state["scheduled"] = dict(target=target,at=at,actor=actor)

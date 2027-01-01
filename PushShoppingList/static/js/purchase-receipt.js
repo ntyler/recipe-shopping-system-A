@@ -213,7 +213,7 @@ window.PurchaseReceipt = (() => {
                 if (!Number.isInteger(number) || number<1 || !pages?.[number-1]) number=0;
                 const matches=group?targets.filter(row=>group.has(row.item.uid)):
                     targets.filter(row=>row.item.uid===selection && (!number || pdf || row.page===number)).slice(0,1);
-                // Spending identifies a specific occurrence within the group of printed lines.
+                // A specific purchase line takes precedence over the first printed match.
                 const row=matches.find(match=>match.item.uid===selection?.focusId) || matches[0];
                 if (pdf && targets.length) {
                     const requested=number || row?.page || page || 1;

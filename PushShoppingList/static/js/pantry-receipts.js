@@ -67,7 +67,8 @@
         const {node, btn, link} = ctx;
         const panel = node("section", "", "pr-duplicate");
         panel.setAttribute("aria-labelledby", "pr-duplicate-title");
-        const title = node("h3", match.warning);
+        const extension = match.extension;
+        const title = node("h3", extension ? "Additional receipt items detected" : match.warning);
         title.id = "pr-duplicate-title";
         title.tabIndex = -1;
         const continuation = match.kind === "continuation";
@@ -75,7 +76,12 @@
         const message = count ? count + (count === 1 ? " item was previously added" : " items were previously added")
             + " to your Pantry." : "This purchase is already in your history.";
         panel.append(title);
-        if (continuation) {
+        if (extension) {
+            panel.append(node("strong", extension.previous + " previously added · " + extension.skipped +
+                " overlapping lines · " + extension.new_count + " new " + (extension.new_count === 1 ? "item" : "items")),
+                node("p", "Continue this purchase to review only the new items. Your saved receipt stays unchanged until you confirm."));
+            if (extension.check) panel.append(node("p", "Some details differ between photos. Check the overlap before continuing."));
+        } else if (continuation) {
             const where = match.prepend ? "before" : "after";
             panel.append(node("p", match.matching_lines + " product lines overlap. This photo appears to come " +
                 where + " your earlier photos. Combine them to review one receipt and check the repeated lines."),
@@ -83,7 +89,7 @@
         } else {
             panel.append(node("p", message + " Nothing has been added again."));
         }
-        if (match.kind === "fragment") {
+        if (match.kind === "fragment" && !extension) {
             panel.append(node("p", match.matching_lines + " product lines match in order by price and name or barcode. " +
                 "This photo may show only part of the same receipt."));
         } else if (match.kind === "photo") {
@@ -105,8 +111,13 @@
                 const items = node("ul");
                 for (const item of data.items) {
                     const line = node("li");
-                    line.append(node("span", (item.quantity ? item.quantity + " × " : "") + item.name));
+                    const label = node("span", (item.quantity ? item.quantity + " × " : "") + item.name);
+                    if (item.overlap !== undefined) {
+                        label.prepend(node("small", item.overlap ? "Skip" : "New", item.overlap ? "pr-skip" : "pr-new"));
+                    }
+                    line.append(label);
                     if (item.price != null) line.append(node("span", item.price));
+                    else if (extension) line.append(node("span", "No price"));
                     items.append(line);
                 }
                 card.append(items);
@@ -126,8 +137,14 @@
             actions.append(link("View existing purchase", "/purchase-history?purchase=" + encodeURIComponent(match.purchase)));
             if (match.original_id) actions.append(link("View saved receipt", "/pantry/receipts/" +
                 encodeURIComponent(match.original_id) + "/file"));
-            actions.append(btn("Cancel", cancel, "pw-primary"), btn("Import anyway", proceed));
-            panel.append(node("p", "You can review the items first. Confirming them will increase Pantry quantities again."));
+            if (extension) {
+                actions.append(btn("Cancel", cancel), btn("Import anyway", proceed),
+                    btn("Continue existing receipt", () => proceed("extend"), "pw-primary"));
+                panel.append(node("p", "Choose Import anyway only for a separate purchase. It can add the same items again."));
+            } else {
+                actions.append(btn("Cancel", cancel, "pw-primary"), btn("Import anyway", proceed));
+                panel.append(node("p", "You can review the items first. Confirming them will increase Pantry quantities again."));
+            }
         }
         panel.append(actions);
         requestAnimationFrame(() => {
@@ -294,10 +311,14 @@
                 markDirty(false);
                 body.querySelector("#pr-upload .pr-duplicate")?.remove();
                 form.after(duplicatePanel(ctx, match, ctx.close, choice => {
-                    if (match.kind === "continuation") {
+                    if (choice === "extend" && match.extension) {
+                        values.set("photo_choice", "extend-" + match.extension.confirmation);
+                        values.delete("review_confirmation");
+                    } else if (match.kind === "continuation") {
                         values.set("photo_choice", choice + "-" + match.confirmation);
                         values.delete("review_confirmation");
                     } else {
+                        if (values.get("photo_choice")?.startsWith("extend-")) values.delete("photo_choice");
                         values.set("review_confirmation", match.confirmation);
                     }
                     submit(form.getAttribute("action"), values, processed, compare);
@@ -350,6 +371,16 @@
                         return error("Keep at least one receipt item.");
                     submit(overlaps.getAttribute("action"), values, cancel ? undefined : processed);
                 };
+            }
+            const addNew = editor.querySelector("[data-add-new]");
+            if (addNew) {
+                const updateCount = () => {
+                    const n = editor.querySelectorAll("[name=candidate_index]:checked").length;
+                    addNew.textContent = "Add " + n + " new " + (n === 1 ? "item" : "items");
+                    addNew.disabled = n === 0;
+                };
+                editor.addEventListener("change", updateCount);
+                updateCount();
             }
             const purchased = editor.elements.purchase_date;
             let confirmation;
@@ -482,6 +513,9 @@
             }
             if (linked.has(id)) actions.append(btn("Show Items", () => filter({receipt:id})));
             if (record.can_resume) actions.append(btn("Resume Review", () => resume(id), "pw-primary"));
+            if (record.continuation_review_id) {
+                actions.append(btn("Review new items", () => resume(record.continuation_review_id), "pw-primary"));
+            }
             if (record.review_expires_at) {
                 const timer = document.createElement("receipt-review-countdown");
                 timer.setAttribute("datetime", record.review_expires_at);

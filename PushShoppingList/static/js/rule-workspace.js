@@ -305,7 +305,8 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         list.className="fd-list fr-list";
         const empty=Object.values(filters).some(Boolean) || find("[data-hc=filter]").classList.contains("hc-selected")?"No matching rules. Clear filters to see more.":people?.combined?"No active rules. Switch to one person to add a rule.":
             {attention:"No rules need attention.",possible:"No suggestions to review.",linked:"No conditions linked. Choose Add reason on a rule to link one.",
-            preference:"No personal preferences selected. Choose Add reason to set one.",all:"Choose Add rule to get started."}[tab];
+            preference:"No personal preferences selected. Choose Add reason to set one.",
+            all:personal?"Choose Add Food Rule to get started.":"Choose Add rule to get started."}[tab];
         const fields=visibleColumns();
         list.innerHTML=sortHeader(fields)+(ordered(items).map(markup).join("") || `<div class="fd-empty">${empty}</div>`);
         if (list.querySelector(".fr-book")) insights.loadDetails();

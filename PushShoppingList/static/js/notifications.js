@@ -90,11 +90,26 @@
         if (text) summaryStatusTimer = setTimeout(() => summaryStatus(""), 10000);
     }
 
-    async function resendSummary(event, button) {
+    const deliveryActions = {
+        "summary-failure": {
+            icon:"shopping-cart", path:"custom-history", channel:"summary", parameter:"summary_attempt",
+            view:"View notification history", resend:"Resend push",
+            payload:event => ({summary_id:event.summary_id, attempt_id:event.attempt_id})
+        },
+        "summary-email-failure": {
+            icon:"mail", path:"summary-failure-email", channel:"summary-email", parameter:"summary_email",
+            view:"View email", resend:"Resend email", payload:event => ({email_id:event.email_id})
+        },
+        "summary-email-push-failure": {
+            icon:"bell", path:"summary-failure-email/push-history", channel:"summary-email-push", parameter:"summary_email_push",
+            view:"View push about failed email", resend:"Resend phone alert", payload:event => ({attempt_id:event.attempt_id})
+        }
+    };
+
+    async function resendSummary(event, button, action) {
         if (writing || !snapshot || button.disabled) return;
         const email = event.category === "summary-email-failure";
-        const path = email ? "summary-failure-email" : "custom-history";
-        const payload = email ? {email_id:event.email_id} : {summary_id:event.summary_id, attempt_id:event.attempt_id};
+        const payload = action.payload(event);
         const label = button.textContent;
         writing = true;
         ++revision;
@@ -102,7 +117,7 @@
         button.textContent = "Resending…";
         summaryStatus("");
         try {
-            const response = await fetch("/account/notifications/" + path + "/resend?" +
+            const response = await fetch("/account/notifications/" + action.path + "/resend?" +
                 new URLSearchParams({viewer_user_id:viewer}), {
                 method:"POST", cache:"no-store", signal:AbortSignal.timeout(email ? 45000 : 15000),
                 headers:{"Content-Type":"application/json", Accept:"application/json"},
@@ -122,18 +137,18 @@
             writing = false;
             button.disabled = false;
             button.textContent = label;
-            document.dispatchEvent(new CustomEvent(email ? "summary-email:resent" : "summary:resent",
+            document.dispatchEvent(new CustomEvent(action.channel + ":resent",
                 {detail:event.summary_id}));
             changed();
         }
     }
 
-    function summaryFailure(row, link, event) {
-        const email = event.category === "summary-email-failure";
-        const attemptId = email ? event.email_id : event.attempt_id;
+    function summaryFailure(row, link, event, action) {
+        row.classList.add("summary-delivery-failure");
+        const attemptId = event.email_id ?? event.attempt_id;
         const url = new URL(home, location.href);
         url.searchParams.set("summary_history", event.summary_id);
-        url.searchParams.set(email ? "summary_email" : "summary_attempt", attemptId);
+        url.searchParams.set(action.parameter, attemptId);
         url.hash = "settingsNotificationsPanel";
         link.href = url.href;
         link.addEventListener("click", async e => {
@@ -149,23 +164,23 @@
             e.preventDefault();
             if (event.unread) await acknowledge([event.id]);
             close();
-            const open = new CustomEvent(email ? "summary-email:open-history" : "summary:open-history", {
+            const open = new CustomEvent(action.channel + ":open-history", {
                 cancelable:true, detail:{summaryId:event.summary_id, attemptId}
             });
             if (document.dispatchEvent(open)) location.assign(link.href);
         });
         const label = document.createElement("span");
         label.className = "notice-history-link";
-        label.textContent = email ? "View email →" : "View notification history →";
+        label.textContent = action.view + " →";
         row.querySelector(".notice-copy").append(label);
-        if (!email) row.querySelector("[data-notice-source]").textContent = "Spending summary · " + event.reference;
+        if (event.category === "summary-failure") row.querySelector("[data-notice-source]").textContent = "Spending summary · " + event.reference;
         if (event.can_resend) {
             const resend = document.createElement("button");
             resend.type = "button";
             resend.dataset.noticeResend = "";
-            resend.textContent = email ? "Resend email" : "Resend push";
+            resend.textContent = action.resend;
             resend.setAttribute("aria-label", resend.textContent + " for " + event.title);
-            resend.onclick = () => resendSummary(event, resend);
+            resend.onclick = () => resendSummary(event, resend, action);
             row.append(resend);
         }
     }
@@ -187,13 +202,14 @@
         link.href = (page ? "" : home) + "#" + target;
         if (event.category && event.category!=="support") {
             row.dataset.kind = event.category;
-            const symbol = {"summary-email-failure":"mail", "summary-failure":"shopping-cart", meal:"meal", price:"price", budget:"shopping-cart", pantry:"pantry", scan:"camera", pdf:"document", import:"document"}[event.category];
+            const action = deliveryActions[event.category];
+            const symbol = action?.icon || {meal:"meal", price:"price", budget:"shopping-cart", pantry:"pantry", scan:"camera", pdf:"document", import:"document"}[event.category];
             const svg = icons?.querySelector('[data-icon="'+symbol+'"] svg');
             if (svg) row.querySelector(".notice-symbol").replaceChildren(svg.cloneNode(true));
             row.querySelector("[data-notice-source]").textContent = event.reference;
             row.querySelector(".notice-subject").textContent = event.subject;
-            if (event.category === "summary-failure" || event.category === "summary-email-failure") {
-                summaryFailure(row, link, event);
+            if (action) {
+                summaryFailure(row, link, event, action);
             } else if (event.category === "import") {
                 if (event.images || event.recipes) {
                     const actions = document.createElement("div");

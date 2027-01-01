@@ -18,7 +18,8 @@ from PushShoppingList.services.pantry_service import delete_pantry_item
 from PushShoppingList.services.pantry_service import delete_pantry_items
 from PushShoppingList.services.pantry_service import move_pantry_items
 from PushShoppingList.services.pantry_service import generate_pantry_item_image
-from PushShoppingList.services import pantry_receipts, purchase_receipts, receipt_photos
+from PushShoppingList.services import pantry_receipts, purchase_receipts, receipt_photos, receipt_continuation
+from PushShoppingList.services.pantry_service import load_receipt_history
 from PushShoppingList.services.file_lock_service import workspace_write_lock
 from PushShoppingList.services.pantry_service import load_pantry_inventory, save_pantry_inventory, stage_pantry_item
 from PushShoppingList.services.pantry_service import receipt_review, receipt_history_record, receipt_candidate_lifecycle_dates
@@ -407,12 +408,12 @@ def upload_receipt_route():
     workspace = request.headers.get("X-Pantry-Workspace") == "1"
     resumed = False
     try:
-        if photo_choice and len(uploads) != 1:
+        if photo_choice and len(uploads) != 1 and not (uploads and photo_choice.startswith("extend-")):
             raise ValueError("Choose one photo to continue this receipt.")
         if len(uploads) > 1:
             if pasted.strip():
                 return receipt_error("Remove the pasted text to process multiple photos.")
-            result = receipt_photos.save(uploads, review_token=token)
+            result = receipt_photos.save(uploads, review_token=token, photo_choice=photo_choice)
         else:
             result = save_receipt_upload(uploads[0] if uploads else None, pasted, review_token=token,
                                          photo_choice=photo_choice)
@@ -441,7 +442,8 @@ def upload_receipt_route():
     message = ("Resuming your existing receipt review." if resumed else
                "Review the detected purchases before adding them to your pantry.")
     if workspace:
-        duplicate = purchase_receipts.duplicate_import(result["record"])
+        duplicate = (None if result["record"].get("continuation") else
+                     purchase_receipts.duplicate_import(result["record"]))
         return jsonify(ok=True, receipt_id=result["receipt_id"], duplicate=duplicate, resumed=resumed,
                        reviewing_repeat=bool(token and duplicate), message=message)
     pantry_message("success", message)
@@ -466,6 +468,8 @@ def add_receipt_candidates_route():
 
 
 def commit_receipt():
+    history = load_receipt_history()
+    receipt_continuation.recover(history)
     reference = session.get("pantry_receipt_review", {})
     requested = request.form.get("receipt_id")
     if requested and requested != reference.get("receipt_id"):
@@ -514,8 +518,18 @@ def commit_receipt():
         return receipt_error(str(exc))
 
     inventory = load_pantry_inventory()
-    duplicate = purchase_receipts.duplicate_import(
-        receipt_history_record(review["receipt_id"]), inventory=inventory, corrections=metadata)
+    part = next(r for r in history["receipts"] if r["receipt_id"] == review["receipt_id"])
+    source_id, offset = review["receipt_id"], 0
+    if part.get("continuation"):
+        try:
+            source_id, offset, metadata = receipt_continuation.prepare(
+                history, part, inventory, metadata, selected_indexes)
+        except ValueError as exc:
+            return receipt_error(str(exc))
+        duplicate = None
+    else:
+        duplicate = purchase_receipts.duplicate_import(
+            part, records=history["receipts"], inventory=inventory, corrections=metadata)
     if duplicate and (request.form.get("duplicate_confirmation") != duplicate["confirmation"]
                       or request.form.get("confirm_repeat") != "yes"):
         message = duplicate["warning"]
@@ -602,7 +616,7 @@ def commit_receipt():
         result = stage_pantry_item(inventory, {
             "ingredient_name": ingredient_name,
             "product_name": product_name,
-            "receipt_line_key": key(review["receipt_id"], index),
+            "receipt_line_key": key(source_id, offset+index),
             "quantity": candidate.get("quantity") or 1,
             "source": "receipt",
             "purchase_price": candidate.get("line_total"),
@@ -613,7 +627,7 @@ def commit_receipt():
             "confidence": candidate.get("confidence", DEFAULT_CONFIDENCE_BY_SOURCE["receipt"]),
             "notes": receipt_note,
             "storage_location": storage_location,
-            "source_receipt_id": review.get("receipt_id", ""),
+            "source_receipt_id": source_id,
             "source_receipt_line": candidate.get("raw_line", ""),
             **lifecycle_dates,
         }, reference_date=pantry_local_day(), merge_existing=False)
@@ -622,7 +636,10 @@ def commit_receipt():
 
     if added:
         save_pantry_inventory(inventory)
-    update_receipt_history_status(review["receipt_id"], "added", len(added), metadata)
+    if part.get("continuation"):
+        receipt_continuation.finish(history, part)
+    else:
+        update_receipt_history_status(review["receipt_id"], "added", len(added), metadata)
     session.pop("pantry_receipt_review", None)
     noun = "item" if len(added) == 1 else "items"
     pantry_message("success", f"Added {len(added)} {noun} to pantry.")

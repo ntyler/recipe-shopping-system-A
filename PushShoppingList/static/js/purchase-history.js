@@ -65,8 +65,7 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         filter();
         if (id && !panes.hidden) {
             if (mode==='trips') {
-                // A price history visit identifies one receipt line, even for duplicate products.
-                if (focusLine(id) && attachment(current)) window.PurchaseReceipt.syncViewer(current,id);
+                if (focusLine(id) && attachment(current)) syncTripItem(current,id,'Price history');
             } else get('.ph-heading h2')?.focus({preventScroll:true});
         }
     }
@@ -153,7 +152,11 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         }
         visit.setAttribute('aria-current','true');
         visit.focus({preventScroll:true});
-        visit.scrollIntoView({block:'nearest'});
+        // Every row belongs to the selected product. Keep the exact line in view on long lists.
+        const visits=list.querySelector('.ph-visits');
+        const available=list.clientHeight-list.querySelector('.ph-price-heading').offsetHeight;
+        if (visits.offsetHeight<=available) visits.scrollIntoView({block:'nearest'});
+        else visit.scrollIntoView({block:'center'});
         return true;
     }
     function openPurchase(row) {
@@ -170,12 +173,7 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         list.scrollTop=0;
         const {line}=row.dataset;
         showReceipt(line);
-        if (line && attachment(trip)) {
-            const {productKey}=window.PurchaseInsights;
-            const key=productKey(lines.get(line));
-            const ids=trip.keys.filter(id=>productKey(lines.get(id))===key);
-            window.PurchaseReceipt.syncViewer(trip,ids,'Spending',line);
-        }
+        if (line && attachment(trip)) syncTripItem(trip,line,'Spending');
     }
     function showProduct(product,open=false) {
         activeProduct=product;
@@ -439,6 +437,13 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         anchor=null;
         sync();
     }
+    function syncTripItem(trip,id,view) {
+        // Include the entire purchase, even when a search hides some of its lines.
+        const {productKey}=window.PurchaseInsights;
+        const key=productKey(lines.get(id));
+        const ids=trip.keys.filter(uid=>productKey(lines.get(uid))===key);
+        window.PurchaseReceipt.syncViewer(trip,ids,view,id);
+    }
     function syncProductReceipts(product,view) {
         if (!product) return;
         // Send each receipt its matching lines together so they share one scroll target.
@@ -455,7 +460,7 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
     function activateItem(row,event) {
         if (row.dataset.purchase && mode==='trips' && attachment(current) && !event?.shiftKey) {
             showReceipt(row.dataset.purchase);
-            window.PurchaseReceipt.syncViewer(current,row.dataset.purchase);
+            syncTripItem(current,row.dataset.purchase,'Trips');
         } else {
             toggle(row,event);
             if (mode==='frequent' && !event?.shiftKey) {

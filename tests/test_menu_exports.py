@@ -1,6 +1,7 @@
 """An export is a private file, independent of its source menu and log."""
 import os
 from contextlib import closing
+from io import BytesIO
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -108,6 +109,206 @@ def test_uploaded_export_without_a_local_copy(menu_client, rules_app, monkeypatc
 
 def confirm_pdf(client, row):
     return client.delete(row["delete"], json={"confirmed": True, "revision": row["revision"]})
+
+
+def merge_request(rows, name="Dinner menus"):
+    return dict(name=name, sources=[dict(id=row["id"], revision=row["revision"]) for row in rows])
+
+
+def rename_pdf(client, row, name):
+    return client.patch(row["rename"], json=dict(name=name, revision=row["revision"]))
+
+
+def test_rename_export_is_independent_of_menu_and_history(menu_client, rules_app):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        folder = pdf.menu_pdf_storage_dir()
+        target = write_pdf(folder / "Lunch_01.pdf", "green")
+        other = write_pdf(folder / "Lunch_02.pdf", "red")
+        original = target.read_bytes()
+        for path in (target, other):
+            menus.record_menu_pdf_generated("lunch", "Summer lunch", path)
+        before = menus.load_menu_store()
+        cookbooks = books.load_cookbooks()
+    row, sibling = sorted(menu_client.get("/api/menu-exports").json["exports"], key=lambda r: r["filename"])
+    response = rename_pdf(menu_client, row, "  Cafe\u0301 special.PDF  ")
+    assert response.status_code == 200 and response.cache_control.private and response.cache_control.no_store
+    renamed = response.json["export"]
+    assert renamed["revision"] != row["revision"]
+    assert renamed == dict(row, name="Café special", filename="Café special.pdf", revision=renamed["revision"])
+    assert sorted(menu_client.get("/api/menu-exports").json["exports"], key=lambda r: r["filename"]) == [renamed, sibling]
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert dict(menus.load_menu_store(), pdf_exports=before["pdf_exports"]) == before
+        assert books.load_cookbooks() == cookbooks
+        assert target.read_bytes() == original
+    assert rename_pdf(menu_client, row, "Stale edit").status_code == 409
+    assert confirm_pdf(menu_client, row).status_code == 409
+    assert rename_pdf(menu_client, sibling, "CAFÉ SPECIAL").status_code == 409
+    assert menu_client.post("/api/menu-exports?viewer_user_id=user-a",
+                            json=merge_request([renamed, sibling], "Café special")).status_code == 409
+    remove_lunch(menu_client)
+    assert dict(renamed, linked=False) in menu_client.get("/api/menu-exports").json["exports"]
+    for url in [row["download"], row["href"]]:
+        with closing(menu_client.get(url)) as response:
+            assert "Caf%C3%A9%20special.pdf" in response.headers["Content-Disposition"]
+            assert response.data == original
+    assert menu_client.get(row["preview"]).json["preview"]["pages"] == 2
+    again = rename_pdf(menu_client, renamed, "Archived special").json["export"]
+    assert again in menu_client.get("/api/menu-exports").json["exports"]
+    assert confirm_pdf(menu_client, again).json["ok"]
+    assert not target.exists() and other.exists()
+
+
+def test_rename_export_requires_valid_name_current_account_and_file(menu_client, rules_app, monkeypatch):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        path = write_pdf(pdf.menu_pdf_storage_dir() / "Winter_Supper_menu.pdf")
+        write_pdf(path.parent / "Evening.pdf")
+    row = next(r for r in menu_client.get("/api/menu-exports").json["exports"] if r["name"] == "Winter Supper")
+    other = rules_app.test_client()
+    assert rename_pdf(other, row, "Private").status_code == 401
+    with other.session_transaction() as current:
+        current["user_id"] = "user-b"
+    assert rename_pdf(other, row, "Private").status_code == 403
+    assert menu_client.patch(row["rename"], json=dict(name="Missing revision")).status_code == 400
+    for bad in ("", ".pdf", "x" * 101, "A/B", "..\\evil", "NUL", "line\nbreak", None, []):
+        assert rename_pdf(menu_client, row, bad).status_code == 400
+    assert rename_pdf(menu_client, row, "evening").status_code == 409
+    with monkeypatch.context() as patch:
+        def fail(store):
+            raise OSError("Storage unavailable")
+        patch.setattr(exports, "save_menu_store", fail)
+        assert rename_pdf(menu_client, row, "New name").status_code == 503
+    assert row in menu_client.get("/api/menu-exports").json["exports"]
+    updated = rename_pdf(menu_client, row, "New name").json["export"]
+    assert updated in menu_client.get("/api/menu-exports").json["exports"]
+    path.unlink()
+    assert rename_pdf(menu_client, updated, "Missing").status_code == 404
+
+
+def test_rename_cloud_export_keeps_storage_key(menu_client, rules_app, monkeypatch):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        path = write_pdf(pdf.menu_pdf_storage_dir() / "Lunch.pdf")
+        data = path.read_bytes()
+        log = menus.record_menu_pdf_generated("lunch", "Summer lunch", path)
+        menus.update_menu_pdf_log(log["id"], cloudflare_pdf_path="menu-pdfs/Lunch.pdf", status="uploaded")
+        path.unlink()
+    monkeypatch.setattr(exports.r2, "read_pdf_object_bytes",
+                        lambda key, max_bytes: dict(ok=key == "menu-pdfs/Lunch.pdf", bytes=data))
+    row, = menu_client.get("/api/menu-exports").json["exports"]
+    renamed = rename_pdf(menu_client, row, "Patio").json["export"]
+    remove_lunch(menu_client)
+    assert menu_client.get("/api/menu-exports").json["exports"] == [dict(renamed, linked=False)]
+    result = menu_client.get(row["download"])
+    assert result.data == data and "filename=Patio.pdf" in result.headers["Content-Disposition"]
+
+
+def test_saved_merge_is_independent_and_private(menu_client, rules_app, monkeypatch):
+    from pypdf import PdfReader
+
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        folder = pdf.menu_pdf_storage_dir()
+        local = write_pdf(folder / "Lunch.pdf", "green")
+        menus.record_menu_pdf_generated("lunch", "Lunch", local)
+        remote = write_pdf(folder / "Remote.pdf", "blue")
+        contents = remote.read_bytes()
+        log = menus.record_menu_pdf_generated("lunch", "Remote", remote)
+        menus.update_menu_pdf_log(log["id"], cloudflare_pdf_path="menu-pdfs/Remote.pdf", status="uploaded")
+        remote.unlink()
+        before = menus.load_menu_store()
+    monkeypatch.setattr(exports.r2, "read_pdf_object_bytes",
+                        lambda key, max_bytes: dict(ok=key == "menu-pdfs/Remote.pdf", bytes=contents))
+    originals = menu_client.get("/api/menu-exports").json["exports"]
+    url = "/api/menu-exports?viewer_user_id=user-a"
+    result = menu_client.post(url, json=merge_request(originals, "  Café dinner.PDF  "))
+    assert result.status_code == 201 and result.cache_control.private and result.cache_control.no_store
+    saved = result.json["export"]
+    assert saved["filename"] == "Café dinner.pdf" and saved["name"] == "Café dinner"
+    assert not saved["linked"] and not saved["uploaded"] and result.json["pages"] == 4
+    assert saved in menu_client.get("/api/menu-exports").json["exports"]
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        store = menus.load_menu_store()
+        assert dict(store, pdf_exports=before["pdf_exports"]) == before
+    data = menu_client.get(saved["download"]).data
+    assert PdfReader(BytesIO(data)).metadata.title == saved["name"]
+    assert menu_client.post(url, json=merge_request(originals, "CAFÉ DINNER")).status_code == 409
+    other = rules_app.test_client()
+    assert other.post(url, json=merge_request(originals)).status_code == 401
+    with other.session_transaction() as current:
+        current["user_id"] = "user-b"
+    assert other.post(url, json=merge_request(originals)).status_code == 403
+    assert other.post("/api/menu-exports?viewer_user_id=user-b", json=merge_request(originals)).status_code == 409
+    assert other.get(saved["href"]).status_code == 404
+    remove_lunch(menu_client)
+    assert confirm_pdf(menu_client, next(row for row in originals if not row["uploaded"])).json["ok"]
+    assert menu_client.get(saved["preview"]).json["preview"]["pages"] == 4
+    renamed = rename_pdf(menu_client, saved, "Weekend dinner").json["export"]
+    assert renamed["filename"] == "Weekend dinner.pdf" and not renamed["linked"]
+    assert renamed in menu_client.get("/api/menu-exports").json["exports"]
+    with closing(menu_client.get(saved["href"])) as response:
+        assert response.data == data
+    assert confirm_pdf(menu_client, renamed).json["ok"]
+    assert menu_client.get(saved["href"]).status_code == 404
+
+
+def test_save_merge_rejects_invalid_input_and_rolls_back(menu_client, rules_app, monkeypatch):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        folder = pdf.menu_pdf_storage_dir()
+        for name in ("Lunch.pdf", "Dinner.pdf"):
+            write_pdf(folder / name)
+        before = menus.load_menu_store()
+    rows = menu_client.get("/api/menu-exports").json["exports"]
+    url = "/api/menu-exports?viewer_user_id=user-a"
+    for name in (None, "", ".pdf", "../escape", r"..\escape", "CON", "invalid:name", "x" * 101):
+        assert menu_client.post(url, json=merge_request(rows, name)).status_code == 400
+    for selection in ([], rows[:1], [rows[0], rows[0]]):
+        assert menu_client.post(url, json=merge_request(selection)).status_code == 400
+    assert menu_client.post(url, json=merge_request(rows, "lunch")).status_code == 409
+    changed = [dict(rows[0], revision="old"), rows[1]]
+    assert menu_client.post(url, json=merge_request(changed)).status_code == 409
+    with monkeypatch.context() as small:
+        small.setattr(exports, "MAX_MERGE_BYTES", rows[0]["size"] + 1)
+        assert menu_client.post(url, json=merge_request(rows)).status_code == 400
+
+    def fail_write(store):
+        raise OSError("out of space")
+
+    monkeypatch.setattr(exports, "save_menu_store", fail_write)
+    assert menu_client.post(url, json=merge_request(rows)).status_code == 503
+    assert sorted(path.name for path in folder.iterdir()) == ["Dinner.pdf", "Lunch.pdf"]
+    assert menu_client.get("/api/menu-exports").json["exports"] == rows
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert menus.load_menu_store() == before
+
+
+def test_save_merge_checks_sources_again_before_publishing(menu_client, rules_app, monkeypatch):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        folder = pdf.menu_pdf_storage_dir()
+        first = write_pdf(folder / "One.pdf")
+        second = write_pdf(folder / "Two.pdf")
+    rows = menu_client.get("/api/menu-exports").json["exports"]
+    url = "/api/menu-exports?viewer_user_id=user-a"
+    merge = exports._merge_document
+
+    def change_during_merge(*args):
+        document = merge(*args)
+        second.write_bytes(b"%PDF-broken")
+        return document
+
+    with monkeypatch.context() as changed:
+        changed.setattr(exports, "_merge_document", change_during_merge)
+        assert menu_client.post(url, json=merge_request(rows)).status_code == 409
+    rows = menu_client.get("/api/menu-exports").json["exports"]
+    assert menu_client.post(url, json=merge_request(rows)).status_code == 400
+    assert set(folder.iterdir()) == {first, second}
+    assert menu_client.get("/api/menu-exports").json["exports"] == rows
 
 
 def test_delete_one_export_keeps_the_menu_other_exports_and_cookbooks(menu_client, rules_app):
@@ -256,17 +457,76 @@ def test_export_library_in_browser(menu_client, rules_app):
     assert result["errors"] == []
 
 
-def test_bulk_export_actions_in_browser(menu_client, rules_app, tmp_path):
+def rendered_pages(content):
     import pypdfium2 as pdfium
 
-    def pages(content):
-        with closing(pdfium.PdfDocument(content)) as document:
-            result = []
-            for page in document:
-                with closing(page), closing(page.render()) as bitmap:
-                    result.append((page.get_size(), bitmap.to_pil().tobytes()))
-            return result
+    with closing(pdfium.PdfDocument(content)) as document:
+        result = []
+        for page in document:
+            with closing(page), closing(page.render()) as bitmap:
+                result.append((page.get_size(), bitmap.to_pil().tobytes()))
+        return result
 
+
+def test_rename_export_in_browser(menu_client, rules_app, tmp_path):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        folder = pdf.menu_pdf_storage_dir()
+        originals = {}
+        for title, color in (("Evening Specials", "red"), ("Garden Brunch", "green"),
+                             ("Summer Lunch", "yellow"), ("Winter Supper", "blue")):
+            stem = title.replace(" ", "_").removesuffix("_Specials")
+            path = write_pdf(folder / (stem + "_menu.pdf"), color)
+            menus.record_menu_pdf_generated("lunch", title, path)
+            originals[path] = path.read_bytes()
+        before = menus.load_menu_store()
+    archive = tmp_path / "renamed.zip"
+    cookie = menu_client.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).with_name("browser") / "menu_exports_rename.cjs"
+    result = run_browser(rules_app, script.read_text(encoding="utf-8"), {
+        "name": cookie.key, "value": cookie.value, "screens": os.environ.get("EXPORT_PDF_QA"),
+        "archive": str(archive),
+    })
+    assert result["errors"] == []
+    with ZipFile(archive) as files:
+        assert files.namelist() == ["Weekend Dinner.pdf", "Garden_Brunch_menu.pdf"]
+        assert files.read("Weekend Dinner.pdf") == originals[folder / "Evening_menu.pdf"]
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert dict(menus.load_menu_store(), pdf_exports=before["pdf_exports"]) == before
+        assert all(path.read_bytes() == data for path, data in originals.items())
+
+
+def test_save_merged_export_in_browser(menu_client, rules_app):
+    from pypdf import PdfReader
+
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        folder = pdf.menu_pdf_storage_dir()
+        first = write_pdf(folder / "Evening_menu.pdf", "red")
+        menus.record_menu_pdf_generated("lunch", "Evening Specials", first)
+        second = write_pdf(folder / "Garden_Brunch_menu.pdf", "green")
+        third = write_pdf(folder / "Winter_Supper_menu.pdf", "blue")
+        originals = {path: path.read_bytes() for path in (first, second, third)}
+        before = menus.load_menu_store()
+    cookie = menu_client.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).with_name("browser") / "menu_exports_save.cjs"
+    result = run_browser(rules_app, script.read_text(encoding="utf-8"), {
+        "name": cookie.key, "value": cookie.value, "screens": os.environ.get("EXPORT_PDF_QA"),
+    })
+    assert result["errors"] == []
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert dict(menus.load_menu_store(), pdf_exports=before["pdf_exports"]) == before
+        assert all(path.read_bytes() == data for path, data in originals.items())
+        merged = (folder / "Weekend Menus.pdf").read_bytes()
+    assert PdfReader(BytesIO(merged)).metadata.title == "Weekend Menus"
+    assert rendered_pages(merged) == [
+        page for path in (second, first, third) for page in rendered_pages(originals[path])
+    ]
+
+
+def test_bulk_export_actions_in_browser(menu_client, rules_app, tmp_path):
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"
         store = menus.load_menu_store()
@@ -297,7 +557,7 @@ def test_bulk_export_actions_in_browser(menu_client, rules_app, tmp_path):
         for name, content in expected.items():
             assert bundle.read(name) == content
     order = ["Winter_Supper_menu.pdf", "Evening_menu.pdf", "Garden_Brunch_menu.pdf"]
-    assert pages(merged.read_bytes()) == [page for name in order for page in pages(expected[name])]
+    assert rendered_pages(merged.read_bytes()) == [page for name in order for page in rendered_pages(expected[name])]
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"
         after = menus.load_menu_store()

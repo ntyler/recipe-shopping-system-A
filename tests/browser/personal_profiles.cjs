@@ -187,10 +187,15 @@ const {screens,edit,library,barcode}=JSON.parse(fs.readFileSync(0,"utf8"));
             await q("[data-clear]").click();
             await q("[data-show-filters]").click();
         }
-        await q("[data-fr=new]").click();
+        const addRule=panel.getByRole("button",{name:"Add Food Rule",exact:true});
+        assert(await addRule.locator("svg").isVisible());
+        await addRule.press("Enter");
         await q("#frNew .fr-edit").waitFor();
+        assert.equal(await addRule.getAttribute("aria-expanded"),"true");
+        assert(await q("#frNew [name=label]").evaluate(el=>el===el.ownerDocument.activeElement));
         await size(320,568,"food-new-rule");
         await q("#frNew [data-fr=cancel]").click();
+        assert.equal(await addRule.getAttribute("aria-expanded"),"false");
         await page.setViewportSize({width:1440,height:900});
         await rows.last().scrollIntoViewIfNeeded();
         assert(await q(".fr-head").evaluate(el=>Math.abs(el.getBoundingClientRect().top)<2));
@@ -280,6 +285,10 @@ const {screens,edit,library,barcode}=JSON.parse(fs.readFileSync(0,"utf8"));
             await page.setViewportSize({width,height});
             await shot("shopping-for-"+width);
             assert(await dlg.locator(".pp-body").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+            assert(await dlg.locator("button, .pp-person").evaluateAll(controls=>controls.every(el=>{
+                const {width,height}=el.getBoundingClientRect();
+                return width>=44 && height>=44;
+            })),"Shopping for touch targets at "+width);
             assert(await dlg.locator(".pp-choice").evaluateAll(rows=>rows.every(row=>{
                 const boxes=[...row.children].map(el=>el.getBoundingClientRect());
                 return boxes.every((box,i)=>!i || (box.left>=boxes[i-1].right-1 && box.width>=44 && box.height>=44));
@@ -353,7 +362,7 @@ const {screens,edit,library,barcode}=JSON.parse(fs.readFileSync(0,"utf8"));
         await frame.locator("#rulesEditorModal[open]").waitFor();
         await page.keyboard.press("Escape");
         await frame.locator("#rulesEditorModal[open]").waitFor({state:"hidden"});
-        await workspace.locator("[data-fr=new]").click();
+        await workspace.getByRole("button",{name:"Add Food Rule",exact:true}).click();
         const form=workspace.locator(".fr-edit");
         await form.locator("[name=label]").fill("Check kelp");
         await form.locator("[name=terms]").fill("kelp");

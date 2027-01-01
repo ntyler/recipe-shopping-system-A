@@ -65,6 +65,8 @@ class MenuCatalog:
         system = books.is_unclassified_cookbook(book)
         original = "" if system else self.originals.get(book["id"], "")
         override = None if system else book.get("menu_link")
+        if override == "" and book.get("menu_activation", {}).get("recurring"):
+            return dict(menu=True, menuId="", menuName="Closed", menuChoice="")
         choice = self.choices.get(original if override is None else override, {})
         return dict(menu=bool(choice), menuId=choice.get("id", ""), menuName=choice.get("name", ""),
                     menuChoice=override)

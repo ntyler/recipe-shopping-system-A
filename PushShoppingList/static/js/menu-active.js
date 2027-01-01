@@ -36,19 +36,20 @@ window.ActiveMenus = (() => {
     if (channel) channel.onmessage = ({data}) => {
         if (data.user===user()) window.dispatchEvent(new CustomEvent(events,{detail:data}));
     };
-    function timer(at,callback) {
+    function timer(at,callback,serverTime) {
         if (!at) return ()=>{};
+        const offset = serverTime ? Date.parse(serverTime)-Date.now() : 0;
         let pending;
         function tick() {
-            const ms = Date.parse(at)-Date.now();
+            const ms = Date.parse(at)-Date.now()-offset;
             if (ms<=0) callback();
             else pending = setTimeout(tick,Math.min(ms+500,2147483647));
         }
         pending = setTimeout(tick,1000);
         return ()=>clearTimeout(pending);
     }
-    async function api(params,post=false) {
-        const url = new URL("/api/active-menus",location.origin);
+    async function api(params,post=false,path="/api/active-menus") {
+        const url = new URL(path,location.origin);
         url.searchParams.set("viewer_user_id",user());
         if (!post) for (const [name,value] of Object.entries(params)) if (value) url.searchParams.set(name,value);
         const response = await fetch(url,{method:post?"POST":"GET",cache:"no-store",
@@ -91,7 +92,7 @@ window.ActiveMenus = (() => {
         host.dispatchEvent(new CustomEvent("menu-timeline",{detail:{url:active.history, compare, key:active.key}}));
     }
     async function compareVersions(info,dialog) {
-        const versions = [info.active,info.selected].map(r=>({...r,mid:r.id.slice(5),id:"menu:"+r.key,
+        const versions = [info.active,info.selected].filter(Boolean).map(r=>({...r,mid:r.id.slice(5),id:"menu:"+r.key,
             versionName:r.title,created:Date.parse(r.updated),updated:Date.parse(r.updated),historical:true}));
         const results = await Promise.all(versions.map(async r=>{
             const response = await fetch(r.preview,{cache:"no-store"});
@@ -99,9 +100,9 @@ window.ActiveMenus = (() => {
             if (!response.ok || !value?.preview) throw Error("This version has no printable preview.");
             return value.preview;
         }));
-        if (!dialog.open) return;
+        if (dialog && !dialog.open) return;
         const {covers,view} = stack(info.book);
-        versions[0].activations = [{book:info.book,kind:"active"}];
+        if (info.active) versions[0].activations = [{book:info.book,kind:"active"}];
         versions.forEach((r,i)=>covers.set(r,results[i]));
         view(versions[0],versions,versions[1]);
     }
@@ -158,12 +159,12 @@ window.ActiveMenus = (() => {
             } catch(e) { if(task===ticket) notice(e.message,true); }
             finally { if(task===ticket) body.inert=false; }
         }
-        async function save(action,mode,at) {
+        async function save(action,mode,at,until) {
             if (saving) return;
             saving=body.inert=close.disabled=true;
             notice("Saving…");
             try {
-                await api({action,book,menu,key,token:model.token,mode,at},true);
+                await api({action,book,menu,key,token:model.token,mode,at,until},true);
                 dialog.close();
                 notify(book);
             } catch(e) {
@@ -182,6 +183,7 @@ window.ActiveMenus = (() => {
         function render(data) {
             body.replaceChildren();
             const {active,selected,scheduled,previous} = data;
+            const rotating = data.schedule && !data.schedule.paused;
             const current = el("section",null,"ma-current");
             current.append(el("small",active?.key ? "Active in "+data.name : "Restaurant Menu · "+data.name),
                 el("strong",active?.key ? title(active) : active?.title || "No saved menu selected"));
@@ -191,6 +193,8 @@ window.ActiveMenus = (() => {
                     el("span",date(scheduled.at)+" · "+mode(scheduled.target)),
                     button("Cancel scheduled switch",()=>save("cancel")));
             }
+            if (rotating) current.append(el("small",data.schedule.label+" · "+data.schedule.zone));
+            current.append(button("Manage schedule",()=>{dialog.close();MenuSchedule.open(book);},"ma-link"));
             body.append(select("Cookbook",data.books.map(b=>[b.id,b.name]),book,value=>{book=value;load();}),current);
             if (!selected) {
                 body.append(el("p","Link a saved menu to this cookbook first."));
@@ -227,14 +231,20 @@ window.ActiveMenus = (() => {
             const modes = [["fixed","Fixed version"],["auto","Auto-sync"]];
             const controls=el("div",null,"ma-modes");
             const hint=el("p",null,"ma-note");
-            const dateField=el("label","Switch on · local time"), when=el("input");
+            const dateField=el("label",rotating?"End time · "+data.schedule.zone:"Switch on · local time"), when=el("input");
             when.type="datetime-local";
             dateField.append(when);
             dateField.hidden=true;
             const later=el("input"); later.type="checkbox";
             const label=el("label",null,"ma-later");
-            label.append(later,el("span","Schedule this switch"));
+            label.hidden=!!data.schedule?.paused;
+            label.append(later,el("span",rotating?"Choose a different end time":"Schedule this switch"));
+            function temporary(action) {
+                if (later.checked && !when.value) return notice("Choose an end time.",true);
+                save(action,choice,undefined,later.checked?when.value:undefined);
+            }
             const apply=button("Set as active menu",()=>{
+                if (rotating) return temporary("activate");
                 if (!later.checked) return save("activate",choice);
                 if (!when.value || !Number.isFinite(when.valueAsNumber)) return notice("Choose a date and time.",true);
                 save("schedule",choice,new Date(when.value).toISOString());
@@ -248,6 +258,11 @@ window.ActiveMenus = (() => {
                 dateField.hidden=!later.checked;
                 apply.disabled=same && choice===active.mode;
                 apply.textContent=later.checked?"Schedule activation":same?"Update sync mode":"Set as active menu";
+                if (rotating) {
+                    apply.disabled=false;
+                    apply.textContent="Override temporarily";
+                    hint.textContent="The schedule resumes "+(later.checked?"at the chosen time.":"at the next scheduled switch.");
+                }
             }
             later.onchange=update;
             for(const [id,text] of modes) {
@@ -258,6 +273,10 @@ window.ActiveMenus = (() => {
             }
             update();
             body.append(controls,hint,label,dateField,apply);
+            if (rotating) {
+                if (active?.key) body.append(button("Close temporarily",()=>temporary("clear"),"ma-link"));
+                return;
+            }
             const actions=el("div",null,"ma-line");
             if (previous) actions.append(button("Roll back to "+previous.title,()=>save("rollback"),"ma-link"));
             if (active?.key) actions.append(button("Deactivate",()=>{
@@ -280,11 +299,38 @@ window.ActiveMenus = (() => {
         holder.append(info);
         const controls=el("div",null,"ma-tools");
         const exists=!!active?.key;
-        info.append(el("strong",exists?"Active · "+active.title:fallback || "Original menu"));
+        const rotation = record.schedule;
+        const running = rotation && !rotation.paused;
+        info.append(el("strong",record.closed?"Closed now":exists?(running?"Active now · ":"Active · ")+active.title:fallback || "Original menu"));
         if (exists) info.append(el("small",[mode(active),active.count+" dishes",date(active.updated),
             active.newer?"Newer version available":""].filter(Boolean).join(" · ")));
         if (scheduled) info.append(el("small","Scheduled · "+scheduled.target.title+" · "+date(scheduled.at)));
         controls.append(button("Switch version",()=>open({book})));
+        controls.append(button(rotation?"View schedule":"Manage schedule",()=>MenuSchedule.open(book)));
+        if (running) {
+            const format = at=>new Date(at).toLocaleString(undefined,{weekday:"short",hour:"numeric",minute:"2-digit",timeZone:rotation.zone});
+            const next = rotation.opening || rotation.next;
+            const countdown=el("small");
+            const offset=Date.parse(record.serverTime)-Date.now();
+            function tick() {
+                const mins=Math.max(0,Math.ceil((Date.parse(rotation.until)-Date.now()-offset)/60000));
+                countdown.textContent=rotation.label+(rotation.until?" until "+format(rotation.until)+" · "+
+                    (mins>=60?Math.floor(mins/60)+"h ":"")+(mins%60)+"m left":"")+" · "+rotation.zone;
+                setTimeout(()=>{if(holder.isConnected)tick();},15000);
+            }
+            tick();
+            info.append(countdown);
+            if (next?.target) {
+                info.append(el("small","Up next · "+next.label+" · "+next.target.title+" · "+format(next.at)));
+                controls.append(button("Preview next",async e=>{
+                    const btn=e.currentTarget;
+                    btn.disabled=true;
+                    try {await preview(next.target,book);}
+                    catch(error) { info.append(el("small",error.message)); }
+                    finally {btn.disabled=false;}
+                }));
+            }
+        } else if (rotation) info.append(el("small","Schedule paused"));
         if (exists) {
             if(wide()) controls.append(button("Compare",()=>history(book,active,true)));
             controls.append(button("Version history",()=>history(book,active)));
@@ -292,7 +338,7 @@ window.ActiveMenus = (() => {
             edit.href=active.edit;
             controls.append(edit);
         }
-        if (previous && !scheduled) {
+        if (previous && !scheduled && !running) {
             const rollback=button("Roll back",async()=>{
                 rollback.disabled=true;
                 try {
@@ -309,5 +355,13 @@ window.ActiveMenus = (() => {
         holder.append(controls);
         return holder;
     }
-    return {open,fromRow,bar,notify,timer,events,watch:book=>api({watch:book})};
+    function badge(a) {
+        if (a.temporary) return "Temporary override";
+        if (a.kind==="active") return "Active now";
+        if (a.kind==="scheduled") return "Scheduled";
+        return a.paused ? "Schedule paused" : a.at ? "Up next" : "Recurring";
+    }
+    const preview = (selected,book,dialog)=>compareVersions({selected,book},dialog);
+    const scheduleApi = (params,post=false)=>api(params,post,"/api/menu-schedules");
+    return {open,fromRow,bar,notify,timer,events,badge,preview,scheduleApi,watch:book=>api({watch:book})};
 })();

@@ -413,7 +413,18 @@ const {cookie,totals,estimates,mealHtml,purchaseHistory}=JSON.parse(fs.readFileS
         await loc('.shop-menu:focus').waitFor();
         await click('#appProfileMenuTrigger');
         await click('.app-mobile-actions .shop-location');
-        await loc('.shop-location-dialog[open]').waitFor();
+        const locationDialog = loc('.shop-location-dialog[open]');
+        await locationDialog.waitFor();
+        assert.ok(await locationDialog.evaluate(dialog => {
+            const title = dialog.querySelector('h2');
+            const close = dialog.querySelector('[data-shop=close]');
+            return dialog.scrollWidth <= dialog.clientWidth + 1
+                && title.getBoundingClientRect().right <= close.getBoundingClientRect().left
+                && title.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(title).lineHeight)) + 1;
+        }), 'Location title and close button fit on a narrow phone');
+        assert.ok(await locationDialog.locator('button,a,label').evaluateAll(controls =>
+            controls.every(control => control.getBoundingClientRect().height >= 44)
+        ), 'Location actions retain their touch targets');
         await page.keyboard.press('Escape');
         await loc('#appProfileMenuTrigger:focus').waitFor();
         await click('.shop-cart');

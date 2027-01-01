@@ -29,7 +29,7 @@ _ACTIONS = {
 }
 ACTIONS = {k: re.compile(r"\b(?:" + v + r")\b") for k, v in _ACTIONS.items()}
 HERBS = dict(label="America’s Test Kitchen", url="https://www.americastestkitchen.com/articles/3362-our-handy-guide-to-herb-yields")
-GINGER = dict(label="Ginger yield", url="https://www.howmuchisin.com/produce_converters/ginger")
+GINGER = dict(label="America’s Test Kitchen", url="https://www.americastestkitchen.com/how-tos/11006-tips-for-grating-ginger")
 MILK = dict(label="Eagle Brand", url="https://www.eaglebrand.com/product/sweetened-condensed-milk/")
 
 
@@ -132,6 +132,50 @@ def _offer(amount, unit, reason, reference=None, confidence="medium"):
     return result
 
 
+def ginger_purchase(parts):
+    """Raw root allowance, including grating losses. Never use a sliced yield for grated ginger."""
+    grated = sliced = Fraction()
+    for source, amount, unit in parts:
+        family, scale = totals._UNITS.get(unit, (None, None))
+        prep = totals.key(source.get("preparation"))
+        if family != 0:
+            return None
+        if prep in {"grated, fresh", "fresh, grated", "grated", "finely grated"}:
+            grated += amount * scale / 3
+        elif prep in {"thinly sliced, fresh", "fresh, thinly sliced", "thinly sliced", "sliced"}:
+            sliced += amount * scale / 3
+        else:
+            return None
+    # ATK includes root wasted on the grater. King Arthur lists 2 oz per 1/4 cup sliced.
+    terms = []
+    refs = []
+    if grated:
+        terms.append(f"{totals._compact(totals.format_fraction(grated))} tbsp grated × 1¼ oz")
+        refs.append(GINGER)
+    if sliced:
+        terms.append(f"{totals._compact(totals.format_fraction(sliced))} tbsp sliced × ½ oz")
+        refs.append(evidence.WEIGHT_SOURCE)
+    ounces = grated * Fraction(5, 4) + sliced / 2
+    reason = (" + ".join(terms) + f" ≈ {evidence._format(ounces)} oz of root. "
+              "Conservative allowance. Actual yield depends on trimming and the grater.")
+    return evidence._offer(ceil(ounces), "ounce", "purchase", reason, refs, rough=True)
+
+
+def condensed_purchase(cans, teaspoons):
+    # 14 oz by weight, never 14 fluid ounces.
+    extra = teaspoons / 6 * 39
+    needed = ceil(cans + extra / 396)
+    return _offer(needed, "can", f"{evidence._format(cans)} × 14 oz + {evidence._format(teaspoons / 3)} tbsp "
+                  f"({evidence._format(extra)} g at 39 g per 2 tbsp) ≈ {evidence._format(cans * 396 + extra)} g. "
+                  f"Round up to {needed} whole 14 oz cans.", MILK)
+
+
+def cilantro_purchase(cups):
+    return _offer(ceil(cups), "bunch", f"{evidence._format(cups)} cups chopped × 3 oz per cup "
+                  f"≈ {evidence._format(cups * 3)} oz. Allow {ceil(cups)} bunches if each weighs 3 oz. "
+                  "Bunch sizes vary.", HERBS)
+
+
 def _purchase(name, row, uses, checks, *, current=False):
     sources = row["sources"]
     if not sources or row.get("missing_demand"):
@@ -150,6 +194,7 @@ def _purchase(name, row, uses, checks, *, current=False):
     units, forms = Counter(), set()
     labeled_cans = True
     absent = []
+    parts = []
     for source, use in zip(sources, uses):
         if (any(source.get(k) for k in ("variant", "purchase", "package_size", "missing"))
                 or (source.get("size") and name != "onion")
@@ -167,6 +212,7 @@ def _purchase(name, row, uses, checks, *, current=False):
         amount, unit = pair
         if not unit and not totals._countable(name):
             return None
+        parts.append((source, amount, unit))
         prep = totals.key(source.get("preparation"))
         labeled_cans &= prep == ("14 oz" if unit == "can" else "")
         family, scale = totals._UNITS.get(unit, (unit or "each", 1))
@@ -191,21 +237,13 @@ def _purchase(name, row, uses, checks, *, current=False):
     if name == "sweetened condensed milk" and set(units) == {0, "can"}:
         if not labeled_cans:
             return None
-        # A 14 oz can weighs about 396 g. The product label gives 39 g per 2 tbsp.
-        extra = units[0] / 6 * 39
-        return _offer(ceil(units["can"] + extra / 396), "can",
-                      f"Use 14 oz cans. The measured portion adds about {evidence._format(extra)} g "
-                      "at 39 g per 2 tbsp. Round up to whole cans.", MILK)
+        return condensed_purchase(units["can"], units[0])
     if name == "cilantro" and set(units) == {0} and forms <= {"", "chopped", "finely chopped"}:
         if not all(s.get("preparation") or "chopping" in u["uses"] for s, u in zip(sources, uses)):
             return None
-        cups = units[0] / 48
-        return _offer(ceil(cups), "bunch", f"Allow about 1 cup chopped per 3 oz bunch for "
-                      f"{evidence._format(cups)} cups. Bunch sizes vary. Keep tender stems for blending.", HERBS)
-    if name in {"ginger", "fresh ginger"} and set(units) == {0} and forms <= {
-            "grated, fresh", "thinly sliced, fresh", "fresh, grated", "grated", "thinly sliced"}:
-        return _offer(ceil(units[0] / 12), "ounce", "Allow roughly 4 tbsp per ounce of fresh root, "
-                      "rounded up for trimming. Measure grated and sliced portions separately.", GINGER)
+        return cilantro_purchase(units[0] / 48)
+    if name in {"ginger", "fresh ginger"} and set(units) == {0}:
+        return ginger_purchase(parts)
     if counted and set(units) == {"each", 1} and forms <= {
             "", "small", "medium", "medium, waxy", "large", "diced", "starchy"}:
         return dict(status="accepted", method="purchase", confidence="high", entry="",

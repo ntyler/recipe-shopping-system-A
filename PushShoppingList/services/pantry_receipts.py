@@ -234,6 +234,8 @@ def summary(record):
     view["has_file"] = bool(stored or record.get("cloud_id"))
     view["has_text"] = bool(record.get("pasted_text"))
     view["can_resume"] = bool(record.get("pending_candidates") and record.get("status") == "pending")
+    if record.get("continuation_review_id"):
+        view["continuation_review_id"] = record["continuation_review_id"]
     view["review_expires_at"] = record.get("review_expires_at")
     view["review_expired"] = bool(record.get("review_expired"))
     if record.get("other_uploads"):
