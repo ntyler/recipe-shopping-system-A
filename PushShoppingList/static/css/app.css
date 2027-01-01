@@ -34987,7 +34987,7 @@ store-logo-picker:not(:has(.store-logo-preview img)) [data-crop-logo] { display:
     background: radial-gradient(circle at 23px, var(--app-surface) 6px, transparent 6.5px) var(--app-primary);
 }
 
-dialog.logo-crop {
+dialog.logo-history, dialog.logo-crop {
     box-sizing: border-box;
     width: min(412px, calc(100vw - 24px));
     max-width: none;
@@ -35003,7 +35003,60 @@ dialog.logo-crop {
     box-shadow: var(--app-shadow-md);
     font-size: 14px;
 }
-dialog.logo-crop::backdrop { background: rgb(4 14 25 / 65%); backdrop-filter: blur(3px); }
+dialog.logo-history::backdrop, dialog.logo-crop::backdrop { background: rgb(4 14 25 / 65%); backdrop-filter: blur(3px); }
+dialog.logo-history { width: min(450px, calc(100vw - 24px)); text-align: left; }
+.logo-history header { display: flex; align-items: center; justify-content: space-between; }
+.logo-history h3 { margin: 0; font-size: 20px; color: var(--app-text-strong); }
+.logo-history [data-history-close] {
+    width: 36px; min-height: 36px; font-size: 24px; line-height: 1; padding: 0;
+    border: 0; background: transparent; color: var(--app-muted); cursor: pointer;
+}
+.logo-history p { margin: 6px 0 14px; line-height: 1.45; font-size: 14px; }
+.logo-history button:focus-visible { outline: 2px solid var(--app-focus); outline-offset: -2px; }
+.logo-history small, .logo-history time { display: block; font-size: 13px; font-weight: 400; color: var(--app-muted); }
+.logo-history [hidden] { display: none !important; }
+.logo-history [role=status]:not(:empty) { margin: 10px 0; font-size: 14px; }
+.logo-versions { display: grid; gap: 8px; }
+.logo-version-row {
+    display: flex; align-items: center; min-width: 0;
+    background: var(--app-surface-soft);
+    border: 1px solid var(--app-border); border-radius: 10px;
+}
+.logo-history button:not([data-history-close]) {
+    cursor: pointer; margin: 0; min-height: 40px; padding: 8px 10px;
+    font-size: 14px; line-height: 1.4; border-radius: 8px; width: auto;
+    border: 1px solid transparent; color: var(--app-text); background: transparent;
+}
+.logo-history .logo-version {
+    display: flex; gap: 10px; align-items: center; text-align: left; flex: 1; min-width: 0;
+}
+.logo-history .logo-version:enabled:hover { border-color: var(--app-primary); }
+.logo-version store-logo { width: 64px; height: 50px; flex: none; }
+.logo-version-action { margin-left: auto; font-weight: 600; color: var(--app-primary); }
+.logo-history button:disabled { opacity: .65; cursor: default; }
+.logo-history .logo-version-row button[data-history-delete] {
+    display: grid; place-items: center; width: 40px; flex: none; color: var(--app-muted);
+    margin-right: 4px; padding: 0;
+}
+.logo-history [data-history-delete] svg { width: 18px; height: 18px; }
+.logo-history-footer, .logo-confirm-actions {
+    display: flex; align-items: center; gap: 8px; justify-content: space-between;
+    margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--app-border);
+}
+.logo-history button[data-history-clear] { color: var(--app-danger); white-space: nowrap; font-weight: 600; }
+.logo-history .logo-version-row button[data-history-delete]:hover, .logo-history button[data-history-clear]:hover {
+    color: var(--app-danger); background: color-mix(in srgb, var(--app-danger) 10%, transparent);
+}
+.logo-history-confirm store-logo { width: 112px; height: 74px; margin: 0 auto 16px; display: flex; }
+.logo-confirm-actions { justify-content: flex-end; }
+.logo-history button[data-history-cancel] { border-color: var(--app-border); }
+.logo-history button[data-history-confirm] { background: #ba2837; color: white; font-weight: 600; }
+.logo-history button[data-history-confirm]:enabled:hover { background: #a31e2c; }
+@media (max-width: 390px) {
+    .logo-history button.logo-version { padding: 8px 5px; gap: 7px; }
+    .logo-version store-logo { width: 48px; height: 42px; }
+    .logo-version-action, .logo-history time { font-size: 12px; }
+}
 .logo-crop .logo-crop-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .logo-crop h3 { margin: 0; color: var(--app-text-strong); font-size: 20px; text-align: left; }
 .logo-crop p { margin: 4px 0 14px; color: var(--app-muted); line-height: 1.4; }

@@ -71,7 +71,7 @@ def clean_upload(upload):
     return filename[-160:], data
 
 
-def image_text(path):
+def image_text(path, *, positions=False):
     """Use the local Tesseract installation only. Manual entry remains available."""
     binary = shutil.which("tesseract")
     if not binary and os.name == "nt":
@@ -82,17 +82,39 @@ def image_text(path):
         return ""
     try:
         with Image.open(path) as image:
+            if image.width * image.height > 40000000:
+                return ""
             image.thumbnail((2600, 4000))
             pixels = BytesIO()
             ImageOps.exif_transpose(image).convert("L").save(pixels, "PNG")
         result = subprocess.run(
-            [str(binary), "stdin", "stdout", "--psm", "6"], input=pixels.getvalue(),
+            [str(binary), "stdin", "stdout", "--psm", "6", *(["tsv"] if positions else [])], input=pixels.getvalue(),
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=25, check=True,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         return result.stdout.decode("utf-8", errors="replace")
     except (OSError, subprocess.SubprocessError):
         return ""
+
+
+def image_layout(data):
+    """Read line positions from the same oriented pixels used for receipt import."""
+    lines = {}
+    height = 0
+    for row in image_text(BytesIO(data), positions=True).splitlines()[1:]:
+        fields = row.split("\t", 11)
+        if len(fields) != 12:
+            continue
+        if fields[0] == "1":
+            height = int(fields[9])
+        elif fields[0] == "5" and height and fields[11].strip():
+            top = int(fields[7]) / height
+            bottom = top + int(fields[9]) / height
+            line = lines.setdefault(tuple(fields[1:5]), dict(text="", top=top, bottom=bottom))
+            line["text"] = (line["text"] + " " + fields[11]).strip()
+            line["top"] = min(line["top"], top)
+            line["bottom"] = max(line["bottom"], bottom)
+    return list(lines.values())
 
 
 def normalized(label):

@@ -204,12 +204,12 @@ def test_upload_overrides_website_and_survives_edits(admin, website, tmp_path):
         result = admin.post("/add_store", data=dict(ajax="1", store_label=name, homepage_url="https://grocer.org")).json
     auto = result["logos"]["north"]
     update = "/update_store/north"
-    for _ in range(2):
+    for count in (1, 2):
         result = admin.post(update, data=dict(ajax="1", store_logo=(BytesIO(artwork()), "mark.png"))).json
         ref = result["logos"]["north"]
         assert ref != auto and result["logos"]["south"] == auto
         assert admin.get("/api/stores/logos/" + ref).status_code == 200
-        assert len(list((data_dir(tmp_path) / "store-logo-uploads").glob("*"))) == 1
+        assert len(list((data_dir(tmp_path) / "store-logo-uploads").glob("*"))) == count
     result = admin.post(update, data=dict(ajax="1", homepage_url="https://fresh.org", store_label="New North")).json
     assert result["logos"]["new north"] == ref and not website
     result = admin.post(update, data=dict(ajax="1", reset_logo="1")).json
@@ -255,7 +255,7 @@ def test_background_removal_belongs_to_each_store(admin, website):
     assert not admin.get("/api/stores/logos").json["logo_background_removal"]
 
 
-def test_recrop_restore_and_replace_preserve_only_the_current_source(admin, tmp_path):
+def test_recrop_restore_and_replace_preserve_previous_source(admin, tmp_path):
     url = "/update_store/aldi"
     endpoint = "/api/stores/logos/"
     source = padded_artwork() + b"private metadata"
@@ -292,9 +292,186 @@ def test_recrop_restore_and_replace_preserve_only_the_current_source(admin, tmp_
     replacement = admin.post(url, data=dict(ajax="1", store_logo=(BytesIO(artwork()), "new.png"))).json
     assert admin.get(saved + "/original").status_code == 404
     originals = data_dir(tmp_path) / "store-logo-originals"
-    assert [p.stem for p in originals.glob("*.png")] == [replacement["logos"]["aldi"]]
+    assert {p.stem for p in originals.glob("*.png")} == {restored["logos"]["aldi"], replacement["logos"]["aldi"]}
     admin.post(url, data=dict(ajax="1", reset_logo="1"))
+    assert len(list(originals.glob("*.png"))) == 2
+    admin.post("/delete_store/aldi", data=dict(ajax="1"))
     assert not list(originals.glob("*.png"))
+
+
+def test_logo_history_restores_frame_original_and_preference(admin, tmp_path, website):
+    path = "/api/stores/market/logo-history"
+    update = "/update_store/market"
+    first = admin.post("/add_store", data=dict(
+        store_label="Market", ajax="1", logo_position='{"zoom":145,"x":-14,"y":2}',
+        store_logo_original=(BytesIO(padded_artwork()), "original.png"),
+        store_logo=(BytesIO(padded_artwork(size=(256, 150))), "crop.png"),
+        remove_logo_background="0")).json
+    a = first["logos"]["market"]
+    old = "/api/stores/logos/" + a
+    thumb, source = admin.get(old).data, admin.get(old + "/original").data
+    second = admin.post(update, data=dict(ajax="1", store_logo=(BytesIO(artwork()), "new.png"),
+                                          remove_logo_background="1")).json
+    b = second["logos"]["market"]
+    assert second["logo_history_counts"] == {"market": 1}
+    assert "logo_history" not in second["stores"]["market"]
+    assert admin.get(old).status_code == admin.get(old + "/original").status_code == 404
+    admin.post(update, data=dict(ajax="1", store_label="Renamed Market"))
+    listing = admin.get(path)
+    assert listing.cache_control.no_store
+    entry, = listing.json["versions"]
+    assert entry["cropped"] and not entry["remove"] and entry["replaced_at"]
+    preview = path + "/" + entry["id"]
+    assert admin.get(preview).data == thumb
+    assert admin.get(preview + "?viewer_user_id=user-b").status_code == 403
+    assert admin.get(preview.replace("/market/", "/aldi/")).status_code == 404
+    sign_in(admin, "user-b")
+    assert admin.get(path).status_code == admin.get(preview).status_code == 403
+    sign_in(admin, "user-a")
+    restore = dict(ajax="1", logo_history_id=entry["id"], logo_base=b)
+    assert admin.post("/update_store/aldi", data=dict(restore, logo_base="builtin")).status_code == 400
+    assert admin.post(update, data=dict(restore, logo_base="outdated")).status_code == 400
+    assert admin.post(update, data=dict(restore, reset_logo="1")).status_code == 400
+    result = admin.post(update, data=restore).json
+    assert result["logos"]["market"] == a
+    assert result["logo_crops"]["market"] == first["logo_crops"]["market"]
+    assert result["logo_background_removal"]["market"] is False
+    assert result["stores"]["market"]["label"] == "Renamed Market"
+    assert admin.get(old + "/original").data == source
+    assert admin.get(preview).status_code == 404
+    assert admin.post(update, data=restore).status_code == 400
+    reverse, = admin.get(path).json["versions"]
+    assert admin.post(update, data=dict(ajax="1", logo_history_id=reverse["id"], logo_base=a)).json["logos"]["market"] == b
+    admin.post("/delete_store/market", data=dict(ajax="1"))
+    assert admin.get(path).status_code == 404
+    for folder in ("store-logo-originals", "store-logo-uploads"):
+        assert not list((data_dir(tmp_path) / folder).glob("*"))
+    assert not website
+
+
+def test_delete_logo_version_and_clear_only_this_store(admin, tmp_path, monkeypatch):
+    from PushShoppingList.services import store_settings_service as settings
+
+    def upload(key, *, crop=False):
+        fields = dict(ajax="1", remove_logo_background="0")
+        if crop:
+            fields.update(logo_position='{"zoom":135,"x":-3,"y":5}',
+                          store_logo_original=(BytesIO(padded_artwork()), "original.png"),
+                          store_logo=(BytesIO(padded_artwork(size=(256, 150))), "crop.png"))
+        else:
+            fields["store_logo"] = (BytesIO(artwork()), "mark.png")
+        return admin.post("/update_store/" + key, data=fields).json
+
+    path = "/api/stores/local/logo-history"
+    other = "/api/stores/other/logo-history"
+    for key in ("local", "other"):
+        admin.post("/add_store", data=dict(ajax="1", store_label=key))
+    upload("local", crop=True)
+    folders = [data_dir(tmp_path) / folder for folder in ("store-logo-uploads", "store-logo-originals")]
+    def files():
+        return {file for folder in folders for file in folder.glob("*.png")}
+
+    first_files = files()
+    assert len(first_files) == 3
+    upload("local")
+    upload("other")
+    upload("other")
+    other_versions = admin.get(other).json["versions"]
+    before = admin.get(path).json
+    headers = {"X-CSRF-Token": before["csrf"]}
+    item = "/" + before["versions"][0]["id"]
+    stale = dict(version_ids=[before["versions"][0]["id"]])
+    assert admin.delete(path + item).status_code == 403
+    assert admin.delete(path, json=stale, headers={"X-CSRF-Token": "wrong"}).status_code == 403
+    assert admin.delete(path + item + "?viewer_user_id=user-b", headers=headers).status_code == 403
+    assert admin.delete(other + item, headers=headers).status_code == 404
+    assert admin.delete(path, headers=headers).status_code == 400
+    active = upload("local", crop=True)
+    current = "/api/stores/logos/" + active["logos"]["local"]
+    source = admin.get(current + "/original").data
+    snapshot = files()
+    assert admin.delete(path, json=stale, headers=headers).status_code == 409
+    assert len(admin.get(path).json["versions"]) == 2
+    def fail(_):
+        raise OSError("save failed")
+    with monkeypatch.context() as patch:
+        patch.setattr(settings, "save_store_settings", fail)
+        with pytest.raises(OSError, match="save failed"):
+            admin.delete(path + item, headers=headers)
+    assert files() == snapshot and admin.get(path + item).status_code == 200
+    remaining, = admin.delete(path + item, headers=headers).json["versions"]
+    assert files() == snapshot - first_files
+    assert admin.get(path + item).status_code == admin.delete(path + item, headers=headers).status_code == 404
+    assert admin.post("/update_store/local", data=dict(
+        ajax="1", logo_base=active["logos"]["local"], logo_history_id=item[1:])).status_code == 400
+    assert admin.get("/api/stores/catalog").json["logo_history_counts"]["local"] == 1
+    cleared = admin.delete(path, json=dict(version_ids=[remaining["id"]]), headers=headers)
+    assert cleared.json["versions"] == admin.get(path).json["versions"] == []
+    assert admin.get(path + "/" + remaining["id"]).status_code == 404
+    assert len(files()) == len(snapshot) - len(first_files) - 2
+    assert admin.get(other).json["versions"] == other_versions
+    catalog = admin.get("/api/stores/logos").json
+    assert catalog["logo_history_counts"] == {"other": 1}
+    for field in ("logos", "logo_crops", "logo_background_removal"):
+        assert catalog[field] == active[field]
+    assert admin.get(current + "/original").data == source
+
+
+def test_clear_logo_history_keeps_shared_website_cache_and_current_logo(admin, website):
+    for name in ("North", "South"):
+        result = admin.post("/add_store", data=dict(ajax="1", store_label=name, homepage_url="https://grocer.org")).json
+    shared = "/api/stores/logos/" + result["logos"]["south"]
+    artwork_before = admin.get(shared).data
+    admin.post("/update_store/north", data=dict(ajax="1", store_logo=(BytesIO(artwork()), "new.png")))
+    path = "/api/stores/north/logo-history"
+    data = admin.get(path).json
+    response = admin.delete(path, json=dict(version_ids=[data["versions"][0]["id"]]),
+                            headers={"X-CSRF-Token": data["csrf"]})
+    assert response.status_code == 200 and not response.json["versions"]
+    assert admin.get(shared).data == artwork_before
+    assert website == ["https://grocer.org/", "https://grocer.org/brand.png"]
+
+
+def test_non_admin_cannot_delete_logo_history(viewer):
+    path = "/api/stores/aldi/logo-history"
+    with viewer.session_transaction() as session:
+        session["admin_csrf"] = "test-token"
+    for url in (path, path + "/version"):
+        assert viewer.delete(url, headers={"X-CSRF-Token": "test-token"}, json={"version_ids": ["version"]}).status_code == 403
+
+
+def test_website_history_keeps_artwork_without_reverting_links(admin, website):
+    result = admin.post("/add_store", data=dict(ajax="1", store_label="Market", homepage_url="https://grocer.org")).json
+    original = admin.get("/api/stores/logos/" + result["logos"]["market"]).data
+    result = admin.post("/update_store/market", data=dict(ajax="1", homepage_url="https://fresh.org")).json
+    version, = admin.get("/api/stores/market/logo-history").json["versions"]
+    assert version["kind"] == "website"
+    result = admin.post("/update_store/market", data=dict(ajax="1", logo_base=result["logos"]["market"],
+                                                          logo_history_id=version["id"])).json
+    assert result["stores"]["market"]["logo_site"] == "https://fresh.org"
+    assert admin.get("/api/stores/logos/" + result["logos"]["market"]).data == original
+    assert website == ["https://grocer.org/", "https://grocer.org/brand.png"]
+
+
+def test_logo_history_limit_and_failed_save(admin, tmp_path, monkeypatch):
+    from PushShoppingList.services import store_settings_service as settings
+
+    admin.post("/add_store", data=dict(ajax="1", store_label="Local"))
+    def replace():
+        return admin.post("/update_store/local", data=dict(ajax="1", store_logo=(BytesIO(artwork()), "new.png")))
+
+    refs = [replace().json["logos"]["local"] for _ in range(logos._HISTORY_LIMIT + 2)]
+    path = "/api/stores/local/logo-history"
+    versions = admin.get(path).json["versions"]
+    assert len(versions) == logos._HISTORY_LIMIT
+    def fail(_):
+        raise OSError("save failed")
+    monkeypatch.setattr(settings, "save_store_settings", fail)
+    with pytest.raises(OSError, match="save failed"):
+        replace()
+    assert admin.get(path).json["versions"] == versions
+    for folder in ("store-logo-originals", "store-logo-uploads"):
+        assert {p.stem for p in (data_dir(tmp_path) / folder).glob("*")} == set(refs[1:])
 
 
 def test_auto_logo_crop_keeps_source_across_link_changes(admin, website, tmp_path):
@@ -318,7 +495,7 @@ def test_auto_logo_crop_keeps_source_across_link_changes(admin, website, tmp_pat
 
 def test_credential_editor_cannot_set_or_clear_upload(viewer):
     for fields in (dict(store_logo=(BytesIO(artwork()), "mark.png")), dict(reset_logo="1"),
-                   dict(remove_logo_background="0"), dict(restore_logo="1"),
+                   dict(remove_logo_background="0"), dict(restore_logo="1"), dict(logo_history_id="old"),
                    dict(store_logo_original=(BytesIO(artwork()), "source.png"))):
         assert viewer.post("/update_store/aldi", data=dict(ajax="1", **fields)).status_code == 403
     assert "aldi" not in viewer.get("/api/stores/logos").json["logos"]

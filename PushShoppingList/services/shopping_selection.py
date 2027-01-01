@@ -52,7 +52,7 @@ def _amount(source):
     return str(source.get("quantity") or "")
 
 
-def _parts(row, raw, record):
+def _parts(row, raw, record, *, bindings=None):
     current = record["id"] == "current"
     if row.get("id"):
         yield dict(id=shop.key("package", row["id"]), member=shop.package_line(row), item=row["id"],
@@ -77,6 +77,8 @@ def _parts(row, raw, record):
         if uid in seen:
             continue
         seen.add(uid)
+        if bindings is not None:
+            bindings[uid] = source
         # An amount entered on an orphan line does not establish its origin.
         missing = source.get("missing")
         manual = bool(source.get("addition") or source.get("manual") or
@@ -86,6 +88,7 @@ def _parts(row, raw, record):
         yield dict(id=uid, member=totals.key(member) if current else name,
                    item=item["id"] if item else None, origin=origin, manual=manual,
                    **({"recipe_extra": True} if source.get("recipe_extra") else {}),
+                   **({"detached": True} if source.get("addition", {}).get("detached") else {}),
                    **({"missing": True} if missing else {}),
                    **({"recovered": True} if source.get("recovered") else {}),
                    label=("Source unknown" if missing else "Standalone item" if source.get("addition", {}).get("standalone")
@@ -95,7 +98,7 @@ def _parts(row, raw, record):
                            record.get("checked", {}).get(item["id"], False) if item else False))
 
 
-def _snapshot(list_id, record, before, user):
+def _snapshot(list_id, record, before, user, *, bindings=None):
     inputs = {}
     data = shop.workspace(include_amounts=True, review_list=list_id, selection_inputs=inputs)
     if list_id == "current":
@@ -108,7 +111,7 @@ def _snapshot(list_id, record, before, user):
         parts = []
         native = [data["rows"][i] for i in row["positions"]] if "positions" in row else [row]
         for member in native:
-            for part in _parts(member, inputs.get(id(member), []), record):
+            for part in _parts(member, inputs.get(id(member), []), record, bindings=bindings):
                 if part["id"] in targets:
                     raise shop.Changed("Check the duplicate shopping sources before selecting items.")
                 targets[part["id"]] = member

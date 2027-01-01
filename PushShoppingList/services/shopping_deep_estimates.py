@@ -1,8 +1,8 @@
 """Opt-in shopping estimates. Keep measured amounts and arithmetic on the server."""
 import re
 from fractions import Fraction
-from . import shopping_review_rules as rules
 
+from . import shopping_review_rules as rules, shopping_recipe_analysis
 from . import shopping_estimate_ai as ai, shopping_totals as totals
 from .ingredient_unit_service import CANONICAL_UNITS, SIZE_VALUES, canonical_unit
 from .recipe_quantity_service import format_fraction
@@ -16,17 +16,26 @@ Use the exact string ID once per item. Keep the specified target unit. If blank 
 For EACH gap, give a positive decimal or fraction STRING in order. The addition is the TOTAL for the entire gap count in the target unit.
 For 150 grams use the volume of all 150 grams, not one gram. For 2 cans at 12 fl oz each, the addition is 3 cups.
 For two missing recipe amounts supply the total for both. For one unlinked grocery choose a modest household purchase.
+recipe_use summarizes relevant cooking actions and selected servings where available. For missing amounts,
+consider the use (for example garnish versus coating) and portion count. Explain the yield or assumption.
+These cues can be a sample. They are not additional requirements. Known quantities are already scaled.
+Never multiply them by servings again. Do not invent amounts for ingredients absent from the recipe.
 Use a volume unit for liquids such as stock, broth and juice. Never count a liquid as 'each'.
 Do not include the existing known subtotal in additions. No gaps means additions: [].
 Never invent a link, combine dry and cooked quantities, or choose between alternatives.
 Give a short reason under 160 characters explaining the conversion or assumption. If uncertain, instead return
 {"id":"0","skip":"ambiguous"} with skip equal to ambiguous, incompatible, missing_context or unsupported_unit."""
 
+REPAIR_SYSTEM = SYSTEM + """\nCorrect the previous validation error for each item. Return exactly
+expected_additions positive strings, one for each gap in order, even when units repeat.
+Use the original ID and unit. If a safe answer is unavailable, use a skip code."""
+
 # Avoid sending titles, URLs, notes, account-specific identifiers or arbitrary
 # preparation text. Unknown product qualifiers need the shopper's judgment.
 _FORM_WORDS = set("""
 fresh whole raw large medium small chopped grated minced diced crushed peeled softened
 thin thinly thick thickly finely coarsely roughly sliced strips wedges wedged quartered
+seeded deseeded slivered julienned julienne cored stemmed trimmed cubed shredded
 beaten juiced chilled divided and hard boiled refrigerated uncooked for shallow frying
 starchy waxy ripe yellow with many black patches two four portions steaks pitted halved
 boneless cut in pieces bone from a stewing hen pork about casing removed
@@ -272,10 +281,13 @@ SKIPS = {
 }
 
 
-def suggest(pending, *, reasons=None):
+def suggest(pending, *, reasons=None, review=None):
     reasons = {} if reasons is None else reasons
-    candidates, proposals = {}, {}
+    review = review or shopping_recipe_analysis.Review(pending)
+    candidates, proposals = {}, dict(review.offers)
     for i, (item, row) in enumerate(pending.items()):
+        if item in proposals:
+            continue
         hint = row.get("review_hint") or rules.guidance(row, "current")
         if hint:
             if hint["kind"] == "count":
@@ -288,6 +300,12 @@ def suggest(pending, *, reasons=None):
         if not c:
             reasons[item] = dict(kind="manual", reason=_reason(row))
             continue
+        context = review.model_context(item)
+        if any(u.get("mentioned") is False for u in review.context.get(item, [])):
+            reasons[item] = dict(kind="manual", reason="An ingredient is absent from a linked recipe. Check the original and any shopping edits.")
+            continue
+        if context:
+            c[0]["recipe_use"] = context
         if any(g["per"] == "bare unit" for g in c[0]["gaps"]) and c[0]["unit"] not in {
                 "bottle", "bag", "can", "box", "package", "each", "link", "stalk", "leaf"}:
             reasons[item] = dict(kind="manual", reason="A bare number is mixed with measured amounts. Confirm its unit first.")
@@ -314,6 +332,34 @@ def suggest(pending, *, reasons=None):
         for item in candidates:
             reasons[item] = dict(kind="interrupted", reason=warning)
         return proposals, warning
+    rejected = _collect(candidates, results, proposals, reasons)
+    if rejected:
+        # A single repair request for invalid responses only. No valid results,
+        # raw provider output, recipe text, or private identifiers are resent.
+        repair = [dict(candidate[0], validation_error=reasons[item]["reason"],
+                       expected_additions=len(candidate[0]["gaps"]))
+                  for item, candidate in rejected.items()]
+        try:
+            corrected = ai._request(repair, system=REPAIR_SYSTEM, action=ACTION)
+        except ai.access.PlanError:
+            failure = "AI allowance unavailable for the retry."
+        except Exception as error:
+            ai.LOG.warning("Shopping estimate retry failed (%s)", type(error).__name__)
+            failure = "AI retry interrupted."
+        else:
+            failure = ""
+            _collect(rejected, corrected, proposals, reasons)
+        for item in rejected:
+            if item in proposals:
+                proposals[item]["explanation"] += " Passed validation after one retry."
+            else:
+                reasons[item]["reason"] += " " + (failure or "Checked again after one retry.")
+    return proposals, ""
+
+
+def _collect(candidates, results, proposals, reasons):
+    """Validate each answer independently and keep successful rows across attempts."""
+    rejected = {}
     for item, candidate in candidates.items():
         matches = [r for r in results if isinstance(r, dict) and r.get("id") == candidate[0]["id"]]
         if len(matches) != 1:
@@ -325,6 +371,8 @@ def suggest(pending, *, reasons=None):
         else:
             try:
                 proposals[item] = _checked(candidate, matches[0])
+                reasons.pop(item, None)
             except InvalidSuggestion as exc:
                 reasons[item] = dict(kind="rejected", reason=str(exc))
-    return proposals, ""
+                rejected[item] = candidate
+    return rejected

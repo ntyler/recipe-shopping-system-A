@@ -15,11 +15,11 @@ def _match_keys(name):
     return totals.identity(name), totals.identity(totals.purchase_mapping_for_item(name)["purchase_group"])
 
 
-def _review(snapshot, targets):
+def _review(snapshot, targets, relink=None):
     recipes, linked, missing, recovered = {}, defaultdict(list), [], []
     for group in snapshot["groups"]:
         for part in group["parts"]:
-            if part.get("missing"):
+            if part.get("missing") or (relink and part.get("detached") and part["origin"] == relink):
                 missing.append((group, part))
             if not part["manual"] and part.get("url"):
                 label = part["label"].removeprefix("Meal plan: ")
@@ -54,6 +54,7 @@ def _review(snapshot, targets):
         prior = next((s["previous_recipes"] for s in row.get("sources", [])
                       if s.get("previous_recipes") and totals.key(s["ingredient"]) == part["member"]), [])
         rows.append(dict(id=part["id"], group=group["key"], name=name, section=group["section"],
+                         **({"relink": part["origin"]} if part.get("detached") else {}),
                          previous_recipes=prior,
                          related=related, removed=removed[product],
                          approved=approved.get("display", ""), quantity=quantity))
@@ -106,14 +107,21 @@ def _confirm_link(user, entry, url, quantity):
              and totals.identity(p["member"]) == totals.identity(entry["name"])]
     if not parts:
         # A selected subset or frozen meal may not pick up a new library row.
-        fresh = selection(dict(action="repair_index", list="current"), user)
+        fresh = selection(dict(action="repair_index", list="current", relink=entry.get("relink")), user)
         current = next((r for r in fresh["rows_to_review"] if r["id"] == entry["id"]), None)
         if not current or current["quantity"] != entry["quantity"]:
             raise shop.Changed("The shopping item changed. Check its link and quantity.")
         choice = dict(action="link", url=url, quantity=quantity)
-        selection(dict(action="repair_apply", list="current", version=fresh["version"],
+        selection(dict(action="repair_apply", list="current", version=fresh["version"], relink=entry.get("relink"),
                        choices={entry["id"]: choice}), user)
         return
+    if entry.get("relink"):
+        # The new saved row already contributes to this cart. Retire only
+        # the detached copy, without adding a second shopping requirement.
+        change = dict(list="current", version=index["version"], operation="remove", ids=[entry["id"]])
+        review = selection(dict(action="selection_review", **change), user)
+        selection(dict(action="selection_apply", token=review["token"], **change), user)
+        index = selection(dict(action="selection_index", list="current"), user)
     expected = totals._parse(quantity, entry["name"])
     amounts = [totals._parse(p["quantity"], entry["name"]) for p in parts]
     if all(a and a[1] == expected[1] for a in amounts) and sum(a[0] for a in amounts) == expected[0]:
@@ -137,7 +145,7 @@ def recipe_link(body, user):
 
     if body.get("list") != "current":
         raise ValueError("Choose an item on the current shopping list.")
-    review = selection(dict(action="repair_index", list="current"), user)
+    review = selection(dict(action="repair_index", list="current", relink=body.get("relink")), user)
     entry = next((r for r in review["rows_to_review"] if r["id"] == body.get("id")), None)
     target = next((r for r in review["recipes"] if r["url"] == body.get("url")), None)
     if not entry or not target or review["version"] != body.get("version"):
@@ -196,7 +204,7 @@ def _keep(record, entry, quantity):
 
 def execute(body, snapshot, targets, offers, record, doc, before, after):
     from .shopping_selection import _add_ingredient, _apply
-    review = _review(snapshot, targets)
+    review = _review(snapshot, targets, body.get("relink"))
     version = shop.key(snapshot["version"], snapshot["recipe_servings"], review)
     if body["action"] == "repair_index":
         return dict(review, version=version)
@@ -214,6 +222,8 @@ def execute(body, snapshot, targets, offers, record, doc, before, after):
     for uid, choice in choices.items():
         entry = entries[uid]
         action = choice.get("action") if isinstance(choice, dict) else None
+        if entry.get("relink") and action != "link":
+            raise ValueError("Choose a recipe to link this standalone item.")
         if action == "keep":
             _keep(record, entry, amounts[uid])
             if entry["approved"]:
@@ -240,6 +250,8 @@ def execute(body, snapshot, targets, offers, record, doc, before, after):
             _add_ingredient(dict(name=entry["name"], value=quantity),
                             key, snapshot["recipe_servings"][url], matched, targets, record, after,
                             repair_member=entry["name"])
+            if entry.get("relink"):
+                record["contributions"] = [c for c in record["contributions"] if c["id"] != entry["relink"]]
         else:
             raise ValueError("Choose how to handle each selected item.")
         if action in ("keep", "link"):

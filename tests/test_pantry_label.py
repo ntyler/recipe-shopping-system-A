@@ -114,15 +114,18 @@ def test_reviewed_pantries_do_not_share_dates(grocery):
 
 def test_pantry_scan_browser(grocery):
     k = grocery
-    k.next_readings = [READING, dict(READING, name="", ingredients="", barcode="", quality="partial",
-                                     printed_date="28FEB32")]
+    stamp = dict(READING, name="", ingredients="", barcode="", quality="partial")
+    k.next_readings = [READING, dict(stamp, printed_date="28FEB32"),
+                       dict(READING, date_type="", printed_date=""), stamp]
     cookie = k.client.get_cookie(k.app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).with_name("browser") / "pantry_label.cjs"
     result = run_browser(k.app, script.read_text(encoding="utf-8"), {
         "cookie": dict(name=cookie.key, value=cookie.value),
-        "image": base64.b64encode(picture()).decode("ascii")}, timeout=240)
+        "image": base64.b64encode(picture()).decode("ascii"),
+        "labelPhoto": base64.b64encode(picture("lightblue")).decode("ascii"),
+        "stampPhoto": base64.b64encode(picture("yellow")).decode("ascii")}, timeout=240)
     assert result["errors"] == []
-    assert k.events == ["read", "read"] and not k.next_readings
+    assert k.events == ["read"] * 4 and not k.next_readings
     rows = [i for i in inventory(k) if i.get("barcode") == READING["barcode"]]
     assert sorted(row["quantity"] for row in rows) == [1, 3]
     assert {i["expiration_date"] for i in rows} == {"2032-02-27", "2032-02-29"}

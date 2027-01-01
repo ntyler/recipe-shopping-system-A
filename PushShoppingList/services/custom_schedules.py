@@ -4,6 +4,9 @@ from uuid import uuid4
 
 FIELD = "custom_spending_summaries"
 LEGACY = "custom_spending_schedule"
+DEFAULT_RETRY = {"count": 3, "minutes": 5}
+MAX_RETRIES = 5
+RETRY_MINUTES = (5, 10, 15, 30, 60, 120)
 STALE = "This summary changed on another device. Reopen it before saving."
 STALE_TEST = "This summary changed on another device. Reopen it before sending a test."
 
@@ -31,6 +34,12 @@ def _valid_name(name):
     return isinstance(name, str) and 1 <= len(name) <= 60 and name == name.strip() and name.isprintable()
 
 
+def valid_retry(policy):
+    return (isinstance(policy, dict) and set(policy) == {"count", "minutes"}
+            and type(policy["count"]) is int and 0 <= policy["count"] <= MAX_RETRIES
+            and type(policy["minutes"]) is int and policy["minutes"] in RETRY_MINUTES)
+
+
 def valid_collection(items):
     from . import custom_spending, spending_summaries
 
@@ -38,7 +47,9 @@ def valid_collection(items):
         return False
     ids, names = set(), set()
     for item in items:
-        if not isinstance(item, dict) or set(item) != {"id", "name", "enabled", "revision", "schedule"}:
+        if not isinstance(item, dict) or set(item) - {"retry"} != {"id", "name", "enabled", "revision", "schedule"}:
+            return False
+        if "retry" in item and not valid_retry(item["retry"]):
             return False
         key, name = item["id"], item["name"]
         if (not isinstance(key, str) or not re.fullmatch(r"original|[0-9a-f]{32}", key) or key in ids
@@ -89,6 +100,10 @@ def change(user, command, now):
         expected.update(("id", "revision"))
     if action in ("create", "update"):
         expected.update(("name", "schedule"))
+        if "retry" in command:
+            if not valid_retry(command["retry"]):
+                raise ValueError("Choose 0 to 5 retries and a valid wait time.")
+            expected.add("retry")
     if set(command) != expected:
         raise ValueError("Invalid summary details.")
 
@@ -108,6 +123,8 @@ def change(user, command, now):
             raise ValueError("Choose a different name. A summary with that name already exists.")
         schedule = spending_summaries.make_schedule(custom_spending, command["schedule"], item.get("schedule", {}), now)
         item.update(name=name, schedule=schedule)
+        if "retry" in command:
+            item["retry"] = command["retry"].copy()
         if action == "create":
             items.append(item)
     elif action == "delete":

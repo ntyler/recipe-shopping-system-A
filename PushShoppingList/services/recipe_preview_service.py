@@ -29,6 +29,7 @@ from PushShoppingList.services.recipe_ingredient_totals import combined_ingredie
 from PushShoppingList.services.recipe_unit_display import display_settings
 from PushShoppingList.services.ingredient_option_service import (
     IngredientOptionSelectionRequired,
+    choice_amount_warning,
     ingredient_requirements,
     normalize_selection_map,
     resolve_prepared_requirements,
@@ -419,7 +420,7 @@ def preview_instruction_rows(draft, saved):
     return sorted(result, key=lambda row: row["step_number"])
 
 
-def prepare_recipe_preview(payload, *, saved=None, publishing=False, printing=False):
+def prepare_recipe_preview(payload, *, saved=None, publishing=False, printing=False, for_shopping=False):
     """Build the public projection plus raw resolved data for export/shopping.
 
     Draft cover paths are deliberately ignored: image replacement/removal already
@@ -474,7 +475,7 @@ def prepare_recipe_preview(payload, *, saved=None, publishing=False, printing=Fa
             if payload.get("edit_original_quantities") is True and not (printing or publishing):
                 settings["options"]["scale"] = 1
             payload = {**payload, **settings}
-    return project_recipe_preview(payload, url, saved, recipe)
+    return project_recipe_preview(payload, url, saved, recipe, for_shopping=for_shopping)
 
 
 def _initial_preview_selections(saved, requirements, selections):
@@ -515,7 +516,7 @@ def _initial_preview_selections(saved, requirements, selections):
     return selected
 
 
-def project_recipe_preview(payload, url, saved, recipe):
+def project_recipe_preview(payload, url, saved, recipe, *, for_shopping=False):
     """Project a resolved recipe, including a server-created unsaved draft."""
     draft = payload.get("recipe")
     source = recipe_source.describe(saved, draft)
@@ -530,6 +531,10 @@ def project_recipe_preview(payload, url, saved, recipe):
         recipe, options["scale"], selections, type_registry,
         requirements=requirements,
     )
+    if for_shopping:
+        problem = choice_amount_warning(requirements, selected)
+        if problem:
+            raise RecipePreviewError(problem, 422)
     nutrition, basis, nutrition_mode, nutrition_modes, nutrition_notice, source_mode, factor = preview_nutrition(
         recipe, options["scale"], options["nutrition_mode"]
     )

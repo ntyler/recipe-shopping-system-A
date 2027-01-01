@@ -11,6 +11,7 @@ import uuid
 from werkzeug.utils import secure_filename
 
 from . import pantry_receipts, pantry_service as pantry, purchase_receipts, storage_service
+from . import receipt_cloud_files as cloud
 from . import private_receipt_r2 as r2
 from .file_lock_service import workspace_write_lock
 from .private_receipt_r2 import StorageError
@@ -70,7 +71,8 @@ def read_original(record, number=1):
     if not location(record) or not 1 <= number <= len(_parts(record)):
         raise FileNotFoundError
     if record.get("cloud_id"):
-        return r2.Vault(_owner(), record["cloud_id"]).read(record["receipt_id"], number)
+        part = cloud.parts(record)[number-1]
+        return r2.Vault(_owner(), record["cloud_id"]).read(*cloud.address(part))
     if record.get("pasted_text") and not record.get("stored_path"):
         return record["pasted_text"].encode()
     file = pantry.receipt_file_for_record(_parts(record)[number-1])
@@ -95,15 +97,18 @@ def _preserve_evidence(record):
 
 def _copies(record):
     if record.get("cloud_id"):
-        return {"cloud_id": record["cloud_id"], "count": len(_parts(record))}
+        return cloud.removal(record["cloud_id"], cloud.references(record))
     return {"paths": [part["stored_path"] for part in _parts(record) if part.get("stored_path")]}
 
 
-def _remove(rid, copies):
+def _remove(history, rid, copies):
     if copies.get("cloud_id"):
-        vault = r2.Vault(_owner(), copies["cloud_id"])
-        for i in range(1, copies["count"]+1):
-            vault.delete(rid, i)
+        # Recheck live references on every retry, including after a server restart.
+        unused = cloud.unreferenced(history, rid, copies)
+        if unused:
+            vault = r2.Vault(_owner(), copies["cloud_id"])
+            for key in unused:
+                vault.delete(*key)
     for name in copies.get("paths", []):
         file = pantry.receipt_file_for_record({"stored_path": name})
         if file:
@@ -115,7 +120,7 @@ def finish_cleanup(history, record):
     if not record.get("remove_copies"):
         return
     try:
-        _remove(record["receipt_id"], record["remove_copies"])
+        _remove(history, record["receipt_id"], record["remove_copies"])
     except (OSError, StorageError):
         raise StorageError("File cleanup is pending. Restore storage access and retry cleanup.") from None
     record.pop("remove_copies")
@@ -128,7 +133,7 @@ def _forget(record):
     if record.get("photo_rows"):
         record["review_photo_count"] = len(record["photos"])
     for field in ("stored_path", "original_filename", "pasted_text", "text_excerpt",
-                  "photos", "cloud_id", "original_bytes"):
+                  "photos", "cloud_id", "cloud_parts", "original_bytes"):
         record.pop(field, None)
 
 
@@ -142,13 +147,14 @@ def discard(history, record):
     finish_cleanup(history, record)
 
 
-def _cloud_copy(record, vault):
-    rid = record["receipt_id"]
-    total = 0
-    for n in range(1, len(_parts(record))+1):
-        data = read_original(record, n)
-        vault.write(rid, n, data)
-        total += len(data)
+def _plan_cloud(history, record, vault):
+    contents = (read_original(record, n) for n in range(1, len(_parts(record))+1))
+    return cloud.plan(history, vault, record["receipt_id"], contents)
+
+
+def _cloud_copy(record, vault, parts, writes):
+    for (rid, number), data in writes.items():
+        vault.write(rid, number, data)
     # Keep type information for authenticated downloads. Never publish the object name.
     if not record.get("photos"):
         record["original_filename"] = filename(record, 1)
@@ -156,7 +162,8 @@ def _cloud_copy(record, vault):
         part.pop("stored_path", None)
     for field in ("stored_path", "pasted_text", "text_excerpt"):
         record.pop(field, None)
-    record.update(cloud_id=vault.identity, original_bytes=total)
+    record.update(cloud_id=vault.identity, cloud_parts=parts,
+                  original_bytes=sum(part["size"] for part in parts))
 
 
 def _local_copy(record, paths):
@@ -173,6 +180,7 @@ def _local_copy(record, paths):
         part["stored_path"] = name
     record["stored_path"] = paths[0]
     record.pop("cloud_id")
+    record.pop("cloud_parts", None)
     record.pop("original_bytes")
 
 
@@ -184,7 +192,8 @@ def move(history, record, target):
     original = _copies(record)
     if target == "cloud":
         vault = r2.Vault(_owner())
-        rollback = {"cloud_id": vault.identity, "count": len(_parts(record))}
+        parts, writes = _plan_cloud(history, record, vault)
+        rollback = cloud.removal(vault.identity, writes)
     else:
         rollback = {"paths": [f"pantry_receipts/{uuid.uuid4().hex}{Path(filename(record, n)).suffix}"
                               for n in range(1, len(_parts(record))+1)]}
@@ -193,7 +202,7 @@ def move(history, record, target):
     pantry.save_receipt_history(history)
     try:
         if target == "cloud":
-            _cloud_copy(record, vault)
+            _cloud_copy(record, vault, parts, writes)
         else:
             _local_copy(record, rollback["paths"])
     except (StorageError, OSError):
@@ -218,12 +227,16 @@ def append(history, record):
         # storage if the user selected cloud and the upload failed.
         vault = r2.Vault(_owner())
         old = _copies(record)
-        rollback = {"cloud_id": vault.identity, "count": len(_parts(record))}
+        parts, writes = _plan_cloud(history, record, vault)
+        rollback = cloud.removal(vault.identity, writes)
+        if record.get("status") == "pending" and (
+                not writes or purchase_receipts.duplicate_import(record, records=history["receipts"])):
+            record["duplicate_review"] = True
         try:
-            _cloud_copy(record, vault)
+            _cloud_copy(record, vault, parts, writes)
         except Exception:
             try:
-                _remove(record["receipt_id"], rollback)
+                _remove(history, record["receipt_id"], rollback)
             except StorageError:
                 history["receipts"].append(dict(receipt_id=record["receipt_id"], status="failed",
                                                 created_at=pantry.now_iso(), remove_copies=rollback))
@@ -235,7 +248,8 @@ def append(history, record):
         pantry.save_receipt_history(history)
     except Exception:
         if record.get("cloud_id"):
-            _remove(record["receipt_id"], _copies(record))
+            history["receipts"].pop()
+            _remove(history, record["receipt_id"], rollback)
         raise
     try:
         finish_cleanup(history, record)
@@ -244,7 +258,16 @@ def append(history, record):
 
 
 def finalize(history, record):
+    record.pop("duplicate_review", None)
     discard_after_review = record.pop("discard_after_review", False)
+    if record["status"] == "added" and record.get("cloud_id"):
+        # The second tab can finish first. An earlier, still-open review of the
+        # same files is now redundant even if it initially created the objects.
+        saved = cloud.references(record)
+        for other in history["receipts"]:
+            if (other.get("status") == "pending" and other.get("cloud_id") == record["cloud_id"]
+                    and cloud.references(other) == saved):
+                other["duplicate_review"] = True
     if record["status"] == "cancelled" or discard_after_review:
         if location(record):
             _preserve_evidence(record)
@@ -258,9 +281,7 @@ def finalize(history, record):
         pass  # The inventory change is committed. Report queued cleanup in Settings.
 
 
-def expired(record, days, now):
-    if not days or not location(record):
-        return False
+def _past_age(record, days, now):
     try:
         created = datetime.fromisoformat(record["created_at"].replace("Z", "+00:00"))
         if created.tzinfo is None:
@@ -270,13 +291,28 @@ def expired(record, days, now):
         return False
 
 
+def duplicate_review_expired(record, now=None):
+    return (record.get("status") == "pending" and not record.get("added_count") and bool(record.get("duplicate_review"))
+            and _past_age(record, 1, now or datetime.now(timezone.utc)))
+
+
+def expired(record, days, now):
+    return duplicate_review_expired(record, now) or bool(
+        days and location(record) and _past_age(record, days, now))
+
+
 def cleanup_due(history, now=None):
     now = now or datetime.now(timezone.utc)
     days = preferences(history)["days"]
     for record in history["receipts"]:
         try:
             finish_cleanup(history, record)
-            if expired(record, days, now):
+            if duplicate_review_expired(record, now):
+                record.update(status="cancelled", last_updated=now.isoformat(), added_count=0)
+                for field in ("pending_candidates", "photo_rows", "photo_checks", "photo_revision", "photo_skips"):
+                    record.pop(field, None)
+                finalize(history, record)
+            elif expired(record, days, now):
                 discard(history, record)
         except StorageError:
             continue
@@ -289,6 +325,7 @@ def revision(history):
 
 def overview(history):
     rows = []
+    cloud_bytes, cloud_originals, shared = cloud.usage(history["receipts"])
     for rec in history["receipts"]:
         where = location(rec)
         if not where and not rec.get("remove_copies"):
@@ -297,8 +334,10 @@ def overview(history):
         rows.append(dict(id=rec["receipt_id"], store=view.get("store_name") or "Receipt",
                          created=rec.get("created_at", ""), date=view.get("purchase_date"),
                          status=rec.get("status"), photos=view["photo_count"], location=where,
-                         bytes=size(rec) if where else 0, cleanup=bool(rec.get("remove_copies"))))
-    return dict(settings=preferences(history), cloud_ready=bool(r2.config()), revision=revision(history),
+                         bytes=size(rec) if where else 0, cleanup=bool(rec.get("remove_copies")),
+                         shared=rec["receipt_id"] in shared, duplicate_review=bool(rec.get("duplicate_review"))))
+    return dict(settings=preferences(history), cloud_ready=bool(r2.config()), cloud_bytes=cloud_bytes,
+                cloud_originals=cloud_originals, revision=revision(history),
                 records=sorted(rows, key=lambda r: r["created"], reverse=True))
 
 
@@ -340,12 +379,16 @@ def purge_account(app, uid):
         if not user or _owner() != uid:
             raise StorageError("Could not verify ownership of private receipt storage.")
         with locked_history() as history:
+            by_identity = {}
             for record in history["receipts"]:
-                if record.get("cloud_id"):
-                    _remove(record["receipt_id"], _copies(record))
-                cleanup = record.get("remove_copies") or {}
-                if cleanup.get("cloud_id"):
-                    _remove(record["receipt_id"], cleanup)
+                for copies in (_copies(record), record.get("remove_copies") or {}):
+                    if copies.get("cloud_id"):
+                        keys = cloud.removal_keys(record["receipt_id"], copies)
+                        by_identity.setdefault(copies["cloud_id"], set()).update(keys)
+            for identity, keys in by_identity.items():
+                vault = r2.Vault(uid, identity)
+                for key in keys:
+                    vault.delete(*key)
 
 
 def run_due(app):

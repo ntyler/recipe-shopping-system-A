@@ -1,4 +1,4 @@
-{% extends "layouts/app_layout.html" %}
+{% extends "sections/purchase_receipt_page.html" if request.args.get("view") == "receipt" else "layouts/app_layout.html" %}
 {% import "includes/app_shell_macros.html" as shell %}
 {% set app_page_title = "Purchase History · AI Pantry" %}
 {% set app_active_nav_item = "purchase-history" %}
@@ -7,6 +7,7 @@
 {% set app_content_class = "ph-content" %}
 {% block app_head %}
 <script defer src="{{ url_for('static', filename='js/purchase-insights.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/purchase-receipt.js') }}"></script>
 <script defer src="{{ url_for('static', filename='js/purchase-budgets.js') }}"></script>
 <script defer src="{{ url_for('static', filename='js/purchase-spending.js') }}"></script>
 {% endblock %}

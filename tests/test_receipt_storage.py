@@ -22,16 +22,20 @@ real_config = r2.config
 class Bucket:
     def __init__(self):
         self.data = {}
+        self.puts = []
+        self.deletes = []
         self.corrupt = self.offline = False
 
     def put_object(self, Bucket, Key, Body, **kwargs):
         assert Bucket == "test-private" and "ACL" not in kwargs
+        self.puts.append(Key)
         self.data[Key] = Body
 
     def get_object(self, Bucket, Key):
         return {"Body": BytesIO(b"invalid" if self.corrupt else self.data[Key])}
 
     def delete_object(self, Bucket, Key):
+        self.deletes.append(Key)
         if self.offline:
             raise OSError("storage not connected")
         self.data.pop(Key, None)
@@ -74,6 +78,202 @@ def confirm(c, rid, action="all"):
 
 def file(rid):
     return f"/pantry/receipts/{rid}/file"
+
+
+def test_private_pdf_duplicate_reuses_legacy_object_after_stock_removed(rules_app, inventory, bucket):
+    from test_pantry_workspace import VIEW
+
+    canvas = pytest.importorskip("reportlab.pdfgen.canvas")
+    c = inventory
+    choose(c, "cloud")
+    stream = BytesIO()
+    doc = canvas.Canvas(stream)
+    for i, line in enumerate(TEXT.splitlines()):
+        doc.drawString(30, 700 - 22*i, line)
+    doc.save()
+    pdf = stream.getvalue()
+
+    def send(name):
+        return c.post(UPLOAD, headers=HEADERS, data={"receipt_file": (BytesIO(pdf), name)}).get_json()
+
+    keeper = send("original.pdf")["receipt_id"]
+    assert confirm(c, keeper).status_code == 200
+    saved = dict(bucket.data)
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        history = pantry.load_receipt_history()
+        history["receipts"][0].pop("cloud_parts")  # Same layout as pre-upgrade receipts.
+        pantry.save_receipt_history(history)
+        ids = [i["id"] for i in pantry.load_pantry_inventory()["items"] if i.get("source_receipt_id") == keeper]
+        assert ids and pantry.delete_pantry_items(ids)["ok"]
+        before = pantry.load_pantry_inventory()
+
+    result = send("renamed.pdf")
+    rid = result["receipt_id"]
+    assert rid != keeper and result["duplicate"]["kind"] == "exact"
+    assert c.get(file(rid)).data == pdf
+    assert b"24 hours" in c.get(VIEW + "receipts&id=" + rid).data
+    assert confirm(c, rid).status_code == 409
+    status = state(c)
+    assert status["cloud_originals"] == 1 and status["cloud_bytes"] == len(pdf)
+    assert all(row["shared"] for row in status["records"])
+    assert "cloud_parts" not in str(status)
+    assert confirm(c, rid, "cancel").status_code == 200
+    assert c.get(file(rid)).status_code == 404 and c.get(file(keeper)).data == pdf
+    assert len(bucket.puts) == 1 and not bucket.deletes and bucket.data == saved
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert pantry.load_pantry_inventory() == before
+        assert not list(Path(pantry.PANTRY_RECEIPT_UPLOAD_DIR).glob("*"))
+
+
+def test_cloud_abandoned_duplicate_expires_without_browser_or_retention(rules_app, inventory, bucket):
+    c = inventory
+    choose(c, "cloud")
+    keeper = upload(c)["receipt_id"]
+    confirm(c, keeper)
+    other = upload(c, TEXT.replace("WHOLE MILK", "BANANAS").replace("5.29", "8.43"))["receipt_id"]
+    duplicate = upload(c)["receipt_id"]
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        history = pantry.load_receipt_history()
+        now = datetime.now(timezone.utc)
+        for row in history["receipts"]:
+            row["created_at"] = (now - timedelta(hours=24)).isoformat()
+        pantry.save_receipt_history(history)
+        store.cleanup_due(history, now - timedelta(seconds=1))
+        assert history["receipts"][-1]["status"] == "pending"
+        assert not pantry.receipt_review({"receipt_id":duplicate})
+    assert c.get(file(duplicate)).status_code == 404
+    assert confirm(c, duplicate).status_code == 400
+    store.run_due(rules_app)
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        canceled = pantry.receipt_history_record(duplicate)
+        assert canceled["status"] == "cancelled" and "pending_candidates" not in canceled
+        assert not store.location(canceled) and "checkout" not in canceled
+        assert pantry.receipt_history_record(other)["status"] == "pending"
+    assert c.get(file(keeper)).data == TEXT.encode()
+    assert len(bucket.puts) == 2 and len(bucket.data) == 2 and not bucket.deletes
+    assert upload(c)["duplicate"]["kind"] == "exact"
+
+
+def test_cloud_shared_owner_move_and_last_reference_deletion(rules_app, inventory, bucket):
+    c = inventory
+    choose(c, "cloud")
+    first = upload(c)["receipt_id"]
+    assert confirm(c, first).status_code == 200
+    repeat = upload(c)
+    second = repeat["receipt_id"]
+    result = c.post(COMMIT, headers=HEADERS, data=dict(receipt_id=second, action="all",
+                    duplicate_confirmation=repeat["duplicate"]["confirmation"]))
+    assert result.status_code == 200 and len(bucket.puts) == 1
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        store.cleanup_due(pantry.load_receipt_history(), datetime.now(timezone.utc)+timedelta(days=2))
+    assert c.get(file(second)).data == TEXT.encode()
+    act(c, "move", id=first, target="local")
+    assert c.get(file(second)).data == c.get(file(first)).data == TEXT.encode()
+    act(c, "move", id=first, target="cloud")
+    act(c, "delete", id=first)
+    assert len(bucket.puts) == 1 and not bucket.deletes
+    assert c.get(file(first)).status_code == 404 and c.get(file(second)).data == TEXT.encode()
+    bucket.offline = True
+    act(c, "delete", id=second, code=409)
+    assert len(bucket.data) == 1 and state(c)["records"][0]["cleanup"]
+    bucket.offline = False
+    assert not act(c, "retry")["records"] and not bucket.data
+
+
+def test_cloud_second_tab_finishes_first(rules_app, inventory, bucket):
+    choose(inventory, "cloud")
+    first = upload(inventory)["receipt_id"]
+    other = rules_app.test_client()
+    with other.session_transaction() as auth:
+        auth["user_id"] = "user-a"
+    second = upload(other)["receipt_id"]
+    assert first != second and len(bucket.puts) == 1
+    assert confirm(other, second).status_code == 200
+    assert confirm(inventory, first).status_code == 409
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        store.cleanup_due(pantry.load_receipt_history(), datetime.now(timezone.utc)+timedelta(days=2))
+        assert pantry.receipt_history_record(first)["status"] == "cancelled"
+        assert pantry.receipt_history_record(second)["status"] == "added"
+    assert inventory.get(file(second)).data == TEXT.encode() and not bucket.deletes
+
+
+def test_cloud_duplicate_expiration_retries_unique_file_only(rules_app, inventory, bucket):
+    choose(inventory, "cloud")
+    keeper = upload(inventory)["receipt_id"]
+    assert confirm(inventory, keeper).status_code == 200
+    saved = dict(bucket.data)
+    different_file = upload(inventory, TEXT.replace("\n", "\r\n"))
+    assert different_file["duplicate"] and len(bucket.data) == 2
+    bucket.offline = True
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        store.cleanup_due(pantry.load_receipt_history(), datetime.now(timezone.utc)+timedelta(hours=25))
+    assert inventory.get(file(different_file["receipt_id"])).status_code == 404
+    assert any(row["cleanup"] for row in state(inventory)["records"])
+    bucket.offline = False
+    store.run_due(rules_app)
+    assert bucket.data == saved and set(bucket.deletes).isdisjoint(saved)
+    assert inventory.get(file(keeper)).data == TEXT.encode()
+
+
+def test_cloud_photo_parts_share_in_order_with_safe_partial_rollback(inventory, bucket, monkeypatch):
+    c = inventory
+    choose(c, "cloud")
+    mock_ocr(monkeypatch)
+    original = photos(c, 1, 2, 1).get_json()["receipt_id"]
+    assert len(bucket.puts) == 2
+    again = photos(c, 2, 1).get_json()["receipt_id"]
+    assert len(bucket.puts) == 2 and state(c)["cloud_bytes"] == len(image(1)) + len(image(2))
+    assert c.get(file(again)+"?photo=1").data == image(2)
+    assert c.get(file(again)+"?photo=2").data == image(1)
+    assert confirm(c, again, "cancel").status_code == 200
+    saved = dict(bucket.data)
+    real_write = r2.Vault.write
+
+    def interrupted(self, rid, number, data):
+        real_write(self, rid, number, data)
+        raise r2.StorageError("Interrupted")
+
+    monkeypatch.setattr(r2.Vault, "write", interrupted)
+    assert photos(c, 1, 3).status_code == 400
+    assert bucket.data == saved and set(bucket.deletes).isdisjoint(saved)
+    assert c.get(file(original)+"?photo=3").data == image(1)
+    monkeypatch.setattr(r2.Vault, "write", real_write)
+    partial = photos(c, 1, 3).get_json()["receipt_id"]
+    assert len(bucket.data) == 3
+    act(c, "delete", id=partial)
+    assert bucket.data == saved
+    act(c, "delete", id=original)
+    assert not bucket.data
+
+
+def test_cloud_same_text_different_bytes_never_alias(inventory, bucket):
+    c = inventory
+    choose(c, "cloud")
+    first = upload(c)["receipt_id"]
+    assert confirm(c, first).status_code == 200
+    other = TEXT.replace("\n", "\r\n")
+    second = upload(c, other)["receipt_id"]
+    assert len(bucket.puts) == 2 and c.get(file(second)).data == other.encode()
+    assert confirm(c, second, "cancel").status_code == 200
+    assert len(bucket.data) == 1 and c.get(file(first)).data == TEXT.encode()
+
+
+def test_cloud_unreadable_match_fails_without_replacing_original(inventory, bucket):
+    c = inventory
+    choose(c, "cloud")
+    rid = upload(c)["receipt_id"]
+    bucket.corrupt = True
+    reply = c.post(UPLOAD, headers=HEADERS, data={"receipt_file": (BytesIO(TEXT.encode()), "retry.txt")})
+    assert reply.status_code == 400 and len(bucket.puts) == 1 and not bucket.deletes
+    bucket.corrupt = False
+    assert c.get(file(rid)).data == TEXT.encode()
 
 
 def test_storage_isolation_and_cancellation(rules_app, inventory, monkeypatch):

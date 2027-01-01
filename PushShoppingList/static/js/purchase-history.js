@@ -33,7 +33,7 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
     const insights=window.PurchaseInsights?.create({esc,icon,photo,day,money,selected});
     const overview=get('.ph-spending');
     const spending=window.PurchaseSpending({root:overview,esc,icon,storeMark,locale});
-    let mode='trips', activeProduct, productList=[], preferredProduct, focusTrip, spendingRow;
+    let mode='trips', activeProduct, productList=[], preferredProduct, focusTrip, spendingRow, locateReceipt;
     function switchView(next,id) {
         mode=next;
         panes.dataset.mode=mode;
@@ -69,10 +69,43 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
     function focusLine(id,highlight=false) {
         const item=list.querySelector(`[data-purchase="${CSS.escape(id)}"]`);
         if (!item) return false;
-        if (highlight) item.setAttribute('aria-current','true');
+        if (highlight) {
+            list.querySelector('[data-purchase][aria-current]')?.removeAttribute('aria-current');
+            item.setAttribute('aria-current','true');
+        }
         item.focus({preventScroll:true});
         item.scrollIntoView({block:'nearest'});
+        const preview=list.querySelector('.ph-locate[open]');
+        if (preview) {
+            // A sticky receipt can cover the row after a full-size preview shrinks.
+            list.scrollTop-=Math.max(0,preview.getBoundingClientRect().bottom-item.getBoundingClientRect().top);
+        }
         return true;
+    }
+    function showReceipt(id,page) {
+        const proof=list.querySelector('.ph-proof details');
+        if (proof) {
+            proof.classList.add('ph-preview');
+            proof.open=true;
+            if (id) {
+                proof.classList.add('ph-locate');
+                locateReceipt(id,page);
+            }
+        }
+        if (!id || !focusLine(id,true))
+            list.querySelector('.ph-heading h2')?.focus({preventScroll:true});
+    }
+    function revealItem(trip,id,page) {
+        // The receipt may stay open while the user changes trips, filters or views.
+        if (mode!=='trips' || current!==trip || !matches.has(id)) {
+            if (!matches.has(id) || mode!=='trips') search.value='';
+            if (store.value!==trip.storeKey) store.value='';
+            if (month.value!==trip.monthKey) month.value='';
+            focusTrip=trip.group;
+            switchView('trips');
+        }
+        panes.classList.add('ph-open');
+        showReceipt(id,page);
     }
     function openPurchase(row) {
         const trip=buckets.find(b=>b.group.group===row.dataset.id);
@@ -87,13 +120,7 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         get('.ph-return span').textContent='Back to spending';
         panes.classList.add('ph-open');
         list.scrollTop=0;
-        const proof=list.querySelector('.ph-proof details');
-        if (proof) {
-            proof.classList.add('ph-preview');
-            proof.open=true;
-        }
-        if (!row.dataset.line || !focusLine(row.dataset.line,true))
-            list.querySelector('.ph-heading h2')?.focus({preventScroll:true});
+        showReceipt(row.dataset.line);
     }
     function showProduct(product,open=false) {
         activeProduct=product;
@@ -172,6 +199,8 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         buckets.sort((a,b)=>(b.group.date||'').localeCompare(a.group.date||'') || !!b.keys.length-!!a.keys.length);
         for (const [key,label] of [...stores].sort((a,b)=>a[1].localeCompare(b[1]))) store.add(new Option(label,key));
         for (const [key,label] of months) month.add(new Option(label,key));
+        const links=new Map(buckets.filter(b=>b.group.matches?.includes(b.group.linked_to)).map(b=>[b.group.linked_to,b]));
+        for (const bucket of buckets) bucket.linked=links.get(bucket.group.group);
         if (stores.has(previousStore)) store.value=previousStore;
         if (months.has(previousMonth)) month.value=previousMonth;
     }
@@ -186,11 +215,7 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         const source=group.total!=null && group.total!=='' ? group : linked?.group;
         return money(source?.total,source?.currency);
     }
-    function attachment({group,linked}) {
-        if (group.receipt) return group;
-        if (linked?.group.receipt) return linked.group;
-        return group.text ? group : linked?.group.text ? linked.group : null;
-    }
+    const attachment=window.PurchaseReceipt.attachment;
     function breakdown(group) {
         const values=[['Subtotal',group.subtotal],['Tax',group.tax],['Savings',group.savings]];
         const rows=values.map(([label,value])=>{
@@ -223,28 +248,19 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
                 ? line.quantity+' × '+money(each,currency) : 'Qty '+line.quantity;
         }
         const meta=[line.brand,line.size!==qty && line.size].filter(Boolean).join(' · ');
-        return `<div class="ph-entry"><button type="button" class="ph-item" data-purchase="${esc(id)}" aria-pressed="${selected.has(id)}">
-            <span class="ph-mark">${icon('check')}</span>
+        const receipt=attachment(current);
+        const mark=`<span class="ph-mark">${icon('check')}</span>`;
+        const pressed=`aria-pressed="${selected.has(id)}"`;
+        return `<div class="ph-entry">
+            ${receipt?`<button type="button" class="ph-pick" data-pick="${esc(id)}" aria-label="Select ${esc(line.name)}" ${pressed}>${mark}</button>`:''}
+            <button type="button" class="ph-item" data-purchase="${esc(id)}" ${receipt?'title="Find on receipt"':pressed}>
+            ${receipt?'':mark}
             ${photo(line)}
             <span class="ph-label">${esc(line.name)}${meta?`<small>${esc(meta)}</small>`:''}</span>
             <span class="ph-qty">${esc(paid)}${qty?`<small>${esc(qty)}</small>`:''}</span>
         </button>${insights?.priceButton(line) || ''}</div>`;
     }
-    function receiptBody(group) {
-        const url=group.receipt?`/pantry/receipts/${encodeURIComponent(group.receipt)}/file`:'';
-        let preview='';
-        if (url && group.photo_count>1)
-            preview=Array.from({length:group.photo_count},(_,i)=>
-                `<a href="${url}?photo=${i+1}" target="_blank" rel="noopener"><img loading="lazy" src="${url}?photo=${i+1}" alt="Receipt photo ${i+1} of ${group.photo_count}"></a>`).join('');
-        else if (url && ['png','jpg','jpeg','gif','webp','avif','bmp'].includes(group.file_type))
-            preview=`<img src="${url}" alt="Scanned receipt">`;
-        else if (url && group.file_type==='pdf')
-            preview=`<iframe loading="lazy" src="${url}" title="Receipt PDF"></iframe>`;
-        return `<div class="ph-receipt">
-            ${url?`<a class="shop-link" href="${url}" target="_blank" rel="noopener">Open original receipt ${icon('arrow')}</a>`:''}
-            ${preview}${group.text?`<pre>${esc(group.text)}</pre>`:''}
-            ${!url && !group.text?'<p>No receipt file or text was saved.</p>':''}</div>`;
-    }
+    const receiptBody=(group,trip)=>window.PurchaseReceipt.body(group,trip,icon('arrow'));
     function receiptStrip(receipt) {
         return `<button type="button" class="ph-strip" data-ph="receipt" data-id="${esc(receipt.group.group)}">
             ${icon('receipt')}<span>Possible duplicate receipt${total(receipt)?' · '+esc(total(receipt)):''}</span>
@@ -255,7 +271,7 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         if (!source && !linked) return '';
         if (!bucket.keys.length && !linked) return receiptBody(source);
         return `<div class="ph-proof">
-            ${source ? `<details><summary>View receipt</summary>${receiptBody(source)}</details>` : '<span>Originals removed</span>'}
+            ${source ? `<details><summary>View receipt<span role="status"></span></summary>${receiptBody(source,bucket)}</details>` : '<span>Originals removed</span>'}
             ${linked?`<button type="button" class="shop-link" data-ph="receipt" data-id="${esc(linked.group)}"
                 title="${esc(linked.match_reason || 'Linked receipt')}">Undo merge</button>`:''}
         </div>`;
@@ -278,6 +294,8 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
             ${keys.length?`<div class="ph-flex ph-items-heading"><h3>${ids.length===keys.length?'Purchased items':count(ids.length)+' matching'}</h3>
                 <button type="button" class="shop-link" data-ph="all"></button></div>
                 ${ids.map(itemHTML).join('')}`:''}`;
+        const proof=list.querySelector('.ph-proof details');
+        locateReceipt=proof && window.PurchaseReceipt.bind(proof,attachment(current),group.lines);
         list.scrollTop=0;
     }
     function activate(bucket,open=false) {
@@ -297,12 +315,10 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         get('.ph-return span').textContent=mode==='prices'?'All products':'All purchases';
         matches.clear();
         const query=normalize(search.value);
-        const links=new Map(buckets.filter(b=>b.group.matches?.includes(b.group.linked_to)).map(b=>[b.group.linked_to,b]));
         const results=[];
         let previous='', content='';
         for (const bucket of buckets) {
             const {group,storeKey,monthKey,context,keys}=bucket;
-            bucket.linked=links.get(group.group);
             if (group.matches?.includes(group.linked_to) || store.value && store.value!==storeKey || month.value && month.value!==monthKey) continue;
             // Receipt text can mention one item. It must not pull the whole basket into trends.
             const whole=mode==='trips' ? context.includes(query) || bucket.linked?.context.includes(query)
@@ -335,8 +351,8 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
     function sync() {
         if (mode==='prices' || panes.hidden) return;
         const ids=visible();
-        for (const row of list.querySelectorAll('[data-purchase]'))
-            row.setAttribute('aria-pressed',String(selected.has(row.dataset.purchase)));
+        for (const row of list.querySelectorAll('[data-purchase][aria-pressed],[data-pick]'))
+            row.setAttribute('aria-pressed',String(selected.has(row.dataset.purchase || row.dataset.pick)));
         const all=get('[data-ph=all]');
         if (all) {
             const whole=mode==='frequent' || ids.length===current?.keys.length;
@@ -353,7 +369,7 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
     }
     const set=(ids,on=true)=>{ for (const id of ids) on?selected.add(id):selected.delete(id); };
     function toggle(row,event) {
-        const id=row.dataset.purchase, order=visible();
+        const id=row.dataset.purchase || row.dataset.pick, order=visible();
         if (event?.shiftKey && order.includes(anchor)) {
             const a=order.indexOf(anchor), b=order.indexOf(id);
             set(order.slice(Math.min(a,b),Math.max(a,b)+1));
@@ -368,6 +384,11 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         anchor=null;
         sync();
     }
+    function activateItem(row,event) {
+        if (row.dataset.purchase && mode==='trips' && attachment(current) && !event?.shiftKey)
+            showReceipt(row.dataset.purchase);
+        else toggle(row,event);
+    }
     trips.onclick=e=>{
         const item=e.target.closest('[data-product]');
         if (item) return showProduct(productList.find(p=>p.latest.uid===item.dataset.product),true);
@@ -379,11 +400,13 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
     window.RecipeSelection.bind(list,{
         host:root, scroller:list, cards:'[data-purchase]', links:'[data-purchase]',
         enabled:()=>!panel.open, active:()=>selected.size>0 && !panel.open,
-        start:toggle, toggle, range:row=>toggle(row,{shiftKey:true}), cancel:clear
+        start:toggle, toggle:activateItem, range:row=>toggle(row,{shiftKey:true}), cancel:clear
     });
     list.addEventListener('click',e=>{
-        const row=e.target.closest('[data-purchase]');
-        if (row) toggle(row,e);
+        const target=e.target.closest('[data-receipt-item]');
+        if (target) return revealItem(current,target.dataset.receiptItem,Number(target.dataset.receiptPage));
+        const row=e.target.closest('[data-purchase],[data-pick]');
+        if (row) activateItem(row,e);
     });
     root.addEventListener('keydown',e=>{
         if (mode!=='prices' && !panes.hidden && !panel.open && (e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='a' && !e.target.matches('input,select')) {
@@ -454,7 +477,14 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
             offers=data.offers;
             const openSpending=spending.init(data.budgets,data.spending);
             indexGroups(data.groups);
-            const requested=new URLSearchParams(location.search).get('purchase');
+            const params=new URLSearchParams(location.search);
+            const requested=params.get('purchase');
+            window.PurchaseReceipt.visit=(purchase,receipt,id,page)=>{
+                const trip=buckets.find(b=>b.group.group===purchase);
+                if (saving || panel.open || !trip || attachment(trip)?.group!==receipt || !trip.keys.includes(id)) return false;
+                revealItem(trip,id,page);
+                return true;
+            };
             if (requested) {
                 const source=buckets.find(b=>b.group.group===requested)?.group;
                 focusTrip=buckets.find(b=>b.group.group===(source?.linked_to || requested))?.group;
@@ -464,7 +494,12 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
             if (openSpending) {
                 switchView('spending');
                 spending.focusBudget();
-            } else filter();
+            } else {
+                filter();
+                const id=params.get('line');
+                if (requested && current?.group.group===requested && current.keys.includes(id))
+                    showReceipt(id,Number(params.get('page')));
+            }
         } catch(e) {
             notice.hidden=false;
             notice.innerHTML=`${esc(e.message)} ${button('retry','Try again')}`;

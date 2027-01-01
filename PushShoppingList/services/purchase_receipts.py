@@ -244,12 +244,14 @@ def _match_import(info, facts, prior, previous, corrections=None):
 
 def shopping_receipts(records, inventory):
     """Offer a single uncredited copy. Only receipt review can authorize a repeat."""
+    from .receipt_storage import duplicate_review_expired
+
     offered = []
     for record in records:
         if record.get("status") != "pending" or not record.get("pending_candidates"):
             continue
         # A multi-photo review can change row indices. Only commit it in receipt review.
-        if record.get("photos"):
+        if record.get("photos") or duplicate_review_expired(record):
             continue
         if duplicate_import(record, records=records, inventory=inventory):
             continue

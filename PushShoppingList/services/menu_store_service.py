@@ -773,12 +773,13 @@ def count_pdf_pages(pdf_path):
 def record_menu_pdf_generated(menu_id, pdf_title, local_pdf_path, generated_by_model="", status="generated", error_message=""):
     now = utc_now_iso()
     path = Path(local_pdf_path) if local_pdf_path else None
-    detail = get_menu(menu_id)
-    menu = detail.get("menu", {})
-    restaurant = detail.get("restaurant", {})
-
     with MENU_STORE_LOCK:
         payload = load_menu_store()
+        menu = find_menu(payload, menu_id)
+        if not menu:
+            # A long-running export can finish after its menu was deleted.
+            return {}
+        restaurant = restaurant_for(payload, menu.get("restaurant_id"))
         log = {
             "id": new_id("menu_pdf"),
             "cookbook_id": menu.get("cookbook_id", ""),
@@ -881,6 +882,23 @@ def delete_menu_pdf_log(log_id):
         if len(payload["pdf_logs"]) == before:
             return False
         save_menu_store(payload)
+        return True
+
+
+def rename_menu_version(menu_id, name):
+    """A library label is independent of the printed title and Studio's edit revision."""
+    from .file_lock_service import workspace_write_lock
+
+    with workspace_write_lock("restaurant-sources"), MENU_STORE_LOCK:
+        payload = load_menu_store()
+        menu = find_menu(payload, menu_id)
+        if not menu:
+            return False
+        name = clean_text(name)
+        if name != (menu.get("version_name") or ""):
+            menu["version_name"] = name
+            menu["updated_at"] = utc_now_iso()
+            save_menu_store(payload)
         return True
 
 

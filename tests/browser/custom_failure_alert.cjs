@@ -1,0 +1,50 @@
+const {chromium} = require(process.argv[1]);
+const assert = require("node:assert/strict");
+const cookie = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const base = process.argv[2];
+
+(async () => {
+    const browser = await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
+    try {
+        const page = await browser.newPage({viewport:{width:390,height:880}, reducedMotion:"reduce"});
+        const errors = [];
+        page.on("pageerror", error => errors.push(error.message));
+        await page.context().addCookies([{...cookie, url:base}]);
+        await page.route("**/*", route => {
+            const {origin, pathname} = new URL(route.request().url());
+            if (origin === "https://www.gstatic.com" && pathname.includes("firebasejs/")) {
+                const names = ["initializeApp", "getAnalytics", "getAuth", "onAuthStateChanged",
+                    "browserLocalPersistence", "browserSessionPersistence", "setPersistence",
+                    "signInWithEmailAndPassword", "createUserWithEmailAndPassword", "sendPasswordResetEmail",
+                    "sendEmailVerification", "signInWithPopup", "GoogleAuthProvider", "signOut"];
+                return route.fulfill({contentType:"text/javascript", body:names.map(n =>
+                    "export function " + n + "(){return {}}").join("\n")});
+            }
+            if (origin !== base) return route.fulfill({body:""});
+            if (pathname === "/api/device-status") return route.fulfill({json:{ok:true}});
+            return route.continue();
+        });
+        await page.goto(base + "/#notificationsPage");
+        await page.locator("[data-notifications-bound]").waitFor({state:"attached"});
+        const alert = page.locator('#notificationCenter [data-kind="summary-failure"]');
+        assert.match(await alert.innerText(), /Failed after 1 retry/);
+        assert.match(await alert.innerText(), /HTTP 429/);
+        await alert.locator(".notice-open").click();
+        await page.waitForURL(/#settingsNotificationsPanel/);
+        await page.locator("[data-history-name]").filter({hasText:"Evening check-in"}).waitFor();
+        const attempt = page.locator(".history-entry[open]").first();
+        await attempt.getByText("Retry 1/1").waitFor();
+        await attempt.getByText("Automatic retry limit reached.").waitFor();
+        await page.locator("#notificationBell").click();
+        const drawer = page.locator('#notificationPopover [data-kind="summary-failure"]');
+        await drawer.getByRole("button",{name:"Resend Evening check-in"}).evaluate(button => {
+            button.click();
+            button.click();
+        });
+        await drawer.waitFor({state:"detached"});
+        await attempt.getByText("Accepted by ntfy", {exact:true}).waitFor();
+        console.log(JSON.stringify({errors}));
+    } finally {
+        await browser.close();
+    }
+})().catch(error => { console.error(error); process.exitCode = 1; });

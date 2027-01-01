@@ -201,6 +201,7 @@ from PushShoppingList.services.subscription_service import plan_catalog
 from PushShoppingList.services.openai_usage_service import record_openai_usage
 from PushShoppingList.services.menu_library_service import (
     cookbook_restaurant_index, cookbook_restaurant_source, cookbook_thumbnail, menu_selection_scope, restaurant_details,
+    library_projection, linked_menu_count, set_menu_link,
 )
 from PushShoppingList.services import menu_mega_json_service
 from PushShoppingList.services.cookbook_menu_service import MenuCatalog, menu_pdf_url, menu_selection
@@ -7738,6 +7739,26 @@ def require_cookbook_viewer():
         abort(403)
 
 
+@main_bp.route("/api/cookbooks/<cookbook_id>/linked-menus", methods=["GET", "PUT", "DELETE"])
+def cookbook_linked_menus_route(cookbook_id):
+    require_cookbook_viewer()
+    try:
+        if request.method in ("PUT", "DELETE"):
+            body = request.get_json(silent=True)
+            key = body.get("menu_id") if isinstance(body, dict) else None
+            if not isinstance(key, str) or not key.strip():
+                return jsonify(error="Choose a saved menu."), 400
+            set_menu_link(cookbook_id, key, request.method == "PUT")
+            result = jsonify(ok=True)
+        else:
+            result = jsonify(menus=library_projection(cookbook_id, available=request.args.get("view") == "available"))
+    except LookupError as exc:
+        return jsonify(error=str(exc)), 404
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 409
+    return result, 200, {"Cache-Control": "private, no-store"}
+
+
 @main_bp.route("/api/cookbooks/<cookbook_id>/restaurant-menu", methods=["GET", "PUT", "DELETE"])
 def cookbook_restaurant_menu_route(cookbook_id):
     require_cookbook_viewer()
@@ -8002,12 +8023,13 @@ def cookbook_menu_links(book, store):
     return links
 
 
-def mobile_cookbook_detail(book, *, stream=False):
+def mobile_cookbook_detail(book, catalog_data, *, stream=False):
     store = load_menu_store()
     cards = [] if stream else mobile_recipe_cards(book, store)
     snapshots = menu_mega_json_service.load_snapshot_index()
     catalog = MenuCatalog(store, snapshots)
     selection = catalog.summary(book)
+    selection["linkedMenuCount"] = linked_menu_count(book, store, catalog_data)
     links, sections, menu_rows = [], [], None
     if selection["menu"]:
         if selection["menuChoice"]:
@@ -8091,7 +8113,8 @@ def cookbooks_section():
         response.cache_control.no_store = True
         return response
     if view in {"cards", "choices"}:
-        book = find_cookbook(cookbook_card_catalog(), request.args.get("id", ""))
+        catalog = cookbook_card_catalog()
+        book = find_cookbook(catalog, request.args.get("id", ""))
         if not book:
             return jsonify(error="Cookbook not found."), 404
         if view == "choices":
@@ -8103,9 +8126,9 @@ def cookbooks_section():
                     choices.append({"name": row["name"], "url": row["url"], "book": owner.get("cookbook_name")})
             response = jsonify(choices=choices)
         elif request.headers.get("Accept") == "application/x-ndjson" and len(book["recipes"]) > 48:
-            response = mobile_cookbook_detail(book, stream=True)
+            response = mobile_cookbook_detail(book, catalog, stream=True)
         else:
-            response = jsonify(mobile_cookbook_detail(book))
+            response = jsonify(mobile_cookbook_detail(book, catalog))
         response.cache_control.private = True
         response.cache_control.no_store = True
         return response
@@ -8990,6 +9013,7 @@ def restore_cookbook_recipes_to_log(recipe_urls, option_selections=None):
             resolution = resolve_ingredient_requirements(
                 recipe_data,
                 recipe_selections,
+                for_shopping=True,
             )
             if resolution["unresolved_requirements"]:
                 for requirement in resolution["unresolved_requirements"]:

@@ -58,6 +58,27 @@ const base = process.argv[2];
         await page.locator("[data-trip]").click();
         await page.locator(".ph-list summary").filter({hasText:"View receipt"}).first().click();
         assert.equal(await page.locator(".ph-receipt img").count(),3);
+        const receipt = page.locator(".ph-list .ph-paper");
+        const lines = receipt.locator("[data-receipt-item]");
+        const milk = lines.and(page.getByRole("button",{name:/WHOLE MILK/i}));
+        await milk.nth(1).waitFor();
+        assert.equal(await milk.first().getAttribute("data-receipt-item"),await milk.last().getAttribute("data-receipt-item"));
+        const current = page.locator(".ph-list [data-purchase][aria-current=true]");
+        await milk.nth(1).click();
+        const mark = receipt.locator("mark");
+        await mark.waitFor();
+        assert.equal(await mark.evaluate(el=>el.closest("button").dataset.receiptPage),"2");
+        assert.match(await current.innerText(),/milk/i);
+        // The two rice lines on photo three are distinct purchases.
+        await lines.last().click();
+        await mark.waitFor();
+        assert.equal(await mark.evaluate(el=>el.closest("button").dataset.receiptPage),"3");
+        assert.equal(await current.getAttribute("data-purchase"),await page.locator(".ph-list [data-purchase]").last().getAttribute("data-purchase"));
+        assert.ok(await current.evaluate(el=>{
+            const row=el.getBoundingClientRect(), list=el.closest(".ph-list");
+            return row.top>=list.querySelector(".ph-proof").getBoundingClientRect().bottom &&
+                row.bottom<=list.getBoundingClientRect().bottom;
+        }));
         process.stdout.write(JSON.stringify({errors}));
     } finally {
         await browser.close();

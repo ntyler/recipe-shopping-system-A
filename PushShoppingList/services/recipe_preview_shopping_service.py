@@ -20,7 +20,7 @@ def add_preview_to_shopping_list(payload):
     options = preview["options"]
     base_payload = deepcopy(payload)
     base_payload["options"] = {**options, "scale": 1}
-    _base_preview, base_recipe = prepare_recipe_preview(base_payload)
+    _base_preview, base_recipe = prepare_recipe_preview(base_payload, for_shopping=True)
     url = str(payload.get("original_url") or payload.get("url") or "").strip()
     if not url:
         raise ValueError("Recipe URL is required.")

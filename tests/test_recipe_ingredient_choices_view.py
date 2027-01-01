@@ -300,7 +300,7 @@ function recipeIngredientViewAmount() { return ''; }
 function recipeIngredientReadingType() { return ''; }
 const values = [
     {ingredient: 'unsalted butter', ingredient_image_url: '/static/generated/butter.png'},
-    {ingredient: 'egg', ingredient_image_url: '/static/generated/egg.png'},
+    {ingredient: 'egg', quantity: '4', ingredient_image_url: '/static/generated/egg.png'},
     {ingredient: ''},
 ];
 const render = editing => values.map((value, index) =>
@@ -310,6 +310,9 @@ process.stdout.write(JSON.stringify({view: render(false), edit: render(true)}));
                     "recipeImageVariantUrl", "recipeEditSvgIcon", "recipeIngredientMeaningfulBuyAs"))
 
     view = BeautifulSoup(result["view"], "html.parser")
+    choices = view.select(".recipe-choice-details")
+    assert "Quantity needed before shopping" in choices[0].get_text()
+    assert "Quantity needed before shopping" not in choices[1].get_text()
     edit = BeautifulSoup(result["edit"], "html.parser")
     rows = edit.select("[data-choice-component]")
     assert len(rows) == 3

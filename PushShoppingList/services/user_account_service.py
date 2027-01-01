@@ -181,6 +181,7 @@ NOTIFICATION_PREFERENCE_OPTIONS = (
     ("shopping_list_updated", "Shopping List Updated"),
     ("pantry_expiration_reminders", "Pantry Expiration Reminders"),
     ("budget_alerts", "Budget Alerts"),
+    ("summary_failure_email", "Email me when a custom summary fails"),
     ("custom_spending", "Custom spending summary"),
     ("daily_spending", "Daily spending summary"),
     ("weekly_spending", "Weekly spending summary"),
@@ -203,7 +204,7 @@ DEFAULT_RECIPE_PDF_PREFERENCES = {
 }
 
 DEFAULT_NOTIFICATION_PREFERENCES = {
-    key: key not in {"budget_alerts", "pantry_keep_history"} and not key.endswith("_spending")
+    key: key not in {"budget_alerts", "pantry_keep_history", "summary_failure_email"} and not key.endswith("_spending")
     for key, _label in NOTIFICATION_PREFERENCE_OPTIONS
 }
 SUPPORTED_NOTIFICATION_DEVICES = (
@@ -638,6 +639,16 @@ def notifications_enabled(user):
 def alerts_allowed(user):
     """Account-wide pause is independent of device enrollment and individual topics."""
     return normalize_notification_preferences((user or {}).get("notification_preferences"))["all_notifications"]
+
+
+def can_receive_summary_email(user):
+    return account_can_sign_in(user) and bool(EMAIL_PATTERN.fullmatch(str(user.get("email") or "").strip()))
+
+
+def summary_failure_email_enabled(user):
+    # Email is independent of the push subscription and inbox topic.
+    return (can_receive_summary_email(user) and alerts_allowed(user)
+            and (user.get("notification_preferences") or {}).get("summary_failure_email") is True)
 
 
 def notification_preference_enabled(user, preference_key=""):
@@ -2514,6 +2525,9 @@ def update_notification_settings(
 
     user["updated_at"] = now_iso()
     save_users(payload)
+    if preferences and (preferences.get("summary_failure_email") is False
+                        or preferences.get("all_notifications") is False):
+        custom_push_history.clear_failure_email(user_id)
     if draft_scope:
         custom_push_history.attach_draft(user_id, draft_scope, changed_id)
     elif custom_summary and custom_summary["action"] == "delete":
@@ -2610,6 +2624,7 @@ def send_user_notification(
     *,
     summary_delivery=None,
     custom_entry=None,
+    custom_delivery=None,
 ):
     payload = load_users()
     user = find_user_by_id_in_payload(payload, user_id)
@@ -2635,7 +2650,8 @@ def send_user_notification(
         with custom_push_history.attempt(
             user_id, summary_id, "scheduled", title, message,
             scheduled_for=summary_delivery[1] if custom_entry and summary_delivery else None,
-            revision=custom_entry["revision"] if custom_entry else None,
+            revision=custom_entry["revision"] if custom_entry else None, delivery=custom_delivery,
+            email_on_failure=bool(custom_delivery and summary_failure_email_enabled(user)),
         ):
             _publish_push(topic, title, message, tags, priority)
     except Exception:

@@ -185,7 +185,9 @@ function recipeChoiceIngredient(value, editing, index, length) {
         const name = (value.ingredient && globalThis.IngredientLinks?.markup(value.ingredient,value))
             || escapeHtml(value.ingredient || 'Unnamed ingredient');
         const buy = recipeIngredientMeaningfulBuyAs(value);
-        const details = [recipeIngredientReadingType(value), buy && 'Buy as: ' + buy, notes]
+        const needsAmount = length && !String(value.quantity || value.base_quantity || '').trim()
+            && !/\b(?:to taste|as needed|as required)\b/i.test([value.unit, notes, value.original_text].join(' '));
+        const details = [needsAmount && 'Quantity needed before shopping', recipeIngredientReadingType(value), buy && 'Buy as: ' + buy, notes]
             .filter(Boolean).map(text => '<small>' + escapeHtml(text) + '</small>').join('');
         return `<div class="recipe-choice-ingredient">${recipeChoiceImage(value)}<div class="recipe-choice-details"><strong>${name}</strong>${amount ? `<span>${escapeHtml(amount)}</span>` : ''}${details}</div></div>`;
     }
@@ -203,7 +205,7 @@ function recipeChoiceIngredientFields(value) {
     const field = (key, label, val, placeholder) => `<label class="choice-field-${key}"><span>${label}</span><input data-choice-field="${key}" aria-label="${label}" value="${escapeAttribute(val ?? '')}" placeholder="${placeholder}"></label>`;
     return `${field('ingredient', 'Ingredient', value.ingredient, 'Ingredient name')}
         <div class="recipe-choice-fields">
-            ${field('quantity', 'Quantity', value.base_quantity ?? value.quantity, 'Unspecified')}
+            ${field('quantity', 'Quantity', value.base_quantity || value.quantity, 'Enter amount')}
             ${field('unit', 'Unit', value.base_unit ?? value.unit, 'Unspecified')}
             ${field('preparation', 'Preparation', value.preparation, 'Optional')}
             ${field('notes', 'Notes', value.notes, 'Optional')}
@@ -263,7 +265,7 @@ function renderRecipeIngredientChoicesView() {
                         return `<div class="recipe-choice-option${isDefault ? ' is-default' : ''}" data-choice-option="${optionIndex}"><div class="recipe-choice-option-heading"><label class="recipe-choice-select"><input type="radio" name="choice-default-${rows.indexOf(row)}" data-choice-default aria-label="Use ${escapeAttribute(name)} as default" ${isDefault ? 'checked' : ''}><span>${escapeHtml(name)}</span>${isDefault ? '<span class="recipe-choice-default-badge">Default</span>' : ''}</label>${editing ? `<div class="recipe-choice-tools">${recipeChoiceMoveButtons('option', kind, optionIndex, groups.length)}${recipeChoiceButton('option-remove', 'Remove ' + kind, recipeEditSvgIcon('trash'), groups.length <= 2)}</div>` : ''}</div>
                         ${editing ? `<label class="recipe-choice-option-name">${noun} label<input data-choice-option-label aria-label="${noun} label" placeholder="${noun} ${optionIndex + 1}" value="${escapeAttribute(group.values[0]?.alternative_label || '')}"></label>` : ''}
                         <div class="recipe-choice-components">${group.values.map((value, index) => recipeChoiceIngredient(value, editing, index, group.values.length)).join('')}</div>${editing ? recipeChoiceButton('component-add', 'Add ingredient to ' + kind, '+ Add ingredient') : ''}</div>`;
-                    }).join('')}</div>${editing ? `<div class="recipe-choice-group-footer"><span>Leave unknown quantities blank.</span>${recipeChoiceButton('option-add', 'Add ' + kind, '+ Add ' + kind)}</div>` : ''}</article>`;
+                    }).join('')}</div>${editing ? `<div class="recipe-choice-group-footer"><span>Give each ingredient its own quantity before shopping. For unmeasured ingredients, add “to taste” or “as needed” in Notes.</span>${recipeChoiceButton('option-add', 'Add ' + kind, '+ Add ' + kind)}</div>` : ''}</article>`;
             }).join('') || '<p class="recipe-choices-empty">No choices yet. Use “Add choice group” or turn a standard ingredient into a choice.</p>'}</div></section>`;
 
         panel.querySelectorAll('[data-choice-field="unit"]').forEach(bindRecipeIngredientUnitPickerTrigger);

@@ -121,11 +121,44 @@
         <button type="button" data-paste-logo aria-label="Paste logo from clipboard" title="Paste logo from clipboard">Paste</button>
         <button type="button" data-crop-logo aria-label="Crop and zoom logo" title="Crop and zoom logo">Crop</button>
         <button type="button" data-restore-logo hidden>Restore original</button>
+        <button type="button" data-logo-history aria-haspopup="dialog" hidden>Logo history</button>
         <button type="button" data-reset-logo hidden></button>
         <span class="store-logo-drop-hint">Drop an image or press <span data-paste-shortcut>Ctrl+V</span></span>
         <small aria-live="polite"></small>
         <button type="button" role="switch" aria-checked="true" data-remove-logo-background>Remove white background</button>
     </div>
+</template>
+<template data-logo-history-dialog>
+    <dialog class="logo-history" aria-labelledby="logoHistoryTitle" aria-describedby="logoHistoryHelp">
+        <header>
+            <h3 id="logoHistoryTitle">Logo history</h3>
+            <button type="button" data-history-close aria-label="Close logo history">×</button>
+        </header>
+        <p id="logoHistoryHelp">Preview a logo, then save the store to restore it.</p>
+        <div role="status">Loading logos…</div>
+        <div class="logo-versions"></div>
+        <template>
+            <div class="logo-version-row">
+                <button type="button" class="logo-version">
+                    <span class="logo-version-info"><strong></strong><time></time></span>
+                    <span class="logo-version-action">Preview</span>
+                </button>
+                <button type="button" data-history-delete title="Delete from history">{{ shell.svg_icon("trash") }}</button>
+            </div>
+        </template>
+        <div class="logo-history-footer" hidden>
+            <small>Up to 10 previous logos per store</small>
+            <button type="button" data-history-clear>Clear history</button>
+        </div>
+        <div class="logo-history-confirm" hidden>
+            <div data-history-sample></div>
+            <p>The current logo will stay in place. This can’t be undone.</p>
+            <div class="logo-confirm-actions">
+                <button type="button" data-history-cancel>Cancel</button>
+                <button type="button" data-history-confirm></button>
+            </div>
+        </div>
+    </dialog>
 </template>
 <template data-logo-crop-editor>
     <dialog class="logo-crop" aria-labelledby="logoCropTitle" aria-describedby="logoCropHelp">

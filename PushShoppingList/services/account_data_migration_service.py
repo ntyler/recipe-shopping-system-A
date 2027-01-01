@@ -300,6 +300,7 @@ _NOTIFICATION_DEVICE_FIELDS = frozenset({
 _NOTIFICATION_PREFERENCE_FIELDS = frozenset({
     "budget_alerts",
     "all_notifications",
+    "summary_failure_email",
     "pantry_keep_history",
     "custom_spending",
     "daily_spending",

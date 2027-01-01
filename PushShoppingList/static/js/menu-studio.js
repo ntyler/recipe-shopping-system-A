@@ -4,6 +4,7 @@
     const root = document.getElementById("menuStudio");
     if (!root?.dataset.base) return;
     const {base,sprig} = root.dataset;
+    const fromLinked = new URLSearchParams(location.search).get("from") === "linked";
     const {recipes,opened,reference} = JSON.parse($("Data").textContent);
     const byId = new Map(recipes.map(row => [row.recipe,row]));
     const paper = window.MenuPaper;
@@ -52,7 +53,7 @@
     $("Back").onclick = () => {
         if (dirty() && !confirm("Discard unsaved changes and return to the studio?")) return;
         draft=null;
-        location.assign(base);
+        location.assign(base + (fromLinked ? "?from=linked" : ""));
     };
     $("Free").onclick=() => { look=""; markTheme(designer,look); };
     function markTheme(area,theme) {
@@ -533,7 +534,7 @@
         id=result.id;
         revision=result.revision;
         saved=JSON.stringify(draft);
-        history.replaceState(null,"",base+"?menu="+encodeURIComponent(id));
+        history.replaceState(null,"",base+"?menu="+encodeURIComponent(id)+(fromLinked ? "&from=linked" : ""));
         render();
     }
     $("Save").onclick=() => run("Saving menu…",async () => { await save(); toast("Menu saved"); });

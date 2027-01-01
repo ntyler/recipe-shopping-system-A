@@ -163,10 +163,14 @@ const {cookie,totals,estimates,mealHtml,purchaseHistory}=JSON.parse(fs.readFileS
             const servings=loc('#shopCart .shop-recipe-servings input');
             const field=await servings.boundingBox();
             const headings=page.locator('#shopCart .shop-recipe-headings span');
-            assert.deepEqual(await headings.allInnerTexts(),['Recipe','Servings','Remove']);
+            assert.deepEqual(await headings.allInnerTexts(),['Image','Recipe','Servings','Remove']);
             assert.equal(await page.locator('#shopCart .shop-recipe-servings[data-field=servings] > span').count(),0);
-            const column=await headings.nth(1).boundingBox();
-            const removeHeading=await headings.last().boundingBox();
+            const [imageHeading,recipeHeading,column,removeHeading]=await Promise.all(
+                (await headings.all()).map(heading=>heading.boundingBox()));
+            const thumbnail=await loc('#shopCart .shop-recipe-photo').boundingBox();
+            assert.equal(imageHeading.y,column.y,'Image on the same line as Servings at '+width);
+            assert.equal(imageHeading.x+imageHeading.width/2,thumbnail.x+thumbnail.width/2,
+                'Image centered over the thumbnail at '+width);
             assert.equal(removeHeading.y,column.y,'Remove on the same line as Servings at '+width);
             assert.ok(Math.abs(removeHeading.x+removeHeading.width/2-trash.x-trash.width/2)<0.5,
                 'Remove centered over the trash icon at '+width);
@@ -174,7 +178,6 @@ const {cookie,totals,estimates,mealHtml,purchaseHistory}=JSON.parse(fs.readFileS
             assert.ok(column.y+column.height<=field.y);
             const ingredients=await toggle.boundingBox();
             const recipeName=await loc('#shopCart .shop-recipe-title a').boundingBox();
-            const recipeHeading=await headings.first().boundingBox();
             assert.equal(recipeHeading.x,recipeName.x,'Recipe header aligned with names at '+width);
             assert.equal(recipeHeading.y,column.y,'Cart headings on the same line at '+width);
             assert.equal(recipeHeading.height,column.height,'Recipe heading stays on one line at '+width);

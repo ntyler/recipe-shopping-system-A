@@ -2717,16 +2717,18 @@ def receipt_summary(record, catalog=None):
 
 def receipt_review(reference, *, check_duplicate=True):
     """Resolve the pending review inside the current workspace, including older sessions."""
+    from . import purchase_receipts, receipt_photos, receipt_storage
+
     if not isinstance(reference, dict) or not reference.get("receipt_id"):
         return {}
     record = receipt_history_record(reference["receipt_id"])
-    if record.get("status") not in (None, "pending"):
+    if record.get("status") not in (None, "pending") or receipt_storage.duplicate_review_expired(record):
         return {}
     candidates = record.get("pending_candidates") or reference.get("candidates")
     if not candidates:
         return {}
-    from . import purchase_receipts, receipt_photos
     return hydrate_receipt_review_dates({
+        "duplicate_review": bool(record.get("duplicate_review")),
         "photo_review": receipt_photos.review(record),
         "duplicate": purchase_receipts.duplicate_import(record) if check_duplicate and record else None,
         **reference, "candidates": candidates,

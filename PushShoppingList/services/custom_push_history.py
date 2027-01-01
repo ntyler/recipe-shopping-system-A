@@ -3,10 +3,13 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 import logging
 import re
+import socket
 import sqlite3
 
 import requests
+from urllib3.exceptions import NewConnectionError
 
+from . import custom_schedules
 from .storage_service import user_data_root
 
 log = logging.getLogger(__name__)
@@ -30,17 +33,28 @@ def _store(user_id):
             message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'unknown', http_code INTEGER
         )""")
         db.execute("CREATE INDEX IF NOT EXISTS by_summary ON attempts(summary_id, id)")
-        if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+        if db.execute("PRAGMA user_version").fetchone()[0] < 3:
             # Both the scheduler and a settings request can open an existing log on upgrade.
             with db:
                 db.execute("BEGIN IMMEDIATE")
-                if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                version = db.execute("PRAGMA user_version").fetchone()[0]
+                if version == 0:
                     db.execute("ALTER TABLE attempts ADD COLUMN resend_of INTEGER")
                     db.execute("ALTER TABLE attempts ADD COLUMN scheduled_for TEXT")
                     db.execute("ALTER TABLE attempts ADD COLUMN schedule_revision INTEGER")
                     db.execute("CREATE UNIQUE INDEX one_resend ON attempts(resend_of) WHERE resend_of IS NOT NULL")
                     db.execute("CREATE INDEX by_delivery ON attempts(summary_id, scheduled_for, schedule_revision)")
-                    db.execute("PRAGMA user_version = 1")
+                if version < 2:
+                    db.execute("ALTER TABLE attempts ADD COLUMN retry_number INTEGER")
+                    db.execute("ALTER TABLE attempts ADD COLUMN retry_limit INTEGER")
+                    db.execute("ALTER TABLE attempts ADD COLUMN retry_at TEXT")
+                if version < 3:
+                    # Old failures must never send mail retroactively.
+                    db.execute("ALTER TABLE attempts ADD COLUMN email_due TEXT")
+                    db.execute("ALTER TABLE attempts ADD COLUMN email_tries INTEGER NOT NULL DEFAULT 0")
+                    db.execute("ALTER TABLE attempts ADD COLUMN failure_kind TEXT")
+                    db.execute("CREATE INDEX due_email ON attempts(email_due) WHERE email_due IS NOT NULL")
+                    db.execute("PRAGMA user_version = 3")
         yield db
 
 
@@ -58,47 +72,173 @@ def _write(user_id, sql, params, *, clean_drafts=False):
 
 
 @contextmanager
-def attempt(user_id, summary_id, kind, title, message, *, scheduled_for=None, revision=None):
+def attempt(user_id, summary_id, kind, title, message, *, scheduled_for=None, revision=None,
+            delivery=None, email_on_failure=False):
     if not summary_id:
         yield
         return
     # Commit before making the request. Interruptions leave an unconfirmed attempt.
+    attempted_at = datetime.now(timezone.utc)
+    number = limit = retry_at = None
+    legacy_timeout = False
+    if delivery:
+        attempted_at, number, entry = delivery
+        attempted_at = attempted_at.astimezone(timezone.utc)
+        policy = entry.get("retry", custom_schedules.DEFAULT_RETRY)
+        limit = policy["count"]
+        if number < limit:
+            retry_at = (attempted_at + timedelta(minutes=policy["minutes"])).isoformat()
+        legacy_timeout = "retry" not in entry
     row_id = _write(user_id, """INSERT INTO attempts(summary_id, attempted_at, kind, title, message,
-                                                     scheduled_for, schedule_revision)
-                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                    (summary_id, datetime.now(timezone.utc).isoformat(), kind, title, message,
-                     scheduled_for, revision), clean_drafts=True)
-    with outcome(user_id, row_id):
+                                                     scheduled_for, schedule_revision, retry_number, retry_limit)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (summary_id, attempted_at.isoformat(), kind, title, message,
+                     scheduled_for, revision, number, limit), clean_drafts=True)
+    if number and not row_id:
+        raise sqlite3.OperationalError("Unable to record automatic retry")
+    email_due = None
+    if email_on_failure and delivery and kind == "scheduled" and number == limit:
+        email_due = attempted_at.isoformat()
+    with outcome(user_id, row_id, retry_at=retry_at, legacy_timeout=legacy_timeout, email_due=email_due):
         yield
+
+
+def _could_not_connect(exc):
+    # A refused connection or failed DNS lookup is safe to retry. A dropped
+    # connection after posting is different: ntfy may already have the message.
+    if isinstance(exc, (requests.ConnectTimeout, ConnectionRefusedError, socket.gaierror)):
+        return True
+    if isinstance(exc, requests.ConnectionError) and exc.args:
+        cause = exc.args[0]
+        return isinstance(getattr(cause, "reason", cause), (NewConnectionError, ConnectionRefusedError, socket.gaierror))
+    return False
 
 
 @contextmanager
-def outcome(user_id, row_id):
-    status, code = "unknown", None
+def outcome(user_id, row_id, *, retry_at=None, legacy_timeout=False, email_due=None):
+    status, code, kind = "unknown", None, None
     try:
         yield
         status = "accepted"
+        retry_at = None
     except requests.HTTPError as exc:
         status = "failed"
         if exc.response is not None:
             code = exc.response.status_code
         raise
-    except (requests.RequestException, TimeoutError, ConnectionError):
-        # The server may have accepted the message before the connection dropped.
+    except (requests.RequestException, TimeoutError, ConnectionError) as exc:
+        # Unconfirmed requests may have arrived. Only pre-existing schedules
+        # without an explicit policy retain their prior timeout recovery.
+        if _could_not_connect(exc):
+            status, kind = "failed", "connection"
+        elif not legacy_timeout or not isinstance(exc, (requests.Timeout, TimeoutError)):
+            retry_at = None
         raise
     except Exception:
         status = "failed"
         raise
     finally:
-        if row_id and status != "unknown":
-            _write(user_id, "UPDATE attempts SET status = ?, http_code = ? WHERE id = ?",
-                   (status, code, row_id))
+        if row_id and (status != "unknown" or retry_at):
+            # Queue the email in the same commit as the final failed result.
+            _write(user_id, """UPDATE attempts SET status = ?, http_code = ?, failure_kind = ?,
+                               retry_at = ?, email_due = ? WHERE id = ?""",
+                   (status, code, kind, retry_at, email_due if status == "failed" else None, row_id))
+
+
+def failure_reason(code, kind=None):
+    """Keep raw provider responses and subscription URLs out of alerts."""
+    if kind == "connection":
+        return "AI Pantry could not connect to the ntfy push service."
+    if not code:
+        return "The push could not be sent. No error code was recorded."
+    reasons = {
+        400: "ntfy rejected the message format",
+        401: "ntfy requires authentication",
+        403: "ntfy denied permission to publish",
+        404: "ntfy could not find the destination",
+        408: "ntfy timed out while receiving the message",
+        413: "The message was too large for ntfy",
+        429: "ntfy received too many requests",
+    }
+    default = "ntfy returned a server error" if 500 <= code < 600 else "ntfy rejected the push"
+    return f"{reasons.get(code, default)} (HTTP {code})."
+
+
+def exhausted_deliveries(user_id, *, email_before=None):
+    """Project one outstanding alert per scheduled occurrence, including zero retries.
+
+    Follow manual sends to the latest attempt without changing the alert's identity.
+    Never include the original message, totals or destination in the inbox query.
+    """
+    if not (user_data_root(user_id) / "custom-push-history.sqlite3").is_file():
+        return []
+    with _store(user_id) as db:
+        sql = """
+            SELECT failure.id AS failure_id, failure.summary_id, failure.retry_limit,
+                   failure.attempted_at, failure.http_code AS original_code, failure.failure_kind AS original_kind,
+                   failure.email_tries, failure.email_due,
+                   latest.id AS attempt_id, latest.status, latest.http_code, latest.failure_kind
+            FROM attempts AS failure
+            JOIN attempts AS latest ON latest.id = (
+                SELECT a.id FROM attempts AS a
+                WHERE a.summary_id = failure.summary_id AND a.scheduled_for = failure.scheduled_for
+                  AND a.schedule_revision = failure.schedule_revision AND a.kind = 'scheduled'
+                ORDER BY a.id DESC LIMIT 1
+            )
+            WHERE failure.kind = 'scheduled' AND failure.status = 'failed'
+              AND failure.retry_number = failure.retry_limit AND failure.retry_at IS NULL
+              AND latest.status != 'accepted'
+        """
+        if email_before is not None:
+            return db.execute(sql + " AND failure.email_due <= ? AND latest.status = 'failed'",
+                              (email_before.astimezone(timezone.utc).isoformat(),)).fetchall()
+        return db.execute(sql).fetchall()
+
+
+def claim_failure_email(user_id, failure, now):
+    """Reserve this email across monitors. No database lock is held during SMTP."""
+    tries = failure["email_tries"]
+    delays = (5, 15, 60)
+    next_due = None
+    if tries < len(delays):
+        next_due = (now.astimezone(timezone.utc) + timedelta(minutes=delays[tries])).isoformat()
+    with _store(user_id) as db:
+        claimed = db.execute("""
+            UPDATE attempts SET email_due = ?, email_tries = email_tries + 1
+            WHERE id = ? AND email_due = ? AND email_tries = ?
+              AND NOT EXISTS (SELECT 1 FROM attempts WHERE resend_of = ?)
+        """, (next_due, failure["failure_id"], failure["email_due"], tries, failure["attempt_id"]))
+        return claimed.rowcount == 1
+
+
+def clear_failure_email(user_id, failure_id=None):
+    if not (user_data_root(user_id) / "custom-push-history.sqlite3").is_file():
+        return
+    if failure_id is None:
+        _write(user_id, "UPDATE attempts SET email_due = NULL WHERE email_due IS NOT NULL", ())
+    else:
+        _write(user_id, "UPDATE attempts SET email_due = NULL WHERE id = ?", (failure_id,))
+
+
+def latest_delivery(user_id, entry, day):
+    """Called under the delivery lock. A manual resend supersedes the scheduled attempt."""
+    if not (user_data_root(user_id) / "custom-push-history.sqlite3").is_file():
+        return None
+    with _store(user_id) as db:
+        return db.execute("""SELECT title, message, retry_number, retry_at FROM attempts
+                             WHERE summary_id = ? AND scheduled_for = ? AND schedule_revision = ?
+                               AND kind = 'scheduled' ORDER BY id DESC LIMIT 1""",
+                          (entry["id"], day.isoformat(), entry["revision"])).fetchone()
 
 
 # Use the same eligibility rules for the display and the atomic resend claim.
 # Older logs have no delivery date. Never infer one from the server timestamp.
 _ATTEMPTS = """
     SELECT a.*, child.status AS resend_status,
+           EXISTS (SELECT 1 FROM attempts AS newer
+                   WHERE newer.summary_id = a.summary_id AND newer.scheduled_for = a.scheduled_for
+                     AND newer.schedule_revision = a.schedule_revision AND newer.retry_number > 0
+                     AND newer.id > a.id) AS retried,
            EXISTS (SELECT 1 FROM attempts AS sent
                    WHERE sent.summary_id = a.summary_id AND sent.scheduled_for = a.scheduled_for
                      AND sent.schedule_revision = a.schedule_revision AND sent.status = 'accepted'
@@ -122,7 +262,7 @@ def claim_resend(user_id, summary_id, attempt_id):
             return None
         if source["status"] != "failed":
             raise AlreadyHandled("Only failed notifications can be resent.")
-        if source["resend_status"] or source["recovered"]:
+        if source["resend_status"] or source["recovered"] or source["retried"]:
             raise AlreadyHandled("This notification already has a newer attempt. Check the latest result.")
         row_id = db.execute("""
             INSERT INTO attempts(summary_id, attempted_at, kind, title, message, resend_of, scheduled_for, schedule_revision)
@@ -141,7 +281,7 @@ def remove(user_id, summary_id):
     _write(user_id, "DELETE FROM attempts WHERE summary_id = ?", (summary_id,))
 
 
-def page(user_id, summary_id, kind="all", before=None):
+def page(user_id, summary_id, kind="all", before=None, *, active_entry=None):
     if kind not in ("all", "test", "scheduled"):
         raise ValueError("Choose all notifications, scheduled sends or tests.")
     sql = _ATTEMPTS
@@ -157,5 +297,23 @@ def page(user_id, summary_id, kind="all", before=None):
     with _store(user_id) as db:
         rows = db.execute(sql + " ORDER BY a.id DESC LIMIT ?", [*params, PAGE_SIZE + 1]).fetchall()
     fields = ("id", "attempted_at", "kind", "title", "message", "status", "http_code", "resend_of", "resend_status")
-    items = [dict({key: row[key] for key in fields}, recovered=bool(row["recovered"])) for row in rows[:PAGE_SIZE]]
+    items = []
+    if active_entry:
+        from .spending_summaries import zone
+
+        schedule = active_entry["schedule"]
+        local = datetime.now(zone(schedule["timezone"]))
+        earliest = local.date() - timedelta(days=int(local.hour < schedule["hour"]))
+    for row in rows[:PAGE_SIZE]:
+        item = {key: row[key] for key in fields}
+        item.update(recovered=bool(row["recovered"]), retried=bool(row["retried"]),
+                    retry_number=row["retry_number"], retry_limit=row["retry_limit"])
+        if (row["retry_at"] and active_entry and row["schedule_revision"] == active_entry["revision"]
+                and row["scheduled_for"] >= max(earliest.isoformat(), schedule["starts_on"])
+                and row["scheduled_for"] > schedule["last_sent"]
+                and not (row["retried"] or row["resend_status"] or row["recovered"])):
+            item["retry_at"] = row["retry_at"]
+        if row["status"] == "failed":
+            item["failure_reason"] = failure_reason(row["http_code"], row["failure_kind"])
+        items.append(item)
     return dict(items=items, next_before=items[-1]["id"] if len(rows) > PAGE_SIZE else None)

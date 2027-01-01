@@ -5,6 +5,17 @@ window.pantryLabel = (() => {
                 <button type="button" data-upload>Upload photo</button>
             </div>
             <p id="${hintId}">Photograph the barcode, ingredients or date on one package.</p>
+            <div class="pp-date-prompt" hidden>
+                <div aria-live="polite" aria-atomic="true">
+                    <strong>Scan the expiration date?</strong>
+                    <div class="pp-date-hint"></div>
+                </div>
+                <div class="pp-date-actions">
+                    <button type="button" data-scan-stamp>Scan date</button>
+                    <button type="button" data-enter-date>Enter manually</button>
+                    <button type="button" data-skip-date>Skip</button>
+                </div>
+            </div>
             <div class="pp-analysis" hidden>
                 <div class="pp-photos"></div>
                 <small>Reading photos sends them to the AI provider and uses your allowance. Photos are cached privately for up to 7 days.</small>
@@ -51,9 +62,43 @@ window.pantryLabel = (() => {
         const code = fields.barcode, label = fields.label, name = fields.product_name;
         const day = fields.expiration_date, kind = fields.expiration_date_type;
         const photos = [], reading = find('.pp-reading');
+        const prompt = find('.pp-date-prompt'), dateButton = find('[data-date]');
+        const intake = find('.pp-intake');
+        let scannedBarcode = '', skippedBarcode = '';
         let analyzed = false, partial = false;
         const camera = scanner.createCapture({root,viewport,show,addFiles});
+        // A local barcode may be available before the user asks to read the photos.
+        // The rule checker only needs a date once the user chooses Add to pantry.
+        function updateDatePrompt() {
+            const awaitingRead = photos.length > 1 || (analyzed && photos.length > 0);
+            const visible = !intake?.hidden && !awaitingRead && !day.value &&
+                scannedBarcode === code.value && scannedBarcode !== skippedBarcode && !!scannedBarcode;
+            prompt.hidden = !visible;
+            dateButton.hidden = visible;
+            if (visible) {
+                find('.pp-date-hint').textContent = 'Barcode ' + scannedBarcode + ' scanned. ' +
+                    (photos.length ? 'If the date is on another side, add a close-up before reading the photos.'
+                        : 'Take a close-up of the printed date on this package.');
+            }
+        }
+        function dismissDatePrompt() {
+            skippedBarcode = code.value;
+            updateDatePrompt();
+        }
+        find('[data-skip-date]').onclick = dismissDatePrompt;
+        find('[data-enter-date]').onclick = () => {
+            dismissDatePrompt();
+            day.scrollIntoView({block:'center'});
+            day.focus({preventScroll:true});
+            try { day.showPicker?.(); } catch { /* The focused field also accepts manual entry. */ }
+        };
+        code.addEventListener('input',() => {
+            scannedBarcode = '';
+            updateDatePrompt();
+        });
         day.oninput = kind.onchange = () => {
+            if (day.value) scannedBarcode = '';
+            updateDatePrompt();
             note.textContent = partial ? 'Partial ingredient list. Verify it against the package.' : '';
             show('');
         };
@@ -73,7 +118,8 @@ window.pantryLabel = (() => {
         },{signal,capture:true});
         scanner.cameraButton(find('[data-camera]')).onclick = () => camera.startCamera();
         find('[data-upload]').onclick = () => camera.picker();
-        scanner.cameraButton(find('[data-date]')).onclick = () => camera.startCamera();
+        scanner.cameraButton(dateButton).onclick = () => camera.startCamera();
+        scanner.cameraButton(find('[data-scan-stamp]')).onclick = () => camera.startCamera();
         find('[data-read]').onclick = readPhotos;
 
         function drawPhotos() {
@@ -92,6 +138,7 @@ window.pantryLabel = (() => {
                     URL.revokeObjectURL(photo.url);
                     show('');
                     if (!photos.length) note.textContent = '';
+                    updateDatePrompt();
                     drawPhotos();
                 };
                 strip.append(remove);
@@ -104,6 +151,7 @@ window.pantryLabel = (() => {
             show('');
             const incoming = Array.from(files,file => ({file,url:URL.createObjectURL(file)}));
             photos.push(...incoming);
+            updateDatePrompt();
             drawPhotos();
             viewport.scrollTop = 0;
             note.textContent = 'Read the photos to fill in the label and any visible date.';
@@ -116,9 +164,11 @@ window.pantryLabel = (() => {
                     const match = matches.find(m => /^[0-9]{6,18}$/.test(m.rawValue));
                     if (!match || !photos.includes(photo) || code.value || signal.aborted || !reading.hidden) continue;
                     code.value = match.rawValue;
+                    if (!day.value) scannedBarcode = code.value;
+                    updateDatePrompt();
                     clearResults();
                     changed();
-                    note.textContent = 'Barcode found. Read the photos for ingredients and dates.';
+                    if (prompt.hidden) note.textContent = 'Barcode found. Read the photos for ingredients and dates.';
                     return;
                 } catch {
                     // Unsupported image formats and browsers still have the photo reader.
@@ -156,18 +206,21 @@ window.pantryLabel = (() => {
                     day.value = result.expiration_date;
                     kind.value = result.expiration_date_type;
                 }
+                if (day.value) scannedBarcode = '';
+                else if (result.barcode) scannedBarcode = result.barcode;
                 analyzed = true;
                 changed();
                 for (const photo of photos.splice(0)) URL.revokeObjectURL(photo.url);
                 drawPhotos();
+                updateDatePrompt();
                 const message = [];
                 if (day.value && result.expiration_date === day.value) {
                     message.push(kind.selectedOptions[0].text + ' ' + day.value + '.');
                 } else if (day.value) message.push('Kept the date already entered.');
                 else if (result.printed_date) message.push('Check “' + result.printed_date + '” and enter the date manually.');
-                else message.push('No clear date found. Try a close-up of the stamp.');
+                else if (!scannedBarcode) message.push('No clear date found. Try a close-up of the stamp.');
                 if (partial) message.push('Partial ingredient list. Verify it against the package.');
-                else message.push('Review the details before saving.');
+                else if (prompt.hidden) message.push('Review the details before saving.');
                 note.textContent = message.join(' ');
             } catch (error) {
                 if (!signal.aborted) show(error.message);
@@ -193,7 +246,7 @@ window.pantryLabel = (() => {
             }
             return true;
         }
-        return {camera,dispose,prepare,get partial() { return partial; }};
+        return {camera,dispose,prepare,updateDatePrompt,get partial() { return partial; }};
     }
 
     function attachEditor({dialog,form,viewer,changed}) {
@@ -260,6 +313,7 @@ window.pantryLabel = (() => {
         function mode(value) {
             adding = value;
             find('.pp-intake').hidden = !adding;
+            scan.updateDatePrompt();
             name.required = adding;
             add.hidden = adding;
             submit.textContent = adding ? 'Save item' : 'Check rules';

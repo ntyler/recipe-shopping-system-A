@@ -167,6 +167,13 @@ def test_boundary_uses_order_code_price_and_quantity():
 
 def test_ordered_receipt_photos_browser(rules_app, inventory, monkeypatch):
     mock_ocr(monkeypatch)
+
+    def layout(data):
+        lines = receipts.image_text(BytesIO(data)).splitlines()
+        return [dict(text=text, top=(i+.1)/len(lines), bottom=(i+.9)/len(lines))
+                for i, text in enumerate(lines)]
+
+    monkeypatch.setattr(receipts, "image_layout", layout)
     cookie = inventory.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).with_name("browser") / "receipt_photos.cjs"
     result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {

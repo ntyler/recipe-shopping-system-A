@@ -50,6 +50,8 @@
                                                  alt=""
                                                  loading="lazy"
                                                  decoding="async">
+                                        {% else %}
+                                            {{ shell.svg_icon("recipes") }}
                                         {% endif %}
                                     </span>
                                     {% if meal.edit_url %}</a>{% endif %}

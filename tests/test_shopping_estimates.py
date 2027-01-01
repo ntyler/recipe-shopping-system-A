@@ -197,7 +197,13 @@ def test_mocked_provider_uses_shared_accounting(monkeypatch):
     assert usage==[dict(model="test-model",metadata={"row_count":1})]
 
 
-def test_shopping_estimates_browser(shop, staged):
+def test_shopping_estimates_browser(shop, staged, monkeypatch):
+    quick = ai._request
+    def respond(batch, **options):
+        if options.get("action") == deep.ACTION:
+            return [dict(id=part["id"], skip="ambiguous") for part in batch]
+        return quick(batch)
+    monkeypatch.setattr(ai, "_request", respond)
     cookie = shop.client.get_cookie(shop.app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).parent / "browser" / "shopping_workspace.cjs"
     result = run_browser(shop.app,f"require({json.dumps(str(script.resolve()))})",
@@ -1074,7 +1080,8 @@ def test_review_confidence_browser(shop, staged, monkeypatch):
         "Evaporated milk": ["6 1/2 cups", "1 can"],
         "Lemon juice": ["1/2 cup", "1 tbsp"],
         "Red bell pepper": ["2", "2"],
-        "Potato": ["3 lb", "18"],
+        "Potato": ["3 lb", "18 each"],
+        "Carrot": ["3 lb", "18"],
         "Flour": ["8 cups", "150 g"],
     }
     with shop.app.test_request_context("/"):
@@ -1084,7 +1091,7 @@ def test_review_confidence_browser(shop, staged, monkeypatch):
         for i in range(2):
             entries=[]
             for name, pair in measures.items():
-                prep="fresh" if name=="Lemon juice" and not i else "12 fl oz" if name=="Evaporated milk" and i else ""
+                prep="bottled" if name=="Lemon juice" and not i else "12 fl oz" if name=="Evaporated milk" and i else ""
                 entries.append(dict(id=name.lower(), name=name, quantity=pair[i], quantity_parts=[
                     dict(ingredient=name,quantity=pair[i],preparation=prep)]))
             doc["lists"][-1]["contributions"][i]["items"]=entries
@@ -1097,6 +1104,10 @@ def test_review_confidence_browser(shop, staged, monkeypatch):
     cookie = shop.client.get_cookie(shop.app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).parent / "browser" / "shopping_workspace.cjs"
     snapshot = shop.client.get(API+"&view=cart").json["rows"]
+    # Labeled fluid ounces now consolidate before estimates. A count plus
+    # weight still gets a reviewable proposal with both components intact.
+    milk = next(r for r in snapshot if r["name"] == "Evaporated milk")
+    assert milk["primary"]["status"] == "exact" and milk["primary"]["display"] == "8 cups"
     assert len(pending(snapshot))==8, [(r["name"],r["totals"]) for r in snapshot]
     result = run_browser(shop.app, f"require({json.dumps(str(script.resolve()))})",
                          dict(cookie=dict(name=cookie.key, value=cookie.value), estimates="confidence"))

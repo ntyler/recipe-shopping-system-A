@@ -1,6 +1,11 @@
 from flask import session
 
 from PushShoppingList.services import meal_plan_shopping_service as plans, shopping_list_service as shopping
+from PushShoppingList.services.recipe_edit_service import (
+    load_recipe_ingredients, save_recipe_url_quantity, sync_saved_recipe_with_shopping_list,
+    update_recipe_ingredient_record, update_recipe_quantity,
+)
+from test_recipe_save_backend import editable_payload
 from test_cart_recipe_removal import (CART, OTHER, URL, WORKSPACE, amounts, change, edit, library, recipe_client,
                                       remove, reverse, reviewed, rules_app)
 
@@ -134,3 +139,40 @@ def test_preview_keeps_its_own_quantities_and_does_not_readd_removed_lines(rules
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"
         assert edit.load_recipe_output(URL)["ingredients"][0]["quantity"] == "4"
+
+
+def test_cart_follows_saved_edit_then_servings_then_removal(rules_app, library, monkeypatch):
+    # Restore the editor callbacks stubbed by the shared recipe-save fixture.
+    for callback in (load_recipe_ingredients, save_recipe_url_quantity, sync_saved_recipe_with_shopping_list,
+                     update_recipe_ingredient_record, update_recipe_quantity):
+        monkeypatch.setattr(edit, callback.__name__, callback)
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        shopping.save_items(["soap"])
+    change(library, dict(url=URL, action="add"), dict(url=OTHER, action="add"))
+
+    def check_cart(expected):
+        rows = library.get(WORKSPACE).json["rows"]
+        assert len(rows) == len(expected) + 1
+        assert sum(row["name"] == "soap" for row in rows) == 1
+        assert {row["name"]: row["amount"] for row in rows if row["name"] != "soap"} == expected
+
+    check_cart({"potato": "8", "crema": "1 cup", "milk": "1 cup"})
+    payload = editable_payload(URL, ingredients=[
+        dict(ingredient="potatoes", quantity="3", unit="piece"),
+        dict(ingredient="carrots", quantity="2", unit="piece"),
+    ])
+    del payload["quantity"]
+    saved = library.post("/api/recipe", json=dict(original_url=URL, recipe=payload))
+    assert saved.status_code == 200 and saved.json["ok"], saved.json
+    assert saved.headers.get("X-Recipe-Shopping-Changed") == "1", saved.json.get("warnings")
+    check_cart({"potato": "7", "carrot": "2", "milk": "1 cup"})
+    set_servings(library, URL, 8)
+    check_cart({"potato": "10", "carrot": "4", "milk": "1 cup"})
+    review = remove(library, URL)
+    remove(library, URL, review.json["token"])
+    check_cart({"potato": "4", "milk": "1 cup"})
+    assert URL not in library.get(WORKSPACE).json["recipe_servings"]
+    recipe = library.get("/api/recipe", query_string={"url": URL}).json["recipe"]
+    assert recipe["ingredients"][0]["quantity"] == "3"
+    assert recipe["servings"] == "4"

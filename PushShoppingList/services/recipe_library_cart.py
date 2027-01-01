@@ -17,7 +17,9 @@ from . import recipe_quantity_service as quantities
 from . import recipe_url_service as urls
 from . import shopping_list_service as shopping
 from . import shopping_estimates, shopping_totals, shopping_workspace
-from .ingredient_option_service import resolve_ingredient_requirements, shopping_item_name
+from .ingredient_option_service import (
+    choice_amount_warning, ingredient_requirements, resolve_prepared_requirements, shopping_item_name,
+)
 from .recipe_preview_service import RecipePreviewError
 
 key_for = urls.normalize_recipe_url_key
@@ -379,6 +381,7 @@ def _sync_recipe_edits(plan, key, prior, record, action, old, added, standalone)
 
 
 def _project(before, selections, *, subset=None, offer_selection=False):
+    amount_warning = ""
     library = {key_for(row["url"]): row["url"] for row in library_rows(urls.recipe_url_rows())}
     registered = {key_for(url) for url in before["urls"]}
     after = deepcopy(before)
@@ -427,9 +430,16 @@ def _project(before, selections, *, subset=None, offer_selection=False):
             if not recipe:
                 raise RecipePreviewError("The saved recipe is unavailable.", 404)
             choices = editor.saved_recipe_shopping_selections(recipe) if not snapshot else {}
-            resolved = resolve_ingredient_requirements(recipe, choices)
+            groups = ingredient_requirements(recipe)
+            resolved = resolve_prepared_requirements(groups, choices)
             if resolved["selection_needed"]:
                 raise RecipePreviewError("Choose ingredient alternatives in Recipe Preview first.")
+            amount_warning = choice_amount_warning(
+                groups, resolved["selected_options"],
+                include=lambda item: subset is None or history._item_keys([shopping_item_name(item)]) & subset,
+            )
+            if amount_warning and not offer_selection:
+                raise RecipePreviewError(amount_warning, 422)
             if subset is not None:
                 # Freeze only these resolved components for this shopping instance.
                 # Keep the original amounts so pantry reconciliation subtracts stock once.
@@ -507,6 +517,10 @@ def _project(before, selections, *, subset=None, offer_selection=False):
             options.append(dict(name=name, key=item_key, check=check,
                                 enough=not check and "enough" in balance["filters"]))
         summary["options"] = options
+        # A subset can exclude the incomplete ingredient. Check it again
+        # once the user's selection is known.
+        if amount_warning:
+            summary["choice_amount_warning"] = amount_warning
     return after, summary
 
 
@@ -535,6 +549,8 @@ def _ingredient_review(before, selection):
         after = dict(before, selected=set())
     elif selected != available:
         after, summary = _project(before, [selection], subset=selected)
+    elif summary.get("choice_amount_warning"):
+        raise RecipePreviewError(summary["choice_amount_warning"], 422)
     summary.update(options=options, ingredient_mode=mode, selected_items=sorted(selected))
     return after, summary
 

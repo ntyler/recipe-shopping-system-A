@@ -258,6 +258,100 @@ def _shopping_measure(family, amount, units):
     return _compact(_format(family, amount, units))
 
 
+# Only normalize preparation instructions for the shopping total. The original
+# buckets remain the basis for source review and any saved shopping decisions.
+_CUT = re.compile(
+    r"(?:(?:finely|roughly|coarsely|thinly|thickly) )?"
+    r"(?:crushed|grated|shredded|quartered|halved|wedged|cubed|slivered|crumbled|peeled|seeded"
+    r"|broken into (?:short )?(?:pieces|lengths))"
+    r"|(?:cut (?:in|into) )?(?:(?:thin|thick|small|large|bite-sized|\d+(?:\.\d+)?-inch) )?"
+    r"(?:wedges|strips|cubes|pieces|chunks|slices)"
+)
+_PORTIONS = re.compile(r"(?:(?:one|two|three|four|\d+) )?(?:even )?(?:portions|cutlets|steaks)")
+_PACKAGED = {"can", "bottle", "package", "bag", "jar", "box"}
+
+
+def _shopping_form(product, family, form):
+    """Keep unrecognized qualifiers. Even simple cuts can change a cup's contents."""
+    if family in (0, 3):
+        if product.endswith(" oil") or product == "oil":
+            if form in ("for frying", "for shallow frying", "for deep frying"):
+                return ""
+        if product.endswith(" juice") and form == "fresh":
+            return ""
+        if product.endswith((" stock", " broth")) and form == "cooked and chilled":
+            return ""
+        if product.startswith("cooked ") and form in ("refrigerated", "chilled and refrigerated"):
+            return ""
+        return form
+    if family not in (1, 2, "each", "clove"):
+        return form
+    if family in (1, 2):
+        if _PORTIONS.fullmatch(form):
+            return ""
+        form = form.replace("broken cobs and kernels", "broken cob and kernels")
+    if product.startswith("ripe ") and form == "yellow with many black patches, ripe":
+        return "ripe"
+    keep = []
+    for part in re.split(r",\s*| and ", form):
+        if _HOME_ACTION.fullmatch(part) or _CUT.fullmatch(part):
+            continue
+        if product == "egg" and family == "each" and part in ("hard-boiled", "beaten", "large"):
+            continue
+        keep.append(part)
+    return ", ".join(keep)
+
+
+def _consolidated(product, totals, details):
+    """Read fully specified, compatible subtotals once, without estimating yields."""
+    if any(s.get("missing") or s.get("variant") for s in details):
+        return None
+    # Package counts alone remain separate when their sizes differ.
+    if all(family in _PACKAGED for _, family, _ in totals):
+        return None
+    forms, amounts, units = set(), {}, []
+    packages = False
+    for (attrs, family, prep), (amount, group) in totals.items():
+        original, size, package, opaque, purchase = attrs
+        if family in _PACKAGED:
+            # Old recipe imports sometimes stored the net contents as preparation.
+            labels = [s for s in (size, package, opaque, prep) if s]
+            if len(labels) != 1:
+                return None
+            pair = _parse(labels[0], product)
+            if not pair or pair[1] not in _UNITS:
+                return None
+            count, unit = pair
+            family, factor = _UNITS[unit]
+            amount *= count * factor
+            group = [unit]
+            size = package = opaque = prep = ""
+            packages = True
+        form = _shopping_form(product, family, ", ".join(filter(None, (opaque, prep))))
+        forms.add((original, size, package, form, purchase))
+        if len(forms) > 1:
+            return None
+        amounts[family] = amounts.get(family, 0) + amount
+        units.extend(group)
+    if len(amounts) == 1:
+        family, amount = next(iter(amounts.items()))
+        display = _shopping_measure(family, amount, units)
+        base = _BASE_UNITS.get(family, family)
+        explanation = ("Includes the labeled contents of each package." if packages else
+                       "Combined recipe amounts. See the original requirements below.")
+    elif set(amounts) in ({0, 3}, {1, 2}):
+        # Use the same exact conversion as pantry allocation. Round only the label.
+        from .pantry_balance import BASE, label
+        amount = sum(n * BASE[f][1] for f, n in amounts.items())
+        base, large = ("gram", "kilogram") if 2 in amounts else ("milliliter", "liter")
+        display = label(amount / 1000, large) if amount >= 1000 else label(amount, base)
+        explanation = "US and metric amounts converted before rounding the display."
+    else:
+        return None
+    return dict(status="exact", display=display, explanation=explanation,
+                measurement=dict(amount=str(amount), unit=base))
+
+
 def summarize(name, sources, *, buckets=None):
     """Combine only compatible measurements and retain every contributing line."""
     details, parsed = [], []
@@ -372,6 +466,11 @@ def summarize(name, sources, *, buckets=None):
         # Navigation metadata is not a change to a shopper's previous approval.
         basis = [{k: v for k, v in s.items() if k not in ("editor", "snapshot", "recovered", "missing")} for s in sources]
         result["quantity_basis"] = fingerprint(name, basis, lines, YIELDS.get(product))
+        if not partial and len(totals) > 1:
+            combined = _consolidated(product, totals, details)
+            if combined:
+                result["primary"] = combined
+                result["amount"] = combined["display"]
     if len(lines) == 1:
         result["amount"] = lines[0]
     if partial or not lines:

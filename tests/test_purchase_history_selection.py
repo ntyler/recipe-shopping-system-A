@@ -347,7 +347,9 @@ def test_purchase_spending_browser(shop, tmp_path, monkeypatch):
     receipt("2026-06-28", "Meijer", "11.50", [("Milk", "DAIRY & EGGS", "6.50"), ("Apples", "PRODUCE", "4")])
     receipt("2026-06-28", "Meijer", "11.50", [])  # Link the scan to its already itemized purchase.
     monkeypatch.setattr(pantry, "PANTRY_RECEIPT_UPLOAD_DIR", tmp_path)
-    original = "Meijer\nMilk       6.50\nApples     4.00\nTotal 11.50"
+    original = ("Meijer\nJune 28, 2026\n\nGROCERY\nMilk                 6.50\n\n"
+                "PRODUCE\nApples               4.00\n\nSubtotal            10.50\n"
+                "Tax                  1.00\nTotal 11.50\n\nThank you for shopping")
     (tmp_path / "spend1.txt").write_text(original, encoding="utf8")
     records[-1].update(stored_path="spend1.txt", pasted_text=original)
     receipt("2026-06-24", "Kroger", None, [("Oranges", "PRODUCE", "2.15"), ("Bread", "BAKERY", None)])
@@ -358,6 +360,9 @@ def test_purchase_spending_browser(shop, tmp_path, monkeypatch):
     receipt("2026-06-03", "Market", "13", [], "")
     # Identical names and prices still need distinct targets, including below the fold.
     receipt("2026-05-31", "Meijer", "10", [("Tuna", "CANNED", "1")] * 12)
+    records[-1]["pasted_text"] = "Meijer\n" + "10502 TNA CAN  1.00 F\n" * 12 + "Total 10.00"
+    for item in items[-12:]:
+        item["source_receipt_line"] = "10502 TNA CAN  1.00 F"
     receipt("2025-11-11", "Meijer", "4", [])
     receipt("", "Market", "99", [])
     with shop.app.test_request_context("/"):
@@ -375,6 +380,67 @@ def test_purchase_spending_browser(shop, tmp_path, monkeypatch):
     result = run_browser(shop.app, f"require({json.dumps(str(script.resolve()))})",
                          dict(cookie=dict(name=cookie.key, value=cookie.value)))
     assert result == {"errors": []}
+
+
+def test_receipt_file_highlights(shop, tmp_path, monkeypatch):
+    """Scroll a private original to a match on page two, in a photo and in a text upload."""
+    from PushShoppingList.services import pdf_rendering, pantry_receipts
+    canvas = pytest.importorskip("reportlab.pdfgen.canvas")
+    monkeypatch.setattr(pantry, "PANTRY_RECEIPT_UPLOAD_DIR", tmp_path)
+    pdf = tmp_path / "receipt.pdf"
+    doc = canvas.Canvas(str(pdf), pagesize=(310, 640))
+    doc.drawString(20, 600, "Grocery receipt, page 1")
+    doc.drawString(26, 360, "10678  BLACK TEA           4.25 F")
+    doc.showPage()
+    doc.setFont("Courier", 11)
+    rows = ["65321  WHOLE MILK          5.29 F", "76483  GREEN BEANS         1.39 F",
+            "28456  RED GRAPES          2.99 F", "84203  FRESH LEMONS        3.49 F",
+            "31659  GROUND COFFEE       6.49 F"]
+    for index, row in enumerate(rows):
+        doc.drawString(26, 360 - 16*index, row)
+    doc.save()
+    (tmp_path / "receipt.txt").write_text("\n"*15 + rows[1] + "\n"*15, encoding="utf8")
+    photo = pdf_rendering.page_png(pdf.read_bytes(), 2).getvalue()
+    (tmp_path / "receipt.png").write_bytes(photo)
+    # Keep the browser test independent of the optional Tesseract installation.
+    if not pantry_receipts.image_text(tmp_path / "receipt.png"):
+        monkeypatch.setattr(pantry_receipts, "image_layout",
+                            lambda data: [dict(text=rows[3], top=.50, bottom=.515)])
+    records, items = [], []
+    for day, (kind, name, index, price) in enumerate([
+        ("pdf", "Red grapes", 2, "2.99"), ("png", "Lemons", 3, "3.49"), ("txt", "Green beans", 1, "1.39")
+    ], 1):
+        records.append(dict(receipt_id=kind, store_name="Market", purchase_date=f"2026-06-0{day}",
+                            currency_code="USD", status="added", added_count=1, receipt_total=price,
+                            stored_path=f"receipt.{kind}"))
+        items.append(dict(id=kind, ingredient_name=name, quantity=1, store_section="PRODUCE",
+                          source="receipt", source_receipt_id=kind, source_receipt_line=rows[index],
+                          currency="USD", store="Market", purchase_price=price))
+    records[0].update(added_count=3, receipt_total="12.53")
+    items.append(dict(id="tea", ingredient_name="Black tea", quantity=1, store_section="BEVERAGES",
+                      source="receipt", source_receipt_id="pdf", source_receipt_line="10678  BLACK TEA           4.25 F",
+                      currency="USD", store="Market", purchase_price="4.25"))
+    # A renamed line with no original description cannot safely match WHOLE MILK by price alone.
+    items.append(dict(id="milk", ingredient_name="Dairy milk", quantity=1, store_section="DAIRY",
+                      source="receipt", source_receipt_id="pdf", currency="USD", store="Market", purchase_price="5.29"))
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        pantry.save_receipt_history({"receipts": records})
+        pantry.save_pantry_inventory({"items": items})
+    url = "/pantry/receipts/pdf/file"
+    other = shop.app.test_client()
+    with other.session_transaction() as auth:
+        auth["user_id"] = "user-b"
+    for query in ("?preview=lines", "?preview=page&page=2"):
+        assert other.get(url + query).status_code == 404
+        assert shop.client.get(url + query).cache_control.no_store
+    assert shop.client.get(url + "?preview=page&page=3").status_code == 404
+    cookie = shop.client.get_cookie(shop.app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).parent / "browser" / "purchase_spending.cjs"
+    result = run_browser(shop.app, f"require({json.dumps(str(script.resolve()))})",
+                         dict(cookie=dict(name=cookie.key, value=cookie.value), previewFiles=True))
+    assert result == {"errors": []}
+    assert shop.client.get(url).data == pdf.read_bytes()
 
 
 def test_duplicate_checkout_and_persistent_undo(purchases, tmp_path, monkeypatch):

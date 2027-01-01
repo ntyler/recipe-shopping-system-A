@@ -1,4 +1,4 @@
-/* Keep the preference panels within the shared Settings card and theme. */
+/* Use the same surfaces as Profile and Display in the Settings workspace. */
 #settingsWorkspaceSection .pref-panel {
     container-type: inline-size;
     color: var(--app-text);
@@ -20,7 +20,7 @@
 .pref-panel h4 { font-size: 15px; color: var(--app-text-strong); }
 .pref-panel .pref-note, .pref-panel .pref-guest {
     color: var(--app-muted);
-    font-size: 13px;
+    font-size: .88rem;
     line-height: 1.5;
     font-weight: 500;
 }
@@ -33,10 +33,10 @@
     padding: 7px 14px;
     font: inherit;
     line-height: 1.25;
-    font-weight: 650;
-    font-size: 13px;
-    background: var(--app-surface-soft);
-    border: 1px solid var(--app-border-strong);
+    font-weight: 600;
+    font-size: .88rem;
+    background: var(--settings-quiet);
+    border: var(--settings-line);
     border-radius: var(--app-radius-sm, 8px);
     color: var(--app-text-strong);
     box-shadow: none;
@@ -53,10 +53,10 @@
     border-color: transparent;
     padding-inline: 5px;
 }
-#settingsWorkspaceSection .pref-panel button:enabled:hover {
-    color: var(--app-primary-hover);
-    background: var(--app-primary-soft);
-    border-color: var(--app-primary);
+#settingsWorkspaceSection .pref-panel button:not(.pref-primary):enabled:hover {
+    color: var(--app-text-strong);
+    background: var(--settings-hover);
+    border-color: var(--app-border-strong);
 }
 #settingsWorkspaceSection .pref-panel button:disabled { opacity: .55; cursor: default; }
 .pref-panel :is(input, button, select):focus-visible {
@@ -119,7 +119,7 @@
     color: var(--app-muted);
     pointer-events: none;
 }
-#filterShortcuts, #languagePreferences select {
+#filterShortcuts, .pref-fields select {
     box-sizing: border-box;
     width: 100%;
     min-width: 0;
@@ -134,7 +134,7 @@
     font-weight: 500;
 }
 #filterShortcuts { padding-left: 42px; }
-#shortcutGroups, #languagePreferences { display: grid; gap: 22px; margin: 0; }
+#shortcutGroups, #languagePreferences { display: grid; gap: 16px; margin: 0; }
 #shortcutGroups section { margin: 0; min-width: 0; }
 #shortcutGroups h4 { padding-bottom: 10px; }
 .pref-panel .pref-row {
@@ -191,12 +191,13 @@
 }
 .pref-fields label { display: grid; gap: 8px; }
 .pref-fields small { grid-column: 1 / -1; margin-top: -6px; }
-.pref-sample {
-    background: var(--app-surface-soft);
-    padding: 18px;
-    border: 1px solid var(--app-border);
-    border-radius: var(--app-radius-md);
+.pref-fields, .pref-sample, .pref-toolbar, #shortcutGroups section {
+    background: var(--settings-surface);
+    padding: var(--settings-inset);
+    border: var(--settings-line);
+    border-radius: 12px;
 }
+#settingsWorkspaceSection .pref-panel :is(.pref-actions, .pref-toolbar) button { min-height: 44px; }
 .pref-sample dl { grid-template-columns: repeat(3, minmax(0,1fr)); margin-top: 16px; }
 .pref-sample dt { color: var(--app-muted); font-size: 13px; }
 .pref-sample dd { margin-top: 4px; font-weight: 650; font-variant-numeric: tabular-nums; }
@@ -208,7 +209,7 @@
     .pref-panel .pref-row { gap: 8px; padding: 12px 0; }
     .pref-row > :first-child { flex: 1 0 100%; }
     .pref-panel .pref-keys { margin-right: auto; }
-    #settingsWorkspaceSection .pref-panel button { min-height: 42px; padding: 8px 12px; }
+    #settingsWorkspaceSection .pref-panel button { min-height: 44px; padding: 8px 12px; }
     .pref-panel .pref-actions .pref-status { order: -1; width: 100%; }
-    #filterShortcuts, #languagePreferences select { font-size: 16px; }
+    #filterShortcuts, .pref-fields select { font-size: 16px; }
 }

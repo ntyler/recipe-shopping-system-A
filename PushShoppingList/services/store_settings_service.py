@@ -179,19 +179,21 @@ def _logo_site(store_key, store, homepage_url):
 
 def _save_with_logo(settings, key, edit, form_data, *, update=False):
     store = settings["stores"][key]
-    removal = form_data.get("remove_logo_background")
-    if removal in ("0", "1"):
-        store["remove_logo_background"] = removal == "1"
+    before = store.copy()
     previous = logos.upload_refs(store)
     try:
         # Resolve the crop against the original links before applying any URL edits.
         logos.apply_edit(key, store, edit)
+        removal = form_data.get("remove_logo_background")
+        if removal in ("0", "1"):
+            store["remove_logo_background"] = removal == "1"
         if update:
             previous_links = (store.get("url", ""), store.get("urlStoreSelector", ""))
             for field, attr in (("store_label", "label"), ("store_url", "url"), ("urlStoreSelector", "urlStoreSelector")):
                 store[attr] = str(form_data.get(field, store.get(attr, "")) or "").strip()
             if "homepage_url" in form_data or not store.get("logo_site") or previous_links != (store["url"], store["urlStoreSelector"]):
                 _logo_site(key, store, form_data.get("homepage_url"))
+            logos.archive_replacement(key, before, store)
             save_store_credentials_for_form(key, form_data)
         save_store_settings(settings)
     except Exception:
@@ -246,6 +248,38 @@ def update_store_credentials(store_key, form_data):
     return load_store_settings()
 
 
+def delete_logo_history(store_key, *, version_id=None, version_ids=None):
+    """Remove one archived logo or the exact set reviewed before clearing history."""
+    with STORE_SETTINGS_LOCK:
+        settings = load_store_settings()
+        store = settings["stores"][store_key]
+        versions = logos.history(store)
+        if version_id is not None:
+            remaining = [v for v in versions if v["id"] != version_id]
+            if len(remaining) == len(versions):
+                raise KeyError(version_id)
+        else:
+            if version_ids != [v["id"] for v in versions]:
+                raise ValueError("Logo history changed. Review the updated list and try again.")
+            remaining = []
+
+        previous = logos.upload_refs(store)
+        if remaining:
+            store["logo_history"] = remaining
+        else:
+            store.pop("logo_history", None)
+        save_store_settings(settings)
+
+        # Revoke access before cleaning up files. Never discard a current logo,
+        # another saved version's source, or a shared website cache entry.
+        for other in settings["stores"].values():
+            if isinstance(other, dict):
+                previous.difference_update(logos.upload_refs(other))
+        for ref in previous:
+            logos.discard_upload(ref)
+        return logos.history_entries(store)
+
+
 def delete_store(store_key):
     with STORE_SETTINGS_LOCK:
         settings = load_store_settings()
@@ -264,7 +298,7 @@ def delete_store(store_key):
 
 
 def save_store_settings(settings):
-    cleaned_settings = clean_store_settings(settings)
+    cleaned_settings = clean_store_settings(settings, include_logo_history=True)
     with STORE_SETTINGS_LOCK:
         return durable_runtime.save_json_document(
             cleaned_settings,
@@ -278,7 +312,7 @@ def save_store_settings(settings):
         )
 
 
-def clean_store_settings(settings):
+def clean_store_settings(settings, *, include_logo_history=False):
     stores = {}
 
     for store_key, store in (settings.get("stores") or {}).items():
@@ -287,6 +321,8 @@ def clean_store_settings(settings):
 
         cleaned = dict(store)
         strip_store_credentials(cleaned)
+        if not include_logo_history:
+            cleaned.pop("logo_history", None)
         stores[store_key] = cleaned
 
     return {

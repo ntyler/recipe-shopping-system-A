@@ -1,6 +1,8 @@
 """Brand evidence, custom design, print dimensions and safe round trips."""
 import json
 from io import BytesIO
+from pathlib import Path
+import subprocess
 
 import pytest
 from bs4 import BeautifulSoup
@@ -95,3 +97,11 @@ def test_exact_custom_print_size_and_old_default(monkeypatch):
     assert "size:12.0in 8.25in" in html
     assert options["print_options"]["paperWidth"] == 12
     assert options["print_options"]["paperHeight"] == 8.25
+
+
+def test_branded_preview_and_print_pagination():
+    from test_ingredient_image_lightbox import playwright_runtime
+
+    node, module = playwright_runtime()
+    script = Path(__file__).with_name("browser") / "menu_paper.cjs"
+    subprocess.run([node, str(script), module], check=True, timeout=180)

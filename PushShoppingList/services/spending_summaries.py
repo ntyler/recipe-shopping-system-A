@@ -5,7 +5,7 @@ from time import sleep
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import biweekly_spending, custom_schedules, custom_spending, daily_spending, monthly_spending
-from . import quarterly_spending, semiannual_spending, weekly_spending, yearly_spending
+from . import custom_push_history, quarterly_spending, semiannual_spending, weekly_spending, yearly_spending
 from . import user_account_service as accounts
 from .file_lock_service import process_lock
 from .storage_service import user_data_root
@@ -107,7 +107,7 @@ def make_schedule(report, selection, previous, now):
     return dict(selection, starts_on=start.isoformat(), last_sent=previous.get("last_sent", ""))
 
 
-def due(report, user, now, entry=None):
+def due(report, user, now, entry=None, *, check_retries=False):
     if entry is not None and not entry["enabled"]:
         return None
     schedule = entry["schedule"] if entry else user.get(report.PREFERENCE + "_schedule")
@@ -119,9 +119,13 @@ def due(report, user, now, entry=None):
     # stable across the repeated hour and across a server restart.
     local = now.astimezone(zone(schedule["timezone"]))
     if report is custom_spending:
-        if custom_spending.next_date(schedule, local.date(), schedule) != local.date():
+        # Allow a recorded failure to cross midnight, up to the next delivery hour.
+        # Never generate a first send for yesterday.
+        days = int(check_retries and local.hour < schedule["hour"])
+        target = local.date() - timedelta(days=days)
+        if custom_spending.next_date(schedule, target, schedule) != target:
             return None
-        days, window = 0, 24
+        window = 24
     elif report is daily_spending:
         # Retry until local midnight. A late recap must never call yesterday "today".
         days, window = 0, 24
@@ -162,33 +166,84 @@ def _deliver(app, uid, report, now, custom_id=None):
             entry = custom_schedules.lookup(user, custom_id) if custom_id else None
             if custom_id and not entry:
                 return
-            day = due(report, user, now, entry)
+            day = due(report, user, now, entry, check_retries=True)
             if not day:
                 return
             title = report.TITLE
+            delivery = None
             if entry:
                 schedule = entry["schedule"]
-                title, message = report.notification(day, entry)
+                previous = custom_push_history.latest_delivery(uid, entry, day)
+                if previous is None:
+                    if day != now.astimezone(zone(schedule["timezone"])).date():
+                        return
+                    title, message = report.notification(day, entry)
+                    number = 0
+                else:
+                    retry_at = previous["retry_at"]
+                    if not retry_at or now < datetime.fromisoformat(retry_at):
+                        return
+                    number = previous["retry_number"] + 1
+                    if number > entry.get("retry", custom_schedules.DEFAULT_RETRY)["count"]:
+                        return
+                    title, message = previous["title"], previous["message"]
+                delivery = (now, number, entry)
             else:
                 schedule = user[report.PREFERENCE + "_schedule"]
                 message = report.build(day)
             result = accounts.send_user_notification(
                 uid, title, message, preference_key=report.PREFERENCE, tags=accounts.SPENDING_PUSH_TAGS,
-                summary_delivery=(schedule, day.isoformat()), custom_entry=entry)
+                summary_delivery=(schedule, day.isoformat()), custom_entry=entry, custom_delivery=delivery)
             if not result.get("ok") and not result.get("skipped"):
-                app.logger.warning("%s delivery failed. Will retry on the next check.", report.PREFERENCE)
+                app.logger.warning("%s delivery failed.", report.PREFERENCE)
+
+
+def _send_failure_emails(app, uid, now):
+    from . import email_service
+
+    # Sending does not require a working push subscription or an open browser.
+    for failure in custom_push_history.exhausted_deliveries(uid, email_before=now):
+        user = accounts.find_user_by_id(uid)
+        if not accounts.summary_failure_email_enabled(user):
+            custom_push_history.clear_failure_email(uid)
+            return
+        entry = custom_schedules.lookup(user, failure["summary_id"])
+        if not entry:
+            custom_push_history.clear_failure_email(uid, failure["failure_id"])
+            continue
+        when = datetime.fromisoformat(failure["attempted_at"]).astimezone(zone(entry["schedule"]["timezone"]))
+        if not custom_push_history.claim_failure_email(uid, failure, now):
+            continue
+        result = email_service.send_summary_failure_email(
+            user, name=entry["name"], failed_at=when.strftime("%b %d, %Y at %I:%M %p %Z"),
+            retries=failure["retry_limit"], summary_id=entry["id"], attempt_id=failure["attempt_id"],
+            reason=custom_push_history.failure_reason(failure["original_code"], failure["original_kind"]),
+        )
+        if result.get("ok"):
+            custom_push_history.clear_failure_email(uid, failure["failure_id"])
+        else:
+            app.logger.warning("Could not send a spending summary failure email.")
 
 
 def run_due(app, now):
-    for user in accounts.load_users().get("users", []):
+    users = accounts.load_users().get("users", [])
+    for user in users:
         for report in REPORTS:
             entries = custom_schedules.entries(user) if report is custom_spending else (None,)
             for entry in entries:
                 try:
-                    if due(report, user, now, entry):
+                    if due(report, user, now, entry, check_retries=True):
                         _deliver(app, user["user_id"], report, now, entry["id"] if entry else None)
                 except Exception:
                     app.logger.exception("Could not deliver %s", report.PREFERENCE)
+
+    # Check queued mail independently of push schedules, including after a restart.
+    for user in users:
+        if custom_schedules.entries(user) and accounts.summary_failure_email_enabled(user):
+            try:
+                _send_failure_emails(app, user["user_id"], now)
+            except Exception:
+                app.logger.warning("Could not process pending spending summary emails.")
 
 
 def start_monitor(app):

@@ -85,11 +85,12 @@
         const title = target ? "Move originals to " + labels[target].toLowerCase() + "?" :
             "Delete " + (description || "originals for " + n) + "?";
         const detail = target ? "Each copy is verified before its source is removed. Your default for new uploads stays the same." :
-            "The original files and saved text will be permanently removed. Purchase history, Pantry items and duplicate checks will stay.";
+            "These receipts will lose their originals. Purchase history, Pantry items and duplicate checks will stay.";
+        const shared = rows.some(row => row.shared) ? " Files used by other receipts stay available to those receipts." : "";
         const chosen = rows.length === 1 ? rows[0].store + " · " + (rows[0].date || rows[0].created.slice(0,10)) :
             n + " selected";
         const action = target ? "move" : "delete";
-        if (await ask(title, chosen + ". " + detail, target ? "Move originals" : "Delete originals", !target)) {
+        if (await ask(title, chosen + ". " + detail + shared, target ? "Move originals" : "Delete originals", !target)) {
             await run(rows.map(row => ({action,confirm:action,id:row.id,target})),
                 (target ? "Moved originals for " : "Deleted originals for ") + n + ".");
         }
@@ -104,7 +105,8 @@
         const pending = records.filter(r => r.cleanup);
         const canceled = originals.filter(r => ["cancelled","failed"].includes(r.status));
         container.hidden = false;
-        find("[data-count]").textContent = originals.length;
+        const localCount = originals.filter(r => r.location === "local").length;
+        find("[data-count]").textContent = localCount + (state.cloud_originals ?? originals.length - localCount);
         find("[data-retry]").hidden = !pending.length;
         find("[data-pending]").hidden = !pending.length;
         find("[data-pending]").textContent = "Cleanup pending for " + count(pending.length) + ". Check storage access and retry.";
@@ -112,14 +114,15 @@
         form.elements.days.value = settings.days;
         find('[value="cloud"]').disabled = !cloudReady;
         find("[data-cloud-note]").textContent = cloudReady ?
-            "Encrypt originals on this server before saving them in private Cloudflare R2 storage." :
+            "Encrypt originals before saving them in Cloudflare R2. Identical files use one copy in your account." :
             "Unavailable until the server administrator connects a private R2 bucket.";
         dirty();
         bulk.replaceChildren();
         list.replaceChildren();
         for (const where of ["local","cloud"]) {
             const rows = originals.filter(r => r.location === where);
-            find("[data-" + where + "]").textContent = bytes(rows.reduce((s,r) => s + r.bytes, 0));
+            const total = where === "cloud" && state.cloud_bytes != null ? state.cloud_bytes : rows.reduce((s,r) => s + r.bytes, 0);
+            find("[data-" + where + "]").textContent = bytes(total);
             const target = where === "local" ? "cloud" : "local";
             if (cloudReady && rows.length) bulk.append(button("Move all to " + labels[target].toLowerCase(),
                 () => change(rows, target)));
@@ -138,7 +141,8 @@
             const status = ({cancelled:"Canceled",failed:"Failed",pending:"Pending review"})[row.status];
             label.append(make("strong", [row.store,date].filter(Boolean).join(" · ")),
                 make("span", [labels[row.location],row.photos ? row.photos+" photos" : "",bytes(row.bytes),
-                    status,row.date && row.created ? "Uploaded "+row.created.slice(0,10) : ""].filter(Boolean).join(" · ")));
+                    row.shared ? "File used by multiple entries" : "", row.duplicate_review ? "Duplicate review · expires after 24 hours" : status,
+                    row.date && row.created ? "Uploaded "+row.created.slice(0,10) : ""].filter(Boolean).join(" · ")));
             const url = "/pantry/receipts/"+encodeURIComponent(row.id)+"/file";
             const view = make("a","View"), download = make("a",row.photos ? "Download ZIP" : "Download");
             view.href = url;

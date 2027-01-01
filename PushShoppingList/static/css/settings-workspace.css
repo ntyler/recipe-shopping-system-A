@@ -1,7 +1,15 @@
 /* The main content pane scrolls. Keep the categories reachable on long pages. */
 #settingsWorkspaceSection.app-card {
+    --settings-surface: var(--shop-panel, var(--app-surface));
+    --settings-line: var(--shop-line, 1px solid var(--app-border));
+    --settings-quiet: color-mix(in srgb, var(--app-text) 5%, var(--settings-surface));
+    --settings-hover: color-mix(in srgb, var(--app-text) 10%, var(--settings-surface));
+    --settings-inset: clamp(14px, 2.3cqi, 20px);
     padding: 0;
     overflow: visible;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
 }
 #settingsDisplayPanel .settings-recipe-badges {
     display: flex;
@@ -66,34 +74,23 @@
     }
 }
 
-/* These pages use their own content panels beside the Settings navigation. */
-#settingsWorkspaceSection:has(:is(#settingsUsageBillingPanel, #settingsFeedbackPanel):not([hidden])) {
-    background: transparent;
-    border: 0;
-    box-shadow: none;
-    & .settings-workspace-panels { padding: 0; }
-    & [data-settings-back] { color: var(--app-text); }
-    @media (min-width: 901px) {
-        & .settings-workspace-layout { gap: clamp(16px, 1.6vw, 24px); }
-        & .settings-workspace-nav {
-            background: var(--shop-panel, var(--app-surface));
-            border: var(--shop-line, 1px solid var(--app-border));
-            border-radius: 12px;
-        }
-    }
+/* Size controls to the available detail column, including with the cart open. */
+#settingsWorkspaceSection .settings-workspace-panels {
+    padding: 0;
+    container: settings / inline-size;
 }
-
-#settingsWorkspaceSection :is(#settingsUsageBillingPanel, #settingsFeedbackPanel) {
+#settingsWorkspaceSection .settings-panel:not(.settings-panel-flush) {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
     gap: 16px;
-    max-width: none;
     padding: 0;
     border: 0;
     background: transparent;
 
-    & .settings-panel-header {
+    & > .settings-panel-header:has(> div:first-child) {
         display: flex;
+        flex-flow: row wrap;
         align-items: center;
-        flex-wrap: wrap;
         gap: 10px 16px;
     }
     & .settings-panel-header h3 {
@@ -102,12 +99,10 @@
         letter-spacing: -.035em;
     }
     & .settings-panel-header h3:focus:not(:focus-visible) { outline: none; }
-    & .settings-panel-header p { font-size: .9rem; }
+    & .settings-panel-header p { font-size: .9rem; line-height: 1.5; }
 }
 
-#settingsWorkspaceSection #settingsUsageBillingPanel {
-    container: billing / inline-size;
-
+#settingsWorkspaceSection :is(#settingsProfilePanel, #settingsUsageBillingPanel) {
     & :is(.settings-panel-header a, .settings-panel-action:not([hidden]), .user-usage-dashboard-close) {
         display: inline-flex;
         align-items: center;
@@ -117,9 +112,9 @@
         min-height: 44px;
         margin: 0;
         padding: 9px 13px;
-        border: var(--usage-line);
+        border: var(--settings-line);
         border-radius: 9px;
-        background: var(--usage-quiet);
+        background: var(--settings-quiet);
         color: var(--app-text-strong);
         font-size: .9rem;
         font-weight: 600;
@@ -127,10 +122,14 @@
     }
     & :is(.settings-panel-header a, .settings-panel-action, .user-usage-dashboard-close):is(:hover, :focus-visible) {
         border-color: var(--app-border-strong);
-        background: color-mix(in srgb, var(--app-text) 10%, var(--usage-panel));
+        background: var(--settings-hover);
         color: var(--app-text-strong);
     }
     & :is(.settings-panel-header a, .settings-panel-action) svg { width: 16px; height: 16px; }
+}
+
+#settingsWorkspaceSection #settingsUsageBillingPanel {
+    container: billing / inline-size;
     & .user-usage-dashboard-header { flex-direction: row; margin: 0; }
     & .membership-summary {
         display: grid;
@@ -269,19 +268,112 @@
         & .job-activity-item-filter-field { grid-template-columns: 44px minmax(0,1fr); }
     }
 }
-#settingsWorkspaceSection .settings-panel:not(.settings-panel-flush) {
-    grid-template-columns: minmax(0, 1fr);
-    align-content: start;
+#settingsWorkspaceSection :is(.settings-account-block, .settings-appearance, .settings-profile-summary),
+#settingsLocationPanel #home-address-section :is(.address-current, .address-empty),
+#settingsProfilePanel #userProfileEditForm {
+    padding: var(--settings-inset);
+    border: var(--settings-line);
+    border-radius: 12px;
+    background: var(--settings-surface);
 }
+#settingsProfilePanel {
+    & .settings-profile-summary {
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        gap: 12px 16px;
+    }
+    & .settings-profile-avatar {
+        background: var(--settings-hover);
+        color: var(--app-text-strong);
+        font-weight: 700;
+    }
+    & .settings-profile-identity { display: grid; gap: 4px; min-width: 0; }
+    & .settings-profile-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+    & .settings-profile-summary :is(strong, span, small) {
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+    & .settings-profile-summary strong { font-size: 1.15rem; font-weight: 700; }
+    & .settings-profile-summary span { font-size: .9rem; font-weight: 500; }
+    & #userProfileEditForm {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px 16px;
+        & .user-account-edit-header { margin: 0; }
+        & h3 { font-size: 1.05rem; font-weight: 700; color: var(--app-text-strong); }
+        & > label { min-width: 0; gap: 6px; }
+        & > label span {
+            font-size: .88rem;
+            font-weight: 600;
+            text-transform: none;
+            letter-spacing: normal;
+            color: var(--app-text);
+        }
+        & input:not([type="checkbox"], [type="hidden"]) {
+            width: 100%;
+            min-width: 0;
+            min-height: 44px;
+            padding: 9px 12px;
+            font: inherit;
+            font-size: 1rem;
+            font-weight: 400;
+            border-radius: 8px;
+            border: 1px solid var(--app-border-strong);
+            background: var(--app-surface-soft);
+            color: var(--app-text-strong);
+        }
+        & input[readonly] { color: var(--app-muted); background: var(--settings-quiet); }
+        & input::file-selector-button {
+            margin-right: 10px;
+            border: var(--settings-line);
+            background: var(--settings-hover);
+            color: var(--app-text-strong);
+            border-radius: 5px;
+            font: inherit;
+            font-size: .88rem;
+            cursor: pointer;
+        }
+        & .user-account-submit-row { display: flex; justify-content: end; }
+        & button { width: auto; }
+    }
+    @container settings (max-width: 560px) {
+        & .settings-profile-summary { grid-template-columns: auto minmax(0, 1fr); gap: 10px 12px; }
+        & .settings-profile-avatar { width: 48px; height: 48px; font-size: 1.25rem; }
+        & .settings-profile-meta { grid-column: 2; }
+        & #userProfileEditForm { grid-template-columns: minmax(0, 1fr); }
+        & #userProfileEditForm button[type="submit"] { width: 100%; }
+    }
+}
+
+#settingsDisplayPanel {
+    & .settings-appearance legend {
+        float: left;
+        width: 100%;
+        font-size: 1rem;
+        font-weight: 700;
+        margin-bottom: 6px;
+    }
+    & .settings-appearance legend + * { clear: both; }
+    & .settings-appearance p { font-size: .9rem; font-weight: 500; line-height: 1.5; }
+    & .settings-appearance p:empty { display: none; }
+    & .settings-appearance-option { background: var(--settings-quiet); border: var(--settings-line); }
+    & .settings-appearance-option:hover { background: var(--settings-hover); }
+    & .settings-appearance-option:has(input:checked) {
+        background: var(--settings-hover);
+        border-color: var(--app-border-strong);
+        box-shadow: none;
+    }
+    & .settings-appearance-copy strong { font-size: .95rem; font-weight: 650; }
+    & .settings-appearance-copy small { font-size: .85rem; font-weight: 500; }
+    @container settings (max-width: 580px) {
+        & .settings-appearance-options { grid-template-columns: minmax(0, 1fr); }
+        & .settings-appearance-option { min-height: 64px; }
+    }
+}
+
 #settingsWorkspaceSection .settings-account-block {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     justify-items: start;
     gap: 14px;
-    padding: 18px;
-    border: 1px solid var(--app-border);
-    border-radius: var(--app-radius-md);
-    background: var(--app-surface);
     color: var(--app-text);
     overflow-wrap: anywhere;
 }
@@ -303,27 +395,34 @@
 }
 #settingsWorkspaceSection :is(.settings-account-block, [data-settings-host], [data-account-stale]) button {
     margin: 0;
-    min-height: 40px;
-    padding: 9px 14px;
-    font-size: 15px;
-    font-weight: 650;
+    min-height: 44px;
+    padding: 9px 13px;
+    font-size: .9rem;
+    font-weight: 600;
+    border-radius: 9px;
     line-height: 1.35;
     white-space: normal;
 }
 #settingsWorkspaceSection :is(.settings-account-block, [data-settings-host], [data-account-stale]) button:not(.danger, .settings-danger-action) {
-    color: var(--app-text);
-    background: var(--app-surface-soft);
-    border: 1px solid var(--account-edge);
+    color: var(--app-text-strong);
+    background: var(--settings-quiet);
+    border: var(--settings-line);
+}
+#settingsWorkspaceSection :is(.settings-account-block, [data-settings-host], [data-account-stale]) button:not(.danger, .settings-danger-action):enabled:hover {
+    background: var(--settings-hover);
+    border-color: var(--app-border-strong);
+}
+#settingsWorkspaceSection #accountTwoFactorPanel button {
+    width: fit-content;
+    max-width: 100%;
 }
 #settingsWorkspaceSection [data-settings-host] button:not(.secondary, .danger) {
     background: var(--account-button);
     border-color: var(--account-button);
     color: var(--account-on-button);
 }
-#settingsWorkspaceSection :is(.settings-account-block, [data-settings-host], [data-account-stale]) button:not(.danger, .settings-danger-action):enabled:hover {
-    background: var(--app-primary-soft);
-    color: var(--app-primary-hover);
-    border-color: var(--app-primary);
+#settingsWorkspaceSection [data-settings-host] button:not(.secondary, .danger):enabled:hover {
+    background: color-mix(in srgb, var(--account-button) 90%, var(--account-on-button));
 }
 #settingsWorkspaceSection [data-settings-host] .user-account-form-note {
     font-size: 14px;
@@ -339,13 +438,13 @@
 }
 #settingsWorkspaceSection [data-settings-host] .user-push-panel-close { width: auto !important; }
 #settingsWorkspaceSection [data-settings-host] .user-push-panel-header h3 { margin: 0; }
-.settings-status {
+.settings-status, .settings-profile-meta .settings-status {
     border-radius: 20px;
     padding: 4px 10px;
-    font-size: 12px;
-    font-weight: 700;
-    background: var(--app-surface-soft);
-    color: var(--app-muted);
+    font-size: .8rem;
+    font-weight: 600;
+    background: var(--settings-quiet);
+    color: var(--app-text);
 }
 .settings-status[data-on="yes"] {
     background: var(--app-primary-soft);
@@ -464,6 +563,7 @@
 @media (min-width: 901px) {
     #settingsWorkspaceSection .settings-workspace-layout {
         grid-template-columns: clamp(246px, 22vw, 292px) minmax(0, 1fr);
+        gap: clamp(16px, 1.6vw, 24px);
     }
     #settingsWorkspaceSection .settings-workspace-nav, .master-workspace #masterSettingsNav:not(:popover-open) {
         position: sticky;
@@ -476,7 +576,15 @@
         border-bottom: none;
     }
     .settings-workspace-nav .settings-category-button { min-height: 38px; }
-    #settingsWorkspaceSection .settings-panel:not(.settings-panel-flush) { max-width: 1000px; }
+    #settingsWorkspaceSection .settings-workspace-nav {
+        background: var(--settings-surface);
+        border: var(--settings-line);
+        border-radius: 12px;
+    }
+    #settingsWorkspaceSection .settings-category-button:not(.is-active, .settings-category-danger):hover {
+        background: var(--settings-quiet);
+        color: var(--app-text-strong);
+    }
 }
 
 @media (min-width: 901px) and (max-width: 1099px) {
@@ -491,9 +599,7 @@
     }
 }
 @media (max-width: 900px) {
-    #settingsWorkspaceSection.app-card, #settingsWorkspaceSection .settings-workspace-nav,
-    #settingsWorkspaceSection .settings-workspace-panels,
-    #settingsWorkspaceSection .settings-panel:not(.settings-panel-flush) {
+    #settingsWorkspaceSection .settings-workspace-nav {
         padding: 0;
         background: transparent;
         border: 0;
@@ -518,8 +624,8 @@
     }
     #settingsWorkspaceSection .settings-category-group-label:first-child { margin-top: 0; }
     #settingsWorkspaceSection .settings-category-list > :is(.settings-category-button, .master-settings-entry) {
-        background: var(--app-surface);
-        border: 1px solid var(--app-border);
+        background: var(--settings-surface);
+        border: var(--settings-line);
         border-top-width: 0;
         border-radius: 0;
     }
@@ -542,7 +648,7 @@
         gap: 12px;
     }
     #settingsWorkspaceSection .settings-category-button .app-icon-svg {
-        color: var(--app-primary-hover);
+        color: var(--app-muted);
         width: 20px;
         height: 20px;
     }
@@ -556,7 +662,7 @@
         transform: rotate(-45deg);
         flex: none;
     }
-    #settingsWorkspaceSection .settings-category-list .settings-category-button:active { background: var(--app-primary-soft); }
+    #settingsWorkspaceSection .settings-category-list .settings-category-button:active { background: var(--settings-hover); }
     #settingsWorkspaceSection .settings-category-danger,
     #settingsWorkspaceSection .settings-category-danger .app-icon-svg { color: var(--app-danger); }
     #settingsWorkspaceSection [data-settings-back] {
@@ -568,7 +674,7 @@
         min-height: 44px;
         border: none;
         background: transparent;
-        color: var(--app-primary-hover);
+        color: var(--app-text);
         font: inherit;
         font-weight: 650;
     }
@@ -576,10 +682,6 @@
     .settings-reading h1 { font-size: 22px; }
     .settings-reading .public-legal-section h2 { font-size: 18px; }
     .settings-document-link { font-size: 13px; }
-    #settingsWorkspaceSection .settings-panel-header { gap: 12px; }
-    #settingsWorkspaceSection .settings-panel-header h3 { font-size: 24px; }
-    #settingsWorkspaceSection .settings-panel-header p { font-size: 15px; }
-    #settingsWorkspaceSection .settings-account-block { padding: 14px; }
     #settingsWorkspaceSection .settings-panel:not(.settings-panel-flush) :is(button, select, input:not([type="radio"], [type="checkbox"])) {
         min-height: 44px;
     }
@@ -643,15 +745,11 @@
     text-align: left;
 }
 .settings-contact .notification-status {
-    border-radius: var(--app-radius-md);
-    padding: 14px 16px;
-    background: var(--app-surface-soft);
-    border: 1px solid var(--app-border);
-}
-[data-notifications-enabled="1"]:has([data-notification-preference="all_notifications"]:checked) .notification-status {
-    background: var(--app-primary-soft);
-    border-color: color-mix(in srgb, var(--app-primary) 45%, var(--app-border));
-    color: var(--app-primary-hover);
+    border-radius: 12px;
+    padding: var(--settings-inset);
+    background: var(--settings-surface);
+    border: var(--settings-line);
+    color: var(--app-text-strong);
 }
 .notification-status > div { flex: 1 1 230px; }
 .notification-indicator, [data-notification-device-status]::before {
@@ -867,8 +965,8 @@
     border-top: 1px solid var(--app-border);
 }
 .notification-inbox > div { flex: 1 1 240px; }
-.notification-account:has(input:checked) .alerts-off,
-.notification-account:has(input:not(:checked)) .alerts-on,
+.notification-account:has(> label input:checked) .alerts-off,
+.notification-account:has(> label input:not(:checked)) .alerts-on,
 html:not([data-keep-reminders-muted]) .keep-reminder-muted { display: none; }
 #accountPushNotificationsPanel :is(.alerts-off, .keep-reminder-muted) {
     color: var(--app-warning);
@@ -876,10 +974,10 @@ html:not([data-keep-reminders-muted]) .keep-reminder-muted { display: none; }
 }
 #accountPushNotificationsPanel :is(.budget-push, .keep-reminder-push, .notification-account) {
     margin: 12px 0 6px;
-    border: 1px solid var(--app-border);
-    border-radius: var(--app-radius-md);
-    background: var(--app-surface-soft);
-    padding: 14px 16px;
+    border: var(--settings-line);
+    border-radius: 12px;
+    background: var(--settings-surface);
+    padding: var(--settings-inset);
 }
 #accountPushNotificationsPanel .notification-account { margin: 0; }
 #accountPushNotificationsPanel :is(.budget-push, .keep-reminder-push, .notification-account) label {
@@ -952,10 +1050,54 @@ html:not([data-budget-alerts-muted]) .budget-push-muted { display: none; }
     border-radius: var(--app-radius-md);
 }
 #accountPushNotificationsPanel .keep-reminder-timing label { margin-bottom: 0; }
-#accountPushNotificationsPanel [data-keep-timing-status] { color: var(--app-primary-hover); font-weight: 650; }
-#accountPushNotificationsPanel [data-keep-timing-status].error { color: var(--app-danger); }
+#accountPushNotificationsPanel .summary-failure-email p { overflow-wrap: anywhere; }
+#accountPushNotificationsPanel .summary-failure-email label span { text-wrap: balance; }
+#accountPushNotificationsPanel [data-summary-email-test] {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-width: 155px;
+    font-variant-numeric: tabular-nums;
+}
+#accountPushNotificationsPanel .summary-email-result {
+    flex: 0 0 100%;
+    min-width: 0;
+    font-size: 14px;
+    scroll-margin-block: 12px;
+}
+@media (max-width: 720px) {
+    #accountPushNotificationsPanel .summary-email-result {
+        scroll-margin-bottom: calc(84px + env(safe-area-inset-bottom));
+    }
+}
+#accountPushNotificationsPanel [data-summary-test-status] { font-weight: 600; }
+#accountPushNotificationsPanel .summary-email-result[data-state="success"] [role="status"] { color: var(--app-primary-hover); }
+#accountPushNotificationsPanel .summary-email-result[data-state="error"] [role="status"] { color: var(--app-danger); }
+#accountPushNotificationsPanel .summary-email-result summary {
+    width: fit-content;
+    padding-block: 8px;
+    cursor: pointer;
+    font-weight: 650;
+}
+#accountPushNotificationsPanel .summary-email-copy {
+    padding: 14px;
+    border: 1px solid var(--app-border);
+    border-radius: var(--app-radius-md);
+    background: var(--app-surface);
+    overflow-wrap: anywhere;
+}
+#accountPushNotificationsPanel [data-summary-test-body] {
+    margin-top: 10px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+}
+#accountPushNotificationsPanel .email-unavailable { display: block; color: var(--app-warning); }
+#accountPushNotificationsPanel :is([data-keep-timing-status], [data-summary-email-status]) { color: var(--app-primary-hover); font-weight: 650; }
+#accountPushNotificationsPanel :is([data-keep-timing-status], [data-summary-email-status]).error { color: var(--app-danger); }
 @container (max-width: 500px) {
-    #accountPushNotificationsPanel [data-keep-reminder-hours] { width: 100%; }
+    #accountPushNotificationsPanel [data-keep-reminder-hours],
+    #settingsWorkspaceSection #accountPushNotificationsPanel [data-summary-email-test] { width: 100%; }
 }
 .summary-schedule small { overflow-wrap: anywhere; }
 .summary-preview {
@@ -1033,7 +1175,7 @@ html:not([data-budget-alerts-muted]) .budget-push-muted { display: none; }
     display: grid;
     gap: 6px;
     grid-column: 2;
-    grid-row: 1 / 4;
+    grid-row: 1 / 5;
     align-self: center;
 }
 #settingsWorkspaceSection #accountPushNotificationsPanel .custom-push button[data-custom-history],
@@ -1057,7 +1199,7 @@ html:not([data-budget-alerts-muted]) .budget-push-muted { display: none; }
 @container (max-width: 490px) {
     .custom-push .custom-delivery {
         grid-column: 1 / -1;
-        grid-row: 4;
+        grid-row: 5;
         grid-template-columns: repeat(2, minmax(0,1fr));
         margin-top: 10px;
     }
@@ -1257,6 +1399,51 @@ html:not([data-budget-alerts-muted]) .budget-push-muted { display: none; }
 .custom-push [data-frequency="days"] .custom-timing {
     grid-template-columns: minmax(85px,0.8fr) minmax(0,1fr) minmax(0,1.15fr);
 }
+.custom-push .custom-retry {
+    min-width: 0;
+    border: 0;
+    border-block: 1px solid var(--app-border);
+    margin: 14px 0 0;
+    padding: 12px 0;
+}
+#accountPushNotificationsPanel .custom-push .custom-retry legend {
+    float: left;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 14px;
+    font-weight: 650;
+    margin-bottom: 10px;
+    padding: 0;
+}
+.custom-push .custom-retry legend svg { color: var(--app-primary-hover); }
+.custom-push .custom-retry > div {
+    clear: both;
+    display: grid;
+    grid-template-columns: repeat(2,minmax(0,1fr));
+    align-items: end;
+    gap: 10px;
+}
+.custom-push .custom-retry label:has(select:disabled) { opacity: .6; }
+.custom-push .custom-retry + .custom-periods { border: 0; padding-top: 0; }
+#accountPushNotificationsPanel .custom-push small[data-retry-label]:not(:empty) {
+    grid-column: 1;
+    margin-top: 2px;
+    font-size: 13px;
+}
+.custom-push [data-history-retry] {
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--app-muted);
+    font-weight: 600;
+}
+.custom-push [data-history-retry]:empty { display: none; }
+@container (max-width: 490px) {
+    #accountPushNotificationsPanel .custom-push small[data-retry-label]:not(:empty) { grid-column: 1 / -1; }
+}
+@container (max-width: 290px) {
+    .custom-push .custom-retry > div { grid-template-columns: minmax(0,1fr); }
+}
 .custom-push .custom-range { grid-template-columns: minmax(0,1fr) auto; }
 .custom-push .custom-range > label:first-child:has(+ [hidden]), .custom-push .custom-dates { grid-column: 1 / -1; }
 .custom-push .custom-days { width: 76px; }
@@ -1349,11 +1536,19 @@ html:not([data-budget-alerts-muted]) .budget-push-muted { display: none; }
 
 /* Receipt originals stay separate from public recipe sharing. */
 #settingsReceiptStoragePanel {
-    --rs-line: 1px solid var(--app-border);
+    --rs-line: var(--settings-line);
     & [hidden] { display:none !important; }
     & [data-notice]:empty, & .rs-actions:empty { display:none; }
     & button { width:auto; margin:0; }
-    & [data-refresh] { flex:none; }
+    & [data-refresh] {
+        flex: none;
+        min-height: 44px;
+        padding: 9px 13px;
+        border: var(--settings-line);
+        border-radius: 9px;
+        background: var(--settings-quiet);
+        color: var(--app-text-strong);
+    }
     & .rs-actions button, & [data-save] { width:auto; }
     & form[data-preferences] { display:block; margin:0; }
     & [data-storage] { min-width:0; }
@@ -1366,13 +1561,13 @@ html:not([data-budget-alerts-muted]) .budget-push-muted { display: none; }
     & .rs-heading > span { display:inline-flex; gap:6px; align-items:center; font-size:13px; font-weight:650; color:var(--app-primary-hover); }
     & .rs-heading svg { height:18px; width:18px; }
     & .rs-summary { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1px; background:var(--app-border); border:var(--rs-line); border-radius:12px; overflow:hidden; margin:12px 0 22px; }
-    & .rs-summary div { padding:14px 16px; background:var(--app-surface-soft); }
+    & .rs-summary div { padding:14px 16px; background:var(--settings-surface); }
     & .rs-summary span { display:block; font-size:13px; color:var(--app-muted); font-weight:600; }
     & .rs-summary strong { font-size:21px; margin-top:4px; }
     & fieldset { display:grid; gap:8px; margin:0 0 10px; padding:0; border:none; min-width:0; }
     & legend { margin-bottom:10px; }
-    & fieldset label { display:flex; gap:12px; align-items:flex-start; padding:12px 14px; border:var(--rs-line); border-radius:10px; cursor:pointer; text-align:left; font-weight:400; }
-    & fieldset label:has(input:checked) { border-color:var(--app-primary); background:var(--app-primary-soft); }
+    & fieldset label { display:flex; gap:12px; align-items:flex-start; padding:12px 14px; background:var(--settings-surface); border:var(--rs-line); border-radius:10px; cursor:pointer; text-align:left; font-weight:400; }
+    & fieldset label:has(input:checked) { border-color:var(--app-border-strong); background:var(--settings-hover); }
     & fieldset label:has(input:disabled) { cursor:not-allowed; background:var(--app-surface-soft); }
     & fieldset input { margin:3px 0; width:17px; height:17px; flex:none; accent-color:var(--app-primary); }
     & .rs-retention { margin:18px 0 6px; }
@@ -1391,7 +1586,7 @@ html:not([data-budget-alerts-muted]) .budget-push-muted { display: none; }
         background:var(--app-surface); color:var(--app-text); padding:7px 11px;
         min-height:36px; border-radius:8px; text-decoration:none; font-weight:650; font-size:13px;
     }
-    & .rs-actions :is(a,button):hover { background:var(--app-primary-soft); border-color:var(--app-primary); }
+    & .rs-actions :is(a,button):hover, & [data-refresh]:enabled:hover { background:var(--settings-hover); border-color:var(--app-border-strong); }
     & [data-notice] { padding:10px 14px; background:var(--app-primary-soft); font-size:14px; border-radius:8px; color:var(--app-text); }
     & .rs-actions .rs-danger, & .rs-error, & [data-pending] { color:var(--app-danger); }
     & dialog { background:var(--app-surface); color:var(--app-text); border:var(--rs-line); border-radius:16px; width:min(430px,92vw); padding:22px; }

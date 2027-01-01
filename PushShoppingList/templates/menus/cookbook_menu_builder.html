@@ -39,7 +39,8 @@
      data-sprig="{{ url_for('static',filename='images/studio/sprig.webp') }}">
     <div id="msStart">
         <div class="ms-bar">
-            <a href="{{ url_for('main_bp.cookbooks_page') }}#cookbooksCard{% if book %}/{{ book.id|urlencode }}{% endif %}">{{ icon('back') }} Cookbooks</a>
+            {% set from_linked = book and request.args.get('from') == 'linked' %}
+            <a href="{{ url_for('main_bp.cookbooks_page') }}#cookbooksCard{% if book %}/{{ book.id|urlencode }}{% endif %}{% if from_linked %}/linked{% endif %}">{{ icon('back') }} {{ "Linked Menus" if from_linked else "Cookbooks" }}</a>
             <span class="ms-divider"></span>
             <h1>AI Restaurant Menu Studio</h1>
             {% if book %}

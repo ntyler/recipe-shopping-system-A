@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from PushShoppingList.services import user_account_service as accounts
+from PushShoppingList.services import email_service as mail, user_account_service as accounts
 from test_ingredient_image_lightbox import run_browser
 from test_rules_editor import rules_app
 
@@ -94,6 +94,12 @@ def test_notification_sync_between_browsers(rules_app, monkeypatch, firebase_web
     monkeypatch.setenv("OPENAI_API_KEY", "")
     monkeypatch.setattr(accounts, "WEB_PUSH_PUBLIC_KEY", "AQID")
     monkeypatch.setattr(accounts, "generate_ntfy_topic", lambda: "shopping-user-sample-only-notifications-qa")
+    # Render the real sample email but never connect to a mail server in browser tests.
+    emails = []
+    monkeypatch.setattr(mail, "smtp_config", lambda: dict(
+        host="smtp.invalid", username="", from_email="alerts@example.test", from_name="AI Pantry"))
+    monkeypatch.setattr(mail, "_send_smtp", lambda config, message: emails.append(message))
+
     # Exercise the real custom-test route and history without contacting ntfy.
     attempts = []
 
@@ -111,3 +117,5 @@ def test_notification_sync_between_browsers(rules_app, monkeypatch, firebase_web
     })
     assert report["errors"] == []
     assert len(attempts) == 4 and attempts[2] == attempts[3]
+    email, = emails
+    assert report["sample"] == {"subject": str(email["Subject"]), "body": email.get_content()}

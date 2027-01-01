@@ -1129,11 +1129,14 @@ def custom_spending_history():
         return error
     headers = {"Cache-Control": "private, no-store"}
     summary_id = request.args.get("summary_id")
-    if not custom_schedules.lookup(current_public_user() or {}, summary_id):
+    user = current_public_user() or {}
+    entry = custom_schedules.lookup(user, summary_id)
+    if not entry:
         return jsonify(success=False, errors=["This summary is no longer available."]), 404, headers
     try:
+        active = entry["enabled"] and accounts.notification_preference_enabled(user, "custom_spending")
         result = custom_push_history.page(session["user_id"], summary_id, request.args.get("kind", "all"),
-                                          request.args.get("before"))
+                                          request.args.get("before"), active_entry=entry if active else None)
     except ValueError as exc:
         return jsonify(success=False, errors=[str(exc)]), 400, headers
     except (OSError, sqlite3.Error):
@@ -1167,6 +1170,38 @@ def resend_custom_spending_history():
     if not result["ok"]:
         return jsonify(success=False, errors=[result["error"]]), result["status"], headers
     return jsonify(success=True, attempt_id=result["attempt_id"]), 200, headers
+
+
+@account_bp.route("/account/notifications/summary-failure-email/test", methods=["POST"])
+def test_summary_failure_email():
+    from PushShoppingList.services import email_service
+
+    error = notification_account_error()
+    if error:
+        return error
+    headers = {"Cache-Control": "private, no-store"}
+    if not same_origin() or not request.args.get("viewer_user_id"):
+        return jsonify(success=False, errors=["Reload Settings before sending a test email."]), 403, headers
+    if request.get_json(silent=True) != {}:
+        return jsonify(success=False, errors=["This test uses your verified account email only."]), 400, headers
+    user = accounts.find_user_by_id(session["user_id"])
+    if not accounts.can_receive_summary_email(user):
+        return jsonify(success=False, errors=["Verify your account email before sending a test."]), 403, headers
+
+    result = email_service.send_summary_failure_test(user)
+    if result["ok"]:
+        return jsonify(success=True, preview=result["preview"], retry_after=result["retry_after"]), 200, headers
+    if result.get("configured") is False:
+        return jsonify(success=False, errors=["Email delivery isn’t configured on this server."]), 503, headers
+    if result.get("unavailable"):
+        return jsonify(success=False, errors=["Test email is temporarily unavailable. Try again later."]), 503, headers
+    wait = result["retry_after"]
+    headers["Retry-After"] = str(wait)
+    if result.get("throttled"):
+        return jsonify(success=False, errors=["A test was requested recently. Please wait before trying again."],
+                       retry_after=wait), 429, headers
+    return jsonify(success=False, errors=["Couldn’t confirm the test email. Check your inbox before trying again."],
+                   retry_after=wait), 502, headers
 
 
 @account_bp.route("/account/notifications/custom-test", methods=["POST"])

@@ -16,7 +16,8 @@ from test_ingredient_choice_shopping_scaling import choice_recipe
 
 @pytest.fixture
 def preview_shopping(monkeypatch, tmp_path):
-    recipe = choice_recipe()
+    # These partial-total tests deliberately include two unmeasured ingredients.
+    recipe = choice_recipe(intentional_omissions=True)
     recipe_url = recipe["source_url"]
     records_file = tmp_path / "recipe_ingredients.json"
     records_file.write_text(json.dumps({recipe_url: {"ingredients": ["butter", "canned cream-style corn"]}}))
@@ -136,6 +137,19 @@ def test_recipe_save_record_retires_shopping_snapshot(preview_shopping, monkeypa
     monkeypatch.setattr(product_selection_service, "load_saved_recipe_output", lambda _url: deepcopy(saved))
     context = product_selection_service.load_item_quantity_context(shopping_list_service.load_items())
     assert context["eggs"]["display"].startswith("6")
+
+
+def test_blank_bundle_must_be_resolved_before_adding_draft(preview_shopping):
+    saved, load_records = preview_shopping
+    before = load_records()
+    payload = {"url": saved["source_url"], "recipe": choice_recipe()}
+    assert recipe_preview_service.build_recipe_preview(payload)["ok"]
+    with pytest.raises(recipe_preview_service.RecipePreviewError, match="egg, cumin") as error:
+        recipe_preview_shopping_service.add_preview_to_shopping_list(payload)
+    assert error.value.status == 422
+    assert shopping_list_service.load_items() == [] and load_records() == before
+    payload["ingredient_option_selections"] = {"requirement-butter": "butter-only", "requirement-corn": "corn-only"}
+    assert recipe_preview_shopping_service.add_preview_to_shopping_list(payload)["ok"]
 
 
 def test_unresolved_choice_does_not_partially_add_items(preview_shopping):

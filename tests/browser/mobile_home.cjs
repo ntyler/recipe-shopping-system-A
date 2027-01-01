@@ -107,6 +107,13 @@ const base = process.argv[2];
             path: process.env.RECIPE_SCREENSHOTS + "/home-recipe-display-desktop.png", animations: "disabled"
         });
         assert.equal(await meals.locator(".app-home-meal-slot:visible").count(), 2);
+        // The narrow desktop side column must leave room for both the title and thumbnail.
+        await page.setViewportSize({width: 1100, height: 844});
+        const mealList = meals.locator(".app-home-meal-list");
+        assert.ok(await mealList.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+        const mealName = await mealList.locator(".app-home-meal-name").first().boundingBox();
+        const thumbnail = await mealList.locator(".app-home-meal-thumb").first().boundingBox();
+        assert.ok(mealName.width > 0 && mealName.x + mealName.width <= thumbnail.x);
         await page.setViewportSize({width: 1920, height: 1080});
         const positions = await recent.evaluateAll(items => items.map(item => item.offsetTop));
         assert.equal(new Set(positions).size, 1);

@@ -4,11 +4,11 @@ from contextlib import closing
 from io import BytesIO
 import math
 import re
-from threading import Lock
 
 from PIL import Image, ImageOps
 
-_PDF_LOCK = Lock()
+from .pdf_rendering import PDFIUM_LOCK
+
 _IMAGE_PREFIX = "data:image/webp;base64,"
 FONT_NAME = re.compile(r"[\w .-]{1,55}", re.UNICODE)
 
@@ -48,7 +48,7 @@ def image_data(content, *, banner=False, box=None):
     try:
         if content.startswith(b"%PDF-"):
             import pypdfium2 as pdfium
-            with _PDF_LOCK:
+            with PDFIUM_LOCK:
                 with closing(pdfium.PdfDocument(content)) as pdf, closing(pdf[0]) as page:
                     longest = max(page.get_size())
                     if not math.isfinite(longest) or longest <= 0:

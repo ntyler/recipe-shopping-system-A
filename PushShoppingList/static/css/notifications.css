@@ -432,3 +432,40 @@ html[data-public-auth-theme="dark"] .notice-row[data-kind=budget] .notice-symbol
 html[data-public-auth-theme="dark"] .notice-row[data-kind=budget][data-level=over] .notice-symbol {
     color:#ff9e89; background:#43262b;
 }
+
+/* Custom spending summary delivery failures */
+.notice-box .notice-row[data-kind="summary-failure"] .notice-subject {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.notice-box .notice-row[data-kind="summary-failure"] .notice-symbol {
+    color: var(--app-danger);
+    background: color-mix(in srgb, var(--app-danger) 12%, transparent);
+}
+.notice-row[data-kind="summary-failure"] [data-notice-source] { color: var(--app-danger); }
+.notice-row .notice-history-link { color: var(--app-primary-hover); font-weight: 650; font-size: 13px; }
+.notice-box .notice-row button[data-notice-resend] {
+    min-height: 38px;
+    padding-inline: 15px;
+    background: var(--app-primary-soft);
+    color: var(--app-primary-hover);
+    border: 1px solid currentColor;
+}
+.notice-box .notice-row button[data-notice-resend]:disabled { opacity: .6; cursor: progress; }
+.notice-box [data-summary-status] {
+    padding: 10px 16px;
+    margin: 0;
+    font-size: 14px;
+    font-weight: 650;
+    overflow-wrap: anywhere;
+    color: var(--app-primary-hover);
+}
+.notice-box [data-summary-status].is-error { color: var(--app-danger); }
+.notice-box.shop-drawer .notice-row[data-kind="summary-failure"] button {
+    margin: 4px 8px 8px 0;
+}
+.notice-box.shop-drawer .notice-row[data-kind="summary-failure"] [data-notice-resend] { margin-left: 46px; }
+@media (max-width:600px) {
+    .notice-box .notice-row[data-kind="summary-failure"] button { margin: 0 6px 10px 0; }
+    .notice-box .notice-row[data-kind="summary-failure"] button:first-of-type { margin-left: 54px; }
+}

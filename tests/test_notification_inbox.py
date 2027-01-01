@@ -268,7 +268,8 @@ def test_preferences_are_role_scoped_and_protected(desk):
     client, _ = desk
     settings = inbox(client)["preferences"]
     assert {p["key"] for p in settings} == {"support_replies", "ticket_status", "resolutions", "recipe_pdfs",
-                                            "imports", "budget_alerts", "pantry_keep_history", "meal", "price", "scan",
+                                            "imports", "budget_alerts", "spending_summary_failures", "pantry_keep_history",
+                                            "meal", "price", "scan",
                                             "handoff", "activity"}
     assert all(p["enabled"] and p["view"] == "mine" for p in settings)
     assert client.post(API + "/preferences", json={"preferences": {"ticket_status": False}}).status_code == 403
@@ -281,7 +282,7 @@ def test_preferences_are_role_scoped_and_protected(desk):
     sign_in(client, "user-2")
     assert inbox(client)["preferences"] == settings
     sign_in(client, "admin-1")
-    assert len(inbox(client)["preferences"]) == 16
+    assert len(inbox(client)["preferences"]) == 17
     with client.session_transaction() as session:
         session.clear()
     assert client.post(API + "/preferences").status_code == 401

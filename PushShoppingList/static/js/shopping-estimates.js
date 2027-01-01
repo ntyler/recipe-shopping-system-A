@@ -265,7 +265,7 @@
     }
     function offer(value) {
         return `<div class="st-offer">
-            ${value?`<div class="st-confidence" data-level="${esc(value.confidence||'low')}">${esc(buckets[value.confidence||'low'])} · ${esc(({package:'Package size',count:'Inferred count',interpretation:'Recipe wording'})[value.method]||'AI estimate')}</div><div class="st-product" ${value.unlinked?'data-unlinked':''}>Suggested total <b>${esc(value.display)}</b></div>
+            ${value?`<div class="st-confidence" data-level="${esc(value.confidence||'low')}">${esc(buckets[value.confidence||'low'])} · ${esc(({package:'Package size',count:'Inferred count',interpretation:'Recipe wording',recipe:'Recipe calculation',rice:'Dry rice estimate',produce:'Whole produce estimate',purchase:'Shopping estimate'})[value.method]||'AI estimate')}</div><div class="st-product" ${value.unlinked?'data-unlinked':''}>Suggested total <b>${esc(value.display)}</b></div>
             <p>${esc(value.explanation)}</p>${references(value)}`:''}
             <div class="st-options">
             ${value?trigger('accept','Accept','aria-pressed="false"'):''}
@@ -760,7 +760,7 @@
                 <button type="button" data-filter="resolved">Resolved</button></div>
                 <select data-review-scope aria-label="Filter review results" hidden></select>
                 <div class="st-options st-review-actions">${trigger('suggest','AI suggestions')}${trigger('deep','Deep AI review','hidden')}</div>
-                <p data-deep-hint hidden>AI is optional and uses your allowance.</p>
+                <p data-deep-hint hidden>AI suggestions check recipe amounts, directions and servings, then review remaining items in batches. AI calls use your allowance and may retry once. Only selected totals are saved.</p>
                 <div class="st-options" data-bulk-options hidden>${trigger('select-suggestions','Select suggestions')}
                 ${trigger('deselect','Deselect estimates')}</div>`:''}
             ${clear?'<p>Restore the calculated amount for this item.</p>':''}
@@ -980,11 +980,11 @@
         return count?count+' suggested · '+(pending.length-count)+' without suggestions':
             'No reliable suggestions. Set any totals you know.';
     }
-    async function deepReview(s) {
+    async function deepReview(s,requested=null) {
         if (s.deep) return s.controller.abort();
         if (s.busy || s.saving || s.restoring) return;
         remember();
-        const queue=remaining(s);
+        const queue=remaining(s).filter(r=>!requested || requested.has(r.id));
         if (!queue.length) return;
         s.draft.scope='all';
         filterRows(s,'needs');
@@ -1000,7 +1000,7 @@
                 status('AI review · '+checked+' of '+queue.length+' checked');
                 const batch=queue.slice(checked,checked+deepBatchSize);
                 const versions=Object.fromEntries(batch.map(r=>[r.id,r.version]));
-                const timer=setTimeout(()=>controller.abort('timeout'),60000);
+                const timer=setTimeout(()=>controller.abort('timeout'),90000);
                 let data;
                 try {
                     data=await api({action:'deep_suggest',list:s.list,versions},controller.signal);
@@ -1065,7 +1065,8 @@
         const cards=dialog.querySelector('.st-cards');
         const submit=dialog.querySelector('[type=submit]');
         const controls=dialog.querySelectorAll('header button,footer button');
-        status(apply?'Saving quantities…':'Checking quantities…');
+        status(apply?'Saving quantities…':'Checking recipe amounts, servings and directions…');
+        let followup;
         message('');
         cards.inert=apply;
         submit.disabled=true;
@@ -1109,6 +1110,7 @@
             }
             status(suggestionStatus(s));
             message(data.warning,!!data.warning);
+            if (!data.warning && data.followup?.length) followup=new Set(data.followup);
             remember();
         } catch(error) {
             if (session!==s || s.units) return;
@@ -1141,6 +1143,7 @@
                 reviewTools(s);
             }
         }
+        if (followup && session===s && !s.units) await deepReview(s,followup);
     }
     function mark(target,label) {
         dialog.querySelectorAll('[data-editing]').forEach(node=>node.removeAttribute('data-editing'));

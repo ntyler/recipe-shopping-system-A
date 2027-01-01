@@ -129,7 +129,7 @@ def _resolved_item_names(new_items):
     unresolved = []
     for item in new_items or []:
         if isinstance(item, dict):
-            resolution = resolve_ingredient_requirements([item])
+            resolution = resolve_ingredient_requirements([item], for_shopping=True)
             unresolved.extend(resolution["unresolved_requirements"])
             names.extend(
                 shopping_item_name(selected_item)
@@ -175,6 +175,7 @@ def finalize_recipe_items(recipe_url, recipe_data, selections=None):
         recipe_data,
         selections,
         require_all=True,
+        for_shopping=True,
     )
     selected_names = [
         shopping_item_name(item)

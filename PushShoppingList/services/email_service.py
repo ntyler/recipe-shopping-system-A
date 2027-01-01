@@ -1,9 +1,14 @@
+import math
 import os
 import smtplib
 import ssl
 import sys
+import time
+from datetime import datetime, timezone
+from email.headerregistry import Address
 from email.message import EmailMessage
 from email.utils import formataddr
+from urllib.parse import urlencode, urlsplit
 
 from PushShoppingList.services.user_account_service import get_public_support_identity
 
@@ -110,21 +115,8 @@ def send_password_reset_email(user, reset_url):
         ])
     )
 
-    context = ssl.create_default_context()
-
     try:
-        if config["use_ssl"]:
-            with smtplib.SMTP_SSL(config["host"], config["port"], timeout=15, context=context) as smtp:
-                login_smtp(smtp, config)
-                smtp.send_message(message)
-        else:
-            with smtplib.SMTP(config["host"], config["port"], timeout=15) as smtp:
-                smtp.ehlo()
-                if config["use_tls"]:
-                    smtp.starttls(context=context)
-                    smtp.ehlo()
-                login_smtp(smtp, config)
-                smtp.send_message(message)
+        _send_smtp(config, message)
     except smtplib.SMTPAuthenticationError as err:
         return {
             "ok": False,
@@ -177,21 +169,8 @@ def send_two_factor_recovery_email(user, recovery_url):
         ])
     )
 
-    context = ssl.create_default_context()
-
     try:
-        if config["use_ssl"]:
-            with smtplib.SMTP_SSL(config["host"], config["port"], timeout=15, context=context) as smtp:
-                login_smtp(smtp, config)
-                smtp.send_message(message)
-        else:
-            with smtplib.SMTP(config["host"], config["port"], timeout=15) as smtp:
-                smtp.ehlo()
-                if config["use_tls"]:
-                    smtp.starttls(context=context)
-                    smtp.ehlo()
-                login_smtp(smtp, config)
-                smtp.send_message(message)
+        _send_smtp(config, message)
     except smtplib.SMTPAuthenticationError as err:
         return {
             "ok": False,
@@ -243,21 +222,8 @@ def send_account_verification_email(user, verification_url):
         ])
     )
 
-    context = ssl.create_default_context()
-
     try:
-        if config["use_ssl"]:
-            with smtplib.SMTP_SSL(config["host"], config["port"], timeout=15, context=context) as smtp:
-                login_smtp(smtp, config)
-                smtp.send_message(message)
-        else:
-            with smtplib.SMTP(config["host"], config["port"], timeout=15) as smtp:
-                smtp.ehlo()
-                if config["use_tls"]:
-                    smtp.starttls(context=context)
-                    smtp.ehlo()
-                login_smtp(smtp, config)
-                smtp.send_message(message)
+        _send_smtp(config, message)
     except smtplib.SMTPAuthenticationError as err:
         return {
             "ok": False,
@@ -310,21 +276,8 @@ def send_account_delete_email(user, delete_url):
         ])
     )
 
-    context = ssl.create_default_context()
-
     try:
-        if config["use_ssl"]:
-            with smtplib.SMTP_SSL(config["host"], config["port"], timeout=15, context=context) as smtp:
-                login_smtp(smtp, config)
-                smtp.send_message(message)
-        else:
-            with smtplib.SMTP(config["host"], config["port"], timeout=15) as smtp:
-                smtp.ehlo()
-                if config["use_tls"]:
-                    smtp.starttls(context=context)
-                    smtp.ehlo()
-                login_smtp(smtp, config)
-                smtp.send_message(message)
+        _send_smtp(config, message)
     except smtplib.SMTPAuthenticationError as err:
         return {
             "ok": False,
@@ -394,21 +347,8 @@ def send_admin_support_access_email(user, admin_user, audit_entry):
         ])
     )
 
-    context = ssl.create_default_context()
-
     try:
-        if config["use_ssl"]:
-            with smtplib.SMTP_SSL(config["host"], config["port"], timeout=15, context=context) as smtp:
-                login_smtp(smtp, config)
-                smtp.send_message(message)
-        else:
-            with smtplib.SMTP(config["host"], config["port"], timeout=15) as smtp:
-                smtp.ehlo()
-                if config["use_tls"]:
-                    smtp.starttls(context=context)
-                    smtp.ehlo()
-                login_smtp(smtp, config)
-                smtp.send_message(message)
+        _send_smtp(config, message)
     except smtplib.SMTPAuthenticationError as err:
         return {
             "ok": False,
@@ -423,6 +363,101 @@ def send_admin_support_access_email(user, admin_user, audit_entry):
         }
 
     return {"ok": True, "configured": True}
+
+
+def send_summary_failure_test(user):
+    """Send a single example, independent of saved schedules and automatic alerts."""
+    from .custom_push_history import failure_reason
+    from .file_lock_service import process_lock, WorkspaceLockTimeout
+    from .storage_service import user_data_root
+
+    if not password_reset_email_configured():
+        return {"ok": False, "configured": False}
+
+    # Keep test requests separate from the automatic queue and push history.
+    # An account can request one email per minute, even across tabs or workers.
+    try:
+        folder = user_data_root(user["user_id"]) / ".locks"
+        stamp = folder / "summary-email-test.last"
+        with process_lock(folder / "summary-email-test.guard", timeout_seconds=0):
+            if stamp.exists():
+                remaining = math.ceil(stamp.stat().st_mtime + 60 - time.time())
+                if remaining > 0:
+                    return {"ok": False, "throttled": True, "retry_after": min(remaining, 60)}
+            stamp.touch()
+    except WorkspaceLockTimeout:
+        return {"ok": False, "throttled": True, "retry_after": 60}
+    except OSError:
+        return {"ok": False, "unavailable": True}
+
+    result = send_summary_failure_email(
+        user, name="Evening check-in", failed_at=datetime.now(timezone.utc).strftime("%b %d, %Y at %I:%M %p %Z"),
+        retries=3, reason=failure_reason(503), summary_id=None, attempt_id=None, test=True,
+    )
+    return {**result, "retry_after": 60}
+
+
+def send_summary_failure_email(user, *, name, failed_at, retries, reason, summary_id, attempt_id, test=False):
+    """Send only the delivery details to the account's own verified address."""
+    if not password_reset_email_configured():
+        return {"ok": False, "configured": False}
+
+    try:
+        config = smtp_config()
+        message = EmailMessage()
+        message["Subject"] = ("[Test] " if test else "") + "AI Pantry | Spending summary delivery failed"
+        message["From"] = formataddr((config["from_name"], config["from_email"]))
+        message["To"] = Address(addr_spec=user["email"].strip())
+        count = "1 automatic retry" if retries == 1 else f"{retries} automatic retries"
+        explanation = (f"The push failed after {count}." if retries
+                       else "The push failed on the first attempt. Automatic retries were off.")
+        lines = [
+            f"AI Pantry couldn’t send “{name}” on {failed_at}.",
+            explanation,
+            reason,
+            "",
+            "To send the original notification again, open its history and choose Resend.",
+        ]
+        # Only the configured account site can be a link target. Opening it never sends a push.
+        base = (env_value("SHOPPING_APP_ACCOUNT_LINK_BASE_URL")
+                or env_value("SHOPPING_APP_PASSWORD_RESET_BASE_URL")).rstrip("/")
+        site = urlsplit(base)
+        if (site.scheme == "https" and site.hostname and not site.username and not site.query
+                and not site.fragment and site.hostname not in ("localhost", "127.0.0.1", "::1")):
+            query = "" if test else "?" + urlencode({"summary_history": summary_id, "summary_attempt": attempt_id})
+            lines.append(f"{base}/{query}#settingsNotificationsPanel")
+        if test:
+            lines[:0] = ["This is a sample alert. No push failed and there’s nothing to resend.", ""]
+        lines.extend([
+            "",
+            "You can also find this summary under Settings → Notifications → Custom spending summaries.",
+            "To stop these emails, turn off “Email me when a custom summary fails” in Notifications.",
+        ])
+        message.set_content("\n".join(lines))
+        _send_smtp(config, message)
+    except Exception:
+        # SMTP errors can contain addresses, credentials or server responses.
+        return {"ok": False, "configured": True}
+    if test:
+        return {"ok": True, "configured": True,
+                "preview": {"subject": str(message["Subject"]), "body": message.get_content()}}
+    return {"ok": True, "configured": True}
+
+
+def _send_smtp(config, message):
+    context = ssl.create_default_context()
+    if config["use_ssl"]:
+        with smtplib.SMTP_SSL(config["host"], config["port"], timeout=15, context=context) as smtp:
+            login_smtp(smtp, config)
+            smtp.send_message(message)
+    else:
+        with smtplib.SMTP(config["host"], config["port"], timeout=15) as smtp:
+            smtp.ehlo()
+            if config["use_tls"]:
+                smtp.starttls(context=context)
+                smtp.ehlo()
+            login_smtp(smtp, config)
+            smtp.send_message(message)
 
 
 def login_smtp(smtp, config):

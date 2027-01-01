@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="same-origin">
+    <title>Original receipt · AI Pantry</title>
+    {% include "includes/public_theme_head.html" %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css', v=app_css_version) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/workspace.bundle.css') }}">
+    <script defer src="{{ url_for('static', filename='js/purchase-receipt.js') }}"></script>
+</head>
+<body class="app-shell-body shop-ui ph-root" data-viewer-user-id="{{ current_user.user_id }}">
+    <main class="ph-original" aria-labelledby="originalTitle">
+        <div class="ph-original-content">
+            <header>
+                <div><h1 id="originalTitle">Original receipt</h1><p></p></div>
+                <a href="{{ url_for('main_bp.purchase_history_page') }}">View trip</a>
+            </header>
+            <div class="ph-original-hint" aria-live="polite"><span>Loading receipt…</span><span role="status"></span></div>
+        </div>
+    </main>
+</body>
+</html>

@@ -32,6 +32,10 @@ const base = process.argv[2];
                 testRequested = false;
                 return route.fulfill({json:{success:true}});
             }
+            if (pathname === "/account/notifications/summary-failure-email/test" && req.method() === "POST") {
+                assert.deepEqual(req.postDataJSON(), {});
+                return route.continue();
+            }
             if (pathname === "/account/notifications/custom-preview" && req.method() === "POST") return route.continue();
             if (pathname === "/account/notifications/custom-test" && req.method() === "POST") {
                 customTests.push(req.postDataJSON());
@@ -137,6 +141,25 @@ const base = process.argv[2];
         await saved(desktop);
         await refresh(phone);
         await phone.locator('[data-notification-preference="budget_alerts"]:checked').waitFor();
+        assert.equal(await option(phone, "summary_failure_email").isChecked(), false);
+        const emailTest = phone.getByRole("button", {name:"Send test email", exact:true});
+        await emailTest.evaluate(button => { button.click(); button.click(); });
+        await phone.locator("[data-summary-test-status]").filter({hasText:"accepted"}).waitFor();
+        const preview = phone.getByText("View sent email", {exact:true});
+        await preview.click();
+        const sample = {
+            subject:await phone.locator("[data-summary-test-subject]").textContent(),
+            body:await phone.locator("[data-summary-test-body]").textContent()
+        };
+        assert.match(sample.subject, /^\[Test\]/);
+        assert.equal(await option(phone, "summary_failure_email").isChecked(), false);
+        await preview.click();
+        await option(phone, "summary_failure_email").check();
+        await phone.locator("[data-summary-email-status]").filter({hasText:"Saved."}).waitFor();
+        await refresh(desktop);
+        await desktop.locator('[data-notification-preference="summary_failure_email"]:checked').waitFor();
+        assert.equal(await desktop.locator(".alerts-on").isVisible(), true);
+        assert.equal(await desktop.locator(".alerts-off").isVisible(), false);
         for (const page of [desktop, phone]) {
             await page.locator('[data-phone-setup] summary').click();
             await page.locator('[data-phone-code]').waitFor();
@@ -216,7 +239,7 @@ const base = process.argv[2];
             {weekly_spending_schedule:{weekday:2,hour:18,timezone:"America/New_York"}},
             {weekly_spending_schedule:{weekday:2,hour:9,timezone:"America/New_York"}},
             {weekly_spending_schedule:{weekday:2,hour:9,timezone:"America/Chicago"}},
-            {preferences: {budget_alerts: true}},
+            {preferences: {budget_alerts: true}}, {preferences: {summary_failure_email: true}},
             {preferences: {recipe_import_complete: false}}, {preferences: {shopping_list_updated: false}},
             {enabled: false}, {enabled: true},
         ]);
@@ -229,6 +252,9 @@ const base = process.argv[2];
         const first = "Friday shopping", second = "Monday review";
         await custom(desktop).locator("[data-custom-add]").click();
         await custom(desktop).locator("[data-custom-name]").fill(first);
+        assert.equal(await custom(desktop).locator("[data-retry-count]").inputValue(), "3");
+        await custom(desktop).locator("[data-retry-count]").selectOption("2");
+        await custom(desktop).locator("[data-retry-minutes]").selectOption("30");
         await custom(desktop).locator("[data-interval]").fill("3");
         await custom(desktop).locator("[data-weekday]").selectOption("4");
         await custom(desktop).locator('[data-range="period"] [data-kind]').selectOption("month_to_date");
@@ -246,7 +272,7 @@ const base = process.argv[2];
         await custom(desktop).locator("[data-custom-save]").click();
         await state(desktop, first, "On");
         assert.deepEqual(writes.at(-1), {
-            custom_summary:{action:"create", name:first, draft_key:customTests[0].draft_key, schedule:{
+            custom_summary:{action:"create", name:first, draft_key:customTests[0].draft_key, retry:{count:2,minutes:30}, schedule:{
                 interval:3, unit:"weeks", weekday:4, monthday:1, hour:9, timezone:"America/New_York",
                 period:{kind:"month_to_date"}, compare:{kind:"year_ago"},
                 include:["total", "change", "stores", "budget", "pace"]
@@ -270,7 +296,12 @@ const base = process.argv[2];
         assert.equal(writes.length, before + 1);
         await custom(phone).locator("[data-custom-back]").click();
         assert.equal(await row(phone, first).locator("[data-custom-history]").evaluate(el => el === document.activeElement), true);
+        assert.match(await row(phone, first).innerText(), /2 retries · 30 min apart/);
         await row(phone, first).locator("[data-custom-copy]").click();
+        assert.equal(await custom(phone).locator("[data-retry-count]").inputValue(), "2");
+        assert.equal(await custom(phone).locator("[data-retry-minutes]").inputValue(), "30");
+        await custom(phone).locator("[data-retry-count]").selectOption("0");
+        assert.equal(await custom(phone).locator("[data-retry-minutes]").isDisabled(), true);
         assert.equal(await custom(phone).locator("[data-interval]").inputValue(),"3");
         assert.equal(await custom(phone).locator("[data-detail][value=categories]").isChecked(),false);
         await custom(phone).locator("[data-custom-name]").fill(first);
@@ -281,6 +312,8 @@ const base = process.argv[2];
         await ready(phone);
         await custom(phone).locator("[data-custom-save]").click();
         await state(phone, second, "On");
+        assert.match(await row(phone, second).innerText(), /Automatic retries off/);
+        assert.match(await row(phone, first).innerText(), /2 retries · 30 min apart/);
         assert.match(await row(phone, first).innerText(), /Every 3 weeks on Friday/);
         assert.match(await row(phone, second).innerText(), /Every 2 weeks on Monday/);
 
@@ -322,6 +355,9 @@ const base = process.argv[2];
         await row(phone, first).locator("[data-custom-toggle]").click();
         await state(phone, first, "On");
         await row(phone, second).locator("[data-custom-edit]").click();
+        assert.equal(await custom(phone).locator("[data-retry-count]").inputValue(), "0");
+        await custom(phone).locator("[data-retry-count]").selectOption("1");
+        assert.equal(await custom(phone).locator("[data-retry-minutes]").isEnabled(), true);
         await custom(phone).locator("[data-custom-name]").fill("Weekend recap");
         await ready(phone);
         await custom(phone).locator("[data-custom-save]").click();
@@ -335,7 +371,7 @@ const base = process.argv[2];
         assert.equal(await option(phone,"daily_spending").isChecked(),true);
         assert.deepEqual(writes.slice(before).map(write => write.custom_summary.action),
             ["create","create","pause","resume","update","delete"]);
-        console.log(JSON.stringify({errors}));
+        console.log(JSON.stringify({errors, sample}));
     } finally {
         await browser.close();
     }

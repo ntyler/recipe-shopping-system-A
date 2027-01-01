@@ -1,17 +1,21 @@
-"""Small, read-only projections of the current workspace's restaurant menus."""
-from collections import Counter, defaultdict
+"""Shared menu library cards and cookbook-specific library membership."""
+from collections import defaultdict
 from datetime import datetime
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import url_for
 
+from PushShoppingList.services import cookbook_service as cookbooks
+from PushShoppingList.services.menu_thumbnail_service import discard_preview, preview_version, renderer_stamp
+from PushShoppingList.services.storage_service import active_user_id
+from PushShoppingList.services.file_lock_service import workspace_write_lock
 from PushShoppingList.services.cookbook_service import (
     cookbook_card_catalog, cookbook_menu_snapshot_ids, cookbook_recipe_index, is_unclassified_cookbook,
 )
 from PushShoppingList.services.image_variant_service import local_static_image_variants, remote_cover_card_path
 from PushShoppingList.services.menu_store_service import (
-    clean_text_list, find_restaurant, get_menu, load_menu_store, restaurant_for,
+    MENU_STORE_LOCK, clean_text_list, find_restaurant, get_menu, load_menu_store, restaurant_for, save_menu_store,
 )
 from PushShoppingList.services.recipe_edit_service import (
     EDITABLE_RESTAURANT_ORDERING_PROVIDER_LABELS, editable_restaurant_ordering_links_from_record,
@@ -47,24 +51,157 @@ def cookbook_dishes(book):
             or row.get("menu_order_url") or row.get("source_type", "").startswith("menu_item")]
 
 
-def library_projection():
+def _library_sources(store, books):
+    """Stable identities for stored menus and the library's cookbook-only fallback cards."""
+    sources = {}
+    owners = set()
+    for menu in store.get("menus", []):
+        if menu.get("id"):
+            bid = menu.get("cookbook_id")
+            owners.add(bid)
+            sources["menu:" + menu["id"]] = (menu, books.get(bid, {}), None)
+    for bid, book in books.items():
+        if bid not in owners:
+            dishes = cookbook_dishes(book)
+            if dishes and not any("menu:" + (row.get("menu_id") or "") in sources for row in dishes):
+                sources["cookbook:" + bid] = ({}, book, dishes)
+    return sources
+
+
+def _associations(sources, books):
+    """Keep ownership and the selected restaurant display intact, even after unlinking."""
+    links = defaultdict(dict)
+    for key, (_, owner, _) in sources.items():
+        if owner and not is_unclassified_cookbook(owner):
+            links[key][owner["id"]] = owner["name"]
+    for book in books.values():
+        if is_unclassified_cookbook(book):
+            continue
+        selected = book.get("menu_link")
+        if selected in sources:
+            links[selected][book["id"]] = book["name"]
+        for key, linked in book.get("linked_menu_overrides", {}).items():
+            if key in sources:
+                if linked:
+                    links[key][book["id"]] = book["name"]
+                else:
+                    links[key].pop(book["id"], None)
+    return links
+
+
+def linked_menu_count(book, store, catalog):
+    # Only inspect fallback dishes for this book and any explicitly linked cookbook cards.
+    overrides = book.get("linked_menu_overrides", {})
+    books = {b["id"]: b for b in catalog["cookbooks"]
+             if b["id"] == book["id"] or overrides.get("cookbook:" + b["id"])}
+    links = _associations(_library_sources(store, books), books)
+    return sum(book["id"] in members for members in links.values())
+
+
+def _linkable_book(books, cookbook_id):
+    book = books.get(cookbook_id)
+    if not book:
+        raise LookupError("Cookbook not found.")
+    if is_unclassified_cookbook(book):
+        raise ValueError("Unclassified cannot have linked menus.")
+    return book
+
+
+def set_menu_link(cookbook_id, key, linked):
+    with workspace_write_lock("restaurant-sources"), MENU_STORE_LOCK, cookbooks.COOKBOOKS_LOCK:
+        catalog = cookbooks.load_cookbooks()
+        books = {b["id"]: b for b in catalog["cookbooks"]}
+        book = _linkable_book(books, cookbook_id)
+        sources = _library_sources(load_menu_store(), books)
+        if key not in sources:
+            raise ValueError("This menu is unavailable. Refresh and choose another menu.")
+        overrides = book.setdefault("linked_menu_overrides", {})
+        if overrides.get(key) is not linked:
+            overrides[key] = linked
+            cookbooks.save_cookbooks(catalog)
+
+
+def _menu_revision(menu):
+    return menu.get("revision") or menu.get("updated_at") or ""
+
+
+def delete_saved_menu(menu_id, revision):
+    """Remove one stored menu and its references, never the recipes or exported files."""
+    with workspace_write_lock("restaurant-sources"), MENU_STORE_LOCK, cookbooks.COOKBOOKS_LOCK:
+        store = load_menu_store()
+        menu = next((row for row in store["menus"] if row.get("id") == menu_id), None)
+        if not menu:
+            raise LookupError("This menu no longer exists. Refresh your menus.")
+        if revision != _menu_revision(menu):
+            raise ValueError("This menu has changed. Refresh and review it before deleting.")
+
+        key = "menu:" + menu_id
+        selections = {key}
+        selections.update("pdf:" + log["id"] for log in store["pdf_logs"]
+                          if log.get("menu_id") == menu_id and log.get("id"))
+        store["menus"].remove(menu)
+        for field in ("sections", "items", "pdf_logs"):
+            store[field] = [row for row in store[field] if row.get("menu_id") != menu_id]
+
+        catalog = cookbooks.load_cookbooks()
+        updated = []
+        for book in catalog["cookbooks"]:
+            changes = dict(book)
+            if book.get("menu_link") in selections:
+                changes.pop("menu_link")
+            links = dict(book.get("linked_menu_overrides", {}))
+            links.pop(key, None)
+            # Deleting the last saved design must not silently link a recipe-only card in its place.
+            if book["id"] == menu.get("cookbook_id"):
+                fallback = "cookbook:" + book["id"]
+                if fallback in _library_sources(store, {book["id"]: book}):
+                    links.setdefault(fallback, False)
+            if links:
+                changes["linked_menu_overrides"] = links
+            else:
+                changes.pop("linked_menu_overrides", None)
+            updated.append(changes)
+
+        changed = updated != catalog["cookbooks"]
+        if changed:
+            cookbooks.save_cookbooks(dict(catalog, cookbooks=updated))
+        try:
+            save_menu_store(store)
+        except Exception:
+            if changed:
+                cookbooks.save_cookbooks(catalog)
+            raise
+    discard_preview(menu_id)
+
+
+def library_projection(cookbook_id=None, *, available=False):
     store = load_menu_store()
     books = {book["id"]: book for book in cookbook_card_catalog()["cookbooks"]}
+    if cookbook_id is not None:
+        _linkable_book(books, cookbook_id)
+    sources = _library_sources(store, books)
+    associations = _associations(sources, books)
     restaurants = {r["id"]: r for r in store["restaurants"] if r.get("id")}
-    logs = Counter(log.get("menu_id") for log in store["pdf_logs"])
+    logs = defaultdict(list)
+    for log in store["pdf_logs"]:
+        logs[log.get("menu_id")].append(log)
+    viewer = active_user_id()
     items = defaultdict(list)
     for item in store["items"]:
         items[item.get("menu_id")].append(item)
-    linked = set()
     cards = []
     covers = {}
-    menu_ids = {m.get("id") for m in store["menus"] if m.get("id")}
-    metadata = recipe_metadata_reader(len(store["menus"]) + len(books))
+    stamp = None
+    # The association picker only needs labels and counts, never recipe image metadata.
+    metadata = None if available else recipe_metadata_reader(len(sources))
 
     def cover_for(book, dishes):
         key = book.get("id")
         if key and key in covers:
             return covers[key]
+        if viewer and book.get("cover_id"):
+            return {"src": url_for("main_bp.cookbook_banner_route", cookbook_id=key,
+                                   viewer_user_id=viewer, v=book["cover_id"])}
         cover = {}
         for row in book.get("recipes") or dishes:
             url = row.get("url") or row.get("recipe_url")
@@ -76,8 +213,14 @@ def library_projection():
             covers[key] = cover
         return cover
 
-    def add(menu, book, dishes, *, imported_book=False):
+    for key, (menu, book, imported) in sources.items():
+        members = associations[key]
+        is_linked = cookbook_id in members
+        if cookbook_id is not None and (is_linked if available else not is_linked):
+            continue
         mid = menu.get("id")
+        imported_book = imported is not None
+        dishes = imported if imported_book else items[mid]
         restaurant = restaurants.get(menu.get("restaurant_id"), {})
         name = menu.get("menu_title") or restaurant.get("restaurant_name") or "Restaurant menu"
         if imported_book:
@@ -87,32 +230,46 @@ def library_projection():
             href = url_for("menu_bp.cookbook_dishes_route", cookbook_id=book["id"])
         else:
             href = url_for("menu_bp.menu_view_route", menu_id=mid)
+        version_name = menu.get("version_name") or ""
+        theme = (menu.get("studio") or {}).get("theme")
+        design = {"forest": "Botanical", "parchment": "Classic", "midnight": "Midnight",
+                  "wine": "Garnet", "source": "Original design"}.get(theme, "")
+        if available:
+            cards.append(dict(id=key, name=name, restaurant=restaurant.get("restaurant_name") or "",
+                              book=book.get("name", ""), count=len(dishes), created=menu.get("created_at"),
+                              versionName=version_name, design=design))
+            continue
+        history = sorted(logs[mid], key=lambda log: log.get("generated_at") or log.get("created_at") or "",
+                         reverse=True) if mid else []
+        if menu.get("studio") and stamp is None:
+            stamp = renderer_stamp()
+        version = preview_version(menu, history, stamp=stamp) if mid else ""
         cover = cover_for(book, dishes)
+        if imported_book:
+            edit = url_for("menu_bp.cookbook_menu_builder_route", cookbook_id=book["id"])
+        elif menu.get("studio") and book:
+            edit = url_for("menu_bp.cookbook_menu_builder_route", cookbook_id=book["id"], menu=mid)
+        else:
+            edit = url_for("menu_bp.menu_edit_route", menu_id=mid)
         cards.append({
+            "id": key, "books": list(members.values()),
+            "versionName": version_name, "design": design,
+            "rename": url_for("menu_bp.menu_version_name", menu_id=mid, viewer_user_id=viewer) if mid else "",
+            "delete": url_for("menu_bp.delete_menu_route", menu_id=mid, viewer_user_id=viewer) if mid and viewer else "",
+            "revision": _menu_revision(menu),
+            "preview": url_for("menu_bp.menu_thumbnail", menu_id=mid, v=version) if version else "",
             "href": href, "name": name, "restaurant": restaurant.get("restaurant_name") or "",
             "book": book.get("name") or menu.get("cookbook_name") or "",
             "source": "Cookbook" if imported_book else (menu.get("source_type") or "Menu").replace("_", " ").capitalize().replace("Ai ", "AI "),
-            "count": len(dishes), "pdfs": 0 if imported_book else logs[mid],
+            "count": len(dishes), "pdfs": len(history),
             "items": [row.get("item_name") or row.get("menu_item_name") or row.get("name") or "" for row in dishes],
             "created": menu.get("created_at"), "updated": menu.get("updated_at"),
             "image": cover.get("card_url") or cover.get("thumb_url") or cover.get("src"),
             "srcset": cover.get("srcset"),
-            "edit": url_for("menu_bp.cookbook_menu_builder_route", cookbook_id=book["id"]) if imported_book
-                    else url_for("menu_bp.menu_edit_route", menu_id=mid),
+            "edit": edit,
             "fromBook": imported_book,
         })
 
-    for menu in store["menus"]:
-        if not menu.get("id"):
-            continue
-        bid = menu.get("cookbook_id")
-        linked.add(bid)
-        add(menu, books.get(bid, {}), items[menu["id"]])
-    for bid, book in books.items():
-        if bid not in linked:
-            dishes = cookbook_dishes(book)
-            if dishes and not any(row.get("menu_id") in menu_ids for row in dishes):
-                add({}, book, dishes, imported_book=True)
     return cards
 
 

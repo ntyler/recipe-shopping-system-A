@@ -133,6 +133,19 @@ def test_saved_bundle_components_buy_as_ranges_and_unknown_amounts(isolated_shop
     assert service.current_shopping_quantity_sources(shopping.load_items())["cumin"][0]["quantity"] == "Amount not specified"
 
 
+def test_meal_prevents_unmeasured_bundle_entering_cart(isolated_shopping, monkeypatch):
+    from test_ingredient_choice_shopping_scaling import choice_recipe
+
+    monkeypatch.setattr(service, "load_saved_recipe_output", lambda url: choice_recipe())
+    batch, _ = seed_batch(ingredient_data={
+        "ingredient_option_selections": {"requirement-corn": "corn-bundle"},
+        "ingredients": [{"ingredient": "corn", "quantity": "1", "unit": "cup"}, {"ingredient": "cumin"}],
+    })
+    review = service.review_meal_plan_shopping({"batch_ids": [batch["id"]]})
+    assert not review["can_add"] and "cumin" in review["blockers"][0]
+    assert not review["items"] and not service.SHOPPING_PLAN_FILE.exists()
+
+
 def test_unresolved_source_is_reviewable_but_blocks_add_without_partial_write(isolated_shopping):
     batch, _ = seed_batch(ingredient_data={"ingredient_selection_needed": True, "unresolved_ingredient_requirement_ids": ["missing"]})
     review = service.review_meal_plan_shopping({"batch_ids": [batch["id"]]})

@@ -14,12 +14,13 @@ from PushShoppingList.services.store_directory_service import store_branches, st
 from PushShoppingList.services import store_logo_service as logos
 from PushShoppingList.services.store_settings_service import add_store
 from PushShoppingList.services.store_settings_service import clean_store_settings
+from PushShoppingList.services.store_settings_service import delete_logo_history
 from PushShoppingList.services.store_settings_service import delete_store
 from PushShoppingList.services.store_settings_service import load_store_settings
 from PushShoppingList.services.store_settings_service import save_enabled_stores
 from PushShoppingList.services.store_settings_service import set_selected_stores, set_store_enabled
 from PushShoppingList.services.store_directory_service import store_selection_info
-from PushShoppingList.services.user_management_service import valid_token
+from PushShoppingList.services.user_management_service import csrf_token, valid_token
 from PushShoppingList.services.store_settings_service import update_store
 from PushShoppingList.services.store_settings_service import update_store_credentials
 from PushShoppingList.services.user_account_service import current_public_user
@@ -75,6 +76,51 @@ def store_logo(ref, original=False):
         abort(404)
     except (OSError, ValueError):
         png = None
+    return _logo_response(png)
+
+
+@store_bp.get("/api/stores/<store_key>/logo-history")
+@store_bp.get("/api/stores/<store_key>/logo-history/<version_id>")
+def store_logo_history(store_key, version_id=None):
+    _check_viewer()
+    if not current_user_can_manage_stores():
+        abort(403)
+    store = load_store_settings(include_credentials=False)["stores"].get(store_key)
+    if not store:
+        abort(404)
+    if version_id is None:
+        return _directory_response(versions=logos.history_entries(store), csrf=csrf_token())
+    version = logos.history_entry(store, version_id)
+    if not version:
+        abort(404)
+    try:
+        return _logo_response(logos.history_image(version))
+    except (KeyError, OSError, ValueError):
+        abort(404)
+
+
+@store_bp.delete("/api/stores/<store_key>/logo-history")
+@store_bp.delete("/api/stores/<store_key>/logo-history/<version_id>")
+def delete_store_logo_history(store_key, version_id=None):
+    _check_viewer()
+    if not current_user_can_manage_stores() or not valid_token(request.headers.get("X-CSRF-Token")):
+        abort(403)
+    version_ids = None
+    if version_id is None:
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or not isinstance(body.get("version_ids"), list) or not body["version_ids"]:
+            abort(400)
+        version_ids = body["version_ids"]
+    try:
+        versions = delete_logo_history(store_key, version_id=version_id, version_ids=version_ids)
+    except KeyError:
+        abort(404)
+    except ValueError as error:
+        return jsonify(error=str(error)), 409
+    return _directory_response(versions=versions)
+
+
+def _logo_response(png):
     response = Response(png, mimetype="image/png", status=200 if png else 204)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.cache_control.private = True
@@ -195,7 +241,7 @@ def update_store_route(store_key):
     else:
         if (request.files.get("store_logo") or request.files.get("store_logo_original")
                 or any(field in request.form for field in ("reset_logo", "remove_logo_background",
-                                                           "restore_logo", "logo_position", "logo_base"))):
+                                                           "restore_logo", "logo_position", "logo_base", "logo_history_id"))):
             return forbidden_store_response("Only the administrator can change store logos.")
         settings = update_store_credentials(store_key, request.form)
     return _store_save_response(settings)

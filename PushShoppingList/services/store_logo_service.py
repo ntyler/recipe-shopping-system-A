@@ -28,6 +28,7 @@ _ORIGINALS = scoped_extractor_data_path("store-logo-originals")
 _UPLOAD_LIMIT = 5 * 1024 * 1024
 _UPLOAD_FORMATS = ("PNG", "JPEG", "WEBP")
 _UPLOAD_REF = re.compile(r"upload-[a-f0-9]{32}")
+_HISTORY_LIMIT = 10
 _LOCKS = [threading.Lock() for _ in range(16)]
 _MISS_TTL = 24 * 60 * 60
 _MAX_BYTES = 1_500_000
@@ -76,8 +77,94 @@ def crop_ref(store):
     return ref if isinstance(ref, str) and _UPLOAD_REF.fullmatch(ref) else None
 
 
+def history(store):
+    return store.get("logo_history", [])
+
+
 def upload_refs(store):
-    return {ref for ref in (uploaded_ref(store), crop_ref(store)) if ref}
+    # Files can move between the current logo and its history without being copied.
+    return {ref for version in (store, *history(store))
+            for ref in (uploaded_ref(version), crop_ref(version)) if ref}
+
+
+def history_entries(store):
+    return [dict(id=v["id"], replaced_at=v["replaced_at"], cropped=bool(crop_ref(v)),
+                 kind=v["kind"], remove=v["remove_logo_background"]) for v in history(store)]
+
+
+def history_entry(store, version_id):
+    return next((v for v in history(store) if v["id"] == version_id), None)
+
+
+def history_image(version):
+    if ref := crop_ref(version) or uploaded_ref(version):
+        return _fit_saved_logo((_UPLOADS / (ref + ".png")).read_bytes(), uploaded=True)
+    if site := website(version.get("logo_site")):
+        return _fit_saved_logo((_CACHE / (_site_id(site) + ".png")).read_bytes(), uploaded=False)
+    raise KeyError("No raster logo")
+
+
+def archive_replacement(key, old, store):
+    """Archive changes of artwork, excluding ordinary edits and reframing the same source."""
+    from .store_settings_service import DEFAULT_STORES
+
+    _, old_site, old_ref = next(logo_sources({key: old}), (key, None, None))
+    _, new_site, new_ref = next(logo_sources({key: store}), (key, None, None))
+    if old_ref == new_ref:
+        return
+    if uploaded_ref(old) and uploaded_ref(old) == uploaded_ref(store):
+        return
+    if not uploaded_ref(old) and not uploaded_ref(store) and key in DEFAULT_STORES:
+        return
+    version = dict(id=uuid4().hex, replaced_at=int(time.time()),
+                   remove_logo_background=old.get("remove_logo_background", True))
+    if uploaded_ref(old) or crop_ref(old):
+        version["kind"] = "upload" if uploaded_ref(old) else "builtin"
+        for field in ("logo_upload", "logo_crop"):
+            if field in old:
+                version[field] = old[field]
+    elif old_site:
+        # Positive website cache entries are immutable. Never fetch artwork on save.
+        path = _CACHE / (old_ref + ".png")
+        if not path.is_file() or not path.stat().st_size:
+            return
+        version.update(kind="website", logo_site=old_site)
+    elif key in DEFAULT_STORES:
+        version["kind"] = "builtin"
+    else:
+        return
+
+    # Returning to automatic artwork should not show that same version as a previous logo.
+    entries = [v for v in history(store) if not (
+        (new_site and v.get("logo_site") == new_site) or
+        (not new_ref and key in DEFAULT_STORES and v["kind"] == "builtin" and not crop_ref(v))
+    )]
+    store["logo_history"] = [version, *entries][:_HISTORY_LIMIT]
+
+
+def restore_version(store, version_id):
+    version = history_entry(store, version_id)
+    if not version:
+        raise ValueError("This logo is no longer in the store’s history. Reopen the store and try again.")
+    try:
+        if version["kind"] != "builtin" or crop_ref(version):
+            thumbnail = history_image(version)
+        if site := website(version.get("logo_site")):
+            source = _CACHE / (_site_id(site) + ".original.png")
+            original = source.read_bytes() if source.is_file() else thumbnail
+        elif uploaded_ref(version) and not (_UPLOADS / (uploaded_ref(version) + ".png")).is_file():
+            raise FileNotFoundError
+    except (KeyError, OSError, ValueError):
+        raise ValueError("That logo is unavailable. Choose another version.") from None
+    store["logo_history"] = [v for v in history(store) if v["id"] != version_id]
+    for field in ("logo_upload", "logo_crop"):
+        store.pop(field, None)
+        if field in version:
+            store[field] = version[field]
+    if site:
+        # Pin a former website logo without changing today's shopping links.
+        store["logo_upload"] = save_upload(thumbnail, original)
+    store["remove_logo_background"] = version["remove_logo_background"]
 
 
 def logo_sources(stores):
@@ -101,6 +188,7 @@ def logo_catalog(stores):
     sources = {}
     removal = {}
     crops = {}
+    counts = {}
     for key, _, ref in logo_sources(stores):
         sources[key] = ref
     for key, store in stores.items():
@@ -108,6 +196,8 @@ def logo_catalog(stores):
             continue
         if isinstance(store.get("remove_logo_background"), bool):
             removal[key] = store["remove_logo_background"]
+        if history(store):
+            counts[key] = len(history(store))
         if crop_ref(store):
             crop = store["logo_crop"]
             crops[key] = dict(zoom=crop["zoom"], x=crop["x"], y=crop["y"],
@@ -119,7 +209,7 @@ def logo_catalog(stores):
             sources[name] = sources[key]
             if key in removal:
                 removal[name] = removal[key]
-    return dict(logos=sources, logo_background_removal=removal, logo_crops=crops)
+    return dict(logos=sources, logo_background_removal=removal, logo_crops=crops, logo_history_counts=counts)
 
 
 def read_logo(stores, ref):
@@ -166,6 +256,7 @@ def prepare_upload(file, *, original=False, cropped=False):
 
 @dataclass
 class LogoEdit:
+    history_id: str = ""
     original: bytes | None = None
     frame: bytes | None = None
     position: dict | None = None
@@ -181,6 +272,11 @@ def prepare_edit(files, form):
     source = files.get("store_logo_original")
     edit = LogoEdit(base=form.get("logo_base", ""), restore=form.get("restore_logo") == "1",
                     reset=form.get("reset_logo") == "1")
+    if version_id := form.get("logo_history_id"):
+        if file or source or edit.reset or edit.restore or form.get("logo_position") or not edit.base:
+            raise ValueError("Choose a single logo to restore.")
+        edit.history_id = version_id
+        return edit
     if form.get("logo_position"):
         try:
             position = json.loads(form["logo_position"])
@@ -214,6 +310,8 @@ def apply_edit(key, store, edit):
         _, site, active = next(logo_sources({key: store}), (key, None, "builtin"))
         if active != edit.base or (edit.restore and not crop_ref(store)):
             raise ValueError("The logo changed. Reopen the store and try again.")
+        if edit.history_id:
+            return restore_version(store, edit.history_id)
         if site and edit.frame:
             # Pin the website artwork being edited, even if the store link changes later.
             try:

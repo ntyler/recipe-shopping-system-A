@@ -212,7 +212,8 @@ const base = process.argv[2];
             await page.getByText("Notification preferences saved.").waitFor();
         }
         await settings.click();
-        assert.equal(await dialog.getByRole("switch").count(), 12);
+        assert.equal(await dialog.getByRole("switch").count(), 13);
+        assert.ok(await dialog.getByRole("switch",{name:"Spending summary failures"}).isVisible());
         assert.ok(await dialog.getByRole("switch",{name:"Budget alerts"}).isVisible());
         assert.ok(await dialog.getByRole("switch",{name:"Recipe PDFs"}).isVisible());
         assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth+1));
@@ -275,7 +276,7 @@ const base = process.argv[2];
         await agent.locator(menu).getByText("View all notifications").click();
         await agent.locator("[data-notice-preferences]").click();
         const staffDialog = agent.locator("#noticePreferences");
-        assert.equal(await staffDialog.getByRole("switch").count(),16);
+        assert.equal(await staffDialog.getByRole("switch").count(),17);
         assert.ok(await staffDialog.getByRole("switch",{name:"Budget alerts"}).isVisible());
         assert.ok(await staffDialog.getByRole("switch",{name:"Recipe PDFs"}).isVisible());
         await snap(staffDialog,"preferences");

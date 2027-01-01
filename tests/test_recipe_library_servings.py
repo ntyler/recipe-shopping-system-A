@@ -104,6 +104,8 @@ def test_library_reset_on_legacy_materialized_recipe(rules_app, library):
 
 
 def test_library_servings_browser(rules_app, library):
+    added = library.post("/api/recipe_preview/shopping-list", json={"url": URL, "options": {"scale": 1}})
+    assert added.status_code == 200 and added.json["ok"]
     cookie = library.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).with_name("browser") / "recipe_servings.cjs"
     result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {

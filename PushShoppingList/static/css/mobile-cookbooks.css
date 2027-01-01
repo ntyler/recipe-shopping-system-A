@@ -21,14 +21,14 @@
         gap: 8px;
     }
 
-    #mobileCookbooks :where(.cb-library, .cb-detail, #cbSheet) > :not(.cb-recipes) svg,
+    #mobileCookbooks :where(.cb-library, .cb-detail, #cbSheet) > :not(.cb-recipes, .cb-linked) svg,
     #mobileCookbooks .cb-return svg {
         width: 18px;
         height: 18px;
         flex: none;
     }
 
-    #mobileCookbooks :where(.cb-library, .cb-detail, #cbSheet) > :not(.cb-recipes) button,
+    #mobileCookbooks :where(.cb-library, .cb-detail, #cbSheet) > :not(.cb-recipes, .cb-linked) button,
     #mobileCookbooks .cb-get-started button,
     #mobileCookbooks :is(button.cb-back, button.cb-manage, .cb-error button) {
         display: inline-flex;
@@ -314,7 +314,14 @@
     #mobileCookbooks .cb-back svg { transform: rotate(180deg); }
     #mobileCookbooks button.cb-manage { width: 100%; margin-top: 8px; }
     #mobileCookbooks .cb-detail-bar { margin: 5px 0; }
-    #mobileCookbooks .cb-detail .cb-tabs button { flex: auto; }
+    #mobileCookbooks .cb-detail .cb-tabs button { flex: 1 1 0; min-width: 0; }
+    #mobileCookbooks .cb-linked { min-width: 0; }
+    #mobileCookbooks .cb-linked .ml-top { display: none; }
+    @media (max-width: 580px) {
+        #mobileCookbooks .cb-detail .cb-tabs { gap: 5px; align-items: stretch; }
+        #mobileCookbooks .cb-detail .cb-tabs button { padding: 4px 2px; font-size: 13px; text-wrap: balance; }
+        #mobileCookbooks .cb-detail .cb-tabs svg { display: none; }
+    }
     #mobileCookbooks .cb-detail .cb-tabs [aria-pressed=true],
     #mobileCookbooks .cb-tools .cb-bar button.cb-selected,
     #mobileCookbooks #cbSheet button[aria-pressed=true] {
@@ -532,7 +539,7 @@
     }
 }
 
-/* Keep the cookbook header in place above both Recipes and Restaurant Menu. */
+/* Keep the cookbook header in place across all three views. */
 @media screen {
     #mobileCookbooks .cb-detail:has(> :is(.cb-tabs,.cb-banner):not([hidden])) {
         & .cb-menu-links {
@@ -541,9 +548,6 @@
         }
         & .cb-menu a { text-decoration:none; }
         & .cb-menu a:hover { text-decoration:underline; }
-        @media (min-width:370px) {
-            & .cb-tabs button { flex:1; }
-        }
         & .cb-tabs button[aria-pressed=true], & button[data-cb=add] {
             background:var(--app-primary); color:var(--app-on-primary, #071d15); border-color:transparent;
         }
@@ -554,7 +558,7 @@
             & .cb-heading h2, & [data-cb-count] { display:none; }
             & .cb-heading button { grid-area:1/3; }
             & .cb-detail-bar { margin:0; justify-content:flex-end; }
-            & .cb-banner, & .cb-tabs, & .cb-recipes, & .cb-menu, & .cb-manage, & .rl-bulk { grid-column:1/-1; }
+            & .cb-banner, & .cb-tabs, & .cb-recipes, & .cb-menu, & .cb-linked, & .cb-manage, & .rl-bulk { grid-column:1/-1; }
             @media (max-width:460px) {
                 gap:8px 5px;
                 & .cb-detail-bar { gap:5px; }

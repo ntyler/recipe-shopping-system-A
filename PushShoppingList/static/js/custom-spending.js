@@ -88,6 +88,23 @@ export function bindCustomSpending(panel, request, save) {
         return Array.from(ranges.compare.kind.options).find(option => option.value === value.kind).text;
     }
 
+    const retryCount = get("retry-count"), retryMinutes = get("retry-minutes");
+    const retryDefaults = {count:3, minutes:5};
+
+    function drawRetry() {
+        const count = Number(retryCount.value);
+        retryMinutes.disabled = !count;
+        get("retry-help").textContent = count
+            ? "Up to " + (count + 1) + " attempts per scheduled notification, including the first send. Tests stay manual."
+            : "Failed notifications can still be resent from history.";
+    }
+
+    function retryLabel({count, minutes}) {
+        if (!count) return "Automatic retries off";
+        const wait = minutes < 60 ? minutes + " min" : minutes / 60 + " hr";
+        return count === 1 ? "1 retry after " + wait : count + " retries · " + wait + " apart";
+    }
+
     function reportLabel(schedule) {
         const fields = schedule.include;
         if (fields.every(key => key === "budget" || key === "pace")) {
@@ -112,6 +129,14 @@ export function bindCustomSpending(panel, request, save) {
         get("list-error").hidden = !text;
     }
 
+    function openHistory(item, attemptId) {
+        get("heading").textContent = "Notification history";
+        add.hidden = get("manager").hidden = true;
+        get("custom-back").hidden = false;
+        history.open(item, attemptId);
+        section.scrollIntoView({block:"start"});
+    }
+
     function rowFor(item, showZone) {
         const row = get("item-template").content.firstElementChild.cloneNode(true);
         const field = key => row.querySelector("[data-" + key + "]");
@@ -123,6 +148,7 @@ export function bindCustomSpending(panel, request, save) {
         field("state").textContent = active ? "On" : item.enabled ? "Muted" : "Paused";
         field("schedule-label").textContent = timing(item.schedule, showZone);
         field("period-label").textContent = reportLabel(item.schedule);
+        field("retry-label").textContent = retryLabel(item.retry || retryDefaults);
         tools.setAttribute("aria-label", item.name);
         field("custom-toggle").textContent = item.enabled ? "Pause" : "Resume";
         const test = field("custom-test");
@@ -132,13 +158,7 @@ export function bindCustomSpending(panel, request, save) {
         test.onclick = () => sendTest(test, field("test-status"), target(item));
         const showHistory = field("custom-history");
         showHistory.setAttribute("aria-label", "Notification history for " + item.name);
-        showHistory.onclick = () => {
-            get("heading").textContent = "Notification history";
-            add.hidden = get("manager").hidden = true;
-            get("custom-back").hidden = false;
-            history.open(item);
-            section.scrollIntoView({block:"start"});
-        };
+        showHistory.onclick = () => openHistory(item);
         field("custom-edit").onclick = () => openEditor(item);
         field("custom-copy").onclick = () => openEditor(item, true);
 
@@ -336,6 +356,10 @@ export function bindCustomSpending(panel, request, save) {
         submit.textContent = editing ? "Save changes" : alertsOn() ? "Save & enable" : "Save summary";
         add.hidden = get("manager").hidden = true;
         get("custom-back").hidden = false;
+        const retry = item?.retry || retryDefaults;
+        retryCount.value = retry.count;
+        retryMinutes.value = retry.minutes;
+        drawRetry();
         zone = config.timezone;
         for (const key of ["interval", "unit", "weekday", "monthday", "hour"]) get(key).value = config[key];
         for (const [key, range] of Object.entries(ranges)) {
@@ -355,6 +379,7 @@ export function bindCustomSpending(panel, request, save) {
 
     add.onclick = () => openEditor(null);
     editor.addEventListener("input", event => {
+        if (event.target === retryCount || event.target === retryMinutes) return drawRetry();
         if (event.target === name) {
             draftHint();
             validateName();
@@ -378,7 +403,8 @@ export function bindCustomSpending(panel, request, save) {
         const draft = selection();
         if (JSON.stringify(draft) !== previewed) return updatePreview(true);
         const action = editing ? {action:"update", ...target(editing)} : {action:"create"};
-        const custom = {...action, name:name.value.trim(), schedule:draft};
+        const retry = {count:Number(retryCount.value), minutes:Number(retryMinutes.value)};
+        const custom = {...action, name:name.value.trim(), schedule:draft, retry};
         if (!editing && draftKey) custom.draft_key = draftKey;
         const result = await save(panel, null, {custom, onError:showError});
         if (result) {
@@ -387,6 +413,27 @@ export function bindCustomSpending(panel, request, save) {
         }
     });
     renderList();
+    document.addEventListener("summary:open-history", event => {
+        const item = summaries.find(row => row.id === event.detail.summaryId);
+        if (!item || !editor.hidden || typeof window.openSettingsSection !== "function") return;
+        event.preventDefault();
+        window.openSettingsSection("notifications");
+        openHistory(item, event.detail.attemptId);
+    });
+
+    const url = new URL(location.href);
+    const targetId = url.searchParams.get("summary_history");
+    const attemptId = Number(url.searchParams.get("summary_attempt"));
+    if (targetId && Number.isSafeInteger(attemptId) && attemptId > 0) {
+        const fromInbox = () => {
+            panel.removeEventListener("notifications:show", fromInbox);
+            const item = summaries.find(row => row.id === targetId);
+            if (item) openHistory(item, attemptId);
+            else listError("This spending summary is no longer available.");
+        };
+        if (panel.closest("[hidden]")) panel.addEventListener("notifications:show", fromInbox);
+        else fromInbox();
+    }
     return {
         apply(user) {
             summaries = user.custom_spending_summaries || [];

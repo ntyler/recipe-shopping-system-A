@@ -33,7 +33,7 @@ from PushShoppingList.services.menu_pdf_service import export_upload_menu_pdf
 from PushShoppingList.services.menu_pdf_service import generate_menu_pdf
 from PushShoppingList.services.menu_pdf_service import upload_menu_pdf
 from PushShoppingList.services.menu_library_service import (
-    cookbook_menu_detail, external_url, item_projection, library_projection, menu_recipe_links,
+    cookbook_menu_detail, delete_saved_menu, external_url, item_projection, library_projection, menu_recipe_links,
 )
 from PushShoppingList.services.menu_store_service import find_menu, load_menu_store, pdf_logs_for_menu, restaurant_for
 from PushShoppingList.services.menu_store_service import delete_menu_pdf_log
@@ -42,6 +42,9 @@ from PushShoppingList.services.menu_builder_service import prepared_cookbook_for
 from PushShoppingList.services.menu_store_service import menu_pdf_logs_for_cookbook
 from PushShoppingList.services.menu_store_service import selected_items_as_sections
 from PushShoppingList.services.menu_store_service import update_menu_fields
+from PushShoppingList.services.menu_thumbnail_service import first_page
+from PushShoppingList.services.menu_store_service import rename_menu_version
+from PushShoppingList.services.storage_service import active_user_id
 from PushShoppingList.services.menu_store_service import upsert_menu_from_facts
 from PushShoppingList.services.user_account_service import current_public_user
 
@@ -505,6 +508,56 @@ def menu_library_route():
     if account_response:
         return account_response
     return private_menu_response(jsonify(menus=library_projection()))
+
+
+@menu_bp.get("/api/menus/<menu_id>/thumbnail")
+def menu_thumbnail(menu_id):
+    auth = require_account_for_import(wants_json=True)
+    if auth:
+        return auth
+    detail = get_menu(menu_id)
+    if not detail:
+        abort(404)
+    try:
+        preview = first_page(detail)
+    except OSError:
+        preview = None
+    return private_menu_response(jsonify(preview=preview))
+
+
+@menu_bp.patch("/api/menus/<menu_id>/version-name")
+def menu_version_name(menu_id):
+    auth = require_account_for_import(wants_json=True)
+    if auth:
+        return auth
+    if request.args.getlist("viewer_user_id") != [active_user_id()]:
+        abort(403)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get("name"), str) or len(data["name"]) > 80:
+        return jsonify(error="Enter a version name of up to 80 characters."), 400
+    if not rename_menu_version(menu_id, data["name"]):
+        abort(404)
+    return private_menu_response(jsonify(ok=True))
+
+
+@menu_bp.delete("/api/menus/<menu_id>")
+def delete_menu_route(menu_id):
+    auth = require_account_for_import(wants_json=True)
+    if auth:
+        return auth
+    viewer = active_user_id()
+    if not viewer or request.args.getlist("viewer_user_id") != [viewer]:
+        abort(403)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or data.get("confirmed") is not True or not isinstance(data.get("revision"), str):
+        return jsonify(error="Confirm the menu you want to delete."), 400
+    try:
+        delete_saved_menu(menu_id, data["revision"])
+    except LookupError as exc:
+        return jsonify(error=str(exc)), 404
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 409
+    return private_menu_response(jsonify(ok=True))
 
 
 @menu_bp.get("/api/menu-history")

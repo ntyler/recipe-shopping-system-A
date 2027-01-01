@@ -72,6 +72,7 @@
                 </div>
                 <p data-schedule-label></p>
                 <small data-period-label></small>
+                <small data-retry-label></small>
                 <small class="custom-test-result" data-test-status role="status"></small>
             </div>
             <div class="custom-tools" role="group">
@@ -123,6 +124,7 @@
                 <div class="history-delivery" data-history-delivery hidden>
                     <div>
                         <p data-history-reason></p>
+                        <div data-history-retry></div>
                         <span data-history-followup></span>
                     </div>
                     <button type="button" data-history-resend hidden>
@@ -176,6 +178,33 @@
                     <small data-zone></small>
                     <button type="button" class="secondary" data-local hidden>Use device time zone</button>
                 </div>
+                <fieldset class="custom-retry" data-retry-settings>
+                    <legend>
+                        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none"
+                             stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M3 4v6h6M3 10a9 9 0 1 1 2.6 8.5"></path>
+                        </svg>
+                        Automatic retries
+                    </legend>
+                    <div>
+                        <label class="custom-field">Retry limit
+                            <select data-retry-count aria-describedby="customRetryHelp">
+                                <option value="0">Off</option>
+                                {% for n in range(1, 6) %}
+                                <option value="{{ n }}">{{ n }} {{ "retry" if n == 1 else "retries" }}</option>
+                                {% endfor %}
+                            </select>
+                        </label>
+                        <label class="custom-field">Wait between tries
+                            <select data-retry-minutes aria-describedby="customRetryHelp">
+                                {% for delay in (5, 10, 15, 30, 60, 120) %}
+                                <option value="{{ delay }}">{{ delay ~ " minutes" if delay < 60 else ("1 hour" if delay == 60 else "2 hours") }}</option>
+                                {% endfor %}
+                            </select>
+                        </label>
+                    </div>
+                    <small id="customRetryHelp" data-retry-help role="status"></small>
+                </fieldset>
                 <div class="custom-periods">
                     {{ period_choices("period", "Report period") }}
                     {{ period_choices("compare", "Compare with", true) }}

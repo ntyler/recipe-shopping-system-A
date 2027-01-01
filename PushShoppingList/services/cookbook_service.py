@@ -1951,6 +1951,13 @@ def normalize_cookbooks_payload(payload, *, choices_only=False, card_only=False)
             # Missing follows the original import. Empty explicitly hides that link.
             if isinstance(cookbook.get("menu_link"), str):
                 normalized_cookbook["menu_link"] = cookbook["menu_link"]
+            # Explicit library links and opt-outs are independent of the Restaurant Menu picker.
+            overrides = cookbook.get("linked_menu_overrides")
+            if isinstance(overrides, dict):
+                links = {key: value for key, value in overrides.items()
+                         if isinstance(key, str) and key.startswith(("menu:", "cookbook:")) and isinstance(value, bool)}
+                if links:
+                    normalized_cookbook["linked_menu_overrides"] = links
             if isinstance(cookbook.get("restaurant_id"), str) and cookbook["restaurant_id"].strip():
                 normalized_cookbook["restaurant_id"] = cookbook["restaurant_id"].strip()
             # Existing linked cookbooks inherit by default. Keep an opt-out across link changes.

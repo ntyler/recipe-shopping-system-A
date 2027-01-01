@@ -78,9 +78,14 @@
         <div class="cb-tabs" role="group" aria-label="Cookbook view" hidden>
             <button type="button" data-cb="recipes">Recipes</button>
             <button type="button" data-cb="menu">{{ shell.svg_icon("menus") }} Restaurant Menu</button>
+            <button type="button" data-cb="linked">{{ shell.svg_icon("link") }}<span>Linked Menus <span data-linked-count></span></span></button>
         </div>
         <div class="cb-recipes"></div>
         <div class="cb-menu" hidden></div>
+        <div class="cb-linked" hidden></div>
+        <template id="cbLinkedLibrary">
+            {% with linked_library=true %}{% include "menus/library_body.html" %}{% endwith %}
+        </template>
         <button type="button" class="cb-manage" data-cb="advanced">{{ shell.svg_icon("settings") }} Manage cookbook</button>
         {{ recipe_selection_bar("cookbook") }}
     </section>

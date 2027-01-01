@@ -256,7 +256,18 @@
             const original = !related && source.ingredient && source.ingredient.toLowerCase()!==row.name.toLowerCase();
             const notes = sourceNotes(related ? {...source,size:'',preparation:''} : source);
             const sourceKey = source.addition?.source || source.plan_ref || source.url || '';
-            return `<li data-pick-ref="${esc(sourceKey)}"><span>${link}${source.recovered?'<small>Recipe link restored</small>':''}${editAddition}${original?`<small>${esc(source.ingredient)}</small>`:''}</span>
+            const unlink = source.addition?.detached && key && list==='current' ?
+                `<button type="button" class="st-unlink" data-shop="link-recipe" data-ingredient="${esc(key)}"
+                    data-relink="${esc(source.addition.source)}" aria-label="Link ${esc(source.ingredient || name)} to a recipe">Link recipe</button>` :
+                source.url && key && !source.addition && source.kind!=='manual' ?
+                `<span class="st-recipe-actions" data-recipe-binding="${esc(JSON.stringify({ingredient:key,member:source.ingredient || name,
+                        url:source.url,kind:source.kind || '',plan:source.plan_ref,editor:source.editor,
+                        quantity:source.requirement || source.quantity}))}">
+                <button type="button" class="st-unlink" data-shop="move-recipe-item"
+                    aria-label="Move ${esc(source.ingredient || name)} from ${esc(source.label)} to another recipe">Move</button>
+                <button type="button" class="st-unlink" data-shop="unlink-recipe"
+                    aria-label="Unlink ${esc(source.ingredient || name)} from ${esc(source.label)}">Unlink</button></span>` : '';
+            return `<li data-pick-ref="${esc(sourceKey)}"><span>${link}${source.recovered?'<small>Recipe link restored</small>':''}${editAddition}${original?`<small>${esc(source.ingredient)}</small>`:''}${unlink}</span>
                 <span>${recipeControl(source,name,key,target)}${notes?`<small>${esc(notes)}</small>`:''}${source.note?`<em>${esc(source.note)}</em>`:''}</span></li>`;
         }).join('')}</ul>${total}${historyReview}${related?`<div class="st-related-actions">${actions}</div>`:''}${window.PantryShopping?.details(related || missing ? {...pantry,reason:''} : pantry)||''}</div>`;
         return {amount, details};

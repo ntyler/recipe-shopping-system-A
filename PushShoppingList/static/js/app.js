@@ -65022,6 +65022,11 @@ async function postRecipeQuantity(url, quantity, source) {
     if (!response.ok) throw new Error("Unable to save recipe quantity.");
     const data = await response.json();
     if (!data.ok) throw new Error(data.error || "Unable to save recipe quantity.");
+    // Refresh the open drawer, list and other tabs before navigation to Preview.
+    // The history listener already dispatches this event for flagged responses.
+    if (response.headers.get("X-Recipe-Shopping-Changed") !== "1") {
+        window.dispatchEvent(new Event("pantry-updated"));
+    }
     return data;
 }
 
@@ -69809,6 +69814,14 @@ async function submitStoreForm(form) {
 }
 
 async function refreshStoreMarkup(options = {}) {
+    if (options.quantityOnly) {
+        // The workspace already refreshed on save. Avoid fetching an unused
+        // copy of the outgoing page while the user opens the recipe preview.
+        const sections = window.shoppingWorkspace ? ["cookbooks"] : ["cookbooks", "recipe-view"];
+        await Promise.all(sections.map(section => refreshLazySection(section, {cacheBust:true})));
+        afterDynamicMarkupLoaded();
+        return;
+    }
     const scrollX = Number.isFinite(options.scrollX) ? options.scrollX : window.scrollX;
     const scrollY = Number.isFinite(options.scrollY) ? options.scrollY : window.scrollY;
     const refreshUrl = new URL(window.location.href);
@@ -69827,13 +69840,6 @@ async function refreshStoreMarkup(options = {}) {
 
     const html = await response.text();
     const nextPage = new DOMParser().parseFromString(html, "text/html");
-    if (options.quantityOnly) {
-        // Keep the active library card, input focus and scroll position intact.
-        await Promise.all(["cookbooks", "recipe-view"].map(section =>
-            refreshLazySection(section, {cacheBust:true})));
-        afterDynamicMarkupLoaded();
-        return;
-    }
     window.homeAddressWorkspace?.refresh(nextPage);
 
     const refreshes = await Promise.all([

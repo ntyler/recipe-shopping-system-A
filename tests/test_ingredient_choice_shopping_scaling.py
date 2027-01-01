@@ -7,7 +7,7 @@ from PushShoppingList.services import recipe_quantity_service
 from PushShoppingList.services import shopping_list_service
 
 
-def choice_recipe():
+def choice_recipe(*, intentional_omissions=False):
     return {
         "source_url": "https://example.test/corn-spoon-bread",
         "recipe_title": "Corn Spoon Bread",
@@ -34,6 +34,7 @@ def choice_recipe():
                         "option_type": "original",
                         "ingredient": "egg",
                         "preparation": "beaten",
+                        **({"notes": "as needed"} if intentional_omissions else {}),
                     },
                     {
                         "alternative_id": "butter-only",
@@ -62,6 +63,7 @@ def choice_recipe():
                         "alternative_id": "corn-bundle",
                         "option_type": "original",
                         "ingredient": "cumin",
+                        **({"notes": "to taste"} if intentional_omissions else {}),
                     },
                     {
                         "alternative_id": "corn-bundle",
@@ -193,12 +195,16 @@ def test_shopping_quantity_context_uses_persisted_option_instead_of_default(monk
 
 
 def test_shopping_finalization_reloads_only_selected_bundles(monkeypatch, tmp_path):
-    recipe = choice_recipe()
+    recipe = choice_recipe(intentional_omissions=True)
     monkeypatch.setattr(shopping_list_service, "SHOPPING_LIST_FILE", tmp_path / "shopping.txt")
     monkeypatch.setattr(
         shopping_list_service, "SHOPPING_LIST_SELECTIONS_FILE", tmp_path / "selections.json"
     )
 
+    with pytest.raises(ValueError, match="egg, cumin"):
+        shopping_list_service.finalize_recipe_items(recipe["source_url"], choice_recipe())
+    assert shopping_list_service.load_items() == []
+    assert shopping_list_service.load_recipe_option_selections(recipe["source_url"]) == {}
     result = shopping_list_service.finalize_recipe_items(recipe["source_url"], recipe)
 
     assert result["added"] == ["egg", "unsalted butter", "corn", "cumin", "onion"]

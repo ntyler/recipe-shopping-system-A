@@ -55,6 +55,9 @@ def shopping_workspace():
             from PushShoppingList.services import purchase_history
             from PushShoppingList.routes.pantry_routes import pantry_local_day
             data = purchase_history.execute(body, uid, pantry_local_day())
+        elif body and body.get("action") in ("recipe_unlink_preview", "recipe_unlink"):
+            from PushShoppingList.services.shopping_unlink import execute
+            data = execute(body, uid)
         elif body and body.get("action") in ("recipe_link_preview", "recipe_link_add"):
             from PushShoppingList.services.shopping_link_repair import recipe_link
             data = recipe_link(body, uid)

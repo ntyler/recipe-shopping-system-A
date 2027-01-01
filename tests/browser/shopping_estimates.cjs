@@ -140,7 +140,7 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
         assert.equal(await card('Lemon').getAttribute('data-choice'),null);
         await action(editor,'Deselect estimates');
         await scope.selectOption('high');
-        await card('Evaporated milk').getByText('8 cups',{exact:true}).waitFor();
+        await card('Potato').getByText('18 potatoes + 3 lb',{exact:true}).waitFor();
         await scope.selectOption('medium');
         assert.equal(await editor.locator('section:visible').count(),2);
         await expand('Red bell pepper');
@@ -149,7 +149,7 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
         await scope.selectOption('combine');
         await card('Lemon juice').getByRole('button',{name:'Combine · 9 tbsp'}).waitFor();
         await scope.selectOption('manual');
-        await card('Potato').getByText(/Confirm its unit first/).waitFor();
+        await card('Carrot').getByText(/Confirm its unit first/).waitFor();
         await scope.selectOption('cleanup');
         await size(390,844);
         await expand('Water OR fish stock');
@@ -509,10 +509,15 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
     assert.equal(await amount(drawer,'Garlic').innerText(),'Set quantity');
 
     let attempts = 0;
+    const estimateActions = [];
+    let automaticIds;
     const endpoint = '**/api/shopping/estimates?*';
     let release;
     const delayed = new Promise(resolve=>{release=resolve;});
     await page.route(endpoint,async route=>{
+        const payload = route.request().postDataJSON();
+        estimateActions.push(payload.action);
+        if (payload.action==='deep_suggest') automaticIds=Object.keys(payload.versions);
         attempts++;
         if (attempts===1) {
             await delayed;
@@ -540,7 +545,10 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
     assert.equal(await card('Lemon-lime soda').locator('.st-disclosure').getAttribute('aria-expanded'),'true');
     await expand('Garlic');
     await action(card('Garlic'),'Accept');
-    assert.equal(attempts,3);
+    // The successful retry automatically reviews the remaining linked row.
+    // Neither the typed soda quantity nor the quick garlic result is resent.
+    assert.deepEqual(estimateActions,['suggest','suggest','suggest','deep_suggest']);
+    assert.deepEqual(automaticIds,[await card('Yellow onion').getAttribute('data-edit-id')]);
     assert.equal(await card('Garlic').locator('b').innerText(),'≈ 2 bulbs');
     assert.equal(await card('Garlic').locator('.st-references a').count(),3);
     assert.equal(await editor.locator('[data-edit=accept]').count(),1);

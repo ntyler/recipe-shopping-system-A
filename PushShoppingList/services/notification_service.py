@@ -14,6 +14,7 @@ from PushShoppingList.services.storage_service import scoped_package_path
 CUSTOMER_TOPICS = {
     "pantry_keep_history": ("Pantry Undo & Redo", "{lead} before Keep history and its saved checkbox selections expire."),
     "budget_alerts": ("Budget alerts", "When a monthly grocery or category budget is close to, at or over its limit."),
+    "spending_summary_failures": ("Spending summary failures", "When a scheduled custom summary runs out of retries or fails with retries off."),
     "meal": ("Meal plans", "When meals are added to your plan."),
     "price": ("Price drops", "When a saved product drops in price."),
     "scan": ("Product scans", "Updates from product scans on this device."),
@@ -127,6 +128,38 @@ def _read_positions():
     return positions
 
 
+def _summary_failures(user, read):
+    from . import custom_push_history as history, custom_schedules
+
+    uid = user["user_id"]
+    summaries = {entry["id"]: entry["name"] for entry in custom_schedules.entries(user)}
+    if not summaries:
+        return
+    connected = accounts_service.notifications_enabled(user) and bool(accounts_service.notification_topic(user))
+    for failure in history.exhausted_deliveries(uid):
+        summary_id = failure["summary_id"]
+        if summary_id not in summaries:
+            continue
+        identity = f'spending-failure/{uid}/{summary_id}/{failure["failure_id"]}'
+        key = uuid.uuid5(uuid.NAMESPACE_URL, identity).hex
+        retries = failure["retry_limit"]
+        label = "1 retry" if retries == 1 else f"{retries} retries"
+        reason = history.failure_reason(failure["http_code"], failure["failure_kind"])
+        uncertain = failure["status"] == "unknown"
+        if uncertain:
+            reason = history.failure_reason(failure["original_code"], failure["original_kind"])
+            reason += " Resend unconfirmed. Check your phone."
+        elif failure["attempt_id"] != failure["failure_id"]:
+            reason = "Manual resend failed. " + reason
+        if not connected and not uncertain:
+            reason += " Enable push in Settings to resend."
+        yield (dict(id=key, category="summary-failure", view="mine", topic="spending_summary_failures",
+                    summary_id=summary_id, attempt_id=failure["attempt_id"], can_resend=connected and not uncertain,
+                    title=summaries[summary_id], subject=reason,
+                    reference=f"Failed after {label}" if retries else "Delivery failed · retries off",
+                    created_at=failure["attempted_at"], unread=key not in read), None, key)
+
+
 def _shopping_events(user, muted):
     from PushShoppingList.services.storage_service import active_user_id
     uid = user["user_id"]
@@ -134,6 +167,12 @@ def _shopping_events(user, muted):
         return
     from PushShoppingList.services import meal_plan_service, product_selection_service, shopping_workspace
     read = _read_positions()
+    if "spending_summary_failures" not in muted:
+        try:
+            yield from _summary_failures(user, read)
+        except (sqlite3.Error, OSError):
+            from flask import current_app
+            current_app.logger.warning("Spending summary alerts are temporarily unavailable.")
     if keep_reminders.TOPIC not in muted:
         try:
             for notice in keep_reminders.due(user):

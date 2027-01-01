@@ -836,6 +836,7 @@
         if (!current) options.append(button("Open cookbook", () => go(book)));
         options.append(button("Add recipes", () => addRecipes(book)), button("Import recipes", () => importRecipes(book)));
         if (book.menu) options.append(button("Restaurant menu", () => go(book, "menu")));
+        if (viewer && !book.system) options.append(button("Linked Menus", () => go(book, "linked")));
         if (viewer && book.count) options.append(button("Generate missing images", () => {
             sheet.close();
             window.importActivity.images(book.id);
@@ -890,6 +891,8 @@
     }
 
     const menu = find(".cb-menu");
+    const linked = find(".cb-linked");
+    let linkedLibrary;
     const banner = find(".cb-banner");
     let recommendations;
 
@@ -1104,7 +1107,7 @@
         const id = book ? encodeURIComponent(book.id) : "";
         const hash = "cookbooksCard/" + id + (mode ? "/" + mode : "");
         appShellUpdateHash(hash, !!current && mode !== "manage");
-        if (book === current && book?.menu && mode !== "manage" && data && !data.complete) {
+        if (book === current && book && mode !== "manage" && data && !data.complete) {
             // Swap panes in place. Reopening the cookbook would restore an older Recipes scroll position.
             window.workspaceHistory?.update();
             if (scroller.scrollTop > 0) {
@@ -1112,7 +1115,7 @@
                 const below = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
                 root.style.minHeight = Math.ceil(root.offsetHeight - below) + "px";
             }
-            selectView(mode === "menu");
+            selectView(mode);
             return;
         }
         open();
@@ -1138,11 +1141,51 @@
         scroller.scrollTop = 0;
     }
 
-    function selectView(showMenu) {
-        find(".cb-recipes").hidden = showMenu;
+    function closeLinkedLibrary() {
+        linkedLibrary?.destroy();
+        linkedLibrary = null;
+        linked.replaceChildren();
+        linked.hidden = true;
+    }
+
+    function showLinkedLibrary() {
+        if (!linkedLibrary) {
+            const book = current;
+            const id = encodeURIComponent(book.id);
+            const panel = find("#cbLinkedLibrary").content.firstElementChild.cloneNode(true);
+            panel.dataset.source = viewerUrl("/api/cookbooks/" + id + "/linked-menus");
+            linked.replaceChildren(panel);
+            linkedLibrary = window.createMenuLibrary(panel, {
+                id:book.id, name:book.name, builder:"/cookbooks/" + id + "/menu-builder?from=linked",
+                importMenu:target => importRecipes(book, target),
+                updateCount(total) {
+                    book.linkedMenuCount = total;
+                    find("[data-linked-count]").textContent = "(" + total + ")";
+                },
+            });
+        }
+        linkedLibrary.open(false);
+    }
+
+    function selectView(mode) {
+        const canLink = !!viewer && !current.system;
+        const showLinked = mode === "linked" && canLink;
+        const showMenu = mode === "menu" && current.menu;
+        const view = showLinked ? "linked" : showMenu ? "menu" : "recipes";
+        find(".cb-recipes").hidden = view !== "recipes";
         menu.hidden = !showMenu;
+        linked.hidden = !showLinked;
+        find(".cb-tabs").hidden = !current.menu && !showLinked;
+        find('[data-cb="menu"]').hidden = !current.menu;
+        find('[data-cb="linked"]').hidden = !canLink;
+        find(".cb-select").hidden = showLinked;
+        find("[data-linked-count]").textContent = "(" + current.linkedMenuCount + ")";
         for (const tab of find(".cb-tabs").children) {
-            tab.setAttribute("aria-pressed", String(tab.dataset.cb === (showMenu ? "menu" : "recipes")));
+            tab.setAttribute("aria-pressed", String(tab.dataset.cb === view));
+        }
+        if (showLinked) {
+            selection.cancel(false);
+            showLinkedLibrary();
         }
         if (showMenu) {
             if (!data.complete) renderMenu();
@@ -1195,20 +1238,20 @@
         // The detail response owns menu availability, including after a picker change.
         Object.assign(current, data.book);
         current.menu = !current.system && data.book.menu === true;
-        find(".cb-tabs").hidden = !current.menu;
         renderDetailHeader();
         browser.setCards(data.cards, !!data.complete);
         if (!data.complete) {
             const snapshot = data;
             window.importResults?.display(find("[data-import-result]"), current.id, urls => {
                 if (snapshot !== data) return;
-                if (urls && find(".cb-recipes").hidden) selectView(false);
+                if (urls && find(".cb-recipes").hidden) selectView("recipes");
                 browser.setCards(urls ? snapshot.cards.filter(row => urls.has(row.url)) : snapshot.cards);
             });
         }
     }
 
     function showDetail() {
+        closeLinkedLibrary();
         find("[data-import-result]").hidden = true;
         recommendations?.destroy();
         recommendations = null;
@@ -1259,6 +1302,7 @@
                 pendingCards = null;
                 library.hidden = false;
                 selection.enter(null);
+                closeLinkedLibrary();
                 current = data = null;
                 recommendations?.destroy();
                 recommendations = null;
@@ -1307,7 +1351,7 @@
             }
             busy.hidden = true;
             detail.hidden = false;
-            selectView(mode === "menu" && current.menu);
+            selectView(mode);
             if (data.complete) {
                 const snapshot = data;
                 detail.setAttribute("aria-busy","true");
@@ -1319,7 +1363,7 @@
                 delete snapshot.complete;
                 delete snapshot.remaining;
                 setDetailCards();
-                selectView(mode === "menu" && current.menu);
+                selectView(mode);
             }
             if (!page.hidden) browser.open();
         } catch (err) {
@@ -1376,7 +1420,7 @@
             toggle.title = list ? "Switch to grid view" : "Switch to list view";
             toggle.setAttribute("aria-label", toggle.title);
         },
-        recipes: () => go(current), menu: () => go(current, "menu"),
+        recipes: () => go(current), menu: () => go(current, "menu"), linked: () => go(current, "linked"),
         add: () => addRecipes(current), actions: () => actions(current),
         tools: () => go(null, "tools"), manage: () => go(null, "manage"), advanced: () => go(current, "manage"), retry: open,
     };

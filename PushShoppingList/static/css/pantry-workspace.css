@@ -465,6 +465,10 @@
         color: var(--accent); border-color: color-mix(in srgb,var(--accent) 40%,transparent);
         background: color-mix(in srgb,var(--accent) 10%,var(--panel));
     }
+    & .pw-form .pp-date-actions button { flex: 1 0 auto; padding-inline: 8px; font-size: 13px; }
+    & .pw-form [data-scan-stamp] { color: #032018; background: var(--shop-fill); border: 0; }
+    & .pw-stamp:has([data-date][hidden]) label { grid-column: 1 / -1; }
+    & .pw-capture .pp-date-prompt { margin-bottom: 0; }
     & .pw-form:has(.fl-camera-view) footer { display: none; }
     & .pw-form .fl-camera-view { overflow-y: auto; }
     & .pw-scan-error { color: var(--app-danger); font-size: 14px; }

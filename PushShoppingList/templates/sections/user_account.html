@@ -824,7 +824,7 @@
                     <span>Allow notifications</span>
                 </label>
                 <p id="accountAlertsHelp">
-                    <span class="alerts-on">Turn off to pause the bell, inbox and automatic push notifications on all devices.</span>
+                    <span class="alerts-on">Turn off to pause the bell, inbox, push notifications and spending alert emails.</span>
                     <span class="alerts-off">Notifications are paused on all devices. Your individual choices are saved.</span>
                 </p>
                 <div class="notification-inbox">
@@ -833,6 +833,45 @@
                         <p data-inbox-summary aria-live="polite">Choose alerts for Pantry, shopping, imports and support.</p>
                     </div>
                     <button type="button" class="secondary" data-inbox-settings aria-haspopup="dialog">Choose inbox alerts</button>
+                </div>
+                <div class="notification-inbox summary-failure-email">
+                    <div>
+                        <label>
+                            <input type="checkbox" data-notification-preference="summary_failure_email"
+                                   aria-describedby="summaryFailureEmailHelp"
+                                   {% if current_user.notification_preferences.summary_failure_email %}checked{% endif %}>
+                            <span>Email me when a custom summary fails</span>
+                        </label>
+                        <p id="summaryFailureEmailHelp">
+                            If a scheduled push fails after all retries, email <strong>{{ current_user.email }}</strong> with the reason and how to resend.
+                            With retries off, the first failure triggers an email.
+                            {% if not password_reset_email_configured %}
+                            <span class="email-unavailable">Email delivery isn’t configured on this server.</span>
+                            {% elif not current_user.email_verified or not current_user.email %}
+                            <span class="email-unavailable">Verify your account email before sending a test.</span>
+                            {% endif %}
+                            <span data-summary-email-status role="status" hidden></span>
+                        </p>
+                    </div>
+                    <button type="button" class="secondary" data-summary-email-test aria-describedby="summaryFailureEmailHelp"
+                            {% if not password_reset_email_configured or not current_user.email_verified or not current_user.email %}disabled{% endif %}>
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <rect x="2.5" y="4.5" width="19" height="15" rx="2.5"></rect>
+                            <path d="m3 6 9 7 9-7"></path>
+                        </svg>
+                        <span>Send test email</span>
+                    </button>
+                    <div class="summary-email-result" hidden>
+                        <p data-summary-test-status role="status"></p>
+                        <details hidden>
+                            <summary>View sent email</summary>
+                            <div class="summary-email-copy">
+                                <strong data-summary-test-subject></strong>
+                                <p data-summary-test-body></p>
+                            </div>
+                        </details>
+                    </div>
                 </div>
                 <div class="notification-inbox keep-reminder-timing">
                     <div>
@@ -981,7 +1020,7 @@
                     <p class="phone-disabled">Enable push above to connect your phone.</p>
                 </div>
                 <div class="notification-options">
-                    {% for preference in current_user.notification_preference_options if preference.key not in ("all_notifications", "pantry_keep_history", "budget_alerts") and not preference.key.endswith("_spending") %}
+                    {% for preference in current_user.notification_preference_options if preference.key not in ("all_notifications", "pantry_keep_history", "budget_alerts", "summary_failure_email") and not preference.key.endswith("_spending") %}
                         <label>
                             <input type="checkbox" data-notification-preference="{{ preference.key }}"
                                    {% if preference.enabled %}checked{% endif %}>

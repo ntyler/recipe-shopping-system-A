@@ -567,15 +567,57 @@ def normalize_selection_map(value):
     }
 
 
+def choice_amount_warning(requirements, selections=None, *, include=None):
+    """Check individual choice components, never the source heading's amount.
+
+    With no selection map, report all incomplete options for the editor.
+    For shopping, check only the chosen items, including explicit subsets.
+    """
+    missing = []
+    for group in requirements:
+        options = group["options"]
+        if selections is not None:
+            requested = selections.get(group["id"])
+            selected = next((o["id"] for o in options if o["id"] == requested), group.get("default_option_id"))
+            if not selected and not group.get("selection_required") and options:
+                selected = options[0]["id"]
+        for option in options:
+            if selections is not None and option["id"] != selected:
+                continue
+            if len(options) == 1 and len(option["items"]) == 1 and option["option_type"] == "original":
+                continue
+            for item in option["items"]:
+                if include is not None and not include(item):
+                    continue
+                if clean_text(item.get("quantity")) or clean_text(item.get("base_quantity")):
+                    continue
+                # An explicit cooking instruction is different from a lost measure.
+                if any(re.search(r"\b(?:to taste|as needed|as required)\b", clean_text(item.get(field)), re.I)
+                       for field in ("unit", "preparation", "notes", "original_text")):
+                    continue
+                name = ingredient_name(item)
+                if name and name not in missing:
+                    missing.append(name)
+    if missing:
+        return ("Enter a quantity for " + ", ".join(missing) + " in Ingredient Choices "
+                "or remove the ingredient from that option. Each ingredient needs its own amount.")
+    return ""
+
+
 def resolve_ingredient_requirements(
     recipe_or_ingredients,
     selections=None,
     *,
     require_all=False,
+    for_shopping=False,
 ):
-    return resolve_prepared_requirements(
-        ingredient_requirements(recipe_or_ingredients), selections, require_all=require_all
-    )
+    groups = ingredient_requirements(recipe_or_ingredients)
+    result = resolve_prepared_requirements(groups, selections, require_all=require_all)
+    if for_shopping:
+        problem = choice_amount_warning(groups, result["selected_options"])
+        if problem:
+            raise ValueError(problem)
+    return result
 
 
 def resolve_prepared_requirements(requirements, selections=None, *, require_all=False):

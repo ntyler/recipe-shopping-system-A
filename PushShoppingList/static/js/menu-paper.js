@@ -39,7 +39,7 @@ window.MenuPaper = (() => {
         if (doc.address) parent.append(node("div","mp-contact",doc.address));
         if (doc.phone) parent.append(node("div","mp-contact",doc.phone));
     }
-    function brandedHeader(el,doc,first,height) {
+    function brandedHeader(el,doc,first,width,height) {
         const b=doc.brand;
         for (const key of ["border","section","price","bold","separators","uppercase"]) el.dataset[key]=b[key];
         if (doc.font==="source") {
@@ -47,7 +47,9 @@ window.MenuPaper = (() => {
             el.style.setProperty("--body",family(b.body,b.fallback));
         }
         el.style.setProperty("--item",b.size+"px");
-        el.style.setProperty("--desc",Math.max(12,b.size-1)+"px");
+        // Keep small source text at the original size in the standard layout.
+        const detailSize=doc.compact || b.size>14 ? b.size-1 : b.size;
+        el.style.setProperty("--desc",Math.max(12,detailSize)+"px");
         el.style.setProperty("--section",b.sectionSize+"px");
         el.style.setProperty("--gap",Math.round(b.gap*(doc.compact ? .58 : 1))+"px");
         if (!first) {
@@ -59,7 +61,8 @@ window.MenuPaper = (() => {
         const hero=b.showBanner && b.banner;
         if (hero) {
             const strip=node("div","mp-banner");
-            strip.style.height=Math.min(180,height*.12)+"px";
+            // A shallow masthead follows the paper width. Let long titles wrap.
+            strip.style.minHeight=Math.max(64,Math.min(144,width*.08,height*.12))+"px";
             strip.append(artwork(b.banner,""));
             if (b.bannerText && doc.title) strip.append(node("span","",doc.title));
             el.append(strip);
@@ -76,7 +79,7 @@ window.MenuPaper = (() => {
         const mark=b.showLogo && b.logo;
         if (mark) {
             const logo=artwork(b.logo,"mp-logo");
-            logo.style.height=Math.min(height*.144,180)+"px";
+            logo.style.height=Math.min(height*(hero ? .13 : .144),180)+"px";
             head.append(logo);
             if (b.alignment!=="right") logo.style.order=1;
         }
@@ -96,11 +99,11 @@ window.MenuPaper = (() => {
         el.style.height=h/factor+"px";
         el.style.transform="scale("+factor+")";
         style(el,doc);
-        el.classList.toggle("mp-compact",doc.compact);
+        el.classList.toggle("mp-compact",!!doc.compact);
         el.classList.toggle("mp-double",count > 1);
         el.classList.toggle("mp-triple",count === 3);
         if (doc.theme==="source" && doc.brand?.body) {
-            brandedHeader(el,doc,first,h/factor);
+            brandedHeader(el,doc,first,w/factor,h/factor);
             el.append(node("div","mp-columns"));
             return page;
         }
@@ -168,7 +171,7 @@ window.MenuPaper = (() => {
                     const waste=Math.max(0,1-used/capacity);
                     const cost=1 + 1.8*waste*waste + (split ? .47 : 0) + (lone ? .85 : 0)
                         + (following || best)[j+1].cost;
-                    if (!best[start] || cost<best[start].cost) best[start]={cost,end:j+1};
+                    if (!best[start] || cost<best[start].cost) best[start]={cost,end:j+1,spare:capacity-used};
                 }
             }
             return best;
@@ -178,8 +181,9 @@ window.MenuPaper = (() => {
         for (let i=slots-1;i>=0;i--) front[i]=choices(first,front[i+1] || standard);
         const breaks=[];
         for (let i=0;i<n;) {
-            i=(front[breaks.length] || standard)[i].end;
-            breaks.push(i);
+            const choice=(front[breaks.length] || standard)[i];
+            breaks.push(choice);
+            i=choice.end;
         }
         return breaks;
     }
@@ -188,10 +192,12 @@ window.MenuPaper = (() => {
         '<path fill="#dc341e" d="M1 21c8-1 10-6 13-13 2-4 9-1 7 4-3 6-10 11-20 10z"/>'+
         '<path fill="#397344" d="M13 9q3-5 6-3l2-5 2 1-2 5q2 2 0 6l-2-4-2 1-1-2z"/>'+
         '<path stroke="#ffb587" fill="none" d="M14 13q-2 4-7 7"/></svg>');
-    function sectionHeader(name,info) {
+    function sectionHeader(name,info,continued) {
         const block=node("div","mp-intro");
         const title=node("div","mp-section");
-        title.append(node("span","",name));
+        const label=node("span","",name);
+        if (continued) label.append(node("span","mp-continued"," (continued)"));
+        title.append(label);
         block.append(title);
         if (info?.image) block.append(artwork(info.image,"mp-section-photo"));
         if (info?.note) block.append(node("div","mp-note",info.note));
@@ -229,7 +235,8 @@ window.MenuPaper = (() => {
             const row=doc.dishes[i], start=i;
             const firstInGroup=previous!==row.section;
             const divider=!firstInGroup && row.breakBefore;
-            const label=sectionHeader(row.section,firstInGroup ? details.get(row.section) : null);
+            // Measure continuation headers too, since the cue can wrap in narrow columns.
+            const label=sectionHeader(row.section,firstInGroup ? details.get(row.section) : null,!firstInGroup);
             const block=node("div","mp-grid");
             const size=across ? count : 1;
             block.style.gridTemplateColumns="repeat("+size+",minmax(0,1fr))";
@@ -247,24 +254,27 @@ window.MenuPaper = (() => {
             row.intro=row.label.offsetHeight;
             row.height=row.block.offsetHeight;
         }
-        const ends=planColumns(rows,first.clientHeight-3,probe.clientHeight-3,slots);
+        const plan=planColumns(rows,first.clientHeight-3,probe.clientHeight-3,slots);
         probe.replaceChildren();
-        if (ends.length<=slots) pages.pop().remove();
+        if (plan.length<=slots) pages.pop().remove();
         let start=0;
-        ends.forEach((end,k)=>{
+        plan.forEach(({end,spare},k)=>{
             const pageIndex=Math.floor(k/slots);
             if (!pages[pageIndex]) addPage();
             const col=pages[pageIndex].firstChild.lastChild.children[k%slots];
+            // Give full-width rows a little more room after pagination. Keep a
+            // pixel per row in reserve for rounding and never stretch compact menus.
+            const extra=across && !doc.compact ? Math.max(0,Math.min(6,Math.floor(spare/(end-start))-1)) : 0;
             for (let j=start;j<end;j++) {
                 const row=rows[j];
                 const header=j===start || row.first;
                 if (header) col.append(row.label);
-                if (j>start) (header ? row.label : row.block).style.marginTop=row.space+"px";
+                if (j>start) (header ? row.label : row.block).style.marginTop=(row.space+extra)+"px";
                 col.append(row.block);
             }
             start=end;
         });
-        if (doc.theme!=="source" && slots===2 && ends.length%slots===1) {
+        if (doc.theme!=="source" && slots===2 && plan.length%slots===1) {
             const last=pages.at(-1).firstChild.lastChild;
             last.lastChild.remove();
             last.classList.add("mp-single-end");

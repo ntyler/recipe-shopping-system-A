@@ -244,7 +244,9 @@ async function backendJson(url, options = {}) {
         const message = Array.isArray(payload.errors)
             ? payload.errors.join(" ")
             : (payload.error || payload.message || "The server could not complete authentication.");
-        throw new Error(message);
+        const error = new Error(message);
+        if (Number.isInteger(payload.retry_after)) error.retryAfter = payload.retry_after;
+        throw error;
     }
 
     return payload;
@@ -438,7 +440,8 @@ let notificationStatusTimer;
 function setPushNotificationsStatus(message, type = "success", inline = false) {
     const general = document.querySelector("[data-push-notifications-status]");
     const reminder = document.querySelector("[data-keep-timing-status]");
-    const status = inline && reminder ? reminder : general;
+    const email = document.querySelector("[data-summary-email-status]");
+    const status = inline === "email" ? email : inline ? reminder : general;
 
     if (!status) {
         return;
@@ -446,6 +449,7 @@ function setPushNotificationsStatus(message, type = "success", inline = false) {
 
     if (general) general.hidden = true;
     if (reminder) reminder.hidden = true;
+    if (email) email.hidden = true;
     status.textContent = message || "";
     status.classList.toggle("success", type === "success");
     status.classList.toggle("error", type === "error");
@@ -471,7 +475,9 @@ function setPushNotificationsBusy(panel, busy, allowPreferenceChanges = false) {
     });
     panel.querySelector(".notification-preferences").disabled = busy && !allowPreferenceChanges;
     panel.querySelector("[data-keep-reminder-hours]").disabled = busy && !allowPreferenceChanges;
-    panel.querySelector('[data-notification-preference="all_notifications"]').disabled = busy && !allowPreferenceChanges;
+    for (const input of panel.querySelectorAll(".notification-account [data-notification-preference]")) {
+        input.disabled = busy && !allowPreferenceChanges;
+    }
 }
 
 function collectNotificationPreferences(panel) {
@@ -796,8 +802,8 @@ async function saveNotificationSettings(panel, enabled = null, options = {}) {
     }
 
     setPushNotificationsBusy(panel, true);
-    const changingTiming = body.pantry_keep_reminder_hours !== undefined;
-    if (changingTiming) setPushNotificationsStatus("Saving…", "pending", true);
+    const inline = preferences.summary_failure_email !== undefined ? "email" : body.pantry_keep_reminder_hours !== undefined;
+    if (inline) setPushNotificationsStatus("Saving…", "pending", inline);
     else setPushNotificationsStatus(options.statusMessage || "Saving notification settings...", "pending");
 
     try {
@@ -809,7 +815,7 @@ async function saveNotificationSettings(panel, enabled = null, options = {}) {
         if (!result.user) throw new Error("Could not save notification settings. Please try again.");
         applyNotificationSettingsUser(panel, result.user);
         panel.dispatchEvent(new Event("notifications:saved"));
-        if (changingTiming) setPushNotificationsStatus("Saved.", "success", true);
+        if (inline) setPushNotificationsStatus("Saved.", "success", inline);
         else setPushNotificationsStatus(options.custom ? "" : options.successMessage || "Notification settings saved.",
             options.successType || "success");
         return result;
@@ -820,7 +826,7 @@ async function saveNotificationSettings(panel, enabled = null, options = {}) {
         });
         for (const summary of spendingSummaries) summary.reset();
         options.onError?.(error.message);
-        setPushNotificationsStatus(error.message, "error", changingTiming);
+        setPushNotificationsStatus(error.message, "error", inline);
     } finally {
         setPushNotificationsBusy(panel, false);
         updatePushNotificationControls(panel, panel.dataset.notificationsEnabled === "1");
@@ -1036,6 +1042,71 @@ function bindPhoneSetup(panel) {
     });
 }
 
+function bindSummaryEmailTest(panel) {
+    const button = panel.querySelector("[data-summary-email-test]");
+    if (!button || button.disabled) return;
+    const label = button.querySelector("span");
+    const result = panel.querySelector(".summary-email-result");
+    const status = result.querySelector("[data-summary-test-status]");
+    const preview = result.querySelector("details");
+
+    function show(state, message) {
+        result.hidden = false;
+        result.dataset.state = state;
+        status.textContent = message;
+        // A small phone may have room for the button but not the result below it.
+        if (state !== "pending" && button.getBoundingClientRect().top > 0) {
+            result.scrollIntoView({block:"nearest"});
+        }
+    }
+
+    preview.addEventListener("toggle", () => {
+        if (preview.open) result.scrollIntoView({block:"nearest"});
+    });
+
+    function resetAfter(seconds) {
+        const readyAt = Date.now() + seconds * 1000;
+        function update() {
+            const remaining = Math.ceil((readyAt - Date.now()) / 1000);
+            button.disabled = remaining > 0;
+            label.textContent = button.disabled ? "Send again in " + remaining + "s" : "Send test email";
+            if (button.disabled) window.setTimeout(update, 1000);
+        }
+        update();
+    }
+
+    button.addEventListener("click", async () => {
+        if (button.disabled) return;
+        button.disabled = true;
+        button.setAttribute("aria-busy", "true");
+        label.textContent = "Sending…";
+        preview.hidden = true;
+        preview.open = false;
+        show("pending", "Sending a sample failure alert to your account email…");
+        let wait = 0;
+        try {
+            const response = await notificationAccountRequest("/summary-failure-email/test", {
+                method: "POST", body: "{}", cache: "no-store",
+                headers: {Accept:"application/json"}, signal: AbortSignal.timeout(45000)
+            });
+            if (!response.success || !response.preview) throw new TypeError();
+            wait = response.retry_after;
+            preview.querySelector("[data-summary-test-subject]").textContent = response.preview.subject;
+            preview.querySelector("[data-summary-test-body]").textContent = response.preview.body;
+            preview.hidden = false;
+            show("success", "Mail server accepted the test email. Check your inbox or spam folder.");
+        } catch (error) {
+            wait = error.retryAfter || 0;
+            show("error", error instanceof TypeError || error.name === "TimeoutError"
+                ? "Couldn’t confirm the test email. Check your inbox before trying again."
+                : error.message);
+        } finally {
+            button.removeAttribute("aria-busy");
+            resetAfter(wait);
+        }
+    });
+}
+
 function bindPushNotificationsPanel() {
     const panel = document.querySelector("[data-push-notifications-panel]");
 
@@ -1045,6 +1116,7 @@ function bindPushNotificationsPanel() {
     spendingSummaries = Array.from(panel.querySelectorAll("[data-spending-cadence]"), bindSpendingSummary);
     customSpending = bindCustomSpending(panel, notificationAccountRequest, saveNotificationSettings);
     bindPhoneSetup(panel);
+    bindSummaryEmailTest(panel);
     bindNotificationSync(panel);
     panel.addEventListener("notifications:show", () => checkLocalSubscription(panel));
     window.addEventListener("focus", () => checkLocalSubscription(panel));

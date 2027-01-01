@@ -134,6 +134,10 @@ def reading(row):
     primary = row.get("primary", {})
     if primary.get("status") not in ("exact", "manual", "accepted"):
         return None
+    # A combined shopping label can be compound (lb + oz) or rounded.
+    if primary.get("measurement"):
+        measure = primary["measurement"]
+        return Fraction(measure["amount"]), measure["unit"]
     return totals._parse(primary["display"], row["name"])
 
 

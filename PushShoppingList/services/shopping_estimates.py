@@ -130,6 +130,7 @@ def _apply(viewer, list_id, changes):
         rows = _rows(list_id, document)
         decisions = document.setdefault("quantity_decisions", {}).setdefault(list_id, {})
         modified = set()
+        inferred, context_versions = {}, {}
         for change in changes:
             if not isinstance(change, dict) or not isinstance(change.get("id"), str):
                 raise ValueError("Invalid shopping quantity.")
@@ -145,10 +146,22 @@ def _apply(viewer, list_id, changes):
                 raise
             except ValueError as error:
                 raise InvalidQuantity(row, error) from error
+            if primary and primary.get("method") in {"recipe", "rice", "purchase"}:
+                inferred[item] = primary
+            if primary and "_usage" in primary:
+                context_versions[item] = primary.pop("_usage")
             if primary:
                 decisions[item] = dict(basis=row["_basis"], primary=primary)
             else:
                 decisions.pop(item, None)
+        # Instructions and original ingredient amounts can change independently
+        # of the shopping quantities. Revalidate this evidence before saving.
+        if inferred or context_versions:
+            from .shopping_recipe_analysis import Review
+            checked = Review({item: rows[item] for item in inferred.keys() | context_versions.keys()})
+            if (checked.offers != inferred or any(checked.version(item) != version
+                                                   for item, version in context_versions.items())):
+                raise workspace.Changed(STALE)
         plans._save(document)
         # The unmodified requirements are still current under the same locks.
         for item in modified:
@@ -200,13 +213,16 @@ def handle(viewer, body):
     if versions != requested:
         raise workspace.Changed(STALE)
     # Network requests must never hold either the shopping or planner lock.
+    from .shopping_recipe_analysis import Review
+    review = Review(pending)
     reasons = {}
     if deep:
         from . import shopping_deep_estimates
-        suggestions, warning = shopping_deep_estimates.suggest(pending, reasons=reasons)
+        suggestions, warning = shopping_deep_estimates.suggest(pending, reasons=reasons, review=review)
     else:
-        eligible = {i: r for i, r in pending.items() if not r.get("review_hint")}
+        eligible = {i: r for i, r in pending.items() if not r.get("review_hint") and i not in review.offers}
         suggestions, warning = ai.suggest(eligible, reasons=reasons) if eligible else ({}, "")
+        suggestions.update(review.offers)
     if suggestions or reasons:
         fresh = _rows(list_id, plans.load_shopping_plans())
         if any(fresh.get(i, {}).get("quantity_version") != version for i, version in versions.items()):
@@ -214,8 +230,16 @@ def handle(viewer, body):
     proposals = {}
     for item, primary in suggestions.items():
         scope = [viewer, list_id, item, versions[item]]
-        proposals[item] = dict(primary=primary, token=_signer().dumps(dict(scope=scope, primary=primary)))
+        signed = primary
+        if deep and primary.get("method") == "ai" and item in review.context:
+            signed = dict(primary, _usage=review.version(item))
+        proposals[item] = dict(primary=primary, token=_signer().dumps(dict(scope=scope, primary=signed)))
     if deep:
         return dict(proposals=proposals, warning=warning, reasons=reasons)
-    return dict(rows=[_public(r) for r in pending.values()], proposals=proposals, warning=warning, reasons=reasons)
+    # Only the explicit suggestions action can start a metered follow-up. The
+    # client batches these and leaves edited, skipped and resolved rows alone.
+    followup = [i for i, row in eligible.items() if i not in proposals and
+                (i in review.context or any(s.get("addition") for s in row["sources"]))]
+    return dict(rows=[_public(r) for r in pending.values()], proposals=proposals,
+                warning=warning, reasons=reasons, followup=followup if not warning else [])
 

@@ -9,8 +9,19 @@
     const pasteShortcut = /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "⌘V" : "Ctrl+V";
     const fittedLogos = new Map();
     let savedCrops = new Map();
+    let historyCounts = new Map();
     let backgroundRemoval = new Map();
     let catalog, loading;
+
+    const historyUrl = key => "/api/stores/" + encodeURIComponent(key) + "/logo-history";
+
+    function versionMark(key, version, remove = version.remove) {
+        const mark = document.createElement("store-logo");
+        mark.version = version;
+        mark.previewRemoval = remove;
+        mark.setAttribute("brand", key);
+        return mark;
+    }
 
     customElements.define("store-logo", class extends HTMLElement {
         static observedAttributes = ["brand"];
@@ -23,6 +34,7 @@
             if (!data?.logos) return;
             catalog = new Map(Object.entries(data.logos));
             savedCrops = new Map(Object.entries(data.logo_crops || {}));
+            historyCounts = new Map(Object.entries(data.logo_history_counts || {}));
             backgroundRemoval = new Map(Object.entries(data.logo_background_removal || {}));
             document.querySelectorAll("store-logo").forEach(mark => {
                 if (mark.ref !== catalog.get(mark.key) || mark.removal !== mark.removeBackground) mark.render();
@@ -59,6 +71,18 @@
                 this.replaceChildren(image);
             } else this.replaceChildren(storefront.cloneNode(true));
             if (!key || this.hasAttribute("default-only")) return;
+            if (this.version) {
+                const {kind, cropped, id} = this.version;
+                if (kind === "builtin" && !cropped) return;
+                const image = new Image();
+                image.alt = "";
+                image.dataset.brand = "custom";
+                image.onload = () => this.replaceChildren(fitSavedLogo(image, (cropped ? "upload-" : "") + id, remove));
+                image.onerror = () => this.dispatchEvent(new Event("unavailable"));
+                image.src = historyUrl(key) + "/" + encodeURIComponent(id) + query;
+                this.replaceChildren(storefront.cloneNode(true));
+                return;
+            }
             // Direct links to Shopping Lists and other workspaces may not load the store directory.
             if (!catalog && !loading) {
                 loading = fetch(endpoint + query, {cache: "no-store"})
@@ -362,6 +386,10 @@
             this.removalSwitch = this.querySelector("[data-remove-logo-background]");
             this.removalField.value = backgroundRemoval.get(this.key) === false ? "0" : "1";
             this.removalSwitch.onclick = () => {
+                if (this.version) {
+                    this.show(false, null, null, {...this.version, remove: !this.version.remove});
+                    return;
+                }
                 this.removalField.disabled = false;
                 this.removalField.value = this.removalField.value === "1" ? "0" : "1";
                 this.show(Boolean(this.reset.value), this.cropDraft, this.restoring);
@@ -375,12 +403,14 @@
             this.querySelector("[data-paste-logo]").onclick = () => this.pasteLogo();
             this.crop = this.querySelector("[data-crop-logo]");
             this.restore = this.querySelector("[data-restore-logo]");
+            this.historyButton = this.querySelector("[data-logo-history]");
+            this.historyButton.onclick = () => this.openHistory();
             this.crop.onclick = () => this.cropLogo();
             this.restore.onclick = () => this.cropLogo(true);
             this.file.onchange = () => this.show();
             this.undo.onclick = () => {
                 if (this.cropDraft?.file) return this.selectFiles([this.cropDraft.file]);
-                const restoreDefault = !this.reset.value && !this.file.files.length && !this.restoring;
+                const restoreDefault = !this.reset.value && !this.file.files.length && !this.restoring && !this.version;
                 this.file.value = "";
                 this.show(restoreDefault);
             };
@@ -393,8 +423,161 @@
             const value = backgroundRemoval.get(this.key) === false ? "0" : "1";
             if (this.removalField.disabled && this.removalField.value !== value) {
                 this.removalField.value = value;
-                this.show(Boolean(this.reset.value), this.cropDraft, this.restoring);
+                this.show(Boolean(this.reset.value), this.cropDraft, this.restoring, this.version);
             } else this.updateButtons();
+        }
+
+        async openHistory() {
+            const dialog = document.querySelector("template[data-logo-history-dialog]").content.firstElementChild.cloneNode(true);
+            const find = selector => dialog.querySelector(selector);
+            const title = find("h3");
+            const help = find("#logoHistoryHelp");
+            const intro = help.textContent;
+            const status = find("[role=status]");
+            const list = find(".logo-versions");
+            const footer = find(".logo-history-footer");
+            const clear = find("[data-history-clear]");
+            const close = find("[data-history-close]");
+            const confirmation = find(".logo-history-confirm");
+            const cancel = find("[data-history-cancel]");
+            const confirm = find("[data-history-confirm]");
+            const sample = find("[data-history-sample]");
+            const key = this.key;
+            const name = this.closest("form").elements.store_label.value.trim() || key;
+            const base = catalog.get(key) || "builtin";
+            const signal = this.listeners.signal;
+            let versions = [], csrf, target, trigger, pending = false;
+            this.historyDialog = dialog;
+            this.pendingPaste = this.sourceRequest = null;
+            close.onclick = () => dialog.close();
+            dialog.onkeydown = event => {
+                if (event.key === "Escape") event.stopPropagation();
+            };
+            dialog.oncancel = event => {
+                if (pending || !confirmation.hidden) event.preventDefault();
+                if (!pending && !confirmation.hidden) cancel.click();
+            };
+            dialog.onclose = () => {
+                if (this.historyDialog === dialog) {
+                    this.historyDialog = null;
+                    if (this.historyButton.hidden) this.choose.focus();
+                }
+                dialog.remove();
+            };
+
+            const ask = (button, version = null) => {
+                trigger = button;
+                target = version;
+                const count = versions.length;
+                title.textContent = version ? "Delete this logo?" : "Clear logo history?";
+                help.textContent = version ? "This will remove the selected logo from the history for " + name + "."
+                    : "This will remove " + (count === 1 ? "the previous logo" : "all " + count + " previous logos") + " for " + name + ".";
+                confirm.textContent = version ? "Delete logo" : "Clear history";
+                if (version) sample.replaceChildren(versionMark(key, version));
+                status.textContent = "";
+                list.hidden = footer.hidden = true;
+                confirmation.hidden = false;
+                cancel.focus();
+            };
+            clear.onclick = () => ask(clear);
+            const browse = () => {
+                title.textContent = "Logo history";
+                help.textContent = intro;
+                status.textContent = "";
+                sample.replaceChildren();
+                confirmation.hidden = true;
+                list.hidden = false;
+                footer.hidden = !versions.length;
+            };
+            cancel.onclick = () => {
+                browse();
+                trigger.focus();
+            };
+
+            const render = (entries, message = "") => {
+                versions = entries;
+                historyCounts.set(key, versions.length);
+                // The parent editor may be previewing the version just deleted.
+                if (this.version && !versions.some(v => v.id === this.version.id)) this.show();
+                else this.updateButtons();
+                browse();
+                list.replaceChildren();
+                if (!versions.length) help.textContent = "No previous logos for this store.";
+                // A running server can still serve the read-only history API after a client update.
+                if (!csrf && versions.length) {
+                    footer.hidden = true;
+                    status.textContent = "Restart AI Pantry to enable deleting logos from history.";
+                } else status.textContent = message;
+                const names = {upload: "Uploaded logo", website: "Website logo", builtin: "Default logo"};
+                const dates = new Intl.DateTimeFormat(undefined, {dateStyle: "medium", timeStyle: "short"});
+                for (const version of versions) {
+                    const row = find("template").content.firstElementChild.cloneNode(true);
+                    const button = row.querySelector(".logo-version");
+                    const remove = row.querySelector("[data-history-delete]");
+                    remove.hidden = !csrf;
+                    const mark = versionMark(key, version);
+                    const date = new Date(version.replaced_at * 1000);
+                    const time = button.querySelector("time");
+                    time.dateTime = date.toISOString();
+                    time.textContent = dates.format(date);
+                    button.querySelector("strong").textContent = names[version.kind] + (version.cropped ? " · Cropped" : "");
+                    remove.setAttribute("aria-label", "Delete logo from history, " + names[version.kind].toLowerCase() + ", " + time.textContent);
+                    remove.onclick = () => ask(remove, version);
+                    mark.addEventListener("unavailable", () => {
+                        button.disabled = true;
+                        button.querySelector(".logo-version-action").textContent = "Unavailable";
+                    });
+                    button.prepend(mark);
+                    button.onclick = () => {
+                        dialog.close();
+                        this.show(false, null, null, {...version, base});
+                        this.undo.focus();
+                    };
+                    list.append(row);
+                }
+            };
+            const load = async (message = "") => {
+                try {
+                    const response = await fetch(historyUrl(key) + query, {cache: "no-store", signal});
+                    if (!response.ok) throw new Error();
+                    const data = await response.json();
+                    if (!dialog.open) return;
+                    csrf = data.csrf;
+                    render(data.versions, message);
+                } catch {
+                    if (dialog.open) status.textContent = "Couldn’t load logo history. Close and try again.";
+                }
+            };
+            confirm.onclick = async () => {
+                if (pending) return;
+                pending = close.disabled = cancel.disabled = confirm.disabled = true;
+                status.textContent = "Deleting…";
+                const url = historyUrl(key) + (target ? "/" + encodeURIComponent(target.id) : "") + query;
+                try {
+                    const response = await fetch(url, {
+                        method: "DELETE", signal,
+                        headers: {"X-CSRF-Token": csrf, "Content-Type": "application/json"},
+                        body: target ? undefined : JSON.stringify({version_ids: versions.map(v => v.id)}),
+                    });
+                    if (!dialog.open) return;
+                    if (response.status === 409 || response.status === 404) {
+                        browse();
+                        await load("History changed. Review the updated list.");
+                    } else {
+                        if (!response.ok) throw new Error();
+                        const data = await response.json();
+                        if (dialog.open) render(data.versions, target ? "Logo deleted." : "History cleared.");
+                    }
+                } catch {
+                    if (dialog.open) status.textContent = "Couldn’t delete from history. Close and try again.";
+                } finally {
+                    pending = close.disabled = cancel.disabled = confirm.disabled = false;
+                    if (dialog.open) (confirmation.hidden ? close : cancel).focus();
+                }
+            };
+            document.body.append(dialog);
+            dialog.showModal();
+            await load();
         }
 
         bindTransfers() {
@@ -404,7 +587,11 @@
             // Both store editors construct FormData at save time. Send the full
             // source only on the first crop of a newly selected image.
             this.closest("form").addEventListener("formdata", ({formData}) => {
-                if (this.restoring) {
+                if (this.version) {
+                    formData.set("logo_history_id", this.version.id);
+                    formData.set("logo_base", this.version.base);
+                    formData.set("remove_logo_background", this.version.remove ? "1" : "0");
+                } else if (this.restoring) {
                     formData.set("restore_logo", "1");
                     formData.set("logo_base", this.restoring.base);
                 } else if (this.cropDraft) {
@@ -527,7 +714,10 @@
 
         updateButtons() {
             const uploaded = catalog?.get(this.key)?.startsWith("upload-");
-            const pending = this.file.files.length || this.reset.value || this.restoring;
+            const pending = this.file.files.length || this.reset.value || this.restoring || this.version;
+            const count = historyCounts.get(this.key);
+            this.historyButton.hidden = !count || Boolean(pending && !this.version);
+            this.historyButton.textContent = count ? "Logo history (" + count + ")" : "Logo history";
             const saved = !pending && savedCrops.get(this.key);
             this.restore.hidden = !saved;
             this.crop.textContent = saved ? "Recrop" : "Crop";
@@ -538,26 +728,34 @@
             this.undo.textContent = pending ? "Undo" : images.has(this.key) ? "Restore default" : "Use automatic";
         }
 
-        show(reset = false, draft = null, restoring = null) {
+        show(reset = false, draft = null, restoring = null, version = null) {
             this.sourceRequest = null;
             this.cropDraft = draft;
             this.restoring = restoring;
+            this.version = version;
             const cropped = this.querySelector("[name=logo_cropped]");
             if (cropped) cropped.value = draft ? "1" : "";
-            this.crop.hidden = reset;
+            this.crop.hidden = reset || Boolean(version);
             this.pendingPaste = null;
             this.releasePreview();
             this.reset.value = reset ? "1" : "";
-            const remove = this.removalField.value === "1";
+            const remove = version ? version.remove : this.removalField.value === "1";
             this.removalSwitch.setAttribute("aria-checked", String(remove));
             const alert = this.closest("form")?.querySelector("[data-store-form-error]");
             if (alert) alert.textContent = "";
             const file = this.file.files[0];
             this.hint.textContent = reset
-                ? "Save to remove the upload and its original."
+                ? "Save to move this upload to logo history."
                 : "PNG, JPG or WebP up to 5 MB";
             this.hint.removeAttribute("role");
-            if (restoring) {
+            if (version) {
+                const mark = versionMark(this.key, version);
+                mark.addEventListener("unavailable", () => {
+                    if (this.preview?.contains(mark)) this.notice("This logo is unavailable. Choose another version.");
+                });
+                this.preview.replaceChildren(mark);
+                this.hint.textContent = "Save to restore this logo. The current one will stay in history.";
+            } else if (restoring) {
                 if (restoring.image.dataset.brand) {
                     const mark = document.createElement("store-logo");
                     mark.setAttribute("brand", this.key);
@@ -626,6 +824,8 @@
         close() {
             this.hidden = true;
             this.cropDialog?.close();
+            this.historyDialog?.close();
+            this.historyDialog = this.version = this.historyButton = null;
             this.cropDialog = this.cropDraft = this.restoring = this.sourceRequest = null;
             this.listeners?.abort();
             this.pendingPaste = null;

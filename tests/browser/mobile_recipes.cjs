@@ -41,6 +41,14 @@ const base = process.argv[2];
         for (const width of [320,390,768,1024,1440]) {
             await page.setViewportSize({width, height: 844});
             assert.ok(await region.evaluate(el => el.scrollWidth <= el.clientWidth), "Overflow at " + width);
+            if (width <= 390) {
+                const toolbar = recipes.locator(".rl-toolbar");
+                const sort = await toolbar.locator("[data-order]").boundingBox();
+                assert.ok(sort.width >= 140, "Allow room for the active sort label at " + width);
+                assert.ok(await toolbar.evaluate(el => [...el.querySelectorAll("button, select, input")].every(control =>
+                    control.getBoundingClientRect().height >= 44 && control.scrollWidth <= control.clientWidth + 1
+                )), "Recipe controls fit their touch targets at " + width);
+            }
             const [first, second] = await cards.evaluateAll(els => els.slice(0, 2).map(el => el.getBoundingClientRect()));
             assert.equal(first.top, second.top);
             assert.ok(first.right < second.left);

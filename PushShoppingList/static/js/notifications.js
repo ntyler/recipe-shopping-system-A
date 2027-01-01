@@ -71,6 +71,96 @@
         time.setAttribute("aria-label", label + ", " + time.title);
     }
 
+    let summaryStatusTimer;
+
+    function summaryStatus(text, error = false) {
+        clearTimeout(summaryStatusTimer);
+        for (const box of boxes) {
+            let status = box.querySelector("[data-summary-status]");
+            if (!status) {
+                status = document.createElement("p");
+                status.dataset.summaryStatus = "";
+                status.setAttribute("role", "status");
+                box.querySelector("[data-notice-list]").before(status);
+            }
+            status.hidden = !text;
+            status.textContent = text;
+            status.classList.toggle("is-error", error);
+        }
+        if (text) summaryStatusTimer = setTimeout(() => summaryStatus(""), 10000);
+    }
+
+    async function resendSummary(event, button) {
+        if (writing || !snapshot || button.disabled) return;
+        writing = true;
+        ++revision;
+        button.disabled = true;
+        button.textContent = "Resending…";
+        summaryStatus("");
+        try {
+            const response = await fetch("/account/notifications/custom-history/resend?" +
+                new URLSearchParams({viewer_user_id:viewer}), {
+                method:"POST", cache:"no-store", signal:AbortSignal.timeout(15000),
+                headers:{"Content-Type":"application/json", Accept:"application/json"},
+                body:JSON.stringify({summary_id:event.summary_id, attempt_id:event.attempt_id})
+            });
+            const result = await response.json();
+            if (!response.ok || !result.success) {
+                summaryStatus(result.errors?.[0] || "Check notification history for the latest result.", true);
+            } else {
+                summaryStatus("ntfy accepted the resend for “" + event.title + "”.");
+            }
+        } catch {
+            summaryStatus("Resend unconfirmed. Check your phone and refresh history.", true);
+        } finally {
+            writing = false;
+            button.disabled = false;
+            button.textContent = "Resend";
+            document.dispatchEvent(new CustomEvent("summary:resent", {detail:event.summary_id}));
+            changed();
+        }
+    }
+
+    function summaryFailure(row, link, event) {
+        const url = new URL(home, location.href);
+        url.searchParams.set("summary_history", event.summary_id);
+        url.searchParams.set("summary_attempt", event.attempt_id);
+        url.hash = "settingsNotificationsPanel";
+        link.href = url.href;
+        link.addEventListener("click", async e => {
+            if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.defaultPrevented) return;
+            if (document.querySelector("[data-custom-editor]:not([hidden])")) {
+                // Keep an unsaved draft intact when following an alert.
+                link.target = "_blank";
+                link.rel = "noopener";
+                if (event.unread) void acknowledge([event.id]);
+                close();
+                return;
+            }
+            e.preventDefault();
+            if (event.unread) await acknowledge([event.id]);
+            close();
+            const open = new CustomEvent("summary:open-history", {
+                cancelable:true, detail:{summaryId:event.summary_id, attemptId:event.attempt_id}
+            });
+            if (document.dispatchEvent(open)) location.assign(link.href);
+        });
+        const label = document.createElement("span");
+        label.className = "notice-history-link";
+        label.textContent = "View notification history →";
+        row.querySelector(".notice-copy").append(label);
+        row.querySelector("[data-notice-source]").textContent = "Spending summary · " + event.reference;
+        if (event.can_resend) {
+            const resend = document.createElement("button");
+            resend.type = "button";
+            resend.dataset.noticeResend = "";
+            resend.textContent = "Resend";
+            resend.setAttribute("aria-label", "Resend " + event.title);
+            resend.onclick = () => resendSummary(event, resend);
+            row.append(resend);
+        }
+    }
+
     function buildRow(event, full) {
         const row = template.content.firstElementChild.cloneNode(true);
         const link = row.querySelector("a");
@@ -88,12 +178,14 @@
         link.href = (page ? "" : home) + "#" + target;
         if (event.category && event.category!=="support") {
             row.dataset.kind = event.category;
-            const symbol = {meal:"meal", price:"price", budget:"shopping-cart", pantry:"pantry", scan:"camera", pdf:"document", import:"document"}[event.category];
+            const symbol = {"summary-failure":"shopping-cart", meal:"meal", price:"price", budget:"shopping-cart", pantry:"pantry", scan:"camera", pdf:"document", import:"document"}[event.category];
             const svg = icons?.querySelector('[data-icon="'+symbol+'"] svg');
             if (svg) row.querySelector(".notice-symbol").replaceChildren(svg.cloneNode(true));
             row.querySelector("[data-notice-source]").textContent = event.reference;
             row.querySelector(".notice-subject").textContent = event.subject;
-            if (event.category === "import") {
+            if (event.category === "summary-failure") {
+                summaryFailure(row, link, event);
+            } else if (event.category === "import") {
                 if (event.images || event.recipes) {
                     const actions = document.createElement("div");
                     actions.className = "ia-actions";
@@ -399,6 +491,7 @@
     }
 
     function clearSession() {
+        summaryStatus("");
         scanEvents = [];
         render({recent:[], items:[], unread_count:0, matches:0, unread_tickets:{mine:{},admin:{}}, views:[]});
         document.getElementById("noticePreferences")?.close();

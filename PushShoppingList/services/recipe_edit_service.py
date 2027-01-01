@@ -56,6 +56,7 @@ from PushShoppingList.services.recipe_choice_detection import choice_review
 from PushShoppingList.services.ingredient_option_service import migrate_ingredient_requirement
 from PushShoppingList.services.ingredient_relationships import EVIDENCE_FIELDS
 from PushShoppingList.services.ingredient_option_service import ingredient_requirements
+from PushShoppingList.services.ingredient_option_service import choice_amount_warning
 from PushShoppingList.services.ingredient_option_service import migrate_recipe_ingredient_options
 from PushShoppingList.services.ingredient_option_service import original_option_id
 from PushShoppingList.services.ingredient_option_service import resolve_ingredient_requirements
@@ -7873,6 +7874,18 @@ def delete_generated_recipe_pdf_for_recipe_deletion(
     }
 
 
+def _check_ingredient_choices(recipe, record, original_url):
+    """Allow unfinished alternatives in drafts but do not publish them into a live cart."""
+    groups = ingredient_requirements(recipe)
+    warning = choice_amount_warning(groups)
+    if warning and record.get("shopping_active", bool(record.get("ingredients"))):
+        selected = load_recipe_option_selections(original_url)
+        problem = choice_amount_warning(groups, selected)
+        if problem:
+            return recipe_save_error("validation_error", problem, {"ingredients": problem}, status_code=422), ""
+    return None, warning
+
+
 def save_editable_recipe(original_url, payload, require_existing=False, *, preview_images=(), expected_revision=None,
                          pdf_settings=None):
     original_url = str(original_url or "").strip()
@@ -8167,6 +8180,10 @@ def save_editable_recipe(original_url, payload, require_existing=False, *, previ
             parent_item=item,
         )
     recipe_data = migrate_recipe_ingredient_options(recipe_data)
+    prior_meta = previous_recipe_data.get(normalize_recipe_url_key(original_url), {})
+    error, choice_warning = _check_ingredient_choices(recipe_data, prior_meta, original_url)
+    if error:
+        return error
     # An empty equipment list from the editor can be a deliberate deletion.
     normalize_extracted_equipment_fields(recipe_data, infer_missing="equipment" not in payload)
     if pdf_settings is not None:
@@ -8216,13 +8233,12 @@ def save_editable_recipe(original_url, payload, require_existing=False, *, previ
             )
             raise
 
-    prior_meta = previous_recipe_data.get(normalize_recipe_url_key(original_url), {})
     quantity = normalize_recipe_quantity(payload["quantity"])
     if not supplied_quantity and quantity == 1:
         quantity = normalize_recipe_quantity(prior_meta.get("quantity", 1))
     display_name = str(payload.get("display_name") or "").strip()
 
-    warnings = []
+    warnings = [choice_warning] if choice_warning else []
     derived_syncs = (
         ("Recipe quantity metadata", lambda: save_recipe_url_quantity(source_url, quantity)),
         ("Recipe display name", lambda: save_recipe_url_name(source_url, display_name)),
@@ -8573,6 +8589,9 @@ def save_editable_recipe_ingredient(
                 previous_recipe_data,
             )
         recipe_meta = previous_recipe_data.get(normalize_recipe_url_key(source_url), {})
+        error, choice_warning = _check_ingredient_choices(recipe_data, recipe_meta, original_url)
+        if error:
+            return error
         quantity = normalize_recipe_quantity(
             recipe_meta.get("quantity", 1) if isinstance(recipe_meta, dict) else 1
         )
@@ -8586,26 +8605,9 @@ def save_editable_recipe_ingredient(
             from .history_workspaces import ingredient_saved
             ingredient_saved(source_url, recipe_data, target_index, existing_ingredient, ingredient)
 
-    warnings = []
-    derived_syncs = (
-        (
-            "Ingredient and equipment master data",
-            lambda: update_recipe_ingredient_record(
-                source_url,
-                quantity,
-                recipe_data,
-                sync_master=False,
-            ),
-        ),
-        ("Scaled recipe quantities", lambda: update_recipe_quantity(source_url, quantity)),
-        ("Shopping list", lambda: sync_saved_recipe_with_shopping_list(recipe_data, previous_ingredients)),
-    )
-    for label, sync_callback in derived_syncs:
-        try:
-            sync_callback()
-        except Exception:
-            LOGGER.exception("%s synchronization failed after the ingredient was saved.", label)
-            warnings.append(f"{label} could not be synchronized.")
+    warnings = _sync_ingredient_change(source_url, quantity, recipe_data, previous_ingredients)
+    if choice_warning:
+        warnings.append(choice_warning)
 
     try:
         normalized_response_ingredient = normalize_edit_ingredients(
@@ -8638,6 +8640,43 @@ def save_editable_recipe_ingredient(
         for field in ("recipe_ingredient_id", "row_id", "id"):
             result["ingredient"].pop(field, None)
     return result
+
+
+def _sync_ingredient_change(source_url, quantity, recipe_data, previous_ingredients):
+    warnings = []
+    derived_syncs = (
+        ("Ingredient and equipment master data", lambda: update_recipe_ingredient_record(
+            source_url, quantity, recipe_data, sync_master=False)),
+        ("Scaled recipe quantities", lambda: update_recipe_quantity(source_url, quantity)),
+        ("Shopping list", lambda: sync_saved_recipe_with_shopping_list(recipe_data, previous_ingredients)),
+    )
+    for label, sync_callback in derived_syncs:
+        try:
+            sync_callback()
+        except Exception:
+            LOGGER.exception("%s synchronization failed after the ingredient was saved.", label)
+            warnings.append(f"{label} could not be synchronized.")
+    return warnings
+
+
+def remove_editable_recipe_ingredient(url, index, *, expected_revision):
+    """Delete a reviewed ingredient row without reserializing unrelated editor fields."""
+    with _RECIPE_OUTPUT_WRITE_LOCK:
+        original = load_recipe_output(url)
+        if not original or recipe_edit_revision(original) != expected_revision:
+            raise ValueError("The recipe changed. Reopen the item before removing it.")
+        rows = original.get("ingredients", [])
+        if len(rows) <= 1 or not 0 <= index < len(rows):
+            raise ValueError("The saved recipe must have at least one ingredient.")
+        previous = resolved_recipe_shopping_item_names(original)
+        key = normalize_recipe_url_key(url)
+        meta = load_recipe_ingredients().get(key, {})
+        quantity = normalize_recipe_quantity(meta.get("quantity", 1))
+        changed = deepcopy(original)
+        del changed["ingredients"][index]
+        changed.update(updated_at=now_iso(), _editor_version=uuid.uuid4().hex)
+        saved = save_recipe_output_with_requirements(url, changed, previous_recipe_data=original)
+    return _sync_ingredient_change(url, quantity, saved, previous)
 
 
 def save_recipe_cover_image_upload(original_url, uploaded_file, source_url="", fallback_alt="", *, restaurant_photo=False):
@@ -12579,17 +12618,18 @@ def normalize_ingredient_substitutions(value, existing_value=None, parent_item=N
         existing_options = flatten_ingredient_substitution_alternatives(existing_value)
         existing_by_id = {}
         existing_by_position = {}
+        unique_component = {}
         for option in existing_options:
             if not isinstance(option, dict):
                 continue
             for field in ("id", "substitution_id"):
                 if option.get(field):
                     existing_by_id[str(option[field])] = option
-            existing_by_position[(
-                str(option.get("alternative_id") or ""),
-                str(option.get("alternative_component_order", "")),
-                instruction_match_text_key(option.get("ingredient") or option.get("name")),
-            )] = option
+            group = str(option.get("alternative_id") or "")
+            name = instruction_match_text_key(option.get("ingredient") or option.get("name"))
+            existing_by_position[group, str(option.get("alternative_component_order", "")), name] = option
+            if group and name:
+                unique_component[group, name] = None if (group, name) in unique_component else option
         merged_candidates = []
         for option in flatten_ingredient_substitution_alternatives(candidates):
             if not isinstance(option, dict):
@@ -12601,17 +12641,27 @@ def normalize_ingredient_substitutions(value, existing_value=None, parent_item=N
                 if option.get(field) and str(option[field]) in existing_by_id
             ), None)
             if existing is None:
-                existing = existing_by_position.get((
-                    str(option.get("alternative_id") or ""),
-                    str(option.get("alternative_component_order", "")),
-                    instruction_match_text_key(option.get("ingredient") or option.get("name")),
-                ), {})
+                group = str(option.get("alternative_id") or "")
+                name = instruction_match_text_key(option.get("ingredient") or option.get("name"))
+                position = str(option.get("alternative_component_order", ""))
+                existing = existing_by_position.get((group, position, name))
+                # Legacy components often have no ID. After a reorder, only
+                # reuse a unique match inside the very same alternative.
+                if existing is None and not (option.get("id") or option.get("substitution_id")):
+                    existing = unique_component.get((group, name))
+                existing = existing or {}
             # Merge before extraction normalization: omitted authoring fields
             # retain their prior values, while explicitly blank values clear.
             merged_option = {**existing, **option}
             if (option.get("ingredient") and instruction_match_text_key(option["ingredient"])
                     != instruction_match_text_key(existing.get("ingredient"))):
-                for field in EVIDENCE_FIELDS:
+                # A stable row ID can survive replacing one ingredient with
+                # another. Keep supplied measures only, never the old food's
+                # amount or purchase mapping from a partial update.
+                for field in (*EVIDENCE_FIELDS, "quantity", "base_quantity", "recipe_qty", "quantity_text",
+                              "unit", "base_unit", "unit_id", "unit_raw", "purchasable_item", "buy_as",
+                              "ingredient_id", "master_ingredient_id", "original_text", "parsed_name",
+                              "normalized_name", "master_normalized_name", "canonical_ingredient"):
                     if field not in option:
                         merged_option.pop(field, None)
             if "quantity" in option and not str(option.get("quantity") or "").strip():

@@ -54,7 +54,7 @@ def prepare_import(record, prior, metadata):
     record.update(scaled_ingredients={}, scaled_servings=None)
     if isinstance(rows, list) and rows and all(isinstance(i, dict) for i in rows):
         choices = shopping.load_recipe_option_selections(record["url"])
-        resolved = resolve_ingredient_requirements(recipe, choices)
+        resolved = resolve_ingredient_requirements(recipe, choices, for_shopping=True)
         prepare(record, prior, recipe, resolved["items"], resolved["selected_options"])
 
 

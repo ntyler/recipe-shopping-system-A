@@ -6,7 +6,7 @@ from zipfile import ZipFile
 
 from flask import abort, jsonify, make_response, render_template, request, send_file
 
-from PushShoppingList.services import pantry_service, receipt_storage, storage_service
+from PushShoppingList.services import pantry_receipts, pantry_service, pdf_rendering, receipt_storage, storage_service
 from PushShoppingList.services.file_lock_service import WorkspaceLockTimeout
 from PushShoppingList.services.user_management_service import csrf_token, valid_token
 
@@ -70,6 +70,26 @@ def _download(record, index, attachment):
                      conditional=True, etag=False, max_age=0)
 
 
+def _preview(record, kind):
+    # Serve only the requested preview. Do not put product names or receipt text in URLs.
+    data = receipt_storage.read_original(record)
+    try:
+        if data.startswith(b"%PDF-"):
+            if kind == "lines":
+                return jsonify(pages=pdf_rendering.text_layout(data, pantry_receipts.TEXT_LIMIT))
+            page = request.args.get("page", 0, type=int)
+            return send_file(pdf_rendering.page_png(data, page), mimetype="image/png", etag=False)
+        if kind == "lines":
+            pages = [pantry_receipts.image_layout(data)]
+            for number in range(2, len(record.get("photos") or []) + 1):
+                pages.append(pantry_receipts.image_layout(receipt_storage.read_original(record, number)))
+            return jsonify(pages=pages)
+    except (ImportError, ValueError, OverflowError, RuntimeError, OSError):
+        if kind == "lines":
+            return jsonify(pages=[])
+    abort(404)
+
+
 def view(receipt_id):
     # Resolve the ID in the active account or isolated guest workspace on every request.
     if not (storage_service.active_user_id() or storage_service.active_guest_session_id()):
@@ -81,6 +101,8 @@ def view(receipt_id):
     if receipt_storage.expired(record, receipt_storage.preferences(history)["days"], datetime.now(timezone.utc)):
         abort(404)
     try:
+        if request.args.get("preview") in ("lines", "page"):
+            return _private(_preview(record, request.args["preview"]))
         return _private(_download(record, request.args.get("photo"), request.args.get("download") == "1"))
     except FileNotFoundError:
         abort(404)

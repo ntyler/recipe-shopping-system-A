@@ -18,7 +18,9 @@ from PushShoppingList.services import durable_document_runtime_service as durabl
 from PushShoppingList.services import meal_plan_service as plans
 from PushShoppingList.services import shopping_list_service as shopping
 from PushShoppingList.services import food_rules_service as food
-from PushShoppingList.services.ingredient_option_service import ingredient_name, resolve_ingredient_requirements
+from PushShoppingList.services.ingredient_option_service import (
+    choice_amount_warning, ingredient_name, ingredient_requirements, resolve_ingredient_requirements,
+)
 from PushShoppingList.services.item_state_service import load_item_state
 from PushShoppingList.services.pantry_service import load_pantry_inventory, pantry_item_lifecycle_status
 from PushShoppingList.services.purchase_mapping_service import normalize_item_key, purchase_mapping_for_recipe_ingredient
@@ -165,8 +167,22 @@ def _source_requirements(kind, record, meals, state, *, recipes=None):
             raise ShoppingPlanError(f"Choose ingredient bundles for {record['recipe_name']} before shopping.")
         ingredients = meal.get("ingredients")
         if ingredients is None:
-            resolution = resolve_ingredient_requirements(recipe, meal.get("ingredient_option_selections"), require_all=True)
+            resolution = resolve_ingredient_requirements(
+                recipe, meal.get("ingredient_option_selections"), require_all=True, for_shopping=True
+            )
             ingredients = plans.meal_ingredient_snapshot(recipe, resolution["items"])["ingredients"]
+        elif meal.get("ingredient_option_selections") and recipe.get("ingredients"):
+            # Respect an independently measured meal snapshot. Only flag a
+            # missing amount when the same selected recipe component is blank.
+            missing = {ingredient_name(item) for item in ingredients
+                       if not (item.get("quantity") or item.get("base_quantity"))}
+            if missing:
+                problem = choice_amount_warning(
+                    ingredient_requirements(recipe), meal["ingredient_option_selections"],
+                    include=lambda item: ingredient_name(item) in missing,
+                )
+                if problem:
+                    raise ShoppingPlanError(problem)
         if not ingredients:
             raise ShoppingPlanError(f"Add ingredients to {record['recipe_name']} before shopping.")
         portions = plans.normalize_positive_servings(meal.get("planned_servings"), "Scheduled servings")

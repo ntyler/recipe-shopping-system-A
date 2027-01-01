@@ -255,7 +255,7 @@
     async function api(view='',body) {
         const res = await fetch('/api/shopping/workspace?'+new URLSearchParams({viewer_user_id:viewer,view}),{
             cache:'no-store',signal:AbortSignal.timeout(body?.action==='price_refresh'?300000:
-                body?.action==='recipe_link_add'?75000:20000),
+                ['recipe_link_add','recipe_unlink','recipe_unlink_preview'].includes(body?.action)?75000:20000),
             ...(body ? {method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':state.csrf},
                 body:JSON.stringify({revision:state.revision,list:state.active,...body})}:{}),
         });
@@ -291,7 +291,7 @@
                 rows.forEach((row,i)=>row.pantry=data.balances[i]);
             else delete data.balances;
         }
-        if (['selection_apply','repair_apply','price_apply','purchase_history','recipe_remove_apply','recipe_servings','recipe_ingredient'].includes(body?.action))
+        if (['selection_apply','repair_apply','price_apply','purchase_history','recipe_remove_apply','recipe_servings','recipe_ingredient','recipe_unlink'].includes(body?.action))
             data.marker=res.headers.get('X-Edit-History');
         if(body?.section_moves) {
             const receipt=res.headers.get('X-Edit-History');
@@ -1010,7 +1010,9 @@
         }
         const hasServings=recipes.some(recipe=>servings?.[recipe.url]?.servings!=null);
         host.innerHTML=`<div class="shop-recipe-headings">
-            <span>Recipe</span>${hasServings?'<span>Servings</span>':''}
+            <span>Image</span>
+            <span>Recipe</span>
+            ${hasServings?'<span>Servings</span>':''}
             <span>Remove</span>
         </div><ul>${recipes.map((recipe,i)=>recipeRow(recipe,i,servings)).join('')}</ul>`;
         renderRecipeViews(host);
@@ -1399,11 +1401,12 @@
         // A displayed ingredient can contain multiple appearances of one
         // recipe, planned meals, or several components from one native entry.
         const linking=trigger.dataset.shop==='link-recipe';
-        const request={action:linking?'repair_index':'selection_index',list};
+        const request={action:linking?'repair_index':'selection_index',list,relink:trigger.dataset.relink};
         const data=fresh ? await api('',request) : await window.shoppingWorkspace.selectionRequest(request);
         const stale='The item changed. Reopen the list to see its current recipes.';
         if (linking) {
-            const matches=data.rows_to_review.filter(r=>r.group===ingredient && r.name===trigger.dataset.member);
+            const matches=data.rows_to_review.filter(r=>r.group===ingredient && (request.relink ?
+                r.relink===request.relink : r.name===trigger.dataset.member));
             if (matches.length!==1) throw Error(stale);
             if (!data.recipes.length) throw Error('Add a recipe to this shopping list first.');
             const [entry]=matches;
@@ -1492,7 +1495,7 @@
             if (!check.checked || located) return preview();
             target.textContent='Checking saved recipe…';
             try {
-                const binding=linking && {list,id:data.parts[0].id,url:picker.value,version:data.version};
+                const binding=linking && {list,id:data.parts[0].id,url:picker.value,version:data.version,relink:data.parts[0].relink};
                 const result=linking ? await api('',{...binding,action:'recipe_link_preview'}) :
                     await locateRecipeIngredient(trigger,list);
                 if (!form.isConnected || !check.checked || current!==attempt) return;
@@ -1778,7 +1781,7 @@
                 if (correction) return saveRecipeChange(correction,status,trigger,{part:parts[0],value:values[ids[0]]});
                 if (linking) {
                     const choice={action:'link',url:form.elements.recipe.value,quantity:values[ids[0]]};
-                    return saveRecipeChange({action:'repair_apply',list,version:data.version,
+                    return saveRecipeChange({action:'repair_apply',list,version:data.version,relink:parts[0].relink,
                         choices:{[ids[0]]:choice}},status,trigger);
                 }
                 const version=data.recipe_servings?.[url]?.version;
@@ -1844,6 +1847,165 @@
         preview.selections=undefined;
         await refreshIntegratedRecipePreview({statusMessage:'Ingredient saved.'});
     }
+    function moveRecipeFields(trigger,binding,data,form,fields,line,choose) {
+        const {recipe,name,label,quantity,token,destinations}=data;
+        const status=form.querySelector('[role=alert]');
+        const submit=form.querySelector('[type=submit]');
+        const available=destinations.some(d=>!d.duplicate);
+        fields.innerHTML=`<strong>${escape(name)}${quantity?' · '+escape(quantity):''}</strong>
+            <span>From ${escape(label)}</span>
+            ${destinations.length>7?'<label>Find a recipe<input type="search" name="filter" autocomplete="off"></label>':''}
+            <label>Move to<select name="destination" required></select></label>
+            ${recipe.options?.length && available?`<label class="shop-update-recipe">
+                <input type="checkbox" name="updateBoth" disabled>Update both saved recipes</label>
+                <div class="shop-move-preview" hidden>${choose}<output aria-live="polite"></output></div>`:''}
+            <small data-move-note></small>`;
+        const picker=form.elements.destination, check=form.elements.updateBoth, select=form.elements.line;
+        const filter=form.elements.filter, note=fields.querySelector('[data-move-note]');
+        const box=fields.querySelector('.shop-move-preview'), output=fields.querySelector('output');
+        let attempt=0, request;
+        async function preview() {
+            const current=++attempt;
+            const dest=destinations.find(d=>d.url===picker.value);
+            const both=!!check?.checked;
+            status.textContent='';
+            submit.disabled=true;
+            submit.textContent=both?'Move and update both':'Move item';
+            request=null;
+            if (check) check.disabled=!dest;
+            if (box) box.hidden=!both;
+            if (select) select.disabled=!both;
+            if (!available) {
+                note.textContent=destinations.length?'Every other recipe on this list already includes this item.':
+                    'Add another recipe to this shopping list to move this item.';
+                return;
+            }
+            note.textContent=both?'':[recipe.reason,'Only this shopping list will change.'].filter(Boolean).join(' ');
+            if (!dest || dest.duplicate) return;
+            const move={...binding,token,destination:dest.url};
+            if (both) {
+                const item=recipe.options[select?select.value:0];
+                if (!item) { output.textContent='Choose the exact ingredient to move.'; return; }
+                Object.assign(move,{update_recipes:true,recipe_revision:recipe.revision,ref:item.ref});
+                output.textContent='Checking both saved recipes…';
+                try {
+                    const result=await window.shoppingWorkspace.selectionRequest({...move,action:'recipe_unlink_preview'});
+                    if (current!==attempt || !modal.open || !form.isConnected) return;
+                    const incoming=line({...item,amount:result.amount,unit:result.unit});
+                    output.innerHTML=`<span><b>Remove from ${escape(label)}</b>${escape(line(item))}</span>
+                        <span><b>Add to ${escape(dest.label)}</b>${escape(incoming)}</span>`;
+                    if (!result.scaled) note.textContent='The saved ingredient keeps its original amount. The shopping amount stays the same.';
+                    else if (dest.scale!==1) note.textContent=`${dest.label} is scaled to ${dest.scale}×. Your list keeps ${quantity}.`;
+                    move.confirmation=result.confirmation;
+                } catch (error) {
+                    if (current!==attempt) return;
+                    output.textContent='';
+                    status.textContent=error.message;
+                    return;
+                }
+            }
+            request={...move,action:'recipe_unlink'};
+            submit.disabled=false;
+        }
+        function reset() {
+            if (check) check.checked=false;
+            if (select) select.value='';
+            preview();
+        }
+        function options() {
+            const term=filter?.value.trim().toLowerCase() || '';
+            picker.replaceChildren(new Option('Choose a recipe',''));
+            for (const d of destinations) {
+                if (!d.label.toLowerCase().includes(term)) continue;
+                const option=new Option(d.label+(d.duplicate?' (already includes this item)':''),d.url);
+                option.disabled=d.duplicate;
+                picker.append(option);
+            }
+            if (picker.options.length===1) picker.options[0].text='No matching recipes';
+            reset();
+        }
+        picker.onchange=reset;
+        if (filter) filter.oninput=options;
+        if (check) check.onchange=preview;
+        if (select) select.onchange=preview;
+        options();
+        (filter || picker).focus();
+        form.onsubmit=e=>{
+            e.preventDefault();
+            if (busy || submit.disabled || !request || request.destination!==picker.value ||
+                !!request.update_recipes!==!!check?.checked) return;
+            saveRecipeChange(request,status,trigger,request.update_recipes);
+        };
+    }
+    async function changeRecipeLink(trigger) {
+        if (busy || modal.open) return;
+        const list=trigger.closest('[data-st-list]').dataset.stList;
+        const binding={...JSON.parse(trigger.closest('[data-recipe-binding]').dataset.recipeBinding),list};
+        const moving=trigger.dataset.shop==='move-recipe-item';
+        if (moving) binding.operation='move';
+        dialog(moving?'Move to another recipe':'Unlink from recipe',`<form class="shop-ingredient-edit">
+            <div data-amount-fields>Checking the recipe link…</div>
+            <p role="alert"></p>
+            <div class="shop-flex">${btn('close','Cancel')}
+                <button type="submit" class="shop-primary" disabled>${moving?'Move item':'Unlink'}</button>
+            </div></form>`);
+        const form=modal.querySelector('form');
+        const fields=form.querySelector('[data-amount-fields]');
+        const status=form.querySelector('[role=alert]');
+        const submit=form.querySelector('[type=submit]');
+        form.onsubmit=e=>e.preventDefault();
+        try {
+            const data=await window.shoppingWorkspace.selectionRequest({...binding,action:'recipe_unlink_preview'});
+            if (!modal.open || !form.isConnected) return;
+            if (moving && !Array.isArray(data.destinations))
+                throw Error('Restart AI Pantry to load the new recipe move controls.');
+            const {recipe,name,label,quantity,token}=data;
+            const line=item=>[item.amount,item.unit,item.name].filter(Boolean).join(' ')+
+                (item.preparation?' ('+item.preparation+')':'');
+            const choose=recipe.options?.length>1 ? `<label>Saved ingredient to remove
+                <select name="line" disabled required><option value="">Choose a line</option>
+                    ${recipe.options.map((item,i)=>`<option value="${i}">${item.parent+1}. ${escape(line(item))}</option>`).join('')}
+                </select></label>`:'';
+            if (moving) return moveRecipeFields(trigger,binding,data,form,fields,line,choose);
+            fields.innerHTML=`<strong>${escape(name)}</strong><span>${escape(label)}</span>
+                <p>Keep ${escape(quantity || name)} on this shopping list as a standalone item.</p>
+                ${recipe.options?.length?`<label class="shop-update-recipe">
+                    <input type="checkbox" name="removeRecipeIngredient">Remove from saved recipe too</label>
+                    <div class="shop-unlink-preview" hidden>${choose}<output aria-live="polite"></output></div>`:
+                    `<small>${escape(recipe.reason)} Only this shopping list will change.</small>`}`;
+            const check=form.elements.namedItem('removeRecipeIngredient');
+            const select=form.elements.namedItem('line');
+            const selected=()=>recipe.options?.[select ? select.value : 0];
+            function preview() {
+                const remove=!!check?.checked;
+                const box=fields.querySelector('.shop-unlink-preview');
+                if (box) box.hidden=!remove;
+                if (select) select.disabled=!remove;
+                if (remove) {
+                    const item=selected();
+                    box.querySelector('output').textContent=item?
+                        `Remove ${line(item)} from the saved recipe for ${label}.`:
+                        'Choose the exact ingredient to remove.';
+                }
+                submit.textContent=remove?'Unlink and remove':'Unlink';
+                submit.disabled=remove && !selected();
+            }
+            form.onchange=preview;
+            preview();
+            form.onsubmit=e=>{
+                e.preventDefault();
+                if (busy || submit.disabled) return;
+                const remove=!!check?.checked;
+                const request={...binding,action:'recipe_unlink',token,
+                    ...(remove?{remove_recipe_ingredient:true,recipe_revision:recipe.revision,ref:selected().ref}:{})};
+                saveRecipeChange(request,status,trigger,remove);
+            };
+        } catch (error) {
+            fields.textContent='';
+            status.textContent=error.message;
+        }
+    }
+
     async function saveRecipeChange(request,status,trigger,update) {
         if (busy) return;
         busy=true;
@@ -1852,15 +2014,17 @@
         modal.addEventListener('cancel',blockCancel);
         const controls=modal.querySelectorAll('input,button,select');
         for (const el of controls) el.disabled=true;
-        status.textContent=update?'Updating saved recipe…':'Updating shopping list…';
+        const moving=request.action==='recipe_unlink' && request.operation==='move';
+        status.textContent=update?(moving?'Updating both saved recipes…':'Updating saved recipe…'):'Updating shopping list…';
         let saved, recipeResult, stale=false;
         try {
             if (update) {
                 const editor=find('#recipeEditForm');
-                if (editor && document.body.dataset.recipeEditUrl===request.url &&
+                if (editor && (document.body.dataset.recipeEditUrl===request.url ||
+                    (moving && document.body.dataset.recipeEditUrl===request.destination)) &&
                     (recipeEditorHasUnsavedChanges(editor) || (typeof integratedRecipePreview!=='undefined' && integratedRecipePreview?.quick?.dirty())))
                     throw Error('Finish your open recipe edits before updating the saved recipe.');
-                if (request.action==='recipe_link_add') {
+                if (request.action==='recipe_link_add' || request.action==='recipe_unlink') {
                     recipeResult=await api('',request);
                     if (recipeResult.link_error) throw Error(recipeResult.link_error);
                 } else {
@@ -1891,16 +2055,18 @@
             refresh();
             if (trigger.closest('#mealPlanShoppingListsDialog')) window.dispatchEvent(new Event('shopping-selection-restored'));
             window.dispatchEvent(new Event('recipe-cart-changed'));
-            refreshCorrectedRecipe(request.url).catch(()=>message('Ingredient saved. Reload the recipe to see the change.'));
+            for (const url of moving?[request.url,request.destination]:[request.url])
+                refreshCorrectedRecipe(url).catch(()=>message('Ingredient saved. Reload the recipe to see the change.'));
             if (saved) {
                 modal.close();
-                const notice=request.action==='recipe_link_add'?'Item linked and added to the saved recipe.':'Recipe and shopping quantity saved.';
+                const notice=request.action==='recipe_unlink'?recipeResult.message:
+                    request.action==='recipe_link_add'?'Item linked and added to the saved recipe.':'Recipe and shopping quantity saved.';
                 message([notice,...(recipeResult.warnings || [])].join(' '));
             }
             return;
         }
         if (!saved) return refresh();
-        if (request.action==='selection_apply' || request.action==='repair_apply') {
+        if (request.action==='selection_apply' || request.action==='repair_apply' || request.action==='recipe_unlink') {
             modal.close();
             if (trigger.closest('#mealPlanShoppingListsDialog'))
                 window.dispatchEvent(new Event('shopping-selection-restored'));
@@ -2512,6 +2678,7 @@
         if (shop==='recipe-ingredients' || shop==='recipe-filter' || shop==='recipe-all' || shop==='recipe-selected') return toggleRecipeIngredients(el);
         if (shop==='ingredient-add') return addRecipeIngredient(el);
         if (shop==='repair-links') return reviewRecipeLinks(el);
+        if (shop==='unlink-recipe' || shop==='move-recipe-item') return changeRecipeLink(el);
         if (shop==='source-quantity' || shop==='link-recipe') return editSourceQuantity(el);
         if (shop==='recipe-selection-clear') return clearResetSelection(el);
         if (shop==='select-all-changes' && el.getAttribute('aria-disabled')!=='true') {
