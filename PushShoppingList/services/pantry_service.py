@@ -373,6 +373,9 @@ def save_pantry_inventory(
             if payload.revision != current.revision:
                 raise InventoryConflict("The inventory changed. Refresh and review your selection.")
         result = _write_inventory(normalized, inventory_path, user_id, guest_session_id, new_artifact_paths)
+        if not user_id and not guest_session_id:
+            from .budget_push import spending_changed
+            spending_changed()
         if isinstance(payload, PantryInventory):
             payload.revision = inventory_revision(normalized)
         return result
@@ -2829,7 +2832,7 @@ def update_receipt_history_status(receipt_id, status, added_count=0, metadata=No
 
 def save_receipt_history(payload):
     normalized = {"receipts": payload.get("receipts", [])}
-    return durable_runtime.save_json_document(
+    result = durable_runtime.save_json_document(
         normalized,
         lambda value: durable_runtime.atomic_write_json(
             PANTRY_RECEIPT_HISTORY_FILE, value
@@ -2839,6 +2842,9 @@ def save_receipt_history(payload):
         source_key="pantry_receipt_history",
         source_ref="pantry_receipt_history.json",
     )
+    from .budget_push import spending_changed
+    spending_changed()
+    return result
 
 
 def receipt_history_for_view(limit=8):

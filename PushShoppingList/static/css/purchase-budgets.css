@@ -103,3 +103,35 @@ html[data-public-auth-theme="dark"] .ph-root .spb-over { --spb-color:#ff9e89; }
     .spb-jump svg { width:17px; height:17px; }
     .spb-panel { scroll-margin-top:10px; }
 }
+
+/* A warning and an overage also have distinct text for non-color cues. */
+.ph-root .spb-near { --spb-color:#955900; }
+html[data-public-auth-theme="dark"] .ph-root .spb-near { --spb-color:#ffca73; }
+.ph-root .spb-meter:focus { outline:2px solid var(--spb-color); outline-offset:6px; border-radius:3px; }
+.ph-root .spb-title { column-gap:14px; }
+.spb-title>span { margin-right:auto; }
+.ph-root .spb-title .spb-alert-edit {
+    display:inline-flex; align-items:center; gap:6px;
+    background:none; border:0; padding:2px 0; font-size:.91rem; min-height:32px; color:var(--ph-green);
+}
+.ph-root .spb-alert-edit span { color:inherit; font-size:inherit; }
+.ph-root .spb-alert-edit:hover { background:transparent; color:var(--ph-green); text-decoration:underline; }
+.spb-alert-setting {
+    display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:6px 9px;
+    padding:14px 0; border-bottom:1px solid var(--ph-rule);
+}
+.spb-alert-setting label { display:flex; align-items:center; gap:7px; font-size:.99rem; font-weight:650; color:var(--ph-ink); }
+.spb-alert-setting svg { color:var(--ph-green); width:18px; height:18px; }
+.ph-root .spb-alert-setting select {
+    padding:8px 10px; min-height:42px; font-size:.98rem; color:var(--ph-ink);
+    border:1px solid var(--ph-control); background:var(--ph-bg); border-radius:8px; min-width:0;
+}
+.ph-root .spb-alert-setting p { grid-column:1/-1; font-size:.87rem; }
+html:not([data-budget-alerts-muted]) .spb-muted,html[data-budget-alerts-muted] .spb-enabled { display:none; }
+.ph-root .spb-alert-setting .spb-muted { font-weight:650; color:var(--ph-ink); }
+@media (max-width:390px) {
+    .ph-root .spb-alert-setting select { padding:6px; font-size:.9rem; }
+    .spb-alert-setting label { font-size:.93rem; }
+}
+
+.ph-root .spb-title .spb-phone { color:var(--ph-green); font-size:.91rem; font-weight:650; padding:6px 0; text-underline-offset:3px; }

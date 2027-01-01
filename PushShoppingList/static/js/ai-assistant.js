@@ -14,7 +14,13 @@
         atBottom = conversation.scrollHeight - conversation.clientHeight - conversation.scrollTop <= 2;
     });
     new ResizeObserver(() => {
-        if (atBottom && log.querySelector(".aa-select-all")) conversation.scrollTop = conversation.scrollHeight;
+        const actions = log.querySelector(".aa-select-all ~ .aa-options");
+        if (!actions) return;
+        // A reflow can fire a scroll event before this callback. Keep a partly
+        // clipped confirmation row reachable without jumping past an expanded list.
+        const rect = actions.getBoundingClientRect();
+        const edge = conversation.getBoundingClientRect().bottom;
+        if (atBottom || (rect.top < edge && rect.bottom > edge)) conversation.scrollTop = conversation.scrollHeight;
     }).observe(conversation);
     const toolbar = document.querySelector("[data-app-header]");
     if (toolbar) new ResizeObserver(() => {
@@ -111,9 +117,10 @@
             if (data instanceof FormData) options.body = data;
             else {
                 // Browsers cap keepalive bodies at 64 KiB. Upload photos immediately instead.
-                if (path === "/draft") options.keepalive = true;
                 options.headers["Content-Type"] = "application/json";
                 options.body = JSON.stringify(data);
+                if (path === "/draft" || path === "/trash-keeps" ||
+                    (path === "/trash-selection" && options.body.length < 60000)) options.keepalive = true;
             }
         }
         const response = await fetch(endpoint + path, options);
@@ -123,12 +130,13 @@
             const err = Error(result.error || "Could not complete this request. Please refresh.");
             err.status = response.status;
             if (response.status === 409 && result.draft) err.draft = result.draft;
+            if (response.status === 409 && result.selection) err.selection = result.selection;
             throw err;
         }
         return result;
     }
     const conflict = $("[data-draft-conflict]");
-    let draftTimer, writing, checking = false;
+    let draftTimer, writing, trashReview, checking = false;
     const previews = new WeakMap();
     async function previewPhoto(container, photo) {
         const image = container.querySelector("img"), name = container.querySelector("span");
@@ -255,9 +263,14 @@
         checking = true;
         try {
             const args = new URLSearchParams({chat:state.chat, profile:state.revision});
+            if (trashReview) args.set("review",trashReview.id);
             const result = await request("/draft?" + args);
             if (current !== state || busy || writing || panel.hidden || !conflict.hidden || recognition ||
                     state.draft !== draft || draftChanged()) return;
+            if (trashReview && result.selection === null) {
+                return run("Refreshing chat…", () => load(state.chat));
+            }
+            if (result.selection) trashReview?.refresh(result.selection);
             if (result.draft.version <= draft.version) {
                 if (attachment && !attachment.blob) setPhoto(draft.photo);
                 return;
@@ -274,6 +287,15 @@
     document.addEventListener("visibilitychange", () => document.hidden ? flushDraft() : refreshDraft());
     for (const event of ["focus","online","pageshow"]) window.addEventListener(event, refreshDraft);
     setInterval(refreshDraft, 5000);
+    // Pantry can use the assistant's account and CSRF checks even with the chat closed.
+    window.assistantTrashKeeps = {
+        read: () => request("/trash-keeps"),
+        async set(change) {
+            const result = await request("/trash-keeps", change);
+            if (trashReview) refreshDraft();
+            return result;
+        }
+    };
     function canSend() {
         return !busy && state && conflict.hidden && (attachment ? !!attachment.blob : !!input.value.trim());
     }
@@ -398,47 +420,105 @@
             container.append(row);
         }
     }
-    function trashChoices(box, rows, confirm, key) {
-        // Only store positions for this pending turn, never pantry data.
-        let saved;
-        try {
-            const indexes = JSON.parse(sessionStorage.getItem(key));
-            if (Array.isArray(indexes)) saved = new Set(indexes);
-        } catch { /* Selections still work without browser storage. */ }
+    function trashChoices(box, rows, confirm, turn) {
+        const scope = {chat:state.chat, profile:state.revision, id:turn.id};
+        const key = prefix + "trash." + turn.id;
+        let saved = turn.selection, saving = false, dirty = false;
         const header = element("label","","aa-select-all");
         const all = element("input"), count = element("small");
         all.type = "checkbox";
         all.setAttribute("aria-label","Select all expired items");
         count.setAttribute("aria-live","polite");
         header.append(all, "Select all", count);
-        box.append(header);
-        const checks = rows.map((row, index) => {
+        const status = element("small","","aa-selection-status");
+        status.setAttribute("role","status");
+        box.append(header, status);
+        const checks = rows.map(row => {
             const label = element("label","","aa-trash-choice");
             const check = element("input");
             check.type = "checkbox";
-            check.checked = !saved || saved.has(index);
             label.append(check, element("span",row.textContent));
             row.replaceChildren(label);
-            check.onchange = () => update(true);
+            check.onchange = edit;
             return check;
         });
         const selected = () => checks.flatMap((check, i) => check.checked ? [i] : []);
-        function update(persist) {
+        function update() {
             const indexes = selected();
             all.checked = indexes.length === checks.length;
             all.indeterminate = indexes.length > 0 && !all.checked;
             count.textContent = indexes.length + " of " + checks.length + " selected";
-            confirm.disabled = !indexes.length;
-            if (persist) {
-                try { sessionStorage.setItem(key, JSON.stringify(indexes)); } catch { /* Optional. */ }
+            confirm.disabled = !indexes.length || saving || dirty;
+        }
+        function show(indexes, message) {
+            const checked = new Set(indexes);
+            checks.forEach((check, i) => check.checked = checked.has(i));
+            status.textContent = message;
+            update();
+        }
+        function edit() {
+            dirty = true;
+            update();
+            save();
+        }
+        // Serialize rapid changes and coalesce any edits made during each save.
+        async function save() {
+            if (saving || !dirty) return;
+            saving = true;
+            status.textContent = "Saving selection…";
+            try {
+                while (dirty) {
+                    dirty = false;
+                    const result = await request("/trash-selection", {...scope, version:saved.version, selected:selected()});
+                    saved = result.selection;
+                }
+                status.textContent = "Selection saved";
+                window.pantryWorkspace?.refreshKeeps?.();
+            } catch (err) {
+                if (err.selection) {
+                    dirty = false;
+                    saved = err.selection;
+                    show(saved.selected, err.message);
+                } else {
+                    dirty = true;
+                    status.textContent = err.status === 409 ? err.message : "Selection not saved. Retrying…";
+                }
+            } finally {
+                saving = false;
+                update();
+                if (!dirty) {
+                    try { sessionStorage.removeItem(key); } catch { /* Optional. */ }
+                }
             }
         }
         all.onchange = () => {
             for (const check of checks) check.checked = all.checked;
-            update(true);
+            edit();
         };
-        update(false);
-        return selected;
+        const kept = rows.length - saved.selected.length;
+        const message = saved.remembered
+            ? "Left " + kept + (kept === 1 ? " item" : " items") + " unchecked from an earlier review."
+            : saved.version ? "Selection saved" : "";
+        show(saved.selected, message);
+        // Import this tab's older choices only before any device has saved the preview.
+        try {
+            const previous = JSON.parse(sessionStorage.getItem(key));
+            if (!saved.version && Array.isArray(previous)) {
+                show(previous, "");
+                edit();
+            }
+        } catch { /* Browser storage is optional. */ }
+        return {
+            id:turn.id,
+            decision: () => ({selected:selected(), selection_version:saved.version}),
+            refresh(next) {
+                if (saving) return;
+                if (dirty) return save();
+                if (next.version <= saved.version) return;
+                saved = next;
+                show(saved.selected,"Selection updated. Review the checked items before confirming.");
+            }
+        };
     }
     function preview(turn, answer) {
         const box = element("div","","aa-preview");
@@ -447,8 +527,7 @@
         box.append(element("strong",title),element("small","Shopping for " + turn.preview.profile));
         const rows = turn.preview.lines.map(line => element("li",line));
         const confirm = button(turn.preview.confirm || (turn.page === "support" ? "Send ticket" : "Confirm"), null,"aa-primary");
-        const key = prefix + "trash." + turn.id;
-        const selected = choosing ? trashChoices(box, rows, confirm, key) : null;
+        if (choosing) trashReview = trashChoices(box, rows, confirm, turn);
         const list = entries => {
             const ul = element("ul");
             for (const entry of entries) ul.append(entry);
@@ -466,10 +545,13 @@
         if (turn.state === "pending") {
             const decide = decision => run(decision === "confirm" ? "Applying changes…" : "Cancelling…", async () => {
                 const data = {id:turn.id, decision, today:today()};
-                if (selected && decision === "confirm") data.selected = selected();
-                const result = await request("/decision",data);
-                if (selected) {
-                    try { sessionStorage.removeItem(key); } catch { /* Optional. */ }
+                if (choosing && decision === "confirm") Object.assign(data, trashReview.decision());
+                let result;
+                try {
+                    result = await request("/decision",data);
+                } catch (err) {
+                    if (choosing && err.status === 409) await load(state.chat);
+                    throw err;
                 }
                 await load(state.chat);
                 if (result.applied) {
@@ -502,6 +584,7 @@
         $("[data-welcome]").hidden = !!state.turns.length;
         prompts();
         renderChats();
+        trashReview = null;
         log.replaceChildren();
         for (const turn of state.turns) {
             const question = element("div", turn.question, "aa-question");

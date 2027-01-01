@@ -601,7 +601,9 @@
             </div>
             ${servingControl(recipe,info)}
             <button type="button" class="shop-control" data-shop="remove-recipe" data-url="${escape(recipe.url)}"
-                title="Remove from shopping list" aria-label="Remove ${escape(recipe.label)} from current shopping list">${icon('trash')}</button>
+                title="Remove from shopping list" aria-label="Remove ${escape(recipe.label)} from current shopping list">
+                ${icon('trash')}<span>Remove recipe</span>
+            </button>
             <button type="button" class="shop-control" data-shop="recipe-ingredients" data-id="${escape(recipe.key)}"
                 ${summary?`aria-describedby="${id}-changes"`:''}
                 aria-controls="${id}" aria-expanded="${open}" aria-label="${label} for ${escape(recipe.label)}">
@@ -822,7 +824,12 @@
         for (const panel of host.querySelectorAll('.shop-recipe-ingredients')) {
             const recipe=panel.closest('li');
             if (filter || recipe.hidden || !panel.hidden || pendingResets.has(panel.dataset.url)) {
-                setRecipeView(recipe.querySelector('[data-shop=recipe-ingredients]'));
+                const toggle=recipe.querySelector('[data-shop=recipe-ingredients]');
+                const remove=recipe.querySelector('[data-shop=remove-recipe]');
+                // Keep a single remove action, with a full label beside Add ingredient in the review.
+                if (filter && filter!=='selected') panel.querySelector('.shop-recipe-actions').append(remove);
+                else if (remove.parentElement!==recipe) toggle.before(remove);
+                setRecipeView(toggle);
             }
         }
         const summary=cart.querySelector('.shop-category-review');
@@ -846,6 +853,11 @@
     }
     function rememberReviewFocus(trigger) {
         if (!recipeReview) return;
+        if (trigger.dataset.shop==='remove-recipe') {
+            const rows=trigger.closest('ul').querySelectorAll('li:not([hidden])');
+            recipeReview.focusAfterEdit={removedIndex:[...rows].indexOf(trigger.closest('li'))};
+            return;
+        }
         if (trigger.dataset.shop==='ingredient-add') {
             const panel=trigger.closest('.shop-recipe-ingredients');
             const before=new Set([...panel.querySelectorAll('[data-ingredient]')].map(row=>row.dataset.ingredient));
@@ -986,7 +998,12 @@
         if (focusAfterEdit) {
             // A removal can move a row to Removed or drop a shopping-only addition entirely.
             if (recipeReview) delete recipeReview.focusAfterEdit;
-            const {id,index,addedTo,before}=focusAfterEdit;
+            const {id,index,addedTo,before,removedIndex}=focusAfterEdit;
+            if (removedIndex!==undefined) {
+                const links=host.querySelectorAll('li:not([hidden]) .shop-recipe-title a');
+                (links[removedIndex] || links[removedIndex-1] || links[0])?.focus();
+                return;
+            }
             // Re-adding the last removed ingredient can close the category review.
             if (addedTo && recipeReview) {
                 const panel=[...host.querySelectorAll('li:not([hidden]) .shop-recipe-ingredients')]
@@ -1345,8 +1362,8 @@
         if (!saved) return refresh();
         if (request.operation==='quantity' || request.operation==='remove' || request.operation==='add') {
             retainSelectionsAfterEdit(request.url,request.version);
-            rememberReviewFocus(trigger);
         }
+        if (trigger) rememberReviewFocus(trigger);
         if (request.operation==='reset_selected') pendingResets.delete(request.url);
         if (request.operation==='reset_change_category') {
             for (const {url,version,changes} of request.recipes) {
@@ -1364,7 +1381,7 @@
         dialog('Remove from shopping list?',`
             <div class="shop-recipe-removal">
                 <strong>${escape(name)}</strong>
-                <p>Your saved recipe and scheduled meals will stay unchanged.</p>
+                <p>${recipeReview?'This removes the whole recipe from your shopping list, including ingredients outside this view. ':''}Your saved recipe and scheduled meals will stay unchanged.</p>
                 <div data-impact></div>
                 <p role="status">Checking ingredients…</p>
                 <div class="shop-flex">${btn('close','Cancel')}
@@ -1387,7 +1404,7 @@
         ].map(([label,items])=>items.length?`<p><b>${label} (${items.length})</b>${escape(items.join(', '))}</p>`:'').join('');
         status.textContent='';
         confirm.disabled=false;
-        confirm.onclick=()=>saveRecipeChange({...request,action:'recipe_remove_apply',token:review.token},status);
+        confirm.onclick=()=>saveRecipeChange({...request,action:'recipe_remove_apply',token:review.token},status,trigger);
     }
     function drawCart() {
         if (editor) return;
@@ -2096,8 +2113,8 @@
         window.PurchaseHistory({
             root:historyPage, esc:escape, recipeLabel, price,
             async load() {
-                const [{history,budgets}] = await Promise.all([api('history'), initialRefresh]);
-                return {groups:history, budgets, offers:state?.offers || []};
+                const [{history,budgets,spending}] = await Promise.all([api('history'), initialRefresh]);
+                return {groups:history, budgets, spending, offers:state?.offers || []};
             },
             saved(data, mode) {
                 if (mode==='cart') return window.shoppingWorkspace.selectionSaved(data);

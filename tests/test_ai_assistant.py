@@ -426,7 +426,7 @@ def test_image_and_ticket(chat):
     assert not read(client)["chats"]
 
 
-@pytest.mark.parametrize("scenario", ["main", "trash"])
+@pytest.mark.parametrize("scenario", ["main", "trash", "keeps"])
 def test_assistant_browser(chat, firebase_web_config_stub, scenario):
     client, calls = chat
     seed_pantry(client, date.today(), [
@@ -453,7 +453,7 @@ def test_assistant_browser(chat, firebase_web_config_stub, scenario):
         "scenario": scenario,
     }, timeout=300)
     assert result["errors"] == [], result["errors"][:3]
-    if scenario == "trash":
+    if scenario in {"trash", "keeps"}:
         assert not calls
     else:
         assert any(call["text"] == "Plan dinners and shop" for call in calls)
@@ -610,6 +610,241 @@ def test_trash_expired_rejects_invalid_selection_without_consuming_preview(chat)
     assert decide(client, turn, selected=[2,0]).json["applied"]
     lines = turn["preview"]["lines"]
     assert read(client, state["chat"])["turns"][-1]["preview"]["lines"] == [lines[0], lines[2]]
+
+
+def test_trash_selection_sync_conflicts_and_confirmation(chat):
+    client, calls = chat
+    seed_pantry(client, date(2026, 5, 4), [
+        dict(ingredient_name=name, expiration_date="2026-04-30") for name in ("Milk", "Eggs", "Bread")])
+    state = send(client, "Trash all expired items")
+    turn = state["turns"][-1]
+    phone = client.application.test_client()
+    with phone.session_transaction() as session:
+        session["user_id"] = "user-a"
+        session["admin_csrf"] = "second-device"
+    headers = {**HEADERS, "X-CSRF-Token":"second-device"}
+    scope = dict(chat=state["chat"], profile=state["revision"], id=turn["id"])
+    url = BASE+"/trash-selection"
+
+    def poll():
+        return phone.get(BASE+"/draft", headers=headers, query_string=dict(
+            chat=scope["chat"], profile=scope["profile"], review=turn["id"])).json["selection"]
+
+    assert poll() == turn["selection"] == dict(version=0, selected=[0,1,2])
+    first = client.post(url, headers=HEADERS, json=dict(scope, version=0, selected=[]))
+    assert first.json["selection"] == poll() == dict(version=1, selected=[])
+    assert read(client, scope["chat"])["turns"][-1]["selection"] == poll()
+    assert decide(client, turn, selected=[], selection_version=1).status_code == 400
+    stale = phone.post(url, headers=headers, json=dict(scope, version=0, selected=[0]))
+    assert stale.status_code == 409 and stale.json["selection"] == poll()
+    saved = phone.post(url, headers=headers, json=dict(scope, version=1, selected=[2,0]))
+    assert saved.json["selection"] == poll() == dict(version=2, selected=[0,2])
+    assert client.post(url, headers=HEADERS, json=dict(scope, version=1, selected=[0,2])).json == saved.json
+    for args in [dict(selected=[0,2], selection_version=0), dict(selected=[1], selection_version=2),
+                 dict(selected=[0,1,2]), dict(selected=[0,2], selection_version=True)]:
+        rejected = decide(client, turn, **args)
+        assert rejected.status_code == 409 and rejected.json["selection"] == poll()
+    assert not client.get("/sections/pantry?view=items").get_json()["trash"]
+    assert decide(client, turn, selected=[0,2], selection_version=2).json["applied"]
+    assert poll() is None
+    assert phone.post(url, headers=headers, json=dict(scope, version=2, selected=[1])).status_code == 409
+    assert [item["ingredient_name"] for item in client.get("/sections/pantry?view=items").json["items"]] == ["Eggs"]
+    assert not calls
+
+
+def test_trash_selection_is_private_and_expires_with_preview(chat, monkeypatch):
+    client, _ = chat
+    seed_pantry(client, date(2026, 5, 4), [dict(ingredient_name="Milk", expiration_date="2026-04-30")])
+    state = send(client, "Trash all expired items")
+    turn = state["turns"][-1]
+    url = BASE+"/trash-selection"
+    body = dict(chat=state["chat"], profile=state["revision"], id=turn["id"], version=0, selected=[])
+    assert client.post(url, json=body).status_code == 403
+    for changes in [dict(selected=[-1]), dict(selected=[0,0]), dict(selected=[True]), dict(selected=None),
+                    dict(selected=[1]), dict(version=True), dict(version=-1)]:
+        assert client.post(url, headers=HEADERS, json={**body, **changes}).status_code == 400
+    other = send(client, "Trash all expired items")
+    for changes in [dict(chat=other["chat"]), dict(profile="another profile"), dict(id="unknown")]:
+        assert client.post(url, headers=HEADERS, json={**body, **changes}).status_code == 409
+    assert client.post(url, headers=HEADERS, json=body).status_code == 200
+    assert read(client, other["chat"])["turns"][-1]["selection"] == dict(version=0, selected=[0])
+    with client.session_transaction() as session:
+        session["user_id"] = "user-b"
+    other_headers = {**HEADERS, "X-Viewer-User-Id":"user-b"}
+    assert client.post(url, headers=other_headers, json=body).status_code == 409
+    assert not client.get(BASE, headers=other_headers, query_string={"chat":state["chat"]}).json["turns"]
+    with client.session_transaction() as session:
+        session["user_id"] = "user-a"
+    assert decide(client, turn, "cancel").json["ok"]
+    assert client.post(url, headers=HEADERS, json=body).status_code == 409
+    assert "selection" not in read(client, state["chat"])["turns"][-1]
+    from PushShoppingList.routes import assistant_routes
+    monkeypatch.setattr(assistant_routes, "TTL", -1)
+    expired = dict(body, chat=other["chat"], id=other["turns"][-1]["id"])
+    assert client.post(url, headers=HEADERS, json=expired).status_code == 409
+    assert "selection" not in read(client, other["chat"])["turns"][-1]
+
+
+def save_trash_choices(client, state, selected, headers=HEADERS):
+    turn = state["turns"][-1]
+    response = client.post(BASE+"/trash-selection", headers=headers, json={
+        "id":turn["id"], "chat":state["chat"], "profile":state["revision"],
+        "version":turn["selection"]["version"], "selected":selected})
+    assert response.status_code == 200, response.data
+    return response.json["selection"]
+
+
+def test_pantry_keeps_sync_with_current_and_future_reviews(chat):
+    client, calls = chat
+    milk = dict(ingredient_name="Milk", expiration_date="2026-04-30")
+    seed_pantry(client, date(2026,5,4), [dict(milk, id="a"), dict(milk, id="b"), dict(milk, id="c")])
+    inventory = client.get("/sections/pantry?view=items").json
+    url = BASE + "/trash-keeps"
+    snapshot = client.get(url, headers=HEADERS).json
+    assert snapshot["kept"] == []
+    scope = dict(profile=snapshot["profile"], revision=inventory["revision"])
+
+    def toggle(key, keep):
+        response = client.post(url, headers=HEADERS, json=dict(scope, id=key, keep=keep))
+        assert response.status_code == 200, response.data
+        return response.json["kept"]
+
+    assert toggle("b", True) == ["b"]
+    assert not read(client)["chats"]
+    command = "Trash all expired items"
+    state = send(client, command)
+    turn = state["turns"][-1]
+    assert turn["selection"] == dict(version=1, selected=[0,2], remembered=True)
+    save_trash_choices(client, state, [2])
+    assert client.get(url, headers=HEADERS).json["kept"] == ["a", "b"]
+    assert toggle("c", True) == ["a","b","c"]
+    assert toggle("b", False) == ["a","c"]
+    assert toggle("b", False) == ["a","c"]  # Retrying the same change is safe.
+    poll = client.get(BASE+"/draft", headers=HEADERS, query_string=dict(
+        profile=scope["profile"], chat=state["chat"], review=turn["id"])).json["selection"]
+    assert poll == dict(version=4, selected=[1])
+    assert read(client, state["chat"])["turns"][-1]["selection"] == poll
+    assert decide(client, turn, selected=[2], selection_version=2).status_code == 409
+    assert client.get("/sections/pantry?view=items").json["revision"] == inventory["revision"]
+    assert decide(client, turn, "cancel").json["ok"]
+    assert send(client, command)["turns"][-1]["selection"]["selected"] == [1]
+    assert not client.get("/sections/pantry?view=items").json["trash"] and not calls
+
+
+def test_pantry_keeps_reject_stale_or_ineligible_edits_and_scope_to_profile(chat, monkeypatch):
+    client, _ = chat
+    today = date(2026,5,4)
+    milk = dict(id="milk", ingredient_name="Milk", expiration_date="2026-04-30")
+    eggs = dict(id="eggs", ingredient_name="Eggs", expiration_date="2026-05-05")
+    seed_pantry(client, today, [milk, eggs])
+    url = BASE + "/trash-keeps"
+    revision = client.get("/sections/pantry?view=items").json["revision"]
+    body = dict(profile=read(client)["revision"], revision=revision, id="milk", keep=True)
+    assert client.get(url).status_code == 403
+    assert client.post(url, json=body).status_code == 403
+    for invalid in (dict(id=1), dict(keep="false"), dict(keep=1)):
+        assert client.post(url, headers=HEADERS, json={**body, **invalid}).status_code == 400
+    for invalid in (dict(id="eggs"), dict(id="unknown"), dict(revision="stale")):
+        assert client.post(url, headers=HEADERS, json={**body, **invalid}).status_code == 409
+    assert client.get(url, headers=HEADERS).json["kept"] == []
+    assert client.post(url, headers=HEADERS, json=body).json["kept"] == ["milk"]
+    with monkeypatch.context() as scoped:
+        scoped.setattr(ai.workspace, "profile", lambda: ("Family", "other"))
+        assert client.get(url, headers=HEADERS).json == dict(profile="other", kept=[])
+        assert client.post(url, headers=HEADERS, json=body).status_code == 409
+    assert client.get(url, headers=HEADERS).json["kept"] == ["milk"]
+    seed_pantry(client, today, [dict(milk, expiration_date="2026-06-01"), eggs])
+    assert client.get(url, headers=HEADERS).json["kept"] == []
+    assert client.post(url, headers=HEADERS, json=body).status_code == 409
+
+
+def test_trash_choices_follow_batches_after_expiry_and_reordering(chat, monkeypatch):
+    from types import SimpleNamespace
+    from PushShoppingList.routes import assistant_routes
+
+    client, calls = chat
+    command = "Move all expired items to Trash"
+    milk = dict(ingredient_name="Milk", expiration_date="2026-05-02")
+    keep, other = dict(milk, id="keep"), dict(milk, id="other")
+    bread = dict(id="bread", ingredient_name="Bread", expiration_date="2026-05-04")
+    seed_pantry(client, date(2026,5,4), [keep, other, bread])
+    first = send(client, command)
+    original = first["turns"][-1]
+    save_trash_choices(client, first, [1])
+    now = original["created"] + assistant_routes.TTL + 1
+    monkeypatch.setattr(assistant_routes, "time", SimpleNamespace(time=lambda: now))
+    assert read(client, first["chat"])["turns"][-1]["state"] == "expired"
+    assert decide(client, original, selected=[1], selection_version=1).status_code == 409
+
+    # Two original entries look identical. Another lot has the same name and date.
+    seed_pantry(client, date(2026,5,5), [other, dict(milk, id="fresh"), keep, bread])
+    again = send(client, command, first["chat"])
+    turn = again["turns"][-1]
+    assert turn["state"] == "pending" and turn["id"] != original["id"]
+    assert turn["selection"] == dict(version=1, selected=[0,1,3], remembered=True)
+    assert "batch_ids" not in json.dumps(turn)
+    assert not client.get("/sections/pantry?view=items").json["trash"]
+    assert decide(client, turn, selected=[0,1,2,3], selection_version=0).status_code == 409
+    assert decide(client, turn, selected=[0,1,3], selection_version=1).json["applied"]
+    data = client.get("/sections/pantry?view=items").json
+    assert [row["id"] for row in data["items"]] == ["keep"]
+    assert len(data["trash"]) == 3
+    last = send(client, command)
+    assert last["turns"][-1]["selection"]["selected"] == []
+    assert not calls
+
+
+def test_trash_memory_survives_new_chat_and_rechecking_resets_it(chat, monkeypatch):
+    client, _ = chat
+    command = "Trash all expired items"
+    seed_pantry(client, date(2026,5,4), [
+        dict(ingredient_name=name, expiration_date="2026-04-30") for name in ("Milk", "Eggs")])
+    first = send(client, command)
+    older = send(client, command)
+    save_trash_choices(client, first, [])
+    assert decide(client, first["turns"][-1], "cancel").json["ok"]
+    with monkeypatch.context() as scoped:
+        scoped.setattr(ai.workspace, "profile", lambda: ("Other", "other-profile"))
+        assert send(client, command)["turns"][-1]["selection"]["selected"] == [0,1]
+    # A preview in a second chat cannot move items excluded since it opened.
+    assert decide(client, older["turns"][-1], selected=[0,1], selection_version=0).status_code == 409
+    phone = client.application.test_client()
+    with phone.session_transaction() as session:
+        session["user_id"] = "user-a"
+        session["admin_csrf"] = HEADERS["X-CSRF-Token"]
+    phone.set_cookie("ai_pantry_local_date", "2026-05-04")
+    again = send(phone, command)
+    assert again["turns"][-1]["selection"]["selected"] == []
+    save_trash_choices(phone, again, [0])
+    next_review = send(client, command, again["chat"])
+    assert next_review["turns"][-1]["selection"]["selected"] == [0]
+    save_trash_choices(client, next_review, [0,1])
+    assert send(phone, command)["turns"][-1]["selection"] == dict(version=0, selected=[0,1])
+    assert not client.get("/sections/pantry?view=items").json["trash"]
+
+
+@pytest.mark.parametrize("reordered", [False, True])
+def test_older_trash_selections_require_an_exact_batch_match(chat, monkeypatch, reordered):
+    from PushShoppingList.routes import assistant_routes
+
+    client, _ = chat
+    command = "Trash all expired items"
+    items = [dict(id=key, ingredient_name="Milk", expiration_date="2026-04-30") for key in ("a", "b")]
+    seed_pantry(client, date(2026,5,4), items)
+    # Simulate the older writer at the point where it persisted the proposal.
+    def old_preview(db, profile, action, revision):
+        action.pop("batch_ids")
+
+    with monkeypatch.context() as old:
+        old.setattr(assistant_routes, "_start_trash_review", old_preview)
+        previous = send(client, command)
+        save_trash_choices(client, previous, [1])
+    if reordered:
+        seed_pantry(client, date(2026,5,4), items[::-1])
+    new = send(client, command)
+    assert new["turns"][-1]["selection"]["selected"] == ([0,1] if reordered else [1])
+    save_trash_choices(client, new, [0,1])
+    assert send(client, command)["turns"][-1]["selection"]["selected"] == [0,1]
 
 
 def test_trash_expired_rechecks_snapshot_and_day(chat):

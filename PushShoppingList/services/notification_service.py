@@ -10,6 +10,7 @@ from PushShoppingList.services.storage_service import scoped_package_path
 
 
 CUSTOMER_TOPICS = {
+    "budget_alerts": ("Budget alerts", "When a monthly grocery or category budget is close to, at or over its limit."),
     "imports": ("Imports", "When a recipe or menu import finishes or needs attention."),
     "recipe_pdfs": ("Recipe PDFs", "When a shared recipe PDF is ready or needs attention."),
     "support_replies": ("Support replies", "When the support team replies to your ticket."),
@@ -117,12 +118,19 @@ def _read_positions():
     return positions
 
 
-def _shopping_events(uid):
+def _shopping_events(uid, *, budgets=True):
     from PushShoppingList.services.storage_service import active_user_id
     if active_user_id() != uid:
         return
     from PushShoppingList.services import meal_plan_service, product_selection_service, shopping_workspace
     read = _read_positions()
+    if budgets:
+        from . import budget_alerts
+        from PushShoppingList.routes.main_routes import request_local_calendar_date
+        for notice in budget_alerts.active(uid, request_local_calendar_date()):
+            notice["unread"] = notice["id"] not in read
+            yield notice, None, notice["id"]
+
     def event(category, target, stamp, title, subject, action):
         identity = shopping_workspace.key(uid, category, target, stamp)
         return (dict(id=identity, category=category, view="mine", topic=category, **target,
@@ -194,7 +202,8 @@ def _import_events(uid):
 def _events(payload, user):
     """Yield a public event and its private read target, scoped to this viewer."""
     uid = user["user_id"]
-    yield from _shopping_events(uid)
+    muted = payload.get("notification_mutes", {}).get(uid, [])
+    yield from _shopping_events(uid, budgets="budget_alerts" not in muted)
     yield from _pdf_events(uid)
     yield from _import_events(uid)
     staff = tickets.is_feedback_admin(user)
@@ -232,6 +241,7 @@ def inbox(user, *, state="all", view="", topic="", search="", limit=0):
     unread = [event for event in events if event["unread"]]
     result = {
         "viewer": user["user_id"],
+        "budget_alerts_muted": "budget_alerts" in payload.get("notification_mutes", {}).get(user["user_id"], []),
         "total": len(events),
         "unread_count": len(unread),
         "recent": events[:6],

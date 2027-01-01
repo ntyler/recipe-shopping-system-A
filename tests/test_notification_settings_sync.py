@@ -20,6 +20,11 @@ def test_notification_changes_are_partial_and_account_scoped(rules_app):
     accounts.update_notification_settings(
         "user-a", enabled=True, browser_subscription={"endpoint": "https://push.invalid/private"}
     )
+    code = desktop.get(url + "&phone_code=1")
+    assert code.status_code == 200 and code.mimetype == "image/png"
+    assert code.cache_control.private and code.cache_control.no_store
+    assert code.data.startswith(b"\x89PNG")
+    assert signed_in(rules_app, "user-b").get(url + "&phone_code=1").status_code == 403
     first = phone.get(url)
     assert first.status_code == 200
     assert first.cache_control.private and first.cache_control.no_store
@@ -31,6 +36,7 @@ def test_notification_changes_are_partial_and_account_scoped(rules_app):
     for bad in [{"enabled": "false"}, {"preferences": {"security_alerts": 1}},
                 {"preferences": {"unknown": True}}, {"preferences": []}]:
         assert phone.post(url, json=bad).status_code == 400
+    assert desktop.get(url + "&phone_code=1").status_code == 409
     current = phone.get(url).json["user"]
     assert current["notifications_enabled"] is False
     assert current["notification_preferences"] == {
@@ -51,6 +57,7 @@ def test_notification_changes_are_partial_and_account_scoped(rules_app):
 def test_notification_sync_between_browsers(rules_app, monkeypatch, firebase_web_config_stub):
     monkeypatch.setenv("OPENAI_API_KEY", "")
     monkeypatch.setattr(accounts, "WEB_PUSH_PUBLIC_KEY", "AQID")
+    monkeypatch.setattr(accounts, "generate_ntfy_topic", lambda: "shopping-user-sample-only-notifications-qa")
     accounts.update_notification_settings("user-a", enabled=True)
     cookie = signed_in(rules_app).get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
     scenario = Path(__file__).with_name("browser") / "notification_settings_sync.cjs"

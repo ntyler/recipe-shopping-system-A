@@ -52,11 +52,14 @@ def load_shopping_trips():
 
 
 def _save(payload):
-    return durable_runtime.save_json_document(
+    result = durable_runtime.save_json_document(
         payload, lambda value: durable_runtime.atomic_write_json(SHOPPING_TRIPS_FILE, value),
         domain="shopping", document_key="trips", source_key="shopping_trips",
         source_ref="shopping_trips.json",
     )
+    from .budget_push import spending_changed
+    spending_changed()
+    return result
 
 
 def _date(value):

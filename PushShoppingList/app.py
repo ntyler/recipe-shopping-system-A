@@ -533,6 +533,12 @@ def create_app(config=None):
             "is_guest_demo": guest,
         }
 
+    @app.teardown_request
+    def notify_budget_changes(error):
+        if getattr(g, "budget_spending_changed", False):
+            from PushShoppingList.services.budget_push import finish_request
+            finish_request(app, error)
+
     @app.after_request
     def add_local_reorder_cors_headers(response):
         origin = request.headers.get("Origin", "")

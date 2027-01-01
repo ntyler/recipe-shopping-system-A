@@ -23,8 +23,10 @@ const {cookie}=JSON.parse(fs.readFileSync(0,'utf8'));
         for (const width of [320,360,390,430,768,1024,1440,1920]) {
             await page.setViewportSize({width,height:844});
             await snap(name+'-'+width);
-            assert(await page.evaluate(()=>[...document.querySelectorAll('[data-price-root],.pc-tools,.pc-bar,.pc-dialog,.pc-dialog .pick-body')]
+            assert(await page.evaluate(()=>[...document.querySelectorAll('[data-price-root],.pc-main,.pc-tools,.pc-columns,.pc-row,.pc-bar,.pc-dialog,.pc-dialog .pick-body')]
                 .every(el=>el.scrollWidth<=el.clientWidth+1)),name+' overflow '+width);
+            assert.notEqual(await root.locator('aside').isVisible(),await root.locator('[data-pc=summary]').isVisible(),
+                'one comparison summary at '+width);
         }
         await page.setViewportSize({width:390,height:844});
     };
@@ -46,6 +48,19 @@ const {cookie}=JSON.parse(fs.readFileSync(0,'utf8'));
         await page.evaluate(t=>window.aiPantryTheme.setPreference(t),theme);
         await page.waitForFunction(t=>document.documentElement.dataset.publicAuthTheme===t,theme);
         const rice=rows.filter({has:page.getByText('Rice',{exact:true})}),pasta=rows.filter({has:page.getByText('Pasta',{exact:true})});
+        assert(await bar.isHidden());
+        assert.equal(await rice.locator('.pc-cost').innerText(),'$5.50');
+        assert.match(await rice.locator('.pc-store').innerText(),/Grocer/);
+        assert.equal(await rice.locator('.pc-save').innerText(),'Save $1.50');
+        await click('summary');
+        assert.equal(await modal.locator('.pc-total').innerText(),await root.locator('[data-summary] .pc-total').textContent());
+        await modal.getByRole('button',{name:'Done'}).click();
+        await root.locator('[data-filter]').selectOption('savings');
+        await root.locator('[data-sort]').selectOption('savings');
+        assert.equal(await rows.first().locator('.pc-save').innerText(),'Save $1.80');
+        assert.equal(await rows.count(),await rows.locator('.pc-save').count());
+        await root.locator('[data-sort]').selectOption('');
+        await root.locator('[data-filter]').selectOption('');
         await rice.evaluate(el=>el.scrollIntoView({block:'center'}));
         await snap('item');
         await hold(rice,true);

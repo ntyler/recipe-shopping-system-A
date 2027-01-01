@@ -184,16 +184,19 @@ def _receipt_matches(groups):
     return [receipt for receipt, _ in receipts]
 
 
-def for_display():
+def for_display(*, spending_only=False):
     """Enrich only the read model. Photos never affect line IDs or quantity review tokens."""
     stock = pantry.load_pantry_inventory()
-    groups = shop.history(stock)
+    groups = shop.history(stock, include_recipes=not spending_only)
     _receipt_matches(groups)
     index = _lot_index(stock)
-    recovered, variants = pantry.pantry_card_images(stock["items"])
+    if not spending_only:
+        recovered, variants = pantry.pantry_card_images(stock["items"])
     inferred_sections = {}
     for group in groups:
         for line in group["lines"]:
+            if spending_only and (line.get("purchase_price") in (None, "") or line.get("store_section")):
+                continue
             lots, _ = _matches(_product(line), index)
             if line.get("purchase_price") not in (None, "") and not line.get("store_section"):
                 # Old snapshots predate saved sections. Use the original lot when it still exists.
@@ -204,6 +207,8 @@ def for_display():
                         inferred_sections[name] = pantry.clean_pantry_store_section("", fallback_text=name)
                     section = inferred_sections[name]
                 line["store_section"] = section or line["category"]
+            if spending_only:
+                continue
             for lot in lots:
                 url = lot.get("image_url") or recovered.get(pantry.pantry_image_file_key(lot), "")
                 if url.startswith("/static/"):
@@ -218,7 +223,9 @@ def set_receipt_link(body):
     if not isinstance(link, bool) or not isinstance(source, str) or not isinstance(target, str):
         raise ValueError("Choose a receipt and a purchase.")
     with trips.SHOPPING_TRIPS_LOCK, pantry_receipts.HISTORY_LOCK:
-        receipts = _receipt_matches(shop.history())
+        from . import purchase_spending
+        groups = for_display(spending_only=True)
+        receipts = [g for g in groups if "matches" in g]
         receipt = next((r for r in receipts if r["group"] == source), None)
         if not receipt or target not in receipt["matches"] or receipt["linked_to"] != ("" if link else target):
             raise shop.Changed("This receipt or purchase changed. Refresh purchase history.")
@@ -232,7 +239,8 @@ def set_receipt_link(body):
                 else:
                     record.pop("linked_purchase_group", None)
                 pantry.save_receipt_history(document)
-                return dict(linked_to=target if link else "")
+                receipt["linked_to"] = target if link else ""
+                return dict(linked_to=receipt["linked_to"], spending=purchase_spending.records(groups))
         raise shop.Changed("Receipt no longer available.")
 
 

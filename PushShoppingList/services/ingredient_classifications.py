@@ -69,10 +69,10 @@ def _protected(row):
     return bool(row.get("store_section_user_confirmed") or row.get("store_section_source") == "recipe_override")
 
 
-def _review(db, owner, catalog):
+def _review(db, owner, catalog, *, selected=None):
     allowed = {s["key"] for s in catalog}
     masters = {r["id"]: dict(r) for r in db.execute(
-        """SELECT id, name, normalized_name, canonical_ingredient, store_section, store_section_user_confirmed,
+        """SELECT id, name, normalized_name, canonical_ingredient, sort_order, store_section, store_section_user_confirmed,
            store_section_source, store_section_rule, store_section_confidence, store_section_reason, classifier_version
            FROM ingredients WHERE user_id=? ORDER BY normalized_name""", (owner,))}
     refs = _references(db, owner)
@@ -83,12 +83,15 @@ def _review(db, owner, catalog):
     for record, uid, row, result, found in _lists(_records(), shopping.load_items()):
         if found.get("id") in masters:
             lists[found["id"]].append(dict(id=record["id"], name=record["name"], key=uid,
-                section=row.get("section", ""), protected=result["source"] in ("list", "recipe", "group"),
+                section=row.get("section", ""), protected=result["source"] in ("list", "recipe", "group")
+                or record.get("section_modes", {}).get(uid) == "automatic",
                 item=row["name"]))
     counts = dict(scanned=len(masters), sections=0, names=0, mismatches=0, duplicates=0,
                   review=0, protected=0)
     issues = {}
     for uid, row in masters.items():
+        if selected is not None and uid not in selected:
+            continue
         name, current = row["name"], row["store_section"]
         uses = refs[uid]
         locked = _protected(row)
@@ -107,7 +110,7 @@ def _review(db, owner, catalog):
         mismatch = current in allowed and current != "MISC" and (
             any(not _protected(r) and r["store_section"] != current for _, r in uses)
             or any(not r["protected"] and r["section"] != current for r in lists[uid]))
-        if not (suspicious or (not locked and (generic or strong)) or mismatch):
+        if selected is None and not (suspicious or (not locked and (generic or strong)) or mismatch):
             continue
         reason = []
         if suspicious:
@@ -133,7 +136,8 @@ def _review(db, owner, catalog):
             proposed_name=candidate, duplicate=duplicate, locked=locked, mismatch=mismatch,
             originals=[v for v in originals if v], recipes=sorted({r["recipe_id"] for _, r in uses}),
             lists=lists[uid], reason=" ".join(reason) or "No reliable section match. Choose a section.",
-            high=high, confidence=rule["confidence"] if proposed != current else 0)
+            high=high, confidence=rule["confidence"] if proposed != current else 0,
+            source=rule["source"])
     return dict(issues=list(issues.values()), counts=counts, sections=catalog,
                 revision=key(masters, refs, known, lists, catalog)), masters, refs
 
@@ -144,7 +148,8 @@ def _update(db, table, row, updates, changes):
         return
     # A later relink or confirmation must also invalidate an older receipt,
     # even if the selected section text itself is unchanged.
-    guard = {k: row[k] for k in ("ingredient_id", "option_id", "normalized_name", "store_section_user_confirmed")
+    guard = {k: row[k] for k in ("ingredient_id", "option_id", "normalized_name", "store_section_user_confirmed",
+                                 "store_section", "store_section_source")
              if k in row}
     before = {**guard, **{k: row[k] for k in values}}
     changes.append([table, row["id"], before, {**guard, **values}])
@@ -159,11 +164,11 @@ def _metadata(section, primary):
                 store_section_reason="Confirmed in Ingredient Master Data.", store_section_rule="master.user_exact")
 
 
-def _repair(db, owner, row, refs, section, new_name, links, changes):
+def _repair(db, owner, row, refs, section, new_name, links, changes, *, classification=None):
     previous = {norm(row["name"]), row["normalized_name"]}
     updates = {}
     if section and not (_protected(row) and row["store_section"] == section):
-        updates.update(_metadata(section, True))
+        updates.update(classification or _metadata(section, True))
     if new_name:
         updates.update(name=new_name, normalized_name=norm(new_name), canonical_ingredient=norm(new_name))
     _update(db, "ingredients", row, updates, changes)
@@ -172,6 +177,9 @@ def _repair(db, owner, row, refs, section, new_name, links, changes):
         edits = {}
         if section and not _protected(ref) and ref["store_section"] != section:
             edits.update(_metadata(section, False))
+            if classification:
+                edits.update(store_section_reason="Follows the reviewed ingredient section.",
+                             store_section_confidence=classification["store_section_confidence"])
         if new_name:
             if table == "recipe_ingredient_option_items" and ref["option_type"] == "original":
                 parents.add(ref["requirement_id"])
@@ -225,6 +233,14 @@ def restore(payload, direction):
         if db is None:
             raise Changed("The ingredient database is unavailable.")
         db.execute("BEGIN IMMEDIATE")
+        # Section moves append to the destination via SQLite triggers. Restore
+        # the reviewed order only if nobody has since reordered either group.
+        expected_order, restored_order = payload.get("orders", [{}, {}])
+        if undo:
+            expected_order, restored_order = restored_order, expected_order
+        for section, ids in expected_order.items():
+            if master._ingredient_section_order(db, owner, section) != ids:
+                raise Changed("Ingredient order changed after this review.")
         for table, uid, old, new in (reversed(payload["repairs"]) if undo else payload["repairs"]):
             if table == "label":
                 _label(db, owner, uid, not undo)
@@ -239,6 +255,9 @@ def restore(payload, direction):
             if not current or any(current[k] != v for k, v in expected.items()):
                 raise Changed("Ingredient data changed after the review. Refresh before retrying.")
             _update(db, table, dict(current), replacement, [])
+        for section, ids in restored_order.items():
+            db.executemany("UPDATE ingredients SET sort_order=? WHERE id=? AND user_id=? AND store_section=?",
+                           ((pos, uid, owner, section) for pos, uid in enumerate(ids)))
     return {}
 
 
@@ -333,6 +352,9 @@ def _item(body, catalog, owner, changes):
 def run(body):
     action = body.get("action")
     owner = master.scoped_recipe_user_id(None)
+    if action == "selection":
+        from . import ingredient_selection
+        return ingredient_selection.run(owner, body)
     if action not in ("preview", "apply", "item", "place"):
         raise ValueError("Invalid classification action.")
     changes = []

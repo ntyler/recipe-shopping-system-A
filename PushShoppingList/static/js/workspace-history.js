@@ -243,6 +243,7 @@
     async function refresh(target,result) {
         if (['pantry','planner'].includes(target.area)) window.dispatchEvent(new Event('pantry-updated'));
         if (target.area === 'classifications') {
+            try { localStorage.setItem("ingredient-master-data-version",String(Date.now())); } catch {}
             window.dispatchEvent(new Event('pantry-updated'));
             await window.MasterDataRegistryRefresh?.();
         } else if (target.area === 'shopping') {
@@ -392,6 +393,11 @@
                 }
                 if (area==='stores' && dest.pathname==='/api/stores/bulk-enabled')
                     toast('Store settings updated.', 'undo', ()=>moveAddition(id,'undo',key,area));
+                if (area==='classifications') {
+                    try { localStorage.setItem("ingredient-master-data-version",String(Date.now())); } catch {}
+                    if (find('.ig-dialog[open]'))
+                        toast('Ingredient sections updated.', 'undo', ()=>move('undo',1,{id}));
+                }
                 if (libraryCart) toast('Shopping cart updated','undo',()=>moveAddition(id));
                 else if (area==='shopping' || area==='planner') window.dispatchEvent(new Event('recipe-cart-changed'));
                 mayHaveHistory = true;

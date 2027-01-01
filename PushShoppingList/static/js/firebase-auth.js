@@ -539,9 +539,12 @@ function applyNotificationSettingsUser(panel, user) {
         return;
     }
 
+    const phoneChanged = panel.dataset.notificationTopic !== user.notification_topic ||
+        (panel.dataset.notificationsEnabled === "1") !== Boolean(user.notifications_enabled);
     panel.dataset.browserConnected = user.browser_push_connected ? "1" : "0";
     updatePushNotificationControls(panel, Boolean(user.notifications_enabled));
     updatePushNotificationTopicUi(panel, user);
+    if (phoneChanged) panel.dispatchEvent(new Event("phone:updated"));
     updatePushNotificationDevices(panel, user.notification_devices || []);
 
     const preferences = user.notification_preferences || {};
@@ -552,6 +555,7 @@ function applyNotificationSettingsUser(panel, user) {
             input.checked = input.defaultChecked = Boolean(preferences[key]);
         }
     });
+    for (const summary of spendingSummaries) summary.apply(user[summary.key]);
 }
 
 function updatePushNotificationTopicUi(panel, user) {
@@ -713,9 +717,9 @@ async function buildBrowserPushSubscription(panel) {
     };
 }
 
-async function notificationAccountRequest(path, options) {
+async function notificationAccountRequest(path, options, query = {}) {
     const viewer = document.body.dataset.userId;
-    const url = "/account/notifications" + path + "?viewer_user_id=" + encodeURIComponent(viewer);
+    const url = "/account/notifications" + path + "?" + new URLSearchParams({...query, viewer_user_id:viewer});
     const result = await backendJson(url, options);
     if (result.user && String(result.user.user_id) !== viewer) {
         throw new Error("Account changed. Reload Settings.");
@@ -753,6 +757,7 @@ async function saveNotificationSettings(panel, enabled = null, options = {}) {
     const preferences = collectNotificationPreferences(panel);
     const body = {};
     if (Object.keys(preferences).length) body.preferences = preferences;
+    for (const summary of spendingSummaries) body[summary.key] = summary.changes();
 
     if (typeof enabled === "boolean") {
         body.enabled = enabled;
@@ -788,6 +793,7 @@ async function saveNotificationSettings(panel, enabled = null, options = {}) {
         panel.querySelectorAll("[data-notification-preference]").forEach(input => {
             input.checked = input.defaultChecked;
         });
+        for (const summary of spendingSummaries) summary.reset();
         setPushNotificationsStatus(error.message, "error");
     } finally {
         setPushNotificationsBusy(panel, false);
@@ -832,19 +838,19 @@ async function subscribeCurrentDeviceToNtfy(panel) {
         const deepLink = String(result.deep_link || panel.dataset.ntfyDeepLink || "").trim();
         const historyUrl = String(result.history_url || panel.dataset.ntfyUrl || "").trim();
 
-        // Desktop browsers can subscribe on the web without a native ntfy handler.
-        if (deepLink && (deviceType !== "browser" || !historyUrl)) {
+        if (deviceType === "android" && deepLink) {
             window.location.href = deepLink;
-            window.setTimeout(() => {
-                if (historyUrl) {
-                    window.open(historyUrl, "_blank", "noopener,noreferrer");
-                }
-            }, 900);
+        } else if (deviceType === "iphone") {
+            const setup = panel.querySelector("[data-phone-setup]");
+            setup.open = true;
+            setup.scrollIntoView({block:"center"});
+            setPushNotificationsStatus("Copy your topic into ntfy, then allow notifications.");
+            return;
         } else if (historyUrl) {
             window.open(historyUrl, "_blank", "noopener,noreferrer");
+        } else {
+            throw new Error("Could not open the subscription. Please try again.");
         }
-
-        if (!deepLink && !historyUrl) throw new Error("Could not open the subscription. Please try again.");
         setPushNotificationsStatus("Finish subscribing on your device.");
     } catch (error) {
         setPushNotificationsStatus(error.message, "error");
@@ -854,12 +860,113 @@ async function subscribeCurrentDeviceToNtfy(panel) {
     }
 }
 
+let spendingSummaries = [];
+
+function bindSpendingSummary(panel, cadence) {
+    const section = panel.querySelector("[data-" + cadence + "-push]");
+    const get = key => section.querySelector("[data-" + cadence + "-" + key + "]");
+    const checkbox = section.querySelector("input");
+    const day = get("day"), hour = get("hour");
+    const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    const defaults = day ? {weekday:6, hour:18, timezone:deviceZone} : {hour:9, timezone:deviceZone};
+    const preview = section.querySelector(".summary-preview");
+    let saved, timeZone;
+    for (let i = 0; i < 24; i++) {
+        const label = new Date(2026, 0, 1, i).toLocaleTimeString([], {hour:"numeric", minute:"2-digit"});
+        hour.add(new Option(label, String(i)));
+    }
+    function closePreview() {
+        preview.hidden = true;
+        get("preview").setAttribute("aria-expanded", "false");
+        get("message").textContent = "";
+    }
+    function draw() {
+        get("schedule").hidden = !checkbox.checked;
+        get("zone").textContent = timeZone.replaceAll("_", " ");
+        get("local").hidden = timeZone === deviceZone;
+    }
+    function apply(schedule) {
+        saved = schedule || defaults;
+        if (timeZone !== saved.timezone) closePreview();
+        if (day) day.value = saved.weekday;
+        hour.value = saved.hour;
+        timeZone = saved.timezone;
+        draw();
+    }
+    function changes() {
+        const selection = {hour:Number(hour.value), timezone:timeZone};
+        if (day) selection.weekday = Number(day.value);
+        if (checkbox.checked && (!checkbox.defaultChecked ||
+            Object.keys(selection).some(key => selection[key] !== saved[key]))) {
+            return selection;
+        }
+    }
+    checkbox.addEventListener("change", draw);
+    get("local").addEventListener("click", () => {
+        timeZone = deviceZone;
+        closePreview();
+        draw();
+        hour.dispatchEvent(new Event("change"));
+    });
+    get("preview").addEventListener("click", async () => {
+        if (!preview.hidden) return closePreview();
+        const zone = timeZone;
+        preview.hidden = false;
+        get("preview").setAttribute("aria-expanded", "true");
+        get("message").textContent = "Calculating your summary…";
+        try {
+            const data = await notificationAccountRequest("", {cache:"no-store"}, {[cadence + "_preview"]:zone});
+            if (!preview.hidden && zone === timeZone) get("message").textContent = data.message;
+        } catch (error) {
+            get("message").textContent = error.message;
+        }
+    });
+    apply(JSON.parse(section.dataset.schedule));
+    return {key:cadence + "_spending_schedule", apply, changes, reset:() => apply(saved)};
+}
+
+function bindPhoneSetup(panel) {
+    const setup = panel.querySelector("[data-phone-setup]");
+    const code = setup.querySelector("[data-phone-code]");
+    const topic = setup.querySelector("[data-phone-topic]");
+    const copy = setup.querySelector("[data-phone-copy]");
+    setup.querySelector("[data-phone-test]").addEventListener("click", () => {
+        if (panel.getAttribute("aria-busy") !== "true") panel.querySelector("[data-push-notifications-test]").click();
+    });
+    const enabled = () => panel.dataset.notificationsEnabled === "1";
+    const update = () => {
+        topic.textContent = panel.dataset.notificationTopic || "";
+        code.hidden = true;
+        code.removeAttribute("src");
+        if (!enabled()) setup.open = false;
+        if (!setup.open || !topic.textContent) return;
+        const query = new URLSearchParams({viewer_user_id:document.body.dataset.userId, phone_code:"1"});
+        code.src = "/account/notifications?" + query;
+    };
+    code.onload = () => { code.hidden = !setup.open; };
+    setup.addEventListener("toggle", update);
+    panel.addEventListener("phone:updated", update);
+    copy.addEventListener("click", async () => {
+        if (!enabled() || !topic.textContent) return;
+        try {
+            await navigator.clipboard.writeText(topic.textContent);
+            setPushNotificationsStatus("Topic copied. Add it in ntfy on your phone.");
+        } catch {
+            const selection = window.getSelection();
+            selection.selectAllChildren(topic);
+            setPushNotificationsStatus("Copy the selected topic and add it in ntfy on your phone.", "pending");
+        }
+    });
+}
+
 function bindPushNotificationsPanel() {
     const panel = document.querySelector("[data-push-notifications-panel]");
 
     if (!panel || panel.dataset.notificationsBound) return;
     panel.dataset.notificationsBound = "1";
     updatePushNotificationControls(panel, panel.dataset.notificationsEnabled === "1");
+    spendingSummaries = ["weekly", "monthly"].map(cadence => bindSpendingSummary(panel, cadence));
+    bindPhoneSetup(panel);
     bindNotificationSync(panel);
     panel.addEventListener("notifications:show", () => checkLocalSubscription(panel));
     window.addEventListener("focus", () => checkLocalSubscription(panel));
@@ -957,7 +1064,7 @@ function bindPushNotificationsPanel() {
     document.addEventListener("visibilitychange", () => {
         if (document.hidden) flushPreferences();
     });
-    panel.querySelectorAll("[data-notification-preference]").forEach(input => {
+    panel.querySelectorAll("[data-notification-preference], .summary-schedule select").forEach(input => {
         input.addEventListener("change", () => {
             window.clearTimeout(preferenceSaveTimer);
             setPushNotificationsBusy(panel, true, true);

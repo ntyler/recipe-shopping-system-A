@@ -299,9 +299,9 @@
 
     <div class="planner-navigation">
     <div class="app-meal-planner-toolbar" aria-label="Meal planner week controls">
-        <a data-planner-week-link href="?meal_week={{ meal_plan.previous_week }}#mealPlannerPage" aria-label="Previous week">&larr;</a>
+        <a data-planner-week-link href="?meal_week={{ meal_plan.previous_week }}#mealPlannerPage" aria-label="Previous week">{{ shell.svg_icon("chevron-right") }}</a>
         <strong>{{ meal_plan.range_label }}</strong>
-        <a data-planner-week-link href="?meal_week={{ meal_plan.next_week }}#mealPlannerPage" aria-label="Next week">&rarr;</a>
+        <a data-planner-week-link href="?meal_week={{ meal_plan.next_week }}#mealPlannerPage" aria-label="Next week">{{ shell.svg_icon("chevron-right") }}</a>
         <a data-planner-week-link class="app-page-secondary-action" href="?meal_week={{ meal_plan.today_week }}#mealPlannerPage">Today</a>
         {% if planner_dynamic %}
         <button type="button" class="app-page-secondary-action" data-planner-select aria-pressed="false" aria-controls="plannerMealsPanel">
@@ -391,7 +391,7 @@
                                         {% if meal.edit_url %}
                                             <a href="{{ meal.edit_url }}" data-recipe-url="{{ meal.recipe_url }}" onclick="return openRecipeEditPageFromMenu(this, event)">{{ meal.recipe_name }}</a>
                                         {% else %}
-                                            <span>{{ meal.recipe_name }}</span>
+                                            <span class="planner-card-title">{{ meal.recipe_name }}</span>
                                         {% endif %}
                                         <button type="button" id="mealActionsTrigger{{ meal.id }}" class="app-meal-actions-toggle"
                                                 data-meal-card-actions-toggle data-menu-id="mealActions{{ meal.id }}"
@@ -454,21 +454,19 @@
             {% endif %}
         </div>
         <aside class="app-page-rail" aria-label="Meal plan overview">
-            <article class="app-page-rail-card app-page-metric-card">
-                <span class="app-page-rail-icon">{{ shell.app_icon("meal") }}</span>
+            <article class="app-page-rail-card">
                 <h3>Meal Plan Overview</h3>
-                <strong>{{ meal_plan.meal_count }}</strong>
-                <span>Meals Planned This Week</span>
-                <ul class="app-page-collection-breakdown">
-                    <li><span>Unique Recipes</span><strong>{{ meal_plan.unique_recipe_count }}</strong></li>
-                </ul>
+                <dl class="planner-counts">
+                    <div><dt>Meals this week</dt><dd>{{ meal_plan.meal_count }}</dd></div>
+                    <div><dt>Unique recipes</dt><dd>{{ meal_plan.unique_recipe_count }}</dd></div>
+                </dl>
             </article>
             <article class="app-page-rail-card">
                 <h3>Plan Actions</h3>
                 <ul class="app-page-link-list">
-                    <li><button type="button" class="meal-shopping-plan-action" data-plan-feature="grocery" onclick="return openMealPlanShopping('',this)">Shop this plan</button></li>
-                    <li><a href="{{ url_for('main_bp.index') if planner_document or planner_grid_only else '' }}#recipesPage" data-app-nav-link data-app-nav-action="app-page" data-app-page-target="recipesPage" data-app-nav-target="recipesPage">Browse Recipes</a></li>
-                    <li><a href="{{ url_for('main_bp.index') if planner_document or planner_grid_only else '' }}#shoppingListsPage" data-app-nav-link data-app-nav-action="app-page" data-app-page-target="shoppingListsPage" data-app-nav-target="shoppingListsPage">Open Shopping List</a></li>
+                    <li><button type="button" class="meal-shopping-plan-action" data-plan-feature="grocery" onclick="return openMealPlanShopping('',this)">{{ shell.svg_icon("shopping-cart-plus") }} Shop this plan</button></li>
+                    <li><a href="{{ url_for('main_bp.index') if planner_document or planner_grid_only else '' }}#recipesPage" data-app-nav-link data-app-nav-action="app-page" data-app-page-target="recipesPage" data-app-nav-target="recipesPage">{{ shell.svg_icon("recipes") }} Browse Recipes</a></li>
+                    <li><a href="{{ url_for('main_bp.index') if planner_document or planner_grid_only else '' }}#shoppingListsPage" data-app-nav-link data-app-nav-action="app-page" data-app-page-target="shoppingListsPage" data-app-nav-target="shoppingListsPage">{{ shell.svg_icon("clipboard-checklist") }} Open Shopping List</a></li>
                 </ul>
             </article>
             <article class="app-page-rail-card app-page-soft-card">
@@ -741,18 +739,71 @@
             <p>Compare package costs for the items on your shopping list.</p>
         </div>
         <div class="app-page-actions">
-            <button type="button" class="app-page-secondary-action" data-shop="browse">Browse saved products</button>
+            <button type="button" class="app-page-secondary-action" data-shop="browse">
+                {{ shell.svg_icon("shopping-cart") }} Browse saved products
+            </button>
             <a class="app-page-secondary-action"
                href="#shoppingViewsSection"
                data-app-nav-link
                data-app-nav-action="app-page"
                data-app-page-target="shoppingListsPage"
                data-app-nav-target="shoppingViewsSection"
-               data-app-nav-lazy-section="recipe-view">View Shopping List</a>
+               data-app-nav-lazy-section="recipe-view">{{ shell.svg_icon("clipboard-checklist") }} View Shopping List</a>
         </div>
     </div>
 
     <div data-price-root aria-busy="true">Loading shopping items…</div>
+    <template data-price-layout>
+        <div class="pc-main">
+            <div class="pc-head">
+                <h3 data-list-title></h3>
+                <small data-method></small>
+                <select aria-label="Currency" data-currency></select>
+            </div>
+            <section data-pc-scope hidden aria-label="Comparison stores"></section>
+            <div class="pc-tools">
+                <label class="pc-search">
+                    {{ shell.svg_icon("search") }}
+                    <input data-search type="search" aria-label="Search shopping items" placeholder="Search items or stores">
+                </label>
+                <div class="pc-filters">
+                    <select aria-label="Filter items" data-filter>
+                        <option value="">All items</option>
+                        <option value="buy">Need to buy</option>
+                        <option value="missing">Missing from pantry</option>
+                        <option value="partial">Partly covered</option>
+                        <option value="enough">In pantry</option>
+                        <option value="check">Check amount</option>
+                        <option value="savings">Potential savings</option>
+                        <option value="missing-price">Missing price</option>
+                        <option value="stale">Old or undated</option>
+                        <option value="unavailable">Unavailable offers</option>
+                        <option value="verify">Needs review</option>
+                    </select>
+                    <select aria-label="Sort items" data-sort>
+                        <option value="">By section</option>
+                        <option value="name">Name</option>
+                        <option value="savings">Most savings</option>
+                    </select>
+                </div>
+                <button type="button" data-pc="select">{{ shell.svg_icon("check") }} <span>Select</span></button>
+            </div>
+            <div class="pc-columns">
+                <span data-result role="status"></span>
+                <span>Store &amp; package</span>
+                <span>Best price</span>
+                <span>Savings</span>
+                <button type="button" data-pc="summary"><span></span>{{ shell.svg_icon("chevron-right") }}</button>
+            </div>
+            <div data-price-list></div>
+            <button type="button" data-pc="load" hidden>Show more</button>
+        </div>
+        <aside>
+            <div data-summary></div>
+            <small>Saved prices only. Select items to refresh or review offers.</small>
+            <button type="button" data-pc="reload">Reload list</button>
+        </aside>
+    </template>
 </section>
 
 {% set can_import_menus = current_user and current_user.is_admin %}
@@ -933,7 +984,7 @@
     <div class="app-page-heading-row">
         <div>
             <h2 data-workspace-title>Notifications</h2>
-            <p data-notice-confirmation role="status">Review ticket updates and choose which alerts appear in AI Pantry.</p>
+            <p data-notice-confirmation role="status">Review your updates and choose which alerts appear in AI Pantry.</p>
         </div>
         <div class="app-page-actions">
             {% if current_user and not is_guest_demo|default(false) %}
@@ -1025,7 +1076,7 @@
                 <p id="noticePreferencesHelp">Choose which new updates appear in your inbox and on the bell. Your history and push settings stay the same.</p>
             </header>
             <div class="notice-settings-body">
-                <fieldset data-notice-group="mine"><legend>My Tickets</legend></fieldset>
+                <fieldset data-notice-group="mine"><legend>My notifications</legend></fieldset>
                 <fieldset data-notice-group="admin" hidden><legend>Admin Ticket Queue</legend></fieldset>
                 <template>
                     <label class="notice-setting">

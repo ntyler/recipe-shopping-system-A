@@ -44,7 +44,7 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         overview.hidden=!showingSpend;
         if (showingSpend) {
             panes.hidden=notice.hidden=true;
-            return spending.open(buckets,store.value,month.value);
+            return spending.open(store.value,month.value);
         }
         trips.setAttribute('aria-label',mode==='prices'?'Products':'Shopping trips and receipts');
         get('.ph-return span').textContent=mode==='prices'?'All products':'All purchases';
@@ -362,6 +362,8 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
                     action:'purchase_receipt_link', receipt:id, purchase:current.group.group, link:!linked
                 });
                 group.linked_to=data.linked_to;
+                spending.update(data.spending);
+                document.dispatchEvent(new Event("notifications:changed"));
                 filter();
             } catch(e) {
                 error(e.message);
@@ -379,10 +381,13 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         try {
             const data=await load();
             offers=data.offers;
-            spending.init(data.budgets);
+            const openSpending=spending.init(data.budgets,data.spending);
             indexGroups(data.groups);
             for (const control of [search,store,month,...views]) control.disabled=false;
-            filter();
+            if (openSpending) {
+                switchView('spending');
+                spending.focusBudget();
+            } else filter();
         } catch(e) {
             notice.hidden=false;
             notice.innerHTML=`${esc(e.message)} ${button('retry','Try again')}`;

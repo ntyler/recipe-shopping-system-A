@@ -713,3 +713,105 @@
     #settingsFeedbackPanel :is(.feedback-form, .feedback-ticket) { padding: 12px; }
     #settingsFeedbackPanel .feedback-admin-form > * { grid-column: 1; }
 }
+
+/* Budget phone alerts share the account's ntfy subscription. */
+#accountPushNotificationsPanel .budget-push {
+    margin: 12px 0 6px;
+    border: 1px solid var(--app-border);
+    border-radius: var(--app-radius-md);
+    background: var(--app-surface-soft);
+    padding: 14px 16px;
+}
+#accountPushNotificationsPanel .budget-push label {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    text-transform: none;
+    letter-spacing: normal;
+    font-size: 16px;
+    font-weight: 650;
+    margin: 0 0 6px;
+    color: var(--app-text);
+    cursor: pointer;
+}
+#accountPushNotificationsPanel .budget-push summary {
+    color: var(--app-primary-hover);
+    font-weight: 650;
+    cursor: pointer;
+    margin-top: 6px;
+    padding: 6px 0;
+}
+.budget-push .phone-steps {
+    display: flex;
+    gap: 16px;
+    flex-wrap: wrap;
+    align-items: center;
+}
+.budget-push .phone-steps > div { flex: 1 1 310px; min-width: 0; }
+.budget-push ol { margin: 4px 0 10px; padding-left: 20px; line-height: 1.5; font-size: 14px; }
+.budget-push li + li { margin-top: 6px; }
+.budget-push .phone-topic { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+.budget-push .phone-topic code { flex-basis: 100%; overflow-wrap: anywhere; }
+.budget-push [data-phone-code] { border-radius: 6px; margin-inline: auto; image-rendering: pixelated; }
+[data-notifications-enabled="0"] [data-phone-setup],
+[data-notifications-enabled="1"] .phone-disabled,
+html:not([data-budget-alerts-muted]) .budget-push-muted { display: none; }
+#accountPushNotificationsPanel :is(.budget-push-muted, .phone-disabled) { margin-top: 8px; color: var(--app-text); font-weight: 600; }
+
+.budget-push .spending-summary {
+    margin-top: 14px;
+    padding: 12px 0 14px;
+    border-block: 1px solid var(--app-border);
+}
+.budget-push .spending-summary + .spending-summary { margin-top: 0; border-top: 0; }
+.budget-push .summary-schedule > span { font-size: 15px; font-weight: 600; }
+.spending-summary .summary-title, .spending-summary .summary-schedule:not([hidden]) {
+    display: flex;
+    align-items: center;
+    gap: 8px 12px;
+    flex-wrap: wrap;
+}
+#accountPushNotificationsPanel .summary-title label { margin: 0 auto 0 0; }
+#accountPushNotificationsPanel .summary-title button { flex: none; white-space: nowrap; min-height: 36px; padding: 6px 12px; }
+#accountPushNotificationsPanel .summary-help { margin-top: 6px; }
+.summary-schedule { margin-top: 12px; }
+#accountPushNotificationsPanel .summary-schedule select {
+    margin: 0;
+    width: auto;
+    min-width: 0;
+    max-width: 100%;
+    min-height: 42px;
+    padding: 7px 12px;
+    font-size: 15px;
+    color: var(--app-text);
+    border: 1px solid var(--app-border);
+    background-color: var(--app-surface);
+    border-radius: var(--app-radius-md);
+}
+.summary-schedule small { overflow-wrap: anywhere; }
+.summary-preview {
+    margin-top: 12px;
+    background: var(--app-surface);
+    padding: 14px 16px;
+    border-left: 3px solid var(--account-button);
+    border-radius: var(--app-radius-md);
+    overflow-wrap: anywhere;
+}
+.summary-preview strong { color: var(--app-primary-hover); font-size: 14px; }
+.summary-preview > div {
+    white-space: pre-line;
+    text-wrap: balance;
+    font-variant-numeric: tabular-nums;
+    color: var(--app-text);
+    font-size: 15px;
+    line-height: 1.6;
+    margin: 5px 0;
+}
+@media (max-width: 460px) {
+    .spending-summary .summary-title { flex-wrap: nowrap; gap: 6px; }
+    #accountPushNotificationsPanel .summary-title label { font-size: 15px; gap: 8px; }
+    #accountPushNotificationsPanel .summary-title button { padding-inline: 8px; font-size: 14px; }
+    .spending-summary .summary-schedule:not([hidden]) { display: grid; grid-template-columns: 1.15fr 1fr; gap: 8px; }
+    .summary-schedule :is(small,button) { grid-column: 1 / -1; }
+    #accountPushNotificationsPanel .summary-schedule select { width: 100%; padding-inline: 5px; font-size: 14px; }
+}

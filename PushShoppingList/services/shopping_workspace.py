@@ -185,7 +185,7 @@ def recipes():
     return result
 
 
-def history(inventory=None):
+def history(inventory=None, *, include_recipes=True):
     from PushShoppingList.services import pantry_service as pantry
     from PushShoppingList.services.recipe_edit_service import recipe_is_ai_inferred
     from PushShoppingList.services.recipe_ingredient_service import load_recipe_ingredients
@@ -196,11 +196,11 @@ def history(inventory=None):
     trips = [trip for trip in load_shopping_trips()["trips"] if trip["status"] == "completed"]
     # Keep the recipes and titles recorded on the trip even if its list has changed.
     keys = {normalize_recipe_url_key(s.get("recipe_url")) for trip in trips for s in trip.get("sources", [])} - {""}
-    outputs = load_saved_recipe_outputs(keys)
-    metadata = load_recipe_ingredients() if keys else {}
+    outputs = load_saved_recipe_outputs(keys) if include_recipes else {}
+    metadata = load_recipe_ingredients() if include_recipes and keys else {}
     for trip in trips:
         recipes = {}
-        for source in trip.get("sources", []):
+        for source in trip.get("sources", []) if include_recipes else ():
             name = source.get("recipe_name")
             if not name:
                 continue
@@ -208,13 +208,15 @@ def history(inventory=None):
             inferred = recipe_is_ai_inferred(outputs.get(uid, {})) or recipe_is_ai_inferred(metadata.get(uid, {}))
             recipes[uid or name] = dict(name=name, ai_inferred=inferred)
         records.append(dict(group=key("trip",trip["id"]),kind="trip",date=trip["date"], name=trip["list_name"], store=trip.get("store_label"),
+                            recorded_at=trip.get("updated_at") or trip.get("created_at"),
                             lines=trip.get("purchases", []), recipes=list(recipes.values())))
     from .purchase_history import receipt_lines, identify
     document = pantry.load_pantry_inventory() if inventory is None else inventory
     for operation,event in document.get("reconciliation", {}).get("events", {}).items():
         if event["kind"] == "purchase":
             records.append(dict(group=key("purchase", operation),kind="purchase",date=event["timestamp"][:10],
-                                name=event["title"],store=event.get("store",""), lines=event["lines"]))
+                                name=event["title"],store=event.get("store",""), lines=event["lines"],
+                                recorded_at=event["timestamp"]))
     receipts = receipt_lines(document)
     for receipt in pantry.load_receipt_history()["receipts"]:
         if receipt.get("status") not in ("added", "completed", "committed", "saved") and not receipt.get("added_count"):
@@ -230,7 +232,7 @@ def history(inventory=None):
                             file_type=info["filename"].rpartition(".")[-1].lower() if info["has_file"] else "",
                             linked_to=receipt.get("linked_purchase_group", ""),
                             text=receipt.get("pasted_text","") if info["has_text"] else "",
-                            total=info.get("receipt_total"), currency=info.get("currency_code")))
+                            recorded_at=info.get("created_at"), total=info.get("receipt_total"), currency=info.get("currency_code")))
     for record in records:
         identify(record)
     return sorted(records, key=lambda row: row["date"], reverse=True)

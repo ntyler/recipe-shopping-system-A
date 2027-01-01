@@ -6,6 +6,7 @@ window.masterEditor.mount(function () {
     window.masterEditor.onLeave(() => {
         delete window.MasterDataImageLightbox;
         delete window.MasterDataRegistryRefresh;
+        delete window.prepareIngredientSelection;
         delete window.MasterDataMerge;
     });
     const POLL_INTERVAL_MS = 700;
@@ -573,7 +574,9 @@ window.masterEditor.mount(function () {
         }
         filterForm.addEventListener("submit", (event) => {
             event.preventDefault();
-            window.location.assign(filterRedirectUrl(filterForm));
+            const url = filterRedirectUrl(filterForm);
+            filterForm.dispatchEvent(new CustomEvent("master-filter-submit", {detail:url}));
+            window.location.assign(url);
         });
     }
 
@@ -2151,7 +2154,7 @@ window.masterEditor.mount(function () {
                     const target = [...els.results.querySelectorAll('[role="option"]')]
                         .find(option => option.dataset.ingredientId === preferredId);
                     if (target) chooseMasterDataMergeTarget(target);
-                    else setMasterDataMergeError('The conflicting equipment is no longer available in these results. Reload the equipment list to check its current owner.');
+                    else setMasterDataMergeError('The selected record is no longer available in these results. Refresh the list and try again.');
                     delete els.dialog.dataset.preferredTargetId;
                 }
             } catch (error) {
@@ -2527,6 +2530,12 @@ window.masterEditor.mount(function () {
         window.masterTables?.refresh();
     }
 
+    // Never let a registry refresh reinsert an old inline editor over a batch edit.
+    window.prepareIngredientSelection = () => {
+        if (ingredientMutationPending || ingredientImagePending || ingredientDeletingRow ||
+            ingredientRowIsDirty(ingredientEditingRow)) return false;
+        return !ingredientEditingRow || cancelIngredientRow(ingredientEditingRow, {restoreFocus:false});
+    };
     // Equipment uses the same refreshed fragments and image decoration as Ingredient.
     window.MasterDataRegistryRefresh = refreshMasterDataRecordResults;
 

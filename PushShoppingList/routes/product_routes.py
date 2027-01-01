@@ -73,13 +73,15 @@ def shopping_workspace():
                     return jsonify(ok=False, error="This saved address is unavailable."), 404
             data = dict(home_address=addresses.load_home_address(), home_address_history=addresses.load_home_address_history())
         elif view == "history" or body and body.get("action") == "purchase_budget":
-            from PushShoppingList.services import grocery_budgets, purchase_history
+            from PushShoppingList.services import grocery_budgets, purchase_history, purchase_spending
             from PushShoppingList.routes.pantry_routes import pantry_local_day
             today = pantry_local_day()
             if body:
                 data = dict(budgets=grocery_budgets.save(body, today))
             else:
-                data = dict(history=purchase_history.for_display(), budgets=grocery_budgets.snapshot(today))
+                groups = purchase_history.for_display()
+                data = dict(history=groups, budgets=grocery_budgets.snapshot(today),
+                            spending=purchase_spending.records(groups))
         elif body and body.get("action") == "purchase_receipt_link":
             from PushShoppingList.services import purchase_history
             data = purchase_history.set_receipt_link(body)

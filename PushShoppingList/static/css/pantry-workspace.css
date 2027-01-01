@@ -150,6 +150,40 @@
     & .pw-filters:not(:empty) { margin-top: 8px; gap: 5px; }
     & .pw-filters button:not(:last-child) { color: var(--accent); background: var(--shop-selected); }
     & .pw-inventory { container-type: inline-size; }
+    & .pw-keeps {
+        display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px;
+        padding: 10px 12px; margin-top: 10px; border: var(--line); border-radius: 11px; background: var(--panel);
+    }
+    & .pw-keeps > div:first-child { flex: 1 1 190px; }
+    & .pw-keeps strong { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; font-size: 14px; }
+    & .pw-keeps svg, & [data-keep-count] { color: var(--accent); }
+    & [data-keep-count] { background: var(--shop-selected); padding: 2px 8px; font-size: 12px; border-radius: 20px; }
+    & .pw-keeps p { margin-top: 3px; font-size: 13px; }
+    & .pw-keeps button { font-size: 13px; padding: 6px 10px; }
+    & .pw-keep-error { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-basis: 100%; }
+    & .pw-keep { display: none; font-size: 13px; }
+    & .pw-keep[aria-disabled=true] { opacity: .65; cursor: wait; }
+    & .pw-keep[aria-pressed=true] svg:first-child, & .pw-keep[aria-pressed=false] svg:last-of-type { display: none; }
+    & .pw-keep svg { width: 16px; height: 16px; }
+    & .pw-has-keeps:not(.pw-selecting) {
+        & .pw-keep { display: inline-flex; }
+        & .pw-card { display: flex; flex-direction: column; }
+        & .pw-open { height: auto; flex: 1; }
+        &:not(.pw-list) .pw-open { border-radius: 11px 11px 0 0; }
+        &:not(.pw-list) .pw-keep { border-radius: 0 0 11px 11px; border-top: 0; }
+        &.pw-list .pw-card { flex-direction: row; align-items: center; padding-right: 50px; }
+        &.pw-list .pw-open { padding-right: 10px; min-width: 0; }
+        &.pw-list .pw-keep { padding-inline: 10px; }
+        @container (max-width: 439px) {
+            &.pw-list .pw-card { flex-wrap: wrap; padding: 0 0 10px; }
+            &.pw-list .pw-open { padding-right: 44px; flex: 1 0 100%; }
+            &.pw-list .pw-actions { top: 1px; }
+            &.pw-list .pw-keep { margin-left: 82px; }
+        }
+    }
+    @container (max-width: 354px) {
+        & .pw-keeps .pw-kept-filter { width: 100%; }
+    }
     & .pw-choices { margin-top: var(--gap); }
     & .pw-choices button { flex: 1 1 175px; }
     & .pw-output { padding: 16px; border: var(--line); border-radius: 11px; background: var(--panel); }

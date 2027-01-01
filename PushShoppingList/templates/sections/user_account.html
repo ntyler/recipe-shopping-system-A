@@ -811,8 +811,82 @@
 
             <fieldset class="notification-preferences">
                 <legend>Notification Preferences</legend>
+                <div class="budget-push">
+                    <label>
+                        <input type="checkbox" data-notification-preference="budget_alerts"
+                               aria-describedby="budgetPushHelp"
+                               {% if current_user.notification_preferences.budget_alerts %}checked{% endif %}>
+                        <span>Budget Alerts</span>
+                    </label>
+                    <p id="budgetPushHelp">Get a phone alert when you approach, reach or exceed a grocery or category limit. These alerts hide amounts and category names.</p>
+                    <p class="budget-push-muted">Budget alerts are muted in <a href="#notificationsPage">Notification Preferences</a>. Turn them back on to receive pushes.</p>
+                    {% for cadence in ("weekly", "monthly") %}
+                    {% set key = cadence ~ "_spending" %}
+                    {% set monthly = cadence == "monthly" %}
+                    <section class="spending-summary {{ cadence }}-push" data-{{ cadence }}-push
+                             data-schedule='{{ current_user[key ~ "_schedule"]|default(none)|tojson }}'>
+                        <div class="summary-title">
+                            <label>
+                                <input type="checkbox" data-notification-preference="{{ key }}"
+                                       aria-describedby="{{ cadence }}PushHelp"
+                                       {% if current_user.notification_preferences[key] %}checked{% endif %}>
+                                <span>{{ cadence|capitalize }} spending summary</span>
+                            </label>
+                            <button type="button" class="secondary" data-{{ cadence }}-preview
+                                    aria-label="Preview {{ cadence }} spending summary"
+                                    aria-expanded="false" aria-controls="{{ cadence }}Preview">Preview</button>
+                        </div>
+                        <p id="{{ cadence }}PushHelp" class="summary-help">
+                            {% if monthly %}
+                            Compare last month with the month before, see your top three categories and check your budget. Amounts and category names go through ntfy and may appear on your lock screen.
+                            {% else %}
+                            See what you spent in the last 7 days, your monthly balance and whether you’re on track. Amounts go through ntfy and may appear on your lock screen.
+                            {% endif %}
+                        </p>
+                        <div class="summary-schedule" data-{{ cadence }}-schedule hidden>
+                            {% if monthly %}
+                            <span>1st of each month</span>
+                            {% else %}
+                            <select data-weekly-day aria-label="Summary day">
+                                {% for day in ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday") %}
+                                    <option value="{{ loop.index0 }}">{{ day }}</option>
+                                {% endfor %}
+                            </select>
+                            {% endif %}
+                            <select data-{{ cadence }}-hour aria-label="{{ cadence|capitalize }} summary time"></select>
+                            <small data-{{ cadence }}-zone></small>
+                            <button type="button" class="secondary" data-{{ cadence }}-local hidden>Use device time zone</button>
+                        </div>
+                        <div id="{{ cadence }}Preview" class="summary-preview" role="status" hidden>
+                            <strong>{{ "Last full month" if monthly else "Preview as of today" }}</strong>
+                            <div data-{{ cadence }}-message></div>
+                            {% if not monthly %}<small>Projection uses average daily spending so far this month.</small>{% endif %}
+                        </div>
+                    </section>
+                    {% endfor %}
+                    <details data-phone-setup>
+                        <summary>Connect your phone</summary>
+                        <div class="phone-steps">
+                            <div>
+                                <ol>
+                                    <li>Install <a href="https://docs.ntfy.sh/subscribe/phone/" target="_blank" rel="noopener noreferrer">ntfy</a> on your phone and allow notifications.</li>
+                                    <li>Copy the topic below or scan the code with your camera. In ntfy, subscribe to the topic on <strong>ntfy.sh</strong>.</li>
+                                    <li>Send a test to confirm alerts reach your phone.</li>
+                                </ol>
+                                <div class="phone-topic">
+                                    <code data-phone-topic>{{ current_user.notification_topic }}</code>
+                                    <button type="button" class="secondary" data-phone-copy>Copy topic</button>
+                                    <button type="button" data-phone-test>Send test</button>
+                                </div>
+                                <small>Keep this code private. Anyone with the topic can read its notifications.</small>
+                            </div>
+                            <img data-phone-code width="148" height="148" alt="Scan to copy your private ntfy topic" hidden>
+                        </div>
+                    </details>
+                    <p class="phone-disabled">Enable notifications above to connect your phone.</p>
+                </div>
                 <div class="notification-options">
-                    {% for preference in current_user.notification_preference_options %}
+                    {% for preference in current_user.notification_preference_options if preference.key not in ("budget_alerts", "weekly_spending", "monthly_spending") %}
                         <label>
                             <input type="checkbox" data-notification-preference="{{ preference.key }}"
                                    {% if preference.enabled %}checked{% endif %}>

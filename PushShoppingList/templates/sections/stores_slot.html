@@ -19,51 +19,58 @@ href="{{ '/' if stores_route else '' }}#storeOptionsSection"
     <div class="app-page-layout">
         <div class="app-page-main-column">
             <section class="app-page-table-card" aria-label="Saved stores">
-                <div class="app-page-stat-strip">
-                    <article><strong data-store-count>—</strong><span>Saved stores</span></article>
-                    <article><strong data-store-enabled>—</strong><span>Enabled</span></article>
-                    <article><strong data-saved-location-count>—</strong><span>Saved addresses</span></article>
-                </div>
                 <div class="stores-toolbar">
-                    <input type="search" placeholder="Search stores" aria-label="Search stores" maxlength="200" autocomplete="off">
-                    <select aria-label="Filter stores" data-store-filter>
-                        <option value="all">All stores</option>
-                        <option value="enabled">Enabled</option>
-                        <option value="disabled">Disabled</option>
-                        <option value="with">With location</option>
-                        <option value="without">No location</option>
-                    </select>
-                    <select aria-label="Sort stores" data-store-sort>
-                        <option value="saved">Saved order</option>
-                        <option value="az">Name A–Z</option>
-                        <option value="za">Name Z–A</option>
-                        <option value="enabled">Enabled first</option>
-                        <option value="nearest">Nearest first</option>
-                    </select>
+                    <div class="stores-search">
+                        {{ shell.svg_icon("search") }}
+                        <input type="search" placeholder="Search stores" aria-label="Search stores" maxlength="200" autocomplete="off">
+                    </div>
+                    <div class="stores-filters">
+                        <select aria-label="Filter stores" data-store-filter>
+                            <option value="all">All stores</option>
+                            <option value="enabled">Enabled</option>
+                            <option value="disabled">Disabled</option>
+                            <option value="with">With location</option>
+                            <option value="without">No location</option>
+                        </select>
+                        <select aria-label="Sort stores" data-store-sort>
+                            <option value="saved">Saved order</option>
+                            <option value="az">Name A–Z</option>
+                            <option value="za">Name Z–A</option>
+                            <option value="enabled">Enabled first</option>
+                            <option value="nearest">Nearest first</option>
+                        </select>
+                    </div>
+                    <button type="button" data-store-select aria-pressed="false" disabled>{{ shell.svg_icon("check") }} Select</button>
                 </div>
                 <div class="stores-progress">
-                    <span role="status" data-store-status>Loading stores…</span>
-                    <button type="button" data-store-select aria-pressed="false" disabled>Select</button>
-                    <button type="button" data-store-action="clear" hidden>Reset</button>
-                    <button type="button" data-store-action="retry" hidden>Retry</button>
+                    <div class="stores-results">
+                        <span role="status" data-store-status>Loading stores…</span>
+                        <button type="button" data-store-action="clear" hidden>Reset</button>
+                        <button type="button" data-store-action="retry" hidden>Retry</button>
+                    </div>
+                    <span>Status</span>
+                    <span>Locations</span>
+                    <span>Actions</span>
                 </div>
                 <div data-store-error role="alert"></div>
                 <div class="stores-list" role="list" aria-label="Stores"></div>
             </section>
         </div>
         <aside class="app-page-rail" aria-label="Store summary">
-            <article class="app-page-rail-card app-page-metric-card">
-                <span class="app-page-rail-icon">{{ shell.app_icon("stores") }}</span>
+            <article class="app-page-rail-card stores-summary">
                 <h3>Store Summary</h3>
-                <strong data-store-enabled>—</strong>
-                <span>Stores Enabled</span>
+                <dl>
+                    <div><dt>Saved stores</dt><dd data-store-count>—</dd></div>
+                    <div><dt>Enabled</dt><dd data-store-enabled>—</dd></div>
+                    <div><dt>Saved addresses</dt><dd data-saved-location-count>—</dd></div>
+                </dl>
             </article>
             <article class="app-page-rail-card">
                 <h3>Tips &amp; Tools</h3>
                 <ul class="app-page-link-list">
-                    <li><button type="button" data-shop="browse">Browse saved products</button></li>
-                    <li><a href="{{ '/' if stores_route else '' }}#priceComparisonPage" {% if not stores_route %}data-app-nav-link data-app-nav-action="app-page" data-app-page-target="priceComparisonPage" data-app-nav-target="priceComparisonPage"{% endif %}>Compare prices</a></li>
-                    <li><a {{ store_settings_link() }}>Store link settings</a></li>
+                    <li><button type="button" data-shop="browse">{{ shell.svg_icon("shopping-cart") }} Browse saved products</button></li>
+                    <li><a href="{{ '/' if stores_route else '' }}#priceComparisonPage" {% if not stores_route %}data-app-nav-link data-app-nav-action="app-page" data-app-page-target="priceComparisonPage" data-app-nav-target="priceComparisonPage"{% endif %}>{{ shell.svg_icon("price") }} Compare prices</a></li>
+                    <li><a {{ store_settings_link() }}>{{ shell.svg_icon("settings") }} Store link settings</a></li>
                 </ul>
             </article>
         </aside>
@@ -77,7 +84,7 @@ href="{{ '/' if stores_route else '' }}#storeOptionsSection"
             <label>Store name<input name="store_label" required maxlength="160" autocomplete="off"></label>
             <label>Search URL<input name="store_url" type="url" placeholder="https://" autocomplete="off"></label>
             <label>Store selector URL<input name="urlStoreSelector" type="url" placeholder="https://" autocomplete="off"></label>
-            <a {{ store_settings_link() }}>Store login and location settings</a>
+            <a {{ store_settings_link() }}>{{ shell.svg_icon("settings") }} Store login and location settings</a>
             <div role="alert"></div>
             <div class="stores-actions">
                 <button type="button" data-store-action="delete">Remove</button>

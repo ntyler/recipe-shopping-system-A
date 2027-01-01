@@ -991,10 +991,35 @@ def update_notification_settings_route():
         user = current_public_user()
         if not user:
             return jsonify(success=False, errors=["Sign in to manage notifications."]), 401
+        if "weekly_preview" in request.args or "monthly_preview" in request.args:
+            from PushShoppingList.services import spending_summaries as summaries
+            if "monthly_preview" in request.args:
+                report, timezone_name = summaries.monthly_spending, request.args["monthly_preview"]
+            else:
+                report, timezone_name = summaries.weekly_spending, request.args["weekly_preview"]
+            try:
+                zone = summaries.zone(timezone_name)
+            except ValueError as exc:
+                return jsonify(success=False, errors=[str(exc)]), 400
+            text = report.build(datetime.now(zone).date())
+            return jsonify(success=True, title=report.TITLE, message=text), 200, {
+                "Cache-Control": "private, no-store"}
+        if request.args.get("phone_code") == "1":
+            # The topic grants access to the account's notification stream. Never
+            # put it in an image URL, a public asset cache or a third-party QR API.
+            from io import BytesIO
+            import qrcode
+
+            if not user["notifications_enabled"] or not user["notification_topic"]:
+                return jsonify(success=False, errors=["Enable notifications first."]), 409
+            image = BytesIO()
+            qrcode.make(user["notification_topic"]).save(image, format="PNG")
+            return image.getvalue(), 200, {"Content-Type": "image/png", "Cache-Control": "private, no-store",
+                                           "Cross-Origin-Resource-Policy": "same-origin"}
         fields = (
             "user_id", "notifications_enabled", "notification_preferences", "notification_devices",
             "browser_push_connected", "notification_topic", "ntfy_url", "ntfy_deep_link",
-            "last_test_notification_label",
+            "last_test_notification_label", "weekly_spending_schedule", "monthly_spending_schedule",
         )
         return jsonify(success=True, user={key: user[key] for key in fields}), 200, {"Cache-Control": "private, no-store"}
 
@@ -1005,6 +1030,8 @@ def update_notification_settings_route():
         session.get("user_id"),
         enabled=payload.get("enabled"),
         preferences=payload.get("preferences"),
+        weekly_schedule=payload.get("weekly_spending_schedule"),
+        monthly_schedule=payload.get("monthly_spending_schedule"),
         browser_subscription=payload.get("browser_push_subscription") if isinstance(payload.get("browser_push_subscription"), dict) else None,
         browser_permission=payload.get("browser_permission") if "browser_permission" in payload else None,
         device_info=payload.get("device") if isinstance(payload.get("device"), dict) else None,

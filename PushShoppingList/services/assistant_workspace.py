@@ -242,14 +242,20 @@ def _trash_title(count):
     return f"Move {count} expired item{'s' if count != 1 else ''} to Trash"
 
 
-def selected_trash_preview(preview, selected):
+def trash_indexes(preview, selected):
     """Only accept positions in the saved preview, never client-supplied lots or quantities."""
     lines = preview["lines"]
-    if (not isinstance(selected, list) or not 0 < len(selected) <= len(lines)
+    if (not isinstance(selected, list) or len(selected) > len(lines)
             or any(type(i) is not int or not 0 <= i < len(lines) for i in selected)
             or len(set(selected)) != len(selected)):
+        raise ValueError("Choose items from this preview. Refresh if the list has changed.")
+    return sorted(selected)
+
+
+def selected_trash_preview(preview, selected):
+    if not selected:
         raise ValueError("Select at least one item from this preview. Refresh if the list has changed.")
-    return dict(preview, title=_trash_title(len(selected)), lines=[lines[i] for i in sorted(selected)])
+    return dict(preview, title=_trash_title(len(selected)), lines=[preview["lines"][i] for i in selected])
 
 
 def change(action, today, seed, *, expected=None):
@@ -315,7 +321,11 @@ def _change(kind, action, today, seed, expected):
         if not removal:
             raise ValueError("There are no expired items in your Pantry to move to Trash.")
         # Bind confirmation to this exact inventory, local day and set of lots.
-        source = [before.revision, today.isoformat(), [row["id"] for row in removal]]
+        batch_ids = [row["id"] for row in removal]
+        source = [before.revision, today.isoformat(), batch_ids]
+        if expected is None:
+            # Keep the ordered mapping on the server. The browser only selects row positions.
+            action["batch_ids"] = batch_ids
         title = _trash_title(len(removal))
         lines = []
         for row in removal:

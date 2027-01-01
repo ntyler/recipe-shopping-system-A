@@ -8,66 +8,152 @@
     font-size: 11px;
     font-weight: 600;
 }
+/* The planner can also share its viewport with the shopping drawer. */
+#mealPlannerPage {
+    container: planner / inline-size;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+}
+#mealPlannerPage .app-page-heading-row {
+    align-items: center;
+    margin: 0;
+    gap: 10px;
+}
+#mealPlannerPage [data-planner-title] {
+    text-align: left;
+    font-size: clamp(25px, 2.2vw, 34px);
+    font-weight: 750;
+    letter-spacing: -.03em;
+}
+#mealPlannerPage [data-planner-description] {
+    margin: 5px 0 0;
+    color: var(--app-muted);
+    font-size: 14px;
+    font-weight: 450;
+    text-align: left;
+}
+#mealPlannerPage .app-page-actions { flex: none; }
+#mealPlannerPage .app-page-actions button {
+    min-height: 44px;
+    font-size: 14px;
+    border-radius: 9px;
+}
 #mealPlannerPage .planner-navigation {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
     align-items: center;
     gap: 8px 12px;
     position: sticky;
     top: 0;
     z-index: 5;
     background: var(--app-bg);
-    padding-block: 6px 0;
-    margin-bottom: 12px;
+    padding-block: 4px;
 }
-#mealPlannerPage .app-meal-planner-toolbar {
+#mealPlannerPage .app-meal-planner-toolbar,
+#mealPlannerPage .planner-display {
     display: flex;
     align-items: center;
     gap: 6px;
     margin: 0;
 }
-#mealPlannerPage .app-meal-planner-toolbar a {
+#mealPlannerPage .app-meal-planner-toolbar :is(a, button),
+#mealPlannerPage .planner-display select {
     display: inline-flex;
     justify-content: center;
     align-items: center;
-    text-decoration: none;
-    min-height: 40px;
-    min-width: 40px;
-    border: 1px solid var(--app-border);
-    border-radius: 8px;
-    color: var(--app-text);
-    font-size: 17px;
-}
-#mealPlannerPage .app-meal-planner-toolbar .app-page-secondary-action {
-    padding-inline: 12px;
+    gap: 6px;
+    width: auto;
+    min-height: 44px;
+    min-width: 44px;
+    margin: 0;
+    padding: 6px 10px;
+    border: var(--shop-line);
+    border-radius: 9px;
+    color: var(--app-text-strong);
+    background-color: var(--shop-control-bg);
     font-size: 14px;
+    font-weight: 600;
+    text-decoration: none;
 }
+#mealPlannerPage .app-meal-planner-toolbar svg { width: 17px; height: 17px; }
+#mealPlannerPage .app-meal-planner-toolbar a:first-child svg { transform: rotate(180deg); }
 #mealPlannerPage .app-meal-planner-toolbar strong {
     text-align: center;
-    min-width: 185px;
+    min-width: 162px;
     font-size: 15px;
+    line-height: 1.3;
 }
 #mealPlannerPage .planner-display {
-    display: flex;
-    align-items: center;
     gap: 8px;
-    margin: 0;
     color: var(--app-muted);
     font-size: 13px;
 }
-#mealPlannerPage .planner-display select {
-    width: auto;
-    min-height: 40px;
-    font-size: 14px;
-    color: var(--app-text);
-    background-color: var(--app-surface);
-    border: 1px solid var(--app-border);
-    border-radius: 8px;
-    padding-inline: 10px;
-}
+#mealPlannerPage .planner-display select { font-weight: 500; }
 #mealPlannerPage .planner-view-tabs {
-    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0;
     margin: 0;
+    width: clamp(300px, 28cqi, 420px);
+    background: var(--shop-panel);
+    border: var(--shop-line);
+    border-radius: 10px;
+    overflow: hidden;
+}
+#mealPlannerPage .planner-view-tabs > button {
+    margin: 0;
+    padding: 6px;
+    min-height: 44px;
+    font-size: 14px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+}
+#mealPlannerPage .planner-navigation :is(a,button,select):hover,
+#mealPlannerPage .planner-extend:hover {
+    background-color: var(--shop-control-hover);
+    color: var(--app-text-strong);
+}
+#mealPlannerPage .planner-navigation button:is([aria-selected=true],[aria-pressed=true]) {
+    background: var(--shop-selected);
+    color: var(--shop-accent);
+}
+#mealPlannerPage .planner-navigation :focus-visible, #mealPlannerPage .planner-extend:focus-visible {
+    outline: 2px solid var(--app-focus);
+    outline-offset: -3px;
+}
+@container planner (max-width: 970px) {
+    #mealPlannerPage .planner-navigation { grid-template-columns: minmax(0, 1fr) auto; }
+    #mealPlannerPage .planner-view-tabs { grid-column: 1 / -1; width: 100%; }
+}
+@container planner (max-width: 665px) {
+    #mealPlannerPage .app-page-heading-row {
+        display: grid;
+        grid-template-columns: minmax(0,1fr) auto;
+        gap: 6px 8px;
+    }
+    #mealPlannerPage .app-page-heading-row > div:first-child { display: contents; }
+    #mealPlannerPage [data-planner-description] { grid-row: 2; grid-column: 1 / -1; margin: 0; }
+    #mealPlannerPage .app-page-actions button { padding-inline: 12px; }
+    #mealPlannerPage .app-page-actions:has([data-planner-add-trip]:not([hidden])) { grid-row: 3; grid-column: 1 / -1; }
+    #mealPlannerPage [data-planner-add-trip] { width: 100%; }
+    #mealPlannerPage .planner-navigation { gap: 6px; }
+    #mealPlannerPage .app-meal-planner-toolbar { grid-column: 1 / -1; gap: 4px; }
+    #mealPlannerPage .app-meal-planner-toolbar strong { min-width: 0; flex: 1; font-size: 13px; }
+    #mealPlannerPage .app-meal-planner-toolbar :is(a,button) { padding-inline: 7px; font-size: 13px; }
+    #mealPlannerPage [data-planner-select] svg { display: none; }
+    #mealPlannerPage .planner-display { grid-column: 2; grid-row: 2; font-size: 0; gap: 0; }
+    #mealPlannerPage .planner-display select { padding-inline: 5px; font-size: 13px; }
+    #mealPlannerPage .planner-view-tabs { grid-column: 1; grid-row: 2; }
+    #mealPlannerPage .planner-view-tabs > button { padding-inline: 2px; font-size: 13px; }
+}
+@container planner (max-width: 378px) {
+    #mealPlannerPage .planner-view-tabs > button { font-size: 12px; }
+}
+@container planner (max-width: 326px) {
+    #mealPlannerPage .planner-display { grid-row: 3; grid-column: 1 / -1; font-size: 13px; gap: 8px; }
+    #mealPlannerPage .planner-display select { flex: 1; }
+    #mealPlannerPage .planner-view-tabs { grid-column: 1 / -1; }
 }
 #mealPlannerPage [data-planner-panel] {overflow-anchor: none; min-width: 0;}
 #mealPlannerPage .planner-week-block {min-width: 0;}
@@ -85,19 +171,13 @@
 #mealPlannerPage :is(.planner-extend,[data-meal-planner-refresh-status] button) {
     min-height: 40px;
     padding: 6px 14px;
-    color: var(--app-primary);
-    border: 1px solid var(--app-border);
+    color: var(--app-text-strong);
+    border: var(--shop-line);
     border-radius: 8px;
-    background: transparent;
+    background: var(--shop-control-bg);
     font-size: 14px;
 }
 #mealPlannerPage .planner-extend {display: block; margin: 6px auto; width: fit-content;}
-#mealPlannerPage .planner-navigation a:hover,
-#mealPlannerPage .planner-extend:hover {background: var(--app-primary-soft);}
-#mealPlannerPage .planner-navigation :focus-visible, #mealPlannerPage .planner-extend:focus-visible {
-    outline: 2px solid var(--app-primary);
-    outline-offset: 2px;
-}
 #mealPlannerDialog .planner-choice {
     flex: 1;
     min-width: 0;
@@ -110,21 +190,182 @@
 #mealPlannerDialog .planner-recipe-status:empty,
 #mealPlannerDialog [data-planner-recipe-retry][hidden] {display:none}
 @media (max-width: 680px) {
-    #mealPlannerPage .planner-navigation {gap:6px; grid-template-columns:minmax(0,1fr) auto;}
-    #mealPlannerPage .app-meal-planner-toolbar {grid-column:1/-1; gap:4px;}
-    #mealPlannerPage .app-meal-planner-toolbar strong {min-width:0; flex:1; font-size:14px;}
-    #mealPlannerPage .planner-display {grid-column:2; grid-row:2; font-size:0; gap:0;}
-    #mealPlannerPage .planner-display select {padding-inline:4px; font-size:13px;}
-    #mealPlannerPage .planner-view-tabs {grid-column:1; grid-row:2; flex-wrap:nowrap; gap:0;}
-    #mealPlannerPage .planner-view-tabs > button {padding-inline:3px; font-size:12px; white-space:nowrap; flex:1;}
-    #mealPlannerPage .planner-navigation :is(a, button, select) {min-height:44px;}
     #mealPlannerDialog .planner-choice :is(input,select) {font-size:16px;}
 }
-@media (max-width: 369px) {
-    #mealPlannerPage .planner-display {grid-row:3;grid-column:1/-1;font-size:13px;gap:8px;}
-    #mealPlannerPage .planner-display select {flex:1;}
-    #mealPlannerPage .planner-view-tabs {grid-column:1/-1;}
+
+/* Give the seven days room before allocating a separate overview column. */
+#mealPlannerPage [data-planner-week] {
+    grid-template-columns: minmax(0,1fr) clamp(236px,18cqi,300px);
+    gap: 18px;
+    align-items: start;
 }
+#mealPlannerPage .app-page-main-column { grid-template-columns: minmax(0,1fr); }
+#mealPlannerPage .app-page-rail { gap: 10px; align-items: start; }
+#mealPlannerPage .app-page-rail-card {
+    padding: 15px;
+    gap: 8px;
+    border-radius: 10px;
+    box-shadow: none;
+}
+#mealPlannerPage .app-page-rail-card h3 { font-size: 16px; font-weight: 750; }
+#mealPlannerPage .app-page-rail-card p { font-size: 13px; font-weight: 450; }
+#mealPlannerPage .planner-counts,
+#mealPlannerPage .app-page-link-list { display: grid; gap: 0; margin: 0; padding: 0; }
+#mealPlannerPage .planner-counts > div,
+#mealPlannerPage .app-page-link-list :is(a,button) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+    color: var(--app-text-strong);
+    font-size: 14px;
+    font-weight: 600;
+    text-align: left;
+}
+#mealPlannerPage .planner-counts dd { margin: 0 0 0 auto; font-weight: 750; }
+#mealPlannerPage .app-page-link-list :is(a,button) { justify-content: flex-start; }
+#mealPlannerPage .app-page-link-list svg { width: 17px; height: 17px; color: var(--app-muted); }
+#mealPlannerPage .app-page-link-list :is(a,button):hover { color: var(--shop-accent); text-decoration: underline; }
+@container planner (max-width: 1250px) {
+    #mealPlannerPage [data-planner-week] { grid-template-columns: minmax(0,1fr); gap: 12px; }
+    #mealPlannerPage .app-page-rail { grid-template-columns: repeat(auto-fit, minmax(min(100%,230px),1fr)); }
+    #mealPlannerPage .app-page-rail-card { height: 100%; align-content: start; }
+}
+@media (max-width: 760px), (pointer: coarse) {
+    #mealPlannerPage .app-page-link-list :is(a,button) { min-height: 44px; }
+}
+
+/* Shared calendar surfaces for Meals, Meal Prep and Shopping. */
+#mealPlannerPage :is(.app-meal-planner-grid,.planner-week-grid,.planner-unscheduled,.app-page-rail-card) {
+    background: var(--shop-panel);
+    border: var(--shop-line);
+}
+#mealPlannerPage .app-meal-planner-grid:not(.planner-days) {
+    --row-label: 78px;
+    --day-width: 128px;
+    grid-template-columns: var(--row-label) repeat(7,minmax(var(--day-width),1fr));
+    scroll-padding-inline-start: var(--row-label);
+}
+#mealPlannerPage :is(.app-meal-planner-corner,.app-meal-planner-row-label) {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+}
+#mealPlannerPage :is(.app-meal-planner-corner,.app-meal-planner-row-label,.app-meal-planner-day,.planner-day > h3) {
+    background: var(--shop-control-bg);
+    font-size: 14px;
+}
+#mealPlannerPage .app-meal-planner-row-label { padding-inline: 7px; font-size: 13px; }
+#mealPlannerPage :is(.app-meal-planner-cell,.app-meal-planner-day,.app-meal-planner-corner,.app-meal-planner-row-label) {
+    border-right: var(--shop-line);
+    border-bottom: var(--shop-line);
+}
+#mealPlannerPage :is(.app-meal-planner-day,.planner-day > h3) span { font-weight: 450; }
+#mealPlannerPage .app-meal-planner-day.is-today,
+#mealPlannerPage .planner-day.is-today > h3 {
+    color: var(--shop-accent);
+    background: var(--shop-selected);
+}
+#mealPlannerPage .app-meal-planner-cell.is-today {
+    box-shadow: none;
+    background: color-mix(in srgb, var(--shop-accent) 5%, var(--shop-panel));
+}
+#mealPlannerPage .app-meal-planner-cell.is-past { background: color-mix(in srgb, var(--app-bg) 55%, var(--shop-panel)); }
+#mealPlannerPage .app-meal-prep-cell:has(.app-meal-prep-empty) { place-content: center; }
+#mealPlannerPage .app-meal-prep-step label { align-items: center; }
+#mealPlannerPage :is(.app-meal-card,.app-meal-prep-step,.planner-prep-card,.planner-trip-card) {
+    background: var(--shop-control-bg);
+    border: var(--shop-line);
+    font-size: 13px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+#mealPlannerPage :is(.app-meal-card,.app-meal-prep-step) > a,
+#mealPlannerPage .planner-card-title {
+    color: var(--app-text-strong);
+    font-size: 13px;
+    font-weight: 650;
+    text-decoration: none;
+}
+#mealPlannerPage .is-past :is(.app-meal-card,.app-meal-prep-step) > :is(a,.planner-card-title) { color: var(--app-muted); }
+#mealPlannerPage :is(.app-meal-card,.app-meal-prep-step) > a:hover { text-decoration: underline; }
+#mealPlannerPage :is(.app-meal-plan-details,.planner-card-meta) { font-size: 12px; }
+#mealPlannerPage .app-meal-batch-label { color: var(--app-muted); font-weight: 650; }
+#mealPlannerPage .app-meal-add-slot { color: var(--app-muted); font-size: 12px; }
+#mealPlannerPage .app-meal-planner-grid:not(.planner-days) [data-meal-plan-type] {
+    grid-template-rows: 1fr auto;
+    grid-template-columns: minmax(0,1fr);
+}
+#mealPlannerPage .app-meal-slot-recipes { align-content: start; }
+#mealPlannerPage .app-meal-planner-grid:not(.planner-days) .app-meal-add-slot {
+    width: 100%;
+    justify-self: stretch;
+}
+#mealPlannerPage .app-meal-planner-grid:not(.planner-days) .app-meal-add-slot:not(.has-meals) {
+    grid-area: 1 / 1 / -1 / -1;
+}
+#mealPlannerPage .app-meal-slot-recipes:not(:has(.app-meal-card)) { display: none; }
+/* Keep the whole slot clickable without repeating the same label 28 times. */
+@media (min-width: 761px) and (hover: hover) and (pointer: fine) {
+    #mealPlannerPage .app-meal-add-slot:not(:hover,:focus-visible) .app-meal-add-slot-label {
+        display: none;
+    }
+    #mealPlannerPage .app-meal-add-slot > span[aria-hidden] { font-size: 19px; }
+}
+#mealPlannerPage :is(.app-meal-actions-toggle,.app-meal-add-slot,.planner-add-trip):enabled:hover,
+#mealPlannerPage .app-meal-actions-toggle[aria-expanded=true] {
+    border-color: transparent;
+    background: var(--shop-control-hover);
+    color: var(--app-text-strong);
+}
+#mealPlannerPage .planner-trip-status { font-size: 12px; }
+#mealPlannerPage .planner-trip-status.is-in_progress {
+    color: var(--shop-warning);
+    background: color-mix(in srgb,var(--shop-warning) 12%,var(--shop-panel));
+    border-color: transparent;
+}
+#mealPlannerPage .planner-trip-status.is-completed {
+    color: var(--shop-accent);
+    background: var(--shop-selected);
+}
+#mealPlannerPage :is(.app-meal-card-menu,.planner-card-menu > div) {
+    background: var(--shop-panel);
+    border: var(--shop-line);
+    border-radius: 10px;
+}
+#mealPlannerPage :is(.planner-card-menu,.app-meal-card-menu,.planner-card-actions) button {
+    background: transparent;
+    border-color: transparent;
+    font-size: 13px;
+}
+#mealPlannerPage .planner-card-actions button { background: var(--shop-panel); border: var(--shop-line); }
+#mealPlannerPage :is(.planner-card-menu,.app-meal-card-menu,.planner-card-actions) button:hover:enabled {
+    border-color: transparent;
+    background: var(--shop-control-hover);
+}
+#mealPlannerPage .planner-card-menu [data-planner-action=delete-trip],
+#shoppingTripDialog .planner-trip-actions button:is([data-trip-action=delete],[data-trip-action=confirm-delete]) { color: var(--app-danger); }
+@container planner (min-width: 931px) {
+    #mealPlannerPage .planner-day:first-child .planner-card-menu > div { right: auto; left: 0; }
+}
+@container planner (max-width: 930px) {
+    #mealPlannerPage .planner-week-grid { grid-template-columns: minmax(0,1fr); }
+    #mealPlannerPage .planner-day { border-right: 0; }
+    #mealPlannerPage .planner-day > h3 { text-align: left; padding-inline: 12px; }
+}
+@container planner (max-width: 975px) {
+    #mealPlannerPage .app-meal-planner-grid:not(.planner-days) {
+        --day-width: 148px;
+    }
+}
+@container planner (max-width: 480px) {
+    #mealPlannerPage .app-meal-planner-grid:not(.planner-days) {
+        --row-label: 72px;
+        --day-width: max(128px, (100% - var(--row-label)) / 2);
+    }
+    #mealPlannerPage .app-meal-planner-row-label { font-size: 12px; padding-inline: 4px; }
+}
+
 /* A continuous calendar needs one compact overview per week. */
 #mealPlannerPage.planner-continuous [data-planner-week] {
     display: flex;
@@ -153,20 +394,12 @@
     align-items: center;
     box-shadow: none;
 }
-#mealPlannerPage.planner-continuous .app-page-rail-card :is(h3, .app-page-rail-icon),
+#mealPlannerPage.planner-continuous .app-page-rail-card h3,
 #mealPlannerPage.planner-continuous .app-page-rail-card.app-page-soft-card,
 #mealPlannerPage.planner-continuous .app-page-link-list li:not(:first-child) {display: none;}
-#mealPlannerPage.planner-continuous .app-page-rail-card :is(strong,span,ul,li) {
-    padding: 0;
-    margin: 0;
-    font-size: 13px;
-    line-height: 1.5;
-}
-#mealPlannerPage.planner-continuous .app-page-collection-breakdown li {display:flex; flex-direction:row-reverse; gap:6px;}
-#mealPlannerPage.planner-continuous .app-page-collection-breakdown li::after {content:"·"; color:var(--app-muted);}
-#mealPlannerPage.planner-continuous .app-meal-planner-grid:not(.planner-days) {
-    grid-template-columns: 76px repeat(7,minmax(150px,1fr));
-}
+#mealPlannerPage.planner-continuous .planner-counts { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+#mealPlannerPage.planner-continuous .planner-counts > div { color: var(--app-muted); font-size: 13px; }
+#mealPlannerPage.planner-continuous .planner-counts dd { color: var(--app-text-strong); }
 #mealPlannerPage .app-meal-planner-grid.planner-days {
     display: flex;
     flex-direction: column;
@@ -181,9 +414,7 @@
     justify-content: flex-start;
     gap: 6px;
     font-size: 15px;
-    background: var(--app-surface-soft);
 }
-#mealPlannerPage .planner-days .app-meal-planner-day.is-today {color:var(--app-primary);background:var(--app-primary-soft);}
 #mealPlannerPage .planner-days .app-meal-planner-day.is-today::after {content:"Today";margin-left:auto;font-weight:650;}
 #mealPlannerPage .planner-days .app-meal-planner-cell {
     display: grid;
@@ -207,7 +438,7 @@
     grid-column: 2;
     grid-row: 1;
     min-height: 44px;
-    color: var(--app-primary);
+    color: var(--app-muted);
     font-size: 13px;
 }
 #mealPlannerPage .planner-days .app-meal-add-slot .app-meal-add-slot-label {display:inline;}
@@ -216,24 +447,13 @@
 #mealPlannerPage .planner-days .app-meal-card.has-image {grid-template-columns:40px minmax(0,1fr) 44px;}
 #mealPlannerPage .planner-days .app-meal-card .app-meal-actions-toggle {width:44px;height:44px;}
 #mealPlannerPage .planner-days .app-meal-card > a {font-size:14px;line-height:1.45;}
-@media (max-width: 680px) {
-    #mealPlannerPage .planner-display select {width:126px;font-size:13px;}
-    #mealPlannerPage .planner-view-tabs > button {font-size:13px;}
-    #mealPlannerPage.planner-continuous .app-page-rail-card :is(strong,span,ul,li) {font-size:12px;}
-    #mealPlannerPage .planner-week-block > h3 {font-size:15px;}
-    #mealPlannerPage .planner-navigation {margin-bottom:0;}
-}
 
-#mealPlannerPage.planner-continuous .app-page-main-column {width:100%;grid-template-columns:minmax(0,1fr);}
-#mealPlannerPage .planner-navigation .app-meal-planner-toolbar a {text-decoration:none;}
+#mealPlannerPage.planner-continuous .app-page-main-column {width:100%;}
 #mealPlannerPage .planner-week-block :is(a,button,input,summary) {scroll-margin-block-start: 118px;}
 #mealPlannerPage .planner-week-block img {object-fit:cover;}
 #mealPlannerPage.planner-continuous .planner-week-block {padding-bottom:6px;}
-@media (max-width: 680px) {
-    #mealPlannerPage .planner-display select {font-size:13px; font-weight:600;}
-    #mealPlannerPage .planner-view-tabs > button {font-size:12px;padding-inline:1px;}
-    #mealPlannerPage .planner-navigation .app-meal-planner-toolbar a {min-width:44px; min-height:44px;}
-    #mealPlannerPage .planner-navigation .app-meal-planner-toolbar strong {font-size:13px;}
+@container planner (max-width:326px) {
+    #mealPlannerPage .planner-week-block :is(a,button,input,summary) {scroll-margin-block-start: 168px;}
 }
 
 /* Cover the shell's top padding while dates stick above the calendar. */
@@ -246,15 +466,18 @@
 }
 
 /* Keep the recipe title readable in narrow day columns. */
-#mealPlannerPage .app-meal-planner-grid:not(.planner-days) .app-meal-card.has-image > [data-recipe-url] {
+#mealPlannerPage .app-meal-planner-grid:not(.planner-days) .app-meal-card > :is([data-recipe-url],.planner-card-title) {
     grid-row: 1;
-    grid-column: 2 / -1;
+    grid-column: 1 / -1;
     line-height: 1.35;
 }
-#mealPlannerPage .app-meal-planner-grid:not(.planner-days) .app-meal-card.has-image > .app-meal-actions-toggle {
+#mealPlannerPage .app-meal-planner-grid:not(.planner-days) .app-meal-card.has-image > :is([data-recipe-url],.planner-card-title) {
+    grid-column-start: 2;
+}
+#mealPlannerPage .app-meal-planner-grid:not(.planner-days) .app-meal-card > .app-meal-actions-toggle {
     grid-row: 2;
 }
-#mealPlannerPage .app-meal-planner-grid:not(.planner-days) .app-meal-card.has-image > .app-meal-plan-details {
+#mealPlannerPage .app-meal-planner-grid:not(.planner-days) .app-meal-card > .app-meal-plan-details {
     grid-row: 2;
     grid-column: 1 / -2;
 }
@@ -264,9 +487,9 @@
 #mealPlannerPage .selecting-meals [data-meal-card-actions-toggle],
 #mealPlannerPage [data-planner-select][hidden] { display:none; }
 #mealPlannerPage .planner-check input { width:20px; height:20px; margin:0; accent-color:var(--app-primary); cursor:pointer; }
-#mealPlannerPage .app-meal-card.meal-selected, #mealPlannerPage [data-planner-select][aria-pressed=true] {
-    background:color-mix(in srgb,var(--app-primary) 12%,var(--app-surface));
-    box-shadow:inset 0 0 0 2px var(--app-primary);
+#mealPlannerPage .app-meal-card.meal-selected {
+    background: var(--shop-selected);
+    box-shadow: inset 0 0 0 2px var(--shop-accent);
 }
 #mealPlannerPage .selecting-meals .app-meal-card { cursor:pointer; }
 @media (any-pointer:coarse) {
@@ -335,24 +558,61 @@
     #mealPlannerPage :is(.rl-bulk,[data-planner-select],.planner-check) { display:none !important; }
 }
 
-#mealPlannerPage .planner-navigation [data-planner-select] {
-    display:inline-flex; align-items:center; justify-content:center; gap:5px;
-    margin:0; padding:6px 10px; min-height:40px; width:auto;
-    color:var(--app-text); border:1px solid var(--app-border); background:var(--app-surface);
-    font-size:14px; font-weight:600; border-radius:8px;
+/* Keep one primary action in each context. */
+#appContent #mealPlannerPage .rl-bulk[role=group] {
+    --panel: var(--shop-panel);
+    --green: var(--shop-accent);
+    --tint: var(--shop-control-hover);
+    border: var(--shop-line);
+    background: var(--panel);
 }
-#mealPlannerPage .planner-navigation [data-planner-select][hidden] { display:none; }
-#mealPlannerPage .planner-navigation [data-planner-select][aria-pressed=true] {
-    color:var(--app-primary-hover); background:color-mix(in srgb,var(--app-primary) 12%,var(--app-surface));
+#appContent #mealPlannerPage .rl-bulk[role=group] .rl-plan,
+#mealPlannerPage:has(.selecting-meals) .app-page-actions button,
+#mealPlannerPage button.app-page-primary-action:disabled,
+#mealPlannerPage dialog .app-page-secondary-action,
+#shoppingTripDialog .planner-trip-actions button {
+    color: var(--app-text-strong);
+    background: var(--shop-control-bg);
+    border: var(--shop-line);
 }
-#mealPlannerPage .planner-navigation [data-planner-select] svg { width:16px; height:16px; }
-@media (max-width:760px) {
-    #mealPlannerPage .planner-navigation [data-planner-select],
-    #mealPlannerPage .planner-navigation a.app-page-secondary-action { min-height:44px; padding-inline:8px; font-size:13px; }
-    #mealPlannerPage .planner-navigation [data-planner-select] svg { display:none; }
-    #mealPlannerPage .selecting-meals .app-meal-card > a { color:var(--app-text-strong); text-decoration:none; }
+#mealPlannerPage .app-page-primary-action,
+#mealPlannerPage .rl-bulk[role=group] button.rl-primary,
+#plannerBulkReview:not(.planner-remove) button[data-proceed],
+#shoppingTripDialog .planner-trip-actions button[type=submit] {
+    background: var(--shop-fill);
+    color: #032018;
+    border-color: transparent;
+    font-weight: 750;
+}
+#mealPlannerPage:not(:has(.selecting-meals)) .app-page-primary-action:enabled:hover,
+#mealPlannerPage .rl-bulk[role=group] button.rl-primary:enabled:hover,
+#shoppingTripDialog .planner-trip-actions button[type=submit]:enabled:hover {
+    background: color-mix(in srgb, var(--shop-fill) 90%, white);
+}
+#mealPlannerPage .app-page-primary-action:disabled { opacity: .55; }
+#mealPlannerPage .app-page-actions button:enabled:hover,
+#mealPlannerPage dialog .app-page-secondary-action:enabled:hover,
+#shoppingTripDialog .planner-trip-actions button:not([type=submit]):enabled:hover {
+    background-color: var(--shop-control-hover);
+    border: var(--shop-line);
+}
+#mealPlannerPage dialog .app-dialog-card,
+#mealPlannerDialog .app-meal-batch-footer,
+#shoppingTripDialog .app-dialog-card,
+#plannerBulkReview { background: var(--shop-panel); }
+#mealPlannerDialog .meal-schedule-calendar-grid button[aria-pressed=true]:not(.is-yield-short),
+#mealPlannerDialog .meal-schedule-yield-legend .is-selected {
+    background: var(--shop-selected);
+    color: var(--shop-accent);
+    border-color: var(--shop-accent);
+}
+#mealPlannerPage :is(.app-meal-prep-step,.planner-prep-card,.planner-check) input[type=checkbox] {
+    accent-color: var(--shop-fill);
 }
 
+@media (max-width:760px) {
+    #mealPlannerPage .selecting-meals .app-meal-card > a { color:var(--app-text-strong); text-decoration:none; }
+}
 body:has(#plannerMealsPanel.selecting-meals) > .eh-notice { bottom:128px; }
 @media (max-width:1099px) {
     body:has(#plannerMealsPanel.selecting-meals) > .eh-notice { bottom:calc(222px + env(safe-area-inset-bottom)); }

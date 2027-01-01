@@ -88,7 +88,7 @@
         link.href = (page ? "" : home) + "#" + target;
         if (event.category && event.category!=="support") {
             row.dataset.kind = event.category;
-            const symbol = {meal:"meal", price:"price", scan:"camera", pdf:"document", import:"document"}[event.category];
+            const symbol = {meal:"meal", price:"price", budget:"shopping-cart", scan:"camera", pdf:"document", import:"document"}[event.category];
             const svg = icons?.querySelector('[data-icon="'+symbol+'"] svg');
             if (svg) row.querySelector(".notice-symbol").replaceChildren(svg.cloneNode(true));
             row.querySelector("[data-notice-source]").textContent = event.reference;
@@ -119,6 +119,19 @@
                     : "/?import_job=" + job + "#importPage";
                 link.addEventListener("click", async e => {
                     if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+                    e.preventDefault();
+                    if (event.unread) await acknowledge([event.id]);
+                    close();
+                    location.assign(link.href);
+                });
+            } else if (event.category === 'budget') {
+                row.dataset.level = event.level;
+                const path = document.querySelector('[data-purchase-history-link]')?.pathname || '/purchase-history';
+                link.href = path+'?'+new URLSearchParams({
+                    view:'spending',month:event.month,currency:event.currency,budget:event.budget
+                });
+                link.addEventListener('click', async e=>{
+                    if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.defaultPrevented) return;
                     e.preventDefault();
                     if (event.unread) await acknowledge([event.id]);
                     close();
@@ -281,6 +294,7 @@
 
     function render(data) {
         snapshot = data;
+        document.documentElement.toggleAttribute("data-budget-alerts-muted", !!data.budget_alerts_muted);
         scanEvents = scanEvents.filter(e=>e.expires*1000>Date.now());
         const count = data.unread_count + scanEvents.filter(e=>e.unread).length;
         badge.textContent = count > 99 ? "99+" : String(count);
@@ -416,7 +430,7 @@
             const previous = category.value;
             category.replaceChildren(new Option("All categories", ""));
             if (data.views.length > 1) {
-                category.add(new Option("My Tickets", "mine"));
+                category.add(new Option("My notifications", "mine"));
                 category.add(new Option("Admin Queue", "admin"));
             }
             for (const pref of options) category.add(new Option(pref.label, pref.key));

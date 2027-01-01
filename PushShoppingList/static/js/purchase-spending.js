@@ -1,11 +1,6 @@
 'use strict';
 
 window.PurchaseSpending = function PurchaseSpending({root,esc,icon,storeMark,locale}) {
-    const key=text=>String(text||'').trim().replace(/\s+/g,' ').toLocaleLowerCase();
-    function code(text) {
-        const value=String(text || '').trim().toUpperCase();
-        return /^[A-Z]{3}$/.test(value)?value:'';
-    }
     const sum=rows=>rows.reduce((n,r)=>n+r.amount,0);
     const monthDate=month=>new Date(month+'-01T12:00:00');
     const monthLabel=new Intl.DateTimeFormat(locale,{month:'long',year:'numeric'});
@@ -20,17 +15,11 @@ window.PurchaseSpending = function PurchaseSpending({root,esc,icon,storeMark,loc
         return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
     }
     function cents(value) {
-        // Receipt review saves decimal line totals, not unit prices.
         const parts=String(value??'').trim().match(/^(\d+)(?:\.(\d*))?$/);
         if (!parts) return null;
         const fraction=(parts[2]||'').padEnd(3,'0');
         const amount=Number(parts[1])*100+Number(fraction.slice(0,2))+(Number(fraction[2])>=5?1:0);
         return Number.isSafeInteger(amount)?amount:null;
-    }
-    function category(line) {
-        const section=line.store_section || line.category;
-        if (!section || section==='MISC') return 'Uncategorized';
-        return section.toLowerCase().replace(/\b[a-z]/g,c=>c.toUpperCase());
     }
     function groupBy(rows,field) {
         const groups=new Map();
@@ -39,57 +28,6 @@ window.PurchaseSpending = function PurchaseSpending({root,esc,icon,storeMark,loc
             groups.get(row[field]).push(row);
         }
         return groups;
-    }
-    function records(buckets) {
-        // A receipt and its corresponding pantry event represent the same purchase.
-        const links=new Map(), sources=new Set();
-        for (const {group} of buckets) {
-            if (group.matches?.includes(group.linked_to)) links.set(group.linked_to,group);
-            if (group.kind==='receipt') {
-                for (const line of group.lines) if (line.source_receipt_id) sources.add(line.source_receipt_id);
-            }
-        }
-        const rows=[], missing=[];
-        let undated=0;
-        for (const {group} of buckets) {
-            if (group.matches?.includes(group.linked_to)) continue;
-            const lines=group.lines.filter(l=>group.kind==='receipt' || !sources.has(l.source_receipt_id));
-            if (group.lines.length && !lines.length) continue;
-            const receipt=cents(group.total)!=null ? group : links.get(group.group);
-            const total=cents(receipt?.total);
-            const date=group.kind==='receipt'?group.purchase_date:group.date;
-            if (!date || !Number.isFinite(Date.parse(date))) { undated++; continue; }
-            const currency=code(receipt?.currency || group.currency);
-            const store=group.store || 'Store not recorded';
-            const base={date,month:date.slice(0,7),store,storeKey:key(store),currency,group};
-            const priced=[];
-            for (const line of lines) {
-                const amount=cents(line.purchase_price);
-                if (amount==null) continue;
-                const itemCurrency=code(line.currency) || currency;
-                const merchant=total==null && line.store ? line.store : store;
-                priced.push({name:line.name,category:category(line),amount,currency:itemCurrency,store:merchant,storeKey:key(merchant)});
-            }
-            if (total!=null) {
-                const items=priced.filter(item=>item.currency===currency);
-                // Preserve the total without assigning taxes or discounts to an invented item.
-                const diff=total-sum(items);
-                if (diff || !items.length) items.push({
-                    name:items.length?'Difference from receipt total':'Receipt without item prices',
-                    category:diff<0?'Adjustments':'Unallocated', amount:diff
-                });
-                rows.push({...base,amount:total,items,receipt:true});
-            } else if (priced.length) {
-                for (const byCurrency of groupBy(priced,'currency').values()) {
-                    for (const items of groupBy(byCurrency,'storeKey').values()) {
-                        const {store,storeKey,currency}=items[0];
-                        rows.push({...base,store,storeKey,currency,items,amount:sum(items),
-                            partial:group.incomplete || priced.length<lines.length});
-                    }
-                }
-            } else missing.push(base);
-        }
-        return {rows,missing,undated};
     }
     let data, currency, month, store, end, format;
     const money=amount=>esc(format.format(amount/100));
@@ -245,8 +183,8 @@ window.PurchaseSpending = function PurchaseSpending({root,esc,icon,storeMark,loc
     }
     function coverage(rows,missing,partial) {
         const totals=rows.filter(r=>r.receipt).length;
-        const ids=new Set(rows.map(r=>r.group.group));
-        const possibleDuplicate=rows.some(r=>r.group.matches?.some(id=>ids.has(id)));
+        const ids=new Set(rows.map(r=>r.group));
+        const possibleDuplicate=rows.some(r=>r.matches?.some(id=>ids.has(id)));
         const notes=[];
         if (totals) notes.push(`${totals} receipt total${totals===1?'':'s'}`);
         if (rows.length>totals) notes.push(`${rows.length-totals} item subtotal${rows.length-totals===1?'':'s'}`);
@@ -277,8 +215,7 @@ window.PurchaseSpending = function PurchaseSpending({root,esc,icon,storeMark,loc
             `<p class="sp-empty">${empty}</p>`)+coverage(rows,missing,partial);
         if (focus) root.querySelector(focus)?.focus({preventScroll:true});
     }
-    function open(buckets,storeFilter,monthFilter) {
-        data=records(buckets);
+    function open(storeFilter,monthFilter) {
         root.scrollTop=0;
         if (storeFilter || store==null) store=storeFilter;
         if (monthFilter) month=monthFilter;
@@ -300,9 +237,9 @@ window.PurchaseSpending = function PurchaseSpending({root,esc,icon,storeMark,loc
             root.querySelector('.spb-panel').scrollIntoView({block:'start'});
             return;
         }
-        if (e.target.closest('[data-edit-budget]')) {
+        if (e.target.closest('[data-edit-budget],[data-alert-edit]')) {
             if (!month) { month=budgets.current; draw(); }
-            editor.edit();
+            editor.edit(!!e.target.closest('[data-alert-edit]'));
             return;
         }
         const bar=e.target.closest('[data-sp-month],[data-window]');
@@ -311,5 +248,26 @@ window.PurchaseSpending = function PurchaseSpending({root,esc,icon,storeMark,loc
         else month=bar.dataset.spMonth;
         draw(`[data-sp-month="${month}"]`);
     };
-    return {open,init(snapshot) { budgets=snapshot; }};
+    function init(snapshot,records) {
+        budgets=snapshot;
+        data=records;
+        const params=new URLSearchParams(location.search);
+        if (params.get('view')!=='spending') return false;
+        const requested=params.get('currency');
+        if (requested!=null && (budgets.plans.some(p=>p.currency===requested) || data.rows.some(r=>r.currency===requested))) {
+            currency=requested;
+        }
+        month=params.get('month')||undefined;
+        return true;
+    }
+    function focusBudget() {
+        const name=new URLSearchParams(location.search).get('budget');
+        const meter=[...root.querySelectorAll('[data-budget-name]')].find(el=>el.dataset.budgetName===name);
+        if (meter) {
+            meter.tabIndex=-1;
+            meter.focus({preventScroll:true});
+            meter.scrollIntoView({block:'center'});
+        }
+    }
+    return {open,init,focusBudget,update(records) {data=records;}};
 };

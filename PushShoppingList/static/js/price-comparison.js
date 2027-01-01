@@ -14,9 +14,9 @@
         const primary = 'class="pick-primary"';
         const $ = selector => root.querySelector(selector);
         const dialog = document.createElement('dialog');
-        dialog.className='pick-dialog pc-dialog';
+        dialog.className='pick-dialog pc-dialog pc-comparison';
         const bar = document.createElement('div');
-        bar.className='pick-bar pc-bar';
+        bar.className='pick-bar pc-bar pc-comparison';
         bar.hidden=true;
         bar.setAttribute('role','group');
         bar.setAttribute('aria-label','Selected shopping items');
@@ -69,13 +69,15 @@
             const offer=best(r), saving=savings(r);
             const detail=r.checked || r.purchased || r.covered ? 'Need '+r.need :
                 r.buy ? 'Buy '+r.buy : r.need || 'Check amount';
+            const needsReview=!r.checked && !r.purchased && !r.covered && (!r.amount || r.offers.length>0);
             return `<button type="button" class="pc-row" data-price-key="${r.key}">
-                <span class="pc-mark" aria-hidden="true"></span>
                 <span><b>${esc(r.name)}</b><small>${esc(detail)}${r.manual?' · Pinned':''}</small></span>
-                <span class="pc-cost">${offer ? `<b>${money(offer.total)}</b><small>${esc(offer.label)} · ${offer.count} × ${esc(offer.size)}${offer.sale?' · Sale':''}</small>`
-                    : `<small class="pc-state">${esc(causes(r))}</small>`}</span>
-                <span class="pc-save">${saving>0?'Save '+money(saving):''}</span>
-                <span aria-hidden="true" class="pc-arrow">›</span></button>`;
+                <span class="pc-price">${offer ? `
+                    <b class="pc-cost">${money(offer.total)}</b>
+                    <span class="pc-store">${esc(offer.label)}<small>${offer.count} × ${esc(offer.size)}${offer.sale?' · Sale':''}</small></span>
+                    ${saving>0?`<span class="pc-save">Save ${money(saving)}</span>`:''}`
+                    : `<small class="pc-status${needsReview?' pc-state':''}">${esc(causes(r))}</small>`}</span>
+                <span class="pc-mark" aria-hidden="true"></span></button>`;
         }
         function render() {
             const order=$('[data-sort]').value;
@@ -124,15 +126,15 @@
         function summary(scope,full=false) {
             const m=metrics(scope);
             const n=m.needed.length, p=m.priced.length, c=m.comparable.length;
-            const line=(label,value)=>`<div class="pc-stat"><span>${esc(label)}</span><b>${esc(value)}</b></div>`;
+            const line=(label,value,saving=false)=>`<div class="pc-stat"><span>${esc(label)}</span><b${saving?' class="pc-save"':''}>${esc(value)}</b></div>`;
             return `<h3>${picking?'Selected items':'Matching items'}</h3>
                 <strong class="pc-total">${p?money(m.split):'—'}</strong>
                 <small>${p} of ${n} needed items priced · ${m.count} store${m.count===1?'':'s'}</small>
                 ${scope.length>n?`<small>${scope.length-n} covered or checked</small>`:''}
                 ${p<n?`<small class="pc-state">${n-p} missing prices or needing review</small>`:''}
-                ${line('One store',m.single?money(m.single.total):'No full match')}
+                <div class="pc-totals">${line('One store',m.single?money(m.single.total):'No full match')}
                 ${m.single?`<small>${esc(m.single.label)}${m.single.total>m.split?' · Split saves '+money(m.single.total-m.split):''}</small>`:''}
-                ${c?line('Current · '+c+' comparable',money(m.baseline))+line('Potential savings',money(m.saved)):''}
+                ${c?line('Current · '+c+' comparable',money(m.baseline))+line('Potential savings',money(m.saved),m.saved>0):''}</div>
                 <small>Whole packages, keeping pinned choices. Taxes, fees and travel excluded.</small>
                 <details ${full?'open':''}><summary>Store coverage</summary>
                 ${m.coverage.map(s=>line(s.label+' · '+s.n+'/'+n,s.n?money(s.total):'—')).join('')||'Enable a store in Settings.'}
@@ -148,7 +150,7 @@
                 else el.removeAttribute('aria-pressed');
             }
             const pick=$('[data-pc=select]');
-            pick.textContent=picking?'Done':'Select';
+            pick.querySelector('span').textContent=picking?'Done':'Select';
             pick.setAttribute('aria-pressed',String(picking));
             pick.disabled=!rows.size;
             bar.hidden=!picking || page.hidden;
@@ -160,7 +162,7 @@
             const scope=picking?chosen():matches;
             for (const b of bar.querySelectorAll('.pick-actions button')) b.disabled=!selected.size;
             $('[data-summary]').innerHTML=summary(scope);
-            $('[data-pc=summary]').textContent=picking?'Selection summary':'Comparison summary';
+            $('[data-pc=summary] span').textContent=picking?'Selection summary':'Comparison summary';
         }
         function clear() {
             const restore=bar.contains(document.activeElement);
@@ -443,24 +445,7 @@
             anchor=null;
             const currencies=[...new Set(data.items.flatMap(r=>r.offers.map(v=>v.currency)).filter(c=>/^[A-Z]{3}$/.test(c)))];
             if (!currencies.includes(currency)) currency=currencies[0]||'USD';
-            if (!$('[data-search]')) root.innerHTML=`<div class="pc-main">
-                <div class="pc-head"><div><h3 data-list-title></h3><small data-method></small></div>
-                ${button('select','Select')}</div>
-                <section data-pc-scope hidden aria-label="Comparison stores"></section>
-                <div class="pc-tools">
-                    <input data-search type="search" aria-label="Search shopping items" placeholder="Search items or stores">
-                    <select aria-label="Filter items" data-filter>
-                    ${[['','All items'],['buy','Need to buy'],['missing','Missing from pantry'],['partial','Partly covered'],
-                        ['enough','In pantry'],['check','Check amount'],['savings','Potential savings'],['missing-price','Missing price'],
-                        ['stale','Old or undated'],['unavailable','Unavailable offers'],['verify','Needs review']].map(v=>option(...v)).join('')}</select>
-                    <select aria-label="Sort items" data-sort>${option('','By section')+option('name','Name')+option('savings','Most savings')}</select>
-                </div>
-                <div class="pc-head"><small data-result role="status"></small>
-                <select aria-label="Currency" data-currency></select>${button('summary','Comparison summary')}</div>
-                <div data-price-list></div>${button('load','Show more')}
-                </div>
-                <aside><div data-summary></div><small>Saved prices only. Select items to refresh or review offers.</small>
-                    ${button('reload','Reload list')}</aside>`;
+            if (!$('[data-search]')) root.replaceChildren(page.querySelector('[data-price-layout]').content.cloneNode(true));
             $('[data-currency]').hidden=currencies.length<=1;
             $('[data-currency]').innerHTML=currencies.map(k=>option(k,k)).join('');
             $('[data-currency]').value=currency;
@@ -531,7 +516,8 @@
             matches:()=>{bulk(matches);dialog.close();},
             clear:()=>{dialog.close();clear();},cancel:clear,more,
             compare:()=>compare(chosen()),review:()=>review(chosen()),
-            summary:()=>panel('Comparison summary',summary(picking?chosen():matches,true)),
+            summary:()=>panel('Comparison summary',summary(picking?chosen():matches,true),
+                button('reload','Reload list')+button('close','Done',primary)),
             load:()=>{limit+=40;render();},
             reload:()=>{if(dialog.open) dialog.close();reload();},
             close:()=>dialog.close()

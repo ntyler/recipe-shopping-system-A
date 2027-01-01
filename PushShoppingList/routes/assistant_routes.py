@@ -53,6 +53,8 @@ def _db():
         id TEXT PRIMARY KEY, chat TEXT, profile TEXT, created REAL, question TEXT, answer TEXT,
         photo INTEGER, page TEXT, proposal TEXT, preview TEXT, revision TEXT, state TEXT, outcome TEXT, receipt TEXT)""")
     db.execute("CREATE INDEX IF NOT EXISTS conversations ON turns(profile, chat, created)")
+    db.execute("""CREATE TABLE IF NOT EXISTS trash_exclusions (
+        profile TEXT NOT NULL, batch_id TEXT NOT NULL, PRIMARY KEY(profile, batch_id))""")
     db.execute("""CREATE TABLE IF NOT EXISTS drafts (
         profile TEXT NOT NULL, chat TEXT NOT NULL, text TEXT NOT NULL, version INTEGER NOT NULL,
         PRIMARY KEY(profile, chat))""")
@@ -158,16 +160,170 @@ def draft():
             elif remove:
                 db.execute("DELETE FROM draft_photos WHERE profile=? AND chat=?", (profile, chat))
             current = _draft(db, profile, chat)
+        if not writing and "review" in body:
+            row = _pending_trash(db, profile, chat, body["review"])
+            selection = _selection(json.loads(row["proposal"]), json.loads(row["preview"])) if row else None
+            return jsonify(draft=current, selection=selection)
     return jsonify(draft=current)
+
+
+def _pending_trash(db, profile, chat, turn_id):
+    return db.execute("""SELECT preview,proposal FROM turns WHERE profile=? AND chat=? AND id=?
+                          AND page='pantry_trash' AND state='pending' AND created>=?""",
+                      (profile, chat, turn_id, time.time() - TTL)).fetchone()
+
+
+def _selection(action, preview):
+    # Keep mutable choices separate from the signed-off inventory snapshot.
+    if "selection" in action:
+        return action["selection"]
+    return dict(version=0, selected=list(range(len(preview["lines"]))))
+
+
+def _set_kept_batches(db, profile, batch_ids, *, keep):
+    sql = ("INSERT OR IGNORE INTO trash_exclusions(profile,batch_id) VALUES(?,?)" if keep else
+           "DELETE FROM trash_exclusions WHERE profile=? AND batch_id=?")
+    db.executemany(sql, ((profile, key) for key in batch_ids))
+
+
+def _remember_exclusions(db, profile, batch_ids, selected):
+    checked = set(selected)
+    _set_kept_batches(db, profile, (batch_ids[i] for i in checked), keep=False)
+    _set_kept_batches(db, profile, (key for i, key in enumerate(batch_ids) if i not in checked), keep=True)
+
+
+def _kept_batches(db, profile):
+    return {row[0] for row in db.execute("SELECT batch_id FROM trash_exclusions WHERE profile=?", (profile,))}
+
+
+def _remembered_selection(db, profile, batch_ids):
+    excluded = _kept_batches(db, profile)
+    return [i for i, key in enumerate(batch_ids) if key not in excluded]
+
+
+def _start_trash_review(db, profile, action, revision):
+    batch_ids = action["batch_ids"]
+    # Older previews only stored positions. Import them once, and only if the
+    # full inventory, date, profile and ordered batch IDs match the new review.
+    previous = db.execute("""SELECT id,proposal FROM turns WHERE profile=? AND page='pantry_trash'
+                             AND state='pending' AND revision=? ORDER BY rowid""", (profile, revision)).fetchall()
+    for row in previous:
+        old = json.loads(row["proposal"])
+        if "batch_ids" not in old:
+            old["batch_ids"] = batch_ids
+            if "selection" in old:
+                _remember_exclusions(db, profile, batch_ids, old["selection"]["selected"])
+            db.execute("UPDATE turns SET proposal=? WHERE id=?", (json.dumps(old), row["id"]))
+    selected = _remembered_selection(db, profile, batch_ids)
+    if len(selected) < len(batch_ids):
+        action["selection"] = dict(version=1, selected=selected, remembered=True)
+
+
+def _checked_selection(db, profile, turn_id, action, preview):
+    current = _selection(action, preview)
+    if "batch_ids" in action:
+        # Another chat may have changed the defaults since this preview opened.
+        # Return the new version for review before accepting any stale edit or move.
+        selected = _remembered_selection(db, profile, action["batch_ids"])
+        if selected != current["selected"]:
+            current = action["selection"] = dict(version=current["version"] + 1, selected=selected)
+            db.execute("UPDATE turns SET proposal=? WHERE id=?", (json.dumps(action), turn_id))
+    return current
+
+
+def _selection_conflict(current):
+    return jsonify(error="The selection changed on another device, in Pantry or in another chat. Review the updated items before confirming.",
+                   selection=current), 409
+
+
+def _sync_kept_batch(db, profile, key):
+    # Update the version seen by open assistants in the same transaction as the
+    # Pantry toggle. A confirmation already in flight must re-review the change.
+    rows = db.execute("""SELECT id,proposal,preview,created FROM turns WHERE profile=?
+                         AND page='pantry_trash' AND state='pending'""", (profile,)).fetchall()
+    cutoff = time.time() - TTL
+    for row in rows:
+        action = json.loads(row["proposal"])
+        if "batch_ids" not in action:
+            # A positional-only preview cannot safely map a Pantry edit. It must
+            # neither confirm the old positions nor import them over this choice.
+            db.execute("UPDATE turns SET state='expired', proposal=NULL WHERE id=?", (row["id"],))
+        elif row["created"] >= cutoff and key in action["batch_ids"]:
+            _checked_selection(db, profile, row["id"], action, json.loads(row["preview"]))
+
+
+@assistant_bp.route("/trash-keeps", methods=["GET", "POST"])
+def trash_keeps():
+    """Edit one expired batch's default without creating or confirming a preview."""
+    from .pantry_routes import pantry_local_day
+
+    writing = request.method == "POST"
+    _, profile = workspace.profile()
+    if writing:
+        body = request.get_json(silent=True)
+        if (not isinstance(body, dict) or not isinstance(body.get("id"), str)
+                or type(body.get("keep")) is not bool):
+            raise ValueError("Choose an expired Pantry item to update.")
+        if body.get("profile") != profile:
+            return jsonify(error="Your shopping profile changed. Refresh Pantry and try again."), 409
+    with closing(_db()) as db, db:
+        kept = _kept_batches(db, profile)
+        if not writing and not kept:
+            return jsonify(profile=profile, kept=[])
+        inventory = workspace.pantry.load_pantry_inventory()
+        today = pantry_local_day()
+        ids = {item["id"] for item in inventory["items"]
+               if (writing or item["id"] in kept)
+               and workspace.pantry.pantry_item_lifecycle_status(item, today)["urgency"] == "expired"}
+        if writing:
+            key = body["id"]
+            if body.get("revision") != inventory.revision or key not in ids:
+                return jsonify(error="Your expired items changed. Refresh Pantry and try again."), 409
+            db.execute("BEGIN IMMEDIATE")
+            _set_kept_batches(db, profile, [key], keep=body["keep"])
+            _sync_kept_batch(db, profile, key)
+            kept = _kept_batches(db, profile)
+    return jsonify(profile=profile, kept=sorted(kept & ids))
+
+
+@assistant_bp.post("/trash-selection")
+def save_trash_selection():
+    body = request.get_json(silent=True)
+    if (not isinstance(body, dict) or not isinstance(body.get("id"), str)
+            or not isinstance(body.get("chat"), str) or type(body.get("version")) is not int
+            or body["version"] < 0):
+        raise ValueError("Choose a pending Pantry preview.")
+    _, profile = workspace.profile()
+    if body.get("profile") != profile:
+        return jsonify(error="Your shopping profile changed. Reopen the assistant."), 409
+    with closing(_db()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = _pending_trash(db, profile, body["chat"], body["id"])
+        if not row:
+            return jsonify(error="This preview is no longer available. Reopen the assistant."), 409
+        action, preview = json.loads(row["proposal"]), json.loads(row["preview"])
+        current = _checked_selection(db, profile, body["id"], action, preview)
+        selected = workspace.trash_indexes(preview, body.get("selected"))
+        if current["selected"] != selected:
+            if body["version"] != current["version"]:
+                return _selection_conflict(current)
+            if "batch_ids" in action:
+                _remember_exclusions(db, profile, action["batch_ids"], selected)
+            current = action["selection"] = dict(version=current["version"] + 1, selected=selected)
+            db.execute("UPDATE turns SET proposal=? WHERE id=?", (json.dumps(action), body["id"]))
+    return jsonify(selection=current)
 
 
 def _public(row):
     state = row["state"]
     if state == "pending" and time.time() - row["created"] > TTL:
         state = "expired"
-    return dict(id=row["id"], question=row["question"], answer=row["answer"], photo=bool(row["photo"]),
+    turn = dict(id=row["id"], question=row["question"], answer=row["answer"], photo=bool(row["photo"]),
                 page=row["page"], state=state, outcome=row["outcome"], created=row["created"],
                 preview=json.loads(row["preview"]), receipt=json.loads(row["receipt"]))
+    if state == "pending" and row["page"] == "pantry_trash":
+        turn["selection"] = _selection(json.loads(row["proposal"]), turn["preview"])
+    return turn
 
 
 def _with_history(rows):
@@ -262,6 +418,8 @@ def message():
         if (turns and not current) or (current and turns and
                 (current[-1]["id"], current[-1]["state"]) != (turns[-1]["id"], turns[-1]["state"])):
             return jsonify(error="This conversation changed. Reopen it to see the latest message."), 409
+        if preview and action["type"] == "trash_expired":
+            _start_trash_review(db, profile, action, revision)
         db.execute("UPDATE turns SET state='expired', proposal=NULL WHERE chat=? AND state='pending'", (chat,))
         db.execute("INSERT INTO turns VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                    (key, chat, profile, time.time(), question, reply["answer"], bool(jpeg), reply.get("page", ""),
@@ -281,20 +439,28 @@ def message():
     return jsonify(chat=chat, navigate=reply.get("page") if reply.get("navigate") else "")
 
 
-def _confirm(key, profile, today, selected=None):
+def _confirm(key, profile, today, selected=None, selection_version=None):
     with closing(_db()) as db:
         with db:
-            claimed = db.execute("""UPDATE turns SET state='working' WHERE id=? AND profile=?
-                                    AND state='pending' AND created>=?""", (key, profile, time.time() - TTL))
-            if not claimed.rowcount:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""SELECT * FROM turns WHERE id=? AND profile=? AND state='pending'
+                                AND created>=?""", (key, profile, time.time() - TTL)).fetchone()
+            if not row:
                 return jsonify(error="This preview is no longer available. Reopen the assistant."), 409
-            row = db.execute("SELECT * FROM turns WHERE id=?", (key,)).fetchone()
             action = json.loads(row["proposal"])
             approved = row["preview"]
             if action["type"] == "trash_expired":
-                # Invalid selections roll back the claim so the user can correct them.
-                approved = json.dumps(workspace.selected_trash_preview(json.loads(approved), selected))
-                action["selected"] = sorted(selected)
+                preview = json.loads(approved)
+                current = _checked_selection(db, profile, key, action, preview)
+                selected = workspace.trash_indexes(preview, selected)
+                # Legacy clients can confirm an untouched preview only until a selection is saved.
+                if selection_version is not None or current["version"]:
+                    if (type(selection_version) is not int or selection_version != current["version"]
+                            or selected != current["selected"]):
+                        return _selection_conflict(current)
+                approved = json.dumps(workspace.selected_trash_preview(preview, selected))
+                action["selected"] = selected
+            db.execute("UPDATE turns SET state='working' WHERE id=?", (key,))
         state, outcome = "failed", "Could not verify this change. Check your workspace before trying again."
         try:
             outcome = workspace.change(action, today, key, expected=row["revision"])
@@ -316,7 +482,7 @@ def decision():
         raise ValueError("Choose a preview.")
     _, profile = workspace.profile()
     if body.get("decision") == "confirm":
-        return _confirm(body["id"], profile, _today(body), body.get("selected"))
+        return _confirm(body["id"], profile, _today(body), body.get("selected"), body.get("selection_version"))
     if body.get("decision") != "cancel":
         raise ValueError("Choose Confirm or Cancel.")
     with closing(_db()) as db, db:

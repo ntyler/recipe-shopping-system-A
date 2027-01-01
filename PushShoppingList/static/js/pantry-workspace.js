@@ -93,6 +93,10 @@
         const collapsed = new Set();
         let modalVersion = 0, loadVersion = 0, dirty = false, saving = false;
         const cards = new Map();
+        const keeps = find(".pw-keeps");
+        const keptFilter = find(".pw-kept-filter");
+        const keepError = find(".pw-keep-error");
+        let kept = new Set(), keepProfile = "", keptOnly = false, savingKeep = "", keepRequest = 0;
         let disposeReceipts;
         const entries = new Map();
         const stateKey = prefix + "inventory:state";
@@ -296,8 +300,81 @@
             }
         }
 
+        // Keep choices belong to the assistant profile and batch, independent of
+        // Pantry's bulk action selection, search, pagination and display order.
+        function paintKeep(control, id) {
+            const on = kept.has(id);
+            control.setAttribute("aria-pressed", String(on));
+            control.querySelector("span").textContent = savingKeep === id ? "Saving…" : on ? "Kept" : "Keep";
+            control.setAttribute("aria-disabled", String(!!savingKeep));
+        }
+        function paintKeeps() {
+            items.classList.toggle("pw-has-keeps", !keeps.hidden && !!keepProfile);
+            if (keeps.hidden) return;
+            const count = find("[data-keep-count]");
+            const label = keepProfile ? kept.size + " kept" : keepError.hidden ? "Loading…" : "Unavailable";
+            if (count.textContent !== label) count.textContent = label;
+            keptFilter.textContent = keptOnly ? "Show all expired" : "Show kept only";
+            keptFilter.disabled = !keptOnly && !kept.size;
+            for (const [id, card] of cards) {
+                const control = card.querySelector(".pw-keep");
+                if (control) paintKeep(control, id);
+            }
+        }
+        async function syncKeeps(id = "") {
+            const api = window.assistantTrashKeeps;
+            if (!api || keeps.hidden || savingKeep || !root.isConnected) return;
+            const request = ++keepRequest;
+            const inventory = data, revision = data.revision;
+            let repaint = !!id;
+            if (id) {
+                savingKeep = id;
+                paintKeeps();
+            }
+            try {
+                const result = id ? await api.set({profile:keepProfile, revision, id, keep:!kept.has(id)}) : await api.read();
+                if (request !== keepRequest || inventory !== data || revision !== data.revision) return;
+                const changed = result.kept.length !== kept.size || result.kept.some(key => !kept.has(key));
+                repaint ||= changed || keepProfile !== result.profile || !keepError.hidden;
+                kept = new Set(result.kept);
+                keepProfile = result.profile;
+                keepError.hidden = true;
+                if (keptOnly && changed) {
+                    const focus = document.activeElement;
+                    const buttons = () => [...items.querySelectorAll(".pw-keep")];
+                    const index = buttons().indexOf(focus);
+                    renderItems({keepPage:true});
+                    if (index >= 0) {
+                        const next = buttons();
+                        (next.includes(focus) ? focus : next[index] || next.at(-1) || keptFilter).focus();
+                    }
+                }
+            } catch (err) {
+                if (request !== keepRequest) return;
+                repaint = true;
+                keepError.hidden = false;
+                keepError.querySelector("span").textContent = err.status ? err.message :
+                    id ? "Couldn’t save this choice. Check your connection." : "Couldn’t load kept items.";
+                const retry = keepError.querySelector("button");
+                retry.textContent = err.status === 409 ? "Reload Pantry" : "Reload choices";
+                retry.onclick = () => err.status === 409 ? refresh() : syncKeeps();
+                if (id) toast(keepError.querySelector("span").textContent);
+            } finally {
+                if (request === keepRequest) {
+                    savingKeep = "";
+                    if (repaint) paintKeeps();
+                    if (data !== inventory || data.revision !== revision) syncKeeps();
+                }
+            }
+        }
+        keptFilter.onclick = () => {
+            keptOnly = !keptOnly;
+            paintKeeps();
+            renderItems();
+        };
         function matches(item) {
             if (tab === "soon" && !isSoon(item) || tab === "expired" && !isExpired(item)) return false;
+            if (keptOnly && !kept.has(item.id)) return false;
             if (loc && item.storage_location !== loc) return false;
             const query = text(search.value);
             if (query && !entries.get(item.id).query.includes(query)) return false;
@@ -421,6 +498,13 @@
             const actions = get(".pw-actions");
             actions.setAttribute("aria-label", "Actions for " + name(item));
             actions.onclick = () => itemActions(item);
+            if (isExpired(item)) {
+                const keep = clone("pwKeep");
+                keep.setAttribute("aria-label", "Keep " + name(item) + " unchecked in AI Trash previews");
+                keep.onclick = () => syncKeeps(item.id);
+                paintKeep(keep, item.id);
+                el.append(keep);
+            }
             const photo = get(".pw-photo");
             if (/^produce/i.test(item.store_section)) photo.replaceChildren(clone("pwProduce"));
             else if (/^dairy/i.test(item.store_section)) photo.replaceChildren(clone("pwDairy"));
@@ -836,7 +920,8 @@
             const filtered = Boolean(loc || search.value || Object.keys(filters).length);
             const first = !data.items.length && tab === "all";
             empty.querySelector("h3").textContent = first ? "Your pantry is empty." : filtered ?
-                "No pantry items match your search." : tab === "soon" ? "Nothing needs attention soon." :
+                "No pantry items match your search." : keptOnly ? "No expired items marked Keep." :
+                tab === "soon" ? "Nothing needs attention soon." :
                 "No items are past their recorded use-by date.";
             empty.querySelector("p").textContent = first ? "Add your first item or upload a receipt to get started." : "";
             empty.querySelector("div").replaceChildren(...(first ? [btn("Add Item", () => edit(), "pw-primary"),
@@ -867,6 +952,10 @@
                 if (key !== "ai") el.querySelector("span").textContent = counts[key];
             }
             find(".pw-inventory").hidden = tab === "ai" || tab === "trash";
+            keeps.hidden = tab !== "expired" || !counts.expired || !document.getElementById("aiAssistant");
+            if (keeps.hidden) keptOnly = false;
+            paintKeeps();
+            if (!keeps.hidden) syncKeeps();
             cleanup.render(tab);
             find(".pw-ai").hidden = tab !== "ai";
             const locations = find(".pw-locations");
@@ -910,7 +999,7 @@
                 rememberView();
             } else renderItems({keepPage});
         }
-        function clear() { search.value = loc = ""; filters = {}; collapsed.clear(); }
+        function clear() { search.value = loc = ""; filters = {}; keptOnly = false; collapsed.clear(); }
         function reset() { clear(); render(); }
         search.oninput = renderItems;
 
@@ -1325,7 +1414,7 @@
         }
         const cleanup = window.createPantryCleanup({root, find, node, btn, select, panel, body, close, submit, error,
             text, name, amount, isExpired, selected, getData: () => data});
-        workspace = {root, open, refresh, recheckRules, selectionKey, leave: () => { rememberView(); cancelPress(); cleanup.cancelDrag(); returnPosition = scroller.scrollTop; },
+        workspace = {root, open, refresh, recheckRules, selectionKey, syncKeeps, leave: () => { rememberView(); cancelPress(); cleanup.cancelDrag(); returnPosition = scroller.scrollTop; },
             promptItems: () => data.items.filter(eligible).slice(0,40)
             .map(i => name(i) + " (" + [amount(i),i.product_name,section(i)].filter(Boolean).join(", ") + ")")};
         // A retry from the loading placeholder may have no pending navigation.
@@ -1337,8 +1426,14 @@
         for (const message of data.messages) toast(message.text);
     }
     document.addEventListener("keydown", event => workspace?.selectionKey(event));
+    function refreshKeeps() {
+        if (!document.hidden && workspace?.root.isConnected && !workspace.root.closest("[hidden]")) workspace.syncKeeps();
+    }
+    document.addEventListener("visibilitychange", refreshKeeps);
+    for (const event of ["focus","online","pageshow"]) window.addEventListener(event, refreshKeeps);
+    setInterval(refreshKeeps, 15000);
     window.pantryWorkspace = {
-        mount, active: () => workspace?.root.isConnected,
+        mount, refreshKeeps, active: () => workspace?.root.isConnected,
         recheckRules: () => workspace?.root.isConnected && workspace.recheckRules(),
         leave: () => workspace?.leave(),
         open: target => workspace.open(target), refresh: () => workspace.refresh(),

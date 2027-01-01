@@ -1,0 +1,168 @@
+/* Bulk controls share the registry theme and leave the compact row height intact. */
+.ig-tools, .ig-top, .ig-primary, .ig-dialog header, .ig-dialog footer {
+    display:flex;
+    align-items:center;
+    gap:8px;
+}
+.ig-tools { flex-wrap:wrap; margin:0 0 10px; }
+.ig-tools [role=status] { font-size:.92rem; }
+.ig-top strong, .ig-dialog h2 { margin:0 auto 0 0; overflow-wrap:anywhere; }
+.ig-top strong, .ig-change, .ig-dialog a { color:var(--shop-accent); }
+:is(.ig-tools,.ig-bar,.ig-dialog) :is(button,select,input[type=search]) {
+    color:var(--app-text-strong);
+    border:1px solid var(--app-border);
+    border-radius:9px;
+    min-width:0;
+    min-height:42px;
+    width:auto;
+    padding:8px 12px;
+    margin:0;
+    background:var(--app-surface);
+    font:inherit;
+    font-weight:600;
+    cursor:pointer;
+}
+:is(.ig-tools,.ig-bar,.ig-dialog) button:disabled { opacity:.55; cursor:default; }
+:is(.ig-tools,.ig-bar,.ig-dialog) button:is(:hover,:focus-visible,[aria-pressed=true],[aria-expanded=true]):enabled {
+    border-color:var(--shop-accent);
+    color:var(--shop-accent);
+}
+:is(.ig-bar .ig-primary,.ig-dialog footer) button:is(:first-child[data-ig], [data-apply]):enabled {
+    background:var(--shop-accent);
+    color:var(--shop-panel);
+    border-color:transparent;
+}
+:is(.ig-bar,.ig-dialog,.ig-tools) [hidden],.ig-bar[hidden],.ingredient-item [data-ig-pick][hidden] { display:none !important; }
+.ingredient-master-registry [data-ingredient-mobile-toggle] {
+    -webkit-tap-highlight-color:transparent;
+    -webkit-touch-callout:none;
+    -webkit-user-select:none;
+    user-select:none;
+}
+.ingredient-master-registry.ig-clearance::after { display:block; content:""; height:125px; }
+.ingredient-master-registry.ig-clearance:has([data-master-maintenance])::after { height:75px; }
+.ingredient-master-registry.ig-selecting [data-ingredient-mobile-toggle] svg { visibility:hidden; }
+.ingredient-master-registry.ig-selecting .ingredient-item { position:relative; }
+.ingredient-master-registry.ig-selecting .ingredient-item [data-ig-pick] {
+    position:absolute;
+    z-index:1;
+    display:grid;
+    place-items:center;
+    cursor:pointer;
+    padding:0;
+    margin:0;
+    inset-inline-start:0;
+    width:var(--master-data-thumbnail-slot,50px);
+    height:100%;
+    min-height:40px;
+    color:var(--shop-panel);
+    background:transparent;
+    border:none;
+}
+.ingredient-master-registry.ig-selecting .ingredient-item [data-ig-pick]::before {
+    content:"";
+    box-sizing:border-box;
+    width:25px;
+    height:25px;
+    border:2px solid var(--app-border);
+    border-radius:7px;
+    background:var(--app-surface);
+    font:800 18px/21px system-ui;
+}
+.ingredient-master-registry.ig-selecting .ingredient-item [data-ig-pick][aria-checked=true]::before {
+    content:"✓";
+    border-color:var(--shop-accent);
+    background:var(--shop-accent);
+}
+.ig-selecting .ingredient-item :is(.master-data-thumbnail,[data-master-image-empty]) { visibility:hidden; }
+.ingredient-master-registry.ig-selecting .master-data-ingredients-table tr.ig-selected,
+.ingredient-master-registry.ig-selecting .master-data-ingredients-table tr.ig-selected > td {
+    background:color-mix(in srgb, var(--shop-accent) 11%, var(--app-surface));
+}
+.ingredient-master-registry.ig-selecting tr.ig-selected { box-shadow:inset 3px 0 var(--shop-accent); }
+.ig-bar, .ig-dialog {
+    --ig-bottom:max(var(--ig-nav,0px),env(safe-area-inset-bottom,0px));
+    box-sizing:border-box;
+    padding:12px;
+    border:1px solid var(--app-border);
+    border-radius:15px;
+    font:inherit;
+    color:var(--app-text);
+    background:var(--shop-panel);
+    box-shadow:0 8px 30px #0005;
+}
+.ig-bar {
+    position:fixed;
+    z-index:1100;
+    bottom:calc(10px + var(--ig-bottom));
+    inset-inline:0;
+    margin-inline:auto;
+    width:min(520px, calc(100vw - 20px));
+}
+.ig-top { margin-bottom:8px; }
+body:has(.ig-bar:not([hidden])) .eh-notice {
+    bottom:calc(150px + env(safe-area-inset-bottom,0px));
+    pointer-events:auto;
+}
+@media (max-width:767px) {
+    body:has(.ig-bar:not([hidden])) .eh-notice { bottom:calc(214px + env(safe-area-inset-bottom,0px)); }
+}
+.ig-top button { background:transparent; border-color:transparent; padding-inline:8px; }
+.ig-primary button { flex:1 1 0; padding-inline:6px; }
+#ig-more {
+    position:absolute;
+    bottom:calc(100% + 6px);
+    right:0;
+    display:grid;
+    gap:3px;
+    overflow:auto;
+    overscroll-behavior:contain;
+    padding:6px;
+    max-height:calc(100dvh - 165px - var(--ig-bottom));
+    width:min(100%,285px);
+    box-sizing:border-box;
+    border:1px solid var(--app-border);
+    border-radius:12px;
+    background:var(--shop-panel);
+    box-shadow:0 5px 20px #0005;
+}
+#ig-more button { text-align:left; border-color:transparent; }
+.ig-dialog {
+    padding:0;
+    width:min(560px,95vw);
+    max-width:95vw;
+    max-height:90dvh;
+    margin:auto;
+    overflow:hidden;
+    overflow-wrap:anywhere;
+}
+.ig-dialog[open] { display:flex; flex-direction:column; }
+.ig-dialog::backdrop { background:rgb(0 8 14 / 70%); }
+.ig-dialog :is(header,footer) {
+    position:static; flex:none; padding:12px 16px; justify-content:flex-end;
+    background:inherit; border-bottom:1px solid var(--app-border);
+}
+.ig-dialog h2 { font-size:1.18rem; color:var(--app-text-strong); }
+.ig-dialog header button { width:42px; font-size:1.25rem; }
+.ig-dialog footer { border-top:1px solid var(--app-border); border-bottom:0; }
+.ig-dialog .ig-body { overflow:auto; overscroll-behavior:contain; padding:16px; }
+.ig-dialog :is(p,small) { margin:5px 0 10px; font-size:.94rem; line-height:1.45; }
+.ig-dialog .ig-body > label { display:grid; gap:5px; margin-bottom:14px; }
+.ig-dialog :is(select,input[type=search]) { width:100%; font-size:16px; cursor:auto; }
+.ig-dialog article { border-top:1px solid var(--app-border); padding:12px 0; }
+.ig-dialog article:last-child { padding-bottom:0; }
+.ig-dialog article button { margin:0 6px 6px 0; max-width:100%; }
+.ig-dialog :is(article,.ig-impact) label { display:flex; align-items:center; gap:10px; min-height:42px; }
+.ig-dialog input[type=checkbox] { flex:none; width:22px; height:22px; margin:0; accent-color:var(--shop-accent); }
+.ig-dialog .ig-change { display:block; margin-top:3px; }
+.ig-dialog .ig-rows { margin-top:12px; }
+.ig-dialog .ig-rows :is(p,small) { display:block; margin:5px 0 0 32px; }
+.ig-dialog .ig-impact { padding:10px 16px; font-size:.95rem; border-top:1px solid var(--app-border); }
+.ig-dialog [role=alert]:not(:empty) { color:var(--app-text-strong); padding:12px 16px; }
+.ig-dialog .ig-options { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr)); gap:8px; margin-top:12px; }
+.ig-dialog .ig-options button { text-align:left; }
+@media (max-width:480px) {
+    .ig-bar { font-size:.93rem; padding:8px; }
+    .ig-top { gap:3px; }
+    .ig-dialog :is(header,footer) { padding:8px 12px; }
+}

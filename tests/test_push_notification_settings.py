@@ -64,7 +64,7 @@ def test_device_subscribe_returns_ntfy_deep_link_and_marks_pending(monkeypatch, 
     result = accounts.start_device_notification_subscription("user-1", "iphone")
 
     assert result["ok"] is True
-    assert result["deep_link"] == "ntfy://subscribe/shopping-user-phone-token"
+    assert result["deep_link"] == "ntfy://ntfy.sh/shopping-user-phone-token"
     assert result["history_url"] == "https://ntfy.sh/shopping-user-phone-token"
     assert result["user"]["notification_devices"][1]["name"] == "iPhone"
     assert result["user"]["notification_devices"][1]["status"] == "Pending"

@@ -417,3 +417,18 @@
     .pdf-job-toasts { bottom: calc(86px + env(safe-area-inset-bottom)); }
 }
 @media print { .pdf-job-toasts { display: none; } }
+
+/* Budget alerts show the balance even in the compact bell drawer. */
+.notice-row[data-kind=budget] .notice-subject { white-space:normal; overflow-wrap:anywhere; }
+.notice-row[data-kind=budget] .notice-symbol {
+    color:#855200; background:#fff1cc;
+}
+.notice-row[data-kind=budget][data-level=over] .notice-symbol {
+    color:#ad301c; background:#ffe4dd;
+}
+html[data-public-auth-theme="dark"] .notice-row[data-kind=budget] .notice-symbol {
+    color:#ffcc71; background:#3c301d;
+}
+html[data-public-auth-theme="dark"] .notice-row[data-kind=budget][data-level=over] .notice-symbol {
+    color:#ff9e89; background:#43262b;
+}

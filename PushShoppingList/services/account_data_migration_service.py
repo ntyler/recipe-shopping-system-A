@@ -188,6 +188,8 @@ _OBJECT_FIELDS = {
     "account_verification",
     "browser_push_subscription",
     "notification_preferences",
+    "weekly_spending_schedule",
+    "monthly_spending_schedule",
     "recipe_pdf_preferences",
     "interface_preferences",
     "password_reset",
@@ -214,6 +216,8 @@ PROFILE_FIELDS = frozenset({
     "last_test_notification",
     "notification_devices",
     "notification_preferences",
+    "weekly_spending_schedule",
+    "monthly_spending_schedule",
     "recipe_pdf_preferences",
     "interface_preferences",
     "notification_topic_created_at",
@@ -280,6 +284,9 @@ _NOTIFICATION_DEVICE_FIELDS = frozenset({
     "status",
 })
 _NOTIFICATION_PREFERENCE_FIELDS = frozenset({
+    "budget_alerts",
+    "weekly_spending",
+    "monthly_spending",
     "cloudflare_upload_complete",
     "feedback_response",
     "pantry_expiration_reminders",
@@ -544,6 +551,12 @@ def _validate_account_record(record: object) -> Mapping[str, object]:
         _validate_notification_devices(record["notification_devices"])
     if "notification_preferences" in record:
         _validate_notification_preferences(record["notification_preferences"])
+    if "weekly_spending_schedule" in record or "monthly_spending_schedule" in record:
+        from PushShoppingList.services import spending_summaries
+        for report in spending_summaries.REPORTS:
+            key = report.PREFERENCE + "_schedule"
+            if key in record and not spending_summaries.valid_record(report, record[key]):
+                raise _AccountShapeError("invalid_" + key)
     if "interface_preferences" in record:
         from PushShoppingList.services.interface_preferences_service import valid_record
         if not valid_record(record["interface_preferences"]):

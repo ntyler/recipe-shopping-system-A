@@ -11,13 +11,15 @@ const base = process.argv[2];
     async function device(width, height, session) {
         const context = await browser.newContext({viewport:{width,height}, reducedMotion:"reduce"});
         context.setDefaultTimeout(30000);
-        context.on("page", page => page.on("pageerror", error => errors.push(error.message)));
+        context.on("page", page => page.on("pageerror", error =>
+            errors.push((error.stack || error.message).split("\n").slice(0,3).join("\n"))));
         context.on("requestfailed", req => {
             if (req.failure().errorText !== "net::ERR_ABORTED")
                 errors.push(req.failure().errorText + " " + new URL(req.url()).pathname);
         });
         context.on("console", msg => {
-            if (expectingConflict && msg.location().url === base+"/api/assistant/draft" && msg.text().includes("409")) return;
+            if (expectingConflict && [base+"/api/assistant/draft", base+"/api/assistant/decision"].includes(msg.location().url)
+                    && msg.text().includes("409")) return;
             if (["error","warning"].includes(msg.type())) errors.push(msg.text().slice(0,180) + " " + msg.location().url);
         });
         await context.addCookies([{...session,url:base}]);
@@ -74,6 +76,7 @@ const base = process.argv[2];
     let page = await context.newPage();
     let panel = page.locator("#aiAssistant");
     const button = name => panel.getByRole("button",{name,exact:true});
+    const closeAssistant = () => savedClick(button("Close assistant"), changes => changes.assistant_open === false);
     async function shot(name) {
         assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
         if (screens) {
@@ -89,6 +92,99 @@ const base = process.argv[2];
     async function expectPantryTab(devicePage, tab, hash) {
         await devicePage.locator('#aiPantrySection [data-tab="'+tab+'"][aria-pressed=true]').waitFor();
         assert.equal(new URL(devicePage.url()).hash, hash);
+    }
+    async function manageKeeps() {
+        await say("Open the expired tab");
+        await expectPantryTab(page, "expired", "#aiPantryExpired");
+        const pantry = page.locator("#aiPantrySection");
+        const toggle = (root, n) => root.locator('[data-pantry-id="'+n+'"] .pw-keep');
+        const kept = (root, n) => root.getByText(n+" kept", {exact:true}).waitFor();
+        const cards = pantry.locator(".pw-card");
+        const checks = panel.locator(".aa-trash-choice input");
+        const selection = n => panel.getByText(n+" of 13 selected", {exact:true}).waitFor();
+        await kept(pantry,0);
+        await say("Move all expired items to Trash");
+        await selection(13);
+        await checks.nth(1).uncheck();
+        await kept(pantry,1);
+        assert.equal(await toggle(pantry,1).getAttribute("aria-pressed"), "true");
+        await toggle(pantry,0).press("Space");
+        await kept(pantry,2);
+        await selection(11);
+        assert.ok(!await checks.first().isChecked());
+        assert.ok(await toggle(pantry,0).evaluate(el=>el===document.activeElement));
+        assert.ok(await pantry.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        assert.equal(await page.locator(".pc-bar:visible").count(),0);
+        await shot("expired-keeps");
+        await pantry.getByRole("button",{name:"Show kept only"}).click();
+        assert.equal(await cards.count(),2);
+        await toggle(pantry,1).click();
+        await kept(pantry,1);
+        await selection(12);
+        assert.ok(await checks.nth(1).isChecked());
+        assert.equal(await cards.count(),1);
+        assert.ok(await toggle(pantry,0).evaluate(el=>el===document.activeElement));
+        await pantry.getByRole("button",{name:"Show all expired"}).click();
+        assert.equal(await cards.count(),13);
+        await closeAssistant();
+        // Simulate an application error on a save. The failed toggle must not look saved.
+        await page.route("**/api/assistant/trash-keeps", async route => {
+            if (route.request().method() !== "POST") return route.continue();
+            await route.fulfill({json:{error:"Could not save the choice."}});
+        });
+        await toggle(pantry,10).click();
+        const failure = pantry.locator(".pw-keep-error");
+        await failure.getByText("Could not save the choice.").waitFor();
+        assert.equal(await toggle(pantry,10).getAttribute("aria-pressed"), "false");
+        await page.unroute("**/api/assistant/trash-keeps");
+        await failure.getByRole("button",{name:"Reload choices"}).click();
+        await failure.waitFor({state:"hidden"});
+        await kept(pantry,1);
+        await toggle(pantry,10).click();
+        await kept(pantry,2);
+        await page.reload();
+        await kept(pantry,2);
+        assert.ok(await panel.isHidden());
+        const mobile = await device(390,844,phoneCookie);
+        const phone = await mobile.newPage();
+        await phone.goto(base+"/pantry#aiPantryExpired");
+        await expectPantryTab(phone,"expired","#aiPantryExpired");
+        const small = phone.locator("#aiPantrySection");
+        await kept(small,2);
+        assert.ok(await phone.locator("#aiAssistant").isHidden());
+        assert.equal(await toggle(small,10).getAttribute("aria-pressed"), "true");
+        await small.getByRole("button",{name:"Show kept only"}).click();
+        assert.equal(await small.locator(".pw-card").count(),2);
+        assert.ok(await small.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        if (screens) await phone.screenshot({path:screens+"/kept-only-mobile.png"});
+        await small.locator("[data-pw=view]").click();
+        await small.locator(".pw-list").waitFor();
+        assert.ok(await small.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        if (screens) await phone.screenshot({path:screens+"/kept-list-mobile.png"});
+        await toggle(small,0).click();
+        await kept(small,1);
+        await toggle(small,10).click();
+        await kept(small,0);
+        await small.getByText("No expired items marked Keep.").waitFor();
+        await small.getByRole("button",{name:"Show all expired"}).click();
+        await toggle(small,10).click();
+        await kept(small,1);
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await kept(pantry,1);
+        await mobile.close();
+        await pantry.locator("[data-tab=all]").click();
+        assert.ok(await pantry.locator(".pw-keeps").isHidden());
+        assert.equal(await pantry.locator(".pw-keep:visible").count(),0);
+        await pantry.locator("[data-tab=expired]").click();
+        await kept(pantry,1);
+        await page.locator(".app-sidebar [data-open-assistant]").click();
+        await selection(12);
+        await say("Trash all expired items");
+        await panel.getByText("Left 1 item unchecked from an earlier review.").waitFor();
+        await selection(12);
+        assert.equal(await checks.count(),13);
+        assert.ok(!await checks.nth(10).isChecked());
+        assert.equal(await pantry.locator("[data-tab=trash] span").textContent(), "0");
     }
     async function confirmTrash() {
         await say("Open the expired tab");
@@ -107,14 +203,31 @@ const base = process.argv[2];
             .filter({hasText:new RegExp("^"+n+"$")}).waitFor();
         await count("expired",13);
         await count("trash",0);
+        const saved = target => target.getByText("Selection saved", {exact:true}).waitFor();
         await all.click();
         await selected(0);
         assert.ok(await move.isDisabled());
+        await saved(panel);
+
+        // A separate login with no shared browser storage must also see an empty selection.
+        const mobile = await device(390,844,phoneCookie);
+        const phone = await mobile.newPage();
+        await phone.goto(base+"/");
+        const companion = phone.locator("#aiAssistant");
+        const phoneCount = n => companion.getByText(n+" of 13 selected", {exact:true}).waitFor();
+        await phoneCount(0);
+        assert.ok(await companion.getByRole("button",{name:"Move to Trash"}).isDisabled());
         await all.click();
         await selected(13);
         await checks.nth(1).uncheck();
         await selected(12);
+        await saved(panel);
         assert.ok(await all.evaluate(el => el.indeterminate));
+        await phone.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await phoneCount(12);
+        const phoneChecks = companion.locator(".aa-trash-choice input");
+        assert.ok(!await phoneChecks.nth(1).isChecked());
+        if (screens) await companion.screenshot({path:screens+"/received-selection.png"});
         await shot("review-trash");
         await page.setViewportSize({width:390,height:844});
         await page.waitForFunction(() => {
@@ -126,9 +239,14 @@ const base = process.argv[2];
         const more = panel.locator(".aa-removals summary");
         await more.click();
         assert.equal(await panel.locator(".aa-preview li:visible").count(), 13);
-        await checks.last().uncheck();
         await more.click();
+        await companion.locator(".aa-removals summary").click();
+        await phoneChecks.last().uncheck();
+        await phoneCount(11);
+        await saved(companion);
+        // Let the desktop's regular refresh pick up the edit, including the hidden row.
         await selected(11);
+        assert.ok(!await checks.last().isChecked());
         assert.ok(await move.isEnabled());
         await page.setViewportSize({width:1600,height:960});
         await page.reload();
@@ -137,8 +255,35 @@ const base = process.argv[2];
         const reviewed = await panel.locator(".aa-preview li").allTextContents();
         await count("expired",13);
         await count("trash",0);
+        // Hold a confirmation in flight while the second device saves a different selection.
+        let release, intercepted;
+        const waiting = new Promise(resolve => { intercepted = resolve; });
+        const gate = new Promise(resolve => { release = resolve; });
+        await page.route("**/api/assistant/decision", async route => {
+            intercepted();
+            await gate;
+            await route.continue();
+        }, {times:1});
+        expectingConflict = true;
+        await move.click();
+        await waiting;
+        await phoneChecks.first().uncheck();
+        await saved(companion);
+        release();
+        await panel.getByText(/selection changed on another device/i).waitFor();
+        expectingConflict = false;
+        await selected(10);
+        await count("expired",13);
+        await count("trash",0);
+        await checks.first().check();
+        await saved(panel);
+        await selected(11);
         await move.click();
         await panel.getByText("Moved 11 expired items to Pantry Trash.").waitFor();
+        await phone.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await companion.getByText("Moved 11 expired items to Pantry Trash.").waitFor();
+        assert.equal(await phoneChecks.count(),0);
+        await mobile.close();
         assert.deepEqual(await panel.locator(".aa-preview li").allTextContents(),
             reviewed.filter((_,i) => i !== 1 && i !== 12));
         assert.equal(await checks.count(),0);
@@ -151,6 +296,26 @@ const base = process.argv[2];
         await panel.getByText("Change undone.").waitFor();
         await count("expired",13);
         await count("trash",0);
+        // A new request expires the previous review without giving it permission to move anything.
+        await say("Trash all expired items");
+        await selected(11);
+        await say("Move all expired pantry items to Trash");
+        await panel.getByText("Preview expired. Ask again for an update.").waitFor();
+        await panel.getByText("Left 2 items unchecked from an earlier review.").waitFor();
+        await selected(11);
+        assert.deepEqual(await panel.locator(".aa-trash-choice:has(input:not(:checked))").allTextContents(),
+            [reviewed[1], reviewed[12]]);
+        await count("expired",13);
+        await count("trash",0);
+        await shot("remembered-batches");
+        await all.click();
+        await saved(panel);
+        await selected(13);
+        await say("Remove all expired items");
+        await selected(13);
+        assert.equal(await panel.locator(".aa-trash-choice input:checked").count(), 13);
+        await button("Cancel").click();
+        await panel.getByText("Cancelled. No changes made.").waitFor();
     }
     try {
         await page.goto(base+"/");
@@ -162,8 +327,9 @@ const base = process.argv[2];
         await page.locator(".app-sidebar [data-open-assistant]").click();
         await panel.locator(".aa-prompts button").first().waitFor();
         await panel.getByText("Pantry · 13 expired · 0 marked Use Soon").waitFor();
-        if (scenario === "trash") {
-            await confirmTrash();
+        if (scenario === "trash" || scenario === "keeps") {
+            if (scenario === "keeps") await manageKeeps();
+            else await confirmTrash();
             console.log(JSON.stringify({errors}));
             return;
         }
@@ -325,12 +491,12 @@ const base = process.argv[2];
         assert.equal((await (await imported).json()).preferences.assistant_chat, "");
         await savedClick(page.locator(".assistant-shortcut"));
         await panel.locator(".aa-prompts button").first().waitFor();
-        await savedClick(button("Close assistant"));
+        await closeAssistant();
         await page.goto("about:blank");
         await context.addCookies([{...cookie,url:base}]);
         await page.goto(returnURL);
         await panel.getByText("Change undone.").waitFor();
-        await savedClick(button("Close assistant"));
+        await closeAssistant();
         await page.reload();
         assert.ok(await panel.isHidden());
         assert.equal(await page.locator(".assistant-shortcut").getAttribute("aria-expanded"), "false");
@@ -365,10 +531,10 @@ const base = process.argv[2];
         await mobile.close();
         await page.reload();
         await panel.locator(".aa-prompts button").first().waitFor();
-        await savedClick(button("Close assistant"));
+        await closeAssistant();
         await page.goto(base+"/#aiAssistant");
         await panel.locator(".aa-prompts button").first().waitFor();
-        await savedClick(button("Close assistant"));
+        await closeAssistant();
         await page.reload();
         assert.ok(await panel.isHidden());
         console.log(JSON.stringify({errors}));

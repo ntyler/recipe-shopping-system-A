@@ -2157,6 +2157,8 @@ def render_master_data_page(record_type, scope_info):
         app_css_version=static_asset_version("css/app.css"),
         app_js_version=static_asset_version("js/app.js"),
         master_data_js_version=static_asset_version("js/master-data.js"),
+        ingredient_selection_js_version=static_asset_version("js/ingredient-selection.js"),
+        ingredient_selection_css_version=static_asset_version("css/ingredient-selection.css"),
         equipment_css_version=static_asset_version("css/equipment-rows.css"),
         equipment_js_version=static_asset_version("js/equipment-rows.js"),
     ))
@@ -3452,6 +3454,8 @@ def ingredient_classification_route():
         return jsonify(error="Invalid classification request."), 400
     try:
         data = ingredient_classifications.run(body)
+        for recipe in data.get("usage", []):
+            recipe["href"] = recipe_edit_page_url(recipe.pop("url"))
         for issue in data.get("issues", []):
             issue["recipes"] = [dict(name=url, href=recipe_edit_page_url(url)) for url in issue["recipes"]]
         return jsonify(ok=True, **data), 200, {"Cache-Control": "private, no-store"}

@@ -176,7 +176,7 @@
                 if (values.get("action") === "selected" && !values.has("candidate_index")) {
                     return error("Select at least one receipt item.");
                 }
-                submit(editor.getAttribute("action"), values);
+                submit(editor.getAttribute("action"), values, () => document.dispatchEvent(new Event("notifications:changed")));
             };
         }
         return () => {

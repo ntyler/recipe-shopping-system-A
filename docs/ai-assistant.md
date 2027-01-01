@@ -45,7 +45,13 @@ The assistant uses the same **Expired** and **Use Soon** categories as the Pantr
 
 Ask to see one category to open its Pantry tab directly. Questions like “What's expiring soon?” keep the current page open and include an **Open Use Soon** button. You can also follow up with “Show me those items.” Reports covering both categories or a specific date range link to Pantry without selecting a tab.
 
-Ask “Move all expired items to Trash” or follow an Expired report with “Move them all to Trash.” The assistant starts with every batch on the **Expired** tab checked, including batches outside your current filters. Expand **more items** to review the full list. Uncheck anything you want to keep, or use **Select all** to change the whole list. Review the selected count, quantities, locations and dates before choosing **Move to Trash** or **Cancel**. Only checked batches move. The selection stays in the current browser tab through a refresh. If the inventory or local date changes, request a new preview.
+Ask “Move all expired items to Trash” or follow an Expired report with “Move them all to Trash.” The assistant lists every batch on the **Expired** tab, including batches outside your current filters. Expand **more items** to review the full list. Uncheck anything you want to keep. Review the selected count, quantities, locations and dates before choosing **Move to Trash** or **Cancel**. Only checked batches move. If the inventory or local date changes, request a new preview.
+
+Wait for **Selection saved** before switching devices. The assistant remembers unchecked batches for your account and shopping profile, including after a preview expires, you cancel it, or you start a new chat. A new batch starts checked even if it has the same name. Recheck a batch to include it again, or use **Select all** to include every batch in the preview.
+
+In **Pantry → Expired**, choose **Show kept only** to see the batches the assistant remembers. Choose **Keep** on an item to leave it unchecked in Trash previews, or **Kept** to include it again. Changes sync across devices and update open previews, even if you make them with the assistant closed. The items stay in Pantry until you confirm a move.
+
+An open assistant checks for changes to the same preview when you return and about every five seconds. If another device or chat changes the selection, the assistant asks you to review it before confirming. Remembering checkboxes never moves anything or extends the 15-minute preview. Ask again for a fresh preview when it expires.
 
 The move leaves **Use Soon** items and food-waste totals unchanged. Use **Open Pantry Trash** to restore items within the period shown in the preview. You can also undo the batch from the conversation when **Undo** is available.
 
