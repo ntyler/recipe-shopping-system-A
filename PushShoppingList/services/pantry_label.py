@@ -23,7 +23,9 @@ order, punctuation and month names. Do not convert the date. Ignore production, 
 sell-by, freeze-by and lot codes. Leave date fields empty for conflicting or uncertain stamps.
 An isolated close-up of the stamped date is valid. Use partial for a missing or incomplete
 ingredients panel, complete only for a fully readable ingredients panel, unreadable if nothing
-can be read, mixed for different products or conflicting product information."""
+can be read, mixed for different products or conflicting product information. Combine overlapping
+views of the same label without duplicating text. Use partial if a gap, glare or cropped edge
+leaves ingredient text or a visible allergen warning incomplete. Never fill in missing words."""
 
 
 def printed_day(value):

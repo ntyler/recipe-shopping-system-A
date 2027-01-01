@@ -236,4 +236,6 @@ def summary(record):
     view["can_resume"] = bool(record.get("pending_candidates") and record.get("status") == "pending")
     view["review_expires_at"] = record.get("review_expires_at")
     view["review_expired"] = bool(record.get("review_expired"))
+    if record.get("other_uploads"):
+        view["other_uploads"] = record["other_uploads"]
     return view

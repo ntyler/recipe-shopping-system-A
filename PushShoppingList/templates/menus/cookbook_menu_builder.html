@@ -241,6 +241,11 @@
         <label>What’s the dining experience?
             <textarea name="brief" maxlength="2400" rows="4" placeholder="An intimate dinner for two. Feature sushi, a few warm plates and a light dessert. Keep it to one page."></textarea>
         </label>
+        <button type="button" id="msSuggest" aria-describedby="msSuggestHint">{{ icon('spark') }} Suggest a dining experience</button>
+        <div class="ms-row ms-suggestion">
+            <small id="msSuggestHint">Based on <span id="msScope">recipes</span> in {{ display_name }}</small>
+            <button type="button" class="ms-plain" id="msUndoSuggestion" hidden>Undo</button>
+        </div>
         <h3>Starting style</h3>
         <button type="button" id="msFree" aria-pressed="true">Let AI choose the style</button>
         {{ swatches() }}

@@ -59,11 +59,12 @@ def _studio_proof(detail):
         filename = pdf.menu_pdf_filename(detail)
         for log in detail["pdf_logs"]:
             local = log.get("local_pdf_path")
-            if local and Path(local).name == filename and log.get("status") != "failed":
+            matches = log.get("menu_revision") == detail["menu"]["revision"]
+            if local and (matches or Path(local).name == filename) and log.get("status") != "failed":
                 try:
                     content = _pdf_bytes({"local_pdf_path": local})
                     if content and content.startswith(b"%PDF-") and b"%%EOF" in content[-1024:]:
-                        return content
+                        return content, None
                 except OSError:
                     pass
 
@@ -78,8 +79,31 @@ def _studio_proof(detail):
             driver.set_script_timeout(20)
             driver.get("data:text/html;base64," + base64.b64encode(html.encode()).decode())
             options["prepare_document"](driver)
+            # Measure the actual paginated sheets, including compact and scaled layouts.
+            # These coordinates are private viewer data and never enter the printed PDF.
+            layout = driver.execute_script("""
+                const positions = [];
+                document.querySelectorAll(".mp-page").forEach((page, i) => {
+                    const p = page.getBoundingClientRect();
+                    function box(el) {
+                        if (!el) return null;
+                        const b = el.getBoundingClientRect();
+                        return [(b.left-p.left)/p.width, (b.top-p.top)/p.height,
+                            b.width/p.width, b.height/p.height].map(v => +v.toFixed(5));
+                    }
+                    for (const dish of page.querySelectorAll(".mp-dish")) {
+                        const intro = dish.parentElement.previousElementSibling;
+                        positions[+dish.dataset.index] = {page:i+1, row:box(dish),
+                            section:box(intro?.matches(".mp-intro") ? intro : null),
+                            name:box(dish.querySelector(".mp-dish-name")),
+                            price:box(dish.querySelector(".mp-price")),
+                            description:box(dish.querySelector(".mp-desc"))};
+                    }
+                });
+                return positions;
+            """)
             result = driver.execute_cdp_cmd("Page.printToPDF", options["print_options"])
-            return base64.b64decode(result["data"])
+            return base64.b64decode(result["data"]), layout
         finally:
             driver.quit()
 
@@ -225,21 +249,29 @@ def _proof(detail, version, document):
         if previous and previous[0] == key and previous[1] > monotonic():
             _documents[path] = previous
             return previous[2]
-    content = _pdf_bytes(log) if log else _studio_proof(detail)
+    content, layout = (_pdf_bytes(log), None) if log else _studio_proof(detail)
     if not content:
         raise LookupError("Menu unavailable.")
     with _documents_lock:
-        _documents[path] = (key, monotonic() + 600, content)
+        _documents[path] = (key, monotonic() + 600, content, layout)
         while len(_documents) > 8 or sum(len(v[2]) for v in _documents.values()) > MAX_PDF_BYTES:
             _documents.popitem(last=False)
     return content
 
 
-def preview_pages(detail, version, document, page, *, strip=False):
+def preview_document(detail, version, document):
     if not version or version != preview_version(detail["menu"], detail["pdf_logs"]):
         raise LookupError("Menu changed.")
     path = _cache_path(detail["menu"]["id"])
     with process_lock(path.with_suffix(".lock"), timeout_seconds=60):
         content = _proof(detail, version, document)
+        with _documents_lock:
+            record = _documents.get(path)
+            layout = record[3] if record and record[2] is content else None
+    return content, layout
+
+
+def preview_pages(detail, version, document, page, *, strip=False):
+    content, _ = preview_document(detail, version, document)
     images, pages = _pdf_images(content, page, strip=strip, edge=160 if strip else 2000)
     return dict(page=page, pages=pages, images=images)

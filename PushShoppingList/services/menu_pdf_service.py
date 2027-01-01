@@ -1,5 +1,6 @@
 import base64
 from pathlib import Path
+from uuid import uuid4
 
 from flask import render_template
 
@@ -23,7 +24,7 @@ def menu_pdf_storage_dir():
     return path
 
 
-def menu_pdf_filename(detail):
+def menu_pdf_filename(detail, *, new_export=False):
     menu = detail.get("menu", {}) if isinstance(detail, dict) else {}
     restaurant = detail.get("restaurant", {}) if isinstance(detail, dict) else {}
     label = (
@@ -32,6 +33,10 @@ def menu_pdf_filename(detail):
         or menu.get("id")
         or "restaurant-menu"
     )
+    if new_export:
+        # Keep each print immutable, including repeat prints of the same revision.
+        # R2 also uses the basename as its object key.
+        return f"{safe_filename(label)[:64]}_export_{uuid4().hex[:20]}_menu.pdf"
     if menu.get("studio"):
         return f"{safe_filename(label)[:72]}_{safe_filename(menu['revision'])}_menu.pdf"
     return f"{safe_filename(label)}_menu.pdf"
@@ -93,11 +98,10 @@ def generate_menu_pdf(menu_id):
 
     menu = detail.get("menu", {})
     options = {}
+    pdf_path = menu_pdf_storage_dir() / menu_pdf_filename(detail, new_export=True)
     if menu.get("studio"):
-        pdf_path = menu_pdf_storage_dir() / menu_pdf_filename(detail)
         html_text, options = studio_print_document(detail)
     else:
-        pdf_path = menu_pdf_path(menu_id)
         html_text = render_menu_pdf_html(menu_id)
     try:
         saved_path = write_recipe_page_pdf(
@@ -113,6 +117,7 @@ def generate_menu_pdf(menu_id):
             saved_path,
             generated_by_model=menu.get("generated_by_model", ""),
             status="generated",
+            menu_revision=menu.get("revision", ""),
         )
         return {
             "ok": True,

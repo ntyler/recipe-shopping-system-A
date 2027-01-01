@@ -11,6 +11,7 @@ from flask import url_for
 from PushShoppingList.services import cookbook_service as cookbooks
 from PushShoppingList.services.menu_thumbnail_service import discard_preview, preview_version, renderer_stamp
 from PushShoppingList.services.storage_service import active_user_id
+from PushShoppingList.services.menu_export_service import retain_exports
 from PushShoppingList.services.file_lock_service import workspace_write_lock
 from PushShoppingList.services.cookbook_service import (
     cookbook_card_catalog, cookbook_menu_snapshot_ids, cookbook_recipe_index, is_unclassified_cookbook,
@@ -144,6 +145,7 @@ def delete_saved_menu(menu_id, revision):
         key = "menu:" + menu_id
         selections = {key}
         selections.update("pdf:" + log["id"] for log in logs if log.get("id"))
+        retain_exports(store, logs)
         store["menus"].remove(menu)
         for field in ("sections", "items", "pdf_logs"):
             store[field] = [row for row in store[field] if row.get("menu_id") != menu_id]
@@ -265,6 +267,7 @@ def library_projection(cookbook_id=None, *, available=False):
             "delete": url_for("menu_bp.delete_menu_route", menu_id=mid, viewer_user_id=viewer) if mid and viewer else "",
             "revision": _delete_revision(menu, history) if mid else "",
             "preview": url_for("menu_bp.menu_thumbnail", menu_id=mid, v=version) if version else "",
+            "compare": url_for("menu_bp.menu_comparison", menu_id=mid) if version else "",
             "href": href, "name": name, "restaurant": restaurant.get("restaurant_name") or "",
             "book": book.get("name") or menu.get("cookbook_name") or "",
             "source": "Cookbook" if imported_book else (menu.get("source_type") or "Menu").replace("_", " ").capitalize().replace("Ai ", "AI "),

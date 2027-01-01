@@ -1,11 +1,11 @@
 {% extends "layouts/app_layout.html" %}
-{% set app_page_title = "Menus · AI Pantry" %}
+{% set app_page_title = "Exported PDFs · AI Pantry" if export_library else "Menus · AI Pantry" %}
 {% set app_active_nav_item = "menus" %}
 {% set app_search_id = "menusGlobalSearch" %}
 {% set app_shell_mode = "route" %}
 {% block app_head %}
 <link rel="preload" as="script" href="{{ url_for('static', filename='js/app.js') }}">
-{% include "menus/preload.html" %}
+{% if not export_library %}{% include "menus/preload.html" %}{% endif %}
 {% endblock %}
 {% block app_styles %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/menu-library.css') }}">
@@ -16,7 +16,7 @@ data-app-initial-page="menusPage"
 {% endblock %}
 {% block app_content %}
 <section id="menusPage" class="app-page-workspace app-page-workspace-menus" data-app-page-workspace>
-    {% include "menus/library_body.html" %}
+    {% block menu_content %}{% include "menus/library_body.html" %}{% endblock %}
 </section>
 {% endblock %}
 {% block app_scripts %}

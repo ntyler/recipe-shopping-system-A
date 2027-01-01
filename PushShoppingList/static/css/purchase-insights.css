@@ -69,6 +69,12 @@
 .ph-root .ph-price-heading { justify-content:flex-start; gap:16px; margin-block:22px; }
 .ph-root .ph-price-heading .ph-photo { width:60px; }
 .ph-root .ph-price-heading h2 { font-size:clamp(1.45rem,2cqw,1.9rem); }
+/* Keep the product visible when a receipt takes the shopper down to an older visit. */
+.ph-list:has(.ph-visit[aria-current=true]) { scroll-padding-block-start:5rem; }
+.ph-list:has(.ph-visit[aria-current=true]) .ph-price-heading {
+    position:sticky; top:0; z-index:1; background:var(--ph-bg); padding-block:8px; margin:0;
+}
+.ph-list:has(.ph-visit[aria-current=true]) .ph-price-heading .ph-photo { width:48px; }
 .ph-root .ph-trend {
     padding:18px 22px; border:1px solid var(--ph-rule); background:color-mix(in srgb,var(--ph-subtle) 42%,var(--ph-bg)); border-radius:12px;
 }
@@ -109,6 +115,10 @@
     background:none; border:none; border-bottom:1px solid var(--ph-rule); border-radius:0;
 }
 .ph-root .ph-visit:hover { color:var(--ph-ink); background:var(--ph-subtle); border-color:var(--ph-rule); }
+.ph-root .ph-visit[aria-current=true] {
+    margin-inline:-9px; padding-inline:9px; width:calc(100% + 18px); border-radius:9px;
+    background:var(--ph-tint); color:var(--ph-green); box-shadow:inset 3px 0 var(--ph-green);
+}
 .ph-root .ph-visit small { color:var(--ph-secondary); margin-top:4px; font-size:.9rem; }
 .ph-root .ph-visit svg { color:var(--ph-secondary); width:100%; max-width:17px; }
 .ph-visit-paid,.ph-visit-columns span:last-child { text-align:right; font-variant-numeric:tabular-nums; }

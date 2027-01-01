@@ -423,6 +423,10 @@
             details.append(node("summary", "Details"), node("p", "Receipt ID  " + id),
                 node("p", record.filename || (record.has_text ? "Pasted receipt" : "No file available")),
                 node("p", record.purchased ? "Purchased " + formatDate(record.purchased) : "Purchase date unknown"));
+            for (const timestamp of record.other_uploads || []) {
+                const date = new Date(timestamp);
+                if (Number.isFinite(date.valueOf())) details.append(node("p", "Also uploaded " + formatDate(date)));
+            }
             if (record.total === null) details.append(node("p", "Total unknown"));
             else if (!record.currency_code) details.append(node("p", "Currency unknown"));
             row.append(facts);

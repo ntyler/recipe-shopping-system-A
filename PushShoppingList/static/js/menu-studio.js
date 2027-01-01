@@ -90,6 +90,7 @@
         list.onchange=() => {
             const count=list.querySelectorAll(":checked").length;
             designer.querySelector("summary small").textContent=count ? count+" selected" : "All available";
+            $("Scope").textContent=count ? count+" selected recipe"+(count===1 ? "" : "s") : "recipes";
         };
         $("Clear").onclick=() => {
             list.querySelectorAll(":checked").forEach(el => el.checked=false);
@@ -110,12 +111,36 @@
             open(result.draft);
         });
     }
+    function recipeSelection() {
+        const selection=new FormData(designer).getAll("selection");
+        return selection.length ? selection : null;
+    }
+    const briefField=designer.elements.brief;
+    const undoSuggestion=$("UndoSuggestion");
+    let previousBrief="";
+    briefField.oninput=() => undoSuggestion.hidden=true;
+    undoSuggestion.onclick=() => {
+        briefField.value=previousBrief;
+        undoSuggestion.hidden=true;
+        briefField.focus();
+    };
+    $("Suggest").onclick=async () => {
+        await run("Suggesting a dining experience…",async () => {
+            const {brief}=await post(base+"/studio/suggest",{selection:recipeSelection()});
+            previousBrief=briefField.value;
+            briefField.value=brief;
+            undoSuggestion.hidden=!previousBrief;
+        });
+        if (!$("Alert").open) {
+            briefField.focus();
+            briefField.setSelectionRange(0,0);
+            briefField.scrollTop=0;
+        }
+    };
     designer.onsubmit=e => {
         e.preventDefault();
-        const values=new FormData(designer);
-        const selection=values.getAll("selection");
-        generate("generate",{mode:"design",brief:values.get("brief"),theme:look,
-            selection:selection.length ? selection : null},"Designing your menu…");
+        generate("generate",{mode:"design",brief:briefField.value,theme:look,
+            selection:recipeSelection()},"Designing your menu…");
     };
     if ($("Original")) $("Original").onclick=() => generate("original",{},"Restoring the original dishes…");
     const source=$("Recreate").querySelector("form");

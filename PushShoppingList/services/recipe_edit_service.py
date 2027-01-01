@@ -57,9 +57,10 @@ from PushShoppingList.services.ingredient_option_service import migrate_ingredie
 from PushShoppingList.services.ingredient_relationships import EVIDENCE_FIELDS
 from PushShoppingList.services.ingredient_option_service import ingredient_requirements
 from PushShoppingList.services.ingredient_option_service import choice_amount_warning
+from PushShoppingList.services.ingredient_option_service import choice_component_warning
+from PushShoppingList.services.ingredient_option_service import resolve_prepared_requirements
 from PushShoppingList.services.ingredient_option_service import migrate_recipe_ingredient_options
 from PushShoppingList.services.ingredient_option_service import original_option_id
-from PushShoppingList.services.ingredient_option_service import resolve_ingredient_requirements
 from PushShoppingList.services.meal_plan_service import sync_meal_recipe_ingredients
 from PushShoppingList.services.ingredient_option_service import shopping_item_name
 from PushShoppingList.services.ingredient_unit_service import normalize_ingredient_unit_fields
@@ -11311,8 +11312,7 @@ def normalize_estimated_nutrition_value(key, value):
     return str(value or "").strip()
 
 
-def saved_recipe_shopping_selections(recipe_data, *, persist=False):
-    """Keep an existing shopping instance's valid choices across recipe edits."""
+def _recipe_shopping_selections(recipe_data):
     recipe_data = recipe_data if isinstance(recipe_data, dict) else {}
     source_url = str(recipe_data.get("source_url") or "").strip()
     saved = load_recipe_option_selections(source_url) if source_url else {}
@@ -11323,6 +11323,12 @@ def saved_recipe_shopping_selections(recipe_data, *, persist=False):
             option["id"] for option in requirement["options"]
         }
     }
+    return source_url, saved, valid
+
+
+def saved_recipe_shopping_selections(recipe_data, *, persist=False):
+    """Keep an existing shopping instance's valid choices across recipe edits."""
+    source_url, saved, valid = _recipe_shopping_selections(recipe_data)
     # Removing an option invalidates only that shopping selection. The recipe's
     # current default then applies consistently to names and scaled quantities.
     if persist and saved != valid:
@@ -11330,7 +11336,7 @@ def saved_recipe_shopping_selections(recipe_data, *, persist=False):
     return valid
 
 
-def resolved_recipe_shopping_items(recipe_data, selections=None):
+def resolved_recipe_shopping_items(recipe_data, selections=None, *, check_bundles=False):
     preferred_recipe_data = recipe_data
     source_url = (
         str(recipe_data.get("source_url") or "").strip()
@@ -11352,7 +11358,13 @@ def resolved_recipe_shopping_items(recipe_data, selections=None):
             )
     if selections is None:
         selections = saved_recipe_shopping_selections(preferred_recipe_data)
-    return resolve_ingredient_requirements(preferred_recipe_data, selections)["items"]
+    groups = ingredient_requirements(preferred_recipe_data)
+    resolved = resolve_prepared_requirements(groups, selections)
+    if check_bundles:
+        problem = choice_component_warning(groups, resolved["selected_options"])
+        if problem:
+            raise ValueError(problem)
+    return resolved["items"]
 
 
 def resolved_recipe_shopping_item_names(recipe_data, selections=None):
@@ -11897,10 +11909,17 @@ def _publish_recipe_record(url, quantity, recipe_data, preserve_existing_cover):
     cover_image = recipe_data.get("cover_image")
     if not cover_image and preserve_existing_cover:
         cover_image = existing.get("cover_image")
-    selections = saved_recipe_shopping_selections(recipe_data, persist=True)
-    resolved_items = resolved_recipe_shopping_items(recipe_data, selections)
+    # A direct index refresh can bypass editor validation. Check the selected
+    # SQL components before changing the cart or its saved option selections.
+    source_url, saved, selections = _recipe_shopping_selections(recipe_data)
+    fields = shopping_fields(existing)
+    resolved_items = resolved_recipe_shopping_items(
+        recipe_data, selections, check_bundles=fields["shopping_active"]
+    )
+    if saved != selections:
+        save_recipe_option_selections(source_url, selections)
     record = {
-        **shopping_fields(existing),
+        **fields,
         "url": url,
         "quantity": quantity,
         "name": existing.get("name") or recipe_data.get("display_name") or recipe_data.get("recipe_title"),

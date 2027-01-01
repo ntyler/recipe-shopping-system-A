@@ -85,6 +85,7 @@ def empty_store():
         "sections": [],
         "items": [],
         "pdf_logs": [],
+        "pdf_exports": [],
     }
 
 
@@ -770,7 +771,8 @@ def count_pdf_pages(pdf_path):
         return 0
 
 
-def record_menu_pdf_generated(menu_id, pdf_title, local_pdf_path, generated_by_model="", status="generated", error_message=""):
+def record_menu_pdf_generated(menu_id, pdf_title, local_pdf_path, generated_by_model="", status="generated",
+                              error_message="", *, menu_revision=""):
     now = utc_now_iso()
     path = Path(local_pdf_path) if local_pdf_path else None
     with MENU_STORE_LOCK:
@@ -782,6 +784,8 @@ def record_menu_pdf_generated(menu_id, pdf_title, local_pdf_path, generated_by_m
         restaurant = restaurant_for(payload, menu.get("restaurant_id"))
         log = {
             "id": new_id("menu_pdf"),
+            "menu_revision": menu_revision,
+            "version_name": menu.get("version_name", ""),
             "cookbook_id": menu.get("cookbook_id", ""),
             "menu_id": menu_id,
             "restaurant_id": menu.get("restaurant_id", ""),
@@ -873,8 +877,11 @@ def menu_pdf_logs_by_cookbook():
 
 
 def delete_menu_pdf_log(log_id):
+    from .menu_export_service import retain_exports
+
     with MENU_STORE_LOCK:
         payload = load_menu_store()
+        retain_exports(payload, [log for log in payload["pdf_logs"] if log.get("id") == clean_text(log_id)])
         before = len(payload.get("pdf_logs", []))
         payload["pdf_logs"] = [
             log for log in payload.get("pdf_logs", []) if log.get("id") != clean_text(log_id)

@@ -92,39 +92,48 @@
 
     async function resendSummary(event, button) {
         if (writing || !snapshot || button.disabled) return;
+        const email = event.category === "summary-email-failure";
+        const path = email ? "summary-failure-email" : "custom-history";
+        const payload = email ? {email_id:event.email_id} : {summary_id:event.summary_id, attempt_id:event.attempt_id};
+        const label = button.textContent;
         writing = true;
         ++revision;
         button.disabled = true;
         button.textContent = "Resending…";
         summaryStatus("");
         try {
-            const response = await fetch("/account/notifications/custom-history/resend?" +
+            const response = await fetch("/account/notifications/" + path + "/resend?" +
                 new URLSearchParams({viewer_user_id:viewer}), {
-                method:"POST", cache:"no-store", signal:AbortSignal.timeout(15000),
+                method:"POST", cache:"no-store", signal:AbortSignal.timeout(email ? 45000 : 15000),
                 headers:{"Content-Type":"application/json", Accept:"application/json"},
-                body:JSON.stringify({summary_id:event.summary_id, attempt_id:event.attempt_id})
+                body:JSON.stringify(payload)
             });
             const result = await response.json();
             if (!response.ok || !result.success) {
                 summaryStatus(result.errors?.[0] || "Check notification history for the latest result.", true);
             } else {
-                summaryStatus("ntfy accepted the resend for “" + event.title + "”.");
+                const accepted = email ? "Mail server accepted the resend for “" : "ntfy accepted the resend for “";
+                summaryStatus(accepted + event.title + "”.");
             }
         } catch {
-            summaryStatus("Resend unconfirmed. Check your phone and refresh history.", true);
+            summaryStatus(email ? "Resend unconfirmed. Check your inbox and refresh email history."
+                : "Resend unconfirmed. Check your phone and refresh history.", true);
         } finally {
             writing = false;
             button.disabled = false;
-            button.textContent = "Resend";
-            document.dispatchEvent(new CustomEvent("summary:resent", {detail:event.summary_id}));
+            button.textContent = label;
+            document.dispatchEvent(new CustomEvent(email ? "summary-email:resent" : "summary:resent",
+                {detail:event.summary_id}));
             changed();
         }
     }
 
     function summaryFailure(row, link, event) {
+        const email = event.category === "summary-email-failure";
+        const attemptId = email ? event.email_id : event.attempt_id;
         const url = new URL(home, location.href);
         url.searchParams.set("summary_history", event.summary_id);
-        url.searchParams.set("summary_attempt", event.attempt_id);
+        url.searchParams.set(email ? "summary_email" : "summary_attempt", attemptId);
         url.hash = "settingsNotificationsPanel";
         link.href = url.href;
         link.addEventListener("click", async e => {
@@ -140,22 +149,22 @@
             e.preventDefault();
             if (event.unread) await acknowledge([event.id]);
             close();
-            const open = new CustomEvent("summary:open-history", {
-                cancelable:true, detail:{summaryId:event.summary_id, attemptId:event.attempt_id}
+            const open = new CustomEvent(email ? "summary-email:open-history" : "summary:open-history", {
+                cancelable:true, detail:{summaryId:event.summary_id, attemptId}
             });
             if (document.dispatchEvent(open)) location.assign(link.href);
         });
         const label = document.createElement("span");
         label.className = "notice-history-link";
-        label.textContent = "View notification history →";
+        label.textContent = email ? "View email →" : "View notification history →";
         row.querySelector(".notice-copy").append(label);
-        row.querySelector("[data-notice-source]").textContent = "Spending summary · " + event.reference;
+        if (!email) row.querySelector("[data-notice-source]").textContent = "Spending summary · " + event.reference;
         if (event.can_resend) {
             const resend = document.createElement("button");
             resend.type = "button";
             resend.dataset.noticeResend = "";
-            resend.textContent = "Resend";
-            resend.setAttribute("aria-label", "Resend " + event.title);
+            resend.textContent = email ? "Resend email" : "Resend push";
+            resend.setAttribute("aria-label", resend.textContent + " for " + event.title);
             resend.onclick = () => resendSummary(event, resend);
             row.append(resend);
         }
@@ -178,12 +187,12 @@
         link.href = (page ? "" : home) + "#" + target;
         if (event.category && event.category!=="support") {
             row.dataset.kind = event.category;
-            const symbol = {"summary-failure":"shopping-cart", meal:"meal", price:"price", budget:"shopping-cart", pantry:"pantry", scan:"camera", pdf:"document", import:"document"}[event.category];
+            const symbol = {"summary-email-failure":"mail", "summary-failure":"shopping-cart", meal:"meal", price:"price", budget:"shopping-cart", pantry:"pantry", scan:"camera", pdf:"document", import:"document"}[event.category];
             const svg = icons?.querySelector('[data-icon="'+symbol+'"] svg');
             if (svg) row.querySelector(".notice-symbol").replaceChildren(svg.cloneNode(true));
             row.querySelector("[data-notice-source]").textContent = event.reference;
             row.querySelector(".notice-subject").textContent = event.subject;
-            if (event.category === "summary-failure") {
+            if (event.category === "summary-failure" || event.category === "summary-email-failure") {
                 summaryFailure(row, link, event);
             } else if (event.category === "import") {
                 if (event.images || event.recipes) {

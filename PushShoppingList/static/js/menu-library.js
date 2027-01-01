@@ -144,7 +144,7 @@
             cover.onpointerleave = hide;
             open.onclick = () => {
                 hide();
-                const versions = rows().filter(other => {
+                const versions = row.download ? [row] : rows().filter(other => {
                     if (!other.preview) return false;
                     if (other.id === row.id) return true;
                     if (row.restaurantId && other.restaurantId) return row.restaurantId === other.restaurantId;
@@ -193,6 +193,11 @@
         const {find, state, save, reset, restore, search, dialog} = controls(root, key, signal);
         const grid = find(".ml-books");
         const template = find(".ml-template");
+        const create = find("[data-create]");
+        if (cookbook) create.href = cookbook.builder;
+        const createCard = node("a", "Create Menu", "ml-create-card");
+        createCard.href = create.getAttribute("href");
+        createCard.prepend(create.querySelector("svg").cloneNode(true));
         const filters = find("[data-dialog=filter] form");
         const layout = find("[data-layout]");
         const message = find(".ml-message");
@@ -208,7 +213,7 @@
             created:["Recently added", (a,b) => b.created - a.created],
             updated:["Recently updated", (a,b) => b.updated - a.updated],
         };
-        let rows = [], pending, snapshot, createCard, loaded = false;
+        let rows = [], pending, snapshot, loaded = false;
         const collection = cookbookCollection(grid, key, card, () => {reset(); render();});
         collection.display(sort, () => sort.close());
         function setLayout(list) {
@@ -330,7 +335,7 @@
                 if (row.delete) {
                     removal("delete", "Delete permanently",
                         "Delete this menu and its PDF history from Menus and all linked cookbooks? " +
-                        "Recipes, other versions and exported PDFs will stay. This can’t be undone.",
+                        "Your PDFs will stay in Menus → Exported PDFs. Recipes and other versions will stay. This can’t be undone.",
                         "Delete menu permanently");
                 }
                 panel.showModal();
@@ -393,9 +398,9 @@
                 "No menus linked yet. Create a menu or associate an existing one." :
                 "No menus yet. Import a menu or build one from a cookbook.";
             // Keep the shortcut outside the menu count and paging calculations.
-            createCard?.remove();
+            createCard.remove();
             const pageRows = collection.render(shown, restart, false, returning ? restore : null);
-            if (createCard && !text && !filtered && pageRows.at(-1) === shown.at(-1)) grid.append(createCard);
+            if (!text && !filtered && pageRows.at(-1) === shown.at(-1)) grid.append(createCard);
             save();
         }
         search.oninput = () => {state.query = search.value; render(true);};
@@ -461,11 +466,6 @@
             if (!document.hidden && !root.closest("[hidden]")) open(false);
         }, {signal});
         if (cookbook) {
-            const create = find("[data-create]");
-            create.href = cookbook.builder;
-            createCard = create.cloneNode(true);
-            createCard.removeAttribute("data-create");
-            createCard.className = "ml-create-card";
             for (const item of dialog("import").querySelectorAll("a")) {
                 if (!item.hash) item.href = cookbook.builder;
                 else item.onclick = event => {
@@ -478,7 +478,7 @@
         }
         return {open, destroy() {
             lifetime.abort();
-            createCard?.remove();
+            createCard.remove();
             collection.destroy();
             for (const panel of root.querySelectorAll("dialog[open]")) panel.close();
         }};
@@ -803,6 +803,84 @@
         jumpHash();
     }
 
+    function exportedPdfs(root) {
+        const key = scope + "exports";
+        const {signal} = new AbortController();
+        const {find, search, dialog, reset, restore, state, save} = controls(root, key, signal);
+        const grid = find(".ml-books"), message = find(".ml-message"), clear = find("[data-clear]");
+        const status = find("[data-status]"), order = find("[data-order]");
+        const previews = menuPreviews(root, dialog, signal, () => rows);
+        const collection = cookbookCollection(grid, key, card, () => { reset(); render(); });
+        const date = new Intl.DateTimeFormat(undefined, {dateStyle:"medium", timeStyle:"medium"});
+        const collator = new Intl.Collator(undefined, {numeric:true, sensitivity:"base"});
+        let rows;
+        status.value = state.status || "";
+        order.value = state.order || "recent";
+        function card(row) {
+            const item = find(".ml-template").content.firstElementChild.cloneNode(true);
+            const get = selector => item.querySelector(selector);
+            item.dataset.row = row.id;
+            const label = cardLabel(row);
+            get(".ml-link").href = row.href;
+            get(".ml-link").setAttribute("aria-label", "Open PDF in new tab · " + label);
+            get("h3").textContent = row.name;
+            get(".ml-version").textContent = row.versionName;
+            get(".ml-restaurant").textContent = row.restaurant === row.name ? "" : row.restaurant;
+            if (row.created) {
+                const time = get("time");
+                time.dateTime = new Date(row.created).toISOString();
+                time.textContent = date.format(row.created);
+                time.hidden = false;
+            }
+            get(".ml-unlinked").hidden = row.linked;
+            if (row.size) get(".ml-size").textContent = row.size >= 1048576 ?
+                (row.size / 1048576).toFixed(1) + " MB" : Math.ceil(row.size / 1024) + " KB";
+            get(".ml-download").href = row.download;
+            get(".ml-download").setAttribute("aria-label", "Download " + label);
+            get(".ml-preview").setAttribute("aria-label", "Preview " + label);
+            previews.watch(get(".ml-cover"), row);
+            return item;
+        }
+        function render(restart = false) {
+            if (!rows) return;
+            if (restart) reset();
+            const text = normalize(search.value);
+            const shown = rows.filter(row => (!status.value || row.linked === (status.value === "linked"))
+                && (!text || row.search.includes(text)));
+            if (order.value === "oldest") shown.reverse();
+            if (order.value === "name") shown.sort((a, b) => collator.compare(a.name, b.name));
+            clear.hidden = !text && !status.value;
+            find(".ml-count").textContent = rows.length;
+            find(".ml-count").hidden = false;
+            find(".ml-sub strong").textContent = clear.hidden ? "All exports" : shown.length + " of " + rows.length + " PDFs";
+            message.hidden = !!shown.length;
+            message.querySelector("button").hidden = true;
+            message.querySelector("p").textContent = rows.length ? "No matching PDFs." :
+                "No exported PDFs yet. Open a menu and export it as a PDF to save it here.";
+            collection.render(shown, restart, false, restart ? null : restore);
+            Object.assign(state, {query:search.value, status:status.value, order:order.value});
+            save();
+        }
+        async function load() {
+            try {
+                const data = await request(root);
+                for (const row of rows || []) previews.forget(row.node?.querySelector(".ml-cover"));
+                rows = data.exports;
+                for (const row of rows) row.search = normalize([row.name, row.versionName, row.restaurant, row.book].join(" "));
+                render();
+            } catch {
+                grid.setAttribute("aria-busy", "false");
+                message.hidden = message.querySelector("button").hidden = false;
+                message.querySelector("p").textContent = "Couldn’t load exported PDFs.";
+            }
+        }
+        search.oninput = order.onchange = status.onchange = () => render(true);
+        clear.onclick = () => { search.value = status.value = ""; render(true); search.focus(); };
+        message.querySelector("button").onclick = load;
+        window.addEventListener("pageshow", event => { if (event.persisted) load(); });
+        load();
+    }
+
     function history(root) {
         const details = root.querySelector("details");
         const grid = root.querySelector(".ml-logs");
@@ -868,6 +946,8 @@
         load();
     }
     const index = document.querySelector("[data-menus]");
+    const exports = document.querySelector("[data-exports]");
+    if (exports) exportedPdfs(exports);
     window.createMenuLibrary = library;
     if (index) window.menuLibrary = library(index);
     const menu = document.querySelector("[data-dishes]");

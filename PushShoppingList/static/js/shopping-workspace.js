@@ -2281,10 +2281,10 @@
     async function scanPicker() {
         dialog('Scan products',`
             <div class="shop-scan-rules">
-                <button type="button" class="shop-primary" data-person="scan-rules" aria-haspopup="dialog">
+                <button type="button" class="shop-primary" data-person="scan-rules" aria-haspopup="dialog" aria-describedby="shopScanNotice">
                     ${icon('camera')}Use camera to verify rules
                 </button>
-                <small>Rotate one package slowly. The camera can capture up to 6 photos automatically.</small>
+                <small id="shopScanNotice">Rotate one package at a time and pause. The camera stays open between products. AI checks your rules automatically using up to 6 photos per product. Each read uses your allowance. Photos are cached privately for up to 7 days.</small>
             </div>
             <small>Or choose a recipe to check packages against its ingredients.</small>
             <div class="shop-scan-list"><p>Loading recipes…</p></div>`, 'camera');

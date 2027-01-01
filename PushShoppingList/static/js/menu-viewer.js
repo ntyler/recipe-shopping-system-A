@@ -14,10 +14,11 @@ window.createMenuViewer = function createMenuViewer(panel, scope, lifetime, cove
     const stamp = row => (row.updated || row.created) ? date.format(row.updated || row.created) : "";
     const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
     const positionKey = row => scope + "page:" + row.id;
-    const pages = () => covers.get(main.row).pages;
+    const pages = () => Math.max(covers.get(main.row).pages, covers.get(other.row)?.pages || 0);
     const cache = new Map(), warming = new Map(), refreshing = new Map();
     let versions, page, zoom, x, y, thumbs, session;
     const comparing = () => !other.element.hidden;
+    const differences = createMenuComparison(panel, panes, covers, go, refresh);
 
     // Keep page and strip requests separate. Reuse in-flight prefetches when turning pages.
     async function json(url, signal = session.signal) {
@@ -39,7 +40,9 @@ window.createMenuViewer = function createMenuViewer(panel, scope, lifetime, cove
                 if (!preview || (preview.version === cover.version && preview.document === cover.document &&
                     preview.pages === cover.pages)) throw new Error("Couldn’t refresh this version.");
                 covers.set(row, preview);
-                if (main.row === row) {
+                if (comparing() && (main.row === row || other.row === row)) {
+                    comparePair();
+                } else if (main.row === row) {
                     buildStrip();
                     go(page);
                 } else if (other.row === row) display(other);
@@ -93,11 +96,16 @@ window.createMenuViewer = function createMenuViewer(panel, scope, lifetime, cove
     function clear(pane) {
         pane.ticket = null;
         pane.sheet.querySelector("img")?.remove();
+        pane.sheet.querySelector(".mv-marks").replaceChildren();
         notice(pane, "");
     }
-    async function display(pane) {
+    async function display(pane, number = page) {
         clear(pane);
-        const row = pane.row, number = page, count = covers.get(row).pages;
+        pane.number = number;
+        const row = pane.row, count = covers.get(row).pages;
+        const pageLabel = pane.element.querySelector(".mv-page-number");
+        pageLabel.hidden = !comparing();
+        pageLabel.textContent = number > count ? "—" : "p. " + number + "/" + count;
         if (number > count) {
             notice(pane, "This version ends on page " + count + ".");
             return;
@@ -115,12 +123,13 @@ window.createMenuViewer = function createMenuViewer(panel, scope, lifetime, cove
             if (ticket !== pane.ticket) return;
             notice(pane, "");
             pane.sheet.append(image);
+            differences.draw(pane);
             transform();
             for (const n of [number + 1, number - 1]) {
                 if (n > 1 && n <= count) images(row, n).catch(() => {});
             }
         } catch (error) {
-            if (ticket === pane.ticket) notice(pane, error.message, () => display(pane));
+            if (ticket === pane.ticket) notice(pane, error.message, () => display(pane, number));
         }
     }
 
@@ -130,7 +139,7 @@ window.createMenuViewer = function createMenuViewer(panel, scope, lifetime, cove
         strip.replaceChildren();
         strip.hidden = pages() === 1;
         if (strip.hidden) return;
-        const row = main.row;
+        const row = pages() > covers.get(main.row).pages ? other.row : main.row;
         const observer = thumbs = new IntersectionObserver(entries => {
             for (const entry of entries) {
                 if (!entry.isIntersecting || observer !== thumbs) continue;
@@ -162,7 +171,8 @@ window.createMenuViewer = function createMenuViewer(panel, scope, lifetime, cove
             observer.observe(group);
         }
     }
-    function go(n) {
+    function go(n, rightPage = n, fromChange = false) {
+        if (!fromChange) differences.unselect();
         page = clamp(Math.round(n) || page || 1, 1, pages());
         jump.max = pages();
         jump.value = page;
@@ -172,9 +182,10 @@ window.createMenuViewer = function createMenuViewer(panel, scope, lifetime, cove
             button.disabled = ["first","prev"].includes(button.dataset.go) ? page === 1 : page === pages();
         }
         const row = main.row, cover = covers.get(row);
-        safeStorageSet(sessionStorage, positionKey(row), String(page));
+        safeStorageSet(sessionStorage, positionKey(row), String(Math.min(cover.pages,page)));
         find(".mv-heading h3").textContent = row.name;
-        find(".mv-heading small").textContent = ["Page " + page + " of " + pages(),
+        find(".mv-heading small").textContent = comparing() && fromChange && page !== rightPage ?
+            "Left page " + page + " · Right page " + rightPage : ["Page " + page + " of " + pages(),
             cover.source === "pdf" && "PDF", stamp(row)].filter(Boolean).join(" · ");
         strip.querySelector("[aria-current]")?.removeAttribute("aria-current");
         const active = strip.querySelector('[data-page="' + page + '"]');
@@ -189,7 +200,7 @@ window.createMenuViewer = function createMenuViewer(panel, scope, lifetime, cove
         }
         x = y = 0;
         display(main);
-        if (comparing() && covers.has(other.row)) display(other);
+        if (comparing() && covers.has(other.row)) display(other, fromChange ? rightPage : page);
     }
     for (const button of panel.querySelectorAll("[data-go]")) {
         button.onclick = () => go({first:1, prev:page - 1, next:page + 1, last:pages()}[button.dataset.go]);
@@ -215,10 +226,11 @@ window.createMenuViewer = function createMenuViewer(panel, scope, lifetime, cove
         });
         for (const pane of panes) {
             if (pane.element.hidden || !pane.row) continue;
-            const edit = new URL(pane.row.edit, location.origin);
+            const edit = new URL(pane.row.download || pane.row.edit, location.origin);
             if (linked && edit.searchParams.has("menu")) edit.searchParams.set("from","linked");
             pane.edit.href = edit;
-            pane.edit.title = "Edit " + pane.row.name;
+            pane.edit.title = (pane.row.download ? "Download " : "Edit ") + pane.row.name;
+            if (pane.row.download) pane.element.querySelector(".mv-open-pdf").href = pane.row.href;
             pane.select.disabled = versions.length === 1;
             pane.select.replaceChildren(...versions.map((row,i) => {
                 const label = (duplicates.get(names[i]) > 1 ? "Version " + (i + 1) + " · " : "") + names[i];
@@ -230,9 +242,16 @@ window.createMenuViewer = function createMenuViewer(panel, scope, lifetime, cove
             pane.select.title = pane.select.selectedOptions[0].text;
         }
     }
-    async function choose(pane, row) {
+    function comparePair() {
+        options();
+        buildStrip();
+        differences.load();
+        go(page);
+    }
+    async function choose(pane, row, chronological = false) {
         const request = pane.pending = {};
         const previous = main.row;
+        if (comparing()) differences.reset();
         clear(pane);
         if (!covers.has(row)) {
             notice(pane, "Loading version…");
@@ -249,6 +268,13 @@ window.createMenuViewer = function createMenuViewer(panel, scope, lifetime, cove
         }
         pane.row = row;
         if (pane === main && comparing() && row === other.row) other.row = previous;
+        if (comparing() && covers.has(other.row)) {
+            if (chronological && (other.row.created || other.row.updated) < (main.row.created || main.row.updated)) {
+                [main.row, other.row] = [other.row, main.row];
+            }
+            comparePair();
+            return;
+        }
         options();
         if (pane === main) {
             buildStrip();
@@ -257,21 +283,31 @@ window.createMenuViewer = function createMenuViewer(panel, scope, lifetime, cove
     }
     for (const pane of panes) {
         pane.select.onchange = () => choose(pane, versions.find(row => row.id === pane.select.value));
-        pane.edit.onclick = () => panel.close();
+        pane.edit.onclick = () => { if (!pane.row.download) panel.close(); };
     }
     function stopCompare() {
+        differences.close();
         other.pending = other.row = null;
         other.element.hidden = true;
         clear(other);
-        if (panel.open) options();
+        if (panel.open) {
+            options();
+            buildStrip();
+            go(page);
+        }
     }
+    find("[data-swap]").onclick = () => {
+        [main.row, other.row] = [other.row, main.row];
+        comparePair();
+    };
     compare.onclick = () => {
         if (comparing()) stopCompare();
         else {
             other.element.hidden = false;
-            other.row = versions.find(row => row !== main.row);
+            other.row = versions.filter(row => row !== main.row)
+                .sort((a,b) => (b.created || b.updated) - (a.created || a.updated))[0];
             options();
-            choose(other, other.row);
+            choose(other, other.row, true);
         }
     };
     desktop.addEventListener("change", () => {
@@ -290,9 +326,17 @@ window.createMenuViewer = function createMenuViewer(panel, scope, lifetime, cove
             const scale = Math.min(w / image.naturalWidth, h / image.naturalHeight) * zoom;
             const dx = Math.max(0, (image.naturalWidth * scale - w) / 2);
             const dy = Math.max(0, (image.naturalHeight * scale - h) / 2);
-            const left = clamp(x, -dx, dx), top = clamp(y, -dy, dy);
-            if (pane === main) { x = left; y = top; }
+            const focus = differences.target(pane);
+            const width = image.naturalWidth * scale, height = image.naturalHeight * scale;
+            const fx = focus ? clamp((.5 - focus[0] - focus[2]/2)*width, -dx, dx) : 0;
+            const fy = focus ? clamp((.5 - focus[1] - focus[3]/2)*height, -dy, dy) : 0;
+            const left = clamp(x + fx, -dx, dx), top = clamp(y + fy, -dy, dy);
+            if (pane === main) { x = left - fx; y = top - fy; }
             image.style.transform = "translate(" + left + "px," + top + "px) scale(" + zoom + ")";
+            Object.assign(pane.sheet.querySelector(".mv-marks").style, {
+                left: (left+(w-width)/2)+"px", top: (top+(h-height)/2)+"px",
+                width: width+"px", height: height+"px",
+            });
             pane.sheet.classList.toggle("mv-zoomed", zoom > 1);
         }
     }
@@ -312,7 +356,7 @@ window.createMenuViewer = function createMenuViewer(panel, scope, lifetime, cove
         let start, gap;
         const distance = ([a,b]) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
         sheet.onpointerdown = event => {
-            if (event.button !== 0 || !sheet.querySelector("img")) return;
+            if (event.button !== 0 || event.target.closest("button") || !sheet.querySelector("img")) return;
             sheet.setPointerCapture(event.pointerId);
             pointers.set(event.pointerId, event);
             start = pointers.size === 1 && zoom === 1 ? event : null;
@@ -378,6 +422,7 @@ window.createMenuViewer = function createMenuViewer(panel, scope, lifetime, cove
     };
     function close() {
         session?.abort();
+        differences.close();
         if (document.fullscreenElement === shell) document.exitFullscreen().catch(() => {});
         expand(false);
         resize.disconnect();

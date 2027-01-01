@@ -423,7 +423,7 @@ def _email_failure(exc):
 
 
 def send_summary_failure_email(user, *, name, failed_at, retries, reason, summary_id, attempt_id,
-                               test=False, email_retry=0):
+                               test=False, email_retry=0, email_retry_limit=None):
     """Send only the delivery details to the account's own verified address."""
     from . import custom_push_history as history
 
@@ -462,11 +462,13 @@ def send_summary_failure_email(user, *, name, failed_at, retries, reason, summar
         message.set_content("\n".join(lines))
         body = message.get_content()
     except Exception:
-        row = history.start_email(uid, attempt_id, name, email_retry, recipient, subject, "")
+        row = history.start_email(uid, attempt_id, name, email_retry, recipient, subject, "",
+                                  retry_limit=email_retry_limit)
         history.finish_email(uid, row, "failed", "The email could not be prepared.")
         return {"ok": False, "configured": True}
 
-    row = history.start_email(uid, attempt_id, name, email_retry, recipient, subject, body)
+    row = history.start_email(uid, attempt_id, name, email_retry, recipient, subject, body,
+                              retry_limit=email_retry_limit)
     result = _deliver_failure_email(uid, row, message)
     if test and result["ok"]:
         result["preview"] = {"subject": subject, "body": body}

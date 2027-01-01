@@ -1,6 +1,6 @@
 const {chromium} = require(process.argv[1]);
 const assert = require("node:assert/strict");
-const cookie = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const {emailId, ...cookie} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
 const base = process.argv[2];
 
 (async () => {
@@ -26,6 +26,27 @@ const base = process.argv[2];
         });
         await page.goto(base + "/#notificationsPage");
         await page.locator("[data-notifications-bound]").waitFor({state:"attached"});
+        if (emailId) {
+            const email = page.locator('#notificationCenter [data-kind="summary-email-failure"]');
+            assert.match(await email.innerText(), /Email failed · retries off/);
+            assert.match(await email.innerText(), /SMTP 554/);
+            const link = email.locator(".notice-open");
+            assert.equal(new URL(await link.getAttribute("href")).searchParams.get("summary_email"), String(emailId));
+            await link.click();
+            const history = page.locator("#summaryEmailHistory");
+            await history.locator(".mail-history-entry[open]").getByText(/SMTP 554/).waitFor();
+            await page.locator("#notificationBell").click();
+            const drawer = page.locator('#notificationPopover [data-kind="summary-email-failure"]');
+            await drawer.getByRole("button", {name:"Resend email for Weekly shop"}).evaluate(button => {
+                button.click();
+                button.click();
+            });
+            await drawer.waitFor({state:"detached"});
+            await history.locator(".mail-history-entry").first().getByText("Manual resend").waitFor();
+            await page.locator("#notificationPopover [data-summary-status]").filter({hasText:"Mail server accepted"}).waitFor();
+            console.log(JSON.stringify({errors}));
+            return;
+        }
         const alert = page.locator('#notificationCenter [data-kind="summary-failure"]');
         assert.match(await alert.innerText(), /Failed after 1 retry/);
         assert.match(await alert.innerText(), /HTTP 429/);
@@ -51,7 +72,7 @@ const base = process.argv[2];
         assert.equal(await mail.locator("[data-mail-resend]:not([hidden])").count(), 0);
         await page.locator("#notificationBell").click();
         const drawer = page.locator('#notificationPopover [data-kind="summary-failure"]');
-        await drawer.getByRole("button",{name:"Resend Evening check-in"}).evaluate(button => {
+        await drawer.getByRole("button",{name:"Resend push for Evening check-in"}).evaluate(button => {
             button.click();
             button.click();
         });

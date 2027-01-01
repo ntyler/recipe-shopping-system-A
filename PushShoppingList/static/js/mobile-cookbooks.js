@@ -51,6 +51,9 @@
     let revision = 0;
     let collection, manager = false, insightBooks, pendingCards;
     const grid = find(".cb-books");
+    const createCard = button("Create Cookbook", () => edit(), "cb-create-card");
+    createCard.setAttribute("aria-haspopup", "dialog");
+    createCard.prepend(find('[data-cb="new"] svg').cloneNode(true));
     function setupCollection(managing) {
         if (collection && manager === managing) return;
         collection?.destroy();
@@ -522,9 +525,12 @@
         sort.title = "Sort cookbooks by " + orders[order];
         find(".cb-bar strong").textContent = query ? "Results" : "All Cookbooks";
         find(".cb-count").textContent = shown.length;
-        collection.render(shown, reset);
+        // Append the action after pagination so it never counts as a cookbook.
+        createCard.remove();
+        const pageBooks = collection.render(shown, reset);
+        if (!manager && !query && pageBooks.at(-1) === shown.at(-1)) grid.append(createCard);
         const empty = find(".cb-empty");
-        empty.hidden = !!shown.length;
+        empty.hidden = !!shown.length || (!list && createCard.isConnected);
         empty.querySelector("h3").textContent = books.length ? "No matching cookbooks" : "Create your first cookbook";
         empty.querySelector("p").textContent = books.length ? "Try another cookbook, restaurant or recipe name." :
             "Group favorite recipes into collections or import a recipe to get started.";
@@ -1416,10 +1422,7 @@
         view: () => {
             list = !list;
             safeStorageSet(localStorage, scope + (manager ? "management" : "library") + ":view", list ? "list" : "grid");
-            library.classList.toggle("cb-list", list);
-            const toggle = find('[data-cb="view"]');
-            toggle.title = list ? "Switch to grid view" : "Switch to list view";
-            toggle.setAttribute("aria-label", toggle.title);
+            renderLibrary();
         },
         recipes: () => go(current), menu: () => go(current, "menu"), linked: () => go(current, "linked"),
         add: () => addRecipes(current), actions: () => actions(current),

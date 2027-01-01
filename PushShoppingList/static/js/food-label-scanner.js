@@ -1,4 +1,5 @@
-// A scanner is a view within the existing question dialog. Files stay in this view until Analyze.
+// Recipe and pantry photos wait for explicit analysis. The rules camera can
+// opt into reading a batch after the shopper pauses on a new view.
 window.foodLabelScanner = (() => {
     const kinds = {ingredient:'Ingredient', subingredient:'Subingredient', additive:'Additive',
         contains:'Contains', may_contain:'May contain', equipment:'Shared equipment', facility:'Shared facility',
@@ -77,13 +78,17 @@ window.foodLabelScanner = (() => {
         return sum * 2 / a.length;
     }
 
-    function watchPackage({camera,video,heading,snap,done,photos,signatures,capture,signal}) {
+    // A UPC may also be reported as an EAN with a leading zero.
+    const sameBarcode = (a,b) => a.padStart(14,'0') === b.padStart(14,'0');
+
+    function watchPackage({camera,video,heading,snap,done,photos,signatures,capture,signal,autoRead}) {
         camera.classList.add('fl-auto');
         heading.textContent = 'Rotate the package slowly';
         const count = document.createElement('span');
         heading.append(count);
         const instructions = document.createElement('small');
-        instructions.textContent = 'Start with the ingredients and allergen warnings. Keep the label centered.';
+        const prompt = 'Show the ingredients and warnings. Pause for the automatic rule check.';
+        instructions.textContent = prompt;
         heading.after(instructions);
         const hint = document.createElement('div');
         hint.className = 'fl-guidance';
@@ -96,11 +101,87 @@ window.foodLabelScanner = (() => {
         canvas.width = 20*tileSize;
         canvas.height = 15*tileSize;
         const ctx = canvas.getContext('2d',{willReadFrequently:true});
-        let previous, steady = 0, next = 0;
+        let previous, steady = 0, next = 0, pendingRead, reading = false;
+        let waiting, empty = 0, removed = false;
+        function startNext() {
+            waiting.product.reset();
+            waiting = null;
+            camera.classList.remove('fl-next');
+            heading.hidden = instructions.hidden = strip.hidden = false;
+            instructions.textContent = prompt;
+            hint.textContent = 'Hold steady for auto-capture…';
+            snap.textContent = 'Capture photo';
+            steady = next = 0;
+            render();
+        }
+        function guideNext() {
+            const message = removed ? 'Ready for the next product. Hold the label steady.' :
+                'Move this package out of view briefly, then show the next label.';
+            if (hint.textContent!==message) hint.textContent = message;
+        }
+        function waitForNext(product,panels) {
+            waiting = {product,panels,retryAt:0};
+            if (product.barcode && window.BarcodeDetector) {
+                try { waiting.detector = new BarcodeDetector(); } catch { /* Use visual separation. */ }
+            }
+            camera.classList.add('fl-next');
+            heading.hidden = instructions.hidden = strip.hidden = true;
+            strip.replaceChildren();
+            guideNext();
+            snap.textContent = 'Next product';
+            done.textContent = 'Done';
+        }
+        // A new angle alone isn't a reason to upload another photo. Look for
+        // a different barcode locally, or a new panel after a break between items.
+        async function checkNext(tiles) {
+            const current = waiting;
+            if (current.detecting || performance.now()<current.retryAt) return;
+            if (current.detector) {
+                current.detecting = true;
+                current.retryAt = performance.now()+700;
+                let codes;
+                try {
+                    const matches = await current.detector.detect(video);
+                    codes = matches.filter(m => /^[0-9]{6,18}$/.test(m.rawValue));
+                } catch { current.detector = null; }
+                finally { current.detecting = false; }
+                if (waiting!==current || signal.aborted || document.hidden ||
+                    steady<3 || viewDifference(tiles,previous)>=10) return;
+                if (codes?.length) {
+                    if (codes.length===1 && !sameBarcode(codes[0].rawValue,current.product.barcode))
+                        return startNext();
+                    removed = false;
+                    return;
+                }
+            }
+            if (!removed) return;
+            if (current.panels.some(panel=>viewDifference(tiles,panel)<18)) removed = false;
+            else startNext();
+        }
+        snap.onclick = () => waiting ? startNext() : capture(previous);
+        // Allow a continuous turn to collect several views in one AI read. Hold
+        // capture during the read so its result always describes the whole batch.
+        async function readAfterPause() {
+            if (signal.aborted || document.hidden || snap.disabled || reading) return;
+            reading = snap.disabled = true;
+            empty = 0;
+            removed = false;
+            hint.textContent = 'Reading the label…';
+            try {
+                const panels = photos.map(photo=>signatures.get(photo.file)).filter(Boolean);
+                const product = await autoRead({signal,progress:hint,instructions});
+                if (product && !signal.aborted) waitForNext(product,panels);
+            } finally {
+                if (!signal.aborted) {
+                    reading = snap.disabled = false;
+                    steady = 0;
+                    next = performance.now()+1200;
+                }
+            }
+        }
         function render() {
             count.textContent = photos.length+' of '+maxPhotos;
-            done.textContent = photos.length ? 'Review photos' : 'Back';
-            done.classList.toggle('pp-primary',Boolean(photos.length));
+            done.textContent = photos.length ? 'Review manually' : 'Back';
             strip.replaceChildren();
             for (let i=0; i<maxPhotos; i++) {
                 const slot = document.createElement('span');
@@ -115,12 +196,23 @@ window.foodLabelScanner = (() => {
         }
         render();
         function sample() {
-            if (snap.disabled || video.readyState < 2 || !video.videoWidth || document.hidden) return;
+            if (video.readyState < 2 || !video.videoWidth || document.hidden) return;
             const view = packageView(video,ctx);
+            // The shopper can lift the first package away while its check runs.
+            if (reading || waiting) {
+                empty = !view.detail || view.exposure<25 ? empty+1 : 0;
+                if (empty>=3) removed = true;
+            }
+            if (reading || snap.disabled) return;
             // A slow turn is fine. Wait for three similar samples after a fast
             // movement and require a larger change from every saved angle.
             steady = view.detail && previous && viewDifference(view.tiles,previous)<10 ? steady+1 : 0;
             previous = view.tiles;
+            if (waiting) {
+                guideNext();
+                if (!empty && steady>=3 && performance.now()>=next) checkNext(view.tiles);
+                return;
+            }
             if (performance.now() < next) return;
             const seen = photos.some(p=>{
                 const saved = signatures.get(p.file);
@@ -129,7 +221,7 @@ window.foodLabelScanner = (() => {
             let message;
             if (view.exposure<25) message = 'Move the label into better light.';
             else if (!view.detail) message = 'Move closer or adjust the focus.';
-            else if (seen) message = 'Turn to the next side or review your photos.';
+            else if (seen) message = 'Turn to another side or show the label closer.';
             else if (steady<2) message = 'Hold steady for auto-capture…';
             else return capture(view.tiles);
             if (hint.textContent!==message) hint.textContent = message;
@@ -140,21 +232,25 @@ window.foodLabelScanner = (() => {
                 hint.textContent = 'Auto-capture unavailable. Take photos manually.';
             }
         },160);
-        signal.addEventListener('abort',()=>clearInterval(timer),{once:true});
+        signal.addEventListener('abort',()=>{
+            clearInterval(timer);
+            clearTimeout(pendingRead);
+        },{once:true});
         return {
-            current:()=>previous,
             added() {
                 render();
                 steady = 0;
                 next = performance.now()+1400;
-                hint.textContent = 'Photo '+photos.length+' captured. Rotate to the next side.';
+                hint.textContent = 'Photo '+photos.length+' captured. Turn or pause to check.';
+                clearTimeout(pendingRead);
+                if (autoRead) pendingRead = setTimeout(readAfterPause,photos.length>=maxPhotos ? 0 : 2500);
             }
         };
     }
 
     // One camera lifecycle for recipe evidence and pantry intake. A late permission
     // response must never restart the camera after the user leaves the dialog.
-    function createCapture({root,viewport,show,addFiles,autoPhotos}) {
+    function createCapture({root,viewport,show,addFiles,autoPhotos,autoRead}) {
         let stream, camera, cameraTrigger, session;
         const signatures = new WeakMap();
         const el = tag => document.createElement(tag);
@@ -184,7 +280,11 @@ window.foodLabelScanner = (() => {
             file.accept = 'image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif';
             file.multiple = !capture && replace < 0;
             if (capture) file.setAttribute('capture','environment');
-            file.onchange = () => addFiles(file.files, replace);
+            file.onchange = () => {
+                const before = autoPhotos?.length;
+                addFiles(file.files, replace);
+                if (capture && autoRead && autoPhotos.length>before) autoRead();
+            };
             file.click();
         }
         async function startCamera(replace=-1) {
@@ -199,7 +299,7 @@ window.foodLabelScanner = (() => {
             camera = el('section');
             camera.className = 'fq-note fl-camera-view';
             let guide;
-            const snap = action('Capture photo',()=>capture(guide?.current()),'fq-primary-btn');
+            const snap = action('Capture photo',()=>capture(),'fq-primary-btn');
             const done = action('Cancel camera',stopCamera);
             function capture(tiles) {
                 if (snap.disabled || signal.aborted) return;
@@ -226,7 +326,7 @@ window.foodLabelScanner = (() => {
                     }
                     if (tiles) signatures.set(file,tiles);
                     addFiles([file]);
-                    if (autoPhotos.length >= maxPhotos) return stopCamera();
+                    if (!autoRead && autoPhotos.length >= maxPhotos) return stopCamera();
                     guide.added();
                     snap.disabled = false;
                 },'image/jpeg',0.94);
@@ -239,7 +339,7 @@ window.foodLabelScanner = (() => {
             buttons.append(snap,done);
             camera.append(heading, video, buttons);
             if (autoPhotos) {
-                guide = watchPackage({camera,video,heading,snap,done,photos:autoPhotos,signatures,capture,signal});
+                guide = watchPackage({camera,video,heading,snap,done,photos:autoPhotos,signatures,capture,signal,autoRead});
                 document.addEventListener('visibilitychange',()=>{ if (document.hidden) stopCamera(); },{signal});
                 window.addEventListener('pagehide',stopCamera,{signal});
             }
@@ -716,5 +816,5 @@ window.foodLabelScanner = (() => {
         if (record.scan) recheck();
         return {dispose,back:goBack};
     }
-    return {mount,cameraButton,createCapture,photoError,uploadPhotos,maxPhotos};
+    return {mount,cameraButton,createCapture,photoError,uploadPhotos,maxPhotos,sameBarcode};
 })();

@@ -2895,6 +2895,7 @@ def receipt_history_for_view(limit=8, *, inventory=None):
     hours = receipt_storage.preferences(history)["pending_hours"]
     now = datetime.now(timezone.utc)
     lines = None
+    has_links = any(r.get("linked_purchase_group") for r in history["receipts"])
     receipts = []
     for source in history["receipts"]:
         record = dict(source)
@@ -2910,14 +2911,15 @@ def receipt_history_for_view(limit=8, *, inventory=None):
             record["review_expires_at"] = deadline.isoformat()
 
         closed = record.get("status") in ("cancelled", "failed")
-        if (closed or deadline) and not int(record.get("added_count") or 0):
+        check_credit = (closed or deadline) and not int(record.get("added_count") or 0)
+        if lines is None and (has_links or check_credit):
             # Shopping may credit an item before the review closes. Look beyond
             # current stock so using or removing it later doesn't erase history.
-            if lines is None:
-                if inventory is None:
-                    inventory = load_pantry_inventory()
-                lines = purchase_history.receipt_lines(inventory)
-                credits = inventory.get("reconciliation", {}).get("receipts", {})
+            if inventory is None:
+                inventory = load_pantry_inventory()
+            lines = purchase_history.receipt_lines(inventory)
+            credits = inventory.get("reconciliation", {}).get("receipts", {})
+        if check_credit:
             count = max(len(record.get("purchase_lines") or []),
                         len(lines.get(record["receipt_id"], {})),
                         len(purchase_receipts.credited_operations(record, credits)))
@@ -2926,6 +2928,8 @@ def receipt_history_for_view(limit=8, *, inventory=None):
             elif closed:
                 continue
         receipts.append(record)
+    if has_links:
+        receipts = purchase_receipts.merge_linked_history(receipts, lines, credits)
     receipts.sort(key=lambda receipt: str(receipt.get("created_at") or ""), reverse=True)
     return receipts[:limit]
 

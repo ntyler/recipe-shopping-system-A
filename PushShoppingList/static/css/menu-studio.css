@@ -150,6 +150,10 @@
 .ms dialog h2 { font-size:29px; }
 .ms dialog h3 { margin-top:23px; }
 .ms dialog form>button.ms-primary { margin-top:20px; width:100%; }
+.ms #msSuggest { width:100%; color:var(--mint); border-color:#358467; }
+.ms .ms-suggestion { margin-top:6px; gap:8px; overflow-wrap:anywhere; }
+.ms #msUndoSuggestion { flex:none; color:var(--mint); font-size:14px; min-height:0; padding:2px 4px; }
+.ms #msDesign textarea { field-sizing:content; min-height:calc(4lh + 22px); max-height:calc(10lh + 22px); }
 .ms dialog .ms-swatches { margin-bottom:24px; }
 .ms .ms-select { max-height:180px; overflow:auto; }
 .ms .ms-select label { font-weight:400; margin:9px 0; }
@@ -221,6 +225,18 @@
 .ms #msSwap { margin:14px 0 8px; width:100%; }
 .ms #msFree,.ms #msAnalyze,.ms #msRestore { width:100%; margin:12px 0; }
 .ms #msFree[aria-pressed=true] { color:var(--mint); border-color:var(--green); background:#083729; }
+@media (max-height:960px) {
+    .ms #msDesign { max-height:95dvh; padding-block:16px; }
+    .ms #msDesign h3 { margin-top:14px; }
+    .ms #msDesign #msFree { margin:8px 0; }
+    .ms #msDesign .ms-swatches { margin:8px 0 16px; }
+    .ms #msDesign summary { padding:12px 0; }
+    .ms #msDesign form>button.ms-primary { margin-top:14px; }
+    .ms #msDesign textarea { max-height:calc(8lh + 22px); }
+}
+@media (max-height:820px) {
+    .ms #msDesign textarea { max-height:calc(6lh + 22px); }
+}
 .ms #msAnalyze { border-color:#358467; color:var(--mint); margin:16px 0 20px; }
 .ms #msSourceHint { color:var(--muted); margin-top:16px; line-height:1.45; }
 #msBrandResult { margin-top:16px; overflow-wrap:anywhere; }

@@ -1,4 +1,5 @@
 """Regression coverage for cookbook identity, AI suggestions and editable studio saves."""
+import json
 from io import BytesIO
 
 import pytest
@@ -54,6 +55,56 @@ def test_curation_checks_membership_and_source_prices(book, monkeypatch):
     assert draft["dishes"][0]["name"] == "Sushi"
 
 
+def test_suggest_experience_uses_current_cookbook_and_selection(client, book, monkeypatch):
+    path = "/cookbooks/vel/menu-builder/studio/suggest"
+    requests = []
+
+    def suggest(action, system, body):
+        assert action == "suggest"
+        requests.append(json.loads(body))
+        return {"brief": "Serve [[1]] by candlelight."}
+
+    monkeypatch.setattr(studio, "complete", suggest)
+    page = client.get("/cookbooks/vel/menu-builder?from=linked").get_data(as_text=True)
+    assert "Suggest a dining experience" in page and "in Vel Asian Cuisine" in page
+    response = client.post(path, json={"selection": None})
+    assert response.get_json() == {"brief": "Serve Curry by candlelight."}
+    assert response.cache_control.private and response.cache_control.no_store
+    assert requests[0]["cookbook"] == "Vel Asian Cuisine"
+    assert [row[1] for row in requests[0]["catalog"]] == ["Curry", "Curry", "Sushi"]
+    sushi = list(studio.catalog(book))[2]
+    response = client.post(path, json={"selection": [sushi, sushi], "catalog": [["Unrelated dish"]]})
+    assert response.get_json() == {"brief": "Serve Sushi by candlelight."}
+    assert requests[1]["catalog"] == [[1, "Sushi", "Dinner", "", ""]]
+    assert requests[1]["selected"] and not requests[0]["selected"]
+    assert not menus.load_menu_store()["menus"]
+
+    for selection in (["unknown"], [sushi, "unknown"], [], "invalid", [None]):
+        assert client.post(path, json={"selection": selection}).status_code == 400
+    assert client.post(path, json={}, headers={"X-Requested-With": ""}).status_code == 403
+    assert client.post(path.replace("/vel/", "/missing/"), json={}).status_code == 404
+    assert len(requests) == 2
+
+
+def test_experience_checks_ingredients_and_model_references(book, monkeypatch):
+    book["recipes"][2].update(description="Hand rolled", sections={"Filling": [{"name": "cucumber"}]})
+    rows = studio.catalog(book)
+    data = {"selection": [list(rows)[2]]}
+    result = {}
+
+    def suggest(action, system, body):
+        assert json.loads(body)["catalog"] == [[1, "Sushi", "Dinner", "Hand rolled", "cucumber"]]
+        return result
+
+    monkeypatch.setattr(studio, "complete", suggest)
+    for text in (None, 123, "", "Try something.", "[[0]]", "[[2]]", "[[1]] [[x]]", "[[1]]" + "x" * 2400):
+        result["brief"] = text
+        with pytest.raises(ValueError):
+            studio.suggest_experience(book, rows, data)
+    with pytest.raises(ValueError, match="Add recipes"):
+        studio.suggest_experience(book, {}, {})
+
+
 def test_original_price_and_name_ties(book):
     rows = studio.catalog(book)
     original = studio.from_cookbook(book, rows)
@@ -80,7 +131,6 @@ def test_import_skips_empty_dividers_only(book):
 
 
 def test_cartana_reconstruction_drops_dividers_before_linking(monkeypatch, book):
-    import json
     url = "https://example.org/rs/menu_home.action?resInput=RES4902"
     feed = [{"menu": {"menuId": "MEN1", "menuData": {"enMenuTitle": "Dinner"}},
              "itemList": [{"menuItemData": {"enItemTitle": name}, "price": price}

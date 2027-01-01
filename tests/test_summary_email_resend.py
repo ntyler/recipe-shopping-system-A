@@ -174,6 +174,8 @@ def test_failed_sample_can_be_resent_after_existing_test_cooldown(client, monkey
 def test_upgrade_keeps_existing_failed_emails_resendable(client, rules_app, monkeypatch, outbox):
     failed, _, _ = failed_email(client, rules_app, monkeypatch)
     with history._store("user-a") as db:
+        db.execute("DROP INDEX exhausted_emails")
+        db.execute("ALTER TABLE email_attempts DROP COLUMN retry_limit")
         db.execute("DROP INDEX one_email_resend")
         db.execute("ALTER TABLE email_attempts DROP COLUMN resend_of")
         db.execute("PRAGMA user_version = 4")

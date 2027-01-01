@@ -1,7 +1,6 @@
 /* Integrated reading view only. The printable recipe retains its own layout. */
 .app-mobile-bottom-nav .reading-planner, .reading-menu { display:none; }
 @media screen {
-    html[data-public-auth-theme] body .app-topbar .app-toolbar-actions a.app-toolbar-button.app-toolbar-primary { order:-2; background:var(--app-primary); color:#052318; border-color:transparent; }
     .app-topbar .app-header-search { flex:1 1 auto; max-width:850px; }
     .app-topbar .app-global-search { max-width:none; }
     .app-topbar .pp-trigger { order:-1; }
@@ -688,8 +687,7 @@
     .recipe-preview-active .app-topbar { gap:4px; padding-inline:6px; }
 }
 @media screen {
-    html[data-public-auth-theme="light"] :is(.app-topbar .app-toolbar-actions .app-toolbar-primary,
-        #recipePreviewPage .is-primary,#reading-links a[aria-current],#recipePreviewPage .recipe-preview-step-number,
+    html[data-public-auth-theme="light"] :is(#recipePreviewPage .is-primary,#reading-links a[aria-current],#recipePreviewPage .recipe-preview-step-number,
         #recipePreviewPage [data-ingredient-view][aria-pressed=true],#recipePreviewPage [data-preview-action=meal-plan]) { color:white; }
 }
 /* Match the recipe library's .rl-actions while keeping the photo a separate hit target. */

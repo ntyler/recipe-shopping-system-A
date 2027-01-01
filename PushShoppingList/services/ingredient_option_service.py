@@ -567,13 +567,48 @@ def normalize_selection_map(value):
     }
 
 
-def choice_amount_warning(requirements, selections=None, *, include=None):
-    """Check individual choice components, never the source heading's amount.
+def _hidden_component_warning(option, items):
+    """Catch a single-food label left behind when another food joined a bundle."""
+    if len(items) < 2:
+        return ""
 
-    With no selection map, report all incomplete options for the editor.
-    For shopping, check only the chosen items, including explicit subsets.
+    def key(value):
+        return " ".join(clean_text(value).casefold().split())
+
+    label = key(option.get("label"))
+    if not label:
+        return ""
+    # Every component is purchased together, even if a substitute is marked
+    # optional. Never infer that an ingredient should be discarded from that flag.
+    for item in items:
+        name = key(ingredient_name(item))
+        preparation = key(item.get("preparation"))
+        if not name or label not in {name, f"{preparation} {name}", f"{name}, {preparation}"}:
+            continue
+        extras = []
+        for other in items:
+            food = ingredient_name(other)
+            if not food or key(food) == name:
+                continue
+            detail = ", ".join(filter(None, (amount_label(other), clean_text(other.get("preparation")))))
+            extras.append(f"{food} ({detail})" if detail else food)
+        if extras:
+            return f'The "{option["label"]}" option also adds {" + ".join(extras)}.'
+    return ""
+
+
+def choice_amount_warning(requirements, selections=None, *, include=None):
+    return choice_component_warning(requirements, selections, include=include, require_amounts=True)
+
+
+def choice_component_warning(requirements, selections=None, *, include=None, require_amounts=False):
+    """Check the foods and quantities a shopper gets from each chosen option.
+
+    With no selection map, report all options for the editor. A background
+    refresh can retain incomplete amounts for review, unlike a new purchase.
     """
     missing = []
+    hidden = []
     for group in requirements:
         options = group["options"]
         if selections is not None:
@@ -586,9 +621,15 @@ def choice_amount_warning(requirements, selections=None, *, include=None):
                 continue
             if len(options) == 1 and len(option["items"]) == 1 and option["option_type"] == "original":
                 continue
-            for item in option["items"]:
-                if include is not None and not include(item):
-                    continue
+            items = option["items"]
+            if include is not None:
+                items = [item for item in items if include(item)]
+            warning = _hidden_component_warning(option, items)
+            if warning and warning not in hidden:
+                hidden.append(warning)
+            if not require_amounts:
+                continue
+            for item in items:
                 if clean_text(item.get("quantity")) or clean_text(item.get("base_quantity")):
                     continue
                 # An explicit cooking instruction is different from a lost measure.
@@ -601,6 +642,9 @@ def choice_amount_warning(requirements, selections=None, *, include=None):
     if missing:
         return ("Enter a quantity for " + ", ".join(missing) + " in Ingredient Choices "
                 "or remove the ingredient from that option. Each ingredient needs its own amount.")
+    if hidden:
+        return (" ".join(hidden) + " In Ingredient Choices, remove unwanted ingredients or "
+                "rename each bundle to show what it includes.")
     return ""
 
 

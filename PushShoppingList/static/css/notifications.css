@@ -434,15 +434,15 @@ html[data-public-auth-theme="dark"] .notice-row[data-kind=budget][data-level=ove
 }
 
 /* Custom spending summary delivery failures */
-.notice-box .notice-row[data-kind="summary-failure"] .notice-subject {
+.notice-box .notice-row:is([data-kind="summary-failure"], [data-kind="summary-email-failure"]) .notice-subject {
     white-space: normal;
     overflow-wrap: anywhere;
 }
-.notice-box .notice-row[data-kind="summary-failure"] .notice-symbol {
+.notice-box .notice-row:is([data-kind="summary-failure"], [data-kind="summary-email-failure"]) .notice-symbol {
     color: var(--app-danger);
     background: color-mix(in srgb, var(--app-danger) 12%, transparent);
 }
-.notice-row[data-kind="summary-failure"] [data-notice-source] { color: var(--app-danger); }
+.notice-row:is([data-kind="summary-failure"], [data-kind="summary-email-failure"]) [data-notice-source] { color: var(--app-danger); }
 .notice-row .notice-history-link { color: var(--app-primary-hover); font-weight: 650; font-size: 13px; }
 .notice-box .notice-row button[data-notice-resend] {
     min-height: 38px;
@@ -461,11 +461,11 @@ html[data-public-auth-theme="dark"] .notice-row[data-kind=budget][data-level=ove
     color: var(--app-primary-hover);
 }
 .notice-box [data-summary-status].is-error { color: var(--app-danger); }
-.notice-box.shop-drawer .notice-row[data-kind="summary-failure"] button {
+.notice-box.shop-drawer .notice-row:is([data-kind="summary-failure"], [data-kind="summary-email-failure"]) button {
     margin: 4px 8px 8px 0;
 }
-.notice-box.shop-drawer .notice-row[data-kind="summary-failure"] [data-notice-resend] { margin-left: 46px; }
+.notice-box.shop-drawer .notice-row:is([data-kind="summary-failure"], [data-kind="summary-email-failure"]) [data-notice-resend] { margin-left: 46px; }
 @media (max-width:600px) {
-    .notice-box .notice-row[data-kind="summary-failure"] button { margin: 0 6px 10px 0; }
-    .notice-box .notice-row[data-kind="summary-failure"] button:first-of-type { margin-left: 54px; }
+    .notice-box .notice-row:is([data-kind="summary-failure"], [data-kind="summary-email-failure"]) button { margin: 0 6px 10px 0; }
+    .notice-box .notice-row:is([data-kind="summary-failure"], [data-kind="summary-email-failure"]) button:first-of-type { margin-left: 54px; }
 }

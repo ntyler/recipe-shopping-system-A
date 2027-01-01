@@ -271,6 +271,41 @@ def credited_operations(record, credited):
     return [credited[k] for i in range(size) if (k := key(record["receipt_id"], i)) in credited]
 
 
+def merge_linked_history(records, lines, credits):
+    """Fold a linked, fileless import into its itemized receipt for display only."""
+    from .receipt_storage import location
+    from .shopping_workspace import key
+
+    targets = {key("receipt", r["receipt_id"]): r for r in records
+               if r.get("status") == "added" and not r.get("linked_purchase_group")}
+    merged = set()
+    for source in records:
+        link = source.get("linked_purchase_group")
+        target = targets.get(link)
+        if not target or source.get("status") != "added" or source.get("separate_purchase_group"):
+            continue
+        # An intentional repeat can have the very same PDF. Preserve every
+        # independently credited purchase and every accessible original.
+        rid = source["receipt_id"]
+        if (not source.get("original_removed") or location(source) or source.get("purchase_lines")
+                or lines.get(rid) or credited_operations(source, credits)):
+            continue
+        old, current = source.get("checkout") or {}, target.get("checkout") or {}
+        if not old.get("file_digest") or old["file_digest"] != current.get("file_digest"):
+            continue
+        if _conflicting_checkout(_checkout_group(source, old), _checkout_group(target, current)):
+            continue
+        if any(source.get(k) != target.get(k) for k in ("store_name", "purchase_date", "added_count")):
+            continue
+        count = int(target.get("added_count") or 0)
+        if not count or max(len(target.get("purchase_lines") or []), len(lines.get(target["receipt_id"], {}))) < count:
+            continue
+        merged.add(rid)
+        if source.get("created_at"):
+            target.setdefault("other_uploads", []).append(source["created_at"])
+    return [r for r in records if r["receipt_id"] not in merged]
+
+
 def duplicate_import(record, *, records=None, inventory=None, corrections=None):
     """Check this workspace's completed imports, independent of the remaining stock."""
     from .shopping_workspace import key

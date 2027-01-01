@@ -1,0 +1,58 @@
+{% extends "menus/library.html" %}
+{% set export_library = true %}
+{% import "includes/app_shell_macros.html" as icons %}
+{% block menu_content %}
+<div class="ml" data-exports data-source="{{ url_for('menu_bp.menu_exports') }}">
+    <div class="ml-line ml-heading">
+        <h2>Exported PDFs <span class="ml-count" hidden></span></h2>
+        <a class="ml-button" href="{{ url_for('menu_bp.menus_page') }}">{{ icons.svg_icon("menus") }} Menus</a>
+    </div>
+    <p class="ml-export-note">Menu PDFs stay here even after you delete the menu.</p>
+    <div class="ml-tools">
+        <label class="ml-search">{{ icons.svg_icon("search") }}
+            <input type="search" aria-label="Search exported PDFs" placeholder="Search menus, versions or restaurants">
+        </label>
+        <div class="ml-line ml-controls">
+            <select aria-label="Filter by menu status" data-status>
+                <option value="">All exports</option>
+                <option value="unlinked">Without a menu</option>
+                <option value="linked">With a menu</option>
+            </select>
+            <select aria-label="Sort PDFs" data-order>
+                <option value="recent">Newest first</option>
+                <option value="oldest">Oldest first</option>
+                <option value="name">Name A–Z</option>
+            </select>
+        </div>
+    </div>
+    <div class="ml-line ml-sub"><strong role="status"></strong><button hidden type="button" data-clear>Clear filters</button></div>
+    <div class="ml-books menu-stream" aria-busy="true"></div>
+    <div class="ml-message" role="status"><p>Loading exported PDFs…</p><button type="button" hidden>Try again</button></div>
+    <template class="ml-template">
+        <article class="ml-card">
+            <a class="ml-link" target="_blank" rel="noopener noreferrer">
+                <div class="ml-cover">{{ icons.svg_icon("document") }}</div>
+                <div class="ml-info">
+                    <h3></h3>
+                    <span class="ml-version"></span>
+                    <span class="ml-restaurant"></span>
+                    <time hidden></time>
+                </div>
+            </a>
+            <div class="ml-export-meta">
+                <span class="ml-pages" hidden></span>
+                <span class="ml-size"></span>
+                <span class="ml-unlinked" hidden>No linked menu</span>
+            </div>
+            <div class="ml-card-tools">
+                <button class="ml-preview" type="button" aria-haspopup="dialog" hidden>{{ icons.svg_icon("eye") }}<span>Preview</span></button>
+                <a class="ml-download" download>{{ icons.svg_icon("download") }}<span>Download</span></a>
+            </div>
+        </article>
+    </template>
+    {% set prefix = "exports" %}
+    {% include "menus/menu_viewer.html" %}
+    <img class="ml-hover-page" popover="manual" alt="" aria-hidden="true">
+    <button class="ml-top" hidden type="button">↑ Back to top</button>
+</div>
+{% endblock %}

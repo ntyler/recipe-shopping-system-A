@@ -1,5 +1,6 @@
 // Both entry points use the same camera and photo reader. Only an explicit save changes inventory.
 window.pantryLabel = (() => {
+    const cameraNotice = 'The camera stays open between products and sends photos to AI automatically. Each read uses your allowance.';
     const photoTools = hintId => `<div class="pp-photo-tools">
                 <button type="button" data-camera>Scan with camera</button>
                 <button type="button" data-upload>Upload photo</button>
@@ -66,7 +67,8 @@ window.pantryLabel = (() => {
         const intake = find('.pp-intake');
         let scannedBarcode = '', skippedBarcode = '';
         let analyzed = false, partial = false, reviewedPhotos = false, lastReading = '';
-        const camera = scanner.createCapture({root,viewport,show,addFiles,autoPhotos:checkRules ? photos : null});
+        const camera = scanner.createCapture({root,viewport,show,addFiles,autoPhotos:checkRules ? photos : null,
+            autoRead:checkRules ? live => readAndCheck(true,live) : null});
         // A local barcode may be available before the user asks to read the photos.
         // The rule checker only needs a date once the user chooses Add to pantry.
         function updateDatePrompt() {
@@ -121,9 +123,22 @@ window.pantryLabel = (() => {
         scanner.cameraButton(dateButton).onclick = () => camera.startCamera();
         scanner.cameraButton(find('[data-scan-stamp]')).onclick = () => camera.startCamera();
         const read = find('[data-read]');
-        read.onclick = async () => {
-            if (await readPhotos() && !signal.aborted) checkRules?.();
-        };
+        read.onclick = () => readAndCheck(false);
+        function resetProduct() {
+            code.value = name.value = label.value = note.textContent = '';
+            scannedBarcode = skippedBarcode = lastReading = '';
+            analyzed = partial = reviewedPhotos = false;
+            clearResults();
+            updateDatePrompt();
+            viewport.scrollTop = 0;
+        }
+        async function readAndCheck(automatic,live) {
+            if (!await readPhotos(automatic,live) || signal.aborted || !dialog.open) return;
+            const checked = await checkRules();
+            if (!live || live.signal.aborted) return;
+            if (!checked) return camera.stopCamera();
+            return {barcode:code.value,reset:resetProduct};
+        }
         if (checkRules) {
             read.textContent = 'Read photos & check rules';
             read.className = 'pp-primary';
@@ -142,7 +157,7 @@ window.pantryLabel = (() => {
                 find('[data-camera]').disabled = find('[data-upload]').disabled = photos.length >= scanner.maxPhotos;
                 find('#ppBarcodeHint').textContent = photos.length ?
                     'Tap a photo to zoom. Check that all ingredients and allergen warnings are visible.' :
-                    'Scan one package or enter the ingredients and warnings below.';
+                    cameraNotice;
             }
             const strip = find('.pp-photos');
             strip.replaceChildren();
@@ -217,19 +232,36 @@ window.pantryLabel = (() => {
             }
         }
 
-        async function readPhotos() {
-            if (!photos.length || !reading.hidden) return;
+        async function readPhotos(automatic,live) {
+            const requestSignal = live?.signal || signal;
+            if (!photos.length || !reading.hidden || requestSignal.aborted || !dialog.open) return;
             show('');
-            reading.hidden = false;
-            find('.fl-page').hidden = footer.hidden = true;
+            if (!live) {
+                reading.hidden = false;
+                find('.fl-page').hidden = footer.hidden = true;
+            }
             try {
                 const job = await scanner.uploadPhotos({action:'pantry_label',viewer,consent:true,
-                    photos:photos.map(() => ({rotation:0}))},photos,signal);
+                    photos:photos.map(() => ({rotation:0}))},photos,requestSignal);
                 const {result} = await window.foodQuestions.waitForResult(job,
-                    {signal,box:dialog,show,cancelHost:reading});
-                if (signal.aborted) return;
-                if (result.quality === 'mixed' || (result.barcode && code.value && result.barcode !== code.value))
+                    {signal:requestSignal,box:dialog,show,cancelHost:live?.progress || reading});
+                if (requestSignal.aborted || !dialog.open) return;
+                if (result.quality === 'mixed' || (result.barcode && code.value && !scanner.sameBarcode(result.barcode,code.value)))
                     throw Error('The photos may show different products. Check the barcode and use one package.');
+                // A pause is a chance to read, never evidence of a complete
+                // panel. Only a new capture schedules another automatic read.
+                if (automatic && (result.quality !== 'complete' || !result.ingredients?.trim())) {
+                    const message = result.quality === 'unreadable' || !result.ingredients?.trim()
+                        ? 'Show the ingredient list closer and reduce glare.'
+                        : 'Partial label. Show the rest of the ingredients and warnings.';
+                    if (live && photos.length < scanner.maxPhotos) {
+                        live.instructions.textContent = message;
+                        live.progress.textContent = 'Waiting for a new view…';
+                        return;
+                    }
+                    throw Error(message + (photos.length >= scanner.maxPhotos ?
+                        ' Remove a photo to make room for a new view.' : ' Take another photo to continue.'));
+                }
                 if (result.quality === 'unreadable') throw Error('Couldn’t read this photo. Try a closer photo or enter the details.');
                 if (checkRules && !result.ingredients)
                     throw Error('No ingredients found. Add a clear photo of the ingredients and allergen warnings.');
@@ -244,7 +276,10 @@ window.pantryLabel = (() => {
                     lastReading = result.ingredients;
                     partial = result.quality !== 'complete';
                     clearResults();
-                } else if (checkRules) return;
+                } else if (checkRules) {
+                    if (live) camera.stopCamera();
+                    return;
+                }
                 if (!checkRules && result.expiration_date && (!day.value || day.value === result.expiration_date ||
                         confirm('Replace the current date with ' + result.expiration_date + '?'))) {
                     day.value = result.expiration_date;
@@ -263,7 +298,7 @@ window.pantryLabel = (() => {
                     note.textContent = partial ? (photos.length >= scanner.maxPhotos ?
                         'Partial label. Remove a photo and take a closer view of the missing text.' :
                         'Partial label. Add a closer view of the missing text and read the photos again.') :
-                        'Compare the text with the package. Edit any mistakes and check again.';
+                        'Compare the text with the package. If needed, edit it and recheck your rules.';
                     return true;
                 }
                 const message = [];
@@ -276,9 +311,11 @@ window.pantryLabel = (() => {
                 else if (prompt.hidden) message.push('Review the details before saving.');
                 note.textContent = message.join(' ');
             } catch (error) {
-                if (!signal.aborted) show(error.message);
+                if (requestSignal.aborted || !dialog.open) return;
+                if (live) camera.stopCamera();
+                show(error.message);
             } finally {
-                if (!signal.aborted) {
+                if (!signal.aborted && !live) {
                     reading.hidden = true;
                     find('.fl-page').hidden = footer.hidden = false;
                     viewport.scrollTop = 0;
@@ -355,11 +392,15 @@ window.pantryLabel = (() => {
         });
         const clearResults = () => {
             results.replaceChildren();
+            if (rulesOnly) {
+                find('#ppTitle').lastChild.textContent = 'Check product label';
+                submit.textContent = 'Check rules';
+            }
             lookup = null;
             show('');
         };
         code.oninput = () => {
-            if (lookup && name.value === lookup.name) name.value = '';
+            if (rulesOnly || (lookup && name.value === lookup.name)) name.value = '';
             clearResults();
         };
         label.oninput = clearResults;
@@ -377,11 +418,20 @@ window.pantryLabel = (() => {
         async function checkLabel() {
             lookup = await check(scan.partial);
             if (!name.value && lookup.ingredient_name) name.value = lookup.name;
+            if (rulesOnly) {
+                find('#ppTitle').lastChild.textContent = 'Food rule results';
+                submit.textContent = 'Recheck rules';
+                root.scrollTop = 0;
+            }
         }
         const scan = connectPhotos({dialog,form,root,viewport:root,viewer,show,clearResults,changed:()=>{},
-            checkRules:rulesOnly ? () => run(checkLabel) : null});
+            checkRules:rulesOnly ? async () => {
+                await run(checkLabel);
+                return Boolean(lookup);
+            } : null});
         if (rulesOnly) {
-            find('#ppBarcodeHint').textContent = 'Scan one package or enter the ingredients and warnings below.';
+            find('.fl-page').before(results);
+            find('#ppBarcodeHint').textContent = cameraNotice;
             find('[data-camera]').focus({preventScroll:true});
             scan.camera.startCamera();
         }

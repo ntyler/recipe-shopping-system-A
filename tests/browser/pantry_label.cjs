@@ -153,9 +153,12 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         await shot('rules-mobile');
         const rules = page.locator('.pp-dialog[open]');
         const uploads = [];
+        const checks = [];
         page.on('request',req=>{
             if (req.url().endsWith('/api/food_rules/questions') && req.headers()['content-type']?.startsWith('multipart/'))
                 uploads.push(req);
+            if (req.url().includes('/api/personal-profiles?') && req.method()==='POST' && req.postDataJSON().action==='label')
+                checks.push(req.postDataJSON().label);
         });
         // Feed a real video track to the mobile preview. A stationary panel, a
         // blank frame and a return to an earlier side must not use extra slots.
@@ -171,6 +174,15 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
                 ctx.fillStyle='#fff';
                 ctx.fillRect(0,0,900,600);
                 if (side==='ingredients') ctx.drawImage(panel,0,90);
+                if (side==='water') {
+                    ctx.fillStyle='#d7f3ff';
+                    ctx.fillRect(45,50,810,500);
+                    ctx.fillStyle='#125977';
+                    ctx.font='bold 72px sans-serif';
+                    ctx.fillText('SPRING WATER',110,245);
+                    ctx.font='48px sans-serif';
+                    ctx.fillText('Ingredients: Water.',110,348);
+                }
                 if (side==='warnings') {
                     ctx.fillStyle='#174832';
                     ctx.fillRect(45,50,810,500);
@@ -202,41 +214,76 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         assert.equal(await views.count(),0);
         await page.evaluate(()=>turnPackage('ingredients'));
         await views.first().waitFor();
-        await rules.getByText(/Turn to the next side or review/).waitFor();
+        await rules.getByText(/Partial label. Show the rest/).waitFor();
+        await shot('rules-more');
+        assert.deepEqual(checks,[]);
+        assert.equal(uploads.length,1);
+        assert.equal(await page.evaluate(()=>rulesStream.active),true);
+        await rules.getByText(/Turn to another side/).waitFor();
         assert.equal(await views.count(),1);
         await page.evaluate(()=>turnPackage('warnings'));
         await views.nth(1).waitFor();
         await shot('rules-rotate');
         await page.evaluate(()=>turnPackage('ingredients'));
-        await rules.getByText(/Turn to the next side or review/).waitFor();
-        assert.equal(await views.count(),2);
-        await rules.getByRole('button',{name:'Review photos'}).tap();
-        await rules.getByLabel('Remove photo 2').waitFor();
-        assert.equal(await page.evaluate(()=>rulesStream.active),false);
-        assert.equal(uploads.length,0);
+        // No review or submit click. The next complete read must check rules once.
+        await rules.locator('[data-check=avoid]').filter({hasText:'No Gluten'}).waitFor();
+        const next = rules.getByRole('button',{name:'Next product'});
+        await next.waitFor();
+        assert.equal(await page.evaluate(()=>rulesStream.active),true);
+        assert.equal(uploads.length,2);
+        assert.equal(checks.length,1);
+        assert.match(checks[0],/May contain soy/);
         assert.equal(await rules.getByRole('button',{name:'Add to pantry'}).count(),0);
         assert.equal(await page.locator('dialog[open]').count(),1);
+        assert.equal(new URL(page.url()).pathname,'/cookbooks');
+        await shot('rules-results');
+        // Neither a familiar angle nor the same package returning after a gap
+        // should start another automatic read.
+        const readyForNext = rules.getByText(/Ready for the next product/);
+        await page.evaluate(()=>turnPackage('warnings'));
+        await page.waitForTimeout(2000);
+        await page.evaluate(()=>turnPackage('blank'));
+        await readyForNext.waitFor();
+        await page.evaluate(()=>turnPackage('ingredients'));
+        await readyForNext.waitFor({state:'hidden'});
+        assert(await next.isVisible());
+        assert.equal(uploads.length,2);
+        await page.evaluate(()=>turnPackage('blank'));
+        await readyForNext.waitFor();
+        await page.evaluate(()=>turnPackage('water'));
+        await views.first().waitFor();
+        assert.equal(await rules.locator('[role=status]').textContent(),'');
+        assert.equal(await rules.locator('[name=barcode]').inputValue(),'');
+        assert.equal(await rules.locator('textarea').inputValue(),'');
+        await rules.getByText('Spring Water',{exact:true}).waitFor();
+        await next.waitFor();
+        assert.deepEqual(checks.slice(1),['Water.']);
+        assert.equal(uploads.length,3);
+        assert.equal(await rules.locator('[name=barcode]').inputValue(),'009876543210');
+        assert(await page.evaluate(()=>rulesStream.active && document.querySelector('.fl-camera-view video').srcObject===rulesStream));
+        assert.equal(await rules.locator('[data-check=avoid]').count(),0);
+        await shot('rules-next');
+        await rules.getByRole('button',{name:'Done',exact:true}).tap();
+        assert.equal(await page.evaluate(()=>rulesStream.active),false);
+        assert.equal(await rules.locator('textarea').inputValue(),'Water.');
+        await rules.locator('textarea').fill('Water');
+        assert.equal(await rules.locator('[data-check=avoid]').count(),0);
+        await rules.getByRole('button',{name:'Check rules'}).tap();
+        await rules.locator('.pp-record').waitFor();
+        assert.equal(uploads.length,3);
+        await rules.getByRole('button',{name:'Back',exact:true}).tap();
+        await rulesButton(mobilePicker).tap();
+        await views.first().waitFor();
+        await rules.getByRole('button',{name:'Review manually'}).tap();
+        await addPhoto(rules,'Upload photo',labelPhoto);
+        await rules.getByLabel('Remove photo 2').waitFor();
         await shot('rules-photos');
         await rules.getByLabel('Enlarge photo 2').tap();
         const zoom = page.locator('#recipeImageLightbox[open]');
         await zoom.getByRole('button',{name:'Zoom in'}).tap();
         await zoom.getByRole('button',{name:'Close image'}).tap();
-        await rules.getByRole('button',{name:'Read photos & check rules'}).tap();
-        await rules.locator('[data-check=avoid]').filter({hasText:'No Gluten'}).waitFor();
-        await rules.getByText(/Partial label. Add a closer view/).waitFor();
-        assert.equal(await rules.getByText(/No restriction found/).count(),0);
-        assert.equal(uploads.length,1);
-        await addPhoto(rules,'Upload photo',labelPhoto);
-        await rules.getByLabel('Remove photo 3').waitFor();
-        await rules.getByRole('button',{name:'Read photos & check rules'}).tap();
-        await rules.locator('[data-check=avoid]').filter({hasText:'No Gluten'}).waitFor();
-        assert.equal(new URL(page.url()).pathname,'/cookbooks');
-        await shot('rules-results');
-        await rules.locator('textarea').fill('Water');
-        assert.equal(await rules.locator('[data-check=avoid]').count(),0);
-        await rules.getByRole('button',{name:'Check rules'}).tap();
-        await rules.locator('.pp-record').waitFor();
-        assert.equal(uploads.length,2);
+        await rules.getByLabel('Remove photo 2').tap();
+        await rules.getByLabel('Remove photo 1').tap();
         await rules.getByRole('button',{name:'Scan with camera'}).tap();
         await rules.getByRole('button',{name:'Capture photo'}).tap();
         await views.first().waitFor();
@@ -244,9 +291,11 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         await rules.getByLabel('Remove photo 1').waitFor();
         assert.equal(await page.evaluate(()=>rulesStream.active),false);
         await rules.getByLabel('Remove photo 1').tap();
+        assert.equal(uploads.length,3);
         await page.evaluate(()=>Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:undefined}));
         await addPhoto(rules,'Scan with camera',labelPhoto);
-        await rules.getByLabel('Remove photo 1').waitFor();
+        await rules.locator('[data-check=avoid]').filter({hasText:'No Gluten'}).waitFor();
+        assert.equal(uploads.length,4);
         await rules.getByRole('button',{name:'Close',exact:true}).tap();
         await page.goto(base+'/pantry');
         assert.equal(new URL(page.url()).pathname,'/pantry');

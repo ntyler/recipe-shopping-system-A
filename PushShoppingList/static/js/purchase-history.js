@@ -14,6 +14,8 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
     const shortDay = new Intl.DateTimeFormat(locale,{month:'short',day:'numeric'});
     const fullDay = new Intl.DateTimeFormat(locale,{dateStyle:'full'});
     const normalize = value => String(value || '').trim().toLocaleLowerCase();
+    const linkedReceipt=group=>group.matches?.includes(group.linked_to);
+    const purchaseMonth=group=>group.date?.slice(0,7) || 'unknown';
     const count = n => `${n} item${n===1?'':'s'}`;
     const describe = group => [group.date,group.name,group.store!==group.name && group.store,group.total,group.currency].filter(Boolean).join(' · ');
     const title = group => group.store || group.name || 'Shopping trip';
@@ -74,7 +76,7 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
             item.setAttribute('aria-current','true');
         }
         item.focus({preventScroll:true});
-        item.scrollIntoView({block:'nearest'});
+        item.scrollIntoView({block:mode==='frequent'?'center':'nearest'});
         const preview=list.querySelector('.ph-locate[open]');
         if (preview) {
             // A sticky receipt can cover the row after a full-size preview shrinks.
@@ -95,25 +97,69 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         if (!id || !focusLine(id,true))
             list.querySelector('.ph-heading h2')?.focus({preventScroll:true});
     }
+    function includeTrip(trip) {
+        if (store.value!==trip.storeKey) store.value='';
+        if (month.value!==trip.monthKey) month.value='';
+    }
     function revealItem(trip,id,page) {
         // The receipt may stay open while the user changes trips, filters or views.
         if (mode!=='trips' || current!==trip || !matches.has(id)) {
             if (!matches.has(id) || mode!=='trips') search.value='';
-            if (store.value!==trip.storeKey) store.value='';
-            if (month.value!==trip.monthKey) month.value='';
+            includeTrip(trip);
             focusTrip=trip.group;
             switchView('trips');
         }
         panes.classList.add('ph-open');
         showReceipt(id,page);
     }
+    function focusFrequent(id) {
+        const {products,productKey}=window.PurchaseInsights;
+        const key=productKey(lines.get(id));
+        // The displayed row uses the latest matching purchase, even for an older receipt.
+        const findRow=()=>productList.find(product=>product.id===key);
+        list.querySelector('.ph-repeat[aria-current]')?.removeAttribute('aria-current');
+        if (!findRow() && (search.value || store.value || month.value)) {
+            let candidates=[...lines.values()].filter(line=>!linkedReceipt(line.group) && productKey(line)===key);
+            const repeats=rows=>products(rows)[0]?.count>=2;
+            if (!repeats(candidates)) return false;
+            // Keep filters that still allow the product to appear on two distinct trips.
+            function retain(field,test) {
+                if (!field.value) return;
+                const filtered=candidates.filter(test);
+                if (repeats(filtered)) candidates=filtered;
+                else field.value='';
+            }
+            retain(store,line=>normalize(line.group.store)===store.value);
+            retain(month,line=>purchaseMonth(line.group)===month.value);
+            const query=normalize(search.value);
+            retain(search,line=>line.query.includes(query) || normalize(line.group.store).includes(query));
+            filter();
+        }
+        const product=findRow();
+        return !!product && focusLine(product.latest.uid,true);
+    }
+    function focusPrice(trip,id) {
+        includeTrip(trip);
+        switchView('prices',id);
+        // The product list groups purchases. Only the visit has this receipt line's ID.
+        const visit=list.querySelector(`.ph-visit[data-id="${CSS.escape(id)}"]`);
+        if (panes.hidden || !visit) return false;
+        const row=activeProduct.rows.find(r=>r.line.uid===id);
+        if (row.daily) {
+            const index=[...activeProduct.series.values()].findIndex(s=>s.days.get(row.date)===row.daily);
+            if (index>0) get('.ph-trend').outerHTML=insights.trend(activeProduct,index);
+        }
+        visit.setAttribute('aria-current','true');
+        visit.focus({preventScroll:true});
+        visit.scrollIntoView({block:'nearest'});
+        return true;
+    }
     function openPurchase(row) {
         const trip=buckets.find(b=>b.group.group===row.dataset.id);
         if (!trip) return;
         // Spending can show a different store or month, and always represents the full purchase.
         search.value='';
-        if (store.value!==trip.storeKey) store.value='';
-        if (month.value!==trip.monthKey) month.value='';
+        includeTrip(trip);
         focusTrip=trip.group;
         switchView('trips');
         spendingRow=row;
@@ -150,13 +196,13 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         panes.hidden=false;
         notice.hidden=true;
         if (mode==='frequent') {
-            const repeated=products.filter(p=>p.count>=2);
-            if (!repeated.length) return empty('No repeat purchases here yet. Items appear after two separate trips.');
+            productList=products.filter(p=>p.count>=2);
+            if (!productList.length) return empty('No repeat purchases here yet. Items appear after two separate trips.');
             // Bulk selection reuses exactly one historical line per product.
             matches.clear();
-            repeated.forEach(p=>matches.add(p.latest.uid));
+            productList.forEach(p=>matches.add(p.latest.uid));
             trips.innerHTML='';
-            list.innerHTML=insights.frequent(repeated);
+            list.innerHTML=insights.frequent(productList);
             list.scrollTop=0;
             sync();
         } else {
@@ -182,7 +228,7 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         const byCode=new Map(offers.filter(o=>o.code).map(o=>[o.code,o]));
         const stores=new Map(), months=new Map();
         buckets=groups.map(group=>{
-            const storeKey=normalize(group.store), monthKey=group.date?.slice(0,7) || 'unknown';
+            const storeKey=normalize(group.store), monthKey=purchaseMonth(group);
             if (storeKey) stores.set(storeKey,group.store);
             months.set(monthKey,day(group,monthLabel));
             const keys=group.lines.map(line=>{
@@ -201,7 +247,7 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         buckets.sort((a,b)=>(b.group.date||'').localeCompare(a.group.date||'') || !!b.keys.length-!!a.keys.length);
         for (const [key,label] of [...stores].sort((a,b)=>a[1].localeCompare(b[1]))) store.add(new Option(label,key));
         for (const [key,label] of months) month.add(new Option(label,key));
-        const links=new Map(buckets.filter(b=>b.group.matches?.includes(b.group.linked_to)).map(b=>[b.group.linked_to,b]));
+        const links=new Map(buckets.filter(b=>linkedReceipt(b.group)).map(b=>[b.group.linked_to,b]));
         for (const bucket of buckets) bucket.linked=links.get(bucket.group.group);
         if (stores.has(previousStore)) store.value=previousStore;
         if (months.has(previousMonth)) month.value=previousMonth;
@@ -321,7 +367,7 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         let previous='', content='';
         for (const bucket of buckets) {
             const {group,storeKey,monthKey,context,keys}=bucket;
-            if (group.matches?.includes(group.linked_to) || store.value && store.value!==storeKey || month.value && month.value!==monthKey) continue;
+            if (linkedReceipt(group) || store.value && store.value!==storeKey || month.value && month.value!==monthKey) continue;
             // Receipt text can mention one item. It must not pull the whole basket into trends.
             const whole=mode==='trips' ? context.includes(query) || bucket.linked?.context.includes(query)
                 : !query || storeKey.includes(query);
@@ -485,6 +531,14 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
             window.PurchaseReceipt.visit=(purchase,receipt,id,page)=>{
                 const trip=buckets.find(b=>b.group.group===purchase);
                 if (saving || panel.open || !trip || attachment(trip)?.group!==receipt || !trip.keys.includes(id)) return false;
+                if (mode==='frequent') {
+                    if (focusFrequent(id)) return {view:'Frequently purchased'};
+                    return {message:'Frequently purchased only shows items bought on two or more trips. Use View trip to see this item.'};
+                }
+                if (mode==='prices') {
+                    if (focusPrice(trip,id)) return {view:'Price history'};
+                    return {message:'This purchase isn’t listed in Price history. Use View trip to see it.'};
+                }
                 if (mode==='spending') {
                     if (get('.spb-dialog').open) return {message:'Close the budget editor to find this item in Spending.'};
                     const match=spending.focusItem(purchase,id);

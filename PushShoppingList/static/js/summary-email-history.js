@@ -36,6 +36,7 @@ export function bindSummaryEmailHistory(panel, request) {
                 : error.message + (error.retryAfter ? " Try again in " + error.retryAfter + "s." : "");
         } finally {
             sending = false;
+            document.dispatchEvent(new Event("notifications:changed"));
             if (!history.hidden) {
                 load();
                 feedback.focus({preventScroll:true});
@@ -91,11 +92,18 @@ export function bindSummaryEmailHistory(panel, request) {
         return row;
     }
 
-    async function load(append = false) {
+    async function load(append = false, target = null) {
         if (history.hidden) return;
+        if (!target && !append) linkedEmail = null;
         pending?.abort();
         const controller = pending = new AbortController();
         const query = {source:source.value, status:status.value};
+        if (target) {
+            // Start at the requested snapshot, even when newer emails fill multiple pages.
+            query.source = target.summaryId;
+            query.status = "all";
+            query.before = target.attemptId + 1;
+        }
         if (append) query.before = before;
         else {
             older.hidden = true;
@@ -113,8 +121,17 @@ export function bindSummaryEmailHistory(panel, request) {
             group.replaceChildren(...Object.entries(data.summaries).map(([id, name]) => new Option(name, id)));
             group.hidden = !group.childElementCount;
             source.value = query.source;
+            status.value = query.status;
+            if (target && data.items[0]?.id !== target.attemptId) {
+                throw new Error("This email is no longer available. Refresh to see the latest emails.");
+            }
             const rows = data.items.map(entry);
             list.append(...rows);
+            if (target) {
+                rows[0].open = true;
+                rows[0].querySelector("summary").focus({preventScroll:true});
+                rows[0].scrollIntoView({block:"nearest"});
+            }
             if (append) rows[0]?.querySelector("summary").focus();
             before = data.next_before;
             older.hidden = !before;
@@ -137,6 +154,7 @@ export function bindSummaryEmailHistory(panel, request) {
         history.hidden = !history.hidden;
         toggle.setAttribute("aria-expanded", String(!history.hidden));
         feedback.textContent = "";
+        linkedEmail = null;
         if (history.hidden) {
             pending?.abort();
             list.replaceChildren();
@@ -150,7 +168,31 @@ export function bindSummaryEmailHistory(panel, request) {
         load();
     };
     older.onclick = () => load(true);
-    for (const event of ["summary-email:tested", "notifications:show", "notifications:saved"]) {
+    for (const event of ["summary-email:tested", "notifications:saved"]) {
         panel.addEventListener(event, () => load());
     }
+    document.addEventListener("summary-email:resent", () => load());
+
+    const params = new URL(location.href).searchParams;
+    const summaryId = params.get("summary_history");
+    const attemptId = Number(params.get("summary_email"));
+    // Settings can activate again during startup. Retain the requested attempt
+    // until an explicit refresh, filter change, close or resend replaces it.
+    let linkedEmail = summaryId && Number.isSafeInteger(attemptId) && attemptId > 0 ? {summaryId, attemptId} : null;
+    function showHistory() {
+        if (!linkedEmail) return load();
+        history.hidden = false;
+        toggle.setAttribute("aria-expanded", "true");
+        feedback.textContent = "";
+        load(false, linkedEmail);
+        requestAnimationFrame(() => history.scrollIntoView({block:"start"}));
+    }
+    panel.addEventListener("notifications:show", showHistory);
+    document.addEventListener("summary-email:open-history", event => {
+        if (typeof window.openSettingsSection !== "function") return;
+        event.preventDefault();
+        linkedEmail = event.detail;
+        window.openSettingsSection("notifications");
+    });
+    if (linkedEmail && !panel.closest("[hidden]")) showHistory();
 }

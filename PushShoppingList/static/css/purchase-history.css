@@ -166,6 +166,8 @@ html[data-public-auth-theme="dark"] .ph-root { --ph-rule:#284253; }
     background:var(--ph-tint); box-shadow:inset 3px 0 var(--ph-green); border-radius:9px;
 }
 .ph-entry:has(.ph-item[aria-current=true]:first-child) { padding-inline-start:10px; }
+/* Put the highlight in the gutter so the repeat table's columns stay aligned. */
+.ph-entry:has(.ph-repeat[aria-current=true]) { margin-inline-start:-10px; }
 .ph-item[aria-current=true] .ph-label { color:var(--ph-green); }
 .ph-root h3 { font-size:1.12rem; font-weight:700; margin:0; letter-spacing:-.015em; }
 .ph-root .ph-item {

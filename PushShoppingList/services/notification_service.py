@@ -15,6 +15,7 @@ CUSTOMER_TOPICS = {
     "pantry_keep_history": ("Pantry Undo & Redo", "{lead} before Keep history and its saved checkbox selections expire."),
     "budget_alerts": ("Budget alerts", "When a monthly grocery or category budget is close to, at or over its limit."),
     "spending_summary_failures": ("Spending summary failures", "When a scheduled custom summary runs out of retries or fails with retries off."),
+    "summary_email_failures": ("Summary email failures", "When a custom summary alert email fails on its last attempt."),
     "meal": ("Meal plans", "When meals are added to your plan."),
     "price": ("Price drops", "When a saved product drops in price."),
     "scan": ("Product scans", "Updates from product scans on this device."),
@@ -160,6 +161,43 @@ def _summary_failures(user, read):
                     created_at=failure["attempted_at"], unread=key not in read), None, key)
 
 
+def _summary_email_failures(user, read):
+    from . import custom_push_history as history, custom_schedules
+
+    uid = user["user_id"]
+    summaries = {entry["id"] for entry in custom_schedules.entries(user)}
+    if not summaries:
+        return
+    verified = accounts_service.can_receive_summary_email(user)
+    for failure in history.exhausted_emails(uid, (user.get("email") or "").strip()):
+        if failure["summary_id"] not in summaries:
+            continue
+        identity = f'summary-email-failure/{uid}/{failure["failure_id"]}'
+        key = uuid.uuid5(uuid.NAMESPACE_URL, identity).hex
+        retries = failure["retry_limit"]
+        label = "1 retry" if retries == 1 else f"{retries} retries"
+        reference = f"Email failed after {label}" if retries else "Email failed · retries off"
+        reason = failure["reason"] or "The mail server did not accept this alert."
+        can_resend = False
+        if failure["status"] == "unknown":
+            update = ("Email resend unconfirmed. Check your inbox." if failure["latest_result"]
+                      else "Waiting for the resend result.")
+            reason = f'{failure["original_reason"]} {update}'
+        else:
+            if failure["email_id"] != failure["failure_id"]:
+                reason = "Resend failed. " + reason
+            if not failure["same_recipient"]:
+                reason += " The original address no longer matches your account."
+            elif not verified:
+                reason += " Verify your account email before resending."
+            else:
+                can_resend = bool(failure["has_body"])
+        yield (dict(id=key, category="summary-email-failure", view="mine", topic="summary_email_failures",
+                    summary_id=failure["summary_id"], email_id=failure["email_id"], can_resend=can_resend,
+                    title=failure["summary_name"], subject=reason, reference=reference,
+                    created_at=failure["completed_at"], unread=key not in read), None, key)
+
+
 def _shopping_events(user, muted):
     from PushShoppingList.services.storage_service import active_user_id
     uid = user["user_id"]
@@ -173,6 +211,12 @@ def _shopping_events(user, muted):
         except (sqlite3.Error, OSError):
             from flask import current_app
             current_app.logger.warning("Spending summary alerts are temporarily unavailable.")
+    if "summary_email_failures" not in muted:
+        try:
+            yield from _summary_email_failures(user, read)
+        except (sqlite3.Error, OSError):
+            from flask import current_app
+            current_app.logger.warning("Summary email alerts are temporarily unavailable.")
     if keep_reminders.TOPIC not in muted:
         try:
             for notice in keep_reminders.due(user):

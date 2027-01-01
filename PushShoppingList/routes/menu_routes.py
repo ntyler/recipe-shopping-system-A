@@ -1,4 +1,5 @@
 import os
+from io import BytesIO
 from pathlib import Path
 
 from flask import Blueprint
@@ -32,6 +33,8 @@ from PushShoppingList.services.menu_import_service import extract_menu_facts_fro
 from PushShoppingList.services.menu_pdf_service import export_upload_menu_pdf
 from PushShoppingList.services.menu_pdf_service import generate_menu_pdf
 from PushShoppingList.services.menu_pdf_service import upload_menu_pdf
+from PushShoppingList.services.menu_export_service import exported_pdfs, find_export
+from PushShoppingList.services import cloudflare_r2_storage as r2
 from PushShoppingList.services.menu_library_service import (
     cookbook_menu_detail, delete_saved_menu, external_url, item_projection, library_projection, menu_recipe_links,
 )
@@ -42,7 +45,7 @@ from PushShoppingList.services.menu_builder_service import prepared_cookbook_for
 from PushShoppingList.services.menu_store_service import menu_pdf_logs_for_cookbook
 from PushShoppingList.services.menu_store_service import selected_items_as_sections
 from PushShoppingList.services.menu_store_service import update_menu_fields
-from PushShoppingList.services.menu_thumbnail_service import first_page, preview_pages
+from PushShoppingList.services.menu_thumbnail_service import MAX_PDF_BYTES, first_page, preview_pages
 from PushShoppingList.services.menu_store_service import rename_menu_version
 from PushShoppingList.services.storage_service import active_user_id
 from PushShoppingList.services.menu_store_service import upsert_menu_from_facts
@@ -183,9 +186,11 @@ def studio_action(cookbook_id, action):
     data = request.get_json(silent=True) or {}
     if not isinstance(data, dict):
         return jsonify(error="Invalid menu request."), 400
-    if action not in ("save", "original", "import", "generate", "brand", "artwork"):
+    if action not in ("save", "original", "import", "generate", "suggest", "brand", "artwork"):
         abort(404)
     try:
+        if action == "suggest":
+            return private_menu_response(jsonify(brief=studio.suggest_experience(book, recipes, data)))
         if action == "save":
             return private_menu_response(jsonify(studio.save(book, recipes, data)))
         if action == "artwork":
@@ -217,6 +222,8 @@ def studio_action(cookbook_id, action):
         current_app.logger.warning("Menu studio %s failed (%s)", action, type(exc).__name__)
         if action == "save":
             return jsonify(error="Could not save this menu. Your edits are still open. Please retry."), 500
+        if action == "suggest":
+            return jsonify(error="Could not suggest a dining experience. Please try again or write your own."), 502
         return jsonify(error="The menu could not be generated. Check AI model access and try again."), 502
 
 
@@ -510,12 +517,64 @@ def menu_library_route():
     return private_menu_response(jsonify(menus=library_projection()))
 
 
+@menu_bp.get("/menus/exported-pdfs")
+def exported_pdfs_page():
+    auth = require_account_for_import(wants_json=False)
+    if auth:
+        return auth
+    return private_menu_response(render_template("menus/exports.html", **menu_template_context()))
+
+
+@menu_bp.get("/api/menu-exports")
+def menu_exports():
+    auth = require_account_for_import(wants_json=True)
+    if auth:
+        return auth
+    return private_menu_response(jsonify(exports=exported_pdfs()))
+
+
+@menu_bp.get("/menus/exported-pdfs/<export_id>")
+def exported_pdf(export_id):
+    auth = require_account_for_import(wants_json=False)
+    if auth:
+        return auth
+    detail = find_export(export_id)
+    if not detail:
+        abort(404)
+    log = detail["pdf_logs"][0]
+    if log.get("local_pdf_path"):
+        source = Path(log["local_pdf_path"])
+        filename = source.name
+    else:
+        key = log["cloudflare_pdf_path"]
+        result = r2.read_pdf_object_bytes(key, max_bytes=MAX_PDF_BYTES + 1)
+        data = result.get("bytes", b"")
+        if not result.get("ok") or not data.startswith(b"%PDF-") or len(data) > MAX_PDF_BYTES:
+            abort(404)
+        source, filename = BytesIO(data), Path(key).name
+    response = send_file(source, mimetype="application/pdf", download_name=filename,
+                         as_attachment=request.args.get("download") == "1", max_age=0)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return private_menu_response(response)
+
+
+@menu_bp.get("/api/menu-exports/<export_id>/thumbnail")
+def exported_pdf_preview(export_id):
+    auth = require_account_for_import(wants_json=True)
+    if auth:
+        return auth
+    return menu_preview_response(find_export(export_id))
+
+
 @menu_bp.get("/api/menus/<menu_id>/thumbnail")
 def menu_thumbnail(menu_id):
     auth = require_account_for_import(wants_json=True)
     if auth:
         return auth
-    detail = get_menu(menu_id)
+    return menu_preview_response(get_menu(menu_id))
+
+
+def menu_preview_response(detail):
     if not detail:
         abort(404)
     if "page" in request.args:
@@ -538,6 +597,31 @@ def menu_thumbnail(menu_id):
     except OSError:
         preview = None
     return private_menu_response(jsonify(preview=preview))
+
+
+@menu_bp.get("/api/menus/<menu_id>/compare")
+def menu_comparison(menu_id):
+    from PushShoppingList.services.menu_comparison_service import compare
+
+    auth = require_account_for_import(wants_json=True)
+    if auth:
+        return auth
+    store = load_menu_store()
+    left = get_menu(menu_id, store)
+    right = get_menu(request.args.get("other", ""), store)
+    if not left or not right:
+        abort(404)
+    if left["menu"]["id"] == right["menu"]["id"]:
+        abort(400)
+    try:
+        result = compare(left, right, (request.args.get("v"), request.args.get("other_v")),
+                         (request.args.get("document", ""), request.args.get("other_document", "")))
+    except LookupError:
+        return private_menu_response((jsonify(error="Menu changed. Reopen the preview."), 409))
+    except Exception:
+        current_app.logger.exception("Could not compare menu versions")
+        return private_menu_response((jsonify(error="Could not compare these menus."), 503))
+    return private_menu_response(jsonify(result))
 
 
 @menu_bp.patch("/api/menus/<menu_id>/version-name")

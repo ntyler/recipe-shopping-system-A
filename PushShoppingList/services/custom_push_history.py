@@ -35,7 +35,7 @@ def _store(user_id):
             message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'unknown', http_code INTEGER
         )""")
         db.execute("CREATE INDEX IF NOT EXISTS by_summary ON attempts(summary_id, id)")
-        if db.execute("PRAGMA user_version").fetchone()[0] < 5:
+        if db.execute("PRAGMA user_version").fetchone()[0] < 6:
             # Both the scheduler and a settings request can open an existing log on upgrade.
             with db:
                 db.execute("BEGIN IMMEDIATE")
@@ -71,7 +71,13 @@ def _store(user_id):
                     db.execute("ALTER TABLE email_attempts ADD COLUMN resend_of INTEGER")
                     db.execute("""CREATE UNIQUE INDEX one_email_resend ON email_attempts(resend_of)
                                   WHERE resend_of IS NOT NULL""")
-                    db.execute("PRAGMA user_version = 5")
+                if version < 6:
+                    # A cleared deadline alone cannot distinguish exhaustion from cancellation.
+                    # Earlier attempts, tests and manual sends have no automatic retry limit.
+                    db.execute("ALTER TABLE email_attempts ADD COLUMN retry_limit INTEGER")
+                    db.execute("""CREATE INDEX exhausted_emails ON email_attempts(push_id)
+                                  WHERE status = 'failed' AND retry_number = retry_limit""")
+                    db.execute("PRAGMA user_version = 6")
         yield db
 
 
@@ -269,12 +275,14 @@ def failure_email_lock(user_id):
     return process_lock(user_data_root(user_id) / ".locks" / "summary-failure-email.guard", timeout_seconds=0)
 
 
-def start_email(user_id, push_id, name, retry_number, recipient, subject, body, *, resend_of=None):
+def start_email(user_id, push_id, name, retry_number, recipient, subject, body, *, resend_of=None, retry_limit=None):
     """Commit an immutable snapshot before SMTP, leaving interrupted sends unconfirmed."""
     return _write(user_id, """
-        INSERT INTO email_attempts(push_id, summary_name, retry_number, recipient, subject, body, attempted_at, resend_of)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    """, (push_id, name, retry_number, recipient, subject, body, datetime.now(timezone.utc).isoformat(), resend_of))
+        INSERT INTO email_attempts(push_id, summary_name, retry_number, recipient, subject, body,
+                                   attempted_at, resend_of, retry_limit)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (push_id, name, retry_number, recipient, subject, body, datetime.now(timezone.utc).isoformat(),
+          resend_of, retry_limit))
 
 
 def finish_email(user_id, row_id, status, reason=""):
@@ -297,6 +305,27 @@ def finish_email(user_id, row_id, status, reason=""):
                 """, (row_id,))
     except (OSError, sqlite3.Error):
         log.warning("Could not record the email delivery result.")
+
+
+def exhausted_emails(user_id, recipient):
+    """One stable notice per exhausted alert. Follow manual sends without exposing the email."""
+    if not (user_data_root(user_id) / "custom-push-history.sqlite3").is_file():
+        return []
+    with _store(user_id) as db:
+        return db.execute("""
+            SELECT failed.id AS failure_id, failed.summary_name, failed.retry_limit,
+                   failed.completed_at, failed.reason AS original_reason, p.summary_id,
+                   latest.id AS email_id, latest.status, latest.completed_at AS latest_result,
+                   latest.reason, latest.body != '' AS has_body, latest.recipient = ? AS same_recipient
+            FROM email_attempts failed
+            JOIN attempts p ON p.id = failed.push_id
+            JOIN email_attempts latest ON latest.id = (
+                SELECT e.id FROM email_attempts e WHERE e.push_id = failed.push_id
+                ORDER BY e.id DESC LIMIT 1
+            )
+            WHERE failed.status = 'failed' AND failed.retry_number = failed.retry_limit
+              AND failed.resend_of IS NULL AND latest.status != 'accepted'
+        """, (recipient,)).fetchall()
 
 
 def _before_id(before):

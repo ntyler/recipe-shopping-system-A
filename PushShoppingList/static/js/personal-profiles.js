@@ -355,7 +355,8 @@
         scan=window.pantryLabel.mount({dialog,viewer,run,rulesOnly,check:async partial=>{
             const result=await request({action:"label",barcode:find("[name=barcode]").value.trim(),label:find("[name=label]").value.trim()});
             const results=find("[role=status]");
-            results.innerHTML=`<strong>${esc(result.name || "Label check")}</strong>
+            const product=rulesOnly && find("[name=product_name]").value.trim();
+            results.innerHTML=`${rulesOnly ? '<span class="pp-last-checked">Last checked</span> ' : ''}<strong>${esc(product || result.name || "Label check")}</strong>
                 ${result.has_label?"":"<p class='pp-warning'>Unknown ingredients. Check the package before choosing this product.</p>"}
                 ${result.checks.map(c=>`<div class="pp-record"><strong>${esc(name(c.person))}</strong>
                     ${[["Avoid",c.blocked_by,"avoid"],["Missing requirement",c.missing_required,"missing"],["Review",c.review,"review"],["Unknown",c.insufficient,"unknown"],["Preferred",c.preferred,"preferred"]]

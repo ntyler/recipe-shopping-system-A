@@ -26,6 +26,7 @@ const base = process.argv[2];
     const root = page.locator("#mobileCookbooks");
     const region = page.locator("[data-app-content]");
     const library = root.locator(".cb-library");
+    const createCard = library.getByRole("button", {name:"Create Cookbook", exact:true});
     const cards = library.locator(".cb-open");
     const search = library.getByRole("searchbox");
     const detail = root.locator(".cb-detail");
@@ -59,6 +60,8 @@ const base = process.argv[2];
         for (const width of [320, 600, 768, 1024, 1440, 390]) {
             await page.setViewportSize({width, height: 844});
             assert.ok(await region.evaluate(el => el.scrollWidth <= el.clientWidth));
+            assert.ok(await createCard.evaluate(el => el.scrollWidth <= el.clientWidth + 1 &&
+                el.getBoundingClientRect().right <= innerWidth), "Create Cookbook fits at " + width);
             if (width <= 600) {
                 assert.ok(await search.evaluate(el =>
                     el.getBoundingClientRect().width >= el.closest(".cb-tools").getBoundingClientRect().width - 1
@@ -81,6 +84,7 @@ const base = process.argv[2];
         await display.selectOption("50");
         await library.locator("[data-cb=manage]").tap();
         await library.locator(".cb-manager-tools").waitFor();
+        assert.equal(await library.locator(".cb-create-card").count(), 0);
         await page.setViewportSize({width:320, height:844});
         assert.ok(await library.locator(".cb-heading").evaluate(heading => {
             const count = heading.querySelector(".cb-count");
@@ -93,6 +97,7 @@ const base = process.argv[2];
         assert.equal(await display.inputValue(), "all");
         await display.selectOption("100");
         await root.locator(".cb-return").tap();
+        await createCard.waitFor();
         await library.locator("[data-cb=sort]").tap();
         assert.equal(await display.inputValue(), "50");
         await display.selectOption("all");

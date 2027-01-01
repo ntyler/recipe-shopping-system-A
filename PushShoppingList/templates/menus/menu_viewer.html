@@ -2,6 +2,13 @@
     <div class="mv-shell">
         <div class="mv-bar">
             <div class="mv-heading"><h3 id="{{ prefix }}Page"></h3><small></small></div>
+            <div class="mv-diff-settings" hidden>
+                <label><input type="checkbox" data-highlight checked> Highlight changes</label>
+                <button type="button" data-swap title="Swap versions" aria-label="Swap versions">
+                    <svg class="app-icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h17l-4-4M21 16H4l4 4"/></svg>
+                    <span>Swap</span>
+                </button>
+            </div>
             <button data-compare aria-pressed="false" hidden>
                 <svg class="app-icon-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/></svg>
                 Compare
@@ -11,18 +18,47 @@
             </button>
             <button data-close aria-label="Close preview" title="Close preview" autofocus>{{ icons.svg_icon("x") }}</button>
         </div>
+        <div class="mv-diff" hidden>
+            <div class="mv-diff-row">
+                <select data-mode aria-label="Comparison mode">
+                    <option value="content">Content changes</option>
+                    <option value="design">Design changes</option>
+                    <option value="all">All changes</option>
+                </select>
+                <div class="mv-counts" role="group" aria-label="Filter changes"></div>
+                <div class="mv-change-nav">
+                    <button data-previous-change aria-label="Previous change" title="Previous change">{{ icons.svg_icon("chevron-right") }}</button>
+                    <span data-position></span>
+                    <button data-next-change aria-label="Next change" title="Next change">{{ icons.svg_icon("chevron-right") }}</button>
+                    <button data-show-list aria-expanded="false" aria-label="Changes list" aria-controls="{{ prefix }}Changes">{{ icons.svg_icon("list") }} Changes</button>
+                </div>
+            </div>
+            <div class="mv-diff-status" role="status" aria-live="polite"><span></span><button hidden data-retry>Retry</button></div>
+        </div>
         <div class="mv-stage">
             {% for side in ["primary","secondary"] %}
             <section class="mv-pane" {% if side == "secondary" %}hidden{% endif %}>
                 <div class="mv-options">
+                    <span class="mv-page-number" hidden></span>
                     <select aria-label="{{ 'Menu version' if side == 'primary' else 'Compare with version' }}"></select>
+                    {% if export_library %}
+                    <a class="ml-button" download aria-label="Download PDF">{{ icons.svg_icon("download") }}<span>Download</span></a>
+                    <a class="ml-button mv-open-pdf" target="_blank" rel="noopener noreferrer" aria-label="Open PDF in new tab">{{ icons.svg_icon("document") }}<span>Open PDF</span></a>
+                    {% else %}
                     <a class="ml-button" aria-label="Edit menu" title="Edit menu">{{ icons.svg_icon("edit") }}<span>Edit menu</span></a>
+                    {% endif %}
                 </div>
                 <div class="mv-sheet">
+                    <div class="mv-marks"></div>
                     <div class="mv-message" role="status" hidden><span></span><button hidden>Retry</button></div>
                 </div>
             </section>
             {% endfor %}
+            <aside id="{{ prefix }}Changes" class="mv-changes" aria-label="Menu changes" hidden>
+                <div class="mv-changes-heading"><strong></strong><button aria-label="Close changes list">{{ icons.svg_icon("x") }}</button></div>
+                <div class="mv-change-list"></div>
+                <small>Left → Right · Across all pages</small>
+            </aside>
         </div>
         <div class="mv-strip" role="group" aria-label="Page thumbnails"></div>
         <div class="mv-controls">

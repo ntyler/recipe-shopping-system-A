@@ -52,7 +52,7 @@
     .pt-controls > *, .pt-controls label, #subscriptionPlans .pt-controls button { width:100%; max-width:none; }
     .pt-meters,.pt-fields { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
-@media (max-width:900px) {
+@media (max-width:1350px) {
     .app-topbar button.pt-badge { min-width:32px; padding:4px; justify-content:center; }
     .app-topbar button.pt-badge span { display:none; }
     .app-topbar button.pt-badge.pt-testing span { display:inline; font-size:11px; }

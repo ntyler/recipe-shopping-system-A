@@ -13,7 +13,7 @@
     const read = el => JSON.parse(el.dataset.quantityInfo);
     const unresolved = r => ['partial','review'].includes(r.primary.status);
     const recheckable = r => r.primary.status==='accepted' && (['partial','review'].includes(r.calculated?.status) ||
-        r.calculated?.method==='ingredient_weight');
+        r.calculated?.method==='ingredient_weight' || r.calculated?.recheck_purchase===true);
     const reviewRank = row => unresolved(row)?0:recheckable(row)?1:2;
     const deepBatchSize = 12;
     // The server signs approvals for 30 minutes. Leave a little time for transit.
@@ -276,14 +276,39 @@
         if (value.method==='ai') return 'This estimate depends on AI assumptions about missing amounts or conversions.';
         return '';
     }
+    function confidenceLabel(level, subject) {
+        return esc((buckets[level]||buckets.low).replace(' confidence', ' '+subject+' confidence'));
+    }
+    function yieldDetails(value) {
+        if (!value.sizes?.length) return '';
+        return `<details class="st-yields"><summary>Compare onion sizes</summary>
+            <table><thead><tr><th>Size</th><th>Cups per onion</th><th>Buy</th></tr></thead>
+            <tbody>${value.sizes.map(row=>`<tr><th scope="row">${esc(row.size)}</th><td>${esc(row.cups)}</td><td>${esc(row.count)}</td></tr>`).join('')}</tbody></table>
+            <p>These ranges assume raw chopped onions. Size labels vary by store.</p></details>`;
+    }
+    function confidenceHeader(value) {
+        const level = value.confidence || 'low';
+        const methods = {package:'Package size',count:'Inferred count',interpretation:'Recipe wording',
+            recipe:'Recipe calculation',rice:'Dry rice estimate',produce:'Whole produce estimate',purchase:'Shopping estimate'};
+        const requirement = value.requirement?
+            `<div class="st-requirement">Recipe needs <b>${esc(value.requirement)}</b></div>`:'';
+        if (!value.recipe_confidence) {
+            return `<div class="st-confidence" data-level="${esc(level)}">${esc(buckets[level])} · ${esc(methods[value.method]||'AI estimate')}</div>${requirement}`;
+        }
+        return `<div class="st-recipe-confidence" data-level="${esc(value.recipe_confidence)}">${confidenceLabel(value.recipe_confidence,'recipe')}</div>
+            ${requirement}
+            <p>${esc(value.recipe_reason)}</p>
+            <div class="st-confidence" data-level="${esc(level)}">${confidenceLabel(level,'purchase')}</div>`;
+    }
     function offer(value) {
         return `<div class="st-offer">
-            ${value?`<div class="st-confidence" data-level="${esc(value.confidence||'low')}">${esc(buckets[value.confidence||'low'])} · ${esc(({package:'Package size',count:'Inferred count',interpretation:'Recipe wording',recipe:'Recipe calculation',rice:'Dry rice estimate',produce:'Whole produce estimate',purchase:'Shopping estimate'})[value.method]||'AI estimate')}</div>
-            ${value.requirement?`<div class="st-requirement">Recipe needs <b>${esc(value.requirement)}</b></div>`:''}
+            ${value?`${confidenceHeader(value)}
             <div class="st-product" ${value.unlinked?'data-unlinked':''}>Suggested total <b>${esc(value.display)}</b></div>
             ${value.purchase?`<div class="st-purchase">If buying sticks <b>${esc(value.purchase)}</b></div>`:''}
             <p>${esc(value.explanation)}</p>
-            ${confidenceDetail(value)?`<p class="st-confidence-detail"><strong>Why ${esc(value.confidence)} confidence?</strong> ${esc(confidenceDetail(value))}</p>`:''}
+            ${confidenceDetail(value)?`<p class="st-confidence-detail"><strong>${value.yield_range?esc(value.yield_range)+'.':'Why '+esc(value.confidence)+' confidence?'}</strong> ${esc(confidenceDetail(value))}</p>`:''}
+            ${value.weight_tip?`<p class="st-weight-tip">${esc(value.weight_tip)}</p>`:''}
+            ${yieldDetails(value)}
             ${references(value)}`:''}
             <div class="st-options">
             ${value?trigger('accept','Accept','aria-pressed="false"'):''}
@@ -565,7 +590,8 @@
             section.querySelector('.st-product b')?.textContent;
         const level=section.querySelector('.st-confidence')?.dataset.level;
         label.dataset.level=choice?'':level||'';
-        const suggested = level==='low'?'Rough estimate · Low confidence':level?'Suggested · '+buckets[level]:'Suggested';
+        const suggested = section.querySelector('.st-recipe-confidence') && level?
+            buckets[level].replace(' confidence',' purchase confidence'):level==='low'?'Rough estimate · Low confidence':level?'Suggested · '+buckets[level]:'Suggested';
         if (!choice && !amount && session?.mode==='bulk' && !section.querySelector('.st-review-reason').hidden) {
             showReason(section,session.rows.find(r=>r.id===section.dataset.editId),session.draft);
             return;

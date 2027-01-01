@@ -439,27 +439,33 @@ const {cookie,totals,estimates,mealHtml,purchaseHistory}=JSON.parse(fs.readFileS
         await snap('history');
         await page.keyboard.press('Escape');
         await page.goto(base+'/#shoppingListsPage');
-        for(const width of [320,360,375,430]) {
+        for(const width of [320,360,375,390,430]) {
             await page.setViewportSize({width,height:844});
             await paint();
             const fits=await page.evaluate(()=>{
                 const cart=document.querySelector('.shop-cart');
                 const count=cart.querySelector('span');
                 const badge=document.querySelector('.notice-badge');
-                const original=[count.textContent,badge.textContent,badge.hidden];
+                const activity=document.querySelector('#pantryActivity');
+                const original=[count.textContent,badge.textContent,badge.hidden,activity.hidden];
                 try {
                     badge.hidden=false;
                     count.textContent=badge.textContent='99+';
-                    const box=cart.getBoundingClientRect();
-                    return badge.getBoundingClientRect().right < box.left
-                        && count.getBoundingClientRect().right <= box.right
-                        && box.right <= document.querySelector('#appProfileMenuTrigger').getBoundingClientRect().left
-                        && cart.scrollWidth<=cart.clientWidth;
+                    return [true,false].every(hidden=>{
+                        activity.hidden=hidden;
+                        const box=cart.getBoundingClientRect();
+                        return document.querySelector('.app-topbar-brand').getBoundingClientRect().right
+                                <= document.querySelector('.app-toolbar-primary').getBoundingClientRect().left
+                            && badge.getBoundingClientRect().right < box.left
+                            && count.getBoundingClientRect().right <= box.right
+                            && box.right <= document.querySelector('#appProfileMenuTrigger').getBoundingClientRect().left
+                            && cart.scrollWidth<=cart.clientWidth;
+                    });
                 } finally {
-                    [count.textContent,badge.textContent,badge.hidden]=original;
+                    [count.textContent,badge.textContent,badge.hidden,activity.hidden]=original;
                 }
             });
-            assert.ok(fits,'Header count overlap at '+width);
+            assert.ok(fits,'Header controls or counts overlap at '+width);
         }
         await page.setViewportSize({width:390,height:844});
         await loc('.app-mobile-favorites').waitFor();

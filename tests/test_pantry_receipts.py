@@ -388,18 +388,63 @@ def test_possible_photo_duplicate_after_using_and_removing_pdf_items(rules_app, 
     assert len(inventory.get(VIEW + "items").get_json()["items"]) == 4
 
 
-def test_receipt_browser(rules_app, inventory):
+def test_linked_duplicate_shows_one_receipt_without_changing_saved_history(rules_app, inventory):
+    from PushShoppingList.services import purchase_receipts
+    from PushShoppingList.services.shopping_workspace import key
+
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"
+        facts = purchase_receipts.checkout(TEXT, TEXT.encode())
+        purchase = dict(status="added", store_name="Meijer", purchase_date="2026-07-04", checkout=facts,
+                        receipt_total="5.29", candidate_count=1, added_count=1, total_item_count=1)
+        keeper = dict(purchase, receipt_id="keeper", created_at="2026-07-06T12:00:00Z",
+                      cloud_id="private", original_filename="receipt.pdf", purchase_lines=[{"id": "milk"}])
+        old = dict(purchase, receipt_id="old", created_at="2026-07-05T12:00:00Z",
+                   original_removed=True, linked_purchase_group=key("receipt", "keeper"))
+        saved = {"receipts": [old, keeper]}
+        pantry.save_receipt_history(saved)
+        stock = pantry.load_pantry_inventory()
+        for limit in (8, None):
+            row, = pantry.receipt_history_for_view(limit)
+            assert row == dict(keeper, other_uploads=[old["created_at"]])
+            assert pantry.receipt_summary(row)["has_file"]
+        assert pantry.load_receipt_history() == saved and pantry.load_pantry_inventory() == stock
+        assert purchase_receipts.duplicate_import(dict(purchase, receipt_id="new"))["kind"] == "exact"
+
+        # No grouping by store, day or even identical file alone. A broken link
+        # or a second credited set of lines must never hide another purchase.
+        for changes in (dict(linked_purchase_group=""), dict(linked_purchase_group="missing"),
+                        dict(checkout={**facts, "file_digest": "different"}), dict(added_count=2),
+                        dict(purchase_lines=[{"id": "second"}]), dict(stored_path="older.txt"),
+                        dict(receipt_total="10.00"), dict(status="pending")):
+            pantry.save_receipt_history({"receipts": [dict(old, **changes), keeper]})
+            assert len(pantry.receipt_history_for_view()) == 2
+        pantry.save_receipt_history(saved)
+        stock["reconciliation"] = {"receipts": {key("old", 0): "other-purchase"}}
+        assert len(pantry.receipt_history_for_view(inventory=stock)) == 2
+
+
+def test_receipt_browser(rules_app, inventory):
+    from PushShoppingList.services import purchase_receipts
+    from PushShoppingList.services.shopping_workspace import key
+
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        text = "ALDI\n06/27/2026\n11111 PEAS 5.00 F\n22222 LEMON 2.55 F\n33333 TEA 20.00 F\nTOTAL 27.55"
+        facts = purchase_receipts.checkout(text, text.encode())
         pantry.save_receipt_history({"receipts": [
             dict(receipt_id="legacy", created_at="2026-07-05T02:35:11Z", status="cancelled",
                  candidate_count=4, total_item_count=6, added_count=1),
             dict(receipt_id="empty", created_at="2026-07-06T02:35:11Z", status="cancelled",
                  store_name="Hidden Store", candidate_count=4, added_count=0),
+            dict(receipt_id="linked", created_at="2026-06-27T18:00:00Z", purchase_date="2026-06-27",
+                 store_name="ALDI", status="added", added_count=3, original_removed=True, checkout=facts,
+                 linked_purchase_group=key("receipt", "older")),
             dict(receipt_id="older", created_at="2026-06-28T18:00:00Z", purchase_date="2026-06-27",
                  store_name="ALDI", store_id="aldi", receipt_total="27.55", currency_code="USD",
                  status="added", candidate_count=3, total_item_count=5, added_count=3,
-                 pasted_text="ALDI\n06/27/2026\n11111 PEAS 5.00 F\n22222 LEMON 2.55 F\n33333 TEA 20.00 F\nTOTAL 27.55"),
+                 pasted_text=text, checkout=facts,
+                 purchase_lines=[dict(line, id=str(i)) for i, line in enumerate(facts["items"])]),
         ]})
         stock = pantry.load_pantry_inventory()
         lime = next(item for item in stock["items"] if item["id"] == "lime")

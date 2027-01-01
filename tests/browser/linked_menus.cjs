@@ -122,7 +122,7 @@ const origin = process.argv[2];
         await page.goto(origin + "/menus");
         const library = page.locator("[data-menus]");
         await library.getByText("Weekend brunch", {exact:true}).waitFor();
-        assert.equal(await library.locator(".ml-create-card").count(),0);
+        assert.equal(await library.locator(".ml-create-card").getAttribute("href"),"/menus/custom-builder");
         assert.equal(await library.locator(".ml-card").count(),4);
         await button(library, "Actions for Weekend brunch").click();
         await button(library, "Delete permanently").click();

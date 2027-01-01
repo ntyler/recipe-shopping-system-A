@@ -314,7 +314,7 @@ export function choiceDialog(item, newChoice, apply, split, url, culinary) {
             <button type="button" data-restore-choice aria-label="Restore original wording" title="Restore original wording">Restore</button>
             <small class="choice-original">Original recipe wording · ${escapeHtml(original)}</small>
         </div>
-        <div class="bundle-guidance"><strong></strong><span>Quantities are based on the original recipe (1×).</span></div>
+        <div class="bundle-guidance"><strong></strong><span>Choosing an option adds every ingredient in it to the shopping list. Use a separate option for a replacement. Quantities are based on the original recipe (1×).</span></div>
         ${split?.choice.check_amounts || split?.extra ? '<strong>Check each amount and unit before saving.</strong>' : ''}
         ${split ? '<small role="status" data-bundle-check></small>' : ''}
         <div class="recipe-choices-view">

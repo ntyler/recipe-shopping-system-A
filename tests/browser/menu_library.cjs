@@ -23,6 +23,7 @@ const base = process.argv[2];
         return route.continue();
     });
     const root = page.locator("[data-menus]");
+    const createCard = root.locator(".ml-books").getByRole("link",{name:"Create Menu",exact:true});
     const dishes = page.locator(".ml-dishes");
     const ready = () => page.locator('.menu-stream[aria-busy="false"]').first().waitFor();
     const selected = () => page.evaluate(() => new FormData(document.getElementById("menuItemRecipeForm")).getAll("menu_item_ids"));
@@ -31,6 +32,9 @@ const base = process.argv[2];
         await root.getByRole("button", {name:"Try again"}).click();
         await ready();
         assert.equal(await root.locator(".ml-card").count(),2);
+        assert.equal(await root.locator(".ml-count").innerText(),"2");
+        assert.equal(await createCard.getAttribute("href"),await root.locator("[data-create]").getAttribute("href"));
+        assert.ok(await createCard.evaluate(el => el === el.parentElement.lastElementChild && !!el.querySelector("svg")));
         for (const width of [320,390]) {
             await page.setViewportSize({width,height:844});
             assert.ok(await root.evaluate(el => {
@@ -44,6 +48,7 @@ const base = process.argv[2];
         await root.locator("[data-layout]").tap();
         await page.reload();
         await page.locator(".ml-list .ml-link").first().waitFor();
+        assert.equal(await createCard.count(),0);
         await root.getByRole("searchbox").fill("Dish 119");
         assert.equal(await root.locator(".ml-card").count(),1);
         await root.locator(".ml-link").tap();
@@ -70,6 +75,20 @@ const base = process.argv[2];
         await page.goBack();
         await ready();
         assert.equal(await root.getByRole("searchbox").inputValue(),"Dish 119");
+        await root.locator("[data-layout]").tap();
+        assert.equal(await createCard.count(),0);
+        await root.locator("[data-clear]").tap();
+        await page.locator("[data-app-content]").evaluate(el => el.scrollTo({top:el.scrollHeight,behavior:"instant"}));
+        assert.ok(await createCard.evaluate(el => {
+            const rect = el.getBoundingClientRect();
+            return el.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.bottom - 8));
+        }),"The bottom navigation clears the Create Menu card");
+        if (process.env.RECIPE_SCREENSHOTS) {
+            await page.screenshot({path:process.env.RECIPE_SCREENSHOTS + "/menus-create-phone.png",animations:"disabled"});
+        }
+        await createCard.tap();
+        await page.getByRole("heading",{name:"Which cookbook is this menu for?"}).waitFor();
+        assert.equal(page.url(),base + "/cookbooks/menu-builder");
         console.log(JSON.stringify({errors}));
     } finally {
         await browser.close();

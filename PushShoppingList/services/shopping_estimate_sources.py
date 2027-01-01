@@ -14,6 +14,7 @@ class Check(NamedTuple):
     measured: bool = False
     option: bool = False
     inferred: bool = False
+    size: str = ""
 
 
 def _scale(recipe, record):
@@ -97,4 +98,4 @@ class ActiveIngredients:
             return Check(True, False, custom)
         # "inferred" describes how a recipe was authored. A saved measured
         # amount can be verified for shopping without certifying the recipe.
-        return Check(True, True, custom, bool(item.get("inferred")))
+        return Check(True, True, custom, bool(item.get("inferred")), totals.key(item.get("size") or ""))

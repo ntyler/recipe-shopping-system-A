@@ -168,7 +168,7 @@
 }
 .pp-barcode .fl-views img { width:100%; height:100%; object-fit:cover; }
 .pp-barcode .fl-auto .fq-actions button { flex:1; padding-inline:5px; font-size:14px; }
-.pp-dialog .pp-barcode .fl-auto button.pp-primary { background:var(--shop-fill,#00ed99); color:#032018; border:0; }
+.pp-barcode .fl-guidance button { margin-left:8px; }
 :is(.pp-barcode,.pw-form) .pp-analysis, .pp-barcode .pp-intake { display:grid; gap:12px; margin-bottom:16px; }
 :is(.pp-barcode,.pw-form) .pp-analysis, :is(.pp-barcode,.pw-form) .pp-scan-note:not(:empty) {
     padding:12px; background:var(--barcode-control); border-radius:9px;
@@ -227,6 +227,15 @@
     color:var(--app-warning); max-height:24dvh; overflow:auto; overflow-wrap:anywhere;
 }
 .pp-barcode [role=status]:not(:empty) { margin-top:18px; border-top:var(--barcode-line); padding-top:16px; }
+.pp-barcode .pp-body > [role=status]:not(:empty) {
+    margin:12px 0 0; padding:0 0 8px; border-top:0; border-bottom:var(--barcode-line);
+}
+.pp-barcode .pp-body > [role=status]:has(+ .fl-next) { border:0; padding:0; margin-top:8px; }
+.pp-barcode .pp-last-checked { display:none; }
+.pp-barcode:has(.fl-next) .pp-last-checked { display:inline; color:var(--app-muted); margin-right:4px; }
+.pp-barcode:has(.fl-next) .pp-recipes { display:none; }
+.pp-barcode:has(.fl-next) .pp-record { margin:6px 0; padding:8px 12px; gap:4px; }
+.pp-barcode .fl-next video { height:clamp(140px,calc(90dvh - 368px),350px); }
 .pp-barcode [role=status] > strong { color:var(--app-text-strong); font-size:17px; }
 .pp-barcode .pp-warning { margin:6px 0 0; }
 .pp-barcode .pp-record { background:var(--barcode-control); border:var(--barcode-line); padding:12px 14px; gap:8px; }

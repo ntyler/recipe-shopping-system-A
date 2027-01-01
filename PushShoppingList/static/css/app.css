@@ -37757,7 +37757,6 @@ dialog.logo-history { width: min(450px, calc(100vw - 24px)); text-align: left; }
         background: rgba(23, 28, 30, .96);
     }
 
-    :where(html:not([data-public-auth-theme="light"])) .app-toolbar-primary,
     :where(html:not([data-public-auth-theme="light"])) .app-shell-body:has(.app-home-dashboard:not([hidden])) .app-home-empty-state button,
     :where(html:not([data-public-auth-theme="light"])) .app-shell-body:has(.app-home-dashboard:not([hidden])) .app-home-empty-state a {
         border-color: var(--app-border-strong);
@@ -38049,7 +38048,6 @@ html[data-public-auth-theme="dark"] .app-shell-body .guest-demo-banner :is(stron
 
 @media (min-width: 1100px) {
     html[data-public-auth-theme="dark"] :is(
-        .app-toolbar-primary,
         .app-shell-body:has(.app-home-dashboard:not([hidden])) .app-home-empty-state button,
         .app-shell-body:has(.app-home-dashboard:not([hidden])) .app-home-empty-state a
     ) {

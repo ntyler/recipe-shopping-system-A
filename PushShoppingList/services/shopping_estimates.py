@@ -72,6 +72,12 @@ def project(rows, list_id, document, *, editing=False):
         if saved:
             row["calculated"] = row["primary"]
             row["primary"] = saved["primary"]
+            # An accepted whole-onion purchase can now have an exact fractional
+            # count after a recipe edit. Keep that approval available to recheck.
+            if (list_id == "current" and row["primary"].get("method") == "purchase"
+                    and row["primary"]["status"] == "accepted" and row["calculated"]["status"] == "exact"
+                    and totals.identity(row["name"]) == "onion"):
+                row["calculated"] = dict(row["calculated"], recheck_purchase=True)
 
 
 def _rows(list_id, document, *, only=None, inputs=None):
@@ -176,7 +182,8 @@ def _apply(viewer, list_id, changes):
         # of the shopping quantities. Revalidate this evidence before saving.
         if inferred or context_versions:
             from .shopping_recipe_analysis import Review
-            checked = Review({item: rows[item] for item in inferred.keys() | context_versions.keys()})
+            checked = Review({item: rows[item] for item in inferred.keys() | context_versions.keys()},
+                             current=list_id == "current")
             if (checked.offers != inferred or any(checked.version(item) != version
                                                    for item, version in context_versions.items())):
                 raise workspace.Changed(STALE)
@@ -232,7 +239,8 @@ def handle(viewer, body):
         pending = {i: dict(r, primary=r["calculated"]) for i, r in rows.items()
                    if i in requested and r["primary"]["status"] == "accepted"
                    and (r.get("calculated", {}).get("status") in UNRESOLVED
-                        or r.get("calculated", {}).get("method") == "ingredient_weight")}
+                        or r.get("calculated", {}).get("method") == "ingredient_weight"
+                        or r.get("calculated", {}).get("recheck_purchase"))}
     else:
         pending = {i: r for i, r in rows.items() if r["primary"]["status"] in UNRESOLVED
                    and (not deep or i in requested)}
@@ -241,7 +249,7 @@ def handle(viewer, body):
         raise workspace.Changed(STALE)
     # Network requests must never hold either the shopping or planner lock.
     from .shopping_recipe_analysis import Review
-    review = Review(pending)
+    review = Review(pending, current=list_id == "current")
     reasons = {i: dict(kind="manual", reason="The selected recipe option changed. Refresh the list and check this ingredient.")
                for i in review.conflicts}
     if deep:

@@ -211,7 +211,7 @@ def _send_failure_emails(app, uid, now):
         result = email_service.send_summary_failure_email(
             user, name=entry["name"], failed_at=when.strftime("%b %d, %Y at %I:%M %p %Z"),
             retries=failure["retry_limit"], summary_id=entry["id"], attempt_id=failure["attempt_id"],
-            email_retry=failure["email_tries"],
+            email_retry=failure["email_tries"], email_retry_limit=custom_schedules.email_retry(user)["count"],
             reason=custom_push_history.failure_reason(failure["original_code"], failure["original_kind"]),
         )
         if result.get("ok"):

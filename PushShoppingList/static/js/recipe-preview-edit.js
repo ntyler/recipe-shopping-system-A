@@ -478,7 +478,7 @@ function decorateBundles(line, row, refresh, url, orders) {
         header.append(heading, bundleTools(groups, index, kind, true, rename, update, defaultId));
 
         option.querySelectorAll('li').forEach(bind);
-        option.append(action('Add ingredient to ' + kind, add, 'plus', 'Add Ingredient'));
+        option.append(action('Add ingredient to ' + kind, add, 'plus', 'Add to this ' + kind));
     });
 
     options.after(action('Add ' + kind, () => {

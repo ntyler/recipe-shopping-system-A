@@ -4,7 +4,7 @@
     {% if not linked_library %}
     <div class="ml-line ml-heading">
         <h2>Menus <span class="ml-count" hidden></span></h2>
-        <a class="ml-button ml-main" href="{{ url_for('menu_bp.custom_menu_builder_route') }}">{{ icons.svg_icon("plus") }} AI Restaurant Menu Studio</a>
+        <a class="ml-button ml-main" data-create href="{{ url_for('menu_bp.custom_menu_builder_route') }}">{{ icons.svg_icon("plus") }} AI Restaurant Menu Studio</a>
     </div>
     {% endif %}
     <div class="ml-tools">
@@ -22,7 +22,11 @@
             <button type="button" data-layout aria-label="Switch to list view">{{ icons.svg_icon("list") }}{{ icons.svg_icon("grid") }}</button>
         </div>
     </div>
-    <div class="ml-line ml-sub"><strong role="status">{{ "Linked menus" if linked_library else "All menus" }}</strong><button hidden type="button" data-clear>Clear filters</button></div>
+    <div class="ml-line ml-sub">
+        <strong role="status">{{ "Linked menus" if linked_library else "All menus" }}</strong>
+        <button hidden type="button" data-clear>Clear filters</button>
+        <a class="ml-exports-link" href="{{ url_for('menu_bp.exported_pdfs_page') }}">{{ icons.svg_icon("document") }} Exported PDFs</a>
+    </div>
     <div class="ml-books menu-stream" aria-busy="true"></div>
     <div class="ml-message" role="status"><p>Loading menus…</p><button type="button" hidden>Try again</button></div>
     <template class="ml-template">

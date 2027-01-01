@@ -744,6 +744,11 @@ def test_recipe_search_opens_preview_before_showing_the_editor(monkeypatch, tmp_
                                        ingredients=[{"ingredient": "Tomato"}], instructions=[{"instruction": "Stir."}])
     with app.test_client() as client:
         sign_in(client, "user-one")
+        # The editor reloads account preferences. Compare the header in the same theme on every page.
+        config = client.get("/account/preferences").get_json()
+        saved = client.post("/account/preferences", headers={"X-CSRF-Token": config["csrf"]},
+                            json={"revision": config["preferences"]["revision"], "changes": {"appearance": "dark"}})
+        assert saved.status_code == 200
         cookie = client.get_cookie(app.config["SESSION_COOKIE_NAME"])
     scenario = r"""
 const {chromium} = require(process.argv[1]);
@@ -778,7 +783,6 @@ const {cookie, url} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
                 shortcut: [getComputedStyle(shortcut).color, field.right - shortcut.getBoundingClientRect().right],
             };
         });
-        await page.evaluate(() => window.aiPantryTheme.setPreference('dark'));
         const baseline = await searchStyle();
         assert.equal(baseline.height, 44);
         assert.equal(baseline.radius, '24px');

@@ -105,7 +105,7 @@ window.PurchaseReceipt = (() => {
         button.type='button';
         button.className='ph-receipt-line';
         button.dataset.receiptItem=row.item.uid;
-        button.title='Show '+row.item.name+' in Purchased items';
+        button.title='Show '+row.item.name+(viewer?' in Purchase history':' in Purchased items');
         button.setAttribute('aria-label',button.title+' · '+row.text);
         if (row.page) {
             button.dataset.receiptPage=row.page;
@@ -204,7 +204,7 @@ window.PurchaseReceipt = (() => {
                     }
                     const hint=proof.querySelector('.ph-original-hint span');
                     if (hint) hint.textContent=targets.size ?
-                        'Select a receipt item to find it in Trips.' : 'No items could be matched to this receipt.';
+                        'Select a receipt item to find it in Purchase history.' : 'No items could be matched to this receipt.';
                 }
                 if (!Number.isInteger(number) || number<1 || !pages?.[number-1]) number=0;
                 const row=number && !pdf ? pages[number-1].find(line=>line.item?.uid===uid) : targets.get(uid);
