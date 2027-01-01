@@ -342,6 +342,8 @@ def item_projection(detail):
                 tags.insert(0, "Spicy")
             if item.get("chef_recommended"):
                 tags.append("Chef Recommended")
+            if item.get("studio_origin") == "estimate":
+                tags.append("Estimated price")
             rows.append({
                 "id": item["id"], "name": item.get("item_name") or "Menu item",
                 "description": item.get("menu_description") or "", "price": item.get("menu_price") or "",

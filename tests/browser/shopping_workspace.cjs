@@ -99,7 +99,8 @@ const {cookie,totals,estimates,mealHtml,purchaseHistory}=JSON.parse(fs.readFileS
             return;
         }
         if (totals) {
-            await require('./shopping_totals.cjs')({page,loc,click,snap,paint,errors,output});
+            const scenario = totals==='sources' ? './shopping_source_quantities.cjs' : './shopping_totals.cjs';
+            await require(scenario)({page,loc,click,snap,paint,errors,output});
             console.log(JSON.stringify({errors}));
             return;
         }
@@ -137,6 +138,9 @@ const {cookie,totals,estimates,mealHtml,purchaseHistory}=JSON.parse(fs.readFileS
             const recipes=await cartLayout();
             const recipeStyle=await actionStyle('[data-shop=recipe-ingredients]');
             assert.match(recipeStyle.borderTop,/^0px/,'Borderless ingredient disclosure at '+width);
+            const toggle=loc('#shopCart [data-shop=recipe-ingredients]');
+            const chevron=()=>toggle.evaluate(el=>getComputedStyle(el,'::after').content);
+            assert.equal(await chevron(),'none','No ingredient chevron at '+width);
             const pickerStyle=await actionStyle('.shop-cart-picker');
             assert.match(pickerStyle.borderTop,/^0px/);
             assert.match((await actionStyle('[data-shop=view-shopping-list]')).borderTop,/^0px/);
@@ -173,8 +177,8 @@ const {cookie,totals,estimates,mealHtml,purchaseHistory}=JSON.parse(fs.readFileS
                 assert.equal(field.height,step.height);
                 assert.equal(field.y,step.y);
                 assert.equal(Math.abs(field.x-step.x),field.width,'Joined serving control at '+width);
-                if (step.y===trash.y) assert.ok(step.x+step.width<=trash.x);
-                else assert.ok(step.y>=trash.y+trash.height);
+                assert.equal(step.y+step.height/2,trash.y+trash.height/2,'Serving and remove buttons aligned at '+width);
+                assert.ok(step.x+step.width<=trash.x);
             }
             if (width===1912) await snap('recipe-controls');
             await click('#shopCart [data-shop=view-shopping-list]');
@@ -217,8 +221,8 @@ const {cookie,totals,estimates,mealHtml,purchaseHistory}=JSON.parse(fs.readFileS
             await loc('#shopCart .shop-recipe-count:not(:empty)').waitFor();
             await paint();
             assert.deepEqual(await cartLayout(),recipes,'Switching to recipes at '+width);
-            const toggle=loc('#shopCart [data-shop=recipe-ingredients]');
             await toggle.press('Enter');
+            assert.equal(await chevron(),'none','No expanded ingredient chevron at '+width);
             const [addIngredient,resetAll]=await Promise.all(['[data-shop=ingredient-add]','[data-shop=recipe-reset]']
                 .map(selector=>loc('#shopCart '+selector).boundingBox()));
             assert.deepEqual(await actionStyle('[data-shop=recipe-reset]'),selectStyle,'Secondary reset action at '+width);

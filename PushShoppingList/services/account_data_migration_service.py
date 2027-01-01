@@ -188,8 +188,14 @@ _OBJECT_FIELDS = {
     "account_verification",
     "browser_push_subscription",
     "notification_preferences",
+    "custom_spending_schedule",
+    "daily_spending_schedule",
     "weekly_spending_schedule",
+    "biweekly_spending_schedule",
     "monthly_spending_schedule",
+    "quarterly_spending_schedule",
+    "semiannual_spending_schedule",
+    "yearly_spending_schedule",
     "recipe_pdf_preferences",
     "interface_preferences",
     "password_reset",
@@ -216,8 +222,14 @@ PROFILE_FIELDS = frozenset({
     "last_test_notification",
     "notification_devices",
     "notification_preferences",
+    "custom_spending_schedule",
+    "daily_spending_schedule",
     "weekly_spending_schedule",
+    "biweekly_spending_schedule",
     "monthly_spending_schedule",
+    "quarterly_spending_schedule",
+    "semiannual_spending_schedule",
+    "yearly_spending_schedule",
     "recipe_pdf_preferences",
     "interface_preferences",
     "notification_topic_created_at",
@@ -285,8 +297,14 @@ _NOTIFICATION_DEVICE_FIELDS = frozenset({
 })
 _NOTIFICATION_PREFERENCE_FIELDS = frozenset({
     "budget_alerts",
+    "custom_spending",
+    "daily_spending",
     "weekly_spending",
+    "biweekly_spending",
     "monthly_spending",
+    "quarterly_spending",
+    "semiannual_spending",
+    "yearly_spending",
     "cloudflare_upload_complete",
     "feedback_response",
     "pantry_expiration_reminders",
@@ -551,7 +569,7 @@ def _validate_account_record(record: object) -> Mapping[str, object]:
         _validate_notification_devices(record["notification_devices"])
     if "notification_preferences" in record:
         _validate_notification_preferences(record["notification_preferences"])
-    if "weekly_spending_schedule" in record or "monthly_spending_schedule" in record:
+    if any(key.endswith("_spending_schedule") for key in record):
         from PushShoppingList.services import spending_summaries
         for report in spending_summaries.REPORTS:
             key = report.PREFERENCE + "_schedule"

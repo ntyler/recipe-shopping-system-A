@@ -1,7 +1,7 @@
 """Recap the last two completed calendar months in each recorded currency."""
-from collections import Counter
 from datetime import timedelta
 
+from . import purchase_spending
 from .budget_alerts import format_amount
 
 
@@ -14,20 +14,6 @@ def periods(day):
     closed = day.replace(day=1) - timedelta(days=1)
     previous = closed.replace(day=1) - timedelta(days=1)
     return closed, previous
-
-
-def _comparison(total, previous, name, money, incomplete):
-    if incomplete:
-        return f"{name} · {money(previous)} recorded. Comparison unavailable."
-    change = total - previous
-    if not change:
-        return f"Same as {name}"
-    # Round half up to tenths of one percent, without floating point currency.
-    percent = ""
-    if previous:
-        tenths = (abs(change) * 1000 + previous // 2) // previous
-        percent = f" ({tenths / 10:g}%)" if tenths else " (<0.1%)"
-    return f"{money(abs(change))}{percent} {'more' if change > 0 else 'less'} than {name} ({money(previous)})"
 
 
 def _budget(total, plan, money, incomplete):
@@ -45,15 +31,7 @@ def _budget(total, plan, money, incomplete):
 
 
 def _categories(rows, plan, money, incomplete):
-    totals = Counter()
-    for row in rows:
-        for item in row["items"]:
-            totals[item["category"]] += item["amount"]
-    # Receipt-level differences and unknowns contribute to the overall total,
-    # but cannot be attributed to any named grocery category.
-    ranked = sorted((name for name, amount in totals.items()
-                     if amount > 0 and name not in {"Adjustments", "Unallocated", "Uncategorized"}),
-                    key=lambda name: (-totals[name], name))
+    totals, ranked = purchase_spending.category_totals(rows)
     lines = []
     limits = plan.get("categories", {})
     over = sorted(((totals[name] - limit, name) for name, limit in limits.items() if totals[name] > limit),
@@ -103,8 +81,8 @@ def summary(data, plans, day):
         if not previous:
             lines.append(f"No priced purchases recorded in {compare}.")
         else:
-            lines.append(_comparison(total, sum(r["amount"] for r in previous), compare, money,
-                                     partial or prior_partial))
+            lines.append(purchase_spending.spending_change(
+                total, sum(r["amount"] for r in previous), compare, money, partial or prior_partial))
         lines.append(_budget(total, plan, money, partial))
         lines.extend(_categories(current, plan, money, partial))
         blocks.append("\n".join(lines))
@@ -116,7 +94,7 @@ def summary(data, plans, day):
 
 
 def build(day):
-    from . import grocery_budgets, purchase_history, purchase_spending
+    from . import grocery_budgets, purchase_history
     data = purchase_spending.records(purchase_history.for_display(spending_only=True))
     closed, _ = periods(day)
     return summary(data, grocery_budgets.month_plans(closed.isoformat()[:7]), day)

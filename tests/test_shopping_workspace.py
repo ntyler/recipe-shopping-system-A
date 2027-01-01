@@ -227,6 +227,37 @@ def test_shopping_browser(shop, monkeypatch):
     assert result=={"errors":[]}
 
 
+def test_detailed_recipe_quantities_browser(shop):
+    from PushShoppingList.services import recipe_url_service
+
+    other = "https://example.com/dressing"
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        shopping.save_items(["=== PRODUCE ===", "fresh lemon juice", "lemon juice", "basil", "lime juice"])
+        records = {}
+        for url, title, amount in [(URL, "Lemon chicken", "1/4"), (other, "Garden dressing", "1/2")]:
+            items = [dict(ingredient="lemon juice", quantity=amount, unit="cup", preparation="fresh")]
+            if url == other:
+                items.append(dict(ingredient="lime juice", quantity="", unit="tbsp"))
+            records[url] = dict(name=title, url=url, ingredients=[i["ingredient"] for i in items],
+                                shopping_preview_recipe=dict(recipe_title=title, ingredients=items))
+        recipe_url_service.save_recipe_urls([URL, other])
+        ingredients.save_recipe_ingredients(records)
+        saved = dict(id="meal:week", recipe_name="Garden dressing", recipe_url=other, servings=2,
+                     items=[dict(id="juice", name="lemon juice", quantity="2 tsp")])
+        plans._save(dict(lists=[dict(id="second", name="Weekly", contributions=[saved], checked={})]))
+
+    cookie = shop.client.get_cookie(shop.app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).parent / "browser" / "shopping_workspace.cjs"
+    result = run_browser(shop.app, f"require({json.dumps(str(script.resolve()))})",
+                         dict(cookie=dict(name=cookie.key, value=cookie.value), totals="sources"))
+    assert result == {"errors": []}
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert ingredients.load_recipe_ingredients() == records
+        assert shopping.load_items().count("fresh lemon juice") == 1
+
+
 def test_shopping_totals_browser(shop, monkeypatch, tmp_path):
     from PIL import Image
     from PushShoppingList.routes import recipe_routes

@@ -27,9 +27,6 @@
 .pp-dialog .pp-body { overflow:auto; padding:16px 20px; overflow-wrap:anywhere; }
 .pp-dialog .pp-record, .pp-dialog fieldset { display:grid; gap:6px; padding:10px 12px; margin:10px 0; border:1px solid var(--app-border); border-radius:8px; min-width:0; }
 .pp-dialog .pp-person { display:flex; gap:10px; flex-wrap:wrap; align-items:center; padding:8px 4px; cursor:pointer; }
-.pp-recipes summary { cursor:pointer; font-weight:600; }
-.pp-recipes div { display:grid; gap:6px; margin-top:8px; }
-.pp-recipes .shop-inferred { display:inline-block; padding:2px 6px; border-radius:5px; font-size:12px; color:var(--app-primary-hover); background:var(--app-primary-soft); }
 .pp-dialog small { color:var(--app-muted); font-size:12px; }
 .pp-choice { display:flex; gap:10px; align-items:center; }
 .pp-choice label { flex:1; min-width:0; }
@@ -52,11 +49,16 @@
 .pp-dialog [data-person=rules] { color:var(--app-primary-hover); min-height:44px; }
 .pp-dialog.pp-rules {
     width:min(1760px,94vw); height:92dvh; max-width:100%; max-height:100dvh;
+    background:var(--shop-panel,var(--app-surface)); border:var(--shop-line,1px solid var(--app-border));
 }
 .pp-dialog.pp-rules form { height:100%; max-height:none; }
-.pp-dialog.pp-rules header { padding:18px 24px; flex:none; background:var(--app-surface); }
-.pp-dialog.pp-rules header button { flex:none; font-weight:600; min-height:36px; background:var(--app-surface-soft); color:var(--app-text); }
-.pp-dialog.pp-rules header button:hover { border-color:var(--app-primary); color:var(--app-primary-hover); }
+.pp-dialog.pp-rules header { padding:16px 24px; flex:none; border-bottom:var(--shop-line,1px solid var(--app-border)); }
+.pp-dialog.pp-rules header button {
+    flex:none; font-weight:600; min-height:42px; padding-inline:14px; border-radius:9px;
+    background:color-mix(in srgb,var(--app-text) 5%,transparent); border:var(--shop-line,1px solid var(--app-border));
+}
+.pp-dialog.pp-rules header button:hover { background:color-mix(in srgb,var(--app-text) 10%,transparent); }
+.pp-dialog.pp-rules header button:focus-visible { outline-color:var(--app-focus); }
 .pp-dialog.pp-rules header p { margin:4px 0 0; font-size:13px; color:var(--app-muted); }
 .pp-dialog.pp-rules .pp-body { display:flex; flex:1; min-height:0; overflow:hidden; padding:0; }
 .pp-dialog.pp-rules [role=status] { position:absolute; padding:16px; }
@@ -98,6 +100,96 @@
 .pp-dialog button.pp-primary { background:var(--app-primary); color:light-dark(white,#061711); font-weight:700; }
 .pp-dialog [role=alert]:not(:empty) { padding:10px 20px; color:var(--app-text); border-left:4px solid #df9e18; }
 .pp-dialog a { color:var(--app-primary-hover); }
+
+/* Scan Barcode shares the profile dialog. Keep the other profile forms independent. */
+.pp-dialog:has(.pp-barcode) {
+    --barcode-panel:var(--shop-panel,var(--app-surface));
+    --barcode-line:var(--shop-line,1px solid var(--app-border));
+    --barcode-control:color-mix(in srgb,var(--app-text) 5%,var(--barcode-panel));
+    --barcode-hover:color-mix(in srgb,var(--app-text) 10%,var(--barcode-panel));
+    --barcode-accent:var(--shop-accent,var(--app-primary-hover));
+    --barcode-pad:clamp(14px,4vw,20px);
+    width:min(560px,calc(100vw - 24px)); max-width:100%; max-height:calc(100dvh - 24px);
+    background:var(--barcode-panel); border:var(--barcode-line); text-align:left;
+}
+.pp-dialog .pp-barcode { max-height:min(90dvh,calc(100dvh - 28px)); }
+.pp-barcode :is(header,footer) { flex:none; padding:12px var(--barcode-pad); gap:12px; }
+.pp-dialog .pp-barcode header { border-bottom:var(--barcode-line); }
+.pp-dialog .pp-barcode footer { border-top:var(--barcode-line); justify-content:space-between; }
+.pp-barcode header h2 {
+    display:flex; gap:10px; align-items:center; color:var(--app-text-strong);
+    font-size:20px; line-height:1.25; letter-spacing:-.025em;
+}
+.pp-barcode h2 svg { width:22px; height:22px; flex:none; color:var(--barcode-accent); }
+.pp-barcode .pp-body { min-height:0; padding:var(--barcode-pad); overscroll-behavior:contain; }
+.pp-barcode .pp-shopping-for { color:var(--app-muted); margin-bottom:3px; }
+.pp-shopping-for strong { color:var(--app-text); }
+.pp-barcode #ppBarcodeHint { color:var(--app-muted); margin-bottom:16px; }
+.pp-barcode .pp-code-row { display:flex; align-items:end; flex-wrap:wrap; column-gap:10px; row-gap:8px; margin-bottom:16px; }
+.pp-code-row label:first-child { flex:1 1 136px; min-width:0; }
+.pp-barcode label { display:block; font-weight:650; color:var(--app-text-strong); text-align:left; }
+.pp-barcode .pp-body :is(input[type=text],textarea) {
+    box-sizing:border-box; min-height:44px; margin:6px 0 0; padding:10px 12px;
+    border:var(--barcode-line); border-radius:9px; background:var(--barcode-control);
+    color:var(--app-text); font-size:16px; line-height:1.4; font-weight:400;
+}
+.pp-barcode .pp-body textarea { height:108px; min-height:80px; resize:vertical; }
+.pp-barcode :is(input,textarea)::placeholder { color:var(--app-muted); opacity:1; }
+.pp-barcode .pp-scan-photo, .pp-barcode button {
+    display:inline-flex; justify-content:center; align-items:center; gap:8px; margin:0; padding:9px 14px;
+    border:var(--barcode-line); border-radius:9px; min-height:44px; font-size:14px; font-weight:600;
+    color:var(--app-text-strong); background:var(--barcode-control);
+}
+.pp-barcode .pp-scan-photo { position:relative; overflow:hidden; flex:0 0 auto; padding-inline:10px; }
+.pp-scan-photo svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.8; }
+.pp-scan-photo input[type=file] { position:absolute; inset:0; width:100%; height:100%; opacity:0; margin:0; cursor:pointer; }
+.pp-barcode .pp-photo-name { flex-basis:100%; }
+.pp-barcode .pp-photo-name:empty { display:none; }
+.pp-dialog .pp-barcode :is(button,.pp-scan-photo):hover { background:var(--barcode-hover); border:var(--barcode-line); }
+.pp-barcode footer button.pp-primary { background:var(--shop-fill,#00ed99); color:#032018; border:0; min-width:132px; }
+.pp-dialog .pp-barcode .pp-primary:hover { background:#36f6b2; border:0; }
+.pp-dialog .pp-barcode :is(input,textarea,button,summary,a):focus-visible,
+.pp-barcode .pp-scan-photo:has(:focus-visible) { outline:2px solid var(--app-focus); outline-offset:2px; }
+.pp-dialog .pp-barcode [role=alert]:not(:empty) {
+    padding:10px var(--barcode-pad); border:0; border-top:var(--barcode-line);
+    color:var(--app-warning); max-height:24dvh; overflow:auto; overflow-wrap:anywhere;
+}
+.pp-barcode [role=status]:not(:empty) { margin-top:18px; border-top:var(--barcode-line); padding-top:16px; }
+.pp-barcode [role=status] > strong { color:var(--app-text-strong); font-size:17px; }
+.pp-barcode .pp-warning { margin:6px 0 0; }
+.pp-barcode .pp-record { background:var(--barcode-control); border:var(--barcode-line); padding:12px 14px; gap:8px; }
+.pp-barcode [data-check] { padding-left:15px; position:relative; }
+.pp-barcode [data-check]::before {
+    content:""; position:absolute; left:0; top:.48em; width:7px; height:7px; border-radius:50%;
+    background:var(--check-dot,var(--app-warning));
+}
+.pp-barcode [data-check=avoid] { --check-dot:var(--app-danger); }
+.pp-barcode [data-check=preferred] { --check-dot:var(--barcode-accent); }
+.pp-recipes summary { cursor:pointer; font-weight:650; line-height:22px; padding:11px 0; }
+.pp-recipes summary::marker { color:var(--app-muted); }
+.pp-recipes div { display:grid; color:var(--app-muted); }
+.pp-recipes div a {
+    display:flex; align-items:center; gap:8px; min-height:46px; padding:8px 4px;
+    border-top:var(--barcode-line); color:var(--app-text); font-weight:600; text-decoration:none;
+}
+.pp-recipes a::after {
+    content:""; flex:none; width:7px; height:7px; margin:0 4px 0 auto; transform:rotate(45deg);
+    border:solid var(--app-muted); border-width:1.5px 1.5px 0 0;
+}
+.pp-recipes div a:hover { background:var(--barcode-control); text-decoration:underline; }
+.pp-recipes .shop-inferred { flex:none; padding:2px 6px; border-radius:5px; font-size:12px; color:var(--app-muted); background:var(--barcode-hover); }
+@media(max-width:480px),(max-height:560px) {
+    .pp-barcode header h2 { font-size:18px; gap:8px; }
+    .pp-dialog .pp-barcode :is(header,footer) { padding:8px var(--barcode-pad); gap:8px; }
+    .pp-dialog .pp-barcode { max-height:calc(100dvh - 28px); }
+    .pp-barcode .pp-body textarea { height:92px; }
+    .pp-barcode footer button.pp-primary { flex:1; min-width:0; }
+}
+@media(max-width:355px) {
+    .pp-barcode .pp-scan-photo { flex-basis:100%; }
+    .pp-barcode button { padding-inline:10px; }
+}
+
 .pp-icon { display:grid; place-items:center; background:var(--app-surface-soft); border-radius:50%; width:30px; height:30px; }
 .pp-dialog .pp-manage {
     height:min(750px,calc(94dvh - max(var(--pp-nav,0px),env(safe-area-inset-bottom)) * 2));

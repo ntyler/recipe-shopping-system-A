@@ -46,8 +46,8 @@ const screens = process.env.PANTRY_RECEIPT_QA;
         assert.deepEqual(issues, [], width + " " + key + " overflowed " + issues.join(","));
     }
     try {
-        await page.goto(base + "/#aiPantrySection");
-        await root.locator(".pw-card").first().waitFor();
+        await page.goto(base + "/#aiPantrySection", {timeout:30000});
+        await root.locator(".pw-card").first().waitFor({timeout:30000});
         await open();
         await page.evaluate(() => window.aiPantryTheme.setPreference("dark"));
         const submit = find("#aiPantryUploadReceipt [type=submit]");
@@ -151,6 +151,41 @@ const screens = process.env.PANTRY_RECEIPT_QA;
         await cards.getByText("Show Items").click();
         await dialog.waitFor({state:"hidden"});
         assert.equal(await root.locator(".pw-card").count(),1);
+        // Re-upload in a different format. Reopening a pending duplicate must warn again.
+        const duplicate = find(".pr-duplicate");
+        async function uploadAgain() {
+            await open();
+            await find("[name=receipt_file]").setInputFiles({
+                name:"renamed.txt", mimeType:"text/plain", buffer:Buffer.from(text)
+            });
+            await submit.click();
+            await duplicate.waitFor();
+            assert.match(await duplicate.innerText(), /Corner Market/);
+            assert.match(await duplicate.innerText(), /1 item was previously added/);
+            assert.match(await duplicate.locator("a").getAttribute("href"), /^\/purchase-history\?purchase=\w+$/);
+            assert(!await store.isVisible());
+        }
+        await uploadAgain();
+        await page.setViewportSize({width:375,height:740});
+        await layout("upload",375);
+        await snap("duplicate-mobile");
+        await duplicate.getByText("Cancel", {exact:true}).click();
+        await dialog.waitFor({state:"hidden"});
+        await uploadAgain();
+        await page.keyboard.press("Escape");
+        await dialog.waitFor({state:"hidden"});
+        await open();
+        await tab("history");
+        await find(".pr-card").getByText("Resume Review").click();
+        await duplicate.waitFor();
+        await page.setViewportSize({width:1440,height:960});
+        await snap("duplicate");
+        await duplicate.getByText("Import anyway").click();
+        await store.waitFor();
+        const added = page.waitForResponse(r => r.url().endsWith("/pantry/receipt/add"));
+        await find("button[value=selected]").click();
+        assert((await (await added).json()).ok);
+        await dialog.waitFor({state:"hidden"});
         process.stdout.write(JSON.stringify({errors}));
     } catch (err) {
         console.error(err, errors, await dialog.innerText({timeout:1000}).catch(()=>""));

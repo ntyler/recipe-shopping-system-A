@@ -14,7 +14,7 @@
                         aria-label="Select {{ cell.label }} for {{ store_price_item_label }}"
                         title="Select {{ cell.label }}"
                         onclick="return selectItemStoreFromPriceHeader(this)">
-                    {{ cell.label }}
+                    <store-logo brand="{{ cell.store_key }}"></store-logo><span>{{ cell.label }}</span>
                 </button>
             {% endfor %}
             {% for cell in item_price_cells %}

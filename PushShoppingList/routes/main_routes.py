@@ -2158,7 +2158,9 @@ def render_master_data_page(record_type, scope_info):
         app_js_version=static_asset_version("js/app.js"),
         master_data_js_version=static_asset_version("js/master-data.js"),
         ingredient_selection_js_version=static_asset_version("js/ingredient-selection.js"),
-        ingredient_selection_css_version=static_asset_version("css/ingredient-selection.css"),
+        master_selection_css_version=static_asset_version("css/master-data-selection.css"),
+        master_selection_js_version=static_asset_version("js/master-data-selection.js"),
+        equipment_selection_js_version=static_asset_version("js/equipment-selection.js"),
         equipment_css_version=static_asset_version("css/equipment-rows.css"),
         equipment_js_version=static_asset_version("js/equipment-rows.js"),
     ))
@@ -3439,6 +3441,28 @@ def ingredient_master_options_route():
         ],
         "manage_url": build_canonical_master_data_url("ingredients"),
     })
+
+
+@main_bp.post("/api/master-data/equipment/selection")
+def equipment_selection_route():
+    from PushShoppingList.services import equipment_selection, user_management_service as management
+    from PushShoppingList.services.shopping_workspace import Changed
+    viewer = active_user_id()
+    if not viewer or request.headers.get("X-Viewer-User-Id") != viewer or not management.valid_token(
+            request.headers.get("X-CSRF-Token")):
+        return jsonify(error="Refresh this page before reviewing equipment."), 403
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify(error="Invalid equipment request."), 400
+    try:
+        data = equipment_selection.run(body)
+        for recipe in data.get("usage", []):
+            recipe["href"] = recipe_edit_page_url(recipe.pop("url"))
+        return jsonify(ok=True, **data), 200, {"Cache-Control": "private, no-store"}
+    except (Changed, TimeoutError) as exc:
+        return jsonify(error=str(exc)), 409
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
 
 
 @main_bp.post("/api/master-data/ingredients/classifications")

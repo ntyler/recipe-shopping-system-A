@@ -232,7 +232,8 @@
         filtered:key=>filteredKeys.has(key),mount:bar=>cart.append(bar)
     });
     const escape = value => String(value??'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
-    const btn = (action,label,opts='')=>`<button type="button" data-shop="${action}" ${opts}>${escape(label)}</button>`;
+    const storeLogo = key => key ? `<store-logo brand="${escape(key)}"></store-logo>` : '';
+    const btn = (action,label,opts='',store='')=>`<button type="button" data-shop="${action}" ${opts}>${storeLogo(store)}${escape(label)}</button>`;
     const heading = (title,symbol) =>
         `<div class="shop-heading"><h2>${symbol?icon(symbol):''}${escape(title)}</h2>${btn('close','×','aria-label="Close '+escape(title)+'"')}</div>`;
     const recipeURL = r=>'/recipe/edit?viewer_user_id='+encodeURIComponent(viewer)+'&url='+encodeURIComponent(r.url)+'#recipe-preview';
@@ -247,6 +248,7 @@
     function dialog(title,html,symbol) {
         modal.setAttribute('aria-label',title);
         modal.classList.toggle('shop-location-dialog',symbol==='map-pin');
+        modal.classList.toggle('shop-scan-picker',symbol==='camera');
         modal.innerHTML=heading(title,symbol)+'<div class="shop-controls">'+html+'</div>';
         if (!modal.open) modal.showModal();
     }
@@ -614,11 +616,11 @@
                 data-version="${escape(info?.version)}" ${open?'':'hidden'}>
                 <span class="shop-recipe-actions">
                     <button type="button" class="shop-control shop-primary" data-shop="ingredient-add" aria-label="Add ingredient to ${escape(recipe.label)}">
-                        ${icon('plus')} Add ingredient
+                        ${icon('plus')} <span>Add ingredient</span>
                     </button>
                     <button type="button" class="shop-control" data-shop="recipe-reset" aria-label="Reset ingredients for ${escape(recipe.label)}"
                         title="Restore original ingredients at the current servings">
-                        ${resetIcon} Reset all
+                        ${resetIcon} <span>Reset all</span>
                     </button>
                     <button type="button" class="shop-control" data-shop="recipe-category-reset" hidden>
                         ${resetIcon} <span></span>
@@ -666,14 +668,21 @@
         const recipeName=panel.closest('li').querySelector('a').textContent;
         const toggle=panel.querySelector('[data-reset-visible]');
         const row=toggle.closest('label');
+        // The review uses the same checkbox, scoped to this recipe's visible changes.
+        const group=panel.querySelector(recipeReview?'.shop-recipe-actions':'.shop-reset-tools');
+        if (row.parentElement!==group) group.prepend(row);
         row.hidden=!visible.length;
         const checked=updateResetToggle(toggle,visible);
-        const action=toggle.checked?'Deselect all visible':'Select all visible';
-        toggle.setAttribute('aria-label',action+' ingredients for reset in '+recipeName);
-        row.querySelector('span').textContent=action;
-        row.querySelector('small').textContent=`${checked} of ${visible.length} selected`;
+        const scope=!recipeReview?' visible':Object.hasOwn(changeLabels,view)?' '+view:'';
+        const action=(toggle.checked?'Deselect all':'Select all')+scope;
+        const choiceLabel=action+' ingredients for reset in '+recipeName;
+        const count=`${checked} of ${visible.length} selected`;
+        toggle.setAttribute('aria-label',choiceLabel);
+        row.querySelector('span').textContent=recipeReview?'All':action;
+        row.querySelector('small').textContent=count;
+        row.title=recipeReview?choiceLabel+' · '+count:'';
         panel.querySelector('.shop-recipe-actions').hidden=!recipeReview && !!ids;
-        toolbar.hidden=!ids;
+        toolbar.hidden=!ids || (!!recipeReview && view!=='selected');
         if (!ids) return;
         const reset=toolbar.querySelector('[data-shop=recipe-selection-reset]');
         const label=`Reset selected (${ids.size})`;
@@ -793,8 +802,10 @@
         const filtered=view && view!=='all';
         for (const row of rows) row.hidden=filtered && !matches(row);
         const categoryReset=panel.querySelector('[data-shop=recipe-category-reset]');
-        panel.querySelector('[data-shop=recipe-reset]').hidden=!!filtered;
-        categoryReset.hidden=!Object.hasOwn(changeLabels,view);
+        const reset=panel.querySelector('[data-shop=recipe-reset]');
+        reset.hidden=!!filtered && !recipeReview;
+        reset.querySelector('span').textContent=recipeReview?'Reset recipe':'Reset all';
+        categoryReset.hidden=!!recipeReview || !Object.hasOwn(changeLabels,view);
         for (const button of recipe.querySelectorAll('[data-change-count]')) {
             const active=button.dataset.changeCount===view;
             button.setAttribute('aria-pressed',String(active));
@@ -827,7 +838,7 @@
                 const toggle=recipe.querySelector('[data-shop=recipe-ingredients]');
                 const remove=recipe.querySelector('[data-shop=remove-recipe]');
                 // Keep a single remove action, with a full label beside Add ingredient in the review.
-                if (filter && filter!=='selected') panel.querySelector('.shop-recipe-actions').append(remove);
+                if (filter) panel.querySelector('.shop-recipe-actions').append(remove);
                 else if (remove.parentElement!==recipe) toggle.before(remove);
                 setRecipeView(toggle);
             }
@@ -853,7 +864,8 @@
     }
     function rememberReviewFocus(trigger) {
         if (!recipeReview) return;
-        if (trigger.dataset.shop==='remove-recipe') {
+        // Removing a recipe or resetting everything shown for it takes its row out of the review.
+        if (trigger.matches('[data-shop=remove-recipe],[data-shop=recipe-reset],[data-shop=recipe-selection-reset]')) {
             const rows=trigger.closest('ul').querySelectorAll('li:not([hidden])');
             recipeReview.focusAfterEdit={removedIndex:[...rows].indexOf(trigger.closest('li'))};
             return;
@@ -868,7 +880,10 @@
         if (box) recipeReview.focusAfterEdit={id:box.value,index:visibleReviewChoices().indexOf(box)};
     }
     function nextReviewChoice(current) {
-        const choices=visibleReviewChoices();
+        // Clearing a recipe hides the entire row, so move focus to another recipe's checkbox.
+        const choices=current.matches('[data-reset-visible]') ?
+            [...cart.querySelectorAll('[data-recipe-review] li:not([hidden]) [data-reset-visible]')] :
+            visibleReviewChoices();
         const index=choices.indexOf(current);
         return choices[index+1] || choices[index-1] || cart.querySelector('.shop-change-category:not([hidden]) [data-reset-category]');
     }
@@ -1221,14 +1236,22 @@
         if (request.operation!=='reset') {
             note=last?'This removes the last ingredients, so the recipe will leave your current shopping list. Other recipes stay unchanged.':
                 'Your other edits and the quantities needed by other recipes will stay the same.';
+        } else if (recipeReview) {
+            const outside=panel.querySelectorAll('dl > [data-change-status][hidden]').length;
+            if (outside) {
+                const noun=outside===1?'change':'changes';
+                const scope=recipeReview.filter==='selected' ? `unselected ${noun}` :
+                    `${noun} outside the ${changeLabels[recipeReview.filter]} view`;
+                note=`This also resets ${outside} ${scope}. Only this recipe’s share of the shopping list changes.`;
+            }
         }
         confirmIngredientReset(request,confirm,`
             <div><strong>${escape(recipe.querySelector('a').textContent)}</strong></div>
             <p>${question}</p>
             ${summary}
-            <p>${note}</p>`);
+            <p>${note}</p>`,trigger);
     }
-    function confirmIngredientReset(request,confirm,details) {
+    function confirmIngredientReset(request,confirm,details,trigger) {
         dialog(confirm+'?',`
             <form class="shop-ingredient-edit">
                 ${details}
@@ -1241,7 +1264,7 @@
         form.querySelector('[data-shop=close]').focus();
         form.onsubmit=event=>{
             event.preventDefault();
-            saveRecipeChange(request,form.querySelector('[role=alert]'));
+            saveRecipeChange(request,form.querySelector('[role=alert]'),trigger);
         };
     }
     function addRecipeIngredient(trigger) {
@@ -1336,17 +1359,136 @@
             saveRecipeChange(request,form.querySelector('[role=alert]'),trigger);
         };
     }
+    function sourceFields(quantity, index, count) {
+        // Keep fractions exact. A range or a sum is a single shopping entry,
+        // so show the original and let the shopper supply a replacement.
+        const raw=String(quantity || '').trim();
+        const match=raw.match(/^(\d+\s+\d+\/\d+|\d+\/\d+|\d*\s*[¼½¾⅐-⅞]|\d*\.\d+|\d+)\s*([^\d/+–-]*)$/u);
+        const amount=match?.[1] || '';
+        const unit=match?.[2] || (!/[\d+]/.test(raw) ? raw : '');
+        const current=raw && !amount && !unit ? `<small>Current amount · ${escape(raw)}</small>` : '';
+        const number=count>1 ? ' '+(index+1) : '';
+        return `${current}<div class="shop-source-fields">
+            <label>Quantity${number}<input name="quantity" maxlength="29" autocomplete="off"
+                value="${escape(amount)}" placeholder="e.g. 1/2" ${count===1?'required':''}></label>
+            <label>Unit${number}<input name="unit" data-unit-picker data-confirm-unit maxlength="30" autocomplete="off"
+                value="${escape(unit)}" placeholder="e.g. cup"></label>
+        </div>`;
+    }
+    async function sourceEntries(trigger,list) {
+        const {ingredient,url,plan,kind}=trigger.dataset;
+        // A single current recipe amount already has a versioned write target.
+        // Don't load a second copy of a large cart to open its editor.
+        if (list==='current' && cart.contains(trigger) && state?.active===list && state.recipe_servings?.[url]) {
+            const row=shoppingRows(state).find(r=>r.pantry?.key===ingredient);
+            const sources=row?.sources?.filter(s=>s.url===url && !s.addition);
+            if (sources?.length===1 && !sources[0].kind) {
+                const source=sources[0];
+                return {name:row.display_name || row.name, recipe_servings:state.recipe_servings,
+                    parts:[{id:'single',label:source.label,quantity:source.requirement || source.quantity}]};
+            }
+        }
+        // A displayed ingredient can contain multiple appearances of one
+        // recipe, planned meals, or several components from one native entry.
+        const data=await window.shoppingWorkspace.selectionRequest({action:'selection_index',list});
+        const group=data.groups.find(g=>g.key===ingredient);
+        const stale='The item changed. Reopen the list to see its current recipes.';
+        if (!group) throw Error(stale);
+        if (trigger.dataset.shop==='link-recipe') {
+            if (list!=='current' || group.parts.some(p=>!p.manual || p.quantity)) throw Error(stale);
+            const recipes=contributingRecipes(data.groups);
+            if (!recipes.length) throw Error('Add a recipe to this shopping list first.');
+            return {name:group.name,recipe_servings:data.recipe_servings,recipes,parts:[{id:'new',quantity:''}]};
+        }
+        const parts=group.parts.filter(p=>{
+            if (p.manual || p.url!==url) return false;
+            if (plan) return p.origin===plan;
+            if (kind==='recipe_extra') return p.recipe_extra;
+            if (kind==='meal_plan') return p.origin && !p.recipe_extra;
+            return !p.origin;
+        });
+        if (!parts.length || (list==='current' && url && !data.recipe_servings?.[url])) throw Error(stale);
+        return {name:group.name,parts,version:data.version,recipe_servings:data.recipe_servings};
+    }
+    async function editSourceQuantity(trigger) {
+        if (busy || modal.open) return;
+        const {ingredient,url,value}=trigger.dataset;
+        const list=trigger.closest('[data-st-list]').dataset.stList;
+        const linking=trigger.dataset.shop==='link-recipe';
+        dialog(linking?'Link recipe':'Edit shopping quantity',`
+            <form class="shop-ingredient-edit">
+                <div data-amount-fields>Loading recipe quantities…</div>
+                <p>Only this shopping list will change. Your saved recipes and scheduled meals stay the same.</p>
+                <p role="alert"></p>
+                <div class="shop-flex">${btn('close','Cancel')}
+                    <button type="submit" class="shop-primary" disabled>${linking?'Link recipe':'Save quantity'}</button>
+                </div>
+            </form>`);
+        const form=modal.querySelector('form');
+        const fields=form.querySelector('[data-amount-fields]');
+        const status=form.querySelector('[role=alert]');
+        const submit=form.querySelector('[type=submit]');
+        form.onsubmit=event=>event.preventDefault();
+        try {
+            const data=await sourceEntries(trigger,list);
+            if (!modal.open || !form.isConnected) return;
+            const {name,parts,recipes}=data;
+            const choices=linking ? `<label>Recipe<select name="recipe" required><option value="">Choose a recipe</option>
+                ${recipes.map(r=>`<option value="${escape(r.url)}">${escape(r.label)}</option>`).join('')}</select></label>` :
+                `<small>${escape(parts[0].label)}</small>`;
+            fields.innerHTML=`<strong>${escape(name)}</strong>${choices}`+
+                parts.map((p,i)=>sourceFields(p.quantity || (parts.length===1 ? value : ''),i,parts.length)).join('');
+            submit.disabled=false;
+            fields.querySelector('select,input').focus();
+            form.onsubmit=event=>{
+                event.preventDefault();
+                if (busy || submit.disabled) return;
+                const values={};
+                for (const [i,pair] of [...fields.querySelectorAll('.shop-source-fields')].entries()) {
+                    const [qty,unit]=pair.querySelectorAll('input');
+                    if (qty.value.trim()===qty.defaultValue && unit.value.trim()===unit.defaultValue) continue;
+                    if (!qty.value.trim()) {
+                        status.textContent='Enter a quantity for this unit.';
+                        return qty.focus();
+                    }
+                    // An omitted unit in an adjustment keeps the previous one.
+                    // Clearing a previously set unit explicitly switches to count.
+                    values[parts[i].id]=[qty.value.trim(),unit.value.trim() || (unit.defaultValue?'each':'')].join(' ').trim();
+                }
+                const ids=Object.keys(values);
+                if (!ids.length) return modal.close();
+                const recipe=linking ? form.elements.recipe.value : url;
+                const version=data.recipe_servings?.[recipe]?.version;
+                if (list==='current' && version) {
+                    const change=linking ? {operation:'add',name,value:values.new} :
+                        {operation:'quantity',ingredient,...(values.single ? {value:values.single} : {values})};
+                    return saveRecipeChange({action:'recipe_ingredient',list,url:recipe,version,...change},status,trigger);
+                }
+                if (linking) return status.textContent='Reopen the list and choose a current recipe.';
+                saveRecipeChange({action:'selection_apply',operation:'quantity',list,version:data.version,ids,
+                    options:{mode:'individual',values,display_units:true}},status,trigger);
+            };
+        } catch (error) {
+            fields.textContent='';
+            status.textContent=error.message;
+        }
+    }
     async function saveRecipeChange(request,status,trigger) {
         if (busy) return;
         busy=true;
         generation++;
         const blockCancel = event=>event.preventDefault();
         modal.addEventListener('cancel',blockCancel);
-        const controls=modal.querySelectorAll('input,button');
+        const controls=modal.querySelectorAll('input,button,select');
         for (const el of controls) el.disabled=true;
         status.textContent='Updating shopping list…';
         let saved, stale=false;
         try {
+            if (request.action==='selection_apply') {
+                // Saved lists use the same versioned review as individual selection edits.
+                const review=await api('',{...request,action:'selection_review'});
+                request.token=review.token;
+            }
             saved=await api('',request);
         } catch (error) {
             status.textContent=error.message;
@@ -1360,11 +1502,17 @@
             for (const el of controls) el.disabled=stale && !el.matches('[data-shop=close]');
         }
         if (!saved) return refresh();
+        if (request.action==='selection_apply') {
+            modal.close();
+            if (trigger.closest('#mealPlanShoppingListsDialog'))
+                window.dispatchEvent(new Event('shopping-selection-restored'));
+            return window.shoppingWorkspace.selectionSaved(saved);
+        }
         if (request.operation==='quantity' || request.operation==='remove' || request.operation==='add') {
             retainSelectionsAfterEdit(request.url,request.version);
         }
         if (trigger) rememberReviewFocus(trigger);
-        if (request.operation==='reset_selected') pendingResets.delete(request.url);
+        if (request.operation==='reset' || request.operation==='reset_selected') pendingResets.delete(request.url);
         if (request.operation==='reset_change_category') {
             for (const {url,version,changes} of request.recipes) {
                 retainSelectionsAfterEdit(url,version,changes,request.category);
@@ -1378,10 +1526,11 @@
         if (busy || modal.open) return;
         const name = trigger.closest('li').querySelector('a').textContent;
         const request = {list:'current',url:trigger.dataset.url};
+        const outside=recipeReview?.filter==='selected'?'unselected ingredients':'ingredients outside this view';
         dialog('Remove from shopping list?',`
             <div class="shop-recipe-removal">
                 <strong>${escape(name)}</strong>
-                <p>${recipeReview?'This removes the whole recipe from your shopping list, including ingredients outside this view. ':''}Your saved recipe and scheduled meals will stay unchanged.</p>
+                <p>${recipeReview?`This removes the whole recipe from your shopping list, including ${outside}. `:''}Your saved recipe and scheduled meals will stay unchanged.</p>
                 <div data-impact></div>
                 <p role="status">Checking ingredients…</p>
                 <div class="shop-flex">${btn('close','Cancel')}
@@ -1412,7 +1561,8 @@
         const totals = new Map();
         let excluded=0, section, needsHint=false;
         // Price the entire snapshot before yielding the first visible lines.
-        const lines = shoppingRows(state).map(row=>{
+        const rows = shoppingRows(state);
+        const lines = (state.active==='current' ? window.ShoppingTotals.withRecipeReferences(rows) : rows).map(row=>{
             const pick = row.pantry?.pick;
             const offer = offerById(pick?.offer || row.id);
             const v = offer && pick ? {...offer,cents:pick.cents} : offer;
@@ -1438,6 +1588,7 @@
             const image = v && Object.values(v.photos)[0];
             const pick=row.pantry?.pick;
             const chosen=pick && [pick.label, pick.count+' × '+pick.product+' '+pick.size, currency(pick.total,pick.currency)].join(' · ');
+            const store = pick?.store || row.store;
             const metadata=[row.variant,row.size,row.label,chosen || row.preferred_store_label,status.checked?'Checked':status.mixed?'Partly checked':null].filter(Boolean);
             const summary = cartQuantity(row);
             return header+`<div data-pick-key="${escape(row.pantry?.key)}" class="shop-line st-group${row.id?' shop-package':''}">${image?'<img decoding="async" data-cart-photo="'+escape(image)+'" alt="" referrerpolicy="no-referrer">':''}<div>
@@ -1445,7 +1596,7 @@
                     (row.id?'':window.IngredientLinks?.markup(title,row,'icon')||''):
                     '<strong>'+(window.IngredientLinks?.markup(title,row)||escape(title))+'</strong>'}${window.ShoppingSections.marker(row)}
                 ${summary?.amount||''}</div>${summary?.details||window.PantryShopping?.caption(row.pantry)||''}
-                ${metadata.length?'<small>'+escape(metadata.join(' · '))+'</small>':''}
+                ${metadata.length?'<small>'+storeLogo(store)+escape(metadata.join(' · '))+'</small>':''}
                 ${row.id?`<div class="shop-flex">${step(row.quantity,row.id,row.name)}
                 <b>${known?currency(v.cents*(row.pantry?.packages ?? row.quantity),v.currency):!v||v.disabled?'Unavailable':'Price unknown'}</b></div>
                 ${btn('remove','Remove','data-id="'+row.id+'" class="shop-link"')}`:''}</div></div>`;
@@ -1483,7 +1634,7 @@
             <div class="shop-scroll" data-st-list="${escape(state.active)}"><div class="shop-controls">
             ${controls||''}
             <button type="button" data-shop="location" class="shop-place shop-control" aria-haspopup="dialog">
-                ${icon('map-pin')}<span>${escape(state.home)} · ${methodName()}${store?'<small>'+escape([store.label,store.address].filter(Boolean).join(' · '))+'</small>':''}</span>
+                ${storeLogo(store?.store) || icon('map-pin')}<span>${escape(state.home)} · ${methodName()}${store?'<small>'+escape([store.label,store.address].filter(Boolean).join(' · '))+'</small>':''}</span>
                 <b>${store?'Change':'Choose store'}</b></button></div>
             <div data-shop-lines></div>
             ${state.offers.length?'<div class="shop-controls">'+btn('browse','Browse saved products')+'</div>':''}</div>
@@ -1556,23 +1707,52 @@
                 <a class="shop-link" href="${document.getElementById('storesPage') ? '#storesPage' : '/stores'}">Manage stores</a></div>
             <div role="radiogroup" aria-labelledby="shopPreferredStore">
                 ${places.map(p=>`<label><input type="radio" name="preferred-store" data-shop="place" data-id="${escape(p.id)}" ${p.id===state.location?'checked':''}>
-                    <span>${escape(p.label)}${p.address?'<small>'+escape(p.address)+'</small>':''}</span></label>`).join('')}
+                    ${storeLogo(p.store)}<span>${escape(p.label)}${p.address?'<small>'+escape(p.address)+'</small>':''}</span></label>`).join('')}
             </div>
             ${state.places.length?'':'<small>No stores saved for this address.</small>'}
             <div role="alert"></div>
             <small class="shop-disclaimer">${icon('help')}For planning only. No order will be placed.</small>`, 'map-pin');
     }
-    async function picker(scan=false) {
-        const data = scan ? (await api('recipes')).recipes : state.offers;
-        dialog(scan?'Scan products':'Saved products',`<input type="search" placeholder="Search" aria-label="Search">
-            <small>${scan?'Choose a recipe to check packages against its ingredients.':'Choose a package to compare stores.'}</small>
-            ${data.map(v=>scan?`<a href="${escape(recipeURL(v))}" data-scan-recipe="${escape(v.name)}">${recipeLabel(v)}</a>`:
-                btn('product',[v.name,v.variant,v.size,v.label].filter(Boolean).join(' · '),'data-id="'+v.id+'"')).join('')||
-                (scan?'<a href="'+home+'#recipesPage">Open a recipe to scan its ingredients</a>':'No saved products. Use your existing product search to save choices.') }`);
+    async function scanPicker() {
+        const {recipes}=await api('recipes');
+        const count=n=>n+(n===1?' recipe':' recipes');
+        dialog('Scan products',`
+            <small>Choose a recipe to check packages against its ingredients.</small>
+            ${recipes.length?`<div class="shop-scan-tools">
+                <label>${icon('search')}<input type="search" placeholder="Search recipes" aria-label="Search recipes"></label>
+                <small role="status">${count(recipes.length)}</small>
+            </div>`:''}
+            <div class="shop-scan-list">
+                ${recipes.map(r=>`<a href="${escape(recipeURL(r))}" data-scan-recipe="${escape(r.name)}">
+                    <span>${recipeLabel(r)}</span>${icon('chevron-right')}</a>`).join('')||
+                    `<a href="${home}#recipesPage">Open a recipe to scan its ingredients${icon('chevron-right')}</a>`}
+                <p hidden>No matching recipes. Try another name.</p>
+            </div>`, 'camera');
+        if (!recipes.length) return;
+        const list=modal.querySelector('.shop-scan-list');
+        const rows=list.querySelectorAll('[data-scan-recipe]');
+        const status=modal.querySelector('[role=status]');
+        modal.querySelector('input').oninput=e=>{
+            const query=e.target.value.trim().toLowerCase();
+            let matches=0;
+            for (const row of rows) {
+                row.hidden=!row.dataset.scanRecipe.toLowerCase().includes(query);
+                if (!row.hidden) matches++;
+            }
+            status.textContent=count(matches);
+            list.querySelector('p').hidden=matches!==0;
+            list.scrollTop=0;
+        };
+    }
+    function picker() {
+        dialog('Saved products',`<input type="search" placeholder="Search" aria-label="Search">
+            <small>Choose a package to compare stores.</small>
+            ${state.offers.map(v=>btn('product',[v.name,v.variant,v.size,v.label].filter(Boolean).join(' · '),'data-id="'+v.id+'"',v.store)).join('')||
+                'No saved products. Use your existing product search to save choices.'}`);
     }
     modal.addEventListener('input',e=>{
         if (e.target.type==='search') for (const row of modal.querySelectorAll('.shop-controls > :is(a,button,details)'))
-            row.hidden=!(row.dataset.scanRecipe ?? row.textContent).toLowerCase().includes(e.target.value.toLowerCase());
+            row.hidden=!row.textContent.toLowerCase().includes(e.target.value.toLowerCase());
     });
 
     function scanFor(v) {
@@ -1613,7 +1793,7 @@
             <h2>Compare prices</h2>
             ${offers.map(o=>`<label class="shop-offer">
                 <input type="radio" name="retailer" data-shop="offer" data-id="${o.id}" ${o.id===picked?'checked':''}>
-                <span><strong>${escape(o.label)}</strong><small>${escape(o.address||'Location unverified')} · ${o.disabled?'Unavailable':o.available===true?'Available':'Availability unknown'}</small>
+                ${storeLogo(o.store)}<span><strong>${escape(o.label)}</strong><small>${escape(o.address||'Location unverified')} · ${o.disabled?'Unavailable':o.available===true?'Available':'Availability unknown'}</small>
                 <small>${escape(o.updated?'Updated '+o.updated:'Update time unknown')}</small></span>
                 <b>${price(o)}<small>${escape(o.unit)}</small></b></label>`).join('')}
             <div class="shop-buy">${step(amount)}${btn('add','Add to list'+(v.cents==null?'':'  ·  '+currency(v.cents*amount,v.currency)), 'class="shop-primary" '+(v.disabled?'disabled':''))}</div>
@@ -1932,6 +2112,7 @@
         if (shop==='remove-recipe') return removeRecipe(el);
         if (shop==='recipe-ingredients' || shop==='recipe-filter' || shop==='recipe-all' || shop==='recipe-selected') return toggleRecipeIngredients(el);
         if (shop==='ingredient-add') return addRecipeIngredient(el);
+        if (shop==='source-quantity' || shop==='link-recipe') return editSourceQuantity(el);
         if (shop==='recipe-selection-clear') return clearResetSelection(el);
         if (shop==='select-all-changes' && el.getAttribute('aria-disabled')!=='true') {
             return setResetChoices(cart.querySelectorAll('[data-reset-choice]'),true);
@@ -1957,7 +2138,7 @@
             if (scan && !scan.disabled) {
                 if (drawer && !shell.hasAttribute('data-dock')) close();
                 scan.click();
-            } else await picker(true);
+            } else await scanPicker();
             return;
         }
         if (shop==='back') return history.state?.shop ? history.back() : hideProduct();

@@ -75,7 +75,6 @@
         background: var(--soft); border: var(--line); border-radius: 14px; padding: 16px;
     }
     & .pr-card .store-logo { width: 42px; height: 42px; margin: 0; }
-    & .store-logo-other { background: var(--panel); color: var(--muted); border: var(--line); }
     & .pr-heading h4 { font-size: 16px; }
     & .pr-heading time, & .pr-facts { color: var(--muted); font-size: 14px; }
     & .pr-badge {
@@ -91,6 +90,19 @@
     & .pr-card details { grid-column: 3; justify-self: end; font-size: 14px; }
     & .pr-card details[open] { grid-column: 2/-1; justify-self: stretch; }
     & .pr-empty { grid-column: 1/-1; text-align: center; padding: 48px 10px; }
+    & #aiPantryReceiptReview > [hidden] { display: none; }
+    & .pr-duplicate {
+        display: grid; gap: 10px; padding: 22px;
+        background: var(--soft); border: var(--line); border-radius: 12px;
+        border-inline-start: 4px solid var(--app-warning);
+        line-height: 1.5; margin-bottom: 12px; overflow-wrap: anywhere;
+    }
+    & .pr-duplicate h3 { color: var(--text); font-size: 20px; line-height: 1.3; margin: 0 0 4px; }
+    & .pr-duplicate h3:focus { outline: none; }
+    & .pr-duplicate strong { color: var(--text); font-size: 16px; }
+    & .pr-duplicate p { color: var(--muted); margin: 0; }
+    & .pr-duplicate .pr-buttons { margin-top: 10px; }
+    & .pr-duplicate a { margin-inline-end: auto; }
     & .pr-metadata { grid-template-columns: 1.6fr 1.3fr 1fr 1fr; margin-bottom: 18px; }
     & .pr-metadata p { grid-column: 1 / -1; }
     & .ai-pantry-review-dates { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; }
@@ -98,6 +110,17 @@
             .ai-pantry-review-purchase-meta,.ai-pantry-review-badges) {
         display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap;
     }
+    & :is(.ai-pantry-review-meta, .ai-pantry-review-dates span, .ai-pantry-date-field small) {
+        color: var(--muted);
+    }
+    & .ai-pantry-review-dates :is(span, small) { font-size: 12px; }
+    & .ai-pantry-review-badges small { color: var(--text); background: var(--panel); }
+    & :is(.ai-pantry-review-next-expired, .ai-pantry-review-row-use-expired [data-pantry-review-row-status],
+           .ai-pantry-date-field-expired small, .ai-pantry-date-field-frozen-late small) {
+        color: var(--app-danger);
+    }
+    & :is(.ai-pantry-review-next-warning, .ai-pantry-review-next-due-soon, .ai-pantry-date-field-due-soon small,
+           .ai-pantry-date-field-freeze-expired small) { color: var(--app-warning); }
     & .ai-pantry-review-actions {
         position: sticky; bottom: 0; padding-block: 12px 2px;
         background: var(--panel); border-top: var(--line); margin-top: 12px;
@@ -126,6 +149,9 @@
         width: 100%; max-height: 94dvh; margin: auto 0 0; border-radius: 16px 16px 0 0; padding: 12px;
         & [role=tab] svg { display: none; }
         & [role=tabpanel] { padding-top: 12px; }
+        & .pr-duplicate { padding: 16px; }
+        & .pr-duplicate a { flex-basis: 100%; }
+        & .pr-duplicate button { flex: 1 1 auto; }
         & .pr-drop { padding: 18px 8px; }
         & .pr-drop .pr-buttons { gap: 6px; }
         & .pr-card { padding: 12px; gap: 8px; }

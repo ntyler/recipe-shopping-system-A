@@ -10075,10 +10075,14 @@ function bindHeaderProfileMenus() {
         closeHeaderProfileMenu(menu);
         bindMobileHeaderActions(menu);
 
-        menu.addEventListener("pointerenter", event => {
-            if (event.pointerType && event.pointerType !== "mouse") {
+        // Removing a lightbox can expose the avatar directly under its Close button.
+        // Wait for real pointer travel before treating that as a hover.
+        let hovering = false;
+        menu.addEventListener("pointermove", event => {
+            if (hovering || event.pointerType !== "mouse" || (!event.movementX && !event.movementY)) {
                 return;
             }
+            hovering = true;
             window.clearTimeout(menu._profileMenuCloseTimer);
             scheduleHeaderProfileMenuOpen(menu);
         });
@@ -10086,6 +10090,7 @@ function bindHeaderProfileMenus() {
             if (event.pointerType && event.pointerType !== "mouse") {
                 return;
             }
+            hovering = false;
             scheduleHeaderProfileMenuClose(menu);
         });
 
@@ -11005,6 +11010,12 @@ function setProductsOverlayState(status, summary = "", percent = 0, rows = []) {
     }
 }
 
+function productStoreLabel(store) {
+    const label = store?.store_name || store?.store_key;
+    if (!label) return "";
+    return `<store-logo class="store-inline" brand="${escapeAttribute(store.store_key || label)}"></store-logo>${escapeHtml(label)}`;
+}
+
 function renderProductProgressRow(row, index) {
     const selected = row.selected_product || null;
     const isTestGrab = Boolean(row.test_grab);
@@ -11054,7 +11065,7 @@ function renderProductProgressRow(row, index) {
                 ${selectedHtml}
                 ${requestedQuantity ? `<div class="bulk-product-status">${escapeHtml(`Need ${requestedQuantity}`)}</div>` : ""}
                 <div class="bulk-product-price">${escapeHtml(selected ? (selected.price || "Price unavailable") : "")}</div>
-                <div class="bulk-product-status">${escapeHtml(selected ? selected.store_name : "")}</div>
+                <div class="bulk-product-status">${productStoreLabel(selected)}</div>
                 ${promptButtonHtml}
             </div>
             ${alternativesButtonHtml}
@@ -11234,7 +11245,7 @@ function renderProductDownloadRow(row, index) {
                     ? `<a class="bulk-product-name bulk-product-name-link" href="${escapeAttribute(selectedUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(selectedName)}</a>`
                     : `<div class="bulk-product-name">${escapeHtml(selectedName || row.ingredient || "")}</div>`
                 }
-                <div class="bulk-product-status">${escapeHtml(row.store_name || row.store_key || "")}</div>
+                <div class="bulk-product-status">${productStoreLabel(row)}</div>
                 <div class="bulk-product-price">${escapeHtml(selected ? selected.price || candidateText : candidateText)}</div>
                 ${promptButtonHtml}
                 ${alternativesButtonHtml}
@@ -11947,7 +11958,7 @@ function renderTestGrabAlternativeSlider(choice, candidates, selectedId, storeKe
     return `
         <section class="test-grab-storefront">
             <div class="test-grab-storefront-header">
-                <div class="test-grab-store-icon">ALDI</div>
+                <store-logo class="test-grab-store-icon" brand="${escapeAttribute(storeKey || storeName)}"></store-logo>
                 <div>
                     <div class="test-grab-store-name">${escapeHtml(storeName)}</div>
                     <div class="test-grab-store-meta">Localized Test Grab results</div>
@@ -19171,6 +19182,7 @@ function openStoreEditModal(formId, trigger) {
 
     closeStoreEditModal({ reset: true, returnFocus: false });
     storeEditReturnFocus = trigger || document.activeElement;
+    form.querySelector("store-logo-picker")?.open();
 
     if (backdrop) {
         backdrop.classList.add("open");
@@ -19202,6 +19214,7 @@ function closeStoreEditModal(options = {}) {
     }
 
     if (form) {
+        form.querySelector("store-logo-picker")?.close();
         form.classList.remove("open");
         form.setAttribute("aria-hidden", "true");
     }
@@ -19237,7 +19250,7 @@ function resetStoreEditForm(form) {
 }
 
 function syncStoreEditFormDefaults(form) {
-    form.querySelectorAll("input").forEach(input => {
+    form.querySelectorAll("input:not([type=file])").forEach(input => {
         input.defaultValue = input.value;
     });
 }
@@ -69028,6 +69041,7 @@ function openAddStoreModal() {
     }
 
     addStoreReturnFocus = document.activeElement;
+    modal.querySelector("store-logo-picker")?.open();
     modal.classList.add("open");
     modal.setAttribute("aria-hidden", "false");
     document.body.classList.add("modal-open");
@@ -69051,6 +69065,7 @@ function closeAddStoreModal(options = {}) {
         return;
     }
 
+    modal.querySelector("store-logo-picker")?.close();
     modal.classList.remove("open");
     modal.setAttribute("aria-hidden", "true");
     document.body.classList.remove("modal-open");
@@ -69182,6 +69197,7 @@ async function addStore(event) {
         window.storesWorkspace?.invalidate();
         await refreshStoreMarkup();
     } catch (err) {
+        form.querySelector("store-logo-picker")?.invalid(err.message);
         console.warn("Unable to add store in the background.", err);
     } finally {
         if (submitButton) {
@@ -69215,6 +69231,7 @@ async function saveStoreDetailsForm(form) {
         window.storesWorkspace?.invalidate();
         await refreshStoreMarkup({ cacheBust: true });
     } catch (err) {
+        form.querySelector("store-logo-picker")?.invalid(err.message);
         console.warn("Unable to save store details in the background.", err);
     } finally {
         if (submitButton) {
@@ -69592,14 +69609,6 @@ function storeHomePinMarkup() {
     ].join("");
 }
 
-function cssClassPart(value) {
-    return String(value || "")
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "") || "custom";
-}
-
 function storeLocationMapIcon(className, label, options = {}) {
     const iconSize = options.iconSize || [24, 24];
     const iconHtml = options.html || escapeHtml(label);
@@ -69711,11 +69720,9 @@ function initStoreLocationMaps() {
         bounds.push([homeLat, homeLon]);
 
         storePins.forEach(pin => {
-            const markerLabel = selectedStoresMap
-                ? String(pin.location.logo_text || pin.location.label || pin.index + 1)
-                : String(pin.index + 1);
+            const markerLabel = String(pin.index + 1);
             const markerClass = selectedStoresMap
-                ? `store-logo-pin store-logo-${cssClassPart(pin.location.store_key || pin.location.label)}`
+                ? "store-logo-pin"
                 : (pin.selected ? "store selected" : "store nearby");
             const markerTitle = selectedStoresMap
                 ? String(pin.location.label || pin.location.name || storeLabel)
@@ -69724,7 +69731,9 @@ function initStoreLocationMaps() {
             L.marker([pin.lat, pin.lon], {
                 icon: storeLocationMapIcon(markerClass, markerLabel, {
                     iconSize: markerIconSize,
+                    html: selectedStoresMap ? `<store-logo brand="${escapeAttribute(pin.location.store_key)}"></store-logo>` : "",
                 }),
+                title: markerTitle,
             }).addTo(map).bindPopup(storeLocationPopupHtml(
                 markerTitle,
                 pin.location.address || pin.location.name || "",
@@ -69779,6 +69788,7 @@ async function submitStoreForm(form) {
     if (!response.ok || (data && !data.ok)) {
         throw new Error((data && data.error) || "Store update failed.");
     }
+    if (data?.logos) customElements.get("store-logo")?.setCatalog(data.logos);
 }
 
 async function refreshStoreMarkup(options = {}) {

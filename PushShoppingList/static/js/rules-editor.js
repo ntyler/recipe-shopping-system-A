@@ -474,6 +474,7 @@ async function refreshSavedRules(section, title) {
                         <label>
                             <input type="checkbox" data-rules-store-key="${escapeAttribute(store.key)}"
                                 ${enabled.has(store.key) ? "checked" : ""} ${toggle ? "" : "disabled"}>
+                            <store-logo brand="${escapeAttribute(store.key)}"></store-logo>
                             <span>${escapeHtml(store.label || store.key)}</span>
                         </label>`).join("") || "<p>No stores available.</p>"}
                 </div>

@@ -208,22 +208,27 @@ def history(inventory=None, *, include_recipes=True):
             inferred = recipe_is_ai_inferred(outputs.get(uid, {})) or recipe_is_ai_inferred(metadata.get(uid, {}))
             recipes[uid or name] = dict(name=name, ai_inferred=inferred)
         records.append(dict(group=key("trip",trip["id"]),kind="trip",date=trip["date"], name=trip["list_name"], store=trip.get("store_label"),
-                            recorded_at=trip.get("updated_at") or trip.get("created_at"),
+                            transaction_id=trip.get("transaction_id"), recorded_at=trip.get("updated_at") or trip.get("created_at"),
                             lines=trip.get("purchases", []), recipes=list(recipes.values())))
+    from . import purchase_receipts
     from .purchase_history import receipt_lines, identify
     document = pantry.load_pantry_inventory() if inventory is None else inventory
     for operation,event in document.get("reconciliation", {}).get("events", {}).items():
         if event["kind"] == "purchase":
             records.append(dict(group=key("purchase", operation),kind="purchase",date=event["timestamp"][:10],
                                 name=event["title"],store=event.get("store",""), lines=event["lines"],
-                                recorded_at=event["timestamp"]))
+                                transaction_id=event.get("transaction_id"), recorded_at=event["timestamp"]))
     receipts = receipt_lines(document)
     for receipt in pantry.load_receipt_history()["receipts"]:
         if receipt.get("status") not in ("added", "completed", "committed", "saved") and not receipt.get("added_count"):
             continue
         info = pantry.receipt_summary(receipt)
         rid = info["receipt_id"]
-        lines = list(receipts.get(rid, {}).values())
+        # Legacy receipts may have a historical snapshot independent of current stock.
+        saved = {row["id"]: row for row in receipt.get("purchase_lines", [])}
+        for uid, line in receipts.get(rid, {}).items():
+            saved.setdefault(uid, line)
+        lines = [dict(line) for line in saved.values()]
         records.append(dict(group=key("receipt",rid), kind="receipt", purchase_date=info.get("purchase_date") or "",
                             date=info.get("purchase_date") or str(info.get("created_at") or "")[:10],
                             name=info.get("store_name") or "Receipt", store=info.get("store_name") or "", lines=lines,
@@ -233,8 +238,17 @@ def history(inventory=None, *, include_recipes=True):
                             linked_to=receipt.get("linked_purchase_group", ""),
                             text=receipt.get("pasted_text","") if info["has_text"] else "",
                             recorded_at=info.get("created_at"), total=info.get("receipt_total"), currency=info.get("currency_code")))
+        purchase_receipts.prepare(records[-1], receipt)
+    # A pantry event may mirror an already recorded receipt. Keep any unrelated lines.
+    sources = {line["source_receipt_id"] for group in records if group["kind"] == "receipt"
+               for line in group["lines"] if line.get("source_receipt_id")}
+    for record in records:
+        if record["kind"] == "purchase":
+            record["lines"] = [dict(row) for row in record["lines"] if row.get("source_receipt_id") not in sources]
+    records = [r for r in records if r["kind"] != "purchase" or r["lines"]]
     for record in records:
         identify(record)
+    purchase_receipts.resolve(records)
     return sorted(records, key=lambda row: row["date"], reverse=True)
 
 
@@ -350,11 +364,16 @@ def include_current_amounts(rows, *, document=None, editing=False, only=None, in
         if edits:
             from .shopping_selection import apply_source_edits
             sources = apply_source_edits(row, sources, edits)
-        # Keep navigation metadata out of quantity hashes and saved estimate versions.
+        # Keep links and pictures out of quantity hashes and saved estimate versions.
         master_ids = {key for source in sources for key in source.get("master_ids", [])}
         if master_ids:
             row["master_ids"] = sorted(master_ids)
-            sources = [{k: v for k, v in source.items() if k != "master_ids"} for source in sources]
+        images = list(dict.fromkeys(url for source in sources for url in source.get("recipe_images", [])))
+        if images:
+            row["recipe_images"] = images
+        if master_ids or images:
+            sources = [{k: v for k, v in source.items() if k not in ("master_ids", "recipe_images")}
+                       for source in sources]
         if inputs is not None:
             inputs[id(row)] = sources
         row.update(summaries.compute(scope, [row["name"], sources],

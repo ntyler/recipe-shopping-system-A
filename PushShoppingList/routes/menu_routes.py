@@ -20,18 +20,15 @@ from PushShoppingList.routes.recipe_routes import require_account_for_import
 from PushShoppingList.routes.recipe_routes import selected_import_cookbook_from_form
 from PushShoppingList.routes.recipe_routes import selected_import_cookbook_from_json
 from PushShoppingList.routes.recipe_routes import with_openai_usage_dashboard
-from PushShoppingList.services.cookbook_service import cookbook_menu_sort_options
+from PushShoppingList.services import menu_studio_service as studio, menu_studio_sources
 from PushShoppingList.services.cookbook_service import load_cookbooks
 from PushShoppingList.services.cookbook_service import resolve_cookbook_destination
 from PushShoppingList.services.extraction_progress_service import load_progress
 from PushShoppingList.services.guest_session_service import is_guest_session
 from PushShoppingList.services.menu_builder_service import cookbook_builder_form_defaults
-from PushShoppingList.services.menu_builder_service import cookbook_builder_stats
 from PushShoppingList.services.menu_builder_service import create_menu_from_cookbook
 from PushShoppingList.services.menu_builder_service import generate_custom_menu
 from PushShoppingList.services.menu_builder_service import order_menu_by_cookbook_menu_section
-from PushShoppingList.services.menu_builder_service import prepared_cookbook_for_menu_builder
-from PushShoppingList.services.menu_builder_service import selected_cookbook_menu_sections
 from PushShoppingList.services.menu_import_service import extract_menu_facts_from_upload
 from PushShoppingList.services.menu_import_service import extract_menu_facts_from_url
 from PushShoppingList.services.menu_pdf_service import export_upload_menu_pdf
@@ -43,7 +40,7 @@ from PushShoppingList.services.menu_library_service import (
 from PushShoppingList.services.menu_store_service import find_menu, load_menu_store, pdf_logs_for_menu, restaurant_for
 from PushShoppingList.services.menu_store_service import delete_menu_pdf_log
 from PushShoppingList.services.menu_store_service import get_menu
-from PushShoppingList.services.menu_store_service import menus_by_cookbook
+from PushShoppingList.services.menu_builder_service import prepared_cookbook_for_menu_builder
 from PushShoppingList.services.menu_store_service import menu_pdf_logs_for_cookbook
 from PushShoppingList.services.menu_store_service import selected_items_as_sections
 from PushShoppingList.services.menu_store_service import update_menu_fields
@@ -137,55 +134,78 @@ def cookbook_builder_options_from_form(cookbook):
     }
 
 
-def render_cookbook_menu_builder(cookbook_id="", error="", form_values=None, selected_recipe_urls=None, selected_category_names=None, status_code=200):
-    cookbooks = load_cookbooks().get("cookbooks", [])
-    cookbook = {}
-    existing_menus = []
-    menu_pdf_logs = []
-    preview_sections = []
-
-    if cookbook_id:
-        cookbook = resolve_cookbook_destination(cookbook_id, "", create_missing=False)
-        if not cookbook:
-            abort(404)
-
-        cookbook = prepared_cookbook_for_menu_builder(cookbook)
-        existing_menus = menus_by_cookbook().get(cookbook.get("id", ""), [])
-        menu_pdf_logs = menu_pdf_logs_for_cookbook(cookbook.get("id", ""))
-
-    form_values = {**cookbook_builder_form_defaults(cookbook), **(form_values or {})}
-
-    if cookbook:
-        preview_sections = selected_cookbook_menu_sections(
-            cookbook,
-            options=form_values,
-            selected_recipe_urls=selected_recipe_urls,
-            selected_category_names=selected_category_names,
-        )
-
-    return render_template(
+def render_cookbook_menu_builder(cookbook_id="", error="", status_code=200):
+    books = load_cookbooks().get("cookbooks", [])
+    book = next((b for b in books if b.get("id") == cookbook_id), {})
+    if cookbook_id and not book:
+        abort(404)
+    recipes = studio.catalog(book)
+    recent = []
+    opened = None
+    if book:
+        payload = load_menu_store()
+        recent = sorted((row for row in payload["menus"] if row.get("cookbook_id") == cookbook_id),
+                        key=lambda row: row.get("updated_at") or "", reverse=True)
+        mid = request.args.get("menu")
+        if mid:
+            detail = get_menu(mid, payload=payload)
+            menu = detail.get("menu", {})
+            if menu.get("cookbook_id") != cookbook_id or not menu.get("studio"):
+                abort(404)
+            opened = dict(id=mid, revision=menu.get("revision"), draft=studio.saved_draft(detail))
+    assets = ["css/menu-studio.css", "css/menu-paper.css", "js/menu-studio.js", "js/menu-paper.js"]
+    return private_menu_response((render_template(
         "menus/cookbook_menu_builder.html",
         **menu_template_context(
-            error=error,
-            selected_cookbook=cookbook,
-            cookbooks=cookbooks,
-            form_values=form_values,
-            selected_recipe_urls=set(selected_recipe_urls or []),
-            selected_category_names=set(selected_category_names or []),
-            has_recipe_selection=selected_recipe_urls is not None,
-            has_category_selection=selected_category_names is not None,
-            builder_stats=cookbook_builder_stats(
-                cookbook,
-                existing_menus=existing_menus,
-                menu_pdf_logs=menu_pdf_logs,
-                category_mode=form_values.get("category_mode"),
-            ),
-            existing_menus=existing_menus,
-            menu_pdf_logs=menu_pdf_logs,
-            preview_sections=preview_sections,
-            menu_sort_options=cookbook_menu_sort_options(),
-        ),
-    ), status_code
+            error=error, book=book, cookbooks=books, recent=recent, display_name=studio.book_name(book),
+            originals=sum(row["original"] for row in recipes.values()),
+            studio_data=dict(recipes=studio.editor_catalog(recipes), opened=opened),
+            versions={name: static_asset_version(name) for name in assets},
+        )), status_code))
+
+
+@menu_bp.post("/cookbooks/<cookbook_id>/menu-builder/studio/<action>")
+def studio_action(cookbook_id, action):
+    auth = require_account_for_import(wants_json=True)
+    if auth:
+        return auth
+    if request.headers.get("X-Requested-With") != "fetch":
+        abort(403)
+    if action == "import":
+        admin = require_admin_for_menu_import(wants_json=True)
+        if admin:
+            return admin
+        if (request.content_length or 0) > menu_studio_sources.LIMIT + 65536:
+            return jsonify(error="Choose files totaling at most 20 MB."), 413
+    book = resolve_cookbook_destination(cookbook_id, "", create_missing=False)
+    if not book:
+        return jsonify(error="Cookbook not found."), 404
+    recipes = studio.catalog(book)
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify(error="Invalid menu request."), 400
+    if action not in ("save", "original", "import", "generate"):
+        abort(404)
+    try:
+        if action == "save":
+            return private_menu_response(jsonify(studio.save(book, recipes, data)))
+        if action == "original":
+            draft = studio.from_cookbook(book, recipes)
+        elif action == "import":
+            draft = menu_studio_sources.reconstruct(
+                book, recipes, request.form.get("url", "").strip(),
+                [f for f in request.files.getlist("photos") if f.filename],
+            )
+        else:
+            draft = studio.compose(book, recipes, data)
+        return private_menu_response(jsonify(draft=draft))
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    except Exception as exc:
+        current_app.logger.warning("Menu studio %s failed (%s)", action, type(exc).__name__)
+        if action == "save":
+            return jsonify(error="Could not save this menu. Your edits are still open. Please retry."), 500
+        return jsonify(error="The menu could not be generated. Check AI model access and try again."), 502
 
 
 @menu_bp.route("/menu-import/preview", methods=["POST"])
@@ -433,9 +453,6 @@ def create_cookbook_menu_builder_route(cookbook_id):
         return render_cookbook_menu_builder(
             cookbook_id,
             error=str(exc),
-            form_values=options,
-            selected_recipe_urls=selected_recipe_urls,
-            selected_category_names=selected_category_names,
             status_code=400,
         )
 
@@ -452,10 +469,8 @@ def custom_menu_builder_route():
         return account_response
 
     if request.method == "GET":
-        return render_template(
-            "menus/menu_builder.html",
-            **menu_template_context(error="", form_values={}, cookbooks=load_cookbooks().get("cookbooks", [])),
-        )
+        return redirect(url_for("menu_bp.selected_cookbook_menu_builder_route",
+                                cookbook_id=request.args.get("cookbook_id")))
 
     cookbook = selected_import_cookbook_from_form(request.form)
     options = {
@@ -481,10 +496,7 @@ def custom_menu_builder_route():
     except Exception as exc:
         if wants_json_response():
             return jsonify({"ok": False, "success": False, "error": str(exc)}), 400
-        return render_template(
-            "menus/menu_builder.html",
-            **menu_template_context(error=str(exc), form_values=options, cookbooks=load_cookbooks().get("cookbooks", [])),
-        ), 400
+        return render_cookbook_menu_builder((cookbook or {}).get("id", ""), error=str(exc), status_code=400)
 
     if wants_json_response():
         return jsonify(with_openai_usage_dashboard(result))
@@ -624,6 +636,8 @@ def menu_edit_route(menu_id):
     if not menu:
         abort(404)
 
+    if menu.get("studio"):
+        return redirect(url_for("menu_bp.cookbook_menu_builder_route", cookbook_id=menu["cookbook_id"], menu=menu_id))
     if request.method == "GET":
         menu_detail = {"menu": menu, "restaurant": restaurant_for(payload, menu.get("restaurant_id"))}
         return render_template(

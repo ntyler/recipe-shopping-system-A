@@ -127,7 +127,8 @@
         touch-action: manipulation;
     }
     & .pc-price { display: contents; }
-    & .pc-store { grid-area: 1 / 2; font-size: 14px; }
+    & .pc-store { grid-area: 1 / 2; display: flex; align-items: center; font-size: 14px; }
+    & .pc-store store-logo { width: 40px; height: 30px; margin-inline-end: 9px; }
     & .pc-cost { grid-area: 1 / 3; }
     & .pc-status { grid-area: 1 / 2 / 2 / 4; }
     & .pc-save { grid-area: 1 / 4; font-size: 13px; }
@@ -199,7 +200,7 @@
 .pc-edit input[type=number] { max-width:94px; margin-left:auto; }
 .pc-edit input[type=checkbox] { accent-color:var(--shop-accent); width:20px; height:20px; flex:none; margin:0; }
 .pc-dialog .pc-product { display:flex; gap:10px; align-items:center; margin:10px 0; }
-.pc-dialog .pc-product img { width:50px; height:50px; border-radius:6px; object-fit:contain; }
+.pc-dialog .pc-product > img { width:50px; height:50px; border-radius:6px; object-fit:contain; }
 .pc-offer { padding:10px 0; }
 .pc-offer+.pc-offer { border-top:var(--shop-line); }
 .pc-groups { display:grid; gap:6px; }
@@ -240,7 +241,7 @@
 .pc-comparison :is(button,select,input) { border-radius: 9px; }
 .pc-comparison.pick-dialog :is(select,input[type=number]) { font-weight: 450; }
 .pc-comparison .pc-groups button { overflow-wrap: anywhere; }
-.pc-comparison .pc-product img { flex: none; }
+.pc-comparison .pc-product > img { flex: none; }
 
 /* Use the width left by the navigation and shopping drawer. */
 @container prices (max-width: 975px) {
@@ -277,7 +278,8 @@
     #priceComparisonPage button.pc-row { grid-template-columns: minmax(0,1fr) minmax(0,1.08fr) 20px; gap: 7px; padding-block: 10px; }
     #priceComparisonPage .pc-price { display: grid; text-align: right; }
     #priceComparisonPage .pc-price > * { grid-area: auto; }
-    #priceComparisonPage .pc-store { color: var(--app-muted); font-size: 13px; font-weight: 400; }
+    #priceComparisonPage .pc-store { justify-content: flex-end; color: var(--app-muted); font-size: 13px; font-weight: 400; }
+    #priceComparisonPage .pc-store store-logo { width: 28px; height: 22px; margin-inline-end: 5px; }
     #priceComparisonPage .pc-store small { display: inline; }
     #priceComparisonPage .pc-store small::before { content: " · "; }
     #priceComparisonPage .pc-mark { grid-area: 1 / 3; }

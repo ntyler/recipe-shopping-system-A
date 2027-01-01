@@ -115,6 +115,9 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         get('[data-series]').focus({preventScroll:true});
     });
     function indexGroups(groups) {
+        const previousStore=store.value, previousMonth=month.value;
+        lines.clear();
+        store.length=month.length=1;
         const byId=new Map(offers.map(o=>[o.id,o]));
         const byCode=new Map(offers.filter(o=>o.code).map(o=>[o.code,o]));
         const stores=new Map(), months=new Map();
@@ -131,19 +134,19 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
             const context=normalize([describe(group),day(group),group.text,...(group.recipes||[]).map(r=>r.name)].join(' '));
             return {group,keys,storeKey,monthKey,context};
         });
+        for (const id of selected) {
+            if (!lines.has(id) || lines.get(id).group.linked_to) selected.delete(id);
+        }
         // Put itemized purchases before receipt-only records from the same day.
         buckets.sort((a,b)=>(b.group.date||'').localeCompare(a.group.date||'') || !!b.keys.length-!!a.keys.length);
         for (const [key,label] of [...stores].sort((a,b)=>a[1].localeCompare(b[1]))) store.add(new Option(label,key));
         for (const [key,label] of months) month.add(new Option(label,key));
+        if (stores.has(previousStore)) store.value=previousStore;
+        if (months.has(previousMonth)) month.value=previousMonth;
     }
     function storeMark({group,keys,storeKey}) {
-        if (group.kind==='receipt' && !keys.length) return `<span class="ph-logo">${icon('receipt')}</span>`;
-        if (['meijer','kroger','aldi'].includes(storeKey))
-            return `<span aria-hidden="true" class="ph-logo ph-brand ph-${storeKey}"></span>`;
-        const brands={walmart:'W',costco:'C',target:'T'};
-        const logo=Object.hasOwn(brands,storeKey)?storeKey:'other';
-        const initials=title(group).split(/\s+/).slice(0,2).map(s=>s[0]).join('').toUpperCase();
-        return `<span aria-hidden="true" class="ph-logo store-logo store-logo-${logo}">${esc(brands[logo] || initials)}</span>`;
+        if (!storeKey && group.kind==='receipt' && !keys.length) return `<span class="ph-logo">${icon('receipt')}</span>`;
+        return `<store-logo class="ph-logo" brand="${esc(storeKey)}"></store-logo>`;
     }
     function summary({group,keys}) {
         return keys.length ? count(keys.length) : group.kind==='receipt' ? 'Receipt only' : 'No items recorded';
@@ -152,12 +155,26 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         const source=group.total!=null && group.total!=='' ? group : linked?.group;
         return money(source?.total,source?.currency);
     }
+    function attachment({group,linked}) {
+        if (group.receipt) return group;
+        if (linked?.group.receipt) return linked.group;
+        return group.text ? group : linked?.group;
+    }
+    function breakdown(group) {
+        const values=[['Subtotal',group.subtotal],['Tax',group.tax],['Savings',group.savings]];
+        const rows=values.map(([label,value])=>{
+            const cost=money(value,group.currency);
+            return cost?`<div><dt>${label}</dt><dd>${esc(cost)}</dd></div>`:'';
+        }).join('');
+        return rows?`<dl class="ph-breakdown" aria-label="Receipt totals">${rows}</dl>`:'';
+    }
     function tripHTML(bucket) {
         const {group}=bucket, cost=total(bucket);
         return `<button type="button" class="ph-trip" data-trip="${esc(group.group)}">
             ${storeMark(bucket)}
             <span class="ph-label"><strong>${esc(title(group))}</strong>
-            <small>${esc(day(group,shortDay))} · ${esc(summary(bucket))}</small></span>
+            <small>${esc(day(group,shortDay))} · ${esc(summary(bucket))}</small>
+            ${bucket.keys.length && attachment(bucket)?`<small class="ph-attached">${icon('receipt')} Receipt attached</small>`:''}</span>
             ${cost?`<b>${esc(cost)}</b>`:''}${icon('next')}</button>`;
     }
     function photo(line) {
@@ -166,8 +183,14 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
     }
     function itemHTML(id) {
         const line=lines.get(id);
-        const qty=line.amount && line.measure ? line.previous : [line.quantity,line.unit].filter(Boolean).join(' ');
-        const paid=money(line.purchase_price,line.currency || line.group.currency);
+        const currency=line.currency || line.group.currency;
+        const paid=money(line.purchase_price,currency);
+        let qty=line.amount && line.measure ? line.previous : [line.quantity,line.unit].filter(Boolean).join(' ');
+        if (line.quantity && !line.unit && line.group.kind==='receipt') {
+            const each=Number(line.purchase_price)/Number(line.quantity);
+            qty=paid && line.quantity>1 && Number.isFinite(each)
+                ? line.quantity+' × '+money(each,currency) : 'Qty '+line.quantity;
+        }
         const meta=[line.brand,line.size!==qty && line.size].filter(Boolean).join(' · ');
         return `<div class="ph-entry"><button type="button" class="ph-item" data-purchase="${esc(id)}" aria-pressed="${selected.has(id)}">
             <span class="ph-mark">${icon('check')}</span>
@@ -182,32 +205,41 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         if (url && ['png','jpg','jpeg','gif','webp','avif','bmp'].includes(group.file_type))
             preview=`<img src="${url}" alt="Scanned receipt">`;
         else if (url && group.file_type==='pdf')
-            preview=`<iframe src="${url}" title="Receipt PDF"></iframe>`;
+            preview=`<iframe loading="lazy" src="${url}" title="Receipt PDF"></iframe>`;
         return `<div class="ph-receipt">
             ${url?`<a class="shop-link" href="${url}" target="_blank" rel="noopener">View receipt ${icon('arrow')}</a>`:''}
             ${preview}${group.text?`<pre>${esc(group.text)}</pre>`:''}
             ${!url && !group.text?'<p>No receipt file or text was saved.</p>':''}</div>`;
     }
     function receiptStrip(receipt) {
-        const linked=receipt===current.linked;
         return `<button type="button" class="ph-strip" data-ph="receipt" data-id="${esc(receipt.group.group)}">
-            ${icon('receipt')}<span>${linked?'Linked receipt':'Separate receipt from the same day'}${!linked && total(receipt)?' · '+esc(total(receipt)):''}</span>
-            <strong>${linked?'View':'Compare'} ${icon('arrow')}</strong></button>`;
+            ${icon('receipt')}<span>Possible duplicate receipt${total(receipt)?' · '+esc(total(receipt)):''}</span>
+            <strong>Compare ${icon('arrow')}</strong></button>`;
+    }
+    function receiptSection(bucket) {
+        const source=attachment(bucket), linked=bucket.linked?.group;
+        if (!source) return '';
+        if (!bucket.keys.length && !linked) return receiptBody(source);
+        return `<div class="ph-proof">
+            <details><summary>View receipt</summary>${receiptBody(source)}</details>
+            ${linked?`<button type="button" class="shop-link" data-ph="receipt" data-id="${esc(linked.group)}"
+                title="${esc(linked.match_reason || 'Linked receipt')}">Undo merge</button>`:''}
+        </div>`;
     }
     const visible=()=>mode==='frequent'?[...matches]:current?.keys.filter(id=>matches.has(id)) || [];
     function drawDetail() {
         const {group,keys,linked}=current;
         const ids=visible(), cost=total(current);
-        const receipts=linked?[linked]:buckets.filter(b=>!b.group.linked_to && b.group.matches?.includes(group.group));
+        const receipts=linked?[]:buckets.filter(b=>!b.group.linked_to && !b.linked && b.group.matches?.includes(group.group));
         const sub=[day(group),summary(current),group.store && group.name!==group.store && group.name].filter(Boolean);
         list.innerHTML=`<header class="ph-heading">
                 <div><h2 tabindex="-1">${esc(title(group))}</h2><p>${esc(sub.join(' · '))}</p></div>
                 ${cost?`<strong>${esc(cost)}</strong>`:''}
             </header>
+            ${breakdown(group)}
             ${receipts.map(receiptStrip).join('')}
             ${group.recipes?.length?`<div class="shop-history-recipes"><strong>Recipes</strong> ${group.recipes.map(r=>recipeLabel(r)).join(' · ')}</div>`:''}
-            ${!keys.length && group.kind==='receipt'?receiptBody(group):''}
-            ${keys.length && (group.receipt || group.text)?`<details><summary>View receipt</summary>${receiptBody(group)}</details>`:''}
+            ${receiptSection(current)}
             ${group.incomplete && keys.length?'<small>Only recorded items are available for selection.</small>':''}
             ${keys.length?`<div class="ph-flex ph-items-heading"><h3>${ids.length===keys.length?'Purchased items':count(ids.length)+' matching'}</h3>
                 <button type="button" class="shop-link" data-ph="all"></button></div>
@@ -349,10 +381,11 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         }).join('');
         show(linked?'Linked receipt':'Compare receipt',`
             <strong>${esc(title(group))} · ${esc(day(group))}</strong>
+            ${group.match_reason?`<p>${esc(group.match_reason)}</p>`:''}
             <div class="ph-comparison"><section><h4>Purchased items</h4><ul>${items}</ul></section>
             <section><h4>Receipt ${esc(total(receipt))}</h4>${receiptBody(group)}</section></div>
-            <small>${linked?'Unlink to show this receipt separately in history.':'Link only if these are the same purchase. You can unlink later.'} Your pantry and shopping list stay unchanged.</small>`,
-            `<div class="ph-foot">${button('link',linked?'Unlink receipt':'Link receipt','class="shop-primary"')}</div>`);
+            <small>${linked?'Undoing this merge will show two separate purchases in history and spending.':'Merge only if these are the same purchase. You can undo this later.'} Your pantry and shopping list stay unchanged.</small>`,
+            `<div class="ph-foot">${button('link',linked?'Undo merge':'Merge purchases','class="shop-primary"')}</div>`);
         get('[data-ph=link]').onclick=async()=>{
             if (saving) return;
             saving=true;
@@ -361,7 +394,9 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
                 const data=await window.shoppingWorkspace.selectionRequest({
                     action:'purchase_receipt_link', receipt:id, purchase:current.group.group, link:!linked
                 });
-                group.linked_to=data.linked_to;
+                const active=current.group.group;
+                indexGroups(data.history);
+                focusTrip=buckets.find(b=>b.group.group===active)?.group;
                 spending.update(data.spending);
                 document.dispatchEvent(new Event("notifications:changed"));
                 filter();
@@ -383,6 +418,12 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
             offers=data.offers;
             const openSpending=spending.init(data.budgets,data.spending);
             indexGroups(data.groups);
+            const requested=new URLSearchParams(location.search).get('purchase');
+            if (requested) {
+                const source=buckets.find(b=>b.group.group===requested)?.group;
+                focusTrip=buckets.find(b=>b.group.group===(source?.linked_to || requested))?.group;
+                if (focusTrip && !openSpending) panes.classList.add('ph-open');
+            }
             for (const control of [search,store,month,...views]) control.disabled=false;
             if (openSpending) {
                 switchView('spending');
@@ -410,7 +451,7 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
             const line=lines.get(id);
             const choices=compare && line.offer?.package ? offers.filter(v=>!v.disabled && v.package===line.offer.package && v.cents!=null) : [];
             return `<article><strong>${esc(line.name)}</strong><small>${esc(source(line))}</small>
-                ${compare ? (choices.length?choices.map(v=>`<div class="ph-flex"><span>${esc([v.label,v.size].filter(Boolean).join(' · '))}</span><b>${esc(price(v))}</b></div>`).join(''):'<small>No matching prices available.</small>') : button('remove','Deselect',`data-id="${esc(id)}" class="shop-link"`)}
+                ${compare ? (choices.length?choices.map(v=>`<div class="ph-flex"><span><store-logo class="store-inline" brand="${esc(v.store)}"></store-logo>${esc([v.label,v.size].filter(Boolean).join(' · '))}</span><b>${esc(price(v))}</b></div>`).join(''):'<small>No matching prices available.</small>') : button('remove','Deselect',`data-id="${esc(id)}" class="shop-link"`)}
             </article>`;
         }).join('');
         show(compare?'Compare prices':'Review selected ('+selected.size+')',

@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 from PushShoppingList.services.home_address_service import load_home_address, load_home_address_history
 from PushShoppingList.services.home_store_location_service import load_nearest_store_results
 from PushShoppingList.services.store_settings_service import load_store_settings
+from PushShoppingList.services.store_logo_service import logo_catalog, website
 from PushShoppingList.services.user_account_service import current_public_user, is_admin_user
 
 
@@ -32,8 +33,11 @@ def store_catalog(settings=None):
         row = dict(key=key, label=str(store.get("label") or key), url=_link(store.get("url")))
         if admin:
             row["selector"] = _link(store.get("urlStoreSelector"))
+            site = website(store.get("logo_site"))
+            if site and site != (website(row["url"]) or website(row["selector"])):
+                row["website"] = site
         rows.append(row)
-    return dict(rows=rows, enabled=enabled, can_manage=admin)
+    return dict(rows=rows, enabled=enabled, can_manage=admin, logos=logo_catalog(settings["stores"]))
 
 
 def _miles(location, current):

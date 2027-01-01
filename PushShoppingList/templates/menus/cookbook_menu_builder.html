@@ -1,234 +1,206 @@
 {% extends "layouts/app_layout.html" %}
-{% set app_page_title = "Custom Restaurant Menu Builder" %}
+{% set app_page_title = "AI Restaurant Menu Studio" %}
 {% set app_html_class = "menu-builder-document" %}
-{% set app_body_class = "menu-builder-page" %}
+{% set app_body_class = "menu-studio-page" %}
 {% set app_shell_mode = "route" %}
 {% set app_active_nav_item = "cookbooks" %}
 {% set app_search_id = "cookbookMenuBuilderGlobalSearch" %}
-{% set app_content_class = "menu-workspace cookbook-menu-builder-workspace app-layout-wide-workspace" %}
+{% set app_content_class = "studio-workspace app-layout-wide-workspace" %}
 {% block app_styles %}
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/menu_builder.css', v=menu_builder_css_version) }}">
+    {% for asset in ['css/menu-studio.css','css/menu-paper.css'] %}
+    <link rel="stylesheet" href="{{ url_for('static', filename=asset, v=versions[asset]) }}">
+    {% endfor %}
 {% endblock %}
-{% set has_selected_cookbook = selected_cookbook and selected_cookbook.id %}
-{% set category_sections = selected_cookbook.menu_sections.get(form_values.category_mode, []) if has_selected_cookbook else [] %}
+{% macro icon(name) -%}
+<svg class="ms-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="{{ {
+    'back':'M20 12H4m7-7-7 7 7 7','arrow':'M3 12h18m-8-8 8 8-8 8',
+    'book':'M12 5Q7 2 2 4v16q5-2 10 1 5-3 10-1V4q-5-2-10 1v16',
+    'prev':'m15 5-7 7 7 7','next':'m9 5 7 7-7 7','down':'m5 9 7 7 7-7',
+    'minus':'M5 12h14','plus':'M4 12h16M12 4v16','close':'M5 5l14 14M19 5 5 19',
+    'undo':'M3 10h11a6 6 0 0 1 0 12M9 4l-6 6 6 6','redo':'M21 10H10a6 6 0 0 0 0 12M15 4l6 6-6 6',
+    'pdf':'M5 2h9l5 5v15H5ZM14 2v6h5M9 12h6M9 16h4',
+    'spark':'M9 5q1 8 8 9-7 1-8 8-1-7-8-8 7-1 8-9ZM18 1q.7 4.3 5 5-4.3.7-5 5-.7-4.3-5-5 4.3-.7 5-5Z'
+}[name] }}"></path></svg>
+{%- endmacro %}
+{% macro close_button() -%}
+<button type="button" class="ms-plain" aria-label="Close" data-close>{{ icon('close') }}</button>
+{%- endmacro %}
+{% macro swatches() -%}
+<div class="ms-swatches" role="group" aria-label="Menu designs">
+{% for theme,name in [('forest','Botanical'),('parchment','Classic'),('midnight','Midnight'),('wine','Garnet')] %}
+<button type="button" class="ms-sample" data-look="{{ theme }}" aria-label="{{ name }}" title="{{ name }}" aria-pressed="false">
+    <span><img alt="" src="{{ url_for('static',filename='images/studio/sprig.webp') }}"><i></i><i></i><i></i></span>
+</button>
+{% endfor %}
+</div>
+{%- endmacro %}
 {% block app_content %}
-    <section class="menu-preview-header">
-        <div>
-            <a class="menu-back-link" href="{{ url_for('main_bp.index') }}#cookbooksCard">Back to Cookbooks</a>
-            <h1>Custom Restaurant Menu Builder</h1>
-            <p class="menu-page-subtitle">Create a restaurant-style menu from this cookbook.</p>
-        </div>
-        <div class="menu-preview-actions">
-            <a class="menu-secondary-link"
-               href="{{ url_for('main_bp.index') }}#enterRecipeLinks"
-               role="button">
-                Back to Enter Recipe Links
-            </a>
-        </div>
-    </section>
-
-    {% if error %}
-        <div class="menu-alert" role="alert">{{ error }}</div>
-    {% endif %}
-
-    <section class="menu-panel">
-        <h2>Select Cookbook</h2>
-        <form class="cookbook-builder-picker"
-              method="GET"
-              action="{{ url_for('menu_bp.selected_cookbook_menu_builder_route') }}">
-            <label>
-                <span>Cookbook</span>
-                <select name="cookbook_id"
-                        required
-                        {% if not cookbooks %}disabled{% endif %}>
-                    <option value="">Select a cookbook</option>
-                    {% for cookbook in cookbooks %}
-                        <option value="{{ cookbook.id }}" {% if has_selected_cookbook and cookbook.id == selected_cookbook.id %}selected{% endif %}>
-                            {{ cookbook.name }}
-                        </option>
-                    {% endfor %}
+<div id="menuStudio" class="ms" {% if book %}data-base="{{ url_for('menu_bp.cookbook_menu_builder_route',cookbook_id=book.id) }}"{% endif %}
+     data-sprig="{{ url_for('static',filename='images/studio/sprig.webp') }}">
+    <div id="msStart">
+        <div class="ms-bar">
+            <a href="{{ url_for('main_bp.cookbooks_page') }}#cookbooksCard{% if book %}/{{ book.id|urlencode }}{% endif %}">{{ icon('back') }} Cookbooks</a>
+            <span class="ms-divider"></span>
+            <h1>AI Restaurant Menu Studio</h1>
+            {% if book %}
+            <label class="ms-picker">{{ icon('book') }}
+                <select name="cookbook_id" aria-label="Change cookbook" id="msPicker">
+                    {% for b in cookbooks %}<option value="{{ url_for('menu_bp.cookbook_menu_builder_route', cookbook_id=b.id) }}" {% if b.id == book.id %}selected{% endif %}>{{ b.name|replace('-', ' ')|replace('_', ' ') }}</option>{% endfor %}
                 </select>
             </label>
-            <button type="submit"
-                    class="menu-primary-btn"
-                    {% if not cookbooks %}disabled{% endif %}>
-                Use Cookbook
-            </button>
-        </form>
-        {% if not cookbooks %}
-            <div class="menu-pdf-log-empty">Create a cookbook before building a restaurant menu.</div>
-        {% endif %}
-    </section>
-
-    {% if has_selected_cookbook %}
-    <section class="menu-preview-summary" aria-label="Cookbook menu builder summary">
-        <div><span>Cookbook</span><strong>{{ selected_cookbook.name }}</strong></div>
-        <div><span>Recipes</span><strong>{{ builder_stats.recipe_count }}</strong></div>
-        <div><span>Categories</span><strong>{{ builder_stats.category_count }}</strong></div>
-        <div><span>Menu Pages</span><strong>{{ builder_stats.menu_count }}</strong></div>
-        <div><span>Menu PDFs</span><strong>{{ builder_stats.menu_pdf_count }}</strong></div>
-    </section>
-
-    <form class="menu-builder-form"
-          method="POST"
-          action="{{ url_for('menu_bp.create_cookbook_menu_builder_route', cookbook_id=selected_cookbook.id) }}">
-        <section class="menu-panel">
-            <h2>Choose Menu Source Content</h2>
-            <div class="menu-builder-source-options">
-                <label>
-                    <input type="radio"
-                           name="source_content"
-                           value="all"
-                           {% if form_values.source_content == "all" %}checked{% endif %}>
-                    <span>Use all recipes in this cookbook</span>
-                </label>
-                <label>
-                    <input type="radio"
-                           name="source_content"
-                           value="selected"
-                           {% if form_values.source_content == "selected" %}checked{% endif %}>
-                    <span>Select recipes manually</span>
-                </label>
-                <label>
-                    <input type="radio"
-                           name="source_content"
-                           value="categories"
-                           {% if form_values.source_content == "categories" %}checked{% endif %}>
-                    <span>Use only selected cookbook categories</span>
-                </label>
-                <label>
-                    <input type="checkbox"
-                           name="exclude_sparse_recipe_info"
-                           value="1"
-                           {% if form_values.exclude_sparse_recipe_info %}checked{% endif %}>
-                    <span>Exclude recipes without enough information</span>
-                </label>
-            </div>
-        </section>
-
-        <section class="menu-panel">
-            <h2>Choose Menu Layout and Style</h2>
-            <div class="menu-builder-grid">
-                <label>
-                    <span>Menu title</span>
-                    <input name="menu_title" value="{{ form_values.menu_title or '' }}" required>
-                </label>
-                <label>
-                    <span>Menu subtitle</span>
-                    <input name="menu_subtitle" value="{{ form_values.menu_subtitle or '' }}">
-                </label>
-                <label>
-                    <span>Restaurant name</span>
-                    <input name="restaurant_name" value="{{ form_values.restaurant_name or '' }}" required>
-                </label>
-                <label>
-                    <span>Cuisine / theme</span>
-                    <input name="cuisine_type" value="{{ form_values.cuisine_type or '' }}" placeholder="Asian, Italian, weeknight dinner">
-                </label>
-                <label>
-                    <span>Menu theme</span>
-                    <input name="theme" value="{{ form_values.theme or '' }}">
-                </label>
-                <label>
-                    <span>Price style</span>
-                    <select name="price_style">
-                        {% for value in ["budget", "casual", "upscale", "premium"] %}
-                            <option value="{{ value }}" {% if form_values.price_style == value %}selected{% endif %}>{{ value }}</option>
-                        {% endfor %}
-                    </select>
-                </label>
-                <label>
-                    <span>Group sections by</span>
-                    <select name="category_mode">
-                        {% for option in menu_sort_options %}
-                            <option value="{{ option.key }}" {% if form_values.category_mode == option.key %}selected{% endif %}>{{ option.label }}</option>
-                        {% endfor %}
-                    </select>
-                </label>
-            </div>
-            <div class="menu-builder-toggle-grid">
-                <label><input type="checkbox" name="include_descriptions" value="1" {% if form_values.include_descriptions %}checked{% endif %}> Include descriptions</label>
-                <label><input type="checkbox" name="include_prices" value="1" {% if form_values.include_prices %}checked{% endif %}> Include prices</label>
-                <label><input type="checkbox" name="include_dietary_tags" value="1" {% if form_values.include_dietary_tags %}checked{% endif %}> Include dietary tags</label>
-                <label><input type="checkbox" name="include_images" value="1" {% if form_values.include_images %}checked{% endif %}> Include images</label>
-                <label><input type="checkbox" name="include_ai_generated_descriptions" value="1" {% if form_values.include_ai_generated_descriptions %}checked{% endif %}> Include generated descriptions</label>
-                <label><input type="checkbox" name="include_ai_generated_prices" value="1" {% if form_values.include_ai_generated_prices %}checked{% endif %}> Include generated prices</label>
-                <label><input type="checkbox" name="is_public" value="1" {% if form_values.is_public %}checked{% endif %}> Public menu page</label>
-            </div>
-        </section>
-
-        <section class="menu-panel">
-            <h2>Select Cookbook Categories</h2>
-            <div class="cookbook-builder-category-grid">
-                {% for section in category_sections %}
-                    {% if section.recipes %}
-                        <label>
-                            <input type="checkbox"
-                                   name="category_names"
-                                   value="{{ section.label }}"
-                                   {% if not has_category_selection or section.label in selected_category_names %}checked{% endif %}>
-                            <span>{{ section.label }}</span>
-                            <small>{{ section.recipes | length }} recipe{% if section.recipes | length != 1 %}s{% endif %}</small>
-                        </label>
-                    {% endif %}
-                {% endfor %}
-            </div>
-        </section>
-
-        <section class="menu-panel">
-            <h2>Select Recipes Manually</h2>
-            <div class="cookbook-builder-recipe-grid">
-                {% for recipe in selected_cookbook.recipes %}
-                    <label>
-                        <input type="checkbox"
-                               name="recipe_urls"
-                               value="{{ recipe.url }}"
-                               {% if not has_recipe_selection or recipe.url in selected_recipe_urls %}checked{% endif %}>
-                        <span>{{ recipe.name }}</span>
-                        {% if recipe.short_description %}
-                            <small>{{ recipe.short_description }}</small>
-                        {% endif %}
-                    </label>
-                {% endfor %}
-            </div>
-        </section>
-
-        <section class="menu-panel">
-            <div class="menu-panel-header">
-                <h2>Preview Menu Before Saving</h2>
-                <button type="submit" class="menu-primary-btn">Create Restaurant Menu Page</button>
-            </div>
-            {% if preview_sections %}
-                {% for section in preview_sections %}
-                    <section class="menu-preview-section">
-                        <h3>{{ section.section_name }}</h3>
-                        {% if section.section_description %}
-                            <p>{{ section.section_description }}</p>
-                        {% endif %}
-                        <div class="menu-preview-item-grid">
-                            {% for item in section["items"] %}
-                                <article class="menu-preview-item cookbook-builder-preview-item">
-                                    <div class="menu-preview-item-main">
-                                        <div class="menu-preview-item-topline">
-                                            <strong>{{ item.item_name }}</strong>
-                                            {% if item.menu_price %}<span>{{ item.menu_price }}</span>{% endif %}
-                                        </div>
-                                        {% if item.menu_description %}
-                                            <div class="menu-preview-description">{{ item.menu_description }}</div>
-                                        {% endif %}
-                                        {% if item.dietary_tags %}
-                                            <small>{{ item.dietary_tags | join(", ") }}</small>
-                                        {% endif %}
-                                    </div>
-                                </article>
-                            {% endfor %}
-                        </div>
-                    </section>
-                {% endfor %}
-            {% else %}
-                <div class="menu-pdf-log-empty">No cookbook recipes selected for this menu.</div>
             {% endif %}
-        </section>
-    </form>
+        </div>
+        {% if error %}<p class="ms-error" role="alert">{{ error }}</p>{% endif %}
+        {% if not book %}
+        <div class="ms-choose">
+            <img src="{{ url_for('static',filename='images/studio/design.webp') }}" alt="">
+            <div>
+                <h2>Which cookbook is this menu for?</h2>
+                {% if cookbooks %}
+                <form method="get" action="{{ url_for('menu_bp.selected_cookbook_menu_builder_route') }}">
+                    <label>Cookbook<select name="cookbook_id" required><option value="">Select a cookbook</option>
+                    {% for b in cookbooks %}<option value="{{ b.id }}">{{ b.name }} · {{ b.recipes|length }} recipes</option>{% endfor %}</select></label>
+                    <button class="ms-primary">Continue {{ icon('arrow') }}</button>
+                </form>
+                {% else %}<a href="{{ url_for('main_bp.cookbooks_page') }}">Create a cookbook {{ icon('arrow') }}</a>{% endif %}
+            </div>
+        </div>
+        {% else %}
+        <div class="ms-home">
+            <h2>How would you like to create your menu?</h2>
+            <p>{% if studio_data.recipes %}Start with the {{ studio_data.recipes|length }} recipe{{ '' if studio_data.recipes|length == 1 else 's' }} in {{ display_name }}.{% else %}Add recipes to {{ display_name }} to design a menu, or recreate one from a source.{% endif %}</p>
+            <div class="ms-choices">
+            {% for mode,asset,title,description in [
+                ('recreate','original','Recreate the original','Match an existing menu from a website, PDF, or photos.'),
+                ('design','design','Design a new menu','Choose a look and describe the dining experience.'),
+                ('surprise','surprise','Surprise me','Let AI curate the dishes and design the menu.')
+            ] %}
+                <button class="ms-choice" data-mode="{{ mode }}" {% if mode != 'recreate' and not studio_data.recipes %}disabled{% endif %}>
+                    <img src="{{ url_for('static',filename='images/studio/' ~ asset ~ '.webp') }}" alt="">
+                    <span class="ms-choice-copy"><strong>{{ title }} {{ icon('arrow') }}</strong><span>{{ description }}</span></span>
+                </button>
+            {% endfor %}
+            </div>
+            {% if recent %}
+            <section class="ms-recent"><h3>Recent menus</h3>
+                {% for m in recent[:6] %}
+                <a href="{{ url_for('menu_bp.cookbook_menu_builder_route', cookbook_id=book.id, menu=m.id) if m.studio else url_for('menu_bp.menu_view_route',menu_id=m.id) }}">
+                    <img alt="" src="{{ url_for('static',filename='images/studio/' ~ ('design' if m.studio else 'original') ~ '.webp') }}">{{ m.menu_title }} {{ icon('next') }}
+                </a>
+                {% endfor %}
+            </section>
+            {% endif %}
+        </div>
+        {% endif %}
+    </div>
+    {% if book %}
+    <section id="msEditor" hidden>
+        <div class="ms-bar">
+            <button class="ms-plain" id="msBack">{{ icon('back') }} Studio</button>
+            <span class="ms-divider"></span><strong id="msName"></strong>
+            <div class="ms-actions">
+                <button class="ms-plain" id="msUndo" title="Undo" aria-label="Undo">{{ icon('undo') }}</button>
+                <button class="ms-plain" id="msRedo" title="Redo" aria-label="Redo">{{ icon('redo') }}</button>
+                <span class="ms-divider"></span>
+                <button id="msSave">Save menu</button>
+                <button class="ms-primary" id="msExport">{{ icon('pdf') }} Export PDF</button>
+            </div>
+        </div>
+        <div class="ms-desk">
+            <div class="ms-preview">
+                <div id="msViewport"><div id="msSize"><div id="msSheets"></div></div></div>
+                <div class="ms-controls">
+                    <button id="msPrev" aria-label="Previous page">{{ icon('prev') }}</button>
+                    <output id="msPage" aria-live="polite"></output>
+                    <button id="msNext" aria-label="Next page">{{ icon('next') }}</button>
+                    <span class="ms-divider"></span>
+                    <button id="msLess" aria-label="Zoom out">{{ icon('minus') }}</button>
+                    <button id="msZoom" class="ms-plain" title="Fit to page"></button>
+                    <button id="msMore" aria-label="Zoom in">{{ icon('plus') }}</button>
+                </div>
+            </div>
+            <aside class="ms-inspector">
+                <h2>{{ icon('spark') }} Menu designer</h2>
+                <form id="msRefine">
+                    <textarea rows="3" maxlength="2400" aria-label="Menu changes" required placeholder="What would you like to change?"></textarea>
+                    <button class="ms-primary" aria-label="Apply changes">{{ icon('arrow') }}</button>
+                </form>
+                <div class="ms-hints">
+                    <button>Shorten descriptions</button><button>Add a chef’s selection</button>
+                </div>
+                <section class="ms-design"><h3>Design</h3>{{ swatches() }}</section>
+                <details><summary>Menu details {{ icon('down') }}</summary>
+                    <label>Restaurant<input data-field="restaurant" maxlength="100"></label>
+                    <label>Menu title<input data-field="title" maxlength="80"></label>
+                    <label><input data-field="prices" type="checkbox"> Show prices</label>
+                    <label><input data-field="descriptions" type="checkbox"> Show descriptions</label>
+                </details>
+                <details><summary>Dishes {{ icon('down') }}</summary>
+                    <button id="msAdd">{{ icon('plus') }} Add from cookbook</button>
+                    <div id="msDishes" class="ms-list"></div>
+                </details>
+                <details id="msReview"><summary>Review <small></small>{{ icon('down') }}</summary>
+                    <div id="msChecks" class="ms-list"></div>
+                </details>
+                <details><summary>Advanced {{ icon('down') }}</summary>
+                    <label>Typography<select data-field="font"><option value="classic">Classic serif</option><option value="modern">Modern sans</option><option value="editorial">Editorial</option></select></label>
+                    <label>Layout<select data-field="columns"><option value="1">Single column</option><option value="2">Two columns</option></select></label>
+                    <div class="ms-colors">{% for field in ['paper','ink','accent'] %}<label>{{ field|capitalize }}<input data-field="{{ field }}" type="color"></label>{% endfor %}</div>
+                    <label><input data-field="compact" type="checkbox"> Compact spacing</label>
+                    <label><input data-field="ornament" type="checkbox"> Botanical ornament</label>
+                    <button id="msCopy">Save a copy</button>
+                    <a id="msLibrary" hidden>View saved menu {{ icon('next') }}</a>
+                    <small id="msModel"></small>
+                </details>
+            </aside>
+        </div>
+    </section>
+    <dialog id="msDesign" aria-labelledby="msDesignTitle"><form>
+        <div class="ms-row"><h2 id="msDesignTitle">Design a new menu</h2>{{ close_button() }}</div>
+        <label>What’s the dining experience?
+            <textarea name="brief" maxlength="2400" rows="4" placeholder="An intimate dinner for two. Feature sushi, a few warm plates and a light dessert. Keep it to one page."></textarea>
+        </label>
+        <h3>Choose a look</h3>{{ swatches() }}
+        <details><summary>Choose recipes <small>All available</small>{{ icon('down') }}</summary>
+            <input type="search" placeholder="Search dishes or sections" aria-label="Search recipes">
+            <button type="button" class="ms-plain" id="msClear">Clear selection</button>
+            <div class="ms-select"></div>
+        </details>
+        <button class="ms-primary">{{ icon('spark') }} Generate menu</button>
+    </form></dialog>
+    <dialog id="msRecreate" aria-labelledby="msSourceTitle">
+        <div class="ms-row"><h2 id="msSourceTitle">Recreate the original</h2>{{ close_button() }}</div>
+        {% if originals %}
+        <button id="msOriginal" class="ms-original">{{ icon('book') }} Use {{ originals }} saved menu item{{ '' if originals == 1 else 's' }} {{ icon('arrow') }}</button>
+        {% endif %}
+        {% if current_user and current_user.is_admin %}
+        <form>
+            <label>Restaurant website or menu URL<input name="url" type="url" placeholder="https://restaurant.com/menu"></label>
+            <label>Or upload menu pages<input name="photos" type="file" accept="image/png,image/jpeg,image/webp,application/pdf" multiple></label>
+            <small>Up to 10 photos or PDFs, 20 MB total. Review prices and recipe matches after import.</small>
+            <button class="ms-primary">Recreate menu {{ icon('arrow') }}</button>
+        </form>
+        {% else %}<p>Website, PDF and photo imports require an administrator account.</p>{% endif %}
+    </dialog>
+    <dialog id="msDish" aria-labelledby="msDishTitle"><form>
+        <div class="ms-row"><h2 id="msDishTitle">Edit dish</h2>{{ close_button() }}</div>
+        <label>Cookbook recipe<select name="recipe"></select></label><a id="msRecipe" target="_blank" rel="noopener">Open recipe {{ icon('next') }}</a>
+        <label>Dish name<input name="dish" maxlength="160" required></label>
+        <label>Section<input name="section" list="msSections" maxlength="100" required></label><datalist id="msSections"></datalist>
+        <label>Description<textarea name="description" rows="3" maxlength="500"></textarea></label>
+        <label>Price<input name="price" maxlength="60"></label>
+        <label><input name="estimate" type="checkbox"> Estimated price</label>
+        <div class="ms-row"><button type="button" id="msRemove">Remove dish</button><button class="ms-primary">Apply</button></div>
+    </form></dialog>
+    <dialog id="msBusy" aria-labelledby="msProgress"><div class="ms-row"><span class="ms-spinner"></span><strong id="msProgress"></strong></div></dialog>
+    <dialog id="msAlert" aria-labelledby="msMessage"><div class="ms-row"><strong id="msMessage"></strong>{{ close_button() }}</div></dialog>
+    <div id="msToast" role="status" hidden></div>
+    <script id="msData" type="application/json">{{ studio_data|tojson }}</script>
     {% endif %}
+</div>
+{% endblock %}
+{% block app_scripts %}
+    {% for asset in ['js/menu-paper.js','js/menu-studio.js'] %}
+    <script src="{{ url_for('static', filename=asset, v=versions[asset]) }}"></script>
+    {% endfor %}
 {% endblock %}

@@ -4,6 +4,7 @@ import threading
 from pathlib import Path
 
 from PushShoppingList.services.storage_service import scoped_extractor_data_path
+from PushShoppingList.services import store_logo_service as logos
 from PushShoppingList.services import durable_document_runtime_service as durable_runtime
 
 
@@ -155,54 +156,84 @@ def set_store_enabled(store_key, enabled):
 
 
 def save_enabled_stores(enabled_stores):
-    settings = load_store_settings()
-    settings["enabled_stores"] = [
-        key
-        for key in enabled_stores
-        if key in settings["stores"]
-    ]
-    save_store_settings(settings)
+    with STORE_SETTINGS_LOCK:
+        settings = load_store_settings()
+        settings["enabled_stores"] = [
+            key
+            for key in enabled_stores
+            if key in settings["stores"]
+        ]
+        save_store_settings(settings)
     return settings
 
 
-def add_store(form_data):
-    settings = load_store_settings()
+def _logo_site(store_key, store, homepage_url):
+    if store_key in DEFAULT_STORES:
+        return
+    site = logos.store_website(store, homepage_url)
+    if site:
+        store["logo_site"] = site
+    else:
+        store.pop("logo_site", None)
+
+
+def _save_with_logo(settings, key, png, reset=False):
+    store = settings["stores"][key]
+    previous = logos.uploaded_ref(store)
+    if png:
+        store["logo_upload"] = logos.save_upload(png)
+    elif reset:
+        store.pop("logo_upload", None)
+    try:
+        save_store_settings(settings)
+    except Exception:
+        if png:
+            logos.discard_upload(store["logo_upload"])
+        raise
+    if previous and (png or reset):
+        logos.discard_upload(previous)
+
+
+def add_store(form_data, *, logo_png=None):
     label = str(form_data.get("store_label", "") or "").strip()
     homepage_url = str(form_data.get("homepage_url", "") or "").strip()
     search_url = str(form_data.get("store_url", "") or "").strip()
     selector_url = str(form_data.get("urlStoreSelector", "") or "").strip()
 
-    if not label:
-        return settings
-
-    key = unique_store_key(label, settings["stores"])
-    settings["stores"][key] = {
-        "label": label,
-        "url": search_url or guess_search_url(homepage_url),
-        "urlStoreSelector": selector_url,
-    }
-
-    if key not in settings["enabled_stores"]:
-        settings["enabled_stores"].append(key)
-
-    save_store_settings(settings)
+    with STORE_SETTINGS_LOCK:
+        settings = load_store_settings()
+        if not label:
+            return settings
+        key = unique_store_key(label, settings["stores"])
+        settings["stores"][key] = {
+            "label": label,
+            "url": search_url or guess_search_url(homepage_url),
+            "urlStoreSelector": selector_url,
+        }
+        _logo_site(key, settings["stores"][key], homepage_url)
+        if key not in settings["enabled_stores"]:
+            settings["enabled_stores"].append(key)
+        _save_with_logo(settings, key, logo_png)
     return load_store_settings()
 
 
-def update_store(store_key, form_data):
-    settings = load_store_settings()
-    store = settings["stores"].get(store_key)
+def update_store(store_key, form_data, *, logo_png=None):
+    with STORE_SETTINGS_LOCK:
+        settings = load_store_settings()
+        store = settings["stores"].get(store_key)
+        if not store:
+            return settings
 
-    if not store:
-        return settings
-
-    store["label"] = str(form_data.get("store_label", store.get("label", "")) or "").strip()
-    store["url"] = str(form_data.get("store_url", store.get("url", "")) or "").strip()
-    store["urlStoreSelector"] = str(
-        form_data.get("urlStoreSelector", store.get("urlStoreSelector", "")) or ""
-    ).strip()
-    save_store_credentials_for_form(store_key, form_data)
-    save_store_settings(settings)
+        previous_links = (store.get("url", ""), store.get("urlStoreSelector", ""))
+        store["label"] = str(form_data.get("store_label", store.get("label", "")) or "").strip()
+        store["url"] = str(form_data.get("store_url", store.get("url", "")) or "").strip()
+        store["urlStoreSelector"] = str(
+            form_data.get("urlStoreSelector", store.get("urlStoreSelector", "")) or ""
+        ).strip()
+        if "homepage_url" in form_data or not store.get("logo_site") or previous_links != (store["url"], store["urlStoreSelector"]):
+            _logo_site(store_key, store, form_data.get("homepage_url"))
+        save_store_credentials_for_form(store_key, form_data)
+        _save_with_logo(settings, store_key, logo_png, form_data.get("reset_logo") == "1")
     return load_store_settings()
 
 
@@ -217,15 +248,18 @@ def update_store_credentials(store_key, form_data):
 
 
 def delete_store(store_key):
-    settings = load_store_settings()
-    settings["stores"].pop(store_key, None)
-    settings["enabled_stores"] = [
-        key
-        for key in settings["enabled_stores"]
-        if key != store_key
-    ]
-    delete_store_credentials(store_key)
-    save_store_settings(settings)
+    with STORE_SETTINGS_LOCK:
+        settings = load_store_settings()
+        removed = settings["stores"].pop(store_key, None)
+        settings["enabled_stores"] = [
+            key
+            for key in settings["enabled_stores"]
+            if key != store_key
+        ]
+        delete_store_credentials(store_key)
+        save_store_settings(settings)
+        if removed:
+            logos.discard_upload(logos.uploaded_ref(removed))
     return load_store_settings()
 
 

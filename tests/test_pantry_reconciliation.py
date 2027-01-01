@@ -190,6 +190,19 @@ def test_reconciliation_browser(stocked):
     assert result=={"ok":True}
 
 
+def test_shopping_does_not_offer_duplicate_pending_receipts(stocked):
+    s = stocked
+    receipt = dict(status="pending", candidate_count=1, pasted_text="Meijer\nWHOLE MILK 5.29",
+                   pending_candidates=[dict(product_name=NAME, raw_line=NAME)])
+    with s.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        pantry.save_receipt_history({"receipts": [dict(receipt, receipt_id=rid) for rid in ("r1", "r2")]})
+    view = review(s)
+    assert [row["id"] for row in view["receipts"]] == ["r1"]
+    request(s, operation(view, "purchase", receipt=view["receipts"][0]["key"], amount="2", unit="tbsp"))
+    assert not review(s)["receipts"]
+
+
 def test_receipt_link_in_either_order(stocked):
     s=stocked
     receipt=dict(receipt_id="r1",status="pending",pending_candidates=[dict(product_name=NAME,raw_line=NAME)])

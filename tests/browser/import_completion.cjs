@@ -203,6 +203,8 @@ const base = process.argv[2];
             assert.equal(new URL(page.url()).hash,"#menuUrlPage");
             assert.ok(await overlay.getByRole("link",{name:"View cookbook"}).isVisible());
             assert.ok(await overlay.getByRole("link",{name:"View menu"}).isVisible());
+            assert.ok(await summary.evaluate(el => el.scrollWidth <= el.clientWidth + 1), "Import summary overflow");
+            await shot(scenario);
         } else {
             assert.equal(new URL(page.url()).hash,"#cookbooksCard/vel-asian-cuisine");
             assert.match(await page.title(),/Cookbooks/);

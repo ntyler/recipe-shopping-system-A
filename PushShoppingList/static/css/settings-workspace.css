@@ -807,11 +807,150 @@ html:not([data-budget-alerts-muted]) .budget-push-muted { display: none; }
     line-height: 1.6;
     margin: 5px 0;
 }
+[data-ranked-summary] .summary-preview > div {
+    line-height: 1.45;
+    text-wrap: pretty;
+}
+[data-ranked-summary] .summary-preview > div::first-line { font-weight: 700; font-size: 17px; }
+[data-ranked-summary] .summary-preview b {
+    display: inline-block;
+    margin-top: 7px;
+    color: var(--app-muted);
+    font-size: 14px;
+}
 @media (max-width: 460px) {
+    [data-ranked-summary] .summary-preview { padding: 12px; }
+    [data-ranked-summary] .summary-preview > div { font-size: 14px; }
     .spending-summary .summary-title { flex-wrap: nowrap; gap: 6px; }
     #accountPushNotificationsPanel .summary-title label { font-size: 15px; gap: 8px; }
     #accountPushNotificationsPanel .summary-title button { padding-inline: 8px; font-size: 14px; }
     .spending-summary .summary-schedule:not([hidden]) { display: grid; grid-template-columns: 1.15fr 1fr; gap: 8px; }
+    .quarterly-push .summary-schedule > span { text-wrap: balance; }
     .summary-schedule :is(small,button) { grid-column: 1 / -1; }
+    .biweekly-push [data-biweekly-zone] { grid-column: 1; }
+    .biweekly-push [data-biweekly-next] { grid-column: 2; text-align: right; }
     #accountPushNotificationsPanel .summary-schedule select { width: 100%; padding-inline: 5px; font-size: 14px; }
+}
+
+/* Custom spending summary */
+.custom-push { container-type: inline-size; }
+.custom-push [hidden] { display: none !important; }
+.custom-push .summary-title > strong { font-size: 16px; }
+.custom-push .custom-state {
+    font-size: 12px;
+    font-weight: 650;
+    color: var(--app-muted);
+    border: 1px solid var(--app-border);
+    padding: 2px 8px;
+    border-radius: 999px;
+    margin-right: auto;
+}
+.custom-push[data-active="1"] .custom-state {
+    color: var(--app-primary-hover);
+    background: var(--app-primary-soft);
+}
+.custom-push [data-custom-editor] { margin-top: 16px; }
+.custom-push .custom-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+}
+.custom-push :is(.custom-timing,.custom-dates,.custom-range,.custom-sections > div) {
+    display: grid;
+    grid-template-columns: repeat(2,minmax(0,1fr));
+    gap: 10px;
+    align-items: end;
+}
+.custom-push [data-frequency="days"] .custom-timing {
+    grid-template-columns: minmax(85px,0.8fr) minmax(0,1fr) minmax(0,1.15fr);
+}
+.custom-push .custom-range { grid-template-columns: minmax(0,1fr) auto; }
+.custom-push .custom-range > label:first-child:has(+ [hidden]), .custom-push .custom-dates { grid-column: 1 / -1; }
+.custom-push .custom-days { width: 76px; }
+#accountPushNotificationsPanel .custom-push label.custom-field {
+    display: grid;
+    grid-template-columns: minmax(0,1fr);
+    gap: 5px;
+    margin: 0;
+    min-width: 0;
+    color: var(--app-muted);
+    font-weight: 600;
+    font-size: 13px;
+}
+#accountPushNotificationsPanel .custom-push .custom-field :is(input,select) {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    margin: 0;
+    padding: 6px 9px;
+    min-height: 40px;
+    min-width: 0;
+    border: 1px solid var(--app-border);
+    border-radius: var(--app-radius-md);
+    background: var(--app-surface);
+    color: var(--app-text);
+    font-size: 14px;
+    font-weight: 500;
+}
+.custom-push .custom-periods, .custom-push .custom-sections, .custom-push .custom-actions {
+    border: none;
+    border-top: 1px solid var(--app-border);
+    padding: 12px 0 0;
+    margin: 14px 0 0;
+    min-width: 0;
+}
+.custom-push .custom-range + .custom-range { margin-top: 9px; }
+.custom-push .custom-zone, .custom-push .custom-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+#accountPushNotificationsPanel .custom-push small:not(:empty):not(.phone-disabled) {
+    display: block;
+    margin-top: 7px;
+    line-height: 1.45;
+}
+.custom-push .custom-zone { overflow-wrap: anywhere; }
+.custom-push .custom-actions { justify-content: flex-end; }
+.custom-push .custom-actions small { flex: 1 1 215px; }
+#accountPushNotificationsPanel .custom-push .custom-sections legend {
+    float: left;
+    width: 100%;
+    font-size: 14px;
+    font-weight: 650;
+    margin-bottom: 10px;
+}
+.custom-push .custom-sections > div { clear: both; align-items: stretch; gap: 10px 8px; }
+#accountPushNotificationsPanel .custom-push .custom-sections label {
+    font-size: 14px;
+    font-weight: 500;
+    gap: 7px;
+    margin: 0;
+}
+.custom-push .custom-sections label:last-child { grid-column: 1 / -1; }
+.custom-push .custom-sample { position: sticky; top: 84px; min-width: 0; }
+.custom-push .summary-preview { margin: 0; }
+.custom-push .summary-preview > div { text-wrap: balance; }
+#accountPushNotificationsPanel .custom-push [data-next] { color: var(--app-text); font-weight: 650; }
+#accountPushNotificationsPanel .custom-push .custom-problem { color: var(--app-danger); }
+@container (max-width: 635px) {
+    .custom-push .custom-layout { grid-template-columns: minmax(0,1fr); gap: 15px; }
+    .custom-push .custom-sample { position: static; }
+    .custom-push .summary-title { flex-wrap: wrap; }
+}
+@container (max-width: 360px) {
+    .custom-push .custom-dates { grid-template-columns: minmax(0,1fr); }
+    .custom-push .summary-title > strong { flex: 1 1 135px; }
+    .custom-push .custom-actions button { flex: auto; }
+}
+@container (max-width: 300px) {
+    .custom-push [data-frequency="days"] .custom-timing {
+        grid-template-columns: repeat(2,minmax(0,1fr));
+    }
+    .custom-push [data-frequency="days"] .custom-timing .custom-field:last-child {
+        grid-column: 1 / -1;
+        grid-row: 2;
+    }
 }

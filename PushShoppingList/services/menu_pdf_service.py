@@ -1,3 +1,4 @@
+import base64
 from pathlib import Path
 
 from flask import render_template
@@ -31,6 +32,8 @@ def menu_pdf_filename(detail):
         or menu.get("id")
         or "restaurant-menu"
     )
+    if menu.get("studio"):
+        return f"{safe_filename(label)[:72]}_{safe_filename(menu['revision'])}_menu.pdf"
     return f"{safe_filename(label)}_menu.pdf"
 
 
@@ -48,20 +51,53 @@ def render_menu_pdf_html(menu_id):
     return render_template("menus/menu_pdf.html", menu_detail=detail)
 
 
+def studio_print_document(detail):
+    """Run only packaged rendering code. The draft is a Selenium value, never script or HTML."""
+    from .menu_studio_service import saved_draft
+
+    static = Path(__file__).resolve().parents[1] / "static"
+    css = (static / "css/menu-paper.css").read_text(encoding="utf-8")
+    script = (static / "js/menu-paper.js").read_text(encoding="utf-8")
+    sprig = base64.b64encode((static / "images/studio/sprig.webp").read_bytes()).decode("ascii")
+    draft = saved_draft(detail)
+
+    def prepare(driver):
+        driver.execute_script(script)
+        count = driver.execute_script(
+            "return window.MenuPaper.render(document.body, arguments[0], arguments[1]).length",
+            draft, "data:image/webp;base64," + sprig,
+        )
+        if not count:
+            raise ValueError("There are no dishes to print.")
+
+    html = ('<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0}' +
+            css + '</style></head><body>Preparing menu…</body></html>')
+    return html, dict(prepare_document=prepare, preserve_source_styles=True, print_options={
+        "printBackground": True, "preferCSSPageSize": True, "displayHeaderFooter": False,
+        "marginTop": 0, "marginBottom": 0, "marginLeft": 0, "marginRight": 0,
+    })
+
+
 def generate_menu_pdf(menu_id):
     detail = get_menu(menu_id)
     if not detail:
         return {"ok": False, "success": False, "error": "Menu was not found."}
 
     menu = detail.get("menu", {})
-    pdf_path = menu_pdf_path(menu_id)
-    html_text = render_menu_pdf_html(menu_id)
+    options = {}
+    if menu.get("studio"):
+        pdf_path = menu_pdf_storage_dir() / menu_pdf_filename(detail)
+        html_text, options = studio_print_document(detail)
+    else:
+        pdf_path = menu_pdf_path(menu_id)
+        html_text = render_menu_pdf_html(menu_id)
     try:
         saved_path = write_recipe_page_pdf(
             f"menu://{menu_id}",
             html_text,
             None,
             pdf_path,
+            **options,
         )
         log = record_menu_pdf_generated(
             menu_id,

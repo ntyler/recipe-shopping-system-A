@@ -275,7 +275,12 @@
                 const btn = node("button", header?"item-store-price-header":"item-store-price-cell");
                 Object.assign(btn.dataset,{itemKey:meta.purchase,storeKey:store.key,storeLabel:store.label});
                 btn.setAttribute("aria-label",(header?"Select ":"Show alternatives at ")+store.label+" for "+el.dataset.itemName);
-                if (header) btn.textContent = store.label;
+                if (header) {
+                    const mark = node("store-logo");
+                    mark.setAttribute("brand", store.key);
+                    btn.title = "Select " + store.label;
+                    btn.append(mark, node("span", "", store.label));
+                }
                 else btn.append(node("span","item-store-price-value item-store-price-empty",prices?"--":"…"));
                 btn.onclick = () => header ? selectItemStoreFromPriceHeader(btn) : openProductAlternatives(btn);
                 cells.append(btn);
@@ -409,7 +414,13 @@
             const id = JSON.stringify([entry.store,entry.section]);
             if (entry.store && entry.store!==store) {
                 store = entry.store;
-                fragment.append(node("div","store-header-row", entry.storeLabel));
+                const heading = node("div","store-header-row", entry.storeLabel);
+                if (store !== "none") {
+                    const mark = node("store-logo", "store-inline");
+                    mark.setAttribute("brand", store);
+                    heading.prepend(mark);
+                }
+                fragment.append(heading);
             }
             if (id!==prev) {
                 prev = id;
@@ -615,6 +626,7 @@
         list("section").rows=data.groups=groups;
     }
     function showAmounts(groups) {
+        groups = ShoppingTotals.withRecipeReferences(groups);
         const byMembers = new Map(groups.map(row=>[JSON.stringify(row.members),row]));
         if (data.groups.length!==groups.length || data.groups.some(row=>!byMembers.has(JSON.stringify(row.members)))) {
             // The lightweight index doesn't know about incompatible units or approvals.

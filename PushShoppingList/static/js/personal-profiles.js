@@ -337,20 +337,30 @@
 
     function barcode() {
         back=choose;
-        page("Check product label",`<p>Shopping for ${esc(summary(data.selected))}. Search saved pantry barcodes or enter the label.</p>
-            <label>Barcode<input type="text" inputmode="numeric" name="barcode" maxlength="18"></label>
-            ${"BarcodeDetector" in window?'<label>Scan a photo<input name="photo" type="file" accept="image/*" capture="environment"></label>':""}
-            <label>Ingredients and label claims<textarea name="label" rows="4" maxlength="12000"></textarea></label>
+        page("Check product label",`<p class="pp-shopping-for">Shopping for <strong>${esc(summary(data.selected))}</strong></p>
+            <p id="ppBarcodeHint">Search saved pantry barcodes or enter the label.</p>
+            <div class="pp-code-row">
+                <label>Barcode<input type="text" inputmode="numeric" name="barcode" maxlength="18"
+                    placeholder="6–18 digits" aria-describedby="ppBarcodeHint"></label>
+                ${"BarcodeDetector" in window?`<label class="pp-scan-photo">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h4l2-3h6l2 3h4a1 1 0 0 1 1 1v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="4"/></svg>
+                    Scan a photo<input name="photo" type="file" accept="image/*" capture="environment">
+                </label><small class="pp-photo-name"></small>`:""}
+            </div>
+            <label>Ingredients and label claims<textarea name="label" rows="4" maxlength="12000"
+                placeholder="Type or paste the text from the package" aria-describedby="ppBarcodeHint"></textarea></label>
             <div role="status"></div>`,"Check rules",async()=>{
             const result=await request({action:"label",barcode:find("[name=barcode]").value.trim(),label:find("[name=label]").value.trim()});
-            find("[role=status]").innerHTML=`<strong>${esc(result.name)}</strong>
+            const results=find("[role=status]");
+            results.innerHTML=`<strong>${esc(result.name || "Label check")}</strong>
                 ${result.has_label?"":"<p class='pp-warning'>Unknown ingredients. Check the package before choosing this product.</p>"}
                 ${result.checks.map(c=>`<div class="pp-record"><strong>${esc(name(c.person))}</strong>
-                    ${[["Avoid",c.blocked_by],["Missing requirement",c.missing_required],["Review",c.review],["Unknown",c.insufficient],["Preferred",c.preferred]]
-                    .filter(([,list])=>list.length).map(([key,list])=>`<div>${key} · ${esc(list.join(", "))}</div>`).join("")}
+                    ${[["Avoid",c.blocked_by,"avoid"],["Missing requirement",c.missing_required,"missing"],["Review",c.review,"review"],["Unknown",c.insufficient,"unknown"],["Preferred",c.preferred,"preferred"]]
+                    .filter(([,list])=>list.length).map(([key,list,kind])=>`<div data-check="${kind}"><b>${key}</b> · ${esc(list.join(", "))}</div>`).join("")}
                     ${result.has_label&&!c.needs_review?"No restriction found in the supplied text.":""}</div>`).join("")}
                 ${result.ingredient_name && window.shoppingWorkspace?.recipeLinksForIngredient
                     ? `<details class="pp-recipes"><summary>Recipes using ${esc(result.ingredient_name)}</summary><div></div></details>` : ""}`;
+            results.scrollIntoView({block:"nearest"});
             const recipes=find(".pp-recipes");
             if (recipes) recipes.ontoggle=async()=>{
                 const links=recipes.querySelector("div");
@@ -366,8 +376,13 @@
                 }
             };
         });
+        find("form").classList.add("pp-barcode");
+        const icon=document.querySelector('template[data-global-search-icon-template="barcode"]');
+        if (icon) find("#ppTitle").prepend(icon.content.cloneNode(true));
         const photo=find("[name=photo]");
         if (photo) photo.onchange=()=>run(async()=>{
+            find(".pp-photo-name").textContent=photo.files[0]?.name || "";
+            if (!photo.files.length) return;
             const bitmap=await createImageBitmap(photo.files[0]);
             try {
                 const [code]=await new BarcodeDetector().detect(bitmap);

@@ -51,6 +51,24 @@ Wait for **Selection saved** before switching devices. The assistant remembers u
 
 In **Pantry → Expired**, choose **Show kept only** to see the batches the assistant remembers. Choose **Keep** on an item to leave it unchecked in Trash previews, or **Kept** to include it again. Changes sync across devices and update open previews, even if you make them with the assistant closed. The items stay in Pantry until you confirm a move.
 
+To update several items together, choose **Select**, pick the items, then choose **Keep** or **Clear Keep**. The checkbox in the selection bar selects all matching items across pages in expanded groups. To clear all remembered choices for currently expired items, clear other filters, choose **Show kept only**, select all and choose **Clear Keep**.
+
+On **Pantry → Expired**, choose **Undo** once per bulk change, newest first. If you go too far, choose **Redo** to reapply the last change you undid. Repeat to step forward in the original order. The panel shows what each button will do and how many steps are available.
+
+Choose **Preview** beside either button to review the items that will gain or lose Keep status. The list includes items hidden by filters or pagination and skips items whose status was already correct in the original selection. Compare quantities, locations and use-by dates to tell similar items apart.
+
+Every new step starts with all items checked. Uncheck any items to leave unchanged, or use **Select all** to clear or restore the whole selection. Each Undo and Redo preview saves its own choices, even when nothing is checked. Wait for **Selection saved** before switching devices. Reopen the preview on the same shopping profile to continue. **Cancel** closes the preview and keeps your saved choices without applying them.
+
+Choose **Undo** or **Redo** in the preview to apply only the checked items. When you have unchecked any items, the button outside the preview opens it for review. With all items checked, you can still apply the whole step directly. If a different device updates the selection, review the updated checkboxes before applying. A failed save offers **Retry** and disables the action until the selection is saved.
+
+Skipped items remain available in the same direction. For example, if you undo Keep on two of three items, the third stays marked Keep and remains available to undo. Redo now offers just the two items you changed. Both resulting steps start with fresh selections. Applying a step updates the affected Keep statuses and open Trash previews without moving inventory.
+
+On **Pantry → Expired**, the Undo and Redo controls show the time left for the next step. Choose **Keep history** to see every available change in order, including its selected item count, time remaining and local expiration date and time. **Preview** also shows when that change and its saved selection expire.
+
+Bulk Keep and Clear Keep history and saved preview selections sync across devices on the same shopping profile. They expire **30 days after the original bulk change**. Undo, Redo and checkbox edits keep that deadline. If a step expires while you are reviewing it, the preview explains why you can no longer apply it. Expiration leaves the items' current Keep statuses unchanged.
+
+A new bulk change clears the remaining Redo steps. Editing an individual item's Keep status in Pantry or a Trash preview cancels affected history steps. Unrelated steps stay available. All items affected by a step must still be in **Expired** to undo or redo it.
+
 An open assistant checks for changes to the same preview when you return and about every five seconds. If another device or chat changes the selection, the assistant asks you to review it before confirming. Remembering checkboxes never moves anything or extends the 15-minute preview. Ask again for a fresh preview when it expires.
 
 The move leaves **Use Soon** items and food-waste totals unchanged. Use **Open Pantry Trash** to restore items within the period shown in the preview. You can also undo the batch from the conversation when **Undo** is available.

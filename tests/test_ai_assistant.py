@@ -426,7 +426,7 @@ def test_image_and_ticket(chat):
     assert not read(client)["chats"]
 
 
-@pytest.mark.parametrize("scenario", ["main", "trash", "keeps"])
+@pytest.mark.parametrize("scenario", ["main", "trash", "keeps", "bulk-keeps"])
 def test_assistant_browser(chat, firebase_web_config_stub, scenario):
     client, calls = chat
     seed_pantry(client, date.today(), [
@@ -453,7 +453,7 @@ def test_assistant_browser(chat, firebase_web_config_stub, scenario):
         "scenario": scenario,
     }, timeout=300)
     assert result["errors"] == [], result["errors"][:3]
-    if scenario in {"trash", "keeps"}:
+    if scenario in {"trash", "keeps", "bulk-keeps"}:
         assert not calls
     else:
         assert any(call["text"] == "Plan dinners and shop" for call in calls)
@@ -729,6 +729,466 @@ def test_pantry_keeps_sync_with_current_and_future_reviews(chat):
     assert decide(client, turn, "cancel").json["ok"]
     assert send(client, command)["turns"][-1]["selection"]["selected"] == [1]
     assert not client.get("/sections/pantry?view=items").json["trash"] and not calls
+
+
+def test_bulk_keeps_update_each_open_review_once_and_leave_other_batches_alone(chat):
+    client, calls = chat
+    seed_pantry(client, date(2026,5,4), [
+        dict(id=key, ingredient_name="Milk", expiration_date="2026-04-30") for key in "abcd"])
+    url = BASE + "/trash-keeps"
+    inventory = client.get("/sections/pantry?view=items").json
+    scope = dict(profile=read(client)["revision"], revision=inventory["revision"])
+    reviews = [send(client, "Trash all expired items") for _ in range(2)]
+
+    def change(ids, keep, expected, version, selected):
+        response = client.post(url, headers=HEADERS, json=dict(scope, ids=ids, keep=keep))
+        assert response.status_code == 200, response.data
+        assert response.json["kept"] == expected
+        for review in reviews:
+            turn = read(client, review["chat"])["turns"][-1]
+            assert turn["selection"] == dict(version=version, selected=selected)
+
+    change(["c", "a"], True, ["a", "c"], 1, [1,3])
+    change(["a", "c"], True, ["a", "c"], 1, [1,3])
+    change(["b", "c"], True, ["a", "b", "c"], 2, [3])
+    change(["a", "c", "d"], False, ["b"], 3, [0,2,3])
+    assert decide(client, reviews[0]["turns"][-1], selection_version=0).status_code == 409
+    assert send(client, "Trash all expired items")["turns"][-1]["selection"]["selected"] == [0,2,3]
+    # Overlapping batches must rewind one step at a time, including both open previews.
+    latest = client.get(url, headers=HEADERS).json
+    for depth, expected, selected in [(3, ["a","b","c"], [3]), (2, ["a","c"], [1,3]), (1, [], [0,1,2,3])]:
+        undo = latest["undo"]
+        assert undo["available"] == depth
+        assert undo["ids"] == sorted(set(latest["kept"]) ^ set(expected))
+        assert latest["revision"] == inventory["revision"]
+        request = dict(scope, undo=undo["token"])
+        latest = client.post(url, headers=HEADERS, json=request).json
+        assert latest["kept"] == expected
+        assert client.post(url, headers=HEADERS, json=request).status_code == 409
+        for review in reviews:
+            assert read(client, review["chat"])["turns"][-1]["selection"] == dict(version=7-depth, selected=selected)
+    assert "undo" not in latest
+    for depth, expected, selected in [(3, ["a","c"], [1,3]), (2, ["a","b","c"], [3]), (1, ["b"], [0,2,3])]:
+        redo = latest["redo"]
+        assert redo["available"] == depth
+        assert redo["ids"] == sorted(set(latest["kept"]) ^ set(expected))
+        assert latest["revision"] == inventory["revision"]
+        request = dict(scope, redo=redo["token"])
+        latest = client.post(url, headers=HEADERS, json=request).json
+        assert latest["kept"] == expected and latest["undo"]["available"] == 4-depth
+        assert client.post(url, headers=HEADERS, json=request).status_code == 409
+        for review in reviews:
+            assert read(client, review["chat"])["turns"][-1]["selection"] == dict(version=10-depth, selected=selected)
+    assert "redo" not in latest
+    assert decide(client, reviews[0]["turns"][-1], selected=[0,2,3], selection_version=3).status_code == 409
+    current = client.get("/sections/pantry?view=items").json
+    assert current["revision"] == inventory["revision"] and not current["trash"] and not calls
+
+
+@pytest.mark.parametrize("keep", [True, False])
+def test_bulk_keep_undo_restores_only_changed_batches_and_syncs_previews(chat, keep):
+    client, calls = chat
+    seed_pantry(client, date(2026,5,4), [
+        dict(id=key, ingredient_name="Milk", expiration_date="2026-04-30") for key in "abcd"])
+    url = BASE + "/trash-keeps"
+    inventory = client.get("/sections/pantry?view=items").json
+    scope = dict(profile=read(client)["revision"], revision=inventory["revision"])
+
+    def write(**change):
+        return client.post(url, headers=HEADERS, json=dict(scope, **change))
+
+    before = ["a"] if keep else ["a","b"]
+    earlier = write(ids=before, keep=True).json["undo"]
+    state = send(client, "Trash all expired items")
+    result = write(ids=["a","b","c"], keep=keep).json
+    undo = result["undo"]
+    assert undo["keep"] is keep and undo["count"] == result["changed"] == 2
+    assert undo["ids"] == (["b","c"] if keep else ["a","b"])
+    assert result["kept"] == (["a","b","c"] if keep else [])
+    turn = read(client, state["chat"])["turns"][-1]
+    # An unrelated edit must survive both steps, even across devices.
+    assert write(id="d", keep=True).json["undo"] == undo
+    phone = client.application.test_client()
+    with phone.session_transaction() as session:
+        session["user_id"] = "user-a"
+        session["admin_csrf"] = "second-device"
+    headers = {**HEADERS, "X-CSRF-Token":"second-device"}
+    phone.set_cookie("ai_pantry_local_date", "2026-05-04")
+    assert phone.get(url, headers=headers).json["undo"] == undo
+    restored = phone.post(url, headers=headers, json=dict(scope, undo=undo["token"]))
+    redo = restored.json["redo"]
+    assert restored.json == dict(scope, kept=before+["d"], undo=earlier, redo=redo)
+    assert redo["ids"] == undo["ids"]
+    assert redo["keep"] is keep and redo["count"] == 2 and redo["available"] == 1
+    assert client.get(url, headers=HEADERS).json["redo"] == redo
+    assert write(undo=undo["token"]).status_code == 409
+    selection = read(client, state["chat"])["turns"][-1]["selection"]
+    assert selection["selected"] == ([1,2] if keep else [2])
+    assert selection["version"] == turn["selection"]["version"] + 2
+    assert decide(client, turn, selected=turn["selection"]["selected"],
+                  selection_version=turn["selection"]["version"]).status_code == 409
+    assert send(client, "Trash all expired items")["turns"][-1]["selection"]["selected"] == selection["selected"]
+    reverted = write(undo=earlier["token"]).json
+    assert reverted["kept"] == ["d"] and "undo" not in reverted and reverted["redo"]["available"] == 2
+    assert write(redo=redo["token"]).status_code == 409
+    assert write(redo=reverted["redo"]["token"]).json["kept"] == before+["d"]
+    reapplied = phone.post(url, headers=headers, json=dict(scope, redo=redo["token"])).json
+    assert reapplied["kept"] == result["kept"]+["d"] and "redo" not in reapplied
+    assert write(undo=undo["token"]).status_code == 409
+    assert client.get("/sections/pantry?view=items").json["revision"] == inventory["revision"] and not calls
+
+
+@pytest.mark.parametrize("keep", [True, False])
+def test_partial_keep_history_tracks_both_halves_and_open_trash_reviews(chat, keep):
+    client, calls = chat
+    seed_pantry(client, date(2026,5,4), [
+        dict(id=key, ingredient_name="Milk", expiration_date="2026-04-30") for key in "abcd"])
+    url = BASE + "/trash-keeps"
+    scope = dict(profile=read(client)["revision"], revision=client.get("/sections/pantry?view=items").json["revision"])
+
+    def write(**change):
+        return client.post(url, headers=HEADERS, json=dict(scope, **change))
+
+    if not keep:
+        for key in "abc":
+            write(id=key, keep=True)
+    first = write(ids=list("abc"), keep=keep).json
+    token = first["undo"]["token"]
+    state = send(client, "Trash all expired items")
+    starting_version = state["turns"][-1]["selection"]["version"]
+    for invalid in [[], None, "a", ["a","a"], ["a",0], ["a","d"], ["a","missing"]]:
+        assert write(undo=token, ids=invalid).status_code == 400
+    assert write(undo=token, ids=["a"], revision="stale").status_code == 409
+    assert write(undo=token, id="b").status_code == 400
+    snapshot = client.get(url, headers=HEADERS).json
+    assert snapshot["undo"] == first["undo"] and snapshot["kept"] == first["kept"]
+
+    partial = write(undo=token, ids=["c","a"]).json
+    assert partial["kept"] == (["b"] if keep else ["a","c"])
+    assert partial["undo"]["ids"] == ["b"] and partial["redo"]["ids"] == ["a","c"]
+    assert write(undo=token).status_code == 409
+    assert partial == dict(client.get(url, headers=HEADERS).json, changed=2)
+    selection = read(client, state["chat"])["turns"][-1]["selection"]
+    assert selection["version"] == starting_version + 1
+    assert selection["selected"] == ([0,2,3] if keep else [1,3])
+
+    redo = partial["redo"]["token"]
+    assert write(redo=redo, ids=["b"]).status_code == 400
+    result = write(redo=redo, ids=["c"]).json
+    assert result["kept"] == (["b","c"] if keep else ["a"])
+    assert result["undo"]["ids"] == ["c"] and result["redo"]["ids"] == ["a"]
+    assert write(redo=redo, ids=["a"]).status_code == 409
+    selection = read(client, state["chat"])["turns"][-1]["selection"]
+    assert selection["version"] == starting_version + 2
+    assert selection["selected"] == ([0,3] if keep else [1,2,3])
+
+    # Cross back over both splits. Each inverse applies only the last moved subset.
+    for direction, key in [("undo","c"), ("undo","b"), ("redo","b"), ("redo","c"), ("redo","a")]:
+        step = result[direction]
+        assert step["ids"] == [key] and step["count"] == 1 and step["keep"] is keep
+        result = write(**{direction:step["token"]}).json
+    assert result["kept"] == first["kept"] and "redo" not in result
+    inventory = client.get("/sections/pantry?view=items").json
+    assert inventory["revision"] == scope["revision"] and not inventory["trash"] and not calls
+
+
+@pytest.mark.parametrize("direction", ["undo", "redo"])
+def test_keep_preview_sync_is_scoped_versioned_and_never_applies_changes(chat, direction, monkeypatch):
+    from PushShoppingList.routes import assistant_routes as routes
+
+    client, calls = chat
+    seed_pantry(client, date(2026,5,4), [
+        dict(id=key, ingredient_name="Milk", expiration_date="2026-04-30") for key in "abc"])
+    url = BASE + "/trash-keeps"
+    preview = url + "/preview"
+    scope = dict(profile=read(client)["revision"], revision=client.get("/sections/pantry?view=items").json["revision"])
+    state = client.post(url, headers=HEADERS, json=dict(scope, ids=["a","b"], keep=True)).json
+    if direction == "redo":
+        state = client.post(url, headers=HEADERS, json=dict(scope, undo=state["undo"]["token"])).json
+    step = state[direction]
+    assert step["selection"] == dict(version=0, selected=["a","b"])
+    trash = send(client, "Trash all expired items")
+    phone = client.application.test_client()
+    with phone.session_transaction() as session:
+        session["user_id"] = "user-a"
+        session["admin_csrf"] = "phone"
+    phone.set_cookie("ai_pantry_local_date", "2026-05-04")
+    headers = {**HEADERS, "X-CSRF-Token":"phone"}
+    choice = {**scope, direction:step["token"], "selection_version":0, "ids":["b"]}
+    assert client.post(preview, json=choice).status_code == 403
+    for bad in [dict(ids=["c"]), dict(ids=["a","a"]), dict(ids="a"), dict(selection_version=False),
+                dict(keep=True), dict(redo="other",undo="other")]:
+        assert client.post(preview, headers=HEADERS, json={**choice, **bad}).status_code == 400
+    for bad in [dict(profile="other"), dict(revision="old"), {direction:"missing"}]:
+        assert client.post(preview, headers=HEADERS, json={**choice, **bad}).status_code == 409
+    saved = client.post(preview, headers=HEADERS, json=choice).json["selection"]
+    assert saved == dict(version=1, selected=["b"])
+    current = phone.get(url, headers=headers).json
+    assert current[direction] == dict(step, selection=saved) and current["kept"] == state["kept"]
+    # No stale save, stale confirmation or unversioned one-click action may bypass a selection.
+    for endpoint, body in [(preview,dict(choice,ids=[])), (url,choice), (url,{**scope,direction:step["token"]}),
+                           (url,dict(choice,selection_version=1,ids=["a"]))]:
+        conflict = phone.post(endpoint, headers=headers, json=body)
+        assert conflict.status_code == 409 and conflict.json["selection"] == saved
+    cleared = phone.post(preview, headers=headers, json=dict(choice, selection_version=1, ids=[])).json["selection"]
+    assert cleared == dict(version=2, selected=[])
+    assert client.get(url, headers=HEADERS).json[direction]["selection"] == cleared
+    assert client.post(url, headers=HEADERS, json=dict(choice, selection_version=2, ids=[])).status_code == 400
+    assert read(client, trash["chat"])["turns"][-1]["selection"] == trash["turns"][-1]["selection"]
+    saved = client.post(preview, headers=HEADERS, json=dict(choice, selection_version=2)).json["selection"]
+    result = phone.post(url, headers=headers, json=dict(choice, selection_version=saved["version"])).json
+    assert result["kept"] == (["a"] if direction == "undo" else ["b"])
+    opposite = "redo" if direction == "undo" else "undo"
+    assert result[direction]["selection"] == dict(version=0, selected=["a"])
+    assert result[opposite]["selection"] == dict(version=0, selected=["b"])
+    assert client.post(preview, headers=HEADERS, json=choice).status_code == 409
+    monkeypatch.setattr(routes, "KEEP_UNDO_SECONDS", -1)
+    assert client.post(preview, headers=HEADERS, json={**choice,direction:result[direction]["token"],"ids":[]}).status_code == 409
+    assert client.get("/sections/pantry?view=items").json["revision"] == scope["revision"] and not calls
+
+
+def test_keep_history_and_saved_selections_last_30_days_from_bulk_change(chat, monkeypatch):
+    from types import SimpleNamespace
+    from PushShoppingList.routes import assistant_routes as routes
+
+    client, _ = chat
+    seed_pantry(client, date(2026,5,4), [
+        dict(id=key, ingredient_name="Milk", expiration_date="2026-04-30") for key in "abcd"])
+    url = BASE + "/trash-keeps"
+    scope = dict(profile=read(client)["revision"], revision=client.get("/sections/pantry?view=items").json["revision"])
+    started = now = routes.time.time()
+    monkeypatch.setattr(routes, "time", SimpleNamespace(time=lambda: now))
+    bulk = client.post(url, headers=HEADERS, json=dict(scope, ids=list("abcd"), keep=True)).json
+    now += 60
+    split = client.post(url, headers=HEADERS, json=dict(scope, undo=bulk["undo"]["token"], ids=["a","b"])).json
+    choices = {"undo":["c"], "redo":["b"]}
+    for direction, ids in choices.items():
+        body = {**scope, direction:split[direction]["token"], "ids":ids, "selection_version":0}
+        assert client.post(url + "/preview", headers=HEADERS, json=body).status_code == 200
+
+    now = started + timedelta(days=30).total_seconds() - 1
+    current = client.get(url, headers=HEADERS).json
+    for direction, ids in choices.items():
+        assert current[direction]["expires_at"] == bulk["undo"]["expires_at"] == now + 1
+        assert current[direction]["selection"] == dict(version=1, selected=ids)
+    # A late save must neither prune the other step nor reset the original deadline.
+    edit = dict(scope, redo=current["redo"]["token"], ids=[], selection_version=1)
+    assert client.post(url + "/preview", headers=HEADERS, json=edit).status_code == 200
+    assert client.get(url, headers=HEADERS).json["undo"] == current["undo"]
+    now += 1
+    assert client.get(url, headers=HEADERS).json == dict(profile=scope["profile"], kept=["c","d"])
+    assert client.post(url + "/preview", headers=HEADERS, json=edit).status_code == 409
+
+
+def test_bulk_keep_undo_rejects_stale_actions_and_newer_edits(chat, monkeypatch):
+    from PushShoppingList.routes import assistant_routes
+
+    client, _ = chat
+    seed_pantry(client, date(2026,5,4), [
+        dict(id=key, ingredient_name="Milk", expiration_date="2026-04-30") for key in "abc"])
+    url = BASE + "/trash-keeps"
+    scope = dict(profile=read(client)["revision"], revision=client.get("/sections/pantry?view=items").json["revision"])
+
+    def write(**changes):
+        return client.post(url, headers=HEADERS, json={**scope, **changes})
+
+    first = write(ids=["a","b"], keep=True).json["undo"]["token"]
+    assert write(undo=first, keep=True, ids=["c"]).status_code == 400
+    assert write(undo=first, profile="other").status_code == 409
+    assert write(undo=first, revision="stale").status_code == 409
+    assert write(undo="unknown").status_code == 409
+    assert write(ids=["a","b"], keep=True).json["undo"]["token"] == first
+    second = write(ids=["c"], keep=True).json["undo"]["token"]
+    assert write(undo=first).status_code == 409
+    state = send(client, "Trash all expired items")
+    save_trash_choices(client, state, [2])
+    assert client.get(url, headers=HEADERS).json["undo"]["token"] == first
+    write(id="c", keep=True)
+    assert write(undo=second).status_code == 409
+    third = write(ids=["a","b"], keep=False).json["undo"]["token"]
+    monkeypatch.setattr(assistant_routes, "KEEP_UNDO_SECONDS", -1)
+    assert write(undo=third).status_code == 409
+    assert client.get(url, headers=HEADERS).json == dict(profile=scope["profile"], kept=["c"])
+
+
+def test_keep_undo_preserves_independent_history_after_manual_edits(chat):
+    client, _ = chat
+    seed_pantry(client, date(2026,5,4), [
+        dict(id=key, ingredient_name="Milk", expiration_date="2026-04-30") for key in "abcd"])
+    url = BASE + "/trash-keeps"
+    scope = dict(profile=read(client)["revision"], revision=client.get("/sections/pantry?view=items").json["revision"])
+
+    def write(**changes):
+        return client.post(url, headers=HEADERS, json=dict(scope, **changes)).json
+
+    independent = write(ids=["d"], keep=True)["undo"]
+    write(ids=["a","b","c"], keep=True)
+    write(ids=["a","b"], keep=False)
+    # The latest operation is now invalid. Undoing its predecessor would also
+    # overwrite a manual choice, even after the user returns to the same state.
+    write(id="a", keep=True)
+    assert write(id="a", keep=False)["undo"] == independent
+    assert write(undo=independent["token"])["kept"] == ["c"]
+
+
+def test_missing_expired_batch_skips_affected_undos_but_keeps_independent_changes(chat):
+    client, _ = chat
+    today = date(2026,5,4)
+    batches = [dict(id=key, ingredient_name="Milk", expiration_date="2026-04-30") for key in "abcd"]
+    seed_pantry(client, today, batches)
+    url = BASE + "/trash-keeps"
+    scope = dict(profile=read(client)["revision"], revision=client.get("/sections/pantry?view=items").json["revision"])
+
+    def write(**changes):
+        return client.post(url, headers=HEADERS, json=dict(scope, **changes))
+
+    first = write(ids=["d"], keep=True).json["undo"]
+    write(ids=["a","b","c"], keep=True)
+    latest = write(ids=["b","c"], keep=False).json["undo"]
+    assert latest["available"] == 3
+    batches[1]["expiration_date"] = "2026-06-01"
+    seed_pantry(client, today, batches)
+    scope["revision"] = client.get("/sections/pantry?view=items").json["revision"]
+    preview = client.get(url, headers=HEADERS).json
+    assert preview["undo"] == first and first["ids"] == ["d"]
+    assert preview["revision"] == scope["revision"]
+    assert write(undo=latest["token"]).status_code == 409
+    restored = write(undo=first["token"]).json
+    assert restored["kept"] == ["a"] and "undo" not in restored and restored["redo"]["available"] == 1
+    assert write(redo=restored["redo"]["token"]).json["kept"] == ["a","d"]
+
+
+@pytest.mark.parametrize("primary_key", ["profile", "token"])
+def test_keep_history_migrates_previous_undo_and_expires_each_step_separately(chat, monkeypatch, primary_key):
+    import sqlite3
+    from types import SimpleNamespace
+    from PushShoppingList.routes import assistant_routes as routes
+
+    client, _ = chat
+    seed_pantry(client, date(2026,5,4), [
+        dict(id=key, ingredient_name="Milk", expiration_date="2026-04-30") for key in "ab"])
+    url = BASE + "/trash-keeps"
+    scope = dict(profile=read(client)["revision"], revision=client.get("/sections/pantry?view=items").json["revision"])
+    now = routes.time.time()
+    # Recreate each pre-Redo schema in the isolated test account.
+    with client.application.test_request_context("/"):
+        session["user_id"] = "user-a"
+        path = routes.storage_service.workspace_data_root() / ".assistant.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute("DROP TABLE trash_keep_undo")
+        db.execute(f"""CREATE TABLE trash_keep_undo(profile TEXT NOT NULL, token TEXT NOT NULL,
+                      created REAL NOT NULL, kept INTEGER NOT NULL, batch_ids TEXT NOT NULL,
+                      PRIMARY KEY({primary_key}))""")
+        db.execute("INSERT INTO trash_exclusions VALUES(?,?)", (scope["profile"], "a"))
+        db.execute("INSERT INTO trash_keep_undo VALUES(?,?,?,?,?)",
+                   (scope["profile"], "legacy", now-20, 1, '["a"]'))
+    db.close()
+    monkeypatch.setattr(routes, "time", SimpleNamespace(time=lambda: now))
+    assert client.get(url, headers=HEADERS).json["undo"]["token"] == "legacy"
+    latest = client.post(url, headers=HEADERS, json=dict(scope, ids=["b"], keep=True)).json["undo"]
+    assert latest["available"] == 2
+    assert latest["expires_at"] == now + routes.KEEP_UNDO_SECONDS
+    assert latest["later"] == [dict(keep=True, count=1, selected_count=1, expires_at=latest["expires_at"] - 20)]
+    now += routes.KEEP_UNDO_SECONDS - 10
+    remaining = client.get(url, headers=HEADERS).json["undo"]
+    assert remaining["available"] == 1 and not remaining["later"]
+    result = client.post(url, headers=HEADERS, json=dict(scope, undo=latest["token"])).json
+    assert result["kept"] == ["a"] and "undo" not in result and result["redo"]["available"] == 1
+    now += 11
+    assert client.post(url, headers=HEADERS, json=dict(scope, redo=result["redo"]["token"])).status_code == 409
+    assert client.get(url, headers=HEADERS).json == dict(profile=scope["profile"], kept=["a"])
+
+
+def test_existing_redos_keep_order_and_split_steps_share_the_original_deadline(chat, monkeypatch):
+    import sqlite3
+    from types import SimpleNamespace
+    from PushShoppingList.routes import assistant_routes as routes
+
+    client, _ = chat
+    seed_pantry(client, date(2026,5,4), [
+        dict(id=key, ingredient_name="Milk", expiration_date="2026-04-30") for key in "abc"])
+    url = BASE + "/trash-keeps"
+    scope = dict(profile=read(client)["revision"], revision=client.get("/sections/pantry?view=items").json["revision"])
+    now = routes.time.time()
+    with client.application.test_request_context("/"):
+        session["user_id"] = "user-a"
+        path = routes.storage_service.workspace_data_root() / ".assistant.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute("DROP TABLE trash_keep_undo")
+        db.execute("""CREATE TABLE trash_keep_undo(profile TEXT,token TEXT PRIMARY KEY,
+                      created REAL,kept INTEGER,batch_ids TEXT,undone INTEGER)""")
+        db.executemany("INSERT INTO trash_keep_undo VALUES(?,?,?,1,?,1)", [
+            (scope["profile"], "older", now-20, '["a","b"]'),
+            (scope["profile"], "newer", now-10, '["c"]'),
+        ])
+    db.close()
+    monkeypatch.setattr(routes, "time", SimpleNamespace(time=lambda: now))
+    assert client.get(url, headers=HEADERS).json["redo"]["token"] == "older"
+    result = client.post(url, headers=HEADERS, json=dict(scope, redo="older", ids=["b"])).json
+    assert result["undo"]["ids"] == ["b"] and result["redo"]["ids"] == ["a"]
+    assert result["redo"]["available"] == 2
+    assert result["undo"]["expires_at"] == result["redo"]["expires_at"] == now - 20 + routes.KEEP_UNDO_SECONDS
+    assert result["redo"]["later"] == [dict(keep=True, count=1, selected_count=1,
+                                           expires_at=now - 10 + routes.KEEP_UNDO_SECONDS)]
+    now += routes.KEEP_UNDO_SECONDS - 15
+    remaining = client.get(url, headers=HEADERS).json
+    assert remaining["kept"] == ["b"] and "undo" not in remaining
+    assert remaining["redo"]["token"] == "newer" and remaining["redo"]["available"] == 1
+
+
+def test_bulk_keep_redo_guards_manual_edits_and_new_branches(chat):
+    client, _ = chat
+    seed_pantry(client, date(2026,5,4), [
+        dict(id=key, ingredient_name="Milk", expiration_date="2026-04-30") for key in "abcd"])
+    url = BASE + "/trash-keeps"
+    scope = dict(profile=read(client)["revision"], revision=client.get("/sections/pantry?view=items").json["revision"])
+
+    def write(**changes):
+        return client.post(url, headers=HEADERS, json={**scope, **changes})
+
+    one = write(ids=["a","b"], keep=True).json["undo"]
+    two = write(ids=["c"], keep=True).json["undo"]
+    write(undo=two["token"])
+    redo = write(undo=one["token"]).json["redo"]
+    token = redo["token"]
+    for invalid in [dict(redo=True), dict(redo=""), dict(redo=token, undo=token),
+                    dict(redo=token, ids=["c"], keep=True)]:
+        assert write(**invalid).status_code == 400
+    assert write(redo=token, profile="other").status_code == 409
+    assert write(redo=token, revision="stale").status_code == 409
+    assert write(redo="missing").status_code == 409
+    assert write(ids=["d"], keep=False).json["redo"] == redo
+    # An assistant checkbox edit cancels the overlapping Redo and preserves the independent one.
+    state = send(client, "Trash all expired items")
+    save_trash_choices(client, state, [1,2,3])
+    assert write(redo=token).status_code == 409
+    remaining = client.get(url, headers=HEADERS).json["redo"]
+    assert remaining["available"] == 1 and remaining["count"] == 1
+    result = write(ids=["d"], keep=True).json
+    assert result["kept"] == ["a","d"] and "redo" not in result
+    assert write(redo=remaining["token"]).status_code == 409
+    current = client.get(url, headers=HEADERS).json
+    assert current == dict(scope, kept=["a","d"], undo=result["undo"])
+
+
+def test_bulk_keeps_validate_every_item_before_saving(chat):
+    client, _ = chat
+    seed_pantry(client, date(2026,5,4), [
+        dict(id="a", ingredient_name="Milk", expiration_date="2026-04-30"),
+        dict(id="b", ingredient_name="Bread", expiration_date="2026-04-30"),
+        dict(id="c", ingredient_name="Eggs", expiration_date="2026-05-05")])
+    url = BASE + "/trash-keeps"
+    body = dict(profile=read(client)["revision"], revision=client.get("/sections/pantry?view=items").json["revision"],
+                ids=["a","b"], keep=True)
+    for ids in [None, "a", [], ["a", "a"], ["a", ""], ["b", {}], [False]]:
+        assert client.post(url, headers=HEADERS, json=dict(body, ids=ids)).status_code == 400
+    assert client.post(url, headers=HEADERS, json=dict(body, id="a")).status_code == 400
+    for invalid in [dict(ids=["b","c"]), dict(ids=["a","missing"]), dict(profile="other"), dict(revision="stale")]:
+        assert client.post(url, headers=HEADERS, json={**body, **invalid}).status_code == 409
+    assert client.get(url, headers=HEADERS).json["kept"] == []
+    assert client.post(url, headers=HEADERS, json=body).json["kept"] == ["a","b"]
+    assert client.post(url, headers=HEADERS, json=dict(body, ids=["a","c"], keep=False)).status_code == 409
+    assert client.get(url, headers=HEADERS).json["kept"] == ["a","b"]
 
 
 def test_pantry_keeps_reject_stale_or_ineligible_edits_and_scope_to_profile(chat, monkeypatch):

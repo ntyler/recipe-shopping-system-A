@@ -357,6 +357,9 @@
             cookbookRestaurantChoices(picker, restaurantUI, source, {
                 quick:true, menu:true, select:item => save(item.id),
             });
+            picker.append(button("AI Restaurant Menu Studio", () => {
+                location.assign("/cookbooks/" + encodeURIComponent(book.id) + "/menu-builder");
+            }));
             if (source.menu) picker.append(button("View linked menu", () => {
                 close();
                 go(book, "menu");
@@ -1000,6 +1003,7 @@
         const links = menu.querySelector(".cb-menu-links");
         if (data.menuRows && !data.links.length) links.append(element("strong", data.book.menuName));
         for (const link of data.links) links.append(externalLink(link.name, link.url));
+        links.append(externalLink("AI Restaurant Menu Studio", "/cookbooks/" + encodeURIComponent(current.id) + "/menu-builder"));
         links.hidden = !links.childElementCount;
 
         const sections = new Map(data.sections.map(name => [name, []]));

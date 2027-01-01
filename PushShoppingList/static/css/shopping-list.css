@@ -137,7 +137,7 @@ body.compact-mode #shoppingViewsSection .sl-results .sl-block { padding-block:4p
     #shoppingViewsSection #storeView .row { display:flex; flex-flow:row wrap; }
     #shoppingViewsSection #storeView .item { flex:1 1 160px; }
     #shoppingViewsSection #storeView .item-row-tools { width:auto; max-width:100%; flex:0 1 auto; margin:0 0 0 auto; }
-    #shoppingViewsSection .sl-results .sl-prices { min-width:0; }
+    #shoppingViewsSection .sl-results .sl-prices { min-width:0; justify-content:flex-end; }
 }
 #shoppingViewsSection .sl-results .sl-block + .sl-block,
 #shoppingViewsSection .sl-results .st-members .row { border-top:var(--shop-line); }
@@ -159,6 +159,18 @@ body.compact-mode #shoppingViewsSection .sl-results .sl-block { padding-block:4p
 #shoppingViewsSection .sl-prices:empty, #shoppingViewsSection .sl-products:empty { display:none; }
 #shoppingViewsSection .sl-prices :is(.item-store-price-panel,.item-store-price-grid) { margin:0; max-width:100%; }
 #shoppingViewsSection .sl-prices .item-store-price-header { background:var(--shop-control-bg); color:var(--app-text); border-color:var(--app-border); }
+/* With four or more stores, let a loaded logo stand for the column heading.
+   The button keeps its full accessible name and tooltip. */
+#shoppingViewsSection .sl-prices .item-store-price-grid:has(> .item-store-price-header:nth-child(4)) {
+    grid-template-columns:repeat(var(--store-price-count), minmax(64px, 1fr));
+    & .item-store-price-header { padding:3px; }
+    & store-logo { width:38px; height:24px; margin:0; }
+    & store-logo:has(img) + span, & store-logo:not(:has(img)) { display:none; }
+    @media (max-width:760px) {
+        grid-template-columns:repeat(var(--store-price-count), minmax(46px, 1fr));
+        & .item-store-price-cell { padding-inline:3px; }
+    }
+}
 #shoppingViewsSection .sl-prices .item-store-price-cell:not(.cheapest,.selected) { background:none; color:var(--app-text); border-color:var(--app-border); }
 #shoppingViewsSection .sl-prices .item-store-price-cell:not(.cheapest) .item-store-price-empty { color:var(--app-muted); }
 #shoppingViewsSection .recipe-view-card, #shoppingViewsSection .recipe-view-card .row {

@@ -225,7 +225,7 @@ def test_menu_workflow_static_hooks_are_present():
     assert 'id="enterRecipeLinks"' in entry_template
     assert "menuImportUrlPreviewForm" in entry_template
     assert "menuMediaPreviewForm" in entry_template
-    assert 'form="customMenuBuilderImportForm">Open Menu Builder' in pages
+    assert 'form="customMenuBuilderImportForm">AI Restaurant Menu Studio' in pages
     assert "selected_cookbook_menu_builder_route" in entry_template
     assert 'id="customMenuBuilderImportForm"' in entry_template
     assert 'onsubmit="prepareImportCookbookDestination()"' in entry_template
@@ -234,12 +234,12 @@ def test_menu_workflow_static_hooks_are_present():
     assert "background: #155999" in app_css
     assert "Custom Restaurant Menu Builder" not in cookbooks_template
     assert "cookbook-menu-builder-launcher" not in cookbooks_template
-    assert "Create a restaurant-style menu from this cookbook." in cookbook_builder_template
-    assert "Back to Enter Recipe Links" in cookbook_builder_template
-    assert "#enterRecipeLinks" in cookbook_builder_template
-    assert "Select Cookbook" in cookbook_builder_template
+    assert "How would you like to create your menu?" in cookbook_builder_template
+    assert "Recreate the original" in cookbook_builder_template
+    assert "Design a new menu" in cookbook_builder_template
+    assert "Surprise me" in cookbook_builder_template
     assert 'name="cookbook_id"' in cookbook_builder_template
-    assert "Use Cookbook" in cookbook_builder_template
+    assert "Menu designer" in cookbook_builder_template
     assert '{% extends "layouts/app_layout.html" %}' in cookbook_builder_template
     assert '{% set app_html_class = "menu-builder-document" %}' in cookbook_builder_template
     assert '{% set app_active_nav_item = "cookbooks" %}' in cookbook_builder_template
@@ -247,7 +247,7 @@ def test_menu_workflow_static_hooks_are_present():
     assert ".menu-builder-page {\n    min-height: 100vh" not in menu_builder_css
     assert "width: 100%;" in menu_builder_css
     assert '"menus/cookbook_menu_pdf_log_page.html"' in routes
-    assert "Create Restaurant Menu Page" in cookbook_builder_template
+    assert "Export PDF" in cookbook_builder_template
     assert '{% extends "layouts/app_layout.html" %}' in preview_template
     assert '{% set app_active_nav_item = "menus" %}' in preview_template
     assert "Review Menu Items Before Recipe Generation" in preview_template
@@ -385,13 +385,13 @@ def test_cookbook_menu_builder_route_loads_selected_cookbook(monkeypatch, tmp_pa
 
     body = response.get_data(as_text=True)
     assert response.status_code == 200
-    assert "Custom Restaurant Menu Builder" in body
-    assert "Vel Asian Cuisine" in body
-    assert "Cookbook" in body
-    assert "Recipes" in body
+    assert "AI Restaurant Menu Studio" in body
+    assert "Start with the 2 recipes in Vel Asian Cuisine." in body
+    assert "Recreate the original" in body
+    assert "Use 2 saved menu items" in body
     assert "Spring Roll" in body
     assert "Mango Salad" in body
-    assert "Menu Section" in body
+    assert "Choose Menu Source Content" not in body
 
 
 def test_cookbook_menu_builder_entry_selects_cookbook_inside_builder(monkeypatch, tmp_path):
@@ -405,9 +405,9 @@ def test_cookbook_menu_builder_entry_selects_cookbook_inside_builder(monkeypatch
 
     body = response.get_data(as_text=True)
     assert response.status_code == 200
-    assert "Custom Restaurant Menu Builder" in body
-    assert "Select Cookbook" in body
-    assert "Use Cookbook" in body
+    assert "AI Restaurant Menu Studio" in body
+    assert "Select a cookbook" in body
+    assert "Continue" in body
     assert "Vel Asian Cuisine" in body
     assert "Spring Roll" not in body
     assert "Create Restaurant Menu Page" not in body

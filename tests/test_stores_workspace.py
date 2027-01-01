@@ -111,7 +111,8 @@ def run_stores_browser(viewer, rules_app, **options):
     assert result["errors"] == []
 
 
-def test_store_scrolling_and_navigation(viewer, rules_app, tmp_path):
+def test_store_scrolling_and_navigation(viewer, rules_app, tmp_path, monkeypatch):
+    monkeypatch.setattr("PushShoppingList.services.store_logo_service.discover", lambda site: b"")
     seed(tmp_path, 1000)
     run_stores_browser(viewer, rules_app)
 

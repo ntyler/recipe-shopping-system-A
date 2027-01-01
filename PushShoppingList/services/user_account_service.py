@@ -173,8 +173,14 @@ NOTIFICATION_PREFERENCE_OPTIONS = (
     ("shopping_list_updated", "Shopping List Updated"),
     ("pantry_expiration_reminders", "Pantry Expiration Reminders"),
     ("budget_alerts", "Budget Alerts"),
+    ("custom_spending", "Custom spending summary"),
+    ("daily_spending", "Daily spending summary"),
     ("weekly_spending", "Weekly spending summary"),
+    ("biweekly_spending", "Biweekly spending summary"),
     ("monthly_spending", "Monthly spending summary"),
+    ("quarterly_spending", "Quarterly spending summary"),
+    ("semiannual_spending", "Semiannual spending summary"),
+    ("yearly_spending", "Yearly spending summary"),
     ("feedback_response", "Feedback Response"),
     ("security_alerts", "Security Alerts"),
 )
@@ -189,7 +195,7 @@ DEFAULT_RECIPE_PDF_PREFERENCES = {
 }
 
 DEFAULT_NOTIFICATION_PREFERENCES = {
-    key: key not in {"budget_alerts", "weekly_spending", "monthly_spending"}
+    key: key != "budget_alerts" and not key.endswith("_spending")
     for key, _label in NOTIFICATION_PREFERENCE_OPTIONS
 }
 SUPPORTED_NOTIFICATION_DEVICES = (
@@ -682,8 +688,14 @@ def public_user(user):
         "ntfy_deep_link": ntfy_deep_link(ntfy_topic),
         "notifications_enabled": notifications_enabled(user),
         "notification_preferences": notification_preferences,
+        "custom_spending_schedule": user.get("custom_spending_schedule"),
+        "daily_spending_schedule": user.get("daily_spending_schedule"),
         "weekly_spending_schedule": user.get("weekly_spending_schedule"),
+        "biweekly_spending_schedule": user.get("biweekly_spending_schedule"),
         "monthly_spending_schedule": user.get("monthly_spending_schedule"),
+        "quarterly_spending_schedule": user.get("quarterly_spending_schedule"),
+        "semiannual_spending_schedule": user.get("semiannual_spending_schedule"),
+        "yearly_spending_schedule": user.get("yearly_spending_schedule"),
         "notification_preference_options": [
             {
                 "key": key,
@@ -2351,6 +2363,12 @@ def update_notification_settings(
     device_info=None,
     weekly_schedule=None,
     monthly_schedule=None,
+    quarterly_schedule=None,
+    yearly_schedule=None,
+    semiannual_schedule=None,
+    biweekly_schedule=None,
+    daily_schedule=None,
+    custom_schedule=None,
 ):
     payload = load_users()
     user = find_user_by_id_in_payload(payload, user_id)
@@ -2359,7 +2377,16 @@ def update_notification_settings(
         return {"ok": False, "errors": ["Sign in again before editing notification settings."]}
 
     from . import spending_summaries as summaries
-    choices = {"weekly_spending": weekly_schedule, "monthly_spending": monthly_schedule}
+    choices = {
+        "custom_spending": custom_schedule,
+        "daily_spending": daily_schedule,
+        "weekly_spending": weekly_schedule,
+        "biweekly_spending": biweekly_schedule,
+        "monthly_spending": monthly_schedule,
+        "quarterly_spending": quarterly_schedule,
+        "semiannual_spending": semiannual_schedule,
+        "yearly_spending": yearly_schedule,
+    }
     was_on = {key: notification_preference_enabled(user, key) for key in choices}
     if enabled is not None and not isinstance(enabled, bool):
         return {"ok": False, "errors": ["Choose whether to enable notifications."]}

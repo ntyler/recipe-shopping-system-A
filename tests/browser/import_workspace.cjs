@@ -33,7 +33,17 @@ const base = process.argv[2];
         return route.continue();
     };
     await page.route("**/*", intercept);
+    const panels = page.locator([
+        ".im-page:visible",
+        ".im-page:visible :is(.im-grid,.im-method,.im-panel,.im-result,.im-preview,.im-progress-choice):visible",
+        "#importSourceSheet[open]",
+        "#extractProgressModalBackdrop [role=dialog]:visible",
+        "#recipeFileLoadingOverlay [role=dialog]:visible",
+    ].join(", "));
     const shot = async name => {
+        const overflow = await panels
+            .evaluateAll(nodes => nodes.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.id || el.className));
+        assert.deepEqual(overflow, [], name + " horizontal overflow: " + overflow.join(", "));
         if (process.env.RULES_QA) await page.screenshot({path: process.env.RULES_QA + "/" + name + ".png"});
     };
     const home = page.locator("#importPage");
@@ -60,12 +70,23 @@ const base = process.argv[2];
         assert.ok(await page.title());
         for (const theme of ["light", "dark"]) {
             await page.evaluate(mode => window.aiPantryTheme.setPreference(mode), theme);
-            for (const [width, height] of [[320,680], [375,812], [390,844], [393,852], [430,932], [768,1024], [1440,900], [1920,1080]]) {
+            for (const [width, height] of [[320,680], [375,812], [390,844], [393,852], [430,932], [768,1024], [1100,800], [1220,800], [1440,900], [1920,1080]]) {
                 await page.setViewportSize({width, height});
                 await shot("import-" + width + "-" + theme);
                 assert.ok(await page.locator("[data-app-content]").evaluate(el => el.scrollWidth <= el.clientWidth), String(width));
                 assert.ok(await home.locator(".im-method").evaluateAll(rows => rows.every(el => el.getBoundingClientRect().height >= 44)));
             }
+        }
+        await home.locator(".im-tips summary").press("Enter");
+        await home.getByRole("link", {name:"Help & Support"}).waitFor();
+        await shot("import-tips");
+        await home.locator(".im-tips summary").press("Enter");
+        for (const row of [home.locator(".im-method").first(), home.locator(".im-result").first()]) {
+            await row.focus();
+            assert.ok(await row.evaluate(el => {
+                const style = getComputedStyle(el);
+                return el.matches(":focus-visible") && style.outlineStyle !== "none" && parseFloat(style.outlineOffset) < 0;
+            }), "Keyboard focus must stay visible inside the clipped panel");
         }
         await page.setViewportSize({width:390, height:844});
         await open("recipeUrlsPage");
@@ -84,6 +105,7 @@ const base = process.argv[2];
         await field.fill("https://example.com/main\nwrong link");
         assert.ok(await start.isDisabled());
         assert.match(await flow.innerText(), /line 2/);
+        await shot("invalid-links");
         await field.fill("https://example.com/main\nhttps://example.com/main\nhttps://example.com/other");
         assert.match(await flow.innerText(), /duplicate skipped/);
         await shot("website");
@@ -93,6 +115,7 @@ const base = process.argv[2];
         await start.click();
         await page.locator("#extractSummary", {hasText:"Test import stopped before processing"}).waitFor();
         assert.equal(uploads.length, 1);
+        await shot("link-progress");
         assert.deepEqual(JSON.parse(uploads[0].body).urls, ["https://example.com/main", "https://example.com/other"]);
         assert.equal(JSON.parse(uploads[0].body).cookbook_id, "test");
         const hideUrls = async () => {
@@ -119,6 +142,7 @@ const base = process.argv[2];
             const before = uploads.length;
             await open(id);
             if (id === "scanRecipePage") {
+                await shot("scan-empty");
                 await flow.locator("[data-import-choose]").click();
                 await shot("sources");
                 await page.keyboard.press("Escape");
@@ -140,6 +164,7 @@ const base = process.argv[2];
             await start.click();
             await page.locator("#recipeFileLoadingOverlay .recipe-qty-progress-close").waitFor();
             await page.waitForFunction(() => !document.querySelector(".im-flow[aria-busy=true]"));
+            if (id === "scanRecipePage") await shot("file-progress");
             assert.equal(uploads.length, before + 1);
             const {pathname, body} = uploads[before];
             assert.equal(pathname, "/api/jobs/doc-photo-import");
@@ -205,10 +230,13 @@ const base = process.argv[2];
         await desktop.route("**/*", intercept);
         await desktop.context().addCookies([{...cookie, url:base}]);
         await desktop.goto(base + "/#generateImagePage");
+        await desktop.locator("#generateImagePage [data-import-choose]").waitFor();
+        if (process.env.RULES_QA) await desktop.screenshot({path: process.env.RULES_QA + "/desktop-photo.png"});
         const chooser = desktop.waitForEvent("filechooser");
         await desktop.locator("#generateImagePage [data-import-choose]").click();
         await (await chooser).setFiles(photo);
         await desktop.locator("#generateImagePage .im-preview img").waitFor();
+        if (process.env.RULES_QA) await desktop.screenshot({path: process.env.RULES_QA + "/desktop-preview.png"});
         assert.equal(await desktop.locator("dialog[open]").count(), 0);
         assert.equal(uploads.length, 6);
         process.stdout.write(JSON.stringify({errors}));

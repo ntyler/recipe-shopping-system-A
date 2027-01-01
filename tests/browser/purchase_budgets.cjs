@@ -36,12 +36,21 @@ const {cookie}=JSON.parse(fs.readFileSync(0,'utf8'));
         };
         const field=name=>dialog.locator('[data-limit="'+name+'"]');
         const balance=name=>spend.locator('[data-budget-name="'+name+'"] b').innerText();
+        const checkFit=async(name)=>{
+            await snap(name);
+            const overflow=await historyPage.evaluate(el=>[el,...el.querySelectorAll(
+                '.ph-spending,.sp-filters,.spb-panel,.spb-meter,.spb-dialog[open],.spb-body,.spb-field,.spb-alert-setting'
+            )].filter(n=>n.scrollWidth>n.clientWidth+1).map(n=>n.className));
+            assert.deepEqual(overflow,[],name+' overflow');
+        };
         const save=async()=>{
             await dialog.locator('[type=submit]').click();
             await dialog.waitFor({state:'hidden'});
         };
         await load();
+        await page.evaluate(()=>window.aiPantryTheme.setPreference('dark'));
         await edit.click();
+        await checkFit('budget-editor');
         const threshold=dialog.getByLabel('Budget alerts');
         assert.equal(await threshold.inputValue(),'80');
         await field('').fill('-10');
@@ -57,6 +66,7 @@ const {cookie}=JSON.parse(fs.readFileSync(0,'utf8'));
         assert.equal(await balance('Produce'),'$0.55 over');
         assert.equal(await balance('Dairy & Eggs'),'$0.00 left');
         assert.equal(await balance('Beverages'),'$5.00 left');
+        await checkFit('budget-overview');
         const alerts=page.locator('#notificationPopover [data-kind=budget]');
         const unread=page.locator('#notificationPopover [data-kind=budget].is-unread');
         await alerts.nth(1).waitFor({state:'attached'});
@@ -93,8 +103,10 @@ const {cookie}=JSON.parse(fs.readFileSync(0,'utf8'));
         assert.equal(await balance('All groceries'),'$9.45 left');
         await page.setViewportSize({width:320,height:844});
         await spend.locator('.spb-jump').click();
+        await checkFit('budget-mobile');
         assert.match(await spend.locator('.spb-jump').innerText(),/9\.45 left across all stores/);
         await edit.click();
+        await checkFit('budget-editor-mobile');
         await field('').fill('0');
         await field('Produce').fill('');
         await save();

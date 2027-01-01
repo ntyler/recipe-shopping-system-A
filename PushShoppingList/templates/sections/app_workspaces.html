@@ -219,11 +219,11 @@
             </article>
             <article class="app-page-rail-card">
                 <h3>My Stores</h3>
-                <template data-shopping-store-icon><span class="app-page-thumb-icon">{{ shell.app_icon("stores") }}</span></template>
-                <ul class="app-page-media-list" data-shopping-stores>
-                    {% for store_key in enabled_stores[:5] %}
+                {% set shopping_store_limit = 6 %}
+                <ul class="app-page-media-list" data-shopping-stores data-store-limit="{{ shopping_store_limit }}">
+                    {% for store_key in enabled_stores[:shopping_store_limit] %}
                         {% set store = available_stores.get(store_key, {}) %}
-                        <li><span class="app-page-thumb-icon">{{ shell.app_icon("stores") }}</span><span>{{ store.label or store_key }}</span></li>
+                        <li><store-logo brand="{{ store_key }}"></store-logo><span>{{ store.label or store_key }}</span></li>
                     {% else %}
                         <li>No enabled stores yet.</li>
                     {% endfor %}
@@ -941,7 +941,7 @@
     {% if not can_import_menus %}<p class="im-panel">Only admins can import restaurant menus.</p>{% endif %}
     <div class="im-line">
         <a class="im-link" href="#menusPage" data-app-nav-link data-app-nav-action="app-page" data-app-page-target="menusPage" data-app-nav-target="menusPage">Menus</a>
-        <button class="im-link" type="submit" form="customMenuBuilderImportForm">Open Menu Builder</button>
+        <button class="im-link" type="submit" form="customMenuBuilderImportForm">AI Restaurant Menu Studio</button>
     </div>
 {% endmacro %}
 <section id="menuUrlPage" class="app-page-workspace im-page im-flow" data-app-page-workspace data-import-mode="menu-url" hidden>

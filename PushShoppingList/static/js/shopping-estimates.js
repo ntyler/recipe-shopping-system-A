@@ -12,12 +12,18 @@
     document.querySelector('[data-app-layout]').append(dialog);
     const read = el => JSON.parse(el.dataset.quantityInfo);
     const unresolved = r => ['partial','review'].includes(r.primary.status);
+    const deepBatchSize = 12;
+    // The server signs approvals for 30 minutes. Leave a little time for transit.
+    const draftProposal = (proposal,row) => ({...proposal,version:row.version,expires:Date.now()+1790000});
     const selected = '[data-choice=accept],[data-choice=adjust],[data-choice=clear]';
     // Review every contribution, including unopened pages and pending rows.
-    const rowsOf = root => root.shoppingRows ? root.shoppingRows.filter(r=>r.quantity_version).map(r=>({
-        name:r.name,master_ids:r.master_ids,id:r.quantity_id,version:r.quantity_version,primary:r.primary,totals:r.totals,
+    const reviewRow = r => ({
+        name:r.name,master_ids:r.master_ids,recipe_images:r.recipe_images,id:r.quantity_id,
+        version:r.quantity_version,primary:r.primary,totals:r.totals,
         combination:r.combination,missingDemand:r.missing_demand,sources:r.sources || []
-    })) : [...root.querySelectorAll('[data-quantity-info]:not([data-quantity-info=""])')].map(read);
+    });
+    const rowsOf = root => root.shoppingRows ? root.shoppingRows.filter(r=>r.quantity_version).map(reviewRow)
+        : [...root.querySelectorAll('[data-quantity-info]:not([data-quantity-info=""])')].map(read);
     const trigger = (action, text, attrs='') => `<button type="button" data-edit="${action}" ${attrs}>${esc(text)}</button>`;
     const key='shopping-review-v1';
     const readCache=()=>{
@@ -200,7 +206,7 @@
     }
     function offer(value) {
         return `<div class="st-offer">
-            ${value?`<div class="st-product">Suggested total <b>${esc(value.display)}</b></div>
+            ${value?`<div class="st-product" ${value.unlinked?'data-unlinked':''}>Suggested total <b>${esc(value.display)}</b></div>
             <p>${esc(value.explanation)}</p>${references(value)}`:''}
             <div class="st-options">
             ${value?trigger('accept','Accept','aria-pressed="false"'):''}
@@ -217,7 +223,7 @@
         const warning = flagged.length>0 || row.missingDemand || primary.status==='partial';
         return `<section data-edit-id="${esc(row.id)}" aria-label="${esc(row.name)}">
             <div class="st-heading">
-                <span aria-hidden="true" class="st-art st-art-${artwork(row.name)}"></span>
+                <span aria-hidden="true" class="st-art st-art-${artwork(row.name)}">${window.IngredientLinks?.markup(row.name,row,'image') || ''}</span>
                 <strong>${window.IngredientLinks?.markup(row.name,row) || esc(row.name)}</strong>
                 <button type="button" class="st-disclosure" aria-controls="${id}" aria-expanded="${index===0}"
                     aria-label="${esc(row.name)} · ${count} · ${known.length} known">
@@ -257,8 +263,10 @@
         const choice = section.dataset.choice;
         const amount = choice==='adjust' ? section.querySelector('input').value.trim() :
             section.querySelector('.st-product b')?.textContent;
-        label.hidden = !choice;
-        label.textContent = choice==='skip' ? 'Skipped' : amount ? 'Selected · '+amount : 'Enter a total';
+        const suggested = section.querySelector('.st-product[data-unlinked]')?'Rough estimate':'Suggested';
+        label.hidden = !choice && !amount;
+        label.textContent = !choice ? suggested+' · '+amount : choice==='skip' ? 'Skipped' :
+            amount ? 'Selected · '+amount : 'Enter a total';
     }
     function select(section, action, focus=true) {
         section.dataset.choice = action;
@@ -272,7 +280,7 @@
         input.disabled = label.hidden;
         selection(section);
         if (!label.hidden && focus) input.focus();
-        dialog.querySelector('button[type=submit]').disabled = !dialog.querySelector(selected);
+        dialog.querySelector('button[type=submit]').disabled = session.busy || !dialog.querySelector(selected);
     }
     function update(list, rows) {
         // The workspace synchronously discards the hidden cart while the
@@ -461,7 +469,11 @@
           <header>
             <div class="st-navigation">${trigger('back','← Shopping list')}${trigger('close','×','aria-label="Close panel"')}</div>
             <h2 id="st-title">${bulk?sparkle+'Estimate missing quantities':clear?'Clear shopping total?':'Set shopping quantity'}</h2>
-            ${bulk?trigger('units','Fix missing units'):''}
+            ${bulk?`<div class="st-options st-review-actions">${trigger('deep','Deep AI review','hidden')}
+                ${trigger('units','Fix missing units')}</div>
+                <p data-deep-hint hidden>Uses AI allowance. Unlinked items get rough estimates.</p>
+                <div class="st-options" data-bulk-options hidden>${trigger('select-suggestions','Select suggestions')}
+                ${trigger('deselect','Deselect estimates')}</div>`:''}
             ${clear?'<p>Restore the calculated amount for this item.</p>':''}
             <div role="status"></div><div role="alert" hidden></div>
           </header>
@@ -502,10 +514,11 @@
             }
             const old=draft.choices?.[row.id];
             const proposal=draft.proposals[row.id];
-            if (proposal && row.version!==proposal.version) delete draft.proposals[row.id];
+            if (proposal && (row.version!==proposal.version || proposal.expires<=Date.now())) delete draft.proposals[row.id];
             if (bulk && draft.proposals[row.id]) {
                 el.querySelector('.st-offer').outerHTML=offer(proposal.primary);
                 if (proposal.primary.entry) el.querySelector('input').value=proposal.primary.entry;
+                selection(el);
             }
             if (!bulk && row.version) select(el,'adjust',false);
             if (old && row.version && old.version===row.version && (old.choice!=='accept'||draft.proposals[row.id])) {
@@ -526,7 +539,7 @@
             dialog.querySelector('button[type=submit]').hidden=true;
             dialog.querySelector('#st-title').textContent='Shopping quantity';
         }
-        if (bulk && draft.suggested && rows.some(unresolved) && !Object.keys(draft.proposals).length) {
+        if (bulk && draft.suggested && rows.some(unresolved) && !rows.some(r=>draft.proposals[r.id])) {
             dialog.querySelector('[role=status]').insertAdjacentHTML('afterend',trigger('retry','Retry suggestions'));
         }
         if (changed) message('Some quantities changed. Check those totals again before applying.');
@@ -534,10 +547,49 @@
         if (bulk) {
             const count=dialog.querySelectorAll('[data-problem]').length;
             const remaining=rows.filter(unresolved).length;
-            dialog.querySelector('.st-next span').textContent=count?count+' recipe '+(count===1?'issue':'issues'):
+            dialog.querySelector('.st-next span').dataset.issues=count?count+' recipe '+(count===1?'issue':'issues'):
                 remaining?'Check shopping totals':'Review complete';
             dialog.querySelector('[data-edit=next]').hidden=!count;
+            reviewTools(s);
         }
+    }
+    function remaining(s) {
+        return s.rows.filter(r=>unresolved(r) && !s.draft.proposals[r.id] && !s.draft.choices[r.id]);
+    }
+    function reviewTools(s) {
+        if (s.mode!=='bulk' || s.units || session!==s) return;
+        const deep=dialog.querySelector('[data-edit=deep]');
+        const count=remaining(s).length;
+        deep.hidden=!s.deep && !count;
+        deep.disabled=s.busy && !s.deep;
+        deep.textContent=s.deep?'Stop AI review':'Deep AI review ('+count+')';
+        dialog.querySelector('[data-deep-hint]').hidden=deep.hidden || s.deep;
+        const proposals=s.rows.filter(r=>unresolved(r) && s.draft.proposals[r.id]);
+        const available=proposals.filter(r=>!s.draft.choices[r.id]).length;
+        const accepted=proposals.some(r=>s.draft.choices[r.id]?.choice==='accept');
+        const options=dialog.querySelector('[data-bulk-options]');
+        options.hidden=(!available && !accepted) || s.busy;
+        const selectAll=options.querySelector('[data-edit=select-suggestions]');
+        selectAll.hidden=!available;
+        selectAll.textContent='Select suggestions ('+available+')';
+        options.querySelector('[data-edit=deselect]').hidden=!accepted;
+        const chosen=dialog.querySelectorAll(selected).length;
+        const summary=dialog.querySelector('.st-next span');
+        summary.textContent=chosen?chosen+' selected':summary.dataset.issues;
+    }
+    function selectSuggestions(s,accept) {
+        for (const el of dialog.querySelectorAll('section[data-edit-id]')) {
+            if (!el.querySelector('[data-edit=accept]')) continue;
+            if (accept && !el.dataset.choice) select(el,'accept',false);
+            if (!accept && el.dataset.choice==='accept') {
+                delete el.dataset.choice;
+                el.querySelector('[data-edit=accept]').setAttribute('aria-pressed','false');
+                selection(el);
+            }
+        }
+        dialog.querySelector('[type=submit]').disabled=!dialog.querySelector(selected);
+        remember();
+        reviewTools(s);
     }
     async function api(payload,signal) {
         const token=await window.shoppingQuantityToken();
@@ -552,8 +604,7 @@
         return data;
     }
     function freshRows(s,rows) {
-        const incoming=new Map(rows.map(r=>[r.quantity_id,{name:r.name,master_ids:r.master_ids,id:r.quantity_id,version:r.quantity_version,
-            primary:r.primary,totals:r.totals,combination:r.combination,missingDemand:r.missing_demand,sources:r.sources||[]}]));
+        const incoming=new Map(rows.map(r=>[r.quantity_id,reviewRow(r)]));
         const ids=s.mode==='bulk'?[...new Set([...(s.draft.order||[]),...rows.filter(r=>unresolved(r)).map(r=>r.quantity_id)])]:[s.item];
         return ids.map(id=>incoming.get(id)).filter(Boolean);
     }
@@ -591,11 +642,79 @@
             }
         }
     }
+    function suggestionStatus(s) {
+        const pending=s.rows.filter(unresolved);
+        const count=pending.filter(r=>s.draft.proposals[r.id]).length;
+        return count?count+' suggested · '+(pending.length-count)+' without suggestions':
+            'No reliable suggestions. Set any totals you know.';
+    }
+    async function deepReview(s) {
+        if (s.deep) return s.controller.abort();
+        if (s.busy || s.saving || s.restoring) return;
+        remember();
+        const queue=remaining(s);
+        if (!queue.length) return;
+        const controller=s.controller=new AbortController();
+        const current=()=>session===s && !s.units && s.controller===controller;
+        s.deep=s.busy=true;
+        message('');
+        dialog.querySelector('[type=submit]').disabled=true;
+        reviewTools(s);
+        let checked=0;
+        try {
+            while (checked<queue.length) {
+                status('AI review · '+checked+' of '+queue.length+' checked');
+                const batch=queue.slice(checked,checked+deepBatchSize);
+                const versions=Object.fromEntries(batch.map(r=>[r.id,r.version]));
+                const timer=setTimeout(()=>controller.abort('timeout'),60000);
+                let data;
+                try {
+                    data=await api({action:'deep_suggest',list:s.list,versions},controller.signal);
+                } finally {clearTimeout(timer);}
+                if (!current()) return;
+                remember();
+                for (const row of batch) {
+                    const proposal=data.proposals?.[row.id];
+                    const el=sectionFor(row.id);
+                    // Don't overwrite a manual choice, a skip, or a recipe correction
+                    // made while the provider was working on this batch.
+                    if (!proposal || !el || el.dataset.choice ||
+                        !s.rows.some(r=>r.id===row.id && r.version===row.version)) continue;
+                    s.draft.proposals[row.id]=draftProposal(proposal,row);
+                    el.querySelector('.st-offer').outerHTML=offer(proposal.primary);
+                    el.querySelector('input').value=proposal.primary.entry;
+                    selection(el);
+                }
+                s.draft.suggested=true;
+                persist();
+                if (data.warning) {
+                    message(data.warning);
+                    break;
+                }
+                checked+=batch.length;
+            }
+            status(suggestionStatus(s));
+        } catch(error) {
+            if (!current()) return;
+            status(suggestionStatus(s));
+            if (controller.signal.aborted) {
+                message(controller.signal.reason==='timeout'?'AI review timed out. Retry the remaining items.':
+                    'Review stopped. Completed suggestions are still available.');
+            } else message(error.message,error.code===409 && 'refresh');
+        } finally {
+            if (s.controller===controller) s.deep=s.busy=false;
+            if (current()) {
+                dialog.querySelector('[type=submit]').disabled=!dialog.querySelector(selected);
+                reviewTools(s);
+            }
+        }
+    }
     async function request(s,action,changes) {
         if (s.busy || s.saving) return;
         const apply=action==='apply';
         s.busy=true;
         s.saving=apply;
+        reviewTools(s);
         const cards=dialog.querySelector('.st-cards');
         const submit=dialog.querySelector('[type=submit]');
         const controls=dialog.querySelectorAll('header button,footer button');
@@ -631,7 +750,7 @@
             for (const row of s.rows) {
                 const proposal=data.proposals?.[row.id];
                 if (proposal && s.draft.choices[row.id]?.choice!=='accept')
-                    s.draft.proposals[row.id]={...proposal,version:row.version};
+                    s.draft.proposals[row.id]=draftProposal(proposal,row);
             }
             s.draft.suggested=true;
             const count=Object.keys(s.draft.proposals).length;
@@ -639,7 +758,7 @@
                 mount(s,s.rows);
                 if (s.draft.target && document.querySelector('.st-correction')) mark(s.draft.target,'Editing');
             }
-            status(count?count+' suggested · '+(s.rows.length-count)+' need an amount':'No reliable suggestions. Set any totals you know.');
+            status(suggestionStatus(s));
             message(data.warning,!!data.warning);
             remember();
         } catch(error) {
@@ -663,6 +782,7 @@
                 cards.inert=false;
                 controls.forEach(b=>b.disabled=false);
                 submit.disabled=!dialog.querySelector(selected);
+                reviewTools(s);
             }
         }
     }
@@ -780,6 +900,7 @@
             const next=freshRows(s,rows.filter(row=>row.quantity_id && row.primary));
             if (s.rows.length===next.length && next.every((row,i)=>row.id===s.rows[i].id &&
                 String(row.master_ids)===String(s.rows[i].master_ids) &&
+                JSON.stringify(row.recipe_images)===JSON.stringify(s.rows[i].recipe_images) &&
                 row.version===s.rows[i].version && (row.version || row.primary.display===s.rows[i].primary.display))) return;
             remember();
             mount(s,next);
@@ -857,6 +978,8 @@
         const action=button.dataset.edit;
         if (action==='back'||action==='cancel'||action==='close') close(action!=='close',action==='cancel');
         else if (action==='units') openUnits(session);
+        else if (action==='deep') deepReview(session);
+        else if (action==='select-suggestions'||action==='deselect') selectSuggestions(session,action==='select-suggestions');
         else if (action==='retry') request(session,'retry');
         else if (action==='refresh') reload(session,session.refreshSaved);
         else if (action==='next') {
@@ -868,6 +991,7 @@
         } else {
             select(button.closest('section'),action);
             remember();
+            reviewTools(session);
         }
     });
     dialog.addEventListener('input',event=>{

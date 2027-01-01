@@ -73,7 +73,59 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
     await click('.shop-cart');
     await click('#shopCart [data-shop=view-shopping-list]');
     await click('#shopCart .le-tools summary');
+    if (estimates==='deep') {
+        assert.ok(audit.title && new URL(audit.url).pathname==='/recipe/edit');
+        assert.equal(await page.locator('vite-error-overlay,nextjs-portal').count(),0);
+        await button(drawer,16).click();
+        await editor.getByText(/No reliable suggestions/).waitFor();
+        await expand('Squash A');
+        await action(card('Squash A'),'Set shopping total');
+        await card('Squash A').locator('input').fill('5 each');
+        await expand('Squash B');
+        await action(card('Squash B'),'Skip');
+        // An interrupted second batch must not lose or resend the first 12.
+        let attempts=0;
+        await page.route('**/api/shopping/estimates?*',async route=>{
+            const body=route.request().postDataJSON();
+            if (body.action==='deep_suggest' && ++attempts===2) {
+                return route.fulfill({json:{ok:true,list:body.list,viewer:'user-a',proposals:{},warning:'AI review interrupted.'}});
+            }
+            return route.fallback();
+        });
+        await action(editor,'Deep AI review (14)');
+        await editor.getByText('AI review interrupted.').waitFor();
+        assert.equal(await editor.locator('[data-edit=accept]').count(),12);
+        await action(editor,'Deep AI review (2)');
+        await editor.getByText(/14 suggested/).waitFor();
+        assert.equal(await editor.locator('[data-edit=accept]').count(),14);
+        assert.equal(await editor.locator('[data-choice=accept]').count(),0);
+        await expand('Squash C');
+        await card('Squash C').getByText(/Low confidence/).waitFor();
+        assert.equal(await editor.locator('.st-selection').filter({hasText:'Rough estimate'}).count(),14);
+        for (const width of [1920,390]) {
+            await size(width,width===390?844:1080);
+            assert.ok(await editor.evaluate(d=>[d,...d.querySelectorAll('header,footer,.st-cards')]
+                .every(el=>el.scrollWidth<=el.clientWidth+1) && d.getBoundingClientRect().bottom<=innerHeight));
+            if(output) await editor.screenshot({path:path.join(output,'deep-'+width+'.png')});
+        }
+        await action(editor,'Select suggestions (14)');
+        assert.equal(await editor.locator('[data-choice=accept]').count(),14);
+        await action(editor,'Deselect estimates');
+        assert.equal(await editor.locator('[data-choice=accept]').count(),0);
+        await action(editor,'Select suggestions (14)');
+        assert.equal(await card('Squash A').locator('input').inputValue(),'5 each');
+        assert.equal(await card('Squash B').getAttribute('data-choice'),'skip');
+        await save('Apply selected');
+        await button(drawer,1).waitFor();
+        assert.equal(await amount(drawer,'Squash C').innerText(),'≈ 2 each');
+        return;
+    }
     if (estimates==='sources') {
+        const attempts = new Set();
+        await page.route('**/test-images/*',route=>{
+            attempts.add(new URL(route.request().url()).pathname);
+            return route.fulfill({contentType:'image/png',body:'invalid image bytes'});
+        });
         const soda = card('Lemon-lime soda'), garlic = card('Garlic'), onion = card('Onion');
         const toggle = row=>row.locator('.st-disclosure');
         assert.ok(audit.title && new URL(audit.url).pathname==='/recipe/edit');
@@ -89,6 +141,17 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
         await page.locator('#shopCart .st-estimate').click();
         await editor.getByText(/No reliable suggestions/).waitFor();
         assert.equal(await editor.locator('section[data-edit-id]').count(),107);
+        await expand('Lemon-lime soda');
+        for (const [row,src] of [[soda,'/static/images/ai-pantry-logo.svg'],[garlic,'/static/images/cookbook-art.svg']]) {
+            const photo = row.locator('.st-art img:not([hidden])');
+            await photo.waitFor();
+            assert.equal(await photo.getAttribute('src'),src);
+            assert.ok(await photo.evaluate(img=>img.complete && img.naturalWidth>0));
+            assert.equal(await row.locator('.st-art').evaluate(el=>getComputedStyle(el).backgroundImage),'none');
+        }
+        assert.deepEqual([...attempts],['/test-images/invalid.png']);
+        assert.equal(await onion.locator('.st-art-onion img').count(),0);
+        assert.equal(await card('Salt').locator('.st-art-basket').count(),1);
         assert.match(await toggle(soda).innerText(),/2 recipes/);
         assert.match(await toggle(soda).innerText(),/1 known/);
         assert.match(await soda.locator('.st-origin').first().innerText(),/Inca Kola[\s\S]*2[\s\S]*Missing unit/);

@@ -20,7 +20,9 @@ from PushShoppingList.services.pantry_service import delete_pantry_item
 from PushShoppingList.services.pantry_service import delete_pantry_items
 from PushShoppingList.services.pantry_service import move_pantry_items
 from PushShoppingList.services.pantry_service import generate_pantry_item_image
-from PushShoppingList.services import pantry_receipts
+from PushShoppingList.services import pantry_receipts, purchase_receipts
+from PushShoppingList.services.file_lock_service import workspace_write_lock
+from PushShoppingList.services.pantry_service import load_pantry_inventory, save_pantry_inventory, stage_pantry_item
 from PushShoppingList.services.pantry_service import receipt_review, receipt_history_record, receipt_candidate_lifecycle_dates
 from PushShoppingList.services.pantry_service import pantry_name_suggestion
 from PushShoppingList.services.pantry_service import pantry_receipt_upload_file_path
@@ -396,7 +398,9 @@ def upload_receipt_route():
     session["pantry_receipt_review"] = {"receipt_id": result["receipt_id"]}
     message = "Review the detected purchases before adding them to your pantry."
     if request.headers.get("X-Pantry-Workspace") == "1":
-        return jsonify(ok=True, receipt_id=result["receipt_id"], message=message)
+        duplicate = purchase_receipts.duplicate_import(result["record"])
+        return jsonify(ok=True, receipt_id=result["receipt_id"], duplicate=duplicate,
+                       message="This receipt has already been imported." if duplicate else message)
     pantry_message("success", message)
     return redirect(url_for("main_bp.index", _anchor="aiPantryReceiptReview"))
 
@@ -423,7 +427,7 @@ def view_pantry_receipt_file_route(receipt_id):
 @pantry_bp.route("/pantry/receipt/add", methods=["POST"])
 def add_receipt_candidates_route():
     # Check pending status and insert lots once even on simultaneous submissions.
-    with pantry_receipts.HISTORY_LOCK:
+    with pantry_receipts.HISTORY_LOCK, workspace_write_lock("receipt-history", timeout_seconds=8):
         return commit_receipt()
 
 
@@ -432,7 +436,7 @@ def commit_receipt():
     requested = request.form.get("receipt_id")
     if requested and requested != reference.get("receipt_id"):
         reference = {"receipt_id": requested}
-    review = receipt_review(reference)
+    review = receipt_review(reference, check_duplicate=False)
     if not review:
         return receipt_error("This review is no longer available. Check your receipt history.")
     candidates = review.get("candidates") if isinstance(review.get("candidates"), list) else []
@@ -459,6 +463,17 @@ def commit_receipt():
         metadata = pantry_receipts.corrections(request.form) if "store_name" in request.form else {}
     except ValueError as exc:
         return receipt_error(str(exc))
+
+    inventory = load_pantry_inventory()
+    duplicate = purchase_receipts.duplicate_import(
+        receipt_history_record(review["receipt_id"]), inventory=inventory, corrections=metadata)
+    if duplicate and request.form.get("duplicate_confirmation") != duplicate["confirmation"]:
+        message = "This receipt has already been imported."
+        if request.headers.get("X-Pantry-Workspace") == "1":
+            return jsonify(ok=False, duplicate=duplicate, error=message), 409
+        session["pantry_receipt_review"] = {"receipt_id": review["receipt_id"]}
+        pantry_message("error", message)
+        return redirect(url_for("main_bp.index", _anchor="aiPantryReceiptReview"))
 
     added = []
     for index, candidate in enumerate(candidates):
@@ -534,7 +549,7 @@ def commit_receipt():
         )
 
         from PushShoppingList.services.shopping_workspace import key
-        result = add_or_increment_pantry_item({
+        result = stage_pantry_item(inventory, {
             "ingredient_name": ingredient_name,
             "product_name": product_name,
             "receipt_line_key": key(review["receipt_id"], index),
@@ -555,6 +570,8 @@ def commit_receipt():
         if not result.get("already_recorded"):
             added.append(result["item"].get("ingredient_name") or candidate.get("product_name", "Item"))
 
+    if added:
+        save_pantry_inventory(inventory)
     update_receipt_history_status(review["receipt_id"], "added", len(added), metadata)
     session.pop("pantry_receipt_review", None)
     noun = "item" if len(added) == 1 else "items"

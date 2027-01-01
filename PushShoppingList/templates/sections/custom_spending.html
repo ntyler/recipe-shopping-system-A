@@ -1,0 +1,109 @@
+{% macro period_choices(target, label, compare=false) %}
+<div class="custom-range" data-range="{{ target }}">
+    <label class="custom-field">{{ label }}
+        <select data-kind>
+            {% if compare %}
+            <option value="previous">Previous period</option>
+            <option value="year_ago">Same dates last year</option>
+            {% endif %}
+            <option value="rolling">Rolling days</option>
+            <option value="today">Today so far</option>
+            <option value="yesterday">Yesterday</option>
+            <option value="week_to_date">Week to date</option>
+            <option value="month_to_date">Month to date</option>
+            <option value="year_to_date">Year to date</option>
+            <option value="last_week">Last full week</option>
+            <option value="last_month">Last full month</option>
+            <option value="last_quarter">Last full quarter</option>
+            <option value="last_half">Last full half-year</option>
+            <option value="last_year">Last full year</option>
+            <option value="dates">Fixed dates</option>
+        </select>
+    </label>
+    <label class="custom-field custom-days" hidden>Days
+        <input data-days type="number" min="1" max="365" inputmode="numeric" aria-label="{{ label }} days">
+    </label>
+    <div class="custom-dates" hidden>
+        <label class="custom-field">From<input type="date" data-start aria-label="{{ label }} start"></label>
+        <label class="custom-field">Through<input type="date" data-end aria-label="{{ label }} end"></label>
+    </div>
+</div>
+{% endmacro %}
+<section class="spending-summary custom-push" data-custom-push data-ranked-summary
+         data-enabled="{{ '1' if current_user.notification_preferences.custom_spending else '0' }}"
+         data-schedule='{{ current_user.custom_spending_schedule|default(none)|tojson }}'>
+    <div class="summary-title">
+        <strong>Custom spending summary</strong>
+        <span class="custom-state" data-state></span>
+        <button class="secondary" type="button" data-custom-toggle hidden>Pause</button>
+        <button class="secondary" type="button" data-custom-edit aria-expanded="false"
+                aria-controls="customSpendingEditor">Customize</button>
+    </div>
+    <p class="summary-help" data-custom-description>Choose when to get a recap, which dates to compare and what to include.</p>
+    <div id="customSpendingEditor" data-custom-editor hidden>
+        <div class="custom-layout">
+            <div class="custom-controls">
+                <div class="custom-timing">
+                    <label class="custom-field">Repeat every
+                        <input type="number" min="1" data-interval aria-label="Repeat every" inputmode="numeric">
+                    </label>
+                    <label class="custom-field">Unit
+                        <select data-unit aria-label="Repeat unit">
+                            <option value="days">Days</option>
+                            <option value="weeks">Weeks</option>
+                            <option value="months">Months</option>
+                        </select>
+                    </label>
+                    <label class="custom-field" data-weekday-field>Weekday
+                        <select data-weekday aria-label="Delivery weekday">
+                            {% for name in ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday") %}
+                            <option value="{{ loop.index0 }}">{{ name }}</option>
+                            {% endfor %}
+                        </select>
+                    </label>
+                    <label class="custom-field" data-monthday-field hidden>Day of month
+                        <input type="number" min="1" max="31" data-monthday inputmode="numeric">
+                    </label>
+                    <label class="custom-field">Time<select data-hour aria-label="Custom delivery time"></select></label>
+                </div>
+                <small data-short-month hidden>Shorter months use the last available day.</small>
+                <div class="custom-zone">
+                    <small data-zone></small>
+                    <button type="button" class="secondary" data-local hidden>Use device time zone</button>
+                </div>
+                <div class="custom-periods">
+                    {{ period_choices("period", "Report period") }}
+                    {{ period_choices("compare", "Compare with", true) }}
+                    <small data-range-note></small>
+                </div>
+                <fieldset class="custom-sections">
+                    <legend>Include in the notification</legend>
+                    <div>
+                    {% for value, text in (
+                        ("total", "Total spent"), ("change", "Spending change"),
+                        ("stores", "Top 3 stores"), ("categories", "Top 3 categories"),
+                        ("budget", "Monthly balance"), ("pace", "Month-end outlook"),
+                        ("history", "Months within budget")) %}
+                        <label><input type="checkbox" data-detail value="{{ value }}">{{ text }}</label>
+                    {% endfor %}
+                    </div>
+                </fieldset>
+                <small data-budget-note></small>
+            </div>
+            <aside class="custom-sample">
+                <div class="summary-preview">
+                    <strong>Notification preview</strong>
+                    <div data-custom-message role="status"></div>
+                </div>
+                <small data-next></small>
+                <small>ntfy may show the selected amounts and names on your lock screen.</small>
+            </aside>
+        </div>
+        <p class="custom-problem" data-error role="alert" hidden></p>
+        <div class="custom-actions">
+            <small class="phone-disabled">Enable notifications above to receive this summary.</small>
+            <button type="button" class="secondary" data-custom-cancel>Cancel</button>
+            <button type="button" data-custom-save>Save &amp; enable</button>
+        </div>
+    </div>
+</section>

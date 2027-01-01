@@ -126,7 +126,7 @@
         const names = [...new Set((trip.sources || []).map(source => source.recipe_name))];
         const status = ({planned:'Planned',in_progress:'In progress',completed:'Completed'})[trip.status] || 'Planned';
         return `<article class="planner-trip-card">
-            <strong class="planner-card-title">${escape(trip.store_label || 'Shopping trip')}</strong>
+            <strong class="planner-card-title">${trip.store_key ? `<store-logo class="store-inline" brand="${escape(trip.store_key)}"></store-logo>` : ''}${escape(trip.store_label || 'Shopping trip')}</strong>
             <p class="planner-card-meta">${escape(trip.list_name)}</p>
             ${names.length ? `<p class="planner-card-meta">${names.slice(0,2).map(escape).join(' · ')}${names.length > 2 ? ` · +${names.length-2} more` : ''}</p>` : ''}
             <span class="planner-trip-status is-${escape(trip.status)}">${status}</span>

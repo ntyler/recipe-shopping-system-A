@@ -369,3 +369,89 @@ def test_purchase_spending_browser(shop):
     result = run_browser(shop.app, f"require({json.dumps(str(script.resolve()))})",
                          dict(cookie=dict(name=cookie.key, value=cookie.value)))
     assert result == {"errors": []}
+
+
+def test_duplicate_checkout_and_persistent_undo(purchases, tmp_path, monkeypatch):
+    """Two imported copies share one total. Original lots, counts and line IDs survive."""
+    c = purchases.client
+    content = ("Meijer\n06/28/26\nSAVINGS TOTAL 1.50\n"
+               "4068 GREEN ONIONS 1.09 F\n3940001612 BAKED BEANS\n2 @ 2.39 4.78 F\n"
+               "4125018910 MJR IM CRAB 2.50 F\n4125018911 MJR IM CRAB 2.50 F\n"
+               "TOTAL TAX .35\nTOTAL USD 11.22")
+    monkeypatch.setattr(pantry, "PANTRY_RECEIPT_UPLOAD_DIR", tmp_path)
+    with purchases.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        for rid in ("old", "new"):
+            (tmp_path / f"{rid}.txt").write_text(content, encoding="utf8")
+            pantry.append_receipt_history(dict(receipt_id=rid, store_name="Meijer", purchase_date="2026-06-28",
+                                               stored_path=f"{rid}.txt", status="added", added_count=4))
+        for row in pantry.receipt_product_rows(content.splitlines()):
+            pantry.add_or_increment_pantry_item(
+                dict(ingredient_name=row["product_name"], source="receipt", source_receipt_id="new",
+                     source_receipt_line=row["line"], quantity=9), merge_existing=False)
+        before = pantry.load_pantry_inventory()["items"]
+    result = c.get(API + "&view=history").json
+    meijer = [g for g in result["history"] if g["store"] == "Meijer"]
+    receipt = next(g for g in meijer if not g["lines"])
+    trip = next(g for g in meijer if g["lines"])
+    assert receipt["linked_to"] == trip["group"] and receipt["match_reason"] == "Identical receipt files"
+    assert (trip["subtotal"], trip["tax"], trip["savings"], trip["total"]) == ("10.87", "0.35", "1.50", "11.22")
+    assert [line["quantity"] for line in trip["lines"]] == [1, 2, 1, 1]
+    assert [line["purchase_price"] for line in trip["lines"]] == ["1.09", "4.78", "2.50", "2.50"]
+    assert len({line["uid"] for line in trip["lines"]}) == 4
+    assert [r["amount"] for r in result["spending"]["rows"] if r["store"] == "Meijer"] == [1122]
+    action = dict(action="purchase_receipt_link", receipt=receipt["group"], purchase=trip["group"], link=False)
+    post(c, action)
+    post(c, action, 409)
+    assert not next(g for g in groups(c) if g["group"] == receipt["group"])["linked_to"]
+    post(c, dict(action, link=True))
+    assert next(g for g in groups(c) if g["group"] == trip["group"])["lines"] == trip["lines"]
+    with purchases.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert pantry.load_pantry_inventory()["items"] == before
+        assert (tmp_path / "old.txt").read_text() == (tmp_path / "new.txt").read_text() == content
+
+
+def test_receipt_match_requires_unambiguous_checkout_evidence():
+    from copy import deepcopy
+    from PushShoppingList.services import purchase_receipts as matches
+
+    rows = [dict(name=name, quantity=1, purchase_price="1.00") for name in ("A", "B", "C", "D")]
+    trip = dict(kind="trip", group="trip", store="Market", date="2026-06-28", lines=rows, total="4", currency="USD")
+    scan = dict(kind="receipt", group="scan", store=" Market ", date="2026-06-28", purchase_date="2026-06-28",
+                receipt="doc", lines=[], linked_to="", total="4.00", currency="USD")
+
+    def resolve(source, *targets):
+        data = deepcopy([source, *targets])
+        matches.resolve(data)
+        return data[0]
+
+    assert not resolve(scan, trip)["linked_to"]  # same day, store and total
+    assert not resolve(dict(scan, purchase_date=""), trip)["matches"]  # uploaded that day
+    txn = matches.checkout("Transaction ID: A3321\nTOTAL TAX .35\nTOTAL 4.00")["transaction_id"]
+    source, target = dict(scan, transaction_id=txn), dict(trip, transaction_id=txn)
+    assert resolve(source, target)["linked_to"] == "trip"
+    assert not resolve(source, target, dict(target, group="other"))["linked_to"]
+    assert not resolve(dict(source, total="3.90"), target)["linked_to"]
+    assert not resolve(dict(source, currency="CAD"), target)["linked_to"]
+    assert not resolve(dict(source, purchase_date="2026-06-27"), target)["linked_to"]
+    assert not resolve(dict(source, store="Elsewhere"), target)["linked_to"]
+    assert resolve(dict(scan, _items=rows[::-1]), trip)["linked_to"] == "trip"
+    assert not resolve(dict(scan, _items=rows[:3]), trip)["linked_to"]
+    assert not resolve(dict(source, _items=rows, transaction_id="A3322"), target)["linked_to"]
+
+
+def test_itemized_duplicate_receipts_preserve_quantity_and_line_multiplicity():
+    from PushShoppingList.services import purchase_receipts, purchase_spending
+
+    rows = [dict(name="Beans", quantity=2, purchase_price="4.00"),
+            dict(name="Milk", quantity=1, purchase_price="2.00"),
+            dict(name="Milk", quantity=1, purchase_price="2.00")]
+    groups = [dict(group=key, receipt=key, kind="receipt", purchase_date="2026-06-28", date="2026-07-01",
+                   currency="USD", transaction_id="X888", store="Meijer", total="8.00", linked_to="",
+                   lines=[dict(row) for row in rows]) for key in ("copy-b", "copy-a")]
+    purchase_receipts.resolve(groups)
+    assert [g["group"] for g in groups if not g["linked_to"]] == ["copy-a"]
+    assert all(g["lines"] == rows for g in groups)
+    assert [row["amount"] for row in purchase_spending.records(groups)["rows"]] == [800]
+    assert not any("transaction_id" in g for g in groups)

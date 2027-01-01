@@ -24,8 +24,8 @@
 {% endif %}
 {% endblock %}
 {% block app_styles %}
-{% if master_data.record_type == 'ingredients' %}
-<link data-master-style rel="stylesheet" href="{{ url_for('static', filename='css/ingredient-selection.css', v=ingredient_selection_css_version) }}">
+{% if master_data.record_type in ['ingredients', 'equipment'] %}
+<link data-master-style rel="stylesheet" href="{{ url_for('static', filename='css/master-data-selection.css', v=master_selection_css_version) }}">
 {% endif %}
 {% if master_data.record_type == 'equipment' %}
 <link data-master-style rel="stylesheet" href="{{ url_for('static', filename='css/equipment-rows.css', v=equipment_css_version) }}">
@@ -204,6 +204,7 @@
         <td id="equipmentOrder-{{ row.id }}" class="ingredient-order-cell equipment-order-cell" data-label="Order">{{ registry_order(row.name, row.sort_order + 1, row.order_enabled and editable, row.section_count, namespace='equipment') }}</td>
         <td class="ingredient-item-cell" data-label="Item">
             <div class="ingredient-item">
+                <button type="button" data-ig-pick hidden role="checkbox" aria-checked="false" aria-label="Select {{ row.name }}"></button>
                 <button type="button" class="equipment-thumbnail-trigger" data-equipment-image-trigger
                         data-equipment-id="{{ row.id }}" data-image-url="{{ row.image_url }}"
                         aria-label="{{ 'Manage' if row.image_url else 'Add' }} image for {{ row.name }}"
@@ -1197,6 +1198,15 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
                 </section>
             {% endif %}
         <section class="unit-master-panel ingredient-master-registry" aria-label="Equipment registry" data-equipment-master-registry>
+        <div class="ig-heading">
+        {% if master_data.scope == 'mine' and master_data.db_status.exists and master_data.viewer_user_id %}
+        <div class="ig-tools" data-equipment-selection data-owner="{{ master_data.viewer_user_id }}"
+             data-search="{{ master_data.search }}" data-section="{{ master_data.equipment_section }}">
+            <button type="button" data-ig="select" aria-pressed="false">Select</button>
+            <button type="button" data-ig="smart" aria-haspopup="dialog">Smart selection</button>
+            <span role="status"></span>
+        </div>
+        {% endif %}
         <div class="master-data-results-header" data-master-results-header>
             <div class="master-data-results-copy">
                 <div class="master-data-results-summary" aria-live="polite" data-library-status data-total="{{ master_data.total_count }}" data-label="{{ master_data.empty_label }}">
@@ -1207,6 +1217,7 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
                     {% endif %}
                 </div>
             </div>
+        </div>
         </div>
         {{ render_master_data_filters(master_data, include_thumbnail_controls=true) }}
 
@@ -1427,6 +1438,9 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
     </section>
 {% endblock %}
 {% block library_scripts %}
+{% if master_data.record_type in ['ingredients', 'equipment'] %}
+<script src="{{ url_for('static', filename='js/master-data-selection.js', v=master_selection_js_version) }}" defer></script>
+{% endif %}
 {% if master_data.record_type == 'equipment' %}
 <script data-master-init src="{{ url_for('static', filename='js/equipment-rows.js', v=equipment_js_version) }}" defer></script>
 {% endif %}
@@ -1435,5 +1449,7 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
 {% if master_data.record_type == 'ingredients' %}
 <script data-master-init src="{{ url_for('static', filename='js/ingredient-mobile-rows.js', v=master_data_js_version) }}" defer></script>
 <script data-master-init src="{{ url_for('static', filename='js/ingredient-selection.js', v=ingredient_selection_js_version) }}" defer></script>
+{% elif master_data.record_type == 'equipment' %}
+<script data-master-init src="{{ url_for('static', filename='js/equipment-selection.js', v=equipment_selection_js_version) }}" defer></script>
 {% endif %}
 {% endblock %}

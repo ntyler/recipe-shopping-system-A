@@ -8,8 +8,9 @@
         root.dataset.bound = 'true';
         const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
             ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-        const button = (action, label, attrs='') =>
-            `<button type="button" data-pc="${action}" ${attrs}>${esc(label)}</button>`;
+        const logo = key => key ? `<store-logo class="store-inline" brand="${esc(key)}"></store-logo>` : '';
+        const button = (action, label, attrs='', store='') =>
+            `<button type="button" data-pc="${action}" ${attrs}>${logo(store)}${esc(label)}</button>`;
         const option = (id,label) => `<option value="${esc(id)}">${esc(label)}</option>`;
         const primary = 'class="pick-primary"';
         const $ = selector => root.querySelector(selector);
@@ -74,7 +75,7 @@
                 <span><b>${esc(r.name)}</b><small>${esc(detail)}${r.manual?' · Pinned':''}</small></span>
                 <span class="pc-price">${offer ? `
                     <b class="pc-cost">${money(offer.total)}</b>
-                    <span class="pc-store">${esc(offer.label)}<small>${offer.count} × ${esc(offer.size)}${offer.sale?' · Sale':''}</small></span>
+                    <span class="pc-store">${logo(offer.store)}<span>${esc(offer.label)}<small>${offer.count} × ${esc(offer.size)}${offer.sale?' · Sale':''}</small></span></span>
                     ${saving>0?`<span class="pc-save">Save ${money(saving)}</span>`:''}`
                     : `<small class="pc-status${needsReview?' pc-state':''}">${esc(causes(r))}</small>`}</span>
                 <span class="pc-mark" aria-hidden="true"></span></button>`;
@@ -126,18 +127,18 @@
         function summary(scope,full=false) {
             const m=metrics(scope);
             const n=m.needed.length, p=m.priced.length, c=m.comparable.length;
-            const line=(label,value,saving=false)=>`<div class="pc-stat"><span>${esc(label)}</span><b${saving?' class="pc-save"':''}>${esc(value)}</b></div>`;
+            const line=(label,value,saving=false,store='')=>`<div class="pc-stat"><span>${logo(store)}${esc(label)}</span><b${saving?' class="pc-save"':''}>${esc(value)}</b></div>`;
             return `<h3>${picking?'Selected items':'Matching items'}</h3>
                 <strong class="pc-total">${p?money(m.split):'—'}</strong>
                 <small>${p} of ${n} needed items priced · ${m.count} store${m.count===1?'':'s'}</small>
                 ${scope.length>n?`<small>${scope.length-n} covered or checked</small>`:''}
                 ${p<n?`<small class="pc-state">${n-p} missing prices or needing review</small>`:''}
                 <div class="pc-totals">${line('One store',m.single?money(m.single.total):'No full match')}
-                ${m.single?`<small>${esc(m.single.label)}${m.single.total>m.split?' · Split saves '+money(m.single.total-m.split):''}</small>`:''}
+                ${m.single?`<small>${logo(m.single.key)}${esc(m.single.label)}${m.single.total>m.split?' · Split saves '+money(m.single.total-m.split):''}</small>`:''}
                 ${c?line('Current · '+c+' comparable',money(m.baseline))+line('Potential savings',money(m.saved),m.saved>0):''}</div>
                 <small>Whole packages, keeping pinned choices. Taxes, fees and travel excluded.</small>
                 <details ${full?'open':''}><summary>Store coverage</summary>
-                ${m.coverage.map(s=>line(s.label+' · '+s.n+'/'+n,s.n?money(s.total):'—')).join('')||'Enable a store in Settings.'}
+                ${m.coverage.map(s=>line(s.label+' · '+s.n+'/'+n,s.n?money(s.total):'—',false,s.key)).join('')||'Enable a store in Settings.'}
                 <small>Partial totals cover different items.</small></details>`;
         }
         function sync() {
@@ -233,7 +234,7 @@
             return `<b>${esc(r.name)}</b><small>${esc(['Need '+r.need,'Have '+r.have,r.reserved && r.reserved+' reserved',
                 r.buy && 'Buy '+r.buy].filter(Boolean).join(' · '))}</small>
                 ${r.reason?`<small>${esc(r.reason)}</small>`:''}
-                ${r.preferred?`<small>Preferred store · ${esc(stores(r.preferred))}</small>`:''}`;
+                ${r.preferred?`<small>Preferred store · ${logo(r.preferred)}${esc(stores(r.preferred))}</small>`:''}`;
         }
         function info(r,v) {
             const per=v.cents && v.per_number ? money(v.cents/v.per_number)+' per '+r.unit : '';
@@ -241,7 +242,7 @@
             const meta=[v.brand,v.name,v.variant].filter(Boolean).join(' ');
             return `<div class="pc-product">
                 ${v.image?`<img loading="lazy" referrerpolicy="no-referrer" alt="" src="${esc(v.image)}">`:''}
-                <div><b>${esc(v.label)}</b> · ${esc(meta)}
+                <div><b>${logo(v.store)}${esc(v.label)}</b> · ${esc(meta)}
                 <small>${esc([v.address,v.age,Number.isFinite(date) && new Date(date).toLocaleDateString()].filter(Boolean).join(' · '))}</small>
                 <small>${esc([v.multiplier>1 && v.multiplier+' ×',v.size,v.cents && money(v.cents)+' each',per,v.sale && 'Sale'].filter(Boolean).join(' · '))}</small>
                 ${v.disabled||v.warnings.length?`<small class="pc-state">${esc(v.disabled||v.warnings.join(' · '))}</small>`:''}</div></div>`;
@@ -287,7 +288,7 @@
                 dialog.querySelector('[data-draft]').innerHTML=[...draft.values()].sort((a,b)=>
                     (a.offer?.label||'~~~~').localeCompare(b.offer?.label||'~~~~')).map(d=>{
                     const label=d.offer?.label||'Choose manually';
-                    const header=label!==group?`<h3>${esc(label)}</h3>`:'';
+                    const header=label!==group?`<h3>${logo(d.offer?.store)}${esc(label)}</h3>`:'';
                     group=label;
                     return header+`<div class="pc-edit" data-edit="${d.r.key}">${details(d.r)}
                         <select aria-label="Product for ${esc(d.r.name)}">${option('','Leave unchanged')}
@@ -373,7 +374,7 @@
                     groups.get(l.store).push(l);
                 }
                 panel('Save price choices?',`<p>${esc(data.list_name)} · ${result.lines.length} of ${scope.length} items</p>
-                    ${[...groups.values()].map(lines=>`<h3>${esc(lines[0].label)} · ${money(sum(lines,l=>l.total))}</h3>
+                    ${[...groups.values()].map(lines=>`<h3>${logo(lines[0].store)}${esc(lines[0].label)} · ${money(sum(lines,l=>l.total))}</h3>
                         ${lines.map(l=>`<div class="pc-stat"><span>${esc(l.name)}<small>${l.count} × ${esc(l.product)} ${esc(l.size)}</small></span><b>${money(l.total)}</b></div>`).join('')}`).join('')}
                     <h3>Estimated total · ${money(result.total)}</h3>
                     ${result.lines.some(l=>l.temporary_store) ? '<p>A disabled store will be used for these items only. Your enabled stores stay the same.</p>' : ''}
@@ -415,7 +416,7 @@
                     !s.available && 'No usable prices'].filter(Boolean);
                 const label = [s.label,...notes].join(' · ');
                 return button('removeStore', label + ' ×',
-                    `data-index="${i}" aria-label="Remove ${esc(s.label)} from comparison"`);
+                    `data-index="${i}" aria-label="Remove ${esc(s.label)} from comparison"`, s.key);
             });
             el.innerHTML = `<strong>Selected stores (${chips.length})</strong>
                 <small>Only for this comparison. Your saved settings stay the same.</small>

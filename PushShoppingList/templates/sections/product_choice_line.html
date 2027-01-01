@@ -6,7 +6,7 @@
     {% for store_result in store_product_results %}
         {% set best_product = store_result.get("best_product") %}
         <div class="source-line product-link-line best-product-line" data-product-item-key="{{ product_choice_lookup_key }}" data-product-store-key="{{ store_result.get("store_key") }}">
-            <span class="best-product-store">{{ store_result.get("store_name") }}</span>
+            <span class="best-product-store"><store-logo class="store-inline" brand="{{ store_result.get('store_key') }}"></store-logo>{{ store_result.get("store_name") }}</span>
             <button type="button"
                     class="product-alternatives-btn"
                     data-item-key="{{ product_choice_lookup_key }}"
@@ -54,7 +54,7 @@
     {% endfor %}
 {% elif selected_product %}
     <div class="source-line product-link-line best-product-line" data-product-item-key="{{ product_choice_lookup_key }}">
-        <span class="best-product-store">{{ selected_product.get("store_name") }}</span>
+        <span class="best-product-store"><store-logo class="store-inline" brand="{{ selected_product.get('store_key') }}"></store-logo>{{ selected_product.get("store_name") }}</span>
         <button type="button"
                 class="product-alternatives-btn"
                 data-item-key="{{ product_choice_lookup_key }}"

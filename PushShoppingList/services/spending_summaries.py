@@ -1,15 +1,24 @@
-"""One background monitor for the account's independent weekly and monthly recaps."""
+"""One background monitor for the account's independent spending recaps."""
 from datetime import date, datetime, timedelta, timezone
 from threading import Thread
 from time import sleep
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from . import monthly_spending, user_account_service as accounts, weekly_spending
+from . import biweekly_spending, custom_spending, daily_spending, monthly_spending
+from . import quarterly_spending, semiannual_spending, weekly_spending, yearly_spending
+from . import user_account_service as accounts
 from .file_lock_service import process_lock
 from .storage_service import workspace_data_root
 
 
-REPORTS = (weekly_spending, monthly_spending)
+CALENDAR_MONTHS = {
+    monthly_spending: 1,
+    quarterly_spending: quarterly_spending.MONTHS,
+    semiannual_spending: semiannual_spending.MONTHS,
+    yearly_spending: yearly_spending.MONTHS,
+}
+REPORTS = (daily_spending, weekly_spending, biweekly_spending, *CALENDAR_MONTHS, custom_spending)
+PREVIEWS = {report.PREFERENCE.removesuffix("_spending") + "_preview": report for report in REPORTS}
 
 
 def zone(name):
@@ -25,13 +34,20 @@ def validate(report, selection):
     if (not isinstance(selection, dict) or selection.keys() != report.DEFAULT.keys()
             or type(selection["hour"]) is not int or not 0 <= selection["hour"] <= 23):
         raise ValueError("Choose a valid time for your spending summary.")
-    if report is weekly_spending and (type(selection["weekday"]) is not int or not 0 <= selection["weekday"] <= 6):
+    if "weekday" in report.DEFAULT and (type(selection["weekday"]) is not int or not 0 <= selection["weekday"] <= 6):
         raise ValueError("Choose a valid weekday.")
+    if report is custom_spending:
+        custom_spending.validate(selection)
     return zone(selection["timezone"])
 
 
 def options(report, schedule):
     return {key: schedule[key] for key in report.DEFAULT}
+
+
+def _period_start(report, day):
+    length = CALENDAR_MONTHS.get(report)
+    return not length or (day.day == 1 and (day.month - 1) % length == 0)
 
 
 def valid_record(report, schedule):
@@ -40,13 +56,16 @@ def valid_record(report, schedule):
     try:
         validate(report, options(report, schedule))
         start = date.fromisoformat(schedule["starts_on"])
-        if report is weekly_spending and start.weekday() != schedule["weekday"]:
+        if report is custom_spending:
+            if not custom_spending.scheduled_on(schedule, start):
+                return False
+        elif "weekday" in report.DEFAULT and start.weekday() != schedule["weekday"]:
             return False
-        if report is monthly_spending and start.day != 1:
+        if not _period_start(report, start):
             return False
         if schedule["last_sent"] != "":
             last = date.fromisoformat(schedule["last_sent"])
-            if report is monthly_spending and last.day != 1:
+            if not _period_start(report, last):
                 return False
     except (ValueError, TypeError):
         return False
@@ -55,15 +74,36 @@ def valid_record(report, schedule):
 
 def make_schedule(report, selection, previous, now):
     local = now.astimezone(validate(report, selection))
-    if report is monthly_spending:
-        start = local.date().replace(day=1)
-        if local.day != 1 or local.hour >= selection["hour"]:
-            start = (start + timedelta(days=32)).replace(day=1)
+    if report is custom_spending:
+        custom_spending.ranges(selection, local.date())
+        earliest = local.date()
+        if local.hour >= selection["hour"]:
+            earliest += timedelta(days=1)
+        if previous.get("last_sent"):
+            earliest = max(earliest, date.fromisoformat(previous["last_sent"]) + timedelta(days=1))
+        start = custom_spending.next_date(selection, earliest, previous)
+    elif report is daily_spending:
+        start = local.date()
+        if local.hour >= selection["hour"]:
+            start += timedelta(days=1)
+    elif report in CALENDAR_MONTHS:
+        length = CALENDAR_MONTHS[report]
+        month = local.month - 1
+        month -= month % length
+        if not _period_start(report, local.date()) or local.hour >= selection["hour"]:
+            month += length
+        years, month = divmod(month, 12)
+        start = date(local.year + years, month + 1, 1)
     else:
         days = (selection["weekday"] - local.weekday()) % 7
         if days == 0 and local.hour >= selection["hour"]:
             days = 7
         start = local.date() + timedelta(days=days)
+        if report is biweekly_spending and previous.get("weekday") == selection["weekday"]:
+            # Changing the hour or time zone must not flip the user's alternating weeks.
+            anchor = date.fromisoformat(previous["starts_on"])
+            if (start - anchor).days % report.DAYS:
+                start += timedelta(days=7)
     return dict(selection, starts_on=start.isoformat(), last_sent=previous.get("last_sent", ""))
 
 
@@ -76,8 +116,22 @@ def due(report, user, now):
     # Use wall-clock hours for daylight saving changes. The delivery date is
     # stable across the repeated hour and across a server restart.
     local = now.astimezone(zone(schedule["timezone"]))
-    if report is monthly_spending:
-        days, window = local.day - 1, 7 * 24
+    if report is custom_spending:
+        if custom_spending.next_date(schedule, local.date(), schedule) != local.date():
+            return None
+        days, window = 0, 24
+    elif report is daily_spending:
+        # Retry until local midnight. A late recap must never call yesterday "today".
+        days, window = 0, 24
+    elif report in CALENDAR_MONTHS:
+        if not _period_start(report, local.date().replace(day=1)):
+            return None
+        # Allow a week for catch-up delivery, or all of January for the yearly recap.
+        days, window = local.day - 1, (31 if report is yearly_spending else 7) * 24
+    elif report is biweekly_spending:
+        # Count local dates from the first delivery, including across DST and ISO week 53.
+        anchor = date.fromisoformat(schedule["starts_on"])
+        days, window = (local.date() - anchor).days % report.DAYS, 24
     else:
         days, window = (local.weekday() - schedule["weekday"]) % 7, 24
     if not 0 <= days * 24 + local.hour - schedule["hour"] < window:
@@ -100,8 +154,9 @@ def _deliver(app, uid, report, now):
             day = user and due(report, user, now)
             if day:
                 schedule = user[report.PREFERENCE + "_schedule"]
+                message = report.build(day, schedule) if report is custom_spending else report.build(day)
                 result = accounts.send_user_notification(
-                    uid, report.TITLE, report.build(day), preference_key=report.PREFERENCE,
+                    uid, report.TITLE, message, preference_key=report.PREFERENCE,
                     tags="shopping_cart", summary_delivery=(schedule, day.isoformat()))
                 if not result.get("ok") and not result.get("skipped"):
                     app.logger.warning("%s delivery failed. Will retry on the next check.", report.PREFERENCE)

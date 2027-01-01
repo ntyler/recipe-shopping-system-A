@@ -820,10 +820,20 @@
                     </label>
                     <p id="budgetPushHelp">Get a phone alert when you approach, reach or exceed a grocery or category limit. These alerts hide amounts and category names.</p>
                     <p class="budget-push-muted">Budget alerts are muted in <a href="#notificationsPage">Notification Preferences</a>. Turn them back on to receive pushes.</p>
-                    {% for cadence in ("weekly", "monthly") %}
+                    {% include "sections/custom_spending.html" %}
+                    {% for cadence, preview_label, schedule_label, default_hour in (
+                        ("daily", "Today vs. yesterday", "Every day", 20),
+                        ("weekly", "Preview as of today", "", 18),
+                        ("biweekly", "Last 14 full days", "", 9),
+                        ("monthly", "Last full month", "1st of each month", 9),
+                        ("quarterly", "Last full quarter", "Jan 1, Apr 1, Jul 1, Oct 1", 11),
+                        ("semiannual", "Last six-month period", "Jan 1 and Jul 1", 12),
+                        ("yearly", "Last full year", "January 1", 10)) %}
                     {% set key = cadence ~ "_spending" %}
-                    {% set monthly = cadence == "monthly" %}
+                    {% set ranked = cadence in ("daily", "biweekly", "quarterly", "semiannual", "yearly") %}
                     <section class="spending-summary {{ cadence }}-push" data-{{ cadence }}-push
+                             data-spending-cadence="{{ cadence }}" data-default-hour="{{ default_hour }}"
+                             {% if ranked %}data-ranked-summary{% endif %}
                              data-schedule='{{ current_user[key ~ "_schedule"]|default(none)|tojson }}'>
                         <div class="summary-title">
                             <label>
@@ -837,17 +847,25 @@
                                     aria-expanded="false" aria-controls="{{ cadence }}Preview">Preview</button>
                         </div>
                         <p id="{{ cadence }}PushHelp" class="summary-help">
-                            {% if monthly %}
+                            {% if cadence == "daily" %}
+                            Compare today’s spending with yesterday’s, see your top stores and categories, and check your monthly budget pace. ntfy may show amounts and names on your lock screen.
+                            {% elif cadence == "biweekly" %}
+                            Every two weeks, compare spending, see your top stores and categories, and check your monthly budget pace. ntfy may show amounts and names on your lock screen.
+                            {% elif cadence == "semiannual" %}
+                            See your six-month spending change, top stores and categories, and months within budget. ntfy may show amounts and names on your lock screen.
+                            {% elif ranked %}
+                            See your {{ "quarter-over-quarter" if cadence == "quarterly" else "year-over-year" }} change, top stores and categories, and months within budget. ntfy may show amounts and names on your lock screen.
+                            {% elif cadence == "monthly" %}
                             Compare last month with the month before, see your top three categories and check your budget. Amounts and category names go through ntfy and may appear on your lock screen.
                             {% else %}
                             See what you spent in the last 7 days, your monthly balance and whether you’re on track. Amounts go through ntfy and may appear on your lock screen.
                             {% endif %}
                         </p>
                         <div class="summary-schedule" data-{{ cadence }}-schedule hidden>
-                            {% if monthly %}
-                            <span>1st of each month</span>
+                            {% if schedule_label %}
+                            <span>{{ schedule_label }}</span>
                             {% else %}
-                            <select data-weekly-day aria-label="Summary day">
+                            <select data-{{ cadence }}-day aria-label="{{ cadence|capitalize }} summary day">
                                 {% for day in ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday") %}
                                     <option value="{{ loop.index0 }}">{{ day }}</option>
                                 {% endfor %}
@@ -855,12 +873,19 @@
                             {% endif %}
                             <select data-{{ cadence }}-hour aria-label="{{ cadence|capitalize }} summary time"></select>
                             <small data-{{ cadence }}-zone></small>
+                            {% if cadence == "biweekly" %}<small data-biweekly-next aria-live="polite"></small>{% endif %}
                             <button type="button" class="secondary" data-{{ cadence }}-local hidden>Use device time zone</button>
                         </div>
                         <div id="{{ cadence }}Preview" class="summary-preview" role="status" hidden>
-                            <strong>{{ "Last full month" if monthly else "Preview as of today" }}</strong>
+                            <strong>{{ preview_label }}</strong>
                             <div data-{{ cadence }}-message></div>
-                            {% if not monthly %}<small>Projection uses average daily spending so far this month.</small>{% endif %}
+                            {% if cadence == "daily" %}
+                            <small>Budget pace uses average daily spending so far this month.</small>
+                            {% elif cadence == "biweekly" %}
+                            <small>The comparison ends yesterday. Budget pace includes today.</small>
+                            {% elif ranked %}
+                            <small>Only months with an overall budget and enough spending data count.</small>
+                            {% elif cadence == "weekly" %}<small>Projection uses average daily spending so far this month.</small>{% endif %}
                         </div>
                     </section>
                     {% endfor %}
@@ -886,7 +911,7 @@
                     <p class="phone-disabled">Enable notifications above to connect your phone.</p>
                 </div>
                 <div class="notification-options">
-                    {% for preference in current_user.notification_preference_options if preference.key not in ("budget_alerts", "weekly_spending", "monthly_spending") %}
+                    {% for preference in current_user.notification_preference_options if preference.key != "budget_alerts" and not preference.key.endswith("_spending") %}
                         <label>
                             <input type="checkbox" data-notification-preference="{{ preference.key }}"
                                    {% if preference.enabled %}checked{% endif %}>

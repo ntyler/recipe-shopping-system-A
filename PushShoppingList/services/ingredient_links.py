@@ -4,6 +4,7 @@ from collections import defaultdict
 from werkzeug.exceptions import BadRequest, Conflict, NotFound
 
 from PushShoppingList.services import recipe_master_data_service as master
+from PushShoppingList.services.image_variant_service import local_static_image_path, ready_webp_variant, static_url_for_path
 
 
 def _name(value):
@@ -63,8 +64,14 @@ def resolve(items, *, details=False):
                     wanted.update(matches)
             if wanted:
                 marks = ",".join("?" for _ in wanted)
-                records = {row[0]: {"id": row[0], "name": row[1]} for row in db.execute(
-                    f"SELECT id, name FROM ingredients WHERE user_id=? AND id IN ({marks})",
+                # Thumbnail requests share the normal account-scoped lookup, without
+                # the per-record aliases and section metadata used by Quick Edit.
+                photos = not details and any(item.get("image") is True for item in items)
+                fields = "id, name"
+                if photos and "image_url" in master.recipe_master_column_names(db, "ingredients"):
+                    fields += ", image_url"
+                records = {row[0]: dict(row) for row in db.execute(
+                    f"SELECT {fields} FROM ingredients WHERE user_id=? AND id IN ({marks})",
                     (owner, *wanted),
                 )}
                 # Quick Edit only uses unambiguous matches. Keep normal link batches
@@ -95,9 +102,20 @@ def resolve(items, *, details=False):
                             records[row[0]]["aliases"].append(row[1])
 
     result = []
-    for name, ids in keys:
+    for item, (name, ids) in zip(items, keys):
         targets = ids or sorted(by_name[name])
         matches = [records[key] for key in targets if key in records]
+        if not details:
+            if item.get("image") is True and len(targets) == len(matches) == 1:
+                # Only look for existing thumbnails. Never generate images in a link lookup.
+                url = (matches[0].get("image_url") or "").strip()
+                if url.startswith("/static/generated/"):
+                    path = local_static_image_path(url)
+                    thumb = ready_webp_variant(path, "thumb") if path else None
+                    if thumb:
+                        matches = [dict(matches[0], thumb_url=static_url_for_path(thumb))]
+            else:
+                matches = [dict(id=r["id"], name=r["name"]) for r in matches]
         result.append({"matches": matches, "stale": bool(ids and len(matches) != len(ids))})
     return result
 

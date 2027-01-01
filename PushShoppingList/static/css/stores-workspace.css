@@ -32,16 +32,21 @@
         gap: 24px;
     }
     & .app-page-main-column { grid-template-columns: minmax(0,1fr); }
-    & :is(.app-page-rail-card,.app-page-table-card) {
+    & .app-page-rail-card {
         background: var(--shop-panel);
         border: var(--shop-line);
-        border-radius: 10px;
+        border-radius: 13px;
         box-shadow: none;
         min-width: 0;
     }
     & .app-page-table-card {
         container: directory / inline-size;
-        overflow: hidden;
+        grid-template-columns: minmax(0,1fr);
+        overflow: visible;
+        min-width: 0;
+        background: transparent;
+        border: 0;
+        box-shadow: none;
         --store-columns: minmax(0,1fr) 110px 120px 194px;
     }
     & :is(button,a) {
@@ -63,7 +68,7 @@
         text-decoration: none;
         cursor: pointer;
     }
-    & :is(.stores-actions button,[data-store-select],[data-store-action=choose]) {
+    & :is(.stores-actions button,.stores-toolbar button,[data-store-action=choose]) {
         background: var(--shop-control-bg);
         border: var(--shop-line);
     }
@@ -127,19 +132,49 @@
     & .app-page-link-list svg { color: var(--app-muted); }
     & .stores-summary dd { margin: 0 0 0 auto; font-weight: 750; font-variant-numeric: tabular-nums; }
 
+    & .stores-tabs {
+        display: flex;
+        gap: 4px;
+        padding-bottom: 10px;
+        margin-bottom: 14px;
+        border-bottom: var(--shop-line);
+    }
+    & .stores-tabs button { color: var(--app-muted); min-height: 40px; }
+    & .stores-count {
+        padding: 2px 7px;
+        border-radius: 20px;
+        background: var(--shop-selected);
+        color: var(--shop-accent);
+        font-size: 13px;
+        font-weight: 650;
+        line-height: 1.3;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: 0;
+        vertical-align: middle;
+    }
+    & .stores-count:empty { display: none; }
     & .stores-toolbar {
         display: grid;
-        grid-template-columns: minmax(0,1fr) minmax(292px,39%) auto;
+        grid-template-columns: minmax(0,1fr) 304px auto auto;
         gap: 8px;
-        padding: 14px 16px 10px;
     }
+    & .stores-toolbar :is(input,select,button) { background-color: var(--shop-panel); border-color: var(--app-border-strong); }
+    & .stores-toolbar select { font-weight: 600; }
+    & .stores-views { display: flex; }
+    & .stores-views button { width: 44px; padding: 0; }
+    & .stores-views button:first-child { border-radius: 9px 0 0 9px; }
+    & .stores-views button:last-child { border-radius: 0 9px 9px 0; margin-left: -1px; }
     & .stores-filters { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: inherit; }
     & .stores-search { position: relative; min-width: 0; }
     & .stores-search svg { position: absolute; left: 11px; top: calc(50% - 8px); color: var(--app-muted); pointer-events: none; }
     & .stores-search input { padding-left: 35px; }
-    & [data-store-select][aria-pressed=true], & [data-store-action=locations][aria-expanded=true] {
+    & :is(.stores-toolbar,.stores-tabs) button:is([aria-pressed=true],:enabled:hover),
+    & [data-store-action=locations][aria-expanded=true] {
         color: var(--shop-accent);
         background: var(--shop-selected);
+        border-color: var(--app-primary);
+        position: relative;
+        z-index: 1;
     }
     & .stores-progress, & .store-line {
         display: grid;
@@ -148,13 +183,28 @@
         gap: 10px;
         padding-inline: 16px;
     }
-    & .stores-progress { padding-bottom: 6px; color: var(--app-muted); font-size: 13px; font-weight: 600; }
+    & .stores-progress { padding-block: 6px; color: var(--app-muted); font-size: 13px; font-weight: 600; }
+    & [data-store-layout=grid] .stores-progress { display: block; padding-inline: 0; }
+    & [data-store-layout=grid] .stores-progress > span { display: none; }
     & .stores-results { display: flex; align-items: center; flex-wrap: wrap; min-height: 30px; gap: 4px; }
+    & .stores-results:has(.sr-only) { min-height: 4px; }
     & .stores-results button { padding: 4px 8px; min-height: 30px; text-decoration: underline; }
     & .stores-progress > span { text-align: center; }
 
-    /* The virtual list reads this pixel height when laying out rows and saved branches. */
-    & .stores-list { position: relative; --store-height: 84px; overflow-anchor: none; }
+    /* CSS sets the tracks. The virtual scroller reads their count, gap and height in pixels. */
+    & .stores-list {
+        position: relative;
+        display: grid;
+        --store-per-row: 1;
+        --store-height: 84px;
+        grid-template-columns: repeat(var(--store-per-row),minmax(0,1fr));
+        overflow-anchor: none;
+    }
+    & [data-store-layout=list] .stores-list:not(:empty) {
+        border-radius: 12px;
+        background: var(--shop-panel);
+        outline: var(--shop-line);
+    }
     & .store-entry { position: absolute; inset-inline: 0; }
     & .store-line {
         box-sizing: border-box;
@@ -166,6 +216,7 @@
         user-select: none;
     }
     & .store-line:hover { background: color-mix(in srgb,var(--app-text) 2%,var(--shop-panel)); }
+    & .store-entry:first-child .store-line { border-top-color: transparent; }
     & .store-name { min-width: 0; }
     & .store-name > * { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     & .store-name strong { color: var(--app-text-strong); font-size: 15px; font-weight: 700; }
@@ -174,27 +225,18 @@
         border: var(--shop-line);
         box-shadow: none;
         border-radius: 8px;
-        font-weight: 750;
-    }
-    & .store-logo-aldi { --brand: #0046ad; }
-    & .store-logo-kroger { --brand: #0b4ea2; }
-    & .store-logo-walmart { --brand: #0068b6; }
-    & .store-logo-meijer, & .store-logo-target { --brand: #c41230; }
-    & .store-logo-costco { --brand: #005dab; }
-    & .app-page-store-logo.store-logo {
-        color: var(--brand,var(--app-muted));
-        background: color-mix(in srgb,var(--brand,var(--app-muted)) 8%,var(--shop-panel));
-    }
-    html[data-public-auth-theme=dark] & .app-page-store-logo.store-logo {
-        color: color-mix(in srgb,var(--brand,var(--app-muted)) 38%,white);
-        background: color-mix(in srgb,var(--brand,var(--app-muted)) 17%,var(--shop-panel));
+        background: var(--shop-control-bg);
+        color: var(--app-muted);
     }
     & .stores-actions { display: flex; gap: 8px; align-items: center; justify-content: flex-end; }
     & .store-line .stores-actions > * { padding-inline: 9px; white-space: nowrap; font-size: 13px; }
     & .stores-actions a { color: var(--app-text); gap: 4px; }
-    & .stores-actions a::after { content: "↗"; font-size: 15px; color: var(--app-muted); }
-    & [data-store-action=locations] { flex-direction: column; gap: 2px; padding-inline: 4px; font-size: 13px; }
-    & [data-store-action=locations] small { color: var(--app-muted); font-size: 12px; font-weight: 450; }
+    & .stores-actions a svg { width: 14px; height: 14px; }
+    & [data-store-layout=list] :is([data-store-action=manage] svg, [data-store-action=locations] svg:first-child) { display: none; }
+    & [data-store-action=locations] { gap: 4px; padding-inline: 4px; font-size: 13px; }
+    & [data-store-action=locations] svg:last-child { width: 14px; height: 14px; }
+    & [data-store-action=locations][aria-expanded=true] svg:last-child { transform: rotate(180deg); }
+    & [data-store-action=locations] small { display: block; color: var(--app-muted); font-size: 12px; font-weight: 450; }
     & [role=switch] { color: var(--app-muted); font-size: 13px; padding-inline: 4px; }
     & [role=switch]::before {
         content: "";
@@ -249,6 +291,7 @@
     & .stores-dialog h3 { margin: 0; font-size: 19px; text-align: left; overflow-wrap: anywhere; }
     & .stores-dialog .app-dialog-close { width: 44px; font-size: 22px; flex: none; color: var(--app-muted); }
     & .stores-dialog label { display: grid; gap: 6px; margin: 0; font-size: 14px; font-weight: 600; }
+    & .stores-dialog small { font-size: 13px; font-weight: 400; color: var(--app-muted); line-height: 1.4; }
     & .stores-dialog input:read-only { color: var(--app-muted); }
     & .stores-dialog a { justify-self: start; padding-inline: 0; color: var(--app-text); }
     & .stores-dialog .stores-actions { flex-wrap: wrap; border-top: var(--shop-line); padding-top: 14px; }
@@ -257,11 +300,11 @@
     & .stores-dialog [data-store-action=delete]:hover { background: color-mix(in srgb,var(--app-danger) 12%,var(--shop-panel)); }
 }
 
-/* Keep the totals above the list when the tools move below it. */
+/* The quick filters already show counts, so put the rail after the results on narrow screens. */
 @container stores (max-width: 975px) {
     #storesPage .app-page-layout { grid-template-columns: minmax(0,1fr); gap: 12px; }
     #storesPage .app-page-rail { display: contents; }
-    #storesPage .stores-summary { grid-row: 1; padding: 10px 0; }
+    #storesPage .stores-summary { padding: 10px 0; }
     #storesPage .stores-summary h3 { display: none; }
     #storesPage .stores-summary dl { grid-template-columns: repeat(3,minmax(0,1fr)); }
     #storesPage .stores-summary dl > div { justify-content: center; padding-inline: 5px; }
@@ -282,16 +325,16 @@
     #storesPage .stores-summary dd { font-size: 18px; }
 }
 @container directory (max-width: 705px) {
-    #storesPage .stores-toolbar { grid-template-columns: minmax(0,1fr) auto; padding: 12px 12px 4px; }
+    #storesPage .stores-toolbar { grid-template-columns: minmax(0,1fr) auto auto; }
     #storesPage .stores-filters { grid-column: 1 / -1; grid-row: 2; }
-    #storesPage .stores-progress { display: block; padding: 0 12px 4px; }
+    #storesPage .stores-progress { display: block; padding-inline: 0; }
     #storesPage .stores-progress > span { display: none; }
     #storesPage .stores-list { --store-height: 118px; }
     #storesPage .store-line { grid-template-columns: minmax(0,1fr) auto; gap: 4px; padding: 8px 12px; }
     #storesPage .store-line :is(button,a), #storesPage .store-details :is(button,a) { min-height: 44px; }
     #storesPage [role=switch] { justify-self: end; }
-    #storesPage [data-store-action=locations] { justify-self: start; align-items: flex-start; }
-    #storesPage .app-page-store-logo { width: 48px; min-width: 48px; height: 36px; font-size: 10px; }
+    #storesPage [data-store-action=locations] { justify-self: start; text-align: left; }
+    #storesPage .app-page-store-logo { width: 48px; min-width: 48px; height: 36px; }
     #storesPage .app-page-store-cell { gap: 8px; }
     #storesPage .store-details { margin-inline: 8px; padding: 10px; }
 }
@@ -301,16 +344,83 @@
     #storesPage .store-line .stores-actions { grid-column: 2 / 4; gap: 4px; }
     #storesPage .store-line .stores-actions > * { padding-inline: 7px; }
     #storesPage .store-name small { font-size: 12px; }
-    #storesPage .stores-toolbar { padding-inline: 9px; gap: 6px; }
+    #storesPage .stores-toolbar { gap: 6px; }
+    #storesPage .stores-toolbar [data-store-select] { padding-inline: 8px; }
+    #storesPage .stores-toolbar [data-store-select] svg { display: none; }
     #storesPage .stores-toolbar select { padding-inline: 6px; }
+    #storesPage .stores-tabs { gap: 2px; }
+    #storesPage .stores-tabs button { flex: 1; gap: 4px; padding-inline: 4px; font-size: 13px; min-height: 44px; }
+    #storesPage .stores-tabs .stores-count { padding-inline: 5px; font-size: 12px; }
 }
 @container directory (max-width: 315px) {
-    #storesPage .stores-actions a::after { display: none; }
+    #storesPage .stores-actions a svg { display: none; }
     #storesPage .store-line .stores-actions > * { padding-inline: 5px; }
     #storesPage .store-line :is(a,button) { font-size: 12px; }
     #storesPage .stores-toolbar select { font-size: 13px; }
     #storesPage .stores-search svg { display: none; }
     #storesPage .stores-search input { padding-left: 8px; }
+    #storesPage .stores-tabs button { flex-direction: column; gap: 2px; }
+}
+
+#storesPage [data-store-layout=grid] {
+    & .stores-list { --store-height: 212px; gap: 16px; }
+    @container directory (min-width: 566px) {
+        & .stores-list { --store-per-row: 2; }
+    }
+    @container directory (min-width: 800px) {
+        & .stores-list { --store-per-row: 3; }
+    }
+    & .store-entry {
+        container: store-card / inline-size;
+        border-radius: 13px;
+        background: var(--shop-panel);
+        outline: var(--shop-line);
+        outline-offset: -1px;
+    }
+    & .store-entry:has([role=switch][aria-checked=true]) {
+        outline-color: color-mix(in srgb,var(--shop-accent) 46%,var(--app-border));
+    }
+    & .store-entry:is(:hover,:focus-within) { outline-color: var(--app-primary); }
+    & .store-entry.store-selected { outline: 2px solid var(--app-primary); }
+    & .store-line {
+        grid-template-columns: minmax(0,1fr) auto;
+        grid-template-rows: minmax(0,1fr) 46px 44px;
+        gap: 10px 4px;
+        padding: 16px;
+        border: 0;
+        border-radius: inherit;
+    }
+    & .app-page-store-cell { grid-column: 1 / -1; gap: 14px; }
+    & .app-page-store-logo { width: 88px; min-width: 88px; height: 58px; border-radius: 10px; }
+    & .store-name strong { font-size: 19px; line-height: 1.3; letter-spacing: -.02em; }
+    & .store-name small { font-size: 14px; }
+    & [role=switch] { grid-area: 2 / 2; justify-self: end; padding-inline: 5px; font-size: 14px; }
+    & [role=switch][aria-checked=true] { color: var(--shop-accent); }
+    & [data-store-action=locations] { grid-area: 2 / 1; justify-self: start; gap: 6px; text-align: left; font-size: 14px; }
+    & [data-store-action=locations] svg:first-child { color: var(--app-muted); }
+    & .stores-actions { grid-column: 1 / -1; gap: 10px; }
+    & .store-line .stores-actions > * {
+        flex: 1;
+        min-height: 44px;
+        padding-inline: 6px;
+        font-size: 14px;
+        gap: 7px;
+        border: var(--shop-line);
+    }
+    & .stores-actions a { color: var(--shop-accent); }
+    & .store-details { margin: 0; border: 0; border-top: var(--shop-line); border-radius: 0 0 13px 13px; }
+    @container store-card (max-width: 340px) {
+        & .store-line { padding: 13px; }
+        & .app-page-store-logo { width: 72px; min-width: 72px; height: 52px; }
+        & .app-page-store-cell { gap: 10px; }
+        & .stores-actions { gap: 6px; }
+        & .store-line :is(a,button), & .store-line .stores-actions > * { font-size: 13px; }
+        & .store-name small { font-size: 13px; }
+    }
+    @container store-card (max-width: 280px) {
+        & [data-store-action=locations] { gap: 3px; padding-inline: 0; }
+        & .store-line .stores-actions > * { gap: 4px; padding-inline: 3px; }
+    }
 }
 @media (max-width: 760px), (pointer: coarse) {
     #storesPage input { font-size: 16px; }

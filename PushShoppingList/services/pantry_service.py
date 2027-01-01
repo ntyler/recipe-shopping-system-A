@@ -983,6 +983,14 @@ def prepare_pantry_item_for_add(item, reference_date=None):
 
 def add_or_increment_pantry_item(item, user_id=None, guest_session_id=None, reference_date=None, merge_existing=True):
     payload = load_pantry_inventory(user_id=user_id, guest_session_id=guest_session_id)
+    result = stage_pantry_item(payload, item, reference_date=reference_date, merge_existing=merge_existing)
+    if not result.get("already_recorded"):
+        save_pantry_inventory(payload, user_id=user_id, guest_session_id=guest_session_id)
+    return result
+
+
+def stage_pantry_item(payload, item, *, reference_date=None, merge_existing=True):
+    """Stage a change so all selected lines of one receipt can be saved atomically."""
     receipt_line = item.get("receipt_line_key")
     if receipt_line:
         receipts = payload.setdefault("reconciliation", {}).setdefault("receipts", {})
@@ -1036,7 +1044,6 @@ def add_or_increment_pantry_item(item, user_id=None, guest_session_id=None, refe
                         existing["source"] = "shopping_list"
                     existing["last_updated"] = timestamp
                     existing["storage_location"] = existing["storage_location"] or incoming["storage_location"]
-                    save_pantry_inventory(payload, user_id=user_id, guest_session_id=guest_session_id)
                     return {"item": existing, "created": False}
                 if incoming.get("product_name"):
                     existing["product_name"] = incoming["product_name"]
@@ -1067,7 +1074,6 @@ def add_or_increment_pantry_item(item, user_id=None, guest_session_id=None, refe
                 for field in ["source_receipt_id", "source_receipt_line"]:
                     if incoming.get(field):
                         existing[field] = incoming[field]
-                save_pantry_inventory(payload, user_id=user_id, guest_session_id=guest_session_id)
                 return {"item": existing, "created": False}
 
     if receipt_line and incoming.get("source_receipt_id"):
@@ -1076,7 +1082,6 @@ def add_or_increment_pantry_item(item, user_id=None, guest_session_id=None, refe
     incoming["date_added"] = timestamp
     incoming["last_updated"] = timestamp
     payload["items"].append(incoming)
-    save_pantry_inventory(payload, user_id=user_id, guest_session_id=guest_session_id)
     return {"item": incoming, "created": True}
 
 
@@ -2208,6 +2213,12 @@ def parse_receipt_text(receipt_text):
         if raw_line and raw_line.strip()
     ]
     purchased_date = receipt_purchase_date(lines)
+    return [candidate for row in receipt_product_rows(lines)
+            if (candidate := receipt_candidate(**row, purchased_date=purchased_date))]
+
+
+def receipt_product_rows(lines):
+    """Parse the checkout lines without looking up pantry suggestions or shelf life."""
     structured_candidates = []
     fallback_candidates = []
 
@@ -2218,15 +2229,17 @@ def parse_receipt_text(receipt_text):
         structured_name = structured_receipt_product_name(line)
         if structured_name:
             next_line = lines[index + 1] if index + 1 < len(lines) else ""
-            sale_line = receipt_sale_line_from_lookahead(lines[index + 1:index + 3])
+            # Never copy the following product's price or discount onto this product.
+            price_line = next_line if receipt_at_line_price_details(next_line) else ""
+            lookahead = lines[index + 1:index + (3 if price_line else 2)]
+            sale_line = receipt_sale_line_from_lookahead(lookahead)
             structured_candidates.append(
-                receipt_candidate(
-                    line,
-                    structured_name,
-                    quantity=receipt_line_quantity(next_line or line),
-                    price_line=next_line,
+                dict(
+                    line=line,
+                    product_name=structured_name,
+                    quantity=receipt_line_quantity(price_line or line),
+                    price_line=price_line,
                     sale_line=sale_line,
-                    purchased_date=purchased_date,
                 )
             )
             continue
@@ -2235,16 +2248,15 @@ def parse_receipt_text(receipt_text):
             continue
 
         fallback_candidates.append(
-            receipt_candidate(
-                line,
-                clean_receipt_product_name(line),
+            dict(
+                line=line,
+                product_name=clean_receipt_product_name(line),
+                quantity=receipt_line_quantity(line),
                 price_line=line,
-                purchased_date=purchased_date,
             )
         )
 
-    candidates = structured_candidates if structured_candidates else fallback_candidates
-    return [candidate for candidate in candidates if candidate]
+    return structured_candidates or fallback_candidates
 
 
 def receipt_candidate(line, product_name, quantity=None, price_line="", sale_line="", purchased_date=""):
@@ -2456,7 +2468,10 @@ def pantry_receipt_file_label(receipt):
 
 
 def pantry_receipt_upload_file_path(receipt_id):
-    receipt = receipt_history_record(receipt_id)
+    return receipt_file_for_record(receipt_history_record(receipt_id))
+
+
+def receipt_file_for_record(receipt):
     stored_path = str(receipt.get("stored_path") or "").strip()
     if not stored_path:
         return None
@@ -2687,7 +2702,7 @@ def receipt_summary(record, catalog=None):
     return pantry_receipts.summary(record)
 
 
-def receipt_review(reference):
+def receipt_review(reference, *, check_duplicate=True):
     """Resolve the pending review inside the current workspace, including older sessions."""
     if not isinstance(reference, dict) or not reference.get("receipt_id"):
         return {}
@@ -2697,7 +2712,9 @@ def receipt_review(reference):
     candidates = record.get("pending_candidates") or reference.get("candidates")
     if not candidates:
         return {}
+    from . import purchase_receipts
     return hydrate_receipt_review_dates({
+        "duplicate": purchase_receipts.duplicate_import(record) if check_duplicate and record else None,
         **reference, "candidates": candidates,
         "purchased_date": record.get("purchase_date") or reference.get("purchased_date", ""),
         "metadata": receipt_summary(record) if record else {},
@@ -2725,8 +2742,10 @@ def save_receipt_upload(upload=None, pasted_text=""):
         if len(receipt_text) > pantry_receipts.TEXT_LIMIT:
             raise ValueError("Receipt text exceeds 100,000 characters.")
         lines = [line.strip() for line in receipt_text.splitlines() if line.strip()]
+        from . import purchase_receipts
         candidates = parse_receipt_text(receipt_text)
         record = {
+            "checkout": purchase_receipts.checkout(receipt_text, data if path else None),
             "receipt_id": receipt_id,
             "created_at": timestamp,
             "stored_path": f"pantry_receipts/{path.name}" if path else "",
@@ -2807,7 +2826,7 @@ def load_receipt_history():
 
 
 def append_receipt_history(record):
-    with pantry_receipts.HISTORY_LOCK:
+    with pantry_receipts.HISTORY_LOCK, workspace_write_lock("receipt-history", timeout_seconds=8):
         payload = load_receipt_history()
         payload["receipts"].append(record)
         save_receipt_history(payload)

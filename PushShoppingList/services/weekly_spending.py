@@ -1,5 +1,4 @@
 """Account-local weekly spending summaries for the phone notification channel."""
-from calendar import monthrange
 from datetime import timedelta
 
 
@@ -8,38 +7,10 @@ TITLE = "AI Pantry | Weekly spending"
 DEFAULT = {"weekday": 6, "hour": 18, "timezone": "UTC"}
 
 
-def _progress(total, limit, currency, day, incomplete):
-    from .budget_alerts import format_amount
-
-    def money(value):
-        return format_amount(value, currency)
-
-    name = day.strftime("%B")
-    if limit is None:
-        return f"{name} · {money(total)} spent\nNo monthly grocery budget set."
-    balance = limit - total
-    status = f"{money(abs(balance))} {'over' if balance < 0 else 'left'}"
-    line = f"{name} · {money(total)} of {money(limit)} spent · {status}"
-    days = monthrange(day.year, day.month)[1]
-    if balance < 0:
-        return line + "\nOver budget"
-    if incomplete:
-        return line + "\nPace unavailable until missing prices are filled in."
-    if day.day == days:
-        return line + "\nWithin budget"
-    if balance == 0:
-        return line + "\nAt the limit"
-    # Project the elapsed daily average in integer minor units, including today.
-    unit = 100 if currency == "JPY" else 1
-    divisor = day.day * unit
-    projected = ((total * days + divisor // 2) // divisor) * unit
-    pace = "On track" if projected <= limit else "Off track"
-    return f"{line}\n{pace} · projected {money(projected)} by month end"
-
-
 def summary(data, plans, day):
     """Seven calendar dates and the current month may have different start dates."""
     from .budget_alerts import format_amount
+    from .spending_periods import monthly_progress
 
     start = day - timedelta(days=6)
     month = day.replace(day=1).isoformat()
@@ -59,7 +30,7 @@ def summary(data, plans, day):
             r["date"] >= month and r["currency"] in ("", code) for r in missing)
         label = (code or "Currency unknown") + " · " if len(currencies) > 1 or not code else ""
         blocks.append(f"{label}{period} · {format_amount(weekly, code)} spent\n"
-                      + _progress(total, limits.get(code), code, day, partial))
+                      + monthly_progress(total, limits.get(code), code, day, partial))
     if not blocks:
         blocks.append(f"{period} · No priced purchases recorded this month or in the last week.\n"
                       "No monthly grocery budget set.")

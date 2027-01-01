@@ -191,7 +191,7 @@ window.PurchaseSpending = function PurchaseSpending({root,esc,icon,storeMark,loc
         if (partial) notes.push(`${partial} partial`);
         if (missing) notes.push(`${count(missing)} missing prices`);
         if (data.undated) notes.push(`${data.undated} undated across all purchases`);
-        return `${possibleDuplicate?'<p class="sp-check">A separate receipt matches another purchase by store and date. Both are counted. If they cover the same purchase, link them in Trips.</p>':''}
+        return `${possibleDuplicate?'<p class="sp-check">A separate receipt matches another purchase by store and date. Both are counted. If they cover the same purchase, merge them in Trips.</p>':''}
         <details class="sp-note"><summary>How totals work ${icon('next')}<span>${notes.join(' · ')}</span></summary>
             <p>Each purchase uses its receipt total, including any linked receipt, or the sum of saved item prices. Missing prices can leave a subtotal incomplete. Undated purchases are excluded.</p>
             <p>Categories use pantry sections. Unallocated covers receipt amounts without matching item prices, including possible taxes or fees. Adjustments reduce the total when item prices add up to more than the receipt.</p>

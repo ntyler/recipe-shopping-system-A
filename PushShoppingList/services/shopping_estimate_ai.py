@@ -1,4 +1,4 @@
-"""Optional interpretation of shopping units. The model never sets an amount."""
+"""Quick, evidence-only interpretation and shared metered shopping AI transport."""
 import json
 import logging
 import re
@@ -109,18 +109,18 @@ def _candidate(row):
                 supported_yields=[list(k) for k in profile.measures] if profile else []), requirements
 
 
-def _request(batch):
+def _request(batch, *, system=SYSTEM, action=ACTION):
     access.enforce(access.current_policy(), ai=True)
     if access.ai_exhausted(openai_usage_dashboard_for_user({"user_id": active_user_id()})):
         raise access.PlanError("AI allowance exhausted.", 429)
     model, _ = model_value_for_env("OPENAI_INGREDIENT_REVIEW_MODEL")
     payload, _, resolved = build_openai_chat_payload(
-        model, ACTION, [{"role": "system", "content": SYSTEM},
+        model, action, [{"role": "system", "content": system},
                         {"role": "user", "content": json.dumps(batch)}],
         response_format={"type": "json_object"}, temperature=0)
     client = get_openai_client().with_options(timeout=25, max_retries=0)
-    response = throttled_chat_completion(client, payload, action_name=ACTION, model=resolved)
-    record_openai_usage(response, ACTION, model=resolved, metadata={"row_count": len(batch)})
+    response = throttled_chat_completion(client, payload, action_name=action, model=resolved)
+    record_openai_usage(response, action, model=resolved, metadata={"row_count": len(batch)})
     result = json.loads(response.choices[0].message.content)
     if not isinstance(result, dict) or not isinstance(result.get("rows"), list):
         raise ValueError("Invalid response")

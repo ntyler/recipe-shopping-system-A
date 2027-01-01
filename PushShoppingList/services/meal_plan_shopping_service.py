@@ -202,6 +202,7 @@ def _source_requirements(kind, record, meals, state, *, recipes=None):
             # purchase-group display name. Re-evaluate it with the destination's rules.
             evidence = {k: ingredient[k] for k in (
                 "ingredient_id", "master_ingredient_id", "ingredient", "name", "original_text", "preparation",
+                "ingredient_image_url", "image_url",
                 "notes", "purchasable_item", "is_choice_container", "inferred", "optional",
                 "store_section", "store_section_source", "store_section_user_confirmed", *EVIDENCE_FIELDS
             ) if ingredient.get(k) not in (None, "")}
@@ -567,10 +568,13 @@ def current_shopping_quantity_sources(items, *, components_by_group=None, for_sh
                     result[key][-1]["buy_full"] = True
                 result[key][-1]["parts"] = row.get("quantity_parts")
                 if row.get("components"):
-                    from .shopping_totals import component_master_ids
+                    from .shopping_totals import component_master_ids, recipe_images
                     ids = component_master_ids(row["components"])
                     if ids:
                         result[key][-1]["master_ids"] = ids
+                    images = recipe_images(row["components"])
+                    if images:
+                        result[key][-1]["recipe_images"] = images
     return result
 
 

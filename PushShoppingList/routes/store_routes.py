@@ -3,6 +3,7 @@ from flask import abort
 from flask import jsonify
 from flask import redirect
 from flask import request
+from flask import Response
 
 from PushShoppingList.services.guest_session_service import is_guest_session
 from PushShoppingList.services.home_store_location_service import select_nearby_store_location
@@ -10,6 +11,7 @@ from PushShoppingList.services.item_state_service import reset_item_stores
 from PushShoppingList.services.item_state_service import save_item_store
 from PushShoppingList.services.request_security_service import validate_authenticated_viewer
 from PushShoppingList.services.store_directory_service import store_branches, store_catalog, store_location_summary
+from PushShoppingList.services import store_logo_service as logos
 from PushShoppingList.services.store_settings_service import add_store
 from PushShoppingList.services.store_settings_service import clean_store_settings
 from PushShoppingList.services.store_settings_service import delete_store
@@ -38,7 +40,7 @@ def _store_save_response(settings):
         return redirect("/#store-options")
     if request.form.get("view") == "directory":
         return _directory_response(ok=True, **store_catalog(settings))
-    return jsonify(ok=True, **clean_store_settings(settings))
+    return jsonify(ok=True, logos=logos.logo_catalog(settings["stores"]), **clean_store_settings(settings))
 
 
 def _check_viewer():
@@ -51,6 +53,30 @@ def _check_viewer():
 def stores_catalog():
     _check_viewer()
     return _directory_response(**store_catalog())
+
+
+@store_bp.get("/api/stores/logos")
+def store_logos():
+    _check_viewer()
+    settings = load_store_settings(include_credentials=False)
+    return _directory_response(logos=logos.logo_catalog(settings["stores"]))
+
+
+@store_bp.get("/api/stores/logos/<ref>")
+def store_logo(ref):
+    _check_viewer()
+    stores = load_store_settings(include_credentials=False)["stores"]
+    try:
+        png = logos.read_logo(stores, ref)
+    except KeyError:
+        abort(404)
+    except (OSError, ValueError):
+        png = None
+    response = Response(png, mimetype="image/png", status=200 if png else 204)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.cache_control.private = True
+    response.cache_control.no_store = True
+    return response
 
 
 @store_bp.get("/api/stores/locations")
@@ -142,7 +168,11 @@ def add_store_route():
 
         return redirect("/#store-options")
 
-    settings = add_store(request.form)
+    try:
+        png = logos.prepare_upload(request.files.get("store_logo"))
+    except ValueError as error:
+        return jsonify(ok=False, error=str(error)), 400
+    settings = add_store(request.form, logo_png=png)
     return _store_save_response(settings)
 
 
@@ -152,8 +182,14 @@ def update_store_route(store_key):
     user = current_public_user()
 
     if user and is_admin_user(user):
-        settings = update_store(store_key, request.form)
+        try:
+            png = logos.prepare_upload(request.files.get("store_logo"))
+        except ValueError as error:
+            return jsonify(ok=False, error=str(error)), 400
+        settings = update_store(store_key, request.form, logo_png=png)
     else:
+        if request.files.get("store_logo") or request.form.get("reset_logo"):
+            return forbidden_store_response("Only the administrator can change store logos.")
         settings = update_store_credentials(store_key, request.form)
     return _store_save_response(settings)
 

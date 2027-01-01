@@ -32,6 +32,7 @@ const base = process.argv[2];
                 testRequested = false;
                 return route.fulfill({json:{success:true}});
             }
+            if (pathname === "/account/notifications/custom-preview" && req.method() === "POST") return route.continue();
             if (pathname.startsWith("/account/notifications/")) {
                 errors.push("Unexpected device action " + pathname);
                 return route.abort();
@@ -59,6 +60,43 @@ const base = process.argv[2];
         await desktop.locator('[data-monthly-message]').filter({hasText:"No overall grocery budget"}).waitFor();
         assert.equal(writes.length, 0);
         await desktop.locator('[data-monthly-preview]').click();
+        for (const [cadence, initialHour, newHour] of [
+            ["daily", "20", "19"], ["biweekly", "9", "10"], ["quarterly", "11", "14"], ["semiannual", "12", "16"], ["yearly", "10", "13"],
+        ]) {
+            const control = (page, name) => page.locator("[data-" + cadence + "-" + name + "]");
+            const beforePreview = writes.length;
+            const toggle = option(desktop, cadence + "_spending");
+            assert.equal(await toggle.isChecked(), false);
+            await control(desktop, "preview").click();
+            await control(desktop, "message").filter({hasText:"No priced purchases recorded"}).waitFor();
+            assert.equal(writes.length, beforePreview);
+            await control(desktop, "preview").click();
+            await toggle.check();
+            await saved(desktop);
+            assert.equal(await control(desktop, "hour").inputValue(), initialHour);
+            if (cadence === "daily") {
+                assert.equal(await control(desktop, "day").count(), 0);
+                assert.match(await control(desktop, "schedule").innerText(), /Every day/);
+            }
+            if (cadence === "biweekly") {
+                assert.equal(await control(desktop, "day").inputValue(), "0");
+                await control(desktop, "day").selectOption("4");
+                await saved(desktop);
+                assert.match(await control(desktop, "next").innerText(), /^Next on /);
+            }
+            await control(desktop, "hour").selectOption(newHour);
+            await saved(desktop);
+            await refresh(phone);
+            await control(phone, "local").waitFor();
+            await phone.waitForFunction(([key, hour]) =>
+                document.querySelector("[data-" + key + "-hour]").value === hour, [cadence, newHour]);
+            assert.equal(await control(phone, "zone").innerText(), "America/New York");
+            assert.ok(await control(phone, "push").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+        }
+        assert.equal(await phone.locator("[data-biweekly-day]").inputValue(), "4");
+        assert.equal(await phone.locator("[data-biweekly-next]").innerText(),
+                     await desktop.locator("[data-biweekly-next]").innerText());
+        assert.equal(await option(phone, "monthly_spending").isChecked(), false);
         await option(desktop, "monthly_spending").check();
         await saved(desktop);
         assert.equal(await desktop.locator('[data-monthly-hour]').inputValue(), "9");
@@ -134,11 +172,38 @@ const base = process.argv[2];
         await phone.locator("[data-notifications-bound]").waitFor();
         assert.equal(await option(phone, "shopping_list_updated").isChecked(), false);
         assert.equal(await option(phone, "recipe_import_complete").isChecked(), false);
+        assert.equal(await option(phone, "daily_spending").isChecked(), true);
+        assert.equal(await phone.locator("[data-daily-hour]").inputValue(), "19");
+        assert.equal(await phone.locator("[data-daily-zone]").innerText(), "America/New York");
         assert.equal(await option(phone, "weekly_spending").isChecked(), true);
+        assert.equal(await option(phone, "biweekly_spending").isChecked(), true);
+        assert.equal(await phone.locator("[data-biweekly-day]").inputValue(), "4");
+        assert.equal(await phone.locator("[data-biweekly-hour]").inputValue(), "10");
+        assert.equal(await phone.locator("[data-biweekly-zone]").innerText(), "America/New York");
         assert.equal(await option(phone, "monthly_spending").isChecked(), true);
         assert.equal(await phone.locator("[data-monthly-hour]").inputValue(), "15");
         assert.equal(await phone.locator("[data-monthly-zone]").innerText(), "America/New York");
+        assert.equal(await option(phone, "quarterly_spending").isChecked(), true);
+        assert.equal(await phone.locator("[data-quarterly-hour]").inputValue(), "14");
+        assert.equal(await phone.locator("[data-quarterly-zone]").innerText(), "America/New York");
+        assert.equal(await option(phone, "semiannual_spending").isChecked(), true);
+        assert.equal(await phone.locator("[data-semiannual-hour]").inputValue(), "16");
+        assert.equal(await phone.locator("[data-semiannual-zone]").innerText(), "America/New York");
+        assert.equal(await option(phone, "yearly_spending").isChecked(), true);
+        assert.equal(await phone.locator("[data-yearly-hour]").inputValue(), "13");
+        assert.equal(await phone.locator("[data-yearly-zone]").innerText(), "America/New York");
         assert.deepEqual(writes, [
+            {preferences: {daily_spending: true}, daily_spending_schedule:{hour:20,timezone:"America/New_York"}},
+            {daily_spending_schedule:{hour:19,timezone:"America/New_York"}},
+            {preferences: {biweekly_spending: true}, biweekly_spending_schedule:{weekday:0,hour:9,timezone:"America/New_York"}},
+            {biweekly_spending_schedule:{weekday:4,hour:9,timezone:"America/New_York"}},
+            {biweekly_spending_schedule:{weekday:4,hour:10,timezone:"America/New_York"}},
+            {preferences: {quarterly_spending: true}, quarterly_spending_schedule:{hour:11,timezone:"America/New_York"}},
+            {quarterly_spending_schedule:{hour:14,timezone:"America/New_York"}},
+            {preferences: {semiannual_spending: true}, semiannual_spending_schedule:{hour:12,timezone:"America/New_York"}},
+            {semiannual_spending_schedule:{hour:16,timezone:"America/New_York"}},
+            {preferences: {yearly_spending: true}, yearly_spending_schedule:{hour:10,timezone:"America/New_York"}},
+            {yearly_spending_schedule:{hour:13,timezone:"America/New_York"}},
             {preferences: {monthly_spending: true}, monthly_spending_schedule:{hour:9,timezone:"America/New_York"}},
             {monthly_spending_schedule:{hour:15,timezone:"America/New_York"}},
             {preferences: {weekly_spending: true}, weekly_spending_schedule:{weekday:6,hour:18,timezone:"America/New_York"}},
@@ -149,6 +214,52 @@ const base = process.argv[2];
             {preferences: {recipe_import_complete: false}}, {preferences: {shopping_list_updated: false}},
             {enabled: false}, {enabled: true},
         ]);
+        // A draft uses private previews without changing any preset or enabling delivery.
+        const before = writes.length;
+        const custom = page => page.locator("[data-custom-push]");
+        const state = (page, value) => custom(page).locator("[data-state]").filter({hasText:value}).waitFor();
+        const ready = page => custom(page).locator("[data-custom-save]:enabled").waitFor();
+        await custom(desktop).locator("[data-custom-edit]").click();
+        await custom(desktop).locator("[data-interval]").fill("3");
+        await custom(desktop).locator("[data-weekday]").selectOption("4");
+        await custom(desktop).locator('[data-range="period"] [data-kind]').selectOption("month_to_date");
+        await custom(desktop).locator('[data-range="compare"] [data-kind]').selectOption("year_ago");
+        await custom(desktop).locator("[data-detail][value=categories]").uncheck();
+        await ready(desktop);
+        assert.equal(writes.length, before);
+        await custom(desktop).locator("[data-custom-save]").click();
+        await state(desktop, "On");
+        await saved(desktop);
+        assert.deepEqual(writes.at(-1), {
+            preferences:{custom_spending:true},
+            custom_spending_schedule:{
+                interval:3, unit:"weeks", weekday:4, monthday:1, hour:9, timezone:"America/New_York",
+                period:{kind:"month_to_date"}, compare:{kind:"year_ago"},
+                include:["total", "change", "stores", "budget", "pace"]
+            }
+        });
+        await refresh(phone);
+        await state(phone, "On");
+        await custom(phone).locator("[data-custom-edit]").click();
+        assert.equal(await custom(phone).locator("[data-interval]").inputValue(),"3");
+        assert.equal(await custom(phone).locator("[data-detail][value=categories]").isChecked(),false);
+        await custom(phone).locator("[data-interval]").fill("2");
+        await ready(phone);
+        await custom(desktop).locator("[data-custom-toggle]").click();
+        await state(desktop, "Paused");
+        await refresh(phone);
+        await state(phone, "Paused");
+        await custom(phone).locator("[data-custom-save]").click();
+        await custom(phone).locator("[data-error]").filter({hasText:"another device"}).waitFor();
+        assert.equal(await custom(phone).locator("[data-interval]").inputValue(),"2");
+        await custom(phone).locator("[data-custom-cancel]").click();
+        await custom(phone).locator("[data-custom-toggle]").click();
+        await state(phone, "On");
+        assert.deepEqual(writes.slice(before + 1), [
+            {preferences:{custom_spending:false}}, {preferences:{custom_spending:true}}
+        ]);
+        assert.match(await custom(phone).locator("[data-custom-description]").innerText(), /Every 3 weeks on Friday/);
+        assert.equal(await option(phone,"daily_spending").isChecked(),true);
         console.log(JSON.stringify({errors}));
     } finally {
         await browser.close();

@@ -119,8 +119,8 @@
                 // Browsers cap keepalive bodies at 64 KiB. Upload photos immediately instead.
                 options.headers["Content-Type"] = "application/json";
                 options.body = JSON.stringify(data);
-                if (path === "/draft" || path === "/trash-keeps" ||
-                    (path === "/trash-selection" && options.body.length < 60000)) options.keepalive = true;
+                if (path === "/draft" || (["/trash-keeps", "/trash-keeps/preview", "/trash-selection"].includes(path) &&
+                    new Blob([options.body]).size < 60000)) options.keepalive = true;
             }
         }
         const response = await fetch(endpoint + path, options);
@@ -290,6 +290,7 @@
     // Pantry can use the assistant's account and CSRF checks even with the chat closed.
     window.assistantTrashKeeps = {
         read: () => request("/trash-keeps"),
+        savePreview: change => request("/trash-keeps/preview", change),
         async set(change) {
             const result = await request("/trash-keeps", change);
             if (trashReview) refreshDraft();
@@ -668,7 +669,9 @@
         await load("", true);
     });
     $("[data-photo]").onclick = () => file.click();
-    $("[data-remove-photo]").onclick = () => {
+    $("[data-remove-photo]").onclick = event => {
+        // Keep keyboard navigation in the composer when the focused control disappears.
+        if (document.activeElement === event.currentTarget) $("[data-photo]").focus({preventScroll:true});
         setPhoto(null);
         flushDraft();
         ready();

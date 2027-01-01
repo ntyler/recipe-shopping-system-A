@@ -1,6 +1,8 @@
 import json
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
+from threading import Barrier
 
 import pytest
 from flask import session
@@ -109,6 +111,121 @@ def test_metadata_avoids_inventing_missing_data(monkeypatch):
     assert "store_name" not in legacy and "text_excerpt" not in recovered
     corrected = pantry.receipt_summary({**legacy, "purchase_date": "", "store_name": "Local Market"})
     assert corrected["purchase_date"] == "" and corrected["store_name"] == "Local Market"
+
+
+def test_duplicate_receipt_after_use_and_removal(rules_app, inventory):
+    def send(filename):
+        return inventory.post(UPLOAD, headers=HEADERS, data={"receipt_file": (BytesIO(TEXT.encode()), filename)}).get_json()
+
+    original = send("purchase.txt")
+    assert not original["duplicate"]
+    first = {"receipt_id": original["receipt_id"], "action": "all"}
+    assert inventory.post(COMMIT, headers=HEADERS, data=first).get_json()["ok"]
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        added = next(i for i in pantry.load_pantry_inventory()["items"]
+                     if i.get("source_receipt_id") == original["receipt_id"])
+        assert pantry.update_pantry_item_lifecycle_action(added["id"], "mark_used")["ok"]
+    renamed = send("new-name.txt")
+    prior = renamed["duplicate"]
+    assert prior["added_count"] == 1 and prior["store_name"] == "Meijer"
+    assert prior["receipt_total"] == "5.29" and prior["purchase_date"] == "2026-07-04"
+    assert "digest" not in json.dumps(renamed)
+    review = inventory.get(VIEW + "receipts&id=" + renamed["receipt_id"])
+    assert b"data-duplicate=" in review.data
+    retry = dict(first, receipt_id=renamed["receipt_id"], store_name="Other", purchase_date="2026-07-05")
+    assert inventory.post(COMMIT, headers=HEADERS, data=retry).status_code == 409
+    assert inventory.post(COMMIT, headers=HEADERS, data=dict(retry, action="cancel")).get_json()["ok"]
+    assert len(inventory.get(VIEW + "items").get_json()["items"]) == 3
+
+    pasted = inventory.post(UPLOAD, headers=HEADERS, data={"receipt_text": TEXT.replace("   ", " ")}).get_json()
+    assert pasted["duplicate"]["purchase"] == prior["purchase"]
+    selected = {"receipt_id": pasted["receipt_id"], "action": "selected", "candidate_index": "0",
+                "duplicate_confirmation": prior["confirmation"]}
+    assert inventory.post(COMMIT, headers=HEADERS, data=selected).status_code == 409
+    selected["duplicate_confirmation"] = pasted["duplicate"]["confirmation"]
+    assert inventory.post(COMMIT, headers=HEADERS, data=selected).get_json()["ok"]
+    assert inventory.post(COMMIT, headers=HEADERS, data=selected).status_code == 400
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        lots = pantry.load_pantry_inventory()["items"]
+        assert len(lots) == 4
+        repeat = next(i for i in lots if i.get("source_receipt_id") == pasted["receipt_id"])
+        assert pantry.delete_pantry_item(repeat["id"])["ok"]
+        # Even without a surviving inventory or line ledger, history protects the purchase.
+        pantry.save_pantry_inventory({"items": []})
+    attempt = send("again.txt")
+    assert attempt["duplicate"]
+    assert inventory.post(COMMIT, headers=HEADERS, data=dict(first, receipt_id=attempt["receipt_id"])).status_code == 409
+    assert not inventory.get(VIEW + "items").get_json()["items"]
+    other = rules_app.test_client()
+    with other.session_transaction() as auth:
+        auth["user_id"] = "user-b"
+    assert not other.post(UPLOAD, headers=HEADERS, data={"receipt_text": TEXT}).get_json()["duplicate"]
+
+
+def test_duplicate_check_on_stale_and_partial_reviews(inventory):
+    def upload(text=TEXT):
+        return inventory.post(UPLOAD, headers=HEADERS, data={"receipt_text": text}).get_json()
+
+    a, b = upload(), upload()
+    assert not a["duplicate"] and not b["duplicate"]
+    assert inventory.post(COMMIT, headers=HEADERS, data={"receipt_id": a["receipt_id"], "action": "selected",
+                                                         "candidate_index": "0"}).get_json()["ok"]
+    stale = {"receipt_id": b["receipt_id"], "action": "all"}
+    blocked = inventory.post(COMMIT, headers=HEADERS, data=stale)
+    assert blocked.status_code == 409 and blocked.get_json()["duplicate"]["added_count"] == 1
+    assert len(inventory.get(VIEW + "items").get_json()["items"]) == 4
+    assert not upload(TEXT.replace("WHOLE MILK", "FRESH LIME"))["duplicate"]
+    repeat = upload()
+    assert inventory.post(COMMIT, headers=HEADERS, data={
+        "receipt_id": repeat["receipt_id"], "action": "all",
+        "duplicate_confirmation": repeat["duplicate"]["confirmation"]}).get_json()["ok"]
+    stale["duplicate_confirmation"] = blocked.get_json()["duplicate"]["confirmation"]
+    assert inventory.post(COMMIT, headers=HEADERS, data=stale).status_code == 409
+
+
+def test_two_clients_confirming_the_same_receipt(rules_app, inventory):
+    ready = Barrier(2)
+
+    def confirm(name):
+        client = rules_app.test_client()
+        with client.session_transaction() as auth:
+            auth["user_id"] = "user-a"
+        upload = client.post(UPLOAD, headers=HEADERS, data={"receipt_file": (BytesIO(TEXT.encode()), name)})
+        assert upload.status_code == 200 and not upload.get_json()["duplicate"]
+        ready.wait(timeout=30)
+        return client.post(COMMIT, headers=HEADERS, data={
+            "receipt_id": upload.get_json()["receipt_id"], "action": "all"}).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(confirm, ["receipt.txt", "copy.txt"])) == [200, 409]
+    assert len(inventory.get(VIEW + "items").get_json()["items"]) == 4
+
+
+def test_rescans_need_shared_checkout_evidence(rules_app, inventory):
+    from PushShoppingList.services import purchase_receipts as matcher
+
+    def record(rid, text):
+        return dict(receipt_id=rid, status="pending", checkout=matcher.checkout(text),
+                    store_name="Meijer", purchase_date="2026-07-04", receipt_total="5.29")
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        first = record("1", TEXT + "\nTransaction #123456")
+        first.update(status="added", added_count=1)
+
+        def check(text, **changes):
+            return matcher.duplicate_import({**record("2", text), **changes}, records=[first], inventory={})
+
+        changed = TEXT + "\nTxn ID 123456\nThank you"
+        assert check(changed)
+        assert not check(changed, purchase_date="2026-07-05")
+        assert not check(changed, store_name="Another store")
+        assert not check(changed, receipt_total="6.29")
+        assert not check(changed.replace("123456", "456789"))
+        assert not check(TEXT + "\nThank you")
+        first.update(status="cancelled", added_count=0)
+        assert not check(changed)
 
 
 def test_receipt_browser(rules_app, inventory):

@@ -809,7 +809,7 @@
                             <a target="_blank" rel="noopener" href="{{ url_for('pantry_bp.view_pantry_receipt_file_route', receipt_id=receipt.receipt_id) }}">View receipt</a>
                             {% endif %}
                             <span data-local-time="{{ receipt.created_at }}">Upload date unavailable</span>
-                            <span>{{ receipt.store_name or "Unknown Store" }}</span>
+                            <span><store-logo class="store-inline" brand="{{ receipt.store_id or receipt.store_name }}"></store-logo>{{ receipt.store_name or "Unknown Store" }}</span>
                             <span>{{ receipt.status }}</span>
                             <span>{{ receipt.candidate_count or 0 }} purchase line(s)</span>
                             {% if receipt.total_item_count is defined %}
@@ -827,7 +827,9 @@
         {% endif %}
         {% set receipt_candidates = pantry_receipt_review.candidates if pantry_receipt_review and pantry_receipt_review.candidates else [] %}
         {% if receipt_candidates %}
-            <section id="aiPantryReceiptReview" class="ai-pantry-section ai-pantry-review-section">
+            {% set duplicate = pantry_receipt_review.duplicate %}
+            <section id="aiPantryReceiptReview" class="ai-pantry-section ai-pantry-review-section"
+                     {% if duplicate %}data-duplicate='{{ duplicate|tojson }}'{% endif %}>
                 <div class="ai-pantry-section-header">
                     <h3>Detected Purchases</h3>
                     <div class="ai-pantry-review-header-actions">
@@ -843,6 +845,13 @@
                 </div>
                 <form method="POST" action="{{ url_for('pantry_bp.add_receipt_candidates_route') }}">
                     <input type="hidden" name="receipt_id" value="{{ pantry_receipt_review.receipt_id }}">
+                    {% if duplicate and pantry_tool != "receipts" %}
+                    <div role="alert">
+                        <p>This receipt has already been imported. Adding it again will increase Pantry quantities.</p>
+                        <a href="/purchase-history?purchase={{ duplicate.purchase }}" target="_blank" rel="noopener">View existing purchase</a>
+                        <label><input type="checkbox" name="duplicate_confirmation" value="{{ duplicate.confirmation }}"> Import anyway</label>
+                    </div>
+                    {% endif %}
                     {% if pantry_tool == "receipts" %}
                     {% set info = pantry_receipt_review.metadata %}
                     <div class="pr-metadata">

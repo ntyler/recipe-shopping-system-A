@@ -21,7 +21,7 @@
                                 data-row-key="{{ item_key }}"
                                 data-item-name="{{ item_menu_store_search_name|default(item_menu_display_name) }}"
                                 onclick="setTimeout(closeRecipeEditRowMenus, 0)">
-                            {{ store.label }}
+                            <store-logo brand="{{ store_key }}"></store-logo>{{ store.label }}
                         </button>
                         <a class="item-menu-store-link"
                            href="{{ store.url }}"

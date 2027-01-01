@@ -32,7 +32,7 @@ const {cookie,files,large,previous,retrySetup,unclear} = JSON.parse(fs.readFileS
             await page.setViewportSize({width,height});
             await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
             await shot(name+'-'+width);
-            const bad=await page.evaluate(()=>[...document.querySelectorAll('dialog[open],.pkg-body,.pkg-tile,.pkg-product,.pkg-result,.pkg-row,.fra-actions,.fra-main')]
+            const bad=await page.evaluate(()=>[...document.querySelectorAll('dialog[open],.pkg-steps,.pkg-dialog footer,.pkg-body,.pkg-tile,.pkg-product,.pkg-result,.pkg-row,.fra-actions,.fra-main')]
                 .filter(n=>n.clientWidth && n.scrollWidth>n.clientWidth+2).map(n=>[n.className,n.clientWidth,n.scrollWidth]));
             assert.deepEqual(bad,[],name+' '+width+' '+JSON.stringify(bad));
         }
@@ -293,12 +293,18 @@ const {cookie,files,large,previous,retrySetup,unclear} = JSON.parse(fs.readFileS
         assert.equal(await assessment.locator('.pkg-count').count(),0);
         await btn(assessment,'Scan products').click();
         await ready();
+        assert(await btn(scan,'Read with AI').isDisabled());
+        assert(await btn(scan,'Review manually').isEnabled());
+        assert.equal(await scan.locator('[aria-current=step]').count(),1);
         const chooser=page.waitForEvent('filechooser');
         await btn(scan,'Upload photos').click();
         await (await chooser).setFiles(files.map((file,i)=>({name:'panel'+i+'.png',mimeType:'image/png',buffer:Buffer.from(file,'base64')})));
         await scan.locator('.pkg-tile').nth(9).waitFor();
         await verify('photos');
+        assert(await btn(scan,'Read with AI').isDisabled());
+        assert(!await scan.getByLabel(/Send these/).isChecked());
         await scan.getByLabel(/Send these/).check();
+        assert(await btn(scan,'Read with AI').isEnabled());
         await btn(scan,'Read with AI').click();
         await ready();
         assert.equal(await scan.locator('.pkg-product').count(),3,await scan.locator('.pkg-message').innerText());

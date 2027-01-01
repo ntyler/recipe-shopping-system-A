@@ -39,6 +39,7 @@ const {cookie}=JSON.parse(fs.readFileSync(0,'utf8'));
         assert.equal(await field('month').inputValue(),'2026-06');
         assert.equal(await value(),'$18.65');
         assert.equal(await stores.count(),3);
+        await snap('spending');
         assert.match(await stores.first().innerText(),/Meijer[\s\S]*\$11\.50/);
         assert.match(await view.locator('.sp-stats').innerText(),/8\.65 more/);
         assert.match(await category('Produce').innerText(),/6\.15/);
@@ -76,7 +77,7 @@ const {cookie}=JSON.parse(fs.readFileSync(0,'utf8'));
         await page.evaluate(()=>window.aiPantryTheme.setPreference('light'));
         for (const width of [320,390,768,1366]) {
             await page.setViewportSize({width,height:844});
-            await paint();
+            await snap('spending-light-'+width);
             const overflow=await historyPage.evaluate(el=>[el,...el.querySelectorAll('.ph-modes,.ph-spending,.sp-summary,.sp-bars,.sp-header,.sp-panel,.sp-filters')].filter(n=>n.scrollWidth>n.clientWidth+1).map(n=>n.className));
             assert.deepEqual(overflow,[],'overflow at '+width);
         }

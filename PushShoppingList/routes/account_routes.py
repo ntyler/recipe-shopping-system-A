@@ -982,6 +982,27 @@ def notification_account_error():
         return jsonify(success=False, errors=["Account changed. Reload Settings."]), 403
 
 
+@account_bp.route("/account/notifications/custom-preview", methods=["POST"])
+def preview_custom_spending():
+    from PushShoppingList.services import custom_spending, spending_summaries as summaries
+
+    error = notification_account_error()
+    if error:
+        return error
+    user = current_public_user()
+    if not user:
+        return jsonify(success=False, errors=["Sign in to preview spending."]), 401
+    draft = request.get_json(silent=True)
+    try:
+        now = datetime.now(summaries.validate(custom_spending, draft))
+        schedule = summaries.make_schedule(custom_spending, draft, user.get("custom_spending_schedule") or {}, now)
+    except ValueError as exc:
+        return jsonify(success=False, errors=[str(exc)]), 400
+    message = custom_spending.build(now.date(), draft)
+    return jsonify(success=True, message=message, next_on=schedule["starts_on"]), 200, {
+        "Cache-Control": "private, no-store"}
+
+
 @account_bp.route("/account/notifications", methods=["GET", "POST"])
 def update_notification_settings_route():
     error = notification_account_error()
@@ -991,17 +1012,19 @@ def update_notification_settings_route():
         user = current_public_user()
         if not user:
             return jsonify(success=False, errors=["Sign in to manage notifications."]), 401
-        if "weekly_preview" in request.args or "monthly_preview" in request.args:
-            from PushShoppingList.services import spending_summaries as summaries
-            if "monthly_preview" in request.args:
-                report, timezone_name = summaries.monthly_spending, request.args["monthly_preview"]
-            else:
-                report, timezone_name = summaries.weekly_spending, request.args["weekly_preview"]
+        from PushShoppingList.services import spending_summaries as summaries
+        for key, report in summaries.PREVIEWS.items():
+            if key not in request.args:
+                continue
             try:
-                zone = summaries.zone(timezone_name)
+                zone = summaries.zone(request.args[key])
             except ValueError as exc:
                 return jsonify(success=False, errors=[str(exc)]), 400
-            text = report.build(datetime.now(zone).date())
+            day = datetime.now(zone).date()
+            if report is summaries.custom_spending:
+                text = report.build(day, user.get("custom_spending_schedule") or report.DEFAULT)
+            else:
+                text = report.build(day)
             return jsonify(success=True, title=report.TITLE, message=text), 200, {
                 "Cache-Control": "private, no-store"}
         if request.args.get("phone_code") == "1":
@@ -1019,7 +1042,11 @@ def update_notification_settings_route():
         fields = (
             "user_id", "notifications_enabled", "notification_preferences", "notification_devices",
             "browser_push_connected", "notification_topic", "ntfy_url", "ntfy_deep_link",
-            "last_test_notification_label", "weekly_spending_schedule", "monthly_spending_schedule",
+            "last_test_notification_label", "custom_spending_schedule", "daily_spending_schedule", "weekly_spending_schedule",
+            "monthly_spending_schedule",
+            "biweekly_spending_schedule", "quarterly_spending_schedule",
+            "semiannual_spending_schedule",
+            "yearly_spending_schedule",
         )
         return jsonify(success=True, user={key: user[key] for key in fields}), 200, {"Cache-Control": "private, no-store"}
 
@@ -1030,8 +1057,14 @@ def update_notification_settings_route():
         session.get("user_id"),
         enabled=payload.get("enabled"),
         preferences=payload.get("preferences"),
+        custom_schedule=payload.get("custom_spending_schedule"),
+        daily_schedule=payload.get("daily_spending_schedule"),
         weekly_schedule=payload.get("weekly_spending_schedule"),
+        biweekly_schedule=payload.get("biweekly_spending_schedule"),
         monthly_schedule=payload.get("monthly_spending_schedule"),
+        quarterly_schedule=payload.get("quarterly_spending_schedule"),
+        semiannual_schedule=payload.get("semiannual_spending_schedule"),
+        yearly_schedule=payload.get("yearly_spending_schedule"),
         browser_subscription=payload.get("browser_push_subscription") if isinstance(payload.get("browser_push_subscription"), dict) else None,
         browser_permission=payload.get("browser_permission") if "browser_permission" in payload else None,
         device_info=payload.get("device") if isinstance(payload.get("device"), dict) else None,

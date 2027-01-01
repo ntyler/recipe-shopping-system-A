@@ -535,8 +535,13 @@ def test_app_workspaces_define_mockup_style_individual_pages():
     assert 'id="notificationsPage"' in template
     assert 'data-app-page-workspace' in template
     stores_js = read_text("PushShoppingList/static/js/stores-workspace.js")
-    assert 'store-logo-' in stores_js
-    assert 'kroger: "Kroger"' in stores_js
+    layout = read_text("PushShoppingList/templates/layouts/app_layout.html")
+    assert 'data-store-logos' in layout
+    assert 'js/store-logos.js' in layout
+    assert 'storeLogo(store.key, "app-page-store-logo")' in stores_js
+    assert '<store-logo brand="{{ store_key }}">' in template
+    for brand in ("aldi", "kroger", "walmart", "meijer", "target", "costco"):
+        assert '<svg' in read_text(f"PushShoppingList/static/images/stores/{brand}.svg")
     assert 'id="currentRecipeUrlLogCard"' in template
     assert 'id="cookbooksCard"' in template
     assert 'id="shoppingViewsSection"' in template
@@ -652,8 +657,8 @@ def test_app_css_defines_scoped_design_tokens_and_responsive_shell():
     assert ".app-page-chip-row" in css
     assert ".app-page-filter-card" in css
     assert ".app-page-action-grid" in css
-    assert ".app-page-store-logo.store-logo-kroger" in css
-    assert ".app-page-store-logo.store-logo-walmart" in css
+    assert "store-logo > img[data-brand]" in css
+    assert "store-logo > img[data-brand=walmart]" in css
     assert ".app-notification-list" in css
     assert ".user-account-card[hidden]" in css
     assert ".app-workspace-panel[hidden]" in css

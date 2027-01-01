@@ -86,7 +86,10 @@ const {cookie}=JSON.parse(fs.readFileSync(0,'utf8'));
         assert.equal(await items.count(),1);
         await search.fill('');
         assert.match(await bar.innerText(),/1 item selected/);
-        for (const width of [768,390,320]) await fit(width,'frequent');
+        for (const width of [768,390,360,320]) await fit(width,'frequent');
+        assert.ok(await items.first().locator('.ph-last-price').evaluate(el=>
+            el.getBoundingClientRect().height<=parseFloat(getComputedStyle(el).lineHeight)+1
+        ),'The price and unit should fit on one line for the milk fixture');
         await mode('prices');
         await switchItem('Honey Ham');
         assert.match(await list.innerText(),/No item price was saved/);

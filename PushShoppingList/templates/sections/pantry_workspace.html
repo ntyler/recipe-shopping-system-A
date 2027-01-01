@@ -44,10 +44,26 @@
                         <strong>{{ shell.svg_icon('sparkles') }} AI Assistant <span role="status" data-keep-count></span></strong>
                         <p>Items marked Keep stay unchecked in Trash previews.</p>
                     </div>
-                    <button type="button" class="pw-kept-filter">Show kept only</button>
+                    <div class="pw-keep-tools">
+                        <button type="button" data-keep-history aria-haspopup="dialog" hidden>Keep history</button>
+                        <button type="button" class="pw-kept-filter">Show kept only</button>
+                    </div>
                     <div class="pw-keep-error" role="alert" hidden>
                         <span></span><button type="button">Retry</button>
                     </div>
+                </div>
+                <div class="pw-keep-undo" hidden>
+                    {% for label in ['Undo', 'Redo'] %}
+                    <div class="pw-keep-step" data-keep-step="{{ label|lower }}" hidden>
+                        <div id="pwKeep{{ label }}Status" role="status" aria-atomic="true">
+                            <span></span><small></small>
+                            <time class="pw-keep-left" aria-live="off"></time>
+                        </div>
+                        <button type="button" class="pw-keep-preview" aria-haspopup="dialog"
+                                aria-label="Preview {{ label }}" aria-describedby="pwKeep{{ label }}Status">Preview</button>
+                        <button type="button" data-keep-apply aria-describedby="pwKeep{{ label }}Status">{{ label }}</button>
+                    </div>
+                    {% endfor %}
                 </div>
                 <div class="pw-bulk" role="group" aria-label="Pantry selection" hidden>
                     <div class="pw-selection">
@@ -58,6 +74,10 @@
                         <strong aria-live="polite" aria-atomic="true"></strong>
                         <button type="button" data-pw="bulkMore" aria-haspopup="dialog">••• More</button>
                         <button type="button" data-pw="select" aria-keyshortcuts="Escape">Cancel</button>
+                    </div>
+                    <div class="pw-bulk-actions pw-keep-actions" hidden>
+                        {{ action('keep', 'sparkles', 'Keep', 'pw-primary') }}
+                        {{ action('clearKeep', 'x', 'Clear Keep') }}
                     </div>
                     <div class="pw-bulk-actions">
                         {{ action('restock', 'shopping-cart', 'Add to cart', 'pw-primary') }}

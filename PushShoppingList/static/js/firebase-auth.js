@@ -1,3 +1,4 @@
+import { bindCustomSpending } from "./custom-spending.js";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.14.0/firebase-app.js";
 import { getAnalytics } from "https://www.gstatic.com/firebasejs/12.14.0/firebase-analytics.js";
 import {
@@ -556,6 +557,7 @@ function applyNotificationSettingsUser(panel, user) {
         }
     });
     for (const summary of spendingSummaries) summary.apply(user[summary.key]);
+    customSpending?.apply(user);
 }
 
 function updatePushNotificationTopicUi(panel, user) {
@@ -756,6 +758,10 @@ function bindNotificationSync(panel) {
 async function saveNotificationSettings(panel, enabled = null, options = {}) {
     const preferences = collectNotificationPreferences(panel);
     const body = {};
+    if (options.custom) {
+        preferences.custom_spending = options.custom.enabled;
+        body.custom_spending_schedule = options.custom.schedule;
+    }
     if (Object.keys(preferences).length) body.preferences = preferences;
     for (const summary of spendingSummaries) body[summary.key] = summary.changes();
 
@@ -861,14 +867,32 @@ async function subscribeCurrentDeviceToNtfy(panel) {
 }
 
 let spendingSummaries = [];
+let customSpending;
 
-function bindSpendingSummary(panel, cadence) {
-    const section = panel.querySelector("[data-" + cadence + "-push]");
+// Compare local calendar dates as UTC midnights so daylight saving can't shift a week.
+function nextBiweeklyDate(schedule) {
+    const {starts_on, last_sent, timezone} = schedule;
+    const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone:timezone, year:"numeric", month:"numeric", day:"numeric"
+    }).formatToParts(new Date());
+    const today = Object.fromEntries(parts.map(({type, value}) => [type, Number(value)]));
+    const localDate = Date.UTC(today.year, today.month - 1, today.day);
+    const first = Date.parse(starts_on);
+    const dayMs = 24 * 60 * 60 * 1000;
+    const interval = 14 * dayMs;
+    const earliest = Math.max(first, localDate, last_sent ? Date.parse(last_sent) + dayMs : first);
+    const next = first + Math.ceil((earliest - first) / interval) * interval;
+    return new Intl.DateTimeFormat(undefined, {month:"short", day:"numeric", timeZone:"UTC"}).format(next);
+}
+
+function bindSpendingSummary(section) {
+    const cadence = section.dataset.spendingCadence;
     const get = key => section.querySelector("[data-" + cadence + "-" + key + "]");
     const checkbox = section.querySelector("input");
     const day = get("day"), hour = get("hour");
     const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-    const defaults = day ? {weekday:6, hour:18, timezone:deviceZone} : {hour:9, timezone:deviceZone};
+    const defaults = {hour:Number(section.dataset.defaultHour), timezone:deviceZone};
+    if (day) defaults.weekday = cadence === "biweekly" ? 0 : 6;
     const preview = section.querySelector(".summary-preview");
     let saved, timeZone;
     for (let i = 0; i < 24; i++) {
@@ -884,6 +908,11 @@ function bindSpendingSummary(panel, cadence) {
         get("schedule").hidden = !checkbox.checked;
         get("zone").textContent = timeZone.replaceAll("_", " ");
         get("local").hidden = timeZone === deviceZone;
+        const next = get("next");
+        if (next) {
+            next.hidden = !saved.starts_on || !section.closest('[data-notifications-enabled="1"]');
+            next.textContent = next.hidden ? "" : "Next on " + nextBiweeklyDate(saved);
+        }
     }
     function apply(schedule) {
         saved = schedule || defaults;
@@ -908,15 +937,38 @@ function bindSpendingSummary(panel, cadence) {
         draw();
         hour.dispatchEvent(new Event("change"));
     });
+    function showPreview(message) {
+        const target = get("message");
+        if (!section.hasAttribute("data-ranked-summary")) {
+            target.textContent = message;
+            return;
+        }
+        // Keep the phone message intact, with emphasis on the two ranking headings.
+        target.replaceChildren();
+        for (const [index, line] of message.split("\n").entries()) {
+            if (index) target.append("\n");
+            if (line === "Top stores" || line === "Top categories") {
+                const heading = document.createElement("b");
+                heading.textContent = line;
+                target.append(heading);
+            } else {
+                target.append(line);
+            }
+        }
+    }
     get("preview").addEventListener("click", async () => {
         if (!preview.hidden) return closePreview();
+        // A sticky save confirmation can cover the rankings on a narrow screen.
+        if (document.querySelector("[data-push-notifications-status].success:not([hidden])")) {
+            setPushNotificationsStatus("");
+        }
         const zone = timeZone;
         preview.hidden = false;
         get("preview").setAttribute("aria-expanded", "true");
         get("message").textContent = "Calculating your summary…";
         try {
             const data = await notificationAccountRequest("", {cache:"no-store"}, {[cadence + "_preview"]:zone});
-            if (!preview.hidden && zone === timeZone) get("message").textContent = data.message;
+            if (!preview.hidden && zone === timeZone) showPreview(data.message);
         } catch (error) {
             get("message").textContent = error.message;
         }
@@ -965,7 +1017,8 @@ function bindPushNotificationsPanel() {
     if (!panel || panel.dataset.notificationsBound) return;
     panel.dataset.notificationsBound = "1";
     updatePushNotificationControls(panel, panel.dataset.notificationsEnabled === "1");
-    spendingSummaries = ["weekly", "monthly"].map(cadence => bindSpendingSummary(panel, cadence));
+    spendingSummaries = Array.from(panel.querySelectorAll("[data-spending-cadence]"), bindSpendingSummary);
+    customSpending = bindCustomSpending(panel, notificationAccountRequest, saveNotificationSettings);
     bindPhoneSetup(panel);
     bindNotificationSync(panel);
     panel.addEventListener("notifications:show", () => checkLocalSubscription(panel));

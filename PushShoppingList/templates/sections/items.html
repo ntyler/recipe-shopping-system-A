@@ -97,7 +97,7 @@
     {% if store_view %}
         {% for store_group in store_view %}
             <div class="store-header-row">
-                <span class="header-title">{{ store_group.label.upper() }}</span>
+                <span class="header-title">{% if store_group.key != "unselected" %}<store-logo class="store-inline" brand="{{ store_group.key }}"></store-logo>{% endif %}{{ store_group.label.upper() }}</span>
             </div>
 
             {% for section in store_group.sections %}

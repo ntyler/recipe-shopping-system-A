@@ -28,9 +28,29 @@ const {screens,edit,library,barcode}=JSON.parse(fs.readFileSync(0,"utf8"));
     async function testBarcode() {
         const open=()=>page.locator('.app-sidebar [aria-label="Scan Barcode"]').click();
         const hide=dlg.getByRole("checkbox",{name:"Hide AI-Inferred Recipe badges"});
+        const code=dlg.locator("[name=barcode]");
+        const photo=dlg.locator("[name=photo]");
+        const size=async(width,height,state)=>{
+            await page.setViewportSize({width,height});
+            const issues=await dlg.evaluate(el=>{
+                const problems=[el,...el.querySelectorAll("form,header,footer,.pp-body,.pp-code-row,.pp-record,.pp-recipes")]
+                    .filter(n=>n.scrollWidth>n.clientWidth+1).map(n=>n.className||n.tagName);
+                for (const n of el.querySelectorAll("header button,footer button")) {
+                    const rect=n.getBoundingClientRect();
+                    if (rect.height<44 || rect.top<0 || rect.bottom>innerHeight) problems.push(n.textContent);
+                }
+                return problems;
+            });
+            assert.deepEqual(issues,[],state+" at "+width);
+            await shot("barcode-"+state+"-"+width);
+        };
+        await page.evaluate(()=>{delete window.BarcodeDetector;});
         await open();
         assert.equal(await hide.count(), 0);
-        await dlg.locator("[name=barcode]").fill("12345678");
+        await code.waitFor();
+        assert.equal(await photo.count(),0);
+        await size(1440,900,"manual");
+        await code.fill("12345678");
         await submit();
         const warning=dlg.getByText(/Avoid · No citric acid/);
         await warning.waitFor();
@@ -47,13 +67,74 @@ const {screens,edit,library,barcode}=JSON.parse(fs.readFileSync(0,"utf8"));
         assert.equal(await dlg.getByText("AI-inferred",{exact:true}).count(),1);
         assert(await warning.isVisible());
         await shot("barcode");
+        await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
+        await size(1440,900,"results");
+        await size(390,844,"results");
+        await size(320,568,"results");
+        await size(568,320,"landscape");
+        await dlg.getByRole("link",{name:"Bean soup"}).focus();
+        await page.keyboard.press("Tab");
+        assert.ok(await control("back").evaluate(el=>el===document.activeElement));
+        await click("back");
+        await control("barcode").waitFor();
+        assert.equal(await dlg.locator(".pp-barcode").count(),0);
+        await page.setViewportSize({width:1440,height:900});
         await page.reload();
         await open();
         assert.equal(await hide.count(), 0);
-        await dlg.locator("[name=barcode]").fill("98765432");
+        await code.fill("98765432");
         await submit();
         await dlg.getByText(/Unknown ingredients/).waitFor();
         assert.equal(await dlg.locator(".pp-recipes").count(),0);
+        await size(390,844,"unknown");
+        await code.fill("");
+        await dlg.locator("textarea").fill("Water, citric acid");
+        await submit();
+        await warning.waitFor();
+        assert.equal(await dlg.getByText(/Unknown ingredients/).count(),0);
+        await size(390,844,"label");
+        await click("back");
+        // Exercise the camera input even when the test browser has no native detector.
+        await page.evaluate(()=>{
+            let attempts=0;
+            window.BarcodeDetector=class {
+                async detect(bitmap) {
+                    if (!(bitmap instanceof ImageBitmap)) throw Error("Expected an image");
+                    return attempts++ ? [{rawValue:"12345678"}] : [];
+                }
+            };
+        });
+        await click("barcode");
+        await photo.waitFor({state:"attached"});
+        assert.equal(await photo.getAttribute("capture"),"environment");
+        assert.equal(await photo.getAttribute("accept"),"image/*");
+        await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
+        for (const [w,h] of [[320,568],[375,812],[390,844],[768,1024],[1440,900]]) await size(w,h,"scan");
+        await page.setViewportSize({width:390,height:844});
+        const png=await page.evaluate(()=>document.createElement("canvas").toDataURL("image/png").split(",")[1]);
+        const image={name:"sample.png",mimeType:"image/png",buffer:Buffer.from(png,"base64")};
+        const chooser=page.waitForEvent("filechooser");
+        await dlg.getByText("Scan a photo",{exact:true}).click();
+        await (await chooser).setFiles(image);
+        await dlg.getByText(/Couldn’t read this photo/).waitFor();
+        await size(320,568,"unreadable");
+        await photo.setInputFiles({...image,name:"retry.png"});
+        await page.waitForFunction(()=>document.querySelector(".pp-dialog [name=barcode]").value==="12345678");
+        assert.equal(await dlg.getByRole("alert").textContent(),"");
+        await submit();
+        await warning.waitFor();
+        await size(320,568,"scanned");
+        assert.ok(await warning.evaluate(el=>{
+            const body=el.closest(".pp-body").getBoundingClientRect();
+            const row=el.getBoundingClientRect();
+            return row.top>=body.top && row.bottom<=body.bottom;
+        }),"A newly reported conflict should be visible without scrolling");
+        await dlg.getByText("Recipes using Broth").press("Enter");
+        await inferred.waitFor();
+        await dlg.getByRole("link",{name:"Bean soup"}).scrollIntoViewIfNeeded();
+        await size(320,568,"recipes");
+        await page.keyboard.press("Escape");
+        await dlg.waitFor({state:"hidden"});
         console.log(JSON.stringify({errors}));
     }
     const health=name=>dlg.getByRole("button",{name:"Manage food rules and health for "+name,exact:true});
@@ -72,12 +153,14 @@ const {screens,edit,library,barcode}=JSON.parse(fs.readFileSync(0,"utf8"));
         const rows=panel.locator(".fr-record");
         const q=selector=>panel.locator(selector);
         const sweeteners=frame.getByRole("group",{name:"Matching terms for Check sweeteners"});
-        const size=async(width,height)=>{
+        const size=async(width,height,view="food-rules")=>{
             await page.setViewportSize({width,height});
             await panel.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
-            await shot("food-rules-"+width);
+            await shot(view+"-"+width);
             assert.equal(await sweeteners.locator(".fr-term:visible").count(),6);
-            const overflow=await panel.evaluate(el=>[el,el.ownerDocument.documentElement,...el.querySelectorAll(".fr-row,.fr-head,.fr-term-list,.fd-filters,.fr-line")].filter(e=>e.scrollWidth>e.clientWidth+1).map(e=>[e.className,e.scrollWidth,e.clientWidth]));
+            const overflow=await panel.evaluate(el=>[el,el.ownerDocument.documentElement,...el.querySelectorAll(
+                ".fr-row,.fr-head,.fr-term-list,.fd-filters,.fr-line,.fr-summary,.fr-actions,.fr-tabs,.fr-options,.fr-edit"
+            )].filter(e=>e.scrollWidth>e.clientWidth+1).map(e=>[e.className,e.scrollWidth,e.clientWidth]));
             assert.deepEqual(overflow,[],String(width)+" "+JSON.stringify(overflow));
         };
         await panel.waitFor();
@@ -88,6 +171,7 @@ const {screens,edit,library,barcode}=JSON.parse(fs.readFileSync(0,"utf8"));
         await size(1440,900);
         await size(1366,768);
         await size(1024,768);
+        await size(820,940);
         for (const width of [390,375,320]) {
             await size(width,width===390?844:width===375?812:568);
             await q("[data-show-filters]").click();
@@ -97,6 +181,10 @@ const {screens,edit,library,barcode}=JSON.parse(fs.readFileSync(0,"utf8"));
             await q("[data-clear]").click();
             await q("[data-show-filters]").click();
         }
+        await q("[data-fr=new]").click();
+        await q("#frNew .fr-edit").waitFor();
+        await size(320,568,"food-new-rule");
+        await q("#frNew [data-fr=cancel]").click();
         await page.setViewportSize({width:1440,height:900});
         await rows.last().scrollIntoViewIfNeeded();
         assert(await q(".fr-head").evaluate(el=>Math.abs(el.getBoundingClientRect().top)<2));

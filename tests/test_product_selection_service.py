@@ -1281,7 +1281,7 @@ class ProductSelectionServiceTest(unittest.TestCase):
         self.assertIn("data-apple-maps-url", store_template)
         self.assertIn("data-edit-title", store_template)
         self.assertIn("onclick=\"return openActiveStoreIcon(this, event);\"", store_template)
-        self.assertIn("store-logo-", store_template)
+        self.assertIn('<store-logo class="store-logo" brand="{{ store_key }}">', store_template)
         self.assertIn("active-store-name", store_template)
         self.assertIn("rel=\"noopener noreferrer\"", store_template)
         self.assertIn("function setActiveStoreIconMode", script)

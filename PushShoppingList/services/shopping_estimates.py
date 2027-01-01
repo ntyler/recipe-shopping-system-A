@@ -170,16 +170,25 @@ def handle(viewer, body):
         from .shopping_recipe_correction import handle_source
         rows = _rows(list_id, plans.load_shopping_plans(), only=str(body.get("id")))
         return handle_source(rows, body)
-    if body.get("action") != "suggest":
+    deep = body.get("action") == "deep_suggest"
+    if not deep and body.get("action") != "suggest":
         raise ValueError("Unknown quantity action.")
 
+    requested = body.get("versions")
+    if deep and (not isinstance(requested, dict) or not 1 <= len(requested) <= ai.BATCH):
+        raise ValueError(f"Choose up to {ai.BATCH} items for AI review.")
     rows = _rows(list_id, plans.load_shopping_plans())
-    pending = {i: r for i, r in rows.items() if r["primary"]["status"] in UNRESOLVED}
+    pending = {i: r for i, r in rows.items() if r["primary"]["status"] in UNRESOLVED
+               and (not deep or i in requested)}
     versions = {i: r["quantity_version"] for i, r in pending.items()}
-    if versions != body.get("versions"):
+    if versions != requested:
         raise workspace.Changed(STALE)
     # Network requests must never hold either the shopping or planner lock.
-    suggestions, warning = ai.suggest(pending)
+    if deep:
+        from . import shopping_deep_estimates
+        suggestions, warning = shopping_deep_estimates.suggest(pending)
+    else:
+        suggestions, warning = ai.suggest(pending)
     if suggestions:
         fresh = _rows(list_id, plans.load_shopping_plans())
         if any(fresh.get(i, {}).get("quantity_version") != version for i, version in versions.items()):
@@ -188,5 +197,7 @@ def handle(viewer, body):
     for item, primary in suggestions.items():
         scope = [viewer, list_id, item, versions[item]]
         proposals[item] = dict(primary=primary, token=_signer().dumps(dict(scope=scope, primary=primary)))
+    if deep:
+        return dict(proposals=proposals, warning=warning)
     return dict(rows=[_public(r) for r in pending.values()], proposals=proposals, warning=warning)
 

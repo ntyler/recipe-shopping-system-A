@@ -16,7 +16,8 @@
         const name = item.ingredient || (!item.extra_number && item.display_name) || item.name || label;
         const ids = Array.isArray(item.master_ids) && item.master_ids.length
             ? item.master_ids : [item.ingredient_id || item.master_ingredient_id].filter(Boolean);
-        return `<span data-im-name="${esc(name)}" data-im-ids="${esc(ids.join(','))}" data-im-mode="${mode}">${mode==='name'?esc(label):''}</span>`;
+        const images = mode==='image' ? ` data-im-images="${esc(JSON.stringify(item.recipe_images || []))}"` : '';
+        return `<span data-im-name="${esc(name)}" data-im-ids="${esc(ids.join(','))}" data-im-mode="${mode}"${images}>${mode==='name'?esc(label):''}</span>`;
     }
     async function post(body, signal) {
         const response = await fetch(endpoint, {method:'POST', cache:'no-store', signal,
@@ -137,9 +138,28 @@
         dialog.showModal();
     }
 
+    function renderImage(node, master) {
+        const urls = [...new Set([master?.thumb_url, master?.image_url, ...JSON.parse(node.dataset.imImages)])]
+            .filter(url => typeof url==='string' && /^(?:\/(?![\/\\])|https:\/\/)/i.test(url));
+        node.replaceChildren();
+        if (!urls.length) return;
+        const img = new Image();
+        img.alt = '';
+        img.hidden = true;
+        img.decoding = 'async';
+        img.referrerPolicy = 'no-referrer';
+        img.onload = () => { img.hidden = false; };
+        img.onerror = () => {
+            if (img.isConnected && urls.length) img.src = urls.shift();
+            else img.remove();
+        };
+        node.append(img);
+        img.src = urls.shift();
+    }
     function render(node, {matches, stale}) {
         if (!node.isConnected) return;
         const {imName:name, imMode:mode='name'} = node.dataset;
+        if (mode==='image') return renderImage(node, !stale && matches.length===1 ? matches[0] : null);
         const label = mode==='name' ? node.textContent : mode==='action' ? 'Open master ingredient' : '';
         let control;
         if (mode==='link') {
@@ -172,7 +192,7 @@
         }
         if (!batch.length) return;
         try {
-            const {results} = await post({action:'resolve', items:batch.map(([, {name,ids}])=>({name,ids}))});
+            const {results} = await post({action:'resolve', items:batch.map(([, {name,ids,image}])=>({name,ids,image}))});
             batch.forEach(([key, entry], i) => {
                 if (entry !== waiting.get(key)) return;
                 if (cache.size >= 1000) cache.delete(cache.keys().next().value);
@@ -181,6 +201,11 @@
             });
         } catch {
             // A failed lookup must not interrupt shopping or turn an unknown into a create action.
+            for (const [key,entry] of batch) {
+                if (entry.image && waiting.get(key)===entry) {
+                    for (const node of entry.nodes) if (node.isConnected) renderImage(node, null);
+                }
+            }
         } finally {
             for (const [key,entry] of batch) {
                 pending.delete(key);
@@ -198,10 +223,14 @@
     function resolve(node) {
         const name = node.dataset.imName.trim();
         const ids = node.dataset.imIds ? node.dataset.imIds.split(',') : [];
-        if (!name || name.length>250 || ids.length>500 || !ids.every(valid)) return;
-        const key = JSON.stringify([name,ids]);
+        const image = node.dataset.imMode==='image';
+        if (!name || name.length>250 || ids.length>500 || !ids.every(valid)) {
+            if (image) renderImage(node, null);
+            return;
+        }
+        const key = JSON.stringify([name,ids,image]);
         if (cache.has(key)) return render(node, cache.get(key));
-        if (!waiting.has(key)) waiting.set(key, {name,ids,nodes:new Set()});
+        if (!waiting.has(key)) waiting.set(key, {name,ids,image,nodes:new Set()});
         waiting.get(key).nodes.add(node);
         schedule();
     }

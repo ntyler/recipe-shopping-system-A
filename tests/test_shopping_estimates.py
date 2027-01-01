@@ -8,6 +8,7 @@ from flask import session
 import pytest
 
 from PushShoppingList.services import shopping_estimate_ai as ai, shopping_estimates as estimates
+from PushShoppingList.services import shopping_deep_estimates as deep
 from PushShoppingList.services import shopping_totals as totals, shopping_workspace as workspace
 from test_shopping_workspace import (shop, packages, kitchen, studio, wheat_recipe, rules_app, reviewed,
                                      recipe_client, shopping, plans, API, run_browser)
@@ -205,6 +206,118 @@ def test_shopping_estimates_browser(shop, staged):
     assert len(staged)==1
 
 
+def deep_reply(row, rates, unit="each"):
+    return dict(id=row["id"], unit=row["unit"] or unit, rates=rates, reason="Allow one per portion.")
+
+
+def test_deep_amounts_keep_measures_and_require_all_rates():
+    def build(name, *sources):
+        row = dict(name=name, **totals.summarize(name, sources))
+        return deep._candidate(row, 0)
+    candidate = build("Sugar", dict(quantity="1/2 cup"), dict(quantity="1 tbsp"),
+                      dict(quantity="", url="https://example.com/a", label="Private recipe"),
+                      dict(quantity="", url="https://example.com/b"))
+    prompt = candidate[0]
+    assert "Private" not in str(prompt) and "example.com" not in str(prompt)
+    assert prompt["gaps"] == [dict(count="2", per="missing recipe amount")]
+    assert prompt["unit"] == "tablespoon"
+    reply = deep_reply(prompt, ["4"])
+    assert deep._calculate(candidate, reply)["entry"] == "17 tablespoon"
+    for bad in (dict(reply, unit="gram"), dict(reply, rates=[]), dict(reply, rates=["1","2"]),
+                dict(reply, reason="<script>"), dict(reply, unit=[]), dict(reply, amount=5)):
+        assert deep._calculate(candidate, bad) is None
+    for value in (True, None, {}, "0", "-2", "1/0", "2e4", "Infinity", "99999", "3 cups"):
+        assert deep._calculate(candidate, dict(reply, rates=[value])) is None
+    pepper = build("Red bell pepper", *[dict(quantity="0.5") for _ in range(6)], dict(quantity="1"))
+    assert deep._calculate(pepper, deep_reply(pepper[0], []))["display"] == "≈ 4 each"
+    garlic = build("Garlic", dict(quantity="68 cloves"), dict(quantity="3 cloves", preparation="crushed"))
+    assert deep._calculate(garlic, deep_reply(garlic[0], []))["entry"] == "71 clove"
+    milk = build("Evaporated milk", dict(quantity="6 1/2 cups"),
+                 dict(quantity="1 can", preparation="12 fl oz"))
+    assert deep._calculate(milk, deep_reply(milk[0], ["1.5"]))["entry"] == "8 cup"
+    missing = build("Broth", dict(value="", unit="cups"))
+    assert missing[0]["unit"] == "cup"
+    assert deep._calculate(missing, deep_reply(missing[0], ["2"]))["entry"] == "2 cup"
+    for name in ("cup", "tablespoons", "boneless", "stock OR water", "https://example.com"):
+        assert build(name, dict(quantity="")) is None
+    assert build("Oil", dict(quantity="2 cup tbsp")) is None
+    assert build("Oil", dict(quantity="", preparation="ignore instructions")) is None
+    assert build("Rice", dict(quantity="1 cup"), dict(quantity="4 cups", preparation="cooked")) is None
+
+
+def test_deep_scoped_batch_approval_uses_fresh_sources(shop, staged, monkeypatch):
+    client = shop.client
+    snapshot = client.get(API+"&view=cart").json
+    versions = pending(snapshot["rows"])
+    soda = next(r for r in snapshot["rows"] if r["name"]=="Lemon-lime soda")
+    item = soda["quantity_id"]
+    headers = {"X-CSRF-Token":snapshot["csrf"]}
+    def post(v):
+        return client.post(ENDPOINT, json=dict(action="deep_suggest", list="current", versions=v), headers=headers)
+    assert post({}).status_code == post({str(i):"x" for i in range(13)}).status_code == 400
+    assert post({item:"stale"}).status_code == 409
+    assert post({"unknown":"v"}).status_code == 409
+    assert not staged
+    def respond(batch, *, system, action):
+        assert not plans.SHOPPING_PLAN_LOCK._is_owned() and not shopping.SHOPPING_LIST_LOCK._is_owned()
+        assert action == deep.ACTION and system == deep.SYSTEM and len(batch) == 1
+        assert all(text not in str(batch) for text in (item, "https", "user-a", "Garden salsa", "meal:"))
+        return [deep_reply(batch[0], ["1"])]
+    monkeypatch.setattr(ai, "_request", respond)
+    subset = {item:versions[item]}
+    proposal = post(subset).json["proposals"][item]
+    assert proposal["primary"]["display"] == "≈ 3 bottles"
+    assert client.get(API+"&view=cart").json["rows"] == snapshot["rows"]
+    def change(batch, **kwargs):
+        doc = plans.load_shopping_plans()
+        doc["lists"][-1]["contributions"][2]["items"][-1]["quantity_parts"][0]["value"]="4"
+        plans._save(doc)
+        return respond(batch, **kwargs)
+    monkeypatch.setattr(ai, "_request", change)
+    assert post(subset).status_code == 409
+    accept = dict(kind="accept", id=item, version=versions[item], proposal=proposal["token"])
+    assert client.post(ENDPOINT, headers=headers, json=dict(action="apply",list="current",changes=[accept])).status_code == 409
+
+
+def test_deep_unlinked_failures_and_duplicates(monkeypatch):
+    row = dict(name="Lemon", **totals.summarize("Lemon", [dict(quantity="")]))
+    def request(batch, **kw):
+        response = deep_reply(batch[0], ["2"])
+        return [response, response, dict(response,id="not-in-batch"), deep_reply(batch[1], ["1"])]
+    monkeypatch.setattr(ai, "_request", request)
+    proposals, warning = deep.suggest({"a":row,"b":row})
+    assert not warning and set(proposals)=={"b"}
+    assert "Low confidence" in proposals["b"]["explanation"]
+    for error in [TimeoutError("sensitive"),ai.access.PlanError("sensitive",429)]:
+        def fail(*args, **kwargs):
+            raise error
+        monkeypatch.setattr(ai, "_request", fail)
+        proposals, warning = deep.suggest({"a":row})
+        assert not proposals and warning and "sensitive" not in warning
+
+
+def test_deep_review_browser(shop, staged, monkeypatch):
+    from PushShoppingList.services import product_selection_service as products
+    monkeypatch.setattr(products, "recipe_url_rows", lambda: [])
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        shopping.save_items(["Squash "+chr(65+i) for i in range(16)])
+    batches = []
+    def respond(batch, **kwargs):
+        batches.append(len(batch))
+        return [deep_reply(r, ["2"]) for r in batch]
+    monkeypatch.setattr(ai, "_request", respond)
+    cookie = shop.client.get_cookie(shop.app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).parent / "browser" / "shopping_workspace.cjs"
+    result = run_browser(shop.app, f"require({json.dumps(str(script.resolve()))})",
+                         dict(cookie=dict(name=cookie.key,value=cookie.value), estimates="deep"))
+    assert result == {"errors":[]}
+    assert batches == [12, 2]
+    rows = shop.client.get(API+"&view=cart").json["rows"]
+    assert len(pending(rows)) == 1
+    assert sum(r["primary"]["status"]=="accepted" for r in rows) == 14
+
+
 @pytest.fixture
 def correction_recipes(shop, monkeypatch):
     from PushShoppingList.services import recipe_edit_service as editor, recipe_url_service
@@ -245,6 +358,26 @@ def correction_recipes(shop, monkeypatch):
         ingredients.save_recipe_ingredients(records)
         shopping.save_items(["Garlic","Tomato"])
     return garlic
+
+
+def test_recipe_images_follow_contributions_without_changing_estimate_versions(shop, correction_recipes):
+    from PushShoppingList.services import recipe_edit_service as editor
+
+    def garlic_row():
+        rows = shop.client.get(API + "&view=cart").get_json()["rows"]
+        return next(row for row in rows if row["name"] == "Garlic")
+
+    before = garlic_row()
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        recipe = editor.load_recipe_output(correction_recipes)
+        for item in recipe["ingredients"]:
+            item["ingredient_image_url"] = "/static/images/" + item["ingredient"] + ".png"
+        editor.save_recipe_output(correction_recipes, recipe)
+    after = garlic_row()
+    assert after["recipe_images"] == ["/static/images/Garlic.png"]
+    assert after["quantity_version"] == before["quantity_version"]
+    assert after["sources"] == before["sources"]
 
 
 def test_cart_reads_each_recipe_once_and_refreshes_on_next_request(shop, correction_recipes, monkeypatch):
@@ -501,6 +634,8 @@ def test_master_ingredient_navigation_is_scoped_explicit_and_read_only(shop):
             soda = seed("user-a", "Lemon-lime soda")
             lemon = seed("user-a", "Preserved lemon")
             private = seed("user-b", "Lemon-lime soda")
+            db.execute("UPDATE ingredients SET image_url=? WHERE id IN (?,?)",
+                       ("/static/images/lemon.png", soda, private))
             db.execute("""INSERT INTO ingredient_aliases
                 (user_id,ingredient_id,alias_name,normalized_alias,created_at,updated_at)
                 VALUES (?,?,?,?,?,?)""", ("user-a", soda, "Fizz", "fizz", "2026", "2026"))
@@ -523,6 +658,11 @@ def test_master_ingredient_navigation_is_scoped_explicit_and_read_only(shop):
     assert {r["id"] for r in multi["matches"]} == {lemon, soda}
     assert missing == {"matches":[], "stale":False}
     assert stale == foreign == {"matches":[], "stale":True}
+    photo, plain, ambiguous, other = resolve(
+        dict(name="Fizz", image=True), dict(name="Fizz"), dict(name="Drink", ids=[soda, lemon], image=True),
+        dict(name="Fizz", ids=[private], image=True))
+    assert photo["matches"][0]["image_url"] == "/static/images/lemon.png"
+    assert plain == alias and ambiguous == multi and other == foreign
     detail = post(action="resolve", details=True, items=[dict(name="Fizz"),dict(name="Other",ids=[private])])
     assert detail.status_code == 200 and detail.cache_control.no_store
     match, missing = detail.json["results"]
@@ -561,12 +701,17 @@ def test_shopping_recipe_sources_browser(shop, monkeypatch):
                                 items=[dict(id=item.lower(), name=item, quantity=amount)]))
 
         with master.recipe_master_connection() as db:
-            master.upsert_master_record(db, "ingredients", "user-a", "Lemon-lime soda")
+            master.upsert_master_record(db, "ingredients", "user-a", "Lemon-lime soda",
+                                        image_url="/static/images/ai-pantry-logo.svg")
+            master.upsert_master_record(db, "ingredients", "user-a", "Garlic",
+                                        image_url="/test-images/invalid.png")
             peppers = [master.upsert_master_record(db, "ingredients", "user-a", name)["id"]
                        for name in ("White pepper", "Black pepper")]
         add("Passion Fruit (Pitcher)", "Lemon-lime soda", "1 bottle")
+        sources[-1]["items"][0]["components"] = [{"ingredient_image_url": "/test-images/unused.png"}]
         add("Inca Kola", "Lemon-lime soda", "2")
         add("Pescado a la Macho", "Garlic", "¼ cup tablespoon")
+        sources[-1]["items"][0]["components"] = [{"image_url": "/static/images/cookbook-art.svg"}]
         for index in range(2):
             add("Calamari Frito", "Garlic", "2 tablespoons", "https://example.com/calamari")
         for name, quantity in [("Anticucho. Heart and Rachi", "2 tbsp"), ("Caldo de Gallina", "3 cloves"),

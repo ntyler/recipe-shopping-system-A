@@ -335,6 +335,15 @@ def summarize(name, sources, *, buckets=None):
     return result
 
 
+def recipe_images(components):
+    """Keep contributing ingredient pictures in source order, independent of quantities."""
+    return list(dict.fromkeys(
+        url.strip() for item in components or [] if isinstance(item, dict)
+        for url in (item.get("ingredient_image_url"), item.get("image_url"))
+        if isinstance(url, str) and url.strip().startswith(("/", "https://"))
+    ))
+
+
 def component_master_ids(components):
     return sorted({str(item.get("ingredient_id") or item.get("master_ingredient_id"))
                    for item in components or [] if isinstance(item, dict)
@@ -372,10 +381,12 @@ def saved_groups(items, contributions, *, include_amounts=True, inputs=None):
             continue
         sources = []
         master_ids = set()
+        images = []
         for member in members:
             for source in member["sources"]:
                 entry = entries.get((source["id"], member["id"]), {})
                 master_ids.update(component_master_ids(entry.get("components")))
+                images.extend(recipe_images(entry.get("components")))
                 sources.append(dict(ref=source["id"], label=source["recipe_name"], url=source["recipe_url"],
                                     ingredient=member["name"], item_key=member["id"], quantity=source["quantity"],
                                     parts=entry.get("quantity_parts"),
@@ -384,6 +395,8 @@ def saved_groups(items, contributions, *, include_amounts=True, inputs=None):
                     sources[-1]["addition"] = additions[source["id"]]
         if master_ids:
             group["master_ids"] = sorted(master_ids)
+        if images:
+            group["recipe_images"] = list(dict.fromkeys(images))
         if inputs is not None:
             inputs[id(group)] = sources
         group.update(summarize(group["name"], sources))
@@ -492,6 +505,8 @@ def purchase_groups(rows, inputs=None, state=None):
                     detail.setdefault("kind", "meal_plan")
             if base.get("master_ids"):
                 combined["master_ids"] = base["master_ids"]
+            if base.get("recipe_images"):
+                combined["recipe_images"] = base["recipe_images"]
         result.append(combined)
     format_additions(result)
     return result

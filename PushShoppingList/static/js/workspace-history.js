@@ -14,7 +14,7 @@
     const mobile = matchMedia('(max-width:767px)');
     const directions = ['undo','redo'];
     const names = {undo:'Undo',redo:'Redo'};
-    const headings = {classifications:'Ingredient Master Data',shopping:'Current shopping list',recipe:'Recipe',planner:'Meal Planner',
+    const headings = {classifications:'Ingredient Master Data',equipment:'Equipment Master Data',shopping:'Current shopping list',recipe:'Recipe',planner:'Meal Planner',
         pantry:'Pantry',stores:'Stores',cookbooks:'Cookbooks',menus:'Menus',family:'Family Members',
         restaurants:'Restaurant sources',preferences:'Settings',rules:'Food Rules',favorites:'Recipe favorites'};
     const pages = {mealPlannerPage:'planner',shoppingListsPage:'shopping',pantryPage:'pantry',
@@ -79,6 +79,7 @@
             if (view?.active && name!=='shopping' && name!=='checks') return {area:name,record:view.key,title:view.title};
         }
         if (location.pathname.includes('/master-data/restaurant-sources')) return {area:'restaurants'};
+        if (find('[data-equipment-selection]')) return {area:'equipment',record:'equipment'};
         if (find('[data-classification-review]')) return {area:'classifications',record:'ingredients'};
         if (location.pathname.includes('/master-data/')) return {area:'',title:'Use this editor’s local history'};
         if (visible(find('#settingsFamilyMembersPanel'))) return {area:'family',record:''};
@@ -242,7 +243,10 @@
     }
     async function refresh(target,result) {
         if (['pantry','planner'].includes(target.area)) window.dispatchEvent(new Event('pantry-updated'));
-        if (target.area === 'classifications') {
+        if (target.area === 'equipment') {
+            try { localStorage.setItem("equipment-master-data-version",String(Date.now())); } catch {}
+            await window.MasterDataRegistryRefresh?.();
+        } else if (target.area === 'classifications') {
             try { localStorage.setItem("ingredient-master-data-version",String(Date.now())); } catch {}
             window.dispatchEvent(new Event('pantry-updated'));
             await window.MasterDataRegistryRefresh?.();
@@ -297,6 +301,10 @@
         window.recipeEditHistory?.flush();
         sync();
         const draft = local(), view = draft || saved, target = scope;
+        if (!draft && target?.area === 'equipment' && window.EquipmentRegistry?.hasPendingWork()) {
+            toast('Finish editing equipment before using History.');
+            return;
+        }
         const entries = view[direction].slice(0,count);
         if (!entries.length || view.busy || (!draft && (pending || loading)) ||
             (expected && (expected.id ? entries.at(-1)?.id!==expected.id : entries.at(-1)!==expected))) return;
@@ -393,6 +401,10 @@
                 }
                 if (area==='stores' && dest.pathname==='/api/stores/bulk-enabled')
                     toast('Store settings updated.', 'undo', ()=>moveAddition(id,'undo',key,area));
+                if (area==='equipment') {
+                    try { localStorage.setItem("equipment-master-data-version",String(Date.now())); } catch {}
+                    toast('Equipment types updated.', 'undo', ()=>move('undo',1,{id}));
+                }
                 if (area==='classifications') {
                     try { localStorage.setItem("ingredient-master-data-version",String(Date.now())); } catch {}
                     if (find('.ig-dialog[open]'))

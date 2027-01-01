@@ -317,6 +317,9 @@ window.masterEditor.mount(() => {
     }
     function sync() {
         const anyDirty = dirty(editingRow);
+        // Clear the shared popover's flags even when Save or Cancel released the active row.
+        manager?.classList.toggle('is-dirty', anyDirty);
+        manager?.setAttribute('aria-busy', String(mutationPending));
         rows().forEach(row => {
             state(row);
             if (!editable(row)) { syncMobile(row); return; }
@@ -356,8 +359,6 @@ window.masterEditor.mount(() => {
             if (up) up.disabled = blocked || Number(row.dataset.sortOrder) === 0;
             if (down) down.disabled = blocked || Number(row.dataset.sortOrder) >= Number(row.dataset.sectionCount) - 1;
             if (row === editingRow && manager) {
-                manager.setAttribute('aria-busy', String(mutationPending));
-                manager.classList.toggle('is-dirty', changed);
                 manager.querySelectorAll('input, button').forEach(control => { control.disabled = mutationPending; });
                 if (editor('close-aliases')) editor('close-aliases').disabled = false;
                 fieldError(editor('alias-input'), editor('alias-error'), aliasError);
@@ -599,7 +600,9 @@ window.masterEditor.mount(() => {
                 throw new Error(result.result?.delete_blocked_reason || result.message || result.error || 'Equipment could not be deleted.');
             }
             notifyRecipeEditors(row);
-            deleted = true; deletingRow = null; row.remove();
+            deleted = true; deletingRow = null;
+            row.dispatchEvent(new CustomEvent("master-record-removed", {bubbles:true, detail:row.dataset.masterRecordId}));
+            row.remove();
             await window.MasterDataRegistryRefresh(); status(null, `${row.dataset.recordName} deleted.`);
         } catch (error) {
             if (deleted) rows().forEach(item => { item.dataset.orderEnabled = 'false'; });
@@ -713,7 +716,12 @@ window.masterEditor.mount(() => {
         frame = requestAnimationFrame(() => { frame = 0; sync(); });
     }).observe(root, {subtree: true, childList: true});
     window.EquipmentRegistry = {
-        hasPendingWork: () => dirty(editingRow) || mutationPending || Boolean(editingRow?.equipmentImagePending), sync,
+        hasPendingWork: () => Boolean(mutationPending || deletingRow || (editingRow && pending(editingRow))),
+        prepareSelection() {
+            if (this.hasPendingWork()) return false;
+            return !editingRow || cancel(editingRow, {restoreFocus: false, discard: false});
+        },
+        sync,
         imageEditor: {
             open(row) { if (editable(row) && !edit(row)) return false; closeAliases({restoreFocus: false}); return true; },
             prepare: prepareImage, remove: removeImage,

@@ -1,0 +1,116 @@
+"""Regression coverage for cookbook identity, AI suggestions and editable studio saves."""
+from io import BytesIO
+
+import pytest
+
+from PushShoppingList.app import create_app
+from PushShoppingList.services import menu_studio_service as studio, menu_studio_sources as sources
+from PushShoppingList.services import menu_store_service as menus, cookbook_service as books
+from PushShoppingList.services import user_account_service as users, storage_service
+
+
+@pytest.fixture
+def book():
+    return dict(id="vel", name="Vel-Asian-Cuisine", menu_section_order=["Dinner", "Lunch"],
+                recipes=[dict(name="Curry", menu_price="$12", menu_section="Lunch", url="https://example.org/a"),
+                         dict(name="Curry", menu_price="$17", menu_section="Dinner", url="https://example.org/b"),
+                         dict(name="Sushi", menu_section="Dinner", url="https://example.org/c")])
+
+
+@pytest.fixture
+def client(book, monkeypatch, tmp_path):
+    monkeypatch.setattr(books, "COOKBOOKS_FILE", tmp_path / "cookbooks.json")
+    monkeypatch.setattr(menus, "MENU_STORE_FILE", tmp_path / "menus.json")
+    monkeypatch.setattr(users, "USERS_FILE", tmp_path / "users.json")
+    monkeypatch.setattr(storage_service, "USER_DATA_DIR", tmp_path / "users")
+    books.save_cookbooks(dict(cookbooks=[book, dict(book, id="other")]))
+    users.save_users({"users": [dict(user_id="studio", email="studio@example.org",
+                                     username="studio", account_status="active")]})
+    app = create_app()
+    app.config.update(TESTING=True)
+    with app.test_client() as session_client:
+        with session_client.session_transaction() as state:
+            state["user_id"] = "studio"
+        session_client.environ_base["HTTP_X_REQUESTED_WITH"] = "fetch"
+        yield session_client
+
+
+def test_curation_checks_membership_and_source_prices(book, monkeypatch):
+    rows = studio.catalog(book)
+    result = dict(theme="midnight", paper="#000000", dishes=[
+        dict(recipe=2, estimate="$90", name="Invented"), dict(recipe=3, estimate="$19")])
+    monkeypatch.setattr(studio, "complete", lambda *args: result)
+    draft = studio.compose(book, rows, dict(mode="design", theme="forest"))
+    assert draft["theme"] == "forest" and not draft["paper"]
+    assert [(d["name"], d["price"], d["origin"]) for d in draft["dishes"]] == [
+        ("Curry", "$17", "source"), ("Sushi", "$19", "estimate")]
+    result.update(dishes=[dict(recipe=4)])
+    with pytest.raises(ValueError):
+        studio.compose(book, rows, dict(mode="surprise"))
+    with pytest.raises(ValueError):
+        studio.compose(book, rows, dict(mode="design", selection=["unknown"]))
+    result.update(dishes=[dict(recipe=1)])
+    draft = studio.compose(book, rows, dict(mode="design", selection=[list(rows)[2]]))
+    assert draft["dishes"][0]["name"] == "Sushi"
+
+
+def test_original_price_and_name_ties(book):
+    rows = studio.catalog(book)
+    original = studio.from_cookbook(book, rows)
+    assert [d["price"] for d in original["dishes"]] == ["$17", "", "$12"]
+    data = dict(dishes=[dict(section="Mains", name="Curry", price="$17.00"),
+                        dict(section="Sides", name="Curry"), dict(name="Missing item", price="€7")])
+    first, ambiguous, missing = studio.match_original(data, book, rows)["dishes"]
+    assert first["recipe"] == list(rows)[1] and first["price"] == "$17.00"
+    assert not ambiguous["recipe"] and not ambiguous["price"]
+    assert not missing["recipe"] and missing["price"] == "€7" and missing["check"]
+
+
+def test_refinement_keeps_source_and_unmentioned_dishes(book, monkeypatch):
+    rows = studio.catalog(book)
+    before = studio.from_cookbook(book, rows)
+    patch = dict(accent="#9e4328", changes=[dict(dish=1, description="Ginger curry", estimate="$70")])
+    monkeypatch.setattr(studio, "complete", lambda *args: patch)
+    after = studio.compose(book, rows, dict(mode="refine", brief="Red accent and shorter copy", draft=before))
+    assert after["accent"] == "#9e4328"
+    assert after["dishes"][0]["price"] == "$17"
+    assert after["dishes"][0]["description"] == "Ginger curry"
+    assert after["dishes"][1:] == before["dishes"][1:]
+
+
+def test_save_reopen_ownership_conflict_and_import_permissions(client):
+    path = "/cookbooks/vel/menu-builder/studio/"
+    assert client.post(path + "import", data={"photos": (BytesIO(b"test"), "photo.jpg")}).status_code == 403
+    draft = client.post(path + "original", json={}).get_json()["draft"]
+    draft["dishes"][1].update(price="$8", origin="estimate")
+    saved = client.post(path + "save", json={"draft": draft}).get_json()
+    detail = menus.get_menu(saved["id"])
+    assert studio.saved_draft(detail) == draft
+    assert len({r["recipe_url"] for r in detail["items"]}) == 3
+    assert client.get("/menus/" + saved["id"] + "/edit").location.endswith("menu=" + saved["id"])
+    payload = dict(saved, draft=dict(draft, title="Dinner"))
+    assert client.post("/cookbooks/other/menu-builder/studio/save", json=payload).status_code == 400
+    assert client.post(path + "save", json=payload).status_code == 200
+    assert client.post(path + "save", json=payload).status_code == 400
+    assert len(menus.load_menu_store()["menus"]) == 1
+    draft["dishes"][0]["recipe"] = "forged"
+    assert client.post(path + "save", json={"draft": draft}).status_code == 400
+    assert client.get("/cookbooks/other/menu-builder?menu=" + saved["id"]).status_code == 404
+    assert client.get("/cookbooks/vel/menu-builder?menu=" + saved["id"]).status_code == 200
+
+
+def test_source_reading_follows_menu_and_rejects_private_targets(monkeypatch, book):
+    with pytest.raises(ValueError):
+        sources.fetch("http://127.0.0.1/")
+    with pytest.raises(ValueError):
+        sources.attachment(b"not a valid image")
+    pages = {"https://example.org": b'<a href="/menu">Our menu</a>',
+             "https://example.org/menu": b'<h1>Dinner Menu</h1><p>House curry $17</p>'}
+    monkeypatch.setattr(sources, "fetch", lambda url: (url, "text/html", pages[url]))
+
+    def read(action, system, body):
+        assert "House curry" in body
+        return dict(dishes=[dict(name="Curry", section="Dinner", price="$17")])
+    monkeypatch.setattr(studio, "complete", read)
+    draft = sources.reconstruct(book, studio.catalog(book), "https://example.org", [])
+    assert draft["dishes"][0]["recipe"] == list(studio.catalog(book))[1]

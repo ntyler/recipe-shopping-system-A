@@ -7,7 +7,7 @@ href="{{ '/' if stores_route else '' }}#storeOptionsSection"
 <section id="storesPage" class="app-page-workspace app-page-workspace-stores" data-app-page-workspace hidden>
     <div class="app-page-heading-row">
         <div>
-            <h2>Stores</h2>
+            <h2>Stores <span class="stores-count" data-store-total></span></h2>
             <p>Choose which stores to use for shopping and price comparisons.</p>
         </div>
         <div class="app-page-actions">
@@ -18,17 +18,22 @@ href="{{ '/' if stores_route else '' }}#storeOptionsSection"
     </div>
     <div class="app-page-layout">
         <div class="app-page-main-column">
-            <section class="app-page-table-card" aria-label="Saved stores">
+            <section class="app-page-table-card" aria-label="Saved stores" data-store-layout="grid">
+                <div class="stores-tabs" role="group" aria-label="Filter stores by status">
+                    {% for value, label in [("all", "All"), ("enabled", "Enabled"), ("disabled", "Disabled")] %}
+                    <button type="button" data-store-tab="{{ value }}" aria-pressed="{{ 'true' if value == 'all' else 'false' }}">
+                        {{ label }} <span class="stores-count"></span>
+                    </button>
+                    {% endfor %}
+                </div>
                 <div class="stores-toolbar">
                     <div class="stores-search">
                         {{ shell.svg_icon("search") }}
                         <input type="search" placeholder="Search stores" aria-label="Search stores" maxlength="200" autocomplete="off">
                     </div>
                     <div class="stores-filters">
-                        <select aria-label="Filter stores" data-store-filter>
-                            <option value="all">All stores</option>
-                            <option value="enabled">Enabled</option>
-                            <option value="disabled">Disabled</option>
+                        <select aria-label="Filter stores by location" data-store-filter>
+                            <option value="all">All locations</option>
                             <option value="with">With location</option>
                             <option value="without">No location</option>
                         </select>
@@ -39,6 +44,14 @@ href="{{ '/' if stores_route else '' }}#storeOptionsSection"
                             <option value="enabled">Enabled first</option>
                             <option value="nearest">Nearest first</option>
                         </select>
+                    </div>
+                    <div class="stores-views" role="group" aria-label="Store view">
+                        {% for view in ["grid", "list"] %}
+                        <button type="button" data-store-view="{{ view }}" aria-label="{{ view|title }} view"
+                                title="{{ view|title }} view" aria-pressed="{{ 'true' if view == 'grid' else 'false' }}">
+                            {{ shell.svg_icon(view) }}
+                        </button>
+                        {% endfor %}
                     </div>
                     <button type="button" data-store-select aria-pressed="false" disabled>{{ shell.svg_icon("check") }} Select</button>
                 </div>
@@ -54,6 +67,15 @@ href="{{ '/' if stores_route else '' }}#storeOptionsSection"
                 </div>
                 <div data-store-error role="alert"></div>
                 <div class="stores-list" role="list" aria-label="Stores"></div>
+                <template data-store-locations>
+                    <button type="button" data-store-action="locations">
+                        {{ shell.svg_icon("map-pin") }}
+                        <span><span data-location-title></span><small></small></span>
+                        {{ shell.svg_icon("chevron-down") }}
+                    </button>
+                </template>
+                <template data-store-link>Open Store {{ shell.svg_icon("external-link") }}</template>
+                <template data-store-manage>{{ shell.svg_icon("settings") }} Manage</template>
             </section>
         </div>
         <aside class="app-page-rail" aria-label="Store summary">
@@ -76,16 +98,21 @@ href="{{ '/' if stores_route else '' }}#storeOptionsSection"
         </aside>
     </div>
     <dialog class="app-dialog stores-dialog" aria-labelledby="storesDialogTitle">
-        <form class="app-dialog-card">
+        <form class="app-dialog-card" enctype="multipart/form-data">
             <div class="app-dialog-header">
                 <h3 id="storesDialogTitle">Manage store</h3>
                 <button type="button" class="app-dialog-close" data-store-action="cancel" aria-label="Close">&times;</button>
             </div>
             <label>Store name<input name="store_label" required maxlength="160" autocomplete="off"></label>
+            <store-logo-picker hidden></store-logo-picker>
+            <label data-logo-website>Store website (optional)
+                <input name="homepage_url" type="url" placeholder="https://www.example.com" autocomplete="off" aria-describedby="storeLogoHint">
+                <small id="storeLogoHint">Without an upload, we’ll look for a logo here or use one of the links below.</small>
+            </label>
             <label>Search URL<input name="store_url" type="url" placeholder="https://" autocomplete="off"></label>
             <label>Store selector URL<input name="urlStoreSelector" type="url" placeholder="https://" autocomplete="off"></label>
             <a {{ store_settings_link() }}>{{ shell.svg_icon("settings") }} Store login and location settings</a>
-            <div role="alert"></div>
+            <div role="alert" data-store-form-error></div>
             <div class="stores-actions">
                 <button type="button" data-store-action="delete">Remove</button>
                 <button type="button" data-store-action="cancel">Cancel</button>

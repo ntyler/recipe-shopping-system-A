@@ -145,6 +145,53 @@
             bindPantryReceiptDateWarnings(review);
             const editor = review.querySelector("form");
             const purchased = editor.elements.purchase_date;
+            let confirmation;
+            function showDuplicate(match) {
+                const {node, btn, link} = ctx;
+                const receipt = normalize(match);
+                const header = review.querySelector(".ai-pantry-section-header");
+                confirmation = null;
+                header.hidden = editor.hidden = true;
+                review.querySelector(".pr-duplicate")?.remove();
+                const panel = node("section", "", "pr-duplicate");
+                panel.setAttribute("aria-labelledby", "pr-duplicate-title");
+                const title = node("h3", "This receipt has already been imported.");
+                title.id = "pr-duplicate-title";
+                title.tabIndex = -1;
+                const day = receipt.purchased?.toLocaleDateString(window.interfaceFormats?.numberLocale,
+                    {month:"long", day:"numeric", year:"numeric"});
+                const amount = receipt.currency_code === "USD" && receipt.total !== null ?
+                    new Intl.NumberFormat(window.interfaceFormats?.numberLocale,
+                        {style:"currency",currency:"USD"}).format(receipt.total) : money(receipt);
+                const facts = node("strong", [receipt.store, day, amount].filter(Boolean).join(" · "));
+                const count = match.added_count;
+                const message = count ? count + (count === 1 ? " item was" : " items were") +
+                    " previously added to your Pantry." : "This purchase is already in your history.";
+                const view = link("View existing purchase", "/purchase-history?purchase=" + encodeURIComponent(match.purchase));
+                const actions = node("div", "", "pr-buttons");
+                const cancel = btn("Cancel", () => {
+                    const values = new FormData();
+                    values.set("receipt_id", editor.elements.receipt_id.value);
+                    values.set("action", "cancel");
+                    submit(editor.getAttribute("action"), values);
+                }, "pw-primary");
+                const proceed = btn("Import anyway", () => {
+                    confirmation = match.confirmation;
+                    panel.replaceChildren(node("strong", "You’re reviewing a duplicate. Adding items will increase Pantry quantities again."));
+                    header.hidden = editor.hidden = false;
+                    editor.querySelector('[value="all"][name="action"]').textContent = "Add all again";
+                    editor.querySelector('[value="selected"][name="action"]').textContent = "Add selected again";
+                    editor.elements.store_name.focus({preventScroll:true});
+                });
+                actions.append(view, cancel, proceed);
+                panel.append(title, facts, node("p", message + " Nothing has been added again."), actions);
+                review.prepend(panel);
+                requestAnimationFrame(() => {
+                    panel.closest('[role="tabpanel"]')?.scrollTo(0, 0);
+                    title.focus({preventScroll:true});
+                });
+            }
+            if (review.dataset.duplicate) showDuplicate(JSON.parse(review.dataset.duplicate));
             // Keep item-level corrections intact as the shared purchase date changes.
             let previous = purchased.value;
             const suggestions = new Map();
@@ -176,7 +223,9 @@
                 if (values.get("action") === "selected" && !values.has("candidate_index")) {
                     return error("Select at least one receipt item.");
                 }
-                submit(editor.getAttribute("action"), values, () => document.dispatchEvent(new Event("notifications:changed")));
+                if (confirmation && values.get("action") !== "cancel") values.set("duplicate_confirmation", confirmation);
+                submit(editor.getAttribute("action"), values,
+                    () => document.dispatchEvent(new Event("notifications:changed")), showDuplicate);
             };
         }
         return () => {
@@ -194,7 +243,6 @@
         const list = find(".pr-cards");
         const linked = new Set(items.map(item => item.source_receipt_id).filter(Boolean));
         const badges = {added:"Added", cancelled:"Cancelled", failed:"Failed", pending:"Pending"};
-        const logos = {aldi:"ALDI", kroger:"K", meijer:"M", target:"T", walmart:"W", costco:"C"};
         populate(store, records.map(r => r.store), collator);
         const receiptItems = find("[data-receipt-items]");
         receiptItems.hidden = !items.some(item => item.source === "receipt");
@@ -208,10 +256,8 @@
             const row = node("article", "", "pr-card");
             const id = record.receipt_id;
             row.dataset.receiptId = id;
-            const logo = Object.hasOwn(logos, record.store_id) ? record.store_id : "";
-            const initials = record.store_name ? record.store.split(/\s+/).slice(0,2).map(word => word[0]).join("").toUpperCase() : "?";
-            const mark = node("span", logos[logo] || initials, "store-logo store-logo-" + (logo || "other"));
-            mark.setAttribute("aria-hidden", "true");
+            const mark = node("store-logo", "", "store-logo");
+            mark.setAttribute("brand", record.store_id || record.store);
             const heading = node("div", "", "pr-heading");
             const day = record.purchased ? formatDate(record.purchased) :
                 record.uploaded ? "Uploaded " + formatDate(record.uploaded) : "Date unavailable";

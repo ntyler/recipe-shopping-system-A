@@ -32,8 +32,17 @@ def _categories():
     return ["Uncategorized" if s == "MISC" else s.title() for s in pantry_service.pantry_store_sections_for_view()]
 
 
+def recorded_plans():
+    return list(_load().values())
+
+
 def month_plans(month):
     return [plan for plan in _load().values() if plan["month"] == month]
+
+
+def year_plans(year):
+    prefix = f"{year}-"
+    return [plan for plan in _load().values() if plan["month"].startswith(prefix)]
 
 
 def snapshot(today, document=None):

@@ -21,6 +21,17 @@
     const eligible = item => !isExpired(item) && item.status !== "used" && item.quantity > 0;
     const name = item => item.ingredient_name || item.product_name;
     const amount = item => [item.quantity, item.unit].join(" ").trim();
+    function keepTimeLeft(ms) {
+        if (ms <= 0) return "Expired";
+        if (ms < 60000) return "Under 1 min left";
+        const minutes = Math.ceil(ms / 60000);
+        const hours = Math.floor(minutes / 60);
+        const days = Math.floor(hours / 24);
+        if (days) return days + (days === 1 ? " day" : " days") +
+            (hours % 24 ? " " + hours % 24 + " hr" : "") + " left";
+        if (hours) return hours + " hr" + (minutes % 60 ? " " + minutes % 60 + " min" : "") + " left";
+        return minutes + " min left";
+    }
     const section = item => item.category || nice(item.store_section);
     const urgency = (a, b) => life(a).sort_key[0] - life(b).sort_key[0] ||
         collator.compare(life(a).sort_key[1], life(b).sort_key[1]);
@@ -96,7 +107,12 @@
         const keeps = find(".pw-keeps");
         const keptFilter = find(".pw-kept-filter");
         const keepError = find(".pw-keep-error");
-        let kept = new Set(), keepProfile = "", keptOnly = false, savingKeep = "", keepRequest = 0;
+        const keepActions = find(".pw-keep-actions");
+        const keepNotice = find(".pw-keep-undo");
+        const historyButton = find("[data-keep-history]");
+        const keepSteps = [...keepNotice.querySelectorAll("[data-keep-step]")];
+        let keepHistory = {}, keepNoticeTimer, keepClock, checkKeepPreview;
+        let kept = new Set(), keepProfile = "", keptOnly = false, savingKeep = null, keepRequest = 0;
         let disposeReceipts;
         const entries = new Map();
         const stateKey = prefix + "inventory:state";
@@ -194,6 +210,7 @@
         }
         function close() {
             if (saving || (dirty && !confirm("Discard unsaved changes?"))) return;
+            checkKeepPreview = null;
             dialog.close();
             disposeReceipts?.();
             disposeReceipts = null;
@@ -202,6 +219,7 @@
             ++modalVersion;
         }
         function panel(title, wide = false) {
+            checkKeepPreview = null;
             disposeReceipts?.();
             disposeReceipts = null;
             ++modalVersion;
@@ -245,7 +263,7 @@
             return true;
         }
 
-        async function submit(url, payload = new FormData(), then) {
+        async function submit(url, payload = new FormData(), then, onDuplicate) {
             if (saving) return;
             saving = true;
             warning.hidden = true;
@@ -268,6 +286,10 @@
                     throw new Error("Couldn’t confirm the change. Refresh to check your inventory.");
                 }
                 const result = await response.json();
+                if (response.status === 409 && result.duplicate && onDuplicate) {
+                    onDuplicate(result.duplicate);
+                    return;
+                }
                 if (response.status === 409 && url === "/pantry/cleanup") await refresh();
                 if (!response.ok || !result.ok) throw new Error(result.error || result.message || "Update failed.");
                 dirty = false;
@@ -305,12 +327,278 @@
         function paintKeep(control, id) {
             const on = kept.has(id);
             control.setAttribute("aria-pressed", String(on));
-            control.querySelector("span").textContent = savingKeep === id ? "Saving…" : on ? "Kept" : "Keep";
+            control.querySelector("span").textContent = savingKeep?.id === id ? "Saving…" : on ? "Kept" : "Keep";
             control.setAttribute("aria-disabled", String(!!savingKeep));
         }
+        function updateKeepActions() {
+            keepActions.hidden = keeps.hidden || !selecting;
+            if (keepActions.hidden) return;
+            const locked = !keepProfile || !!savingKeep;
+            const ids = [...selected];
+            for (const button of keepActions.children) {
+                const keep = button.dataset.pw === "keep";
+                button.disabled = locked || !ids.some(id => kept.has(id) !== keep);
+                button.querySelector("span").textContent = savingKeep?.ids && savingKeep.keep === keep
+                    ? "Saving…" : button.getAttribute("aria-label");
+            }
+        }
+        function setKeepDeadline(clock, entry) {
+            const date = new Date(entry.expires_at * 1000);
+            const stamp = window.interfaceFormats?.dateTime(date) ?? date.toLocaleString();
+            clock.dateTime = date.toISOString();
+            clock.title = "Expires " + stamp;
+            return stamp;
+        }
+        function deadlineLine(entry, preview = false) {
+            const line = node("div", null, "pw-keep-deadline");
+            const clock = node("time", null, "pw-keep-left");
+            const stamp = setKeepDeadline(clock, entry);
+            line.append(clock, node("span", (preview ? "Change and saved selection expire " : "Expires ") + stamp));
+            return line;
+        }
+        // One timer for all visible steps. The server still verifies the deadline on every write.
+        function updateKeepClocks() {
+            clearTimeout(keepClock);
+            if (keeps.hidden || !root.isConnected) return;
+            const now = Date.now();
+            let wait = Infinity, expired = false;
+            for (const clock of root.querySelectorAll(".pw-keep-left[datetime]")) {
+                const left = Date.parse(clock.dateTime) - now;
+                const text = keepTimeLeft(left);
+                if (clock.textContent !== text) {
+                    clock.textContent = text;
+                    if (left <= 0) expired = true;
+                }
+                clock.classList.toggle("is-soon", left < 86400000);
+                if (left > 0) wait = Math.min(wait, left % 60000 || 60000);
+                else clock.closest(".pw-keep-step")?.querySelectorAll("button").forEach(button => button.disabled = true);
+            }
+            if (Number.isFinite(wait)) keepClock = setTimeout(updateKeepClocks, wait + 10);
+            if (expired) {
+                checkKeepPreview?.();
+                syncKeeps();
+            }
+        }
+        function renderKeepHistory(container) {
+            container.replaceChildren();
+            for (const direction of ["undo","redo"]) {
+                const entry = keepHistory[direction];
+                if (!entry) continue;
+                const undo = direction === "undo";
+                const list = node("ol");
+                for (const step of [entry, ...entry.later]) {
+                    const row = node("li");
+                    const count = step.count + (step.count === 1 ? " item" : " items");
+                    const willKeep = undo ? !step.keep : step.keep;
+                    const selectedCount = step.selection?.selected.length ?? step.selected_count;
+                    row.append(node("strong", willKeep ? "Mark " + count + " to keep" : "Clear Keep for " + count),
+                        node("small", selectedCount + " of " + step.count + " selected"), deadlineLine(step));
+                    list.append(row);
+                }
+                container.append(node("h4", undo ? "Undo" : "Redo"), list);
+            }
+            if (!container.childElementCount) container.append(node("p", "No Keep changes are available."));
+        }
+        historyButton.onclick = () => {
+            panel("Keep history");
+            const container = node("div", null, "pw-keep-history");
+            body.append(node("p", "Each change and its saved selection expire together. The next step is listed first."),
+                container);
+            renderKeepHistory(container);
+            updateKeepClocks();
+            syncKeeps();
+        };
+        function previewKeepStep(direction) {
+            const entry = keepHistory[direction];
+            if (!entry || savingKeep) return;
+            const undo = direction === "undo";
+            const action = undo ? "Undo" : "Redo";
+            const willKeep = undo ? !entry.keep : entry.keep;
+            const revision = data.revision, profile = keepProfile;
+            // Look up every batch, including items hidden by filters or pagination.
+            const affected = entry.ids?.map(id => entries.get(id)?.item) || [];
+            const complete = affected.length === entry.count && affected.every(item => item && isExpired(item));
+            panel(action + " preview");
+
+            let saved = entry.selection, dirtySelection = false;
+            // A sync must never replace a reviewed step with a different one.
+            checkKeepPreview = () => {
+                const current = keepHistory[direction];
+                if (entry.expires_at * 1000 <= Date.now()) {
+                    checkKeepPreview = null;
+                    body.replaceChildren(node("p", "This change and its saved selection have expired. Your Keep choices are unchanged."),
+                        btn("Back to Pantry", close));
+                    return false;
+                }
+                if (complete && saved && !keeps.hidden && keepProfile === profile && current?.token === entry.token &&
+                    keepHistory.revision === revision && data.revision === revision) {
+                    if (current.selection.version > saved.version) {
+                        showSelection(current.selection, "Updated on another device. Review your selection.");
+                    }
+                    return true;
+                }
+                checkKeepPreview = null;
+                body.replaceChildren(btn("Reload Pantry", () => { close(); refresh(); }));
+                error("Your Pantry or Keep history changed. Reload Pantry to review the latest items.");
+                return false;
+            };
+            if (!checkKeepPreview()) return;
+            const heading = node("h4");
+            const selection = node("label", null, "pw-keep-all");
+            const all = node("input");
+            all.type = "checkbox";
+            all.setAttribute("aria-label", "Select all items");
+            const summary = node("small");
+            summary.setAttribute("role", "status");
+            selection.append(all, node("span", "Select all"), summary);
+            const syncStatus = node("div", null, "pw-keep-sync");
+            const message = node("small");
+            message.setAttribute("role", "status");
+            const retry = btn("Retry", saveSelection);
+            retry.hidden = true;
+            syncStatus.append(message, retry);
+            const list = node("ul", null, "pw-keep-items");
+            list.setAttribute("aria-label", "Affected items");
+            const choices = [];
+            affected.sort((a,b) => collator.compare(name(a), name(b)) || urgency(a,b));
+            for (const item of affected) {
+                const row = node("li");
+                const label = node("label");
+                const check = node("input");
+                check.type = "checkbox";
+                check.value = item.id;
+                choices.push(check);
+                const status = life(item);
+                const day = new Date(status.target_date + "T12:00");
+                const date = window.interfaceFormats?.date(day) ?? day.toLocaleDateString();
+                const details = [amount(item), item.storage_location_label || "Unset", status.target_label + " " + date];
+                const info = node("span");
+                info.append(node("strong", name(item)), node("small", details.filter(Boolean).join(" · ")));
+                label.append(check, info);
+                row.append(label);
+                list.append(row);
+            }
+            const footer = node("footer");
+            const selectedIds = () => choices.filter(check => check.checked).map(check => check.value);
+            const apply = btn(action, () => {
+                if (savingKeep || dirtySelection || !checkKeepPreview()) return;
+                const ids = selectedIds();
+                if (!ids.length) return;
+                close();
+                syncKeeps({[direction]:entry.token, ids, selection_version:saved.version});
+            }, "pw-primary");
+            function updateSelection() {
+                const n = selectedIds().length;
+                all.checked = n === choices.length;
+                all.indeterminate = n > 0 && !all.checked;
+                apply.disabled = !n || !!savingKeep || dirtySelection;
+                summary.textContent = n + " of " + choices.length + " selected";
+                const count = n + (n === 1 ? " item" : " items");
+                heading.textContent = n ? (willKeep ? "Mark " + count + " to keep" : "Clear Keep for " + count)
+                    : "Select items to " + direction;
+            }
+            function showSelection(next, text) {
+                saved = next;
+                dirtySelection = false;
+                retry.hidden = true;
+                const checked = new Set(saved.selected);
+                for (const choice of choices) choice.checked = checked.has(choice.value);
+                message.textContent = text;
+                updateSelection();
+            }
+            async function saveSelection() {
+                dirtySelection = true;
+                updateSelection();
+                if (savingKeep) return;
+                // Supersede earlier reads. Drain rapid checkbox edits in order, even if the dialog closes.
+                ++keepRequest;
+                savingKeep = {preview:true};
+                paintKeeps();
+                retry.hidden = true;
+                message.textContent = "Saving selection…";
+                try {
+                    while (dirtySelection) {
+                        dirtySelection = false;
+                        const result = await window.assistantTrashKeeps.savePreview({
+                            profile, revision, [direction]:entry.token, ids:selectedIds(), selection_version:saved.version
+                        });
+                        saved = result.selection;
+                    }
+                    message.textContent = "Selection saved";
+                } catch (err) {
+                    if (err.selection) {
+                        showSelection(err.selection, "Updated on another device. Review your selection.");
+                    } else if (err.status === 409) {
+                        keepHistory = {};
+                    } else {
+                        dirtySelection = true;
+                        retry.hidden = false;
+                        message.textContent = "Selection not saved. Try again.";
+                    }
+                    if (!body.contains(list)) toast(err.message || "Selection not saved.");
+                } finally {
+                    if (keepHistory[direction]?.token === entry.token) keepHistory[direction].selection = saved;
+                    savingKeep = null;
+                    updateSelection();
+                    paintKeeps();
+                    if (data.revision !== revision || !keepHistory[direction]) syncKeeps();
+                }
+            }
+            all.onchange = () => {
+                for (const choice of choices) choice.checked = all.checked;
+                saveSelection();
+            };
+            list.onchange = saveSelection;
+            showSelection(saved, saved.version ? "Selection saved" : "Selections sync across your devices.");
+            footer.append(btn("Cancel", close), apply);
+            body.append(heading, node("p", "Selected items will be " + (willKeep ? "unchecked" : "checked") +
+                " in AI Assistant Trash previews. Nothing moves to Trash."), deadlineLine(entry, true), selection, syncStatus, list, footer);
+            updateKeepClocks();
+            if (list.scrollHeight > list.clientHeight) list.tabIndex = 0;
+            syncKeeps();
+        }
         function paintKeeps() {
+            checkKeepPreview?.();
             items.classList.toggle("pw-has-keeps", !keeps.hidden && !!keepProfile);
+            updateKeepActions();
+            keepNotice.hidden = keeps.hidden || !(keepHistory.undo || keepHistory.redo);
+            historyButton.hidden = keepNotice.hidden;
+            historyButton.disabled = !!savingKeep;
             if (keeps.hidden) return;
+            for (const step of keepSteps) {
+                const direction = step.dataset.keepStep;
+                const entry = keepHistory[direction];
+                step.hidden = !entry;
+                const clock = step.querySelector(".pw-keep-left");
+                if (!entry) {
+                    clock.removeAttribute("datetime");
+                    continue;
+                }
+                setKeepDeadline(clock, entry);
+                const count = entry.count + (entry.count === 1 ? " item" : " items");
+                const undo = direction === "undo";
+                const message = entry.keep
+                    ? (undo ? "Marked " + count + " to keep." : "Keep " + count + ".")
+                    : (undo ? "Cleared Keep for " : "Clear Keep for ") + count + ".";
+                const status = step.querySelector("span");
+                if (status.textContent !== message) status.textContent = message;
+                const depth = entry.available;
+                const history = step.querySelector("small");
+                const summary = depth + (depth === 1 ? " change" : " changes") + " available to " + direction;
+                if (history.textContent !== summary) history.textContent = summary;
+                const preview = step.querySelector(".pw-keep-preview");
+                preview.disabled = !!savingKeep;
+                const partial = entry.selection && entry.selection.selected.length !== entry.count;
+                preview.textContent = partial ? "Preview (" + entry.selection.selected.length + "/" + entry.count + ")" : "Preview";
+                const button = step.querySelector("[data-keep-apply]");
+                if (partial) button.setAttribute("aria-haspopup", "dialog");
+                else button.removeAttribute("aria-haspopup");
+                button.disabled = !!savingKeep;
+                button.textContent = (undo ? "Undo" : "Redo") + (savingKeep?.[direction] ? "ing…" : "");
+            }
+            const historyView = body.querySelector(".pw-keep-history");
+            if (historyView) renderKeepHistory(historyView);
+            updateKeepClocks();
             const count = find("[data-keep-count]");
             const label = keepProfile ? kept.size + " kept" : keepError.hidden ? "Loading…" : "Unavailable";
             if (count.textContent !== label) count.textContent = label;
@@ -321,24 +609,53 @@
                 if (control) paintKeep(control, id);
             }
         }
-        async function syncKeeps(id = "") {
+        async function syncKeeps(change) {
             const api = window.assistantTrashKeeps;
             if (!api || keeps.hidden || savingKeep || !root.isConnected) return;
             const request = ++keepRequest;
+            const direction = change?.undo ? "undo" : change?.redo ? "redo" : null;
             const inventory = data, revision = data.revision;
-            let repaint = !!id;
-            if (id) {
-                savingKeep = id;
+            let repaint = !!change;
+            if (change) {
+                savingKeep = change;
                 paintKeeps();
             }
             try {
-                const result = id ? await api.set({profile:keepProfile, revision, id, keep:!kept.has(id)}) : await api.read();
+                const result = change ? await api.set({profile:keepProfile, revision, ...change}) : await api.read();
                 if (request !== keepRequest || inventory !== data || revision !== data.revision) return;
                 const changed = result.kept.length !== kept.size || result.kept.some(key => !kept.has(key));
-                repaint ||= changed || keepProfile !== result.profile || !keepError.hidden;
+                repaint ||= changed || keepProfile !== result.profile || !keepError.hidden ||
+                    keepHistory.revision !== result.revision ||
+                    ["undo","redo"].some(key => result[key]?.token !== keepHistory[key]?.token ||
+                        result[key]?.expires_at !== keepHistory[key]?.expires_at ||
+                        JSON.stringify(result[key]?.later) !== JSON.stringify(keepHistory[key]?.later) ||
+                        result[key]?.selection?.version !== keepHistory[key]?.selection?.version ||
+                        result[key]?.available !== keepHistory[key]?.available);
                 kept = new Set(result.kept);
                 keepProfile = result.profile;
+                keepHistory = {undo:result.undo, redo:result.redo, revision:result.revision};
                 keepError.hidden = true;
+                if (change?.ids && !direction) {
+                    const ids = change.ids;
+                    // Leave a newer selection alone if it changed while this request was in flight.
+                    if (selecting && tab === "expired" && selected.size === ids.length && ids.every(id => selected.has(id))) {
+                        setSelecting(false);
+                        if (document.activeElement === document.body || bulk.contains(document.activeElement)) {
+                            selectButton.focus({preventScroll:true});
+                        }
+                    }
+                    if (!result.changed) toast("Your Keep choices are already up to date.");
+                } else if (direction) {
+                    const message = direction === "undo" ? "Keep change undone" : "Keep change reapplied";
+                    toast(message + (result.changed ? " for " + result.changed +
+                        (result.changed === 1 ? " item" : " items") : "") + ".");
+                }
+                if (result.changed || direction) {
+                    // Keep the next history action in reach when working far down the list.
+                    clearTimeout(keepNoticeTimer);
+                    keepNotice.classList.add("is-recent");
+                    keepNoticeTimer = setTimeout(() => keepNotice.classList.remove("is-recent"), data.undo_seconds * 1000);
+                }
                 if (keptOnly && changed) {
                     const focus = document.activeElement;
                     const buttons = () => [...items.querySelectorAll(".pw-keep")];
@@ -352,20 +669,36 @@
             } catch (err) {
                 if (request !== keepRequest) return;
                 repaint = true;
+                if (direction && err.status === 409) keepHistory = {};
                 keepError.hidden = false;
                 keepError.querySelector("span").textContent = err.status ? err.message :
-                    id ? "Couldn’t save this choice. Check your connection." : "Couldn’t load kept items.";
+                    change ? "Couldn’t save Keep changes. Check your connection." : "Couldn’t load kept items.";
                 const retry = keepError.querySelector("button");
                 retry.textContent = err.status === 409 ? "Reload Pantry" : "Reload choices";
                 retry.onclick = () => err.status === 409 ? refresh() : syncKeeps();
-                if (id) toast(keepError.querySelector("span").textContent);
+                if (change) toast(keepError.querySelector("span").textContent);
             } finally {
                 if (request === keepRequest) {
-                    savingKeep = "";
+                    savingKeep = null;
                     if (repaint) paintKeeps();
+                    if (direction && document.activeElement === document.body && !keeps.hidden) {
+                        const next = keepSteps.find(step => !step.hidden && step.dataset.keepStep === direction)
+                            || keepSteps.find(step => !step.hidden);
+                        (next?.querySelector("[data-keep-apply]") || selectButton).focus({preventScroll:true});
+                    }
                     if (data !== inventory || data.revision !== revision) syncKeeps();
                 }
             }
+        }
+        for (const step of keepSteps) {
+            const direction = step.dataset.keepStep;
+            step.querySelector(".pw-keep-preview").onclick = () => previewKeepStep(direction);
+            step.querySelector("[data-keep-apply]").onclick = () => {
+                const entry = keepHistory[direction];
+                if (!entry) return;
+                if (!entry.selection || entry.selection.selected.length !== entry.count) return previewKeepStep(direction);
+                syncKeeps({[direction]:entry.token, selection_version:entry.selection.version});
+            };
         }
         keptFilter.onclick = () => {
             keptOnly = !keptOnly;
@@ -501,7 +834,8 @@
             if (isExpired(item)) {
                 const keep = clone("pwKeep");
                 keep.setAttribute("aria-label", "Keep " + name(item) + " unchecked in AI Trash previews");
-                keep.onclick = () => syncKeeps(item.id);
+                keep.onclick = () => syncKeeps({id:item.id, keep:!kept.has(item.id)});
+                get(".pw-info").append(node("span", "Kept", "pw-kept-label"));
                 paintKeep(keep, item.id);
                 el.append(keep);
             }
@@ -793,6 +1127,7 @@
             bulk.querySelector("[data-selectable-count]").textContent = visible.length;
             bulk.querySelector("strong").textContent = selected.size + " selected";
             bulk.querySelectorAll(".pw-bulk-actions button").forEach(el => el.disabled = !selected.size);
+            updateKeepActions();
             for (const button of items.querySelectorAll(".pw-group-pick")) {
                 const n=button.group.filter(e=>selected.has(e.item.id)).length;
                 button.setAttribute("aria-checked",!n?"false":n===button.group.length?"true":"mixed");
@@ -1370,6 +1705,8 @@
                 if (restoreFocus) selectButton.focus({preventScroll:true});
             },
             bulkMore, restock: () => batchForm("cart","Add to cart"),
+            keep: () => syncKeeps({ids:[...selected], keep:true}),
+            clearKeep: () => syncKeeps({ids:[...selected], keep:false}),
             used: () => cleanup.review([...selected],"used"),
             waste: () => cleanup.review([...selected],"waste"),
             delete: () => cleanup.review([...selected],"correction"), move: () => move([...selected]),

@@ -25,6 +25,12 @@ function button(text, fn, cls='') {
     b.onclick = fn;
     return b;
 }
+function photoButton(name, text, fn, cls='') {
+    const b = button(text,fn,cls);
+    const icon = document.getElementById('shopIcons')?.content.querySelector(`[data-icon="${name}"] svg`);
+    if (icon) b.prepend(icon.cloneNode(true));
+    return b;
+}
 function field(name, value, update, choices) {
     const label = el('label',name);
     const input = el(choices ? 'select' : 'input');
@@ -691,7 +697,8 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
         const scroll = body.scrollTop;
         if (stage<2) response=proposals=undefined;
         steps.replaceChildren(...['Photos','Match products','Review checks'].map((s,i)=>{
-            const step=el('li',(i+1)+'  '+s);
+            const step=el('li',s);
+            step.prepend(el('span',i+1));
             if (stage===i) step.setAttribute('aria-current','step');
             return step;
         }));
@@ -717,10 +724,11 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
             }
             if (replacing) body.append(el('p','Replacing '+replacing.title+' after confirmation.'),button('Cancel replacement',()=>{replacing=null;draw();}));
             const hero = el('section','','pkg-intake');
-            hero.append(el('h3',pages.length+(pages.length===1?' photo':' photos')),el('p',
+            hero.append(el('h3',pages.length?pages.length+(pages.length===1?' photo':' photos'):'Add package photos'),el('p',
                 'Photograph the front, ingredients and allergen warnings. Different packages can be in any order.'));
             const actions = el('div','','pkg-actions');
-            actions.append(button('Take photo',()=>picker(true),'pkg-primary'),button('Upload photos',()=>picker()));
+            actions.append(photoButton('camera','Take photo',()=>picker(true),pages.length?'':'pkg-next'),
+                photoButton('cloud-upload','Upload photos',()=>picker()));
             hero.append(actions,el('small','JPEG, PNG or WebP · up to 10 MB each. Convert unsupported HEIC images to JPEG.'));
             body.append(hero,gallery(true));
             const analyze = button('Read with AI',()=>run(()=>organize(true)),'pkg-primary');
@@ -728,12 +736,12 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
             const unread=pages.filter(p=>!p.job && !p.duplicate).length;
             const requests=chunkSize ? Math.ceil(unread/chunkSize) : 0;
             const estimate=requests>1?' Up to '+requests+' requests for this scan.':'';
-            body.append(tick('Send these package photos for AI reading. Uses my AI allowance.'+estimate,
+            footer.append(tick('Send these package photos for AI reading. Uses my AI allowance.'+estimate,
                 false,v=>analyze.disabled=!v || !chunkSize || needsUpdate));
             if (pages.some(p=>p.error))
                 body.append(el('p','Retry reads only failed or new photos. Existing readings stay in this batch.','pkg-flag'));
             if (records.length) body.append(history());
-            footer.append(cancel,button('Review manually',()=>run(()=>organize(false))),analyze);
+            footer.append(cancel,button('Review manually',()=>run(()=>organize(false)),pages.length?'pkg-next':''),analyze);
         } else if (stage===1) {
             const totals = el('div','','pkg-meta');
             const duplicate=pages.filter(p=>p.duplicate).length;

@@ -115,15 +115,15 @@ def review(context, inventory):
                                for s in sources if s["recipe_url"] == source["recipe_url"]
                                and s["id"] not in balance.completed and not s.get("error")])
     else:
+        from .purchase_receipts import shopping_receipts
         receipts = []
-        for receipt in pantry.load_receipt_history().get("receipts", []):
-            if receipt.get("status") == "pending":
-                for index, candidate in enumerate(receipt.get("pending_candidates") or []):
-                    rid = receipt["receipt_id"]
-                    link = shop.key(rid, index)
-                    if link not in balance.ledger.get("receipts", {}):
-                        receipts.append(dict(key=link, id=rid, date=receipt.get("purchase_date", ""),
-                                             name=candidate.get("product_name", ""), line=candidate.get("raw_line", "")))
+        for receipt in shopping_receipts(pantry.load_receipt_history()["receipts"], inventory):
+            rid = receipt["receipt_id"]
+            for index, candidate in enumerate(receipt["pending_candidates"]):
+                link = shop.key(rid, index)
+                if link not in balance.ledger.get("receipts", {}):
+                    receipts.append(dict(key=link, id=rid, date=receipt.get("purchase_date", ""),
+                                         name=candidate.get("product_name", ""), line=candidate.get("raw_line", "")))
         result.update(receipts=receipts)
     result["revision"] = shop.key(inventory.revision, context, result, sources)
     return result

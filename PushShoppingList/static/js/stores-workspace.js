@@ -4,6 +4,9 @@
     if (!page || window.storesWorkspace) return;
 
     const find = selector => page.querySelector(selector);
+    const container = find(".app-page-table-card");
+    const tabs = page.querySelectorAll("[data-store-tab]");
+    const views = page.querySelectorAll("[data-store-view]");
     const list = find(".stores-list");
     const search = find("input[type=search]");
     const filter = find("[data-store-filter]");
@@ -15,10 +18,8 @@
     const content = page.closest("[data-app-content]");
     const viewer = document.body.dataset.userId;
     const preferences = viewer && "stores.view.v1." + viewer;
+    const viewKey = viewer && "stores.layout." + viewer;
     const collator = new Intl.Collator(undefined, {numeric: true, sensitivity: "base"});
-    const logos = new Map(Object.entries({
-        aldi: "ALDI", kroger: "Kroger", walmart: "Walmart", meijer: "meijer", target: "Target", costco: "Costco",
-    }));
     const bootstrap = document.getElementById("storesInitial");
     const byKey = new Map();
     const mounted = new Map();
@@ -26,6 +27,7 @@
     const pending = new Set();
     let catalog, locations, enabled, rows = [], active = false, updated = 0;
     let expanded = null, editing = null, branchRequest, loading, frame, rowHeight, extent = 0;
+    let columns = 1, statusFilter = "all";
     let restore, position, dirty = false;
     const ttl = 30000;
     const channel = viewer && window.BroadcastChannel ? new BroadcastChannel("stores:" + viewer) : null;
@@ -59,6 +61,10 @@
             headers,
         });
         if (response.status === 409) throw new Error("Stores changed. Review your selection again.");
+        if (response.status === 400 || response.status === 413) {
+            const data = await response.json().catch(() => null);
+            if (data?.error) throw new Error(data.error, {cause: "validation"});
+        }
         if (!response.ok || response.redirected) throw new Error("Store request failed");
         const data = await response.json();
         if (data.ok === false) throw new Error(data.error);
@@ -81,7 +87,7 @@
         const index = Math.max(0, Math.min(rows.length - 1, indexAt(offset)));
         return {
             key: rows[index]?.key, delta: offset - topAt(index), scroll: scrollRoot().scrollTop,
-            expanded, query: search.value, sort: sort.value, filter: filter.value,
+            expanded, query: search.value, sort: sort.value, filter: filter.value, statusFilter,
         };
     }
 
@@ -94,9 +100,12 @@
 
     function preferencesFrom(saved) {
         if (!saved) return;
+        // Earlier sessions used a single select for both status and location.
+        const status = saved.statusFilter || saved.filter;
+        statusFilter = ["enabled", "disabled"].includes(status) ? status : "all";
         for (const input of [sort, filter]) {
             const value = input === sort ? saved.sort : saved.filter;
-            if ([...input.options].some(option => option.value === value)) input.value = value;
+            input.value = [...input.options].some(option => option.value === value) ? value : input.options[0].value;
         }
         search.value = saved.query || "";
     }
@@ -105,10 +114,37 @@
         restore = null;
         position = null;
         try {
-            if (preferences) sessionStorage.setItem(preferences, JSON.stringify({sort: sort.value, filter: filter.value}));
+            if (preferences) sessionStorage.setItem(preferences, JSON.stringify({sort: sort.value, filter: filter.value, statusFilter}));
         } catch { /* optional in private browsing */ }
         if (listOffset() > 0) scrollRoot().scrollTop = 0;
         render();
+    }
+
+    function setView(view) {
+        container.dataset.storeLayout = view;
+        for (const control of views) control.setAttribute("aria-pressed", control.dataset.storeView === view);
+    }
+
+    try {
+        if (viewKey && localStorage.getItem(viewKey) === "list") setView("list");
+    } catch { /* The default grid also works without storage. */ }
+    for (const control of views) {
+        control.addEventListener("click", () => {
+            const view = control.dataset.storeView;
+            if (view === container.dataset.storeLayout) return;
+            const anchor = snapshot();
+            setView(view);
+            try {
+                if (viewKey) localStorage.setItem(viewKey, view);
+            } catch { /* Keep the chosen view for this page. */ }
+            render(anchor);
+        });
+    }
+    for (const tab of tabs) {
+        tab.addEventListener("click", () => {
+            statusFilter = tab.dataset.storeTab;
+            resetView();
+        });
     }
 
     function miles(value) {
@@ -121,8 +157,8 @@
         control.setAttribute("aria-expanded", expanded === store.key);
         const title = info?.count ? info.count + (info.count === 1 ? " location" : " locations") : "Locations";
         control.setAttribute("aria-label", title + " for " + store.label);
-        control.textContent = title + (expanded === store.key ? " ▴" : " ▾");
-        if (info && miles(info.miles)) control.append(node("small", "", miles(info.miles)));
+        control.querySelector("[data-location-title]").textContent = title;
+        control.querySelector("small").textContent = miles(info?.miles);
     }
 
     function updateToggle(entry, store) {
@@ -133,6 +169,12 @@
         toggle.textContent = pending.has(store.key) ? "Saving…" : on ? "Enabled" : "Disabled";
     }
 
+    function storeLogo(key, className = "") {
+        const badge = node("store-logo", className);
+        badge.setAttribute("brand", key);
+        return badge;
+    }
+
     function makeEntry(store) {
         const entry = node("div", "store-entry");
         entry.dataset.storeRow = store.key;
@@ -140,30 +182,28 @@
         entry.setAttribute("role", "listitem");
         const line = node("div", "store-line");
         const cell = node("div", "app-page-store-cell");
-        const brand = store.key.replaceAll("_", "-").replace(/[^a-z0-9-]/gi, "");
-        const logo = node("span", "app-page-store-logo store-logo store-logo-" + brand,
-            logos.get(store.key) || store.label.slice(0, 2).toUpperCase());
-        logo.setAttribute("aria-hidden", "true");
         const name = node("div", "store-name");
         name.title = store.label;
         name.append(node("strong", "", store.label), node("small", "", store.host || "No store link"));
-        cell.append(logo, name);
+        cell.append(storeLogo(store.key, "app-page-store-logo"), name);
         const toggle = button("toggle");
         toggle.setAttribute("role", "switch");
         toggle.setAttribute("aria-label", "Enable " + store.label);
         const actions = node("div", "stores-actions");
         if (store.url) {
-            const link = node("a", "", "Open Store");
+            const link = node("a");
+            link.append(find("[data-store-link]").content.cloneNode(true));
             link.target = "_blank";
             link.rel = "noopener noreferrer";
             link.href = store.url;
             link.setAttribute("aria-label", "Open Store – " + store.label);
             actions.append(link);
         }
-        const manage = button("manage", "Manage");
+        const manage = button("manage");
+        manage.append(find("[data-store-manage]").content.cloneNode(true));
         manage.setAttribute("aria-label", "Manage " + store.label);
         actions.append(manage);
-        line.append(cell, toggle, button("locations"), actions);
+        line.append(cell, toggle, find("[data-store-locations]").content.cloneNode(true), actions);
         entry.append(line);
         updateToggle(entry, store);
         updateLocation(entry, store);
@@ -171,13 +211,17 @@
         return entry;
     }
 
-    // All results are searchable from the first response. Only the open row
-    // has variable height. Keep it and keyboard focus mounted during scrolling.
+    // Scroll offsets refer to complete visual rows. An open locations panel
+    // moves the next row down without shifting its neighbors in the same row.
     let openIndex = -1;
-    const topAt = index => index * rowHeight + (openIndex >= 0 && index > openIndex ? extent : 0);
+    const rowOf = index => Math.floor(index / columns);
+    const topAt = index => rowOf(index) * rowHeight + (openIndex >= 0 && rowOf(index) > rowOf(openIndex) ? extent : 0);
     function indexAt(y) {
-        const index = Math.floor(y / rowHeight);
-        return openIndex < 0 || index <= openIndex ? index : Math.max(openIndex, Math.floor((y - extent) / rowHeight));
+        let row = Math.floor(y / rowHeight);
+        if (openIndex >= 0 && row > rowOf(openIndex)) {
+            row = Math.max(rowOf(openIndex), Math.floor((y - extent) / rowHeight));
+        }
+        return row * columns;
     }
 
     function schedule() {
@@ -191,7 +235,7 @@
         const offset = listOffset();
         const focused = document.activeElement.closest("[data-store-row]")?.dataset.storeRow;
         const first = Math.max(0, indexAt(offset) - 8);
-        const end = Math.min(rows.length, indexAt(offset + innerHeight) + 10);
+        const end = Math.min(rows.length, indexAt(offset + innerHeight) + 8 + columns);
         const large = rows.length > 160;
         const desired = new Set();
         for (let i = first; i < end; i++) desired.add(i);
@@ -222,6 +266,7 @@
                 mounted.set(store.key, entry);
             }
             entry.style.top = topAt(index) + "px";
+            entry.style.gridColumn = (index % columns + 1) + " / span 1";
             entry.setAttribute("aria-posinset", index + 1);
             entry.setAttribute("aria-setsize", rows.length);
             if (entry !== next) list.insertBefore(entry, next);
@@ -231,9 +276,12 @@
     }
 
     function layout() {
-        rowHeight = parseFloat(getComputedStyle(list).getPropertyValue("--store-height")) || 84;
+        const style = getComputedStyle(list);
+        columns = Number(style.getPropertyValue("--store-per-row")) || 1;
+        const gap = parseFloat(style.rowGap) || 0;
+        rowHeight = (parseFloat(style.getPropertyValue("--store-height")) || 84) + gap;
         extent = find(".store-details")?.offsetHeight || 0;
-        list.style.height = topAt(rows.length) + "px";
+        list.style.height = (rows.length ? Math.ceil(rows.length / columns) * rowHeight - gap + extent : 0) + "px";
         paint();
     }
 
@@ -242,12 +290,16 @@
         const query = search.value.trim().toLocaleLowerCase();
         const mode = filter.value;
         const needsLocation = ["with","without"].includes(mode) || sort.value === "nearest";
-        const matches = {
-            enabled: row => enabled.has(row.key), disabled: row => !enabled.has(row.key),
-            with: row => locations.has(row.key), without: row => !locations.has(row.key),
-        };
-        rows = catalog.rows.filter(row => (!query || row.terms.includes(query))
-            && (!matches[mode] || (needsLocation && !locations) || matches[mode](row)));
+        const matching = catalog.rows.filter(row => (!query || row.terms.includes(query))
+            && (mode === "all" || !locations || locations.has(row.key) === (mode === "with")));
+        const on = matching.reduce((count, row) => count + Number(enabled.has(row.key)), 0);
+        const counts = {all: matching.length, enabled: on, disabled: matching.length - on};
+        for (const tab of tabs) {
+            tab.setAttribute("aria-pressed", tab.dataset.storeTab === statusFilter);
+            tab.querySelector(".stores-count").textContent = counts[tab.dataset.storeTab];
+        }
+        rows = statusFilter === "all" ? matching
+            : matching.filter(row => enabled.has(row.key) === (statusFilter === "enabled"));
         const nearest = row => locations?.get(row.key)?.miles ?? Infinity;
         const order = {
             az: (a,b) => collator.compare(a.label,b.label),
@@ -259,10 +311,13 @@
         openIndex = rows.findIndex(row => row.key === expanded);
         if (openIndex < 0 && expanded !== null) collapse();
         const count = catalog.rows.length;
+        find("[data-store-total]").textContent = count;
         find("[data-store-count]").textContent = count;
         page.querySelectorAll("[data-store-enabled]").forEach(el => el.textContent = enabled.size);
         find('[data-store-action="add"]').hidden = !catalog.can_manage;
-        find('[data-store-action="clear"]').hidden = !query && mode === "all" && sort.value === "saved";
+        const defaults = !query && mode === "all" && statusFilter === "all" && sort.value === "saved";
+        find('[data-store-action="clear"]').hidden = defaults;
+        status.classList.toggle("sr-only", count > 0 && defaults && container.dataset.storeLayout === "grid");
         status.textContent = !count ? "No stores configured yet." : !rows.length ? "No matching stores."
             : rows.length + (rows.length === count ? "" : " of " + count) + (count === 1 ? " store" : " stores");
         if (needsLocation && !locations) status.textContent += " · Waiting for locations";
@@ -378,6 +433,7 @@
 
     function acceptCatalog(data) {
         catalog = data;
+        customElements.get("store-logo")?.setCatalog(data.logos);
         enabled = new Set(data.enabled);
         byKey.clear();
         for (const row of data.rows) {
@@ -468,14 +524,13 @@
     function syncShopping() {
         const target = document.querySelector('[data-lazy-section="store-options"]');
         if (target) target.dataset.lazyLoaded = "";
-        const stores = [...enabled].map(key => byKey.get(key)).filter(Boolean).slice(0, 5);
         const shopping = document.querySelector("[data-shopping-stores]");
         if (shopping) {
-            const icon = document.querySelector("[data-shopping-store-icon]");
+            const stores = [...enabled].map(key => byKey.get(key)).filter(Boolean).slice(0, Number(shopping.dataset.storeLimit));
             shopping.replaceChildren();
             for (const store of stores) {
                 const li = node("li");
-                li.append(icon.content.cloneNode(true), node("span", "", store.label));
+                li.append(storeLogo(store.key), node("span", "", store.label));
                 shopping.append(li);
             }
             if (!stores.length) shopping.append(node("li", "", "No enabled stores yet."));
@@ -489,10 +544,13 @@
         const store = byKey.get(key);
         const fields = form.elements;
         fields.store_label.value = store?.label || "";
+        if (catalog.can_manage) form.querySelector("store-logo-picker").open(key);
+        fields.homepage_url.value = store?.website || "";
+        find("[data-logo-website]").hidden = !catalog.can_manage || !!customElements.get("store-logo")?.hasBuiltin(key);
         fields.store_url.value = store?.url || "";
         fields.urlStoreSelector.value = store?.selector || "";
         find("#storesDialogTitle").textContent = store ? "Manage " + store.label : "Add Store";
-        form.querySelector('[role=alert]').textContent = "";
+        form.querySelector("[data-store-form-error]").textContent = "";
         form.querySelector('[data-store-action=delete]').hidden = !store || !catalog.can_manage;
         form.querySelector('[type=submit]').hidden = !catalog.can_manage;
         for (const input of form.querySelectorAll("input")) input.readOnly = !catalog.can_manage;
@@ -505,7 +563,7 @@
             return;
         }
         const modal = action === "save" || action === "delete";
-        const alert = modal ? form.querySelector("[role=alert]") : error;
+        const alert = modal ? form.querySelector("[data-store-form-error]") : error;
         alert.textContent = "";
         const encoded = encodeURIComponent(key);
         let body = new FormData();
@@ -525,7 +583,7 @@
                 alert.textContent = "Enter a store name.";
                 return;
             }
-            for (const field of ["store_url", "urlStoreSelector"]) {
+            for (const field of ["homepage_url", "store_url", "urlStoreSelector"]) {
                 if (body.get(field) && !/^https?:\/\//i.test(body.get(field))) {
                     alert.textContent = "Use an http or https link.";
                     return;
@@ -563,7 +621,11 @@
             syncShopping();
             if (!active) dirty = true;
             else if (action !== "toggle" || !locations) refresh(catalog);
-        } catch {
+        } catch (err) {
+            if (err.cause === "validation") {
+                alert.textContent = err.message;
+                return;
+            }
             alert.textContent = "Couldn’t confirm the change. Check your connection and try again.";
             dirty = true;
         } finally {
@@ -589,6 +651,7 @@
                 search.value = "";
                 sort.value = "saved";
                 filter.value = "all";
+                statusFilter = "all";
                 resetView();
                 search.focus({preventScroll: true});
                 break;
@@ -605,6 +668,9 @@
         if (catalog.can_manage) save("save", editing);
     });
     dialog.addEventListener("cancel", event => { if (pending.size) event.preventDefault(); });
+    dialog.addEventListener("close", () => {
+        if (!dialog.open) form.querySelector("store-logo-picker").close();
+    });
     dialog.querySelector("a").addEventListener("click", () => dialog.close());
     filter.addEventListener("change", resetView);
     sort.addEventListener("change", resetView);
@@ -636,7 +702,6 @@
             if (active && !page.hidden) layout();
         });
     });
-    const container = find(".app-page-table-card");
     function open() {
         if (active) return;
         active = true;

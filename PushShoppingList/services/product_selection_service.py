@@ -405,7 +405,7 @@ def load_item_quantity_context(items=None, *, for_shopping=False, projection=Non
     if for_shopping:
         from .ingredient_unit_service import normalize_fraction_text, unit_registry_payload
         from .shopping_projection_cache import recipe_projections
-        from .shopping_totals import identity
+        from .shopping_totals import identity, recipe_images
         requested = {identity(item) for item in items or []}
         from .shopping_sections import approved_labels
         from .shopping_estimates import quantity_key
@@ -544,6 +544,9 @@ def load_item_quantity_context(items=None, *, for_shopping=False, projection=Non
                 master_id = ingredient.get("ingredient_id") or ingredient.get("master_ingredient_id")
                 if master_id:
                     source["master_ids"] = [str(master_id)]
+                images = recipe_images([ingredient])
+                if images:
+                    source["recipe_images"] = images
                 if source["url"]:
                     source["ref"] = (normalize_recipe_url_key(source["url"]), index)
                     if index < len(targets):

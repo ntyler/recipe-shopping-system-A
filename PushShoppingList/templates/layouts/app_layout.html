@@ -104,6 +104,25 @@
 {% endif %}
 
 {% if not (app_public_auth|default(false)) %}
+<template data-store-logos>
+    {% for brand in ["aldi", "kroger", "walmart", "meijer", "target", "costco"] %}
+    <img data-brand="{{ brand }}" alt="" src="{{ url_for('static', filename='images/stores/' ~ brand ~ '.svg') }}">
+    {% endfor %}
+    {{ shell.svg_icon("stores") }}
+</template>
+<template data-store-logo-picker>
+    <div class="store-logo-preview"></div>
+    <div class="store-logo-controls">
+        <input type="file" name="store_logo" accept="image/png,image/jpeg,image/webp" hidden>
+        <input type="hidden" name="reset_logo">
+        <button type="button" data-choose-logo>Upload logo</button>
+        <button type="button" data-paste-logo aria-label="Paste logo from clipboard" title="Paste logo from clipboard">Paste</button>
+        <button type="button" data-reset-logo hidden></button>
+        <span class="store-logo-drop-hint">Drop an image or press <span data-paste-shortcut>Ctrl+V</span></span>
+        <small aria-live="polite"></small>
+    </div>
+</template>
+<script src="{{ url_for('static', filename='js/store-logos.js', v=app_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/app-catalogs.bundle.js') }}"></script>
 <script src="{{ url_for('static', filename='js/cuisine-icon-visuals.js', v=cuisine_icon_visuals_js_version|default(app_js_version)) }}"
         data-cuisine-flag-sprite-url="{{ url_for('static', filename='vendor/flag-icons/flags-4x3.svg', v=app_js_version) }}"></script>

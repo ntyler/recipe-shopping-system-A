@@ -1,5 +1,5 @@
 """Shared receipt projection for Purchase History and current-month budget notifications."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import re
@@ -81,3 +81,33 @@ def records(groups):
         else:
             missing.append(base)
     return dict(rows=rows, missing=missing, undated=undated)
+
+
+def spending_change(total, previous, name, money, incomplete, *, show_previous=True):
+    if incomplete:
+        if not show_previous:
+            return f"{name} · Comparison unavailable."
+        return f"{name} · {money(previous)} recorded. Comparison unavailable."
+    change = total - previous
+    if not change:
+        return f"Same as {name}"
+    # Round half up to tenths of one percent, without floating point currency.
+    percent = ""
+    if previous:
+        tenths = (abs(change) * 1000 + previous // 2) // previous
+        percent = f" ({tenths / 10:g}%)" if tenths else " (<0.1%)"
+    detail = f" ({money(previous)})" if show_previous else ""
+    return f"{money(abs(change))}{percent} {'more' if change > 0 else 'less'} than {name}{detail}"
+
+
+def category_totals(rows):
+    totals = Counter()
+    for row in rows:
+        for item in row["items"]:
+            totals[item["category"]] += item["amount"]
+    # Receipt-level differences and unknowns contribute to the overall total,
+    # but cannot be attributed to any named grocery category.
+    ranked = sorted((name for name, amount in totals.items()
+                     if amount > 0 and name not in {"Adjustments", "Unallocated", "Uncategorized"}),
+                    key=lambda name: (-totals[name], name))
+    return totals, ranked

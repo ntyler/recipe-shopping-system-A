@@ -989,33 +989,6 @@ body {
             box-shadow: inset 0 0 0 1px rgba(0,0,0,0.25);
         }
 
-        .store-logo-aldi {
-            background: #0046ad;
-            border-color: #f59e0b;
-        }
-
-        .store-logo-kroger {
-            background: #0b4ea2;
-        }
-
-        .store-logo-walmart {
-            background: #0071ce;
-            color: #ffc220;
-        }
-
-        .store-logo-meijer {
-            background: #c41230;
-        }
-
-        .store-logo-target {
-            background: #cc0000;
-        }
-
-        .store-logo-costco {
-            background: #005dab;
-            color: #f3f4f6;
-        }
-
         .store-brand-copy {
             min-width: 0;
         }
@@ -1916,39 +1889,20 @@ body {
             box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.2), 0 2px 10px rgba(0,0,0,0.42);
         }
 
-        .store-map-pin.store-logo-aldi {
-            background: #0046ad;
-            border-color: #f59e0b;
-        }
-
-        .store-map-pin.store-logo-kroger {
-            background: #0b4ea2;
-        }
-
-        .store-map-pin.store-logo-walmart {
-            background: #0071ce;
-            color: #ffc220;
-        }
-
-        .store-map-pin.store-logo-meijer {
-            background: #c41230;
-        }
-
-        .store-map-pin.store-logo-target {
-            background: #cc0000;
-        }
-
-        .store-map-pin.store-logo-costco {
-            background: #005dab;
-            color: #f3f4f6;
-        }
-
         .store-map-pin.legend {
             width: 16px;
             height: 16px;
             border-width: 1px;
             font-size: 9px;
             box-shadow: none;
+        }
+
+        .store-map-pin.store-logo-pin > store-logo {
+            width: 100%;
+            height: 100%;
+            border: 0;
+            border-radius: inherit;
+            color: inherit;
         }
 
         .store-map-pin.legend.store-logo-pin {
@@ -12670,15 +12624,6 @@ body {
         .test-grab-store-icon {
             width: 40px;
             height: 40px;
-            border-radius: 6px;
-            display: grid;
-            place-items: center;
-            background: #0b4aa2;
-            color: #fff;
-            font-size: 10px;
-            font-weight: 900;
-            border: 2px solid #f59e0b;
-            box-sizing: border-box;
         }
 
         .test-grab-store-name {
@@ -35045,6 +34990,116 @@ html[data-app-resolved-theme="dark"] .app-global-search > :is(input, .app-global
     min-width: 0;
 }
 
+store-logo {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    vertical-align: middle;
+    width: 34px;
+    height: 26px;
+    box-sizing: border-box;
+    overflow: hidden;
+    border: 1px solid var(--app-border);
+    border-radius: 6px;
+    background: var(--app-surface-soft);
+    color: var(--app-muted);
+    pointer-events: none;
+}
+
+store-logo > svg { width: 50%; height: 50%; }
+store-logo > img[data-brand] {
+    display: block;
+    width: 100%;
+    height: 100%;
+    box-sizing: border-box;
+    object-fit: contain;
+    padding: 8%;
+    border-radius: inherit;
+    background: #fff;
+}
+store-logo > img[data-brand=aldi] { padding: 5%; }
+store-logo > img[data-brand=walmart] { background: #0053e2; }
+store-logo > img[data-brand=target] { padding: 11%; }
+store-logo > img[data-brand=costco] { padding: 4%; }
+store-logo.store-inline { margin-inline-end: 6px; }
+store-logo-picker:not([hidden]) {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    grid-column: 1 / -1;
+    min-width: 0;
+    padding: 10px;
+    border: 1px dashed var(--app-border);
+    border-radius: 11px;
+}
+store-logo-picker[data-dragging] {
+    border-color: var(--app-focus);
+    background: color-mix(in srgb, var(--app-focus) 10%, transparent);
+}
+store-logo-picker[data-dragging] .store-logo-drop-hint {
+    color: var(--app-text-strong);
+    font-weight: 700;
+}
+.store-logo-drop-hint {
+    flex-basis: 100%;
+    font-size: 13px;
+    line-height: 1.35;
+    color: var(--app-text);
+}
+.store-logo-drop-hint + small { margin-top: -4px; }
+@media (max-width: 480px) {
+    store-logo-picker:not([hidden]) { gap: 9px; padding: 8px; }
+    store-logo-picker .store-logo-preview { width: 56px; height: 48px; }
+}
+.store-add-modal store-logo-picker { margin-bottom: 14px; }
+store-logo-picker [hidden] { display: none !important; }
+.store-logo-preview { width: 76px; height: 58px; flex: none; }
+.store-logo-preview > :is(store-logo,img) {
+    width: 100%;
+    height: 100%;
+    border-radius: 9px;
+}
+.store-logo-preview > img {
+    box-sizing: border-box;
+    object-fit: contain;
+    background: white;
+    padding: 6px;
+    border: 1px solid var(--app-border);
+}
+.store-logo-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+}
+.store-logo-controls button, #storesPage .stores-dialog .store-logo-controls button {
+    font-size: 14px;
+    font-weight: 600;
+    min-height: 38px;
+    width: auto;
+    padding: 6px 10px;
+    margin: 0;
+    background: var(--app-surface-soft);
+    color: var(--app-text-strong);
+    border-radius: 8px;
+    border: 1px solid var(--app-border);
+    cursor: pointer;
+}
+.store-logo-controls button[data-reset-logo], #storesPage .stores-dialog button[data-reset-logo] {
+    background: transparent;
+    border-color: transparent;
+    padding-inline: 6px;
+}
+.store-logo-controls button:hover, #storesPage .stores-dialog .store-logo-controls button:enabled:hover {
+    border-color: var(--app-muted);
+}
+.store-logo-controls small { flex-basis: 100%; font-size: 13px; color: var(--app-muted); line-height: 1.4; }
+.store-logo-controls small[role=alert], #storesPage .stores-dialog small[role=alert] { color: var(--app-danger); }
+[data-shopping-stores] store-logo { width: 44px; height: 34px; }
+.item-store-price-header store-logo { width: 24px; height: 19px; margin-inline-end: 4px; border-radius: 4px; }
+
 .app-page-store-logo {
     display: inline-flex;
     align-items: center;
@@ -35057,41 +35112,6 @@ html[data-app-resolved-theme="dark"] .app-global-search > :is(input, .app-global
     font-weight: 950;
     letter-spacing: 0;
     text-transform: none;
-}
-
-.app-page-store-logo.store-logo {
-    border-color: color-mix(in srgb, currentColor 38%, transparent);
-    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
-}
-
-.app-page-store-logo.store-logo-aldi {
-    background: #0046ad;
-    color: #ffffff;
-}
-
-.app-page-store-logo.store-logo-kroger {
-    background: #ffffff;
-    color: #0b4ea2;
-}
-
-.app-page-store-logo.store-logo-walmart {
-    background: #ffffff;
-    color: #0071ce;
-}
-
-.app-page-store-logo.store-logo-meijer {
-    background: #ffffff;
-    color: #c41230;
-}
-
-.app-page-store-logo.store-logo-target {
-    background: #ffffff;
-    color: #cc0000;
-}
-
-.app-page-store-logo.store-logo-costco {
-    background: #ffffff;
-    color: #005dab;
 }
 
 .app-page-pill {
@@ -36026,10 +36046,14 @@ html[data-app-resolved-theme="dark"] .app-global-search > :is(input, .app-global
     box-shadow: var(--app-shadow-md);
 }
 
-.app-shell-body :where(.store-edit-modal, .store-add-modal, .item-qty-modal-card, .product-prompt-modal, .bulk-alt-modal, .test-grab-modal) {
+.app-shell-body :where(.store-edit-modal, .store-edit-form, .store-add-modal, .item-qty-modal-card, .product-prompt-modal, .bulk-alt-modal, .test-grab-modal) {
     border-radius: var(--app-radius-md);
     background: var(--app-surface);
     color: var(--app-text);
+}
+
+.app-shell-body :where(.store-edit-field, .add-store-help, .store-edit-form .password-toggle-btn) {
+    color: var(--app-muted);
 }
 
 .app-mobile-bottom-nav {

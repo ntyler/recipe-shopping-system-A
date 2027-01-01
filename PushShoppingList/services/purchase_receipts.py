@@ -1,0 +1,330 @@
+"""Read-only checkout evidence and reversible receipt associations for Purchase History."""
+from collections import Counter, defaultdict
+from datetime import date
+from decimal import Decimal
+from functools import lru_cache
+import hashlib
+import re
+
+from . import pantry_receipts, pantry_service as pantry
+from .purchase_spending import _cents
+
+
+_AMOUNT = re.compile(
+    r"(sub\s*total|total tax|sales tax|tax|total savings|savings total|you saved|savings)"
+    r"[\s:=-]*[$€£₹]?(\d{0,9}\.\d{2})", re.I
+)
+_TRANSACTION = re.compile(
+    r"(?:transaction|trans|txn|trx|receipt)\s*(?:number|no\.?|id|#|:)\s*[:#-]*\s*([a-z0-9-]{3,64})", re.I
+)
+_REGISTER = re.compile(r"Tx:\s*(\d+)\s+Op:\s*\d+\s+Tm:\s*(\d+)\s+St:\s*(\d+)\s+(\d\d:\d\d:\d\d)", re.I)
+
+
+def checkout(text, data=None):
+    """Keep parsed evidence separate from reviewed fields. Never store payment lines here."""
+    lines = [s.strip() for s in text.splitlines() if s.strip()]
+    result = {}
+    if text.strip():
+        normalized = " ".join(text.lstrip("\ufeff").casefold().split())
+        result["text_digest"] = hashlib.sha256(normalized.encode()).hexdigest()
+    if data:
+        result["file_digest"] = hashlib.sha256(data).hexdigest()
+    for line in lines:
+        register = _REGISTER.fullmatch(line)
+        transaction = _TRANSACTION.fullmatch(line)
+        if register:
+            # A short register counter is only meaningful with terminal, branch and time.
+            result["transaction_id"] = "/".join(register.groups())
+        elif transaction and any(c.isdigit() for c in transaction[1]):
+            result["transaction_id"] = transaction[1].upper()
+        match = _AMOUNT.fullmatch(line)
+        if match:
+            label = match[1].lower()
+            field = "subtotal" if label.startswith("sub") else "tax" if "tax" in label else "savings"
+            if field not in result or label == "total tax":
+                result[field] = str(Decimal(match[2]))
+    items = []
+    for row in pantry.receipt_product_rows(lines):
+        price = pantry.receipt_price_details(row["line"], row["quantity"], row["price_line"], row.get("sale_line"))
+        if price["line_total"] is not None:
+            items.append(dict(name=row["product_name"], quantity=row["quantity"],
+                              raw=row["line"], purchase_price=f'{price["line_total"]:.2f}'))
+    result["items"] = items
+    return result
+
+
+@lru_cache(maxsize=128)
+def _legacy_file(path, modified, size):
+    # Cache only the derived checkout, never the whole receipt or an account's edits.
+    if not 0 < size <= pantry_receipts.FILE_LIMIT:
+        return {}
+    text = pantry.extract_receipt_text_from_file(path) if path.suffix.lower() in (".pdf", ".txt", ".csv") else ""
+    if len(text) > pantry_receipts.TEXT_LIMIT:
+        text = ""
+    return _legacy_text(text, path.read_bytes())
+
+
+def _legacy_text(text, data=None):
+    facts = checkout(text, data)
+    meta = pantry_receipts.metadata(text, "", {})
+    for field in ("receipt_total", "currency_code"):
+        if meta.get(field):
+            facts[field] = meta[field]
+    return facts
+
+
+def evidence(record):
+    if isinstance(record.get("checkout"), dict):
+        return record["checkout"]
+    if record.get("pasted_text"):
+        return _legacy_text(record["pasted_text"])
+    if record.get("stored_path"):
+        try:
+            path = pantry.receipt_file_for_record(record)
+            if path:
+                stat = path.stat()
+                return _legacy_file(path, stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            pass
+    # A truncated excerpt can identify the merchant, but never proves file equality.
+    return {}
+
+
+def _name(line):
+    return pantry_receipts.normalized(str(line.get("name") or ""))
+
+
+def _fill_lines(lines, items, currency):
+    """Use a raw receipt line first. A repeated product name alone is ambiguous."""
+    by_raw, by_name = defaultdict(list), defaultdict(list)
+    for item in items:
+        if item.get("raw"):
+            by_raw[item["raw"]].append(item)
+        by_name[_name(item)].append(item)
+    counts = Counter(map(_name, lines))
+    for line in lines:
+        candidates = by_raw.get(line.get("source_receipt_line"))
+        if not candidates and counts[_name(line)] == 1:
+            candidates = by_name.get(_name(line))
+        if not candidates or any(other != candidates[0] for other in candidates[1:]):
+            continue
+        item = candidates[0]
+        if line.get("currency") and currency and line["currency"] != currency:
+            continue
+        if not line.get("quantity") and not line.get("unit"):
+            line["quantity"] = item["quantity"]
+        if line.get("purchase_price") in (None, ""):
+            line["purchase_price"] = item["purchase_price"]
+            line["currency"] = currency
+
+
+def prepare(group, record):
+    facts = evidence(record)
+    for field in ("tax", "subtotal", "savings", "transaction_id"):
+        value = record.get(field, facts.get(field))
+        if value is not None:
+            group[field] = value
+    if "receipt_total" not in record and facts.get("receipt_total"):
+        group["total"] = facts["receipt_total"]
+    if "currency_code" not in record and facts.get("currency_code"):
+        group["currency"] = facts["currency_code"]
+    group["_digest"] = facts.get("file_digest")
+    group["_items"] = facts.get("items", [])
+    group["_separate"] = record.get("separate_purchase_group")
+    _fill_lines(group["lines"], group["_items"], group.get("currency"))
+
+
+def _basket(rows):
+    return Counter((_name(row), str(row.get("quantity") or ""), _cents(row.get("purchase_price"))) for row in rows)
+
+
+def _confidence(source, target):
+    for field in ("transaction_id", "currency"):
+        a, b = (str(group.get(field) or "").strip().upper() for group in (source, target))
+        if a and b and a != b:
+            return ""
+    a, b = _cents(source.get("total")), _cents(target.get("total"))
+    if a is not None and b is not None and a != b:
+        return ""
+    if source.get("_digest") and source["_digest"] == target.get("_digest"):
+        return "Identical receipt files"
+    if str(source.get("transaction_id") or "").strip() and str(target.get("transaction_id") or "").strip():
+        return "Same transaction ID"
+    left = source.get("_items") or source["lines"]
+    right = target.get("_items") or target["lines"]
+    basket = _basket(left)
+    if len(set(map(_name, left))) >= 4 and basket == _basket(right):
+        if all(qty and price is not None for _, qty, price in basket):
+            return "Matching items, quantities and prices"
+    return ""
+
+
+def _import_evidence(record):
+    facts = evidence(record)
+    if "checkout" in record and not facts.get("text_digest"):
+        # Pre-digest uploads may still have the full original. Never hash an excerpt.
+        legacy = evidence({k: v for k, v in record.items() if k != "checkout"})
+        facts = {**legacy, **facts}
+    return facts
+
+
+def _checkout_group(info, facts):
+    return dict(total=info.get("receipt_total") or facts.get("receipt_total"),
+                currency=info.get("currency_code") or facts.get("currency_code"),
+                transaction_id=facts.get("transaction_id"), lines=facts.get("items", []))
+
+
+def _same_checkout(info, facts, prior, previous):
+    store = pantry_receipts.normalized(info.get("store_name") or "")
+    day = info.get("purchase_date")
+    return bool(store and day and day == prior.get("purchase_date")
+                and store == pantry_receipts.normalized(prior.get("store_name") or "")
+                and _confidence(_checkout_group(info, facts), _checkout_group(prior, previous)))
+
+
+def _match_import(info, facts, prior, previous, corrections=None):
+    if any(facts.get(field) and facts[field] == previous.get(field)
+           for field in ("file_digest", "text_digest")):
+        return "exact"
+    if _same_checkout(info, facts, prior, previous) or (
+            corrections and _same_checkout(corrections, facts, prior, previous)):
+        return "checkout"
+    return None
+
+
+def shopping_receipts(records, inventory):
+    """Offer a single uncredited copy. Only receipt review can authorize a repeat."""
+    offered = []
+    for record in records:
+        if record.get("status") != "pending" or not record.get("pending_candidates"):
+            continue
+        if duplicate_import(record, records=records, inventory=inventory):
+            continue
+        info, facts = pantry.receipt_summary(record), _import_evidence(record)
+        if any(_match_import(info, facts, prior, previous) for prior, previous in offered):
+            continue
+        offered.append((info, facts))
+        yield record
+
+
+def duplicate_import(record, *, records=None, inventory=None, corrections=None):
+    """Check this workspace's completed imports, independent of the remaining stock."""
+    from .shopping_workspace import key
+
+    rid = record.get("receipt_id")
+    if not rid:
+        return None
+    records = pantry.load_receipt_history()["receipts"] if records is None else records
+    if inventory is None:
+        inventory = pantry.load_pantry_inventory()
+    credited = inventory.get("reconciliation", {}).get("receipts", {})
+    info = pantry.receipt_summary(record)
+    facts = _import_evidence(record)
+    matches = []
+    for other in records:
+        oid = other.get("receipt_id")
+        if not oid or oid == rid:
+            continue
+        # A shopping reconciliation can credit a line before the review is closed.
+        # This also covers an interruption between saving stock and closing the review.
+        count = int(other.get("added_count") or 0)
+        completed = other.get("status") in ("added", "completed", "committed", "saved")
+        group = key("receipt", oid)
+        if not count and credited:
+            size = int(other.get("candidate_count") or len(other.get("pending_candidates") or []))
+            operations = [credited[k] for i in range(size)
+                          if (k := key(oid, i)) in credited]
+            count = len(operations)
+            if operations and not completed and operations[0] != "imported":
+                group = key("purchase", operations[0])
+        if not count and not (completed and other.get("added_count") is None):
+            continue
+        prior = pantry.receipt_summary(other)
+        match = _match_import(info, facts, prior, _import_evidence(other), corrections)
+        if not match:
+            continue
+        # Prefer the visible original over an attached receipt or a possible re-scan.
+        priority = (match != "exact", not completed, bool(other.get("linked_purchase_group")))
+        matches.append((priority, group, prior, count))
+    if not matches:
+        return None
+    _, group, prior, count = min(matches, key=lambda row: row[0])
+    # Consent belongs to this review and this set of prior imports. A second tab
+    # importing another copy invalidates an earlier confirmation.
+    confirmation = key("repeat-receipt", rid, sorted((g, n) for _, g, _, n in matches))
+    return dict(purchase=group, confirmation=confirmation, added_count=count,
+                store_name=prior.get("store_name"), purchase_date=prior.get("purchase_date"),
+                receipt_total=prior.get("receipt_total"), currency_code=prior.get("currency_code"))
+
+
+def _match_day(groups):
+    # Prefer the most complete set of recorded items. Stable ordering prevents cycles.
+    ordered = sorted(groups, key=lambda g: (-len(g["lines"]), g["kind"] == "receipt", g["group"]))
+    candidates = {}
+    for i, source in enumerate(ordered):
+        if source["kind"] != "receipt" or not (source.get("receipt") or source.get("text")):
+            continue
+        for target in ordered[:i]:
+            if source["lines"]:
+                # Never hide distinct items or collapse repeated lines on a single receipt.
+                if Counter(map(_name, source["lines"])) != Counter(map(_name, target["lines"])):
+                    continue
+            reason = _confidence(source, target)
+            if not reason and not target["lines"]:
+                continue
+            target_id = target["group"]
+            source["matches"].append(target_id)
+            if reason and source.get("_separate") != target_id:
+                candidates[source["group"], target_id] = reason
+
+    # Manual decisions win. No chains, ambiguous automatic matches, or disappearing orphans.
+    reserved = set()
+    for source in ordered:
+        target = source.get("linked_to")
+        if not target:
+            continue
+        if target not in source.get("matches", ()) or target in reserved or source["group"] in reserved:
+            source["linked_to"] = ""
+            continue
+        reserved.update((target, source["group"]))
+    degrees = Counter(key for pair in candidates for key in pair)
+    by_id = {g["group"]: g for g in groups}
+    for (key, target), reason in candidates.items():
+        if key not in reserved and target not in reserved and degrees[key] == degrees[target] == 1:
+            by_id[key].update(linked_to=target, match_reason=reason)
+
+
+def resolve(groups):
+    days = defaultdict(list)
+    for group in groups:
+        store = " ".join(str(group.get("store") or "").casefold().split())
+        day = group.get("purchase_date", group["date"])
+        if group["kind"] == "receipt":
+            group["matches"] = []
+        try:
+            date.fromisoformat(day or "")
+        except (TypeError, ValueError):
+            continue
+        if store:
+            days[store, day].append(group)
+    for same_day in days.values():
+        _match_day(same_day)
+    by_id = {group["group"]: group for group in groups}
+    for source in groups:
+        if source.get("linked_to") not in source.get("matches", ()):
+            if "linked_to" in source:
+                source["linked_to"] = ""
+            continue
+        target = by_id[source["linked_to"]]
+        for field in ("currency", "total", "subtotal", "tax", "savings"):
+            if target.get(field) in (None, "") and source.get(field) not in (None, ""):
+                target[field] = source[field]
+        _fill_lines(target["lines"], source.get("_items", []), target.get("currency"))
+    for group in groups:
+        for field in ("transaction_id", "_digest", "_items", "_separate"):
+            group.pop(field, None)
+        tax, total = _cents(group.get("tax")), _cents(group.get("total"))
+        if tax is not None and total is not None and not group.get("subtotal"):
+            prices = [_cents(line.get("purchase_price")) for line in group["lines"]]
+            if prices and None not in prices and sum(prices) + tax == total:
+                group["subtotal"] = f"{Decimal(total - tax) / 100:.2f}"
