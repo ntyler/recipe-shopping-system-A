@@ -138,10 +138,14 @@ def _download_name(name, info):
     return info["custom_name"] + ".pdf" if info.get("custom_name") else name
 
 
+def _display_name(name, info):
+    return info.get("custom_name") or info.get("title") or _fallback_title(name)
+
+
 def _export_row(token, name, info, stat, viewer, menus):
     mid = info.get("menu_id")
     return dict(
-        id=token, name=info.get("custom_name") or info.get("title") or _fallback_title(name),
+        id=token, name=_display_name(name, info),
         versionName=info.get("version", ""), restaurant=info.get("restaurant", ""),
         book=info.get("book", ""), created=_timestamp(info, stat),
         size=stat.st_size if stat else info.get("size"), linked=bool(mid and mid in menus),
@@ -154,14 +158,28 @@ def _export_row(token, name, info, stat, viewer, menus):
     )
 
 
-def exported_pdfs():
+def _library_response(rows, store, viewer):
+    result = dict(exports=rows)
+    if viewer and store["pdf_rename_undo"]:
+        batch = store["pdf_rename_undo"][0]
+        revisions = {row["id"]: row["revision"] for row in rows}
+        if all(revisions.get(item["id"]) == item["revision"] for item in batch["items"]):
+            result["undo"] = dict(
+                id=batch["id"], url=url_for("menu_bp.undo_pdf_rename", viewer_user_id=viewer),
+                items=[dict(id=item["id"], name=item["name"]) for item in batch["items"]],
+            )
+    return result
+
+
+def export_library():
     root = Path(pdf.MENU_PDF_DIR)
     viewer = storage.active_user_id()
     store = load_menu_store()
     menus = {menu.get("id") for menu in store["menus"]}
     metadata = _metadata(store, store["pdf_logs"])
     rows = [_export_row(*entry, viewer, menus) for entry in _available_exports(root, metadata)]
-    return sorted(rows, key=lambda row: row["created"], reverse=True)
+    rows.sort(key=lambda row: row["created"], reverse=True)
+    return _library_response(rows, store, viewer)
 
 
 def _pdf_title(value):
@@ -176,57 +194,136 @@ def _pdf_title(value):
     return title
 
 
-def _check_pdf_name(root, metadata, filename, *, current=None):
+def _check_pdf_names(root, metadata, filenames, *, current=()):
     if root.is_symlink():
         raise ExportConflict("Couldn’t verify the PDF storage folder.")
-    name_key = filename.casefold()
+    proposed = {unicodedata.normalize("NFC", filename).casefold(): filename for filename in filenames}
 
-    def conflicts(name):
-        return unicodedata.normalize("NFC", name).casefold() == name_key
+    def check(name):
+        conflict = proposed.get(unicodedata.normalize("NFC", name).casefold())
+        if conflict:
+            raise ExportConflict(f"“{conflict}” already exists. Choose a different name.")
 
-    if (any(name != current and (conflicts(name) or conflicts(_download_name(name, info)))
-            for name, info in metadata.items())
-            or (root.is_dir() and any(path.name != current and conflicts(path.name) for path in root.iterdir()))):
-        raise ExportConflict("A PDF with that name already exists. Choose a different name.")
-
-
-def rename_export(token, revision, name):
-    """Keep physical filenames, cloud keys and the menu's own history stable."""
-    title = _pdf_title(name)
-    with workspace_write_lock("restaurant-sources"), MENU_STORE_LOCK:
-        root = Path(pdf.MENU_PDF_DIR)
-        store = load_menu_store()
-        metadata = _metadata(store, store["pdf_logs"])
-        entry = next(_available_exports(root, metadata, {token}), None)
-        if not entry:
-            raise LookupError("This PDF is no longer available. Refresh the library.")
-        _, filename, info, stat = entry
-        if _revision(token, info, stat) != revision:
-            raise ExportConflict("This PDF changed. Refresh the library before renaming it.")
-        _check_pdf_name(root, metadata, title + ".pdf", current=filename)
-        # Linked PDFs get their description from live logs until the menu is removed.
-        exports = store["pdf_exports"]
-        for record in exports:
-            if record.get("filename") == filename:
-                record["custom_name"] = title
-                break
-        else:
-            exports.append(dict(filename=filename, custom_name=title))
-        menus = {menu.get("id") for menu in store["menus"]}
-        updated = dict(info, filename=filename, custom_name=title)
-        row = _export_row(token, filename, updated, stat, storage.active_user_id(), menus)
-        save_menu_store(store)
-        return row
+    for name, info in metadata.items():
+        if name not in current:
+            check(name)
+            check(_download_name(name, info))
+    if root.is_dir():
+        for path in root.iterdir():
+            if path.name not in current:
+                check(path.name)
 
 
-def _merge_sources(root, store, filename, revisions):
-    metadata = _metadata(store, store["pdf_logs"])
-    _check_pdf_name(root, metadata, filename)
+def _source_revisions(sources):
+    if not isinstance(sources, list) or len(sources) < 2:
+        raise ValueError("Select at least two PDFs.")
+    revisions = {}
+    for source in sources:
+        if (not isinstance(source, dict) or not isinstance(source.get("id"), str)
+                or not isinstance(source.get("revision"), str) or source["id"] in revisions):
+            raise ValueError("Select distinct PDFs from the library.")
+        revisions[source["id"]] = source["revision"]
+    return revisions
+
+
+def _selected_exports(root, metadata, revisions):
     found = {}
     for token, name, info, stat in _available_exports(root, metadata, revisions):
         if _revision(token, info, stat) != revisions[token]:
             raise ExportConflict("A selected PDF changed. Refresh the library and select again.")
         found[token] = (name, info, stat)
+    return found
+
+
+def _invalidate_rename(store, token):
+    if store["pdf_rename_undo"] and any(item["id"] == token for item in store["pdf_rename_undo"][0]["items"]):
+        store["pdf_rename_undo"] = []
+
+
+def _apply_export_names(store, revisions, titles, *, restoring=False):
+    """Called under the workspace lock. Commit names and their undo record together."""
+    root = Path(pdf.MENU_PDF_DIR)
+    metadata = _metadata(store, store["pdf_logs"])
+    found = _selected_exports(root, metadata, revisions)
+    if len(found) != len(revisions):
+        raise LookupError("A selected PDF is no longer available. Refresh the library.")
+    changes = {found[token][0]: title for token, title in titles.items()}
+    filenames = (title + ".pdf" if title else filename for filename, title in changes.items())
+    _check_pdf_names(root, metadata, filenames, current=changes)
+    exports = []
+    for record in store["pdf_exports"]:
+        filename = record.get("filename")
+        if filename in changes:
+            title = changes.pop(filename)
+            record = dict(record)
+            if title is None:
+                # A default title follows the menu log or the original file. Drop
+                # only the override, preserving any archive created since rename.
+                record.pop("custom_name", None)
+                if record.keys() == {"filename"}:
+                    continue
+            else:
+                record["custom_name"] = title
+        exports.append(record)
+    exports.extend(dict(filename=filename, custom_name=title) for filename, title in changes.items() if title)
+    updated = dict(store, pdf_exports=exports)
+    metadata = _metadata(updated, updated["pdf_logs"])
+    menus = {menu.get("id") for menu in store["menus"]}
+    viewer = storage.active_user_id()
+    rows = []
+    for token in titles:
+        filename, _, stat = found[token]
+        rows.append(_export_row(token, filename, metadata.get(filename, {}), stat, viewer, menus))
+    if restoring:
+        updated["pdf_rename_undo"] = []
+    elif len(rows) > 1:
+        previous = []
+        for row in rows:
+            filename, info, _ = found[row["id"]]
+            previous.append(dict(id=row["id"], revision=row["revision"], name=_display_name(filename, info),
+                                 custom_name=info.get("custom_name")))
+        updated["pdf_rename_undo"] = [dict(id=uuid4().hex, items=previous)]
+    else:
+        _invalidate_rename(updated, rows[0]["id"])
+    save_menu_store(updated)
+    return _library_response(rows, updated, viewer)
+
+
+def rename_export(token, revision, name):
+    with workspace_write_lock("restaurant-sources"), MENU_STORE_LOCK:
+        result = _apply_export_names(load_menu_store(), {token: revision}, {token: _pdf_title(name)})
+        return result["exports"][0]
+
+
+def rename_exports(name, sources, start=1):
+    revisions = _source_revisions(sources)
+    base = _pdf_title(name)
+    if type(start) is not int or not 1 <= start <= 999999:
+        raise ValueError("Choose a starting number from 1 to 999999.")
+    width = max(2, len(str(start + len(revisions) - 1)))
+    titles = {token: _pdf_title(f"{base} {number:0{width}d}")
+              for number, token in enumerate(revisions, start)}
+    with workspace_write_lock("restaurant-sources"), MENU_STORE_LOCK:
+        return _apply_export_names(load_menu_store(), revisions, titles)
+
+
+def undo_export_rename(batch_id):
+    """Only the latest bulk rename can be restored, once, from server-owned values."""
+    with workspace_write_lock("restaurant-sources"), MENU_STORE_LOCK:
+        store = load_menu_store()
+        history = store["pdf_rename_undo"]
+        if not history or history[0]["id"] != batch_id:
+            raise ExportConflict("This bulk rename can no longer be undone. Refresh the library.")
+        items = history[0]["items"]
+        revisions = {item["id"]: item["revision"] for item in items}
+        titles = {item["id"]: item["custom_name"] for item in items}
+        return _apply_export_names(store, revisions, titles, restoring=True)
+
+
+def _merge_sources(root, store, filename, revisions):
+    metadata = _metadata(store, store["pdf_logs"])
+    _check_pdf_names(root, metadata, [filename])
+    found = _selected_exports(root, metadata, revisions)
     if len(found) != len(revisions):
         raise ExportConflict("A selected PDF is no longer available. Refresh the library and select again.")
     return [found[token] for token in revisions]
@@ -273,14 +370,7 @@ def save_merged_export(name, sources):
     """Merge only the signed-in workspace's existing PDFs, in the requested order."""
     title = _pdf_title(name)
     filename = title + ".pdf"
-    revisions = {}
-    if not isinstance(sources, list) or len(sources) < 2:
-        raise ValueError("Select at least two PDFs.")
-    for source in sources:
-        if (not isinstance(source, dict) or not isinstance(source.get("id"), str)
-                or not isinstance(source.get("revision"), str) or source["id"] in revisions):
-            raise ValueError("Select distinct PDFs from the library.")
-        revisions[source["id"]] = source["revision"]
+    revisions = _source_revisions(sources)
     root = pdf.menu_pdf_storage_dir()
     inputs = _merge_sources(root, load_menu_store(), filename, revisions)
     document = _merge_document(root, inputs, title)
@@ -412,6 +502,7 @@ def delete_export(token, revision):
         archived = [row for row in store["pdf_exports"] if row.get("filename") == name]
         remaining = dict(store, pdf_logs=[row for row in store["pdf_logs"] if row not in logs],
                          pdf_exports=[row for row in store["pdf_exports"] if row not in archived])
+        _invalidate_rename(remaining, token)
         keys = {_cloud_key(row) for row in logs + archived if row.get("cloudflare_pdf_path")}
         if "" in keys or (keys and keys != {_cloud_key(info)}):
             raise ValueError("The upload records don’t match this PDF. Refresh the library and try again.")

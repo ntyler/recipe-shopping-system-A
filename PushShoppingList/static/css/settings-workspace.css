@@ -1084,7 +1084,7 @@ html:not([data-budget-alerts-muted]) .budget-push-muted { display: none; }
     #accountPushNotificationsPanel .alert-retries { grid-template-columns: minmax(0, 1fr); }
 }
 #accountPushNotificationsPanel .summary-failure-email label span { text-wrap: balance; }
-#accountPushNotificationsPanel :is([data-summary-email-test], [data-email-phone-test]) {
+#accountPushNotificationsPanel :is([data-summary-email-test], [data-email-phone-test], [data-phone-failure-test]) {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -1092,7 +1092,7 @@ html:not([data-budget-alerts-muted]) .budget-push-muted { display: none; }
     min-width: 155px;
     font-variant-numeric: tabular-nums;
 }
-#accountPushNotificationsPanel .summary-email-phone {
+#accountPushNotificationsPanel :is(.summary-email-phone, .phone-failure-email) {
     flex: 0 0 100%;
     display: flex;
     flex-wrap: wrap;
@@ -1100,8 +1100,9 @@ html:not([data-budget-alerts-muted]) .budget-push-muted { display: none; }
     gap: 10px 14px;
     min-width: 0;
 }
-.summary-email-phone > div:first-child { flex: 1 1 320px; min-width: 0; }
-#accountPushNotificationsPanel [data-email-phone-hint]:not([hidden]) {
+:is(.summary-email-phone, .phone-failure-email) > div:first-child { flex: 1 1 320px; min-width: 0; }
+#accountPushNotificationsPanel .phone-failure-email { scroll-margin-block: 116px 96px; }
+#accountPushNotificationsPanel :is([data-email-phone-hint], [data-phone-failure-hint]):not([hidden]) {
     display: block;
     color: var(--app-warning);
     font-weight: 600;
@@ -1114,6 +1115,7 @@ html:not([data-budget-alerts-muted]) .budget-push-muted { display: none; }
 }
 @media (max-width: 720px) {
     #accountPushNotificationsPanel .summary-email-result {
+        scroll-margin-top: 120px;
         scroll-margin-bottom: calc(84px + env(safe-area-inset-bottom));
     }
 }
@@ -1133,14 +1135,14 @@ html:not([data-budget-alerts-muted]) .budget-push-muted { display: none; }
     background: var(--app-surface);
     overflow-wrap: anywhere;
 }
-#accountPushNotificationsPanel :is([data-summary-test-body], [data-push-test-message]) {
+#accountPushNotificationsPanel .summary-email-copy p {
     margin-top: 10px;
     line-height: 1.5;
     white-space: pre-wrap;
 }
 #accountPushNotificationsPanel .email-unavailable { display: block; color: var(--app-warning); }
-#accountPushNotificationsPanel :is([data-keep-timing-status], [data-summary-email-status], [data-push-retry-status]) { color: var(--app-primary-hover); font-weight: 650; }
-#accountPushNotificationsPanel :is([data-keep-timing-status], [data-summary-email-status], [data-push-retry-status]).error { color: var(--app-danger); }
+#accountPushNotificationsPanel :is([data-keep-timing-status], [data-summary-email-status], [data-push-retry-status], [data-phone-failure-status]) { color: var(--app-primary-hover); font-weight: 650; }
+#accountPushNotificationsPanel :is([data-keep-timing-status], [data-summary-email-status], [data-push-retry-status], [data-phone-failure-status]).error { color: var(--app-danger); }
 @container (max-width: 500px) {
     #accountPushNotificationsPanel [data-keep-reminder-hours] { width: 100%; }
 }

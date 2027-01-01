@@ -1,6 +1,8 @@
 """Read a single grocery package without writing to inventory or a recipe."""
 from datetime import date, datetime
+import json
 import re
+from uuid import uuid4
 
 from .food_answers import text
 from .ingredient_assessment_jobs import _object
@@ -62,9 +64,40 @@ def validate(reading):
                 expiration_date=printed_day(stamp) if kind and stamp else "")
 
 
+def validate_stamp(day, kind):
+    try:
+        if date.fromisoformat(day).isoformat() != day or kind not in DATE_LABELS:
+            raise ValueError
+    except (TypeError, ValueError):
+        raise ValueError("Check the printed date and date type.") from None
+
+
+def reviewed_batches(form):
+    """Validate the complete allocation before staging any scanned packages."""
+    if form.get("expiration_date") or form.get("expiration_date_type"):
+        raise ValueError("Choose either a shared date or separate dates.")
+    try:
+        groups = json.loads(form["date_batches"])
+    except (ValueError, RecursionError):
+        raise ValueError("Check the package dates.") from None
+    if not isinstance(groups, list) or not 2 <= len(groups) <= 99:
+        raise ValueError("Check the number of date groups.")
+    batches = []
+    for group in groups:
+        if not isinstance(group, dict) or type(group.get("quantity")) is not int or group["quantity"] < 1:
+            raise ValueError("Check the number of packages for each date.")
+        day, kind = group.get("expiration_date"), group.get("expiration_date_type")
+        validate_stamp(day, kind)
+        batches.append(dict(quantity=group["quantity"], expiration_date=day, expiration_date_type=kind,
+                            batch_id=uuid4().hex))
+    total = sum(batch["quantity"] for batch in batches)
+    if total > 99 or str(total) != form.get("quantity"):
+        raise ValueError("The date groups must match the total package count.")
+    return batches
+
+
 def reviewed_fields(form):
     """Validate the edited values independently of the model and barcode lookup."""
-    from uuid import uuid4
 
     code = form.get("barcode", "").strip()
     if code and not re.fullmatch(r"[0-9]{6,18}", code):
@@ -72,11 +105,7 @@ def reviewed_fields(form):
     day = form.get("expiration_date", "")
     kind = form.get("expiration_date_type", "")
     if day:
-        try:
-            if date.fromisoformat(day).isoformat() != day or kind not in DATE_LABELS:
-                raise ValueError
-        except ValueError:
-            raise ValueError("Check the printed date and date type.") from None
+        validate_stamp(day, kind)
     fields = dict(batch_id=uuid4().hex, skip_expiration_estimate=True, ingredients=text(form.get("ingredients", ""), 12000))
     if code:
         fields["barcode"] = code

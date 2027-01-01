@@ -119,6 +119,193 @@ def rename_pdf(client, row, name):
     return client.patch(row["rename"], json=dict(name=name, revision=row["revision"]))
 
 
+def test_bulk_rename_preserves_order_files_and_menus(menu_client, rules_app, monkeypatch):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        folder = pdf.menu_pdf_storage_dir()
+        paths = [write_pdf(folder / name, color) for name, color in
+                 (("Lunch.pdf", "green"), ("Remote.pdf", "red"), ("Archive.pdf", "blue"), ("Other.pdf", "white"))]
+        originals = {path.name: path.read_bytes() for path in paths}
+        menus.record_menu_pdf_generated("lunch", "Lunch", paths[0])
+        log = menus.record_menu_pdf_generated("lunch", "Remote", paths[1])
+        menus.update_menu_pdf_log(log["id"], cloudflare_pdf_path="menu-pdfs/Remote.pdf", status="uploaded")
+        paths[1].unlink()
+        before = menus.load_menu_store()
+        cookbooks = books.load_cookbooks()
+    monkeypatch.setattr(exports.r2, "read_pdf_object_bytes",
+                        lambda key, max_bytes: dict(ok=key == "menu-pdfs/Remote.pdf", bytes=originals["Remote.pdf"]))
+    url = "/api/menu-exports?viewer_user_id=user-a"
+    library = {row["filename"]: row for row in menu_client.get(url).json["exports"]}
+    targets = [library[name] for name in ("Archive.pdf", "Remote.pdf", "Lunch.pdf")]
+    response = menu_client.patch(url, json=merge_request(targets, " Cafe\u0301 menu.PDF "))
+    assert response.status_code == 200 and response.cache_control.private and response.cache_control.no_store
+    updated = response.json["exports"]
+    assert [row["name"] for row in updated] == ["Café menu 01", "Café menu 02", "Café menu 03"]
+    for old, new in zip(targets, updated, strict=True):
+        assert old["revision"] != new["revision"]
+        assert new == dict(old, name=new["name"], filename=new["name"] + ".pdf", revision=new["revision"])
+        with closing(menu_client.get(old["download"])) as download:
+            assert download.data == originals[old["filename"]]
+            assert "Caf%C3%A9%20menu%20" in download.headers["Content-Disposition"]
+    # Re-number the same files in reverse order, then cross a digit boundary.
+    reversed_rows = menu_client.patch(url, json=merge_request(updated[::-1], "Café menu")).json["exports"]
+    assert [row["id"] for row in reversed_rows] == [row["id"] for row in targets[::-1]]
+    assert [row["name"] for row in reversed_rows] == [row["name"] for row in updated]
+    numbered = menu_client.patch(url, json=dict(merge_request(reversed_rows, "Patio"), start=99)).json["exports"]
+    assert [row["filename"] for row in numbered] == ["Patio 099.pdf", "Patio 100.pdf", "Patio 101.pdf"]
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert dict(menus.load_menu_store(), pdf_exports=before["pdf_exports"], pdf_rename_undo=[]) == before
+        assert books.load_cookbooks() == cookbooks
+        assert all(path.read_bytes() == originals[path.name] for path in (paths[0], paths[2], paths[3]))
+        assert not paths[1].exists()
+    remove_lunch(menu_client)
+    available = menu_client.get(url).json["exports"]
+    assert library["Other.pdf"] in available
+    assert all(dict(row, linked=False) in available for row in numbered)
+    undo = menu_client.get(url).json["undo"]
+    assert undo["id"] != response.json["undo"]["id"]
+    assert menu_client.post(undo["url"], json={"id": response.json["undo"]["id"]}).status_code == 409
+    restored = menu_client.post(undo["url"], json={"id": undo["id"]})
+    assert restored.json["exports"] == [dict(row, linked=False) for row in reversed_rows]
+    assert "undo" not in menu_client.get(url).json
+    assert menu_client.post(undo["url"], json={"id": undo["id"]}).status_code == 409
+
+
+def test_undo_bulk_rename_restores_default_and_custom_names_privately(menu_client, rules_app):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        folder = pdf.menu_pdf_storage_dir()
+        path = write_pdf(folder / "Lunch_export_0123456789ab_menu.pdf")
+        menus.record_menu_pdf_generated("lunch", "Lunch specials", path)
+        write_pdf(folder / "Winter_Supper_menu.pdf")
+        write_pdf(folder / "Other.pdf")
+    url = "/api/menu-exports?viewer_user_id=user-a"
+    original = {row["name"]: row for row in menu_client.get(url).json["exports"]}
+    custom = rename_pdf(menu_client, original["Other"], "Café brunch").json["export"]
+    targets = [original["Lunch specials"], original["Winter Supper"], custom]
+    before_library = menu_client.get(url).json
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        before = menus.load_menu_store()
+    response = menu_client.patch(url, json=merge_request(targets, "Spring"))
+    undo = response.json["undo"]
+    assert undo == menu_client.get(url).json["undo"]
+    assert [item["name"] for item in undo["items"]] == [row["name"] for row in targets]
+    payload = dict(id=undo["id"], items=[dict(name="Never use a client-supplied title")])
+    other = rules_app.test_client()
+    assert other.post(undo["url"], json=payload).status_code == 401
+    with other.session_transaction() as current:
+        current["user_id"] = "user-b"
+    assert "undo" not in other.get(url).json
+    assert other.post(undo["url"], json=payload).status_code == 403
+    assert other.post(undo["url"].replace("user-a", "user-b"), json=payload).status_code == 409
+    assert menu_client.post(undo["url"], json={}).status_code == 400
+    result = menu_client.post(undo["url"], json=payload)
+    assert result.status_code == 200 and result.cache_control.private and result.cache_control.no_store
+    assert result.json == dict(ok=True, exports=targets)
+    assert menu_client.get(url).json == before_library
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert menus.load_menu_store() == before
+    with closing(menu_client.get(targets[0]["download"])) as download:
+        assert path.name in download.headers["Content-Disposition"]
+
+
+def test_undo_bulk_rename_is_atomic_when_files_change_or_names_are_taken(menu_client, rules_app, monkeypatch):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        folder = pdf.menu_pdf_storage_dir()
+        for filename in ("One.pdf", "Two.pdf", "Three.pdf"):
+            write_pdf(folder / filename)
+    url = "/api/menu-exports?viewer_user_id=user-a"
+    rows = {row["name"]: row for row in menu_client.get(url).json["exports"]}
+    prior = rename_pdf(menu_client, rows["One"], "Specials").json["export"]
+    batch = menu_client.patch(url, json=merge_request([prior, rows["Two"]])).json
+    undo = batch["undo"]
+
+    def restore():
+        return menu_client.post(undo["url"], json={"id": undo["id"]})
+
+    unrelated = rename_pdf(menu_client, rows["Three"], "SPECIALS").json["export"]
+    snapshot = menu_client.get(url).json
+    assert snapshot["undo"] == undo and restore().status_code == 409
+    assert menu_client.get(url).json == snapshot
+    assert rename_pdf(menu_client, unrelated, "Unrelated").json["ok"]
+    snapshot = menu_client.get(url).json
+    with monkeypatch.context() as patch:
+        def fail(store):
+            raise OSError("Storage unavailable")
+        patch.setattr(exports, "save_menu_store", fail)
+        assert restore().status_code == 503
+    assert menu_client.get(url).json == snapshot
+    (folder / "Two.pdf").write_bytes((folder / "Two.pdf").read_bytes() + b"\n")
+    assert "undo" not in menu_client.get(url).json
+    assert restore().status_code == 409
+    assert batch["exports"][0] in menu_client.get(url).json["exports"]
+
+
+def test_edit_or_deletion_of_a_batch_member_invalidates_undo(menu_client, rules_app):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        for filename in ("Lunch.pdf", "Brunch.pdf"):
+            write_pdf(pdf.menu_pdf_storage_dir() / filename)
+    url = "/api/menu-exports?viewer_user_id=user-a"
+    for edit in ("rename", "delete"):
+        selection = menu_client.get(url).json["exports"]
+        batch = menu_client.patch(url, json=merge_request(selection, edit)).json
+        row, other = batch["exports"]
+        undo = batch["undo"]
+        if edit == "rename":
+            assert rename_pdf(menu_client, row, "Later change").json["ok"]
+        else:
+            assert confirm_pdf(menu_client, row).json["ok"]
+        assert menu_client.post(undo["url"], json={"id": undo["id"]}).status_code == 409
+        result = menu_client.get(url).json
+        assert "undo" not in result and other in result["exports"]
+
+
+def test_bulk_rename_rejects_entire_invalid_selection(menu_client, rules_app, monkeypatch):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        folder = pdf.menu_pdf_storage_dir()
+        for name in ("One.pdf", "Two.pdf", "Reserved 02.pdf", "Other.pdf"):
+            write_pdf(folder / name)
+    url = "/api/menu-exports?viewer_user_id=user-a"
+    library = {row["filename"]: row for row in menu_client.get(url).json["exports"]}
+    targets = [library["Two.pdf"], library["One.pdf"]]
+    rename_pdf(menu_client, library["Other.pdf"], "Taken 02")
+    before = menu_client.get(url).json
+    payload = merge_request(targets, "Dinner")
+    other = rules_app.test_client()
+    assert other.patch(url, json=payload).status_code == 401
+    with other.session_transaction() as current:
+        current["user_id"] = "user-b"
+    assert other.patch(url, json=payload).status_code == 403
+    assert menu_client.patch("/api/menu-exports", json=payload).status_code == 403
+    for selection in ([], targets[:1], [targets[0]] * 2, [targets[0], {}]):
+        assert menu_client.patch(url, json=dict(payload, sources=selection)).status_code == 400
+    for start in (0, -1, 1.5, True, None, "1", 1000000):
+        assert menu_client.patch(url, json=dict(payload, start=start)).status_code == 400
+    for name in ("", ".pdf", "x" * 98, "../bad"):
+        assert menu_client.patch(url, json=dict(payload, name=name)).status_code == 400
+    for name in ("reserved", "TAKEN"):
+        response = menu_client.patch(url, json=dict(payload, name=name))
+        assert response.status_code == 409 and "02.pdf" in response.json["error"]
+    for changed, code in ((dict(revision="old"), 409), (dict(id="missing"), 404)):
+        sources = [targets[0], dict(targets[1], **changed)]
+        assert menu_client.patch(url, json=merge_request(sources)).status_code == code
+    assert menu_client.get(url).json == before
+    writes = []
+    def fail(store):
+        writes.append(store["pdf_exports"])
+        raise OSError("Storage unavailable")
+    monkeypatch.setattr(exports, "save_menu_store", fail)
+    assert menu_client.patch(url, json=payload).status_code == 503
+    assert len(writes) == 1 and len(writes[0]) == 3
+    assert menu_client.get(url).json == before
+
+
 def test_rename_export_is_independent_of_menu_and_history(menu_client, rules_app):
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"
@@ -481,16 +668,21 @@ def test_rename_export_in_browser(menu_client, rules_app, tmp_path):
             originals[path] = path.read_bytes()
         before = menus.load_menu_store()
     archive = tmp_path / "renamed.zip"
+    numbered = tmp_path / "numbered.zip"
     cookie = menu_client.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).with_name("browser") / "menu_exports_rename.cjs"
     result = run_browser(rules_app, script.read_text(encoding="utf-8"), {
         "name": cookie.key, "value": cookie.value, "screens": os.environ.get("EXPORT_PDF_QA"),
-        "archive": str(archive),
+        "archive": str(archive), "numbered": str(numbered),
     })
     assert result["errors"] == []
     with ZipFile(archive) as files:
         assert files.namelist() == ["Weekend Dinner.pdf", "Garden_Brunch_menu.pdf"]
         assert files.read("Weekend Dinner.pdf") == originals[folder / "Evening_menu.pdf"]
+    with ZipFile(numbered) as files:
+        assert len(files.namelist()) == 3
+        for i, stem in enumerate(("Garden_Brunch", "Summer_Lunch", "Winter_Supper"), start=7):
+            assert files.read(f"Weekend Menus {i:02d}.pdf") == originals[folder / f"{stem}_menu.pdf"]
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"
         assert dict(menus.load_menu_store(), pdf_exports=before["pdf_exports"]) == before

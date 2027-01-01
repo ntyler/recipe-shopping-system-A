@@ -26,6 +26,7 @@
     <div class="ml-line ml-sub">
         <strong role="status">{{ "Linked menus" if linked_library else "All menus" }}</strong>
         <button hidden type="button" data-clear>Clear filters</button>
+        <button type="button" data-detect aria-haspopup="dialog">{{ icons.svg_icon("clock") }} Detect schedules</button>
         <a class="ml-exports-link" href="{{ url_for('menu_bp.exported_pdfs_page') }}">{{ icons.svg_icon("document") }} Exported PDFs</a>
     </div>
     <div class="ml-books menu-stream" aria-busy="true"></div>
@@ -92,6 +93,7 @@
                 <option value="">All menus</option><option value="active">Active now</option>
                 <option value="scheduled">Scheduled</option><option value="recurring">Recurring</option>
                 <option value="next">Up next</option><option value="temporary">Temporary override</option>
+                <option value="suggested">Suggested hours</option>
                 <option value="unscheduled">Unscheduled</option>
                 <option value="newer">Newer version available</option><option value="inactive">Inactive</option>
             </select></label>

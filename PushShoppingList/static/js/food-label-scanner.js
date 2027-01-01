@@ -193,28 +193,33 @@ window.foodLabelScanner = (() => {
         // the ingredient photos and suspend product switching until it settles.
         const closeCamera = done.onclick;
         const maxAutoDates = 3;
-        function requestDate(read,announce,quantity=1) {
+        function requestDate(read,announce,quantity,initial) {
             if (!waiting || dateScan || signal.aborted) return;
             return new Promise(resolve=>{
                 dateScan = {read,announce,resolve,quantity,attempts:0};
                 camera.classList.add('fl-date');
-                done.onclick = () => dateScan.spoken ? reviewDate() : finishDate({skipped:true});
-                reviewDate();
+                done.onclick = () => dateScan.spoken || dateScan.split ? reviewDate() : finishDate({skipped:true});
+                reviewDate(initial);
             });
         }
         // A dictated date takes precedence over any photo still being read.
         // Keep the preview live but pause new captures until the user answers.
         function reviewDate(input) {
             dateScan.controller?.abort();
-            dateScan.spoken = input?.date ? input : null;
+            dateScan.split = !!input?.split;
+            dateScan.spoken = input?.date || input?.batches ? input : null;
             snap.disabled = false;
-            snap.textContent = dateScan.spoken ? 'Save date' : 'Capture date';
-            done.textContent = dateScan.spoken ? 'Try again' : 'Skip date';
+            snap.textContent = input?.batches ? 'Save dates' : dateScan.spoken ? 'Save date' : 'Capture date';
+            done.textContent = dateScan.spoken || input?.split ? 'Try again' : 'Skip date';
             steady = 0;
             next = performance.now()+1000;
             const batch = dateScan.quantity>1 ? ' for all '+dateScan.quantity+' packages' : '';
-            datePrompt(dateScan.spoken ? input.label+batch+'. Say “yes” to save or “no” to try again.' :
-                input?.message || 'Show the expiration date'+batch+' or say the month, day and year. Say “skip date” to save without one.');
+            let message = input?.message;
+            if (input?.batches) message = input.label+'. Say “yes” to add all '+input.quantity+' to your pantry or “no” to try again.';
+            else if (input?.date) message = input.label+batch+(batch ?
+                '. Say “yes” to save or tell me how many expire on each date.' : '. Say “yes” to save or “no” to try again.');
+            else if (!message && batch) message = 'Show the expiration date'+batch+' or tell me how many expire on each date.';
+            datePrompt(message || 'Show the expiration date or say it, like “next Friday”. Say “skip date” to save without one.');
         }
         function datePrompt(message) {
             dateScan.message = hint.textContent = message;
@@ -230,13 +235,15 @@ window.foodLabelScanner = (() => {
             done.textContent = 'Done';
             snap.textContent = 'Next product';
             snap.disabled = false;
-            steady = empty = 0;
-            removed = false;
+            steady = 0;
+            // A shopper can already have set the product aside while
+            // confirming. Preserve a clear frame, not a gap during rotation.
+            removed = empty>=3;
             next = performance.now()+1200;
             // It's still the same package. Don't repeat the move-away cue
             // over the next voice command, but allow a fresh removal cue.
             candidate = null;
-            announced.delete(ready);
+            if (!removed) announced.delete(ready);
             guideNext();
             scan.resolve(result);
         }
@@ -253,9 +260,9 @@ window.foodLabelScanner = (() => {
                 if (controller.signal.aborted) return;
                 const result = await scan.read(file,controller.signal,hint);
                 if (controller.signal.aborted) return;
-                if (result.date) return finishDate(result);
+                if (result.date) return scan.quantity>1 ? reviewDate(result) : finishDate(result);
                 const retry = scan.attempts>=maxAutoDates ? ' Say the date, “capture date” or “skip date”.' :
-                    ' Say the month, day and year, or show a closer view.';
+                    ' Say the date or show a closer view.';
                 datePrompt(result.message+retry);
             } catch {
                 if (controller.signal.aborted) return;
@@ -273,7 +280,7 @@ window.foodLabelScanner = (() => {
             if (!dateScan) return false;
             if (command==='skip date') finishDate({skipped:true});
             else if (command==='capture date') {
-                if (dateScan.spoken) reviewDate();
+                if (dateScan.spoken || dateScan.split) reviewDate();
                 captureDate();
             }
             else if (command==='repeat that') dateScan.announce(dateScan.message);
@@ -281,11 +288,11 @@ window.foodLabelScanner = (() => {
                 dateScan.announce('Pantry addition canceled.');
                 finishDate();
             }
-            else if (dateScan.spoken && ['yes','confirm','save date','yes please'].includes(command))
+            else if (dateScan.spoken && ['yes','confirm','save date','save dates','yes please'].includes(command))
                 finishDate(dateScan.spoken);
-            else if (dateScan.spoken && ['no','try again','change date'].includes(command)) reviewDate();
+            else if ((dateScan.spoken || dateScan.split) && ['no','try again','change date'].includes(command)) reviewDate();
             else {
-                const input = parseStamp(command);
+                const input = parseStamp(command,dateScan.quantity);
                 if (!input) return false;
                 reviewDate(input);
             }
@@ -353,7 +360,7 @@ window.foodLabelScanner = (() => {
             if (dateScan) {
                 // Never keep uploading a stationary panel. Further attempts
                 // after three new views require an explicit capture command.
-                if (!dateScan.spoken && dateScan.attempts<maxAutoDates && steady>=3 && view.exposure>=25 && performance.now()>=next &&
+                if (!dateScan.spoken && !dateScan.split && dateScan.attempts<maxAutoDates && steady>=3 && view.exposure>=25 && performance.now()>=next &&
                     !waiting.panels.some(panel=>viewDifference(view.tiles,panel)<18)) captureDate();
                 return;
             }

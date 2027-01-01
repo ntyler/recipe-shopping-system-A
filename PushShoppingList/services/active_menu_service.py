@@ -118,7 +118,9 @@ def _describe(payload, target):
                 name=entry["data"]["menu"].get("menu_title") or "Menu",
                 title=entry.get("name") or (target.get("title") if fixed and entry is not head else None)
                       or _title(entry,menu if entry is head else entry["data"]["menu"]),
-                updated=entry["at"], count=sum(len(s["items"]) for s in entry["data"]["sections"]),
+                updated=entry["at"], sections=target.get("sections", []),
+                count=sum(len(s["items"]) for s in entry["data"]["sections"]
+                          if not target.get("sections") or s["section_name"] in target["sections"]),
                 newer=fixed and entry["key"] != head["key"])
 
 
@@ -205,8 +207,10 @@ def _snapshot(payload, target):
     if not resolved:
         raise LookupError("That version is no longer available.")
     if resolved.get("key"):
-        return dict(id=resolved["id"], key=resolved["key"], title=resolved["title"],
-                    mode=resolved["mode"])
+        snapshot = dict(id=resolved["id"], key=resolved["key"], title=resolved["title"], mode=resolved["mode"])
+        if resolved.get("sections"):
+            snapshot["sections"] = resolved["sections"]
+        return snapshot
     return resolved
 
 

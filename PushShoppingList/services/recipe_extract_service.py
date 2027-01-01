@@ -12428,7 +12428,7 @@ Return ONLY valid JSON in this shape:
 """
 
 
-def extract_text_from_pdf(upload_path):
+def extract_text_from_pdf(upload_path, *, page_separator="\n"):
     try:
         from pypdf import PdfReader
     except Exception as exc:
@@ -12440,7 +12440,7 @@ def extract_text_from_pdf(upload_path):
     for page in reader.pages:
         page_text.append(page.extract_text() or "")
 
-    return "\n".join(page_text)
+    return page_separator.join(page_text)
 
 
 def extract_text_from_generic_document(upload_path, filename=None):

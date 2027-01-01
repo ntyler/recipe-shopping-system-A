@@ -3,6 +3,7 @@
     const home = document.getElementById("importPage");
     const history = home.querySelector("[data-import-history]");
     const sheet = document.getElementById("importSourceSheet");
+    const picker = document.getElementById("importMethodPicker");
     const images = ".jpg,.jpeg,.png,.webp,.gif,.heic,.heif,.bmp,.tiff,.tif,.avif,.mpo";
     const documents = ".pdf,.doc,.docx,.txt,.md";
     let activePage;
@@ -16,6 +17,11 @@
 
     const start = page => page.querySelector("[data-import-start]");
     const mode = page => page.dataset.importMode;
+
+    home.querySelector(".im-create-card").onclick = () => picker.showModal();
+    picker.addEventListener("click", event => {
+        if (event.target === picker || event.target.closest("button, .im-method")) picker.close();
+    });
 
     function message(page, text, error = false) {
         const status = page.querySelector("[data-import-message]");
@@ -417,7 +423,10 @@
         },
         leave(page, next) {
             if (!next?.classList.contains("im-page")) origin = "import";
-            if (page === home) return;
+            if (page === home) {
+                picker.close();
+                return;
+            }
             window.importResults?.leave();
             updateSuggestion = null;
             page.querySelector(".im-restaurant")?.remove();

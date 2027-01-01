@@ -13,6 +13,9 @@ undetected-chromedriver>=3.5
 webdriver-manager>=4.0
 pypdf>=6.0
 pypdfium2>=4.30
+reportlab>=4.2
+numpy>=1.26,<3
+opencv-python-headless>=4.10,<5
 olefile>=0.47
 pywin32>=306; sys_platform == "win32"
 defusedxml>=0.7

@@ -1,4 +1,4 @@
-const {chromium} = require(process.argv[2]);
+const {chromium} = require('./queued_playwright.cjs')(process.argv[2]);
 const {customPlan, selectCalendar, legacyCustomPlan, selectDates} = require('./meal_planner_test_helpers.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path');

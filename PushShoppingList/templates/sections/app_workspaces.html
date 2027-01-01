@@ -841,16 +841,10 @@
     <p role="status"></p>
     <button type="button" class="app-page-secondary-action" hidden>Try again</button>
 </div>
-<section id="importPage" class="app-page-workspace im-page" data-app-page-workspace hidden>
-    <section data-import-result hidden aria-label="Import summary"></section>
-    <header>
-        <h2 tabindex="-1">Import</h2>
-        <p>Choose a source for your recipe or menu.</p>
-    </header>
-    <div class="im-library">
+{% macro import_methods(prefix) %}
         <div class="im-methods">
-            <section aria-labelledby="createRecipesImportHeading">
-                <h3 id="createRecipesImportHeading">Recipes</h3>
+            <section aria-labelledby="{{ prefix }}RecipesImportHeading">
+                <h3 id="{{ prefix }}RecipesImportHeading">Recipes</h3>
                 <div class="im-grid">
                     {{ import_link("recipeUrlsPage", "link", "Website URL", "Paste one or more recipe links.") }}
                     {{ import_link("importDocumentPage", "document", "Upload Document", "Read a PDF, Word or text file.") }}
@@ -858,14 +852,28 @@
                     {{ import_link("generateImagePage", "sparkles", "Generate from Photo", "Estimate a recipe from a dish photo.", true) }}
                 </div>
             </section>
-            <section aria-labelledby="createMenusImportHeading">
-                <h3 id="createMenusImportHeading">Menus</h3>
+            <section aria-labelledby="{{ prefix }}MenusImportHeading">
+                <h3 id="{{ prefix }}MenusImportHeading">Menus</h3>
                 <div class="im-grid">
                     {{ import_link("menuUrlPage", "globe", "Restaurant Website", "Paste links to online menus.", restricted=not can_import_menus) }}
                     {{ import_link("menuDocumentPage", "menus", "Upload Menu", "Use a menu photo or document.", restricted=not can_import_menus) }}
                 </div>
             </section>
         </div>
+{% endmacro %}
+<section id="importPage" class="app-page-workspace im-page" data-app-page-workspace hidden>
+    <section data-import-result hidden aria-label="Import summary"></section>
+    <header class="im-intro">
+        <div>
+            <h2 tabindex="-1">Import</h2>
+            <p>Choose a source for your recipe or menu.</p>
+        </div>
+        <button type="button" class="im-create-card" aria-haspopup="dialog" aria-controls="importMethodPicker">
+            {{ shell.svg_icon("plus") }} Start New Import
+        </button>
+    </header>
+    <div class="im-library">
+        {{ import_methods("create") }}
         <section aria-labelledby="importHistoryHeading">
             <div class="im-line">
                 <h3 id="importHistoryHeading">Recent Imports</h3>
@@ -880,6 +888,13 @@
         </section>
     </div>
 </section>
+<dialog id="importMethodPicker" class="im-page" aria-labelledby="importMethodTitle">
+    <div class="im-line">
+        <h2 id="importMethodTitle">Start New Import</h2>
+        <button class="im-link" type="button" aria-label="Close import options">{{ shell.svg_icon("x") }}</button>
+    </div>
+    {{ import_methods("pick") }}
+</dialog>
 
 {% macro import_heading(title, hint) %}
     <header>

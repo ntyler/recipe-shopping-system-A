@@ -86,32 +86,68 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         return true;
     }
     function showReceipt(id,page) {
+        for (const entry of list.querySelectorAll('.ph-receipt-match')) entry.classList.remove('ph-receipt-match');
+        list.querySelector('.ph-match-count')?.remove();
         const proof=list.querySelector('.ph-proof details');
+        let preview;
         if (proof) {
             proof.classList.add('ph-preview');
             proof.open=true;
             if (id) {
                 proof.classList.add('ph-locate');
-                locateReceipt(id,page);
+                preview=locateReceipt(id,page);
             }
         }
         if (!id || !focusLine(id,true))
             list.querySelector('.ph-heading h2')?.focus({preventScroll:true});
+        return preview;
     }
     function includeTrip(trip) {
         if (store.value!==trip.storeKey) store.value='';
         if (month.value!==trip.monthKey) month.value='';
     }
-    function revealItem(trip,id,page) {
+    function revealItem(trip,id,page,ids=[id]) {
         // The receipt may stay open while the user changes trips, filters or views.
-        if (mode!=='trips' || current!==trip || !matches.has(id)) {
-            if (!matches.has(id) || mode!=='trips') search.value='';
+        const hidden=ids.some(uid=>!matches.has(uid));
+        if (mode!=='trips' || current!==trip || hidden) {
+            if (hidden || mode!=='trips') search.value='';
             includeTrip(trip);
             focusTrip=trip.group;
             switchView('trips');
         }
         panes.classList.add('ph-open');
-        showReceipt(id,page);
+        const preview=showReceipt(id,page);
+        if (ids.length<2) return;
+
+        const related=new Set(ids);
+        const entries=[];
+        for (const item of list.querySelectorAll('[data-purchase]')) {
+            if (!related.has(item.dataset.purchase)) continue;
+            const entry=item.closest('.ph-entry');
+            entry.classList.add('ph-receipt-match');
+            entries.push(entry);
+        }
+        const label=document.createElement('span');
+        label.className='ph-match-count';
+        label.textContent=entries.length+' matches';
+        list.querySelector('.ph-items-heading h3').append(label);
+
+        // The receipt stays pinned above the items and can change height as a file loads.
+        const target=list.querySelector('[data-purchase][aria-current=true]').closest('.ph-entry');
+        function align() {
+            if (!label.isConnected) return;
+            const pane=list.getBoundingClientRect();
+            const top=pane.top+list.querySelector('.ph-proof').getBoundingClientRect().height;
+            const start=entries[0].getBoundingClientRect().top;
+            const end=entries.at(-1).getBoundingClientRect().bottom;
+            if (end-start>pane.bottom-top) {
+                const row=target.getBoundingClientRect();
+                list.scrollTop+=(row.top+row.bottom-top-pane.bottom)/2;
+            } else if (end>pane.bottom) list.scrollTop+=Math.ceil(end-pane.bottom);
+            else if (start<top) list.scrollTop-=Math.ceil(top-start);
+        }
+        align();
+        preview?.then(align);
     }
     function focusFrequent(id) {
         const {products,productKey}=window.PurchaseInsights;
@@ -437,12 +473,17 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         anchor=null;
         sync();
     }
-    function syncTripItem(trip,id,view) {
-        // Include the entire purchase, even when a search hides some of its lines.
+    function matchesProduct(id) {
         const {productKey}=window.PurchaseInsights;
         const key=productKey(lines.get(id));
-        const ids=trip.keys.filter(uid=>productKey(lines.get(uid))===key);
-        window.PurchaseReceipt.syncViewer(trip,ids,view,id);
+        return uid=>lines.has(uid) && productKey(lines.get(uid))===key;
+    }
+    function tripItemIds(trip,id) {
+        // Include the entire purchase, even when a search hides some of its lines.
+        return trip.keys.filter(matchesProduct(id));
+    }
+    function syncTripItem(trip,id,view) {
+        window.PurchaseReceipt.syncViewer(trip,tripItemIds(trip,id),view,id);
     }
     function syncProductReceipts(product,view) {
         if (!product) return;
@@ -577,12 +618,12 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
                 }
                 if (mode==='spending') {
                     if (get('.spb-dialog').open) return {message:'Close the budget editor to find this item in Spending.'};
-                    const match=spending.focusItem(purchase,id);
+                    const match=spending.focusItem(purchase,id,matchesProduct(id));
                     if (!match) return {message:'This item isn’t listed in Spending. Use View trip to see it.'};
                     if (match.purchaseOnly) return {view:'Spending',message:'Purchase highlighted under By store. This item has no separate amount in Spending.'};
                     return {view:'Spending'};
                 }
-                revealItem(trip,id,page);
+                revealItem(trip,id,page,tripItemIds(trip,id));
                 return {view:'Trips'};
             };
             if (requested) {

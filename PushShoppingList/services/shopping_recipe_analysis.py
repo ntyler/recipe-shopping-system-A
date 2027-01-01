@@ -14,6 +14,7 @@ from . import shopping_estimate_evidence as evidence, shopping_totals as totals
 from .shopping_workspace import key as fingerprint
 from .shopping_estimate_sources import ActiveIngredients
 from . import shopping_onion_yields as onions
+from . import shopping_ginger_yields as ginger
 
 
 _ACTIONS = {
@@ -29,7 +30,6 @@ _ACTIONS = {
 }
 ACTIONS = {k: re.compile(r"\b(?:" + v + r")\b") for k, v in _ACTIONS.items()}
 HERBS = dict(label="America’s Test Kitchen", url="https://www.americastestkitchen.com/articles/3362-our-handy-guide-to-herb-yields")
-GINGER = dict(label="America’s Test Kitchen", url="https://www.americastestkitchen.com/how-tos/11006-tips-for-grating-ginger")
 MILK = dict(label="Eagle Brand", url="https://www.eaglebrand.com/product/sweetened-condensed-milk/")
 
 
@@ -133,32 +133,8 @@ def _offer(amount, unit, reason, reference=None, confidence="medium"):
 
 
 def ginger_purchase(parts):
-    """Raw root allowance, including grating losses. Never use a sliced yield for grated ginger."""
-    grated = sliced = Fraction()
-    for source, amount, unit in parts:
-        family, scale = totals._UNITS.get(unit, (None, None))
-        prep = totals.key(source.get("preparation"))
-        if family != 0:
-            return None
-        if prep in {"grated, fresh", "fresh, grated", "grated", "finely grated"}:
-            grated += amount * scale / 3
-        elif prep in {"thinly sliced, fresh", "fresh, thinly sliced", "thinly sliced", "sliced"}:
-            sliced += amount * scale / 3
-        else:
-            return None
-    # ATK includes root wasted on the grater. King Arthur lists 2 oz per 1/4 cup sliced.
-    terms = []
-    refs = []
-    if grated:
-        terms.append(f"{totals._compact(totals.format_fraction(grated))} tbsp grated × 1¼ oz")
-        refs.append(GINGER)
-    if sliced:
-        terms.append(f"{totals._compact(totals.format_fraction(sliced))} tbsp sliced × ½ oz")
-        refs.append(evidence.WEIGHT_SOURCE)
-    ounces = grated * Fraction(5, 4) + sliced / 2
-    reason = (" + ".join(terms) + f" ≈ {evidence._format(ounces)} oz of root. "
-              "Conservative allowance. Actual yield depends on trimming and the grater.")
-    return evidence._offer(ceil(ounces), "ounce", "purchase", reason, refs, rough=True)
+    estimate = ginger.estimate(parts)
+    return estimate.offer() if estimate else None
 
 
 def condensed_purchase(cans, teaspoons):

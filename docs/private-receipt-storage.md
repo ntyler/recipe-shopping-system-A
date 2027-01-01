@@ -16,6 +16,18 @@ On the AI Pantry server, open **Settings → Privacy & Storage**. Local server s
 5. Setup verifies encrypted upload, retrieval and deletion using random bytes. It creates a Git-ignored `.env.receipts` file using a newly generated key and refuses to overwrite it. **Back up the encryption key securely** and restrict read access to the application service account and trusted administrators. A lost key makes existing cloud originals unreadable. The wizard tests S3 permissions. Public-access settings must be checked separately in Cloudflare.
 6. Open **Settings → Privacy & Storage → Refresh**. Choose **Private cloud** and save. The setting applies to new uploads. Use **Move all to private cloud** or a single receipt's move action to transfer existing originals explicitly. Test a small receipt first. The app reads each copy back before removing its source.
 
+## Receipts photographed in sections
+
+Choose **Private cloud** and photograph the receipt from top to bottom. Include at least two distinct, clearly priced products in each overlap and keep the full width of the receipt visible. Upload the photos together or separately. If the first section is already in Pantry, choose **Continue existing receipt**, review the items marked **New** and confirm. The app only changes a saved purchase after you approve the new section.
+
+During review, the encrypted photos remain available individually. After approval, the app replaces a set of photos with one encrypted **Receipt.pdf**. A single photo stays an image until you add another section. The app uses an unambiguous product sequence to order the sections, corrects rotation and checks the alignment between photos. If any join is uncertain, the PDF keeps a full page per photo. The item review still determines what goes into Pantry.
+
+The PDF uses normalized JPEG images without camera metadata. A continuous page clips the overlapping regions for display. The full image sections inside the PDF allow future extensions without repeatedly compressing previous sections. This is not a redaction feature. Keep the camera files yourself if you need their original bytes.
+
+AI Pantry checks the rendered pages, encrypts the PDF, reads it back from R2 and compares the decrypted bytes before switching the receipt to the new file. It then removes superseded objects that no other entry needs. Until that succeeds, R2 may hold extra objects. If replacement fails, keep the original files and check **Settings → Privacy & Storage**. The cleanup monitor retries without adding items again.
+
+This applies to newly approved cloud photo sets, extensions and completed photo sets explicitly moved to private cloud. Existing PDFs and local-only photo collections remain unchanged. The server uses the image and PDF libraries in `requirements.txt` and requires no additional Cloudflare settings.
+
 ## Operations
 
 - The server reads `.env.receipts` when connecting. Environment variables of the same names take priority. If using a secret manager instead, provide `RECEIPT_R2_ACCOUNT_ID`, `RECEIPT_R2_BUCKET_NAME`, `RECEIPT_R2_ACCESS_KEY_ID`, `RECEIPT_R2_SECRET_ACCESS_KEY` and `RECEIPT_R2_ENCRYPTION_KEY` (32 random bytes in standard base64). Restart the server after changing process environment variables. Preserve the encryption key and bucket when rotating S3 credentials.

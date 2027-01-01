@@ -361,7 +361,28 @@ window.ActiveMenus = (() => {
         if (a.kind==="scheduled") return "Scheduled";
         return a.paused ? "Schedule paused" : a.at ? "Up next" : "Recurring";
     }
-    const preview = (selected,book,dialog)=>compareVersions({selected,book},dialog);
+    async function preview(selected,book,dialog) {
+        if (!selected.sections?.length && !selected.dishes) return compareVersions({selected,book},dialog);
+        const rows=selected.dishes || (await scheduleApi({book,action:"dishes",target:selected},true)).dishes;
+        if (dialog && !dialog.open) return;
+        const host=el("div",null,"ml ma-stack"), panel=el("dialog",null,"ma-dialog");
+        panel.setAttribute("aria-label","Service preview");
+        const heading=el("div",null,"ma-line");
+        heading.append(el("h2",selected.title),button("Close",()=>panel.close()));
+        panel.append(heading);
+        for (const row of rows) {
+            panel.append(el("h3",row.name));
+            for (const dish of row.dishes) {
+                const line=el("div",null,"ma-line");
+                line.append(el("span",dish.name),el("strong",dish.price));
+                panel.append(line);
+            }
+        }
+        host.append(panel);
+        document.body.append(host);
+        panel.onclose=()=>host.remove();
+        panel.showModal();
+    }
     const scheduleApi = (params,post=false)=>api(params,post,"/api/menu-schedules");
     return {open,fromRow,bar,notify,timer,events,badge,preview,scheduleApi,watch:book=>api({watch:book})};
 })();

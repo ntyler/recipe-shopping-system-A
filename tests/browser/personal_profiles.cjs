@@ -1,4 +1,4 @@
-const {chromium}=require(process.argv[1]);
+const {chromium}=require(process.env.AI_PANTRY_BROWSER_GATE || './queued_playwright.cjs')(process.argv[1]);
 const assert=require("node:assert/strict");
 const fs=require("node:fs");
 const {screens,edit,library,barcode}=JSON.parse(fs.readFileSync(0,"utf8"));
@@ -29,11 +29,11 @@ const {screens,edit,library,barcode}=JSON.parse(fs.readFileSync(0,"utf8"));
         const open=()=>page.locator('.app-sidebar [aria-label="Scan Barcode"]').click();
         const hide=dlg.getByRole("checkbox",{name:"Hide AI-Inferred Recipe badges"});
         const code=dlg.locator("[name=barcode]");
-        const photo=dlg.getByRole("button",{name:"Scan with camera"});
+        const photo=dlg.getByRole("button",{name:"Scan Barcode",exact:true});
         const size=async(width,height,state)=>{
             await page.setViewportSize({width,height});
             const issues=await dlg.evaluate(el=>{
-                const problems=[el,...el.querySelectorAll("form,header,footer,.pp-body,.pp-code-row,.pp-record,.pp-recipes")]
+                const problems=[el,...el.querySelectorAll("form,header,footer,.pp-body,.pp-photo-tools,.pp-scan-card,.pp-code-row,.pp-record,.pp-recipes")]
                     .filter(n=>n.scrollWidth>n.clientWidth+1).map(n=>n.className||n.tagName);
                 for (const n of el.querySelectorAll("header button,footer button")) {
                     const rect=n.getBoundingClientRect();
@@ -48,7 +48,7 @@ const {screens,edit,library,barcode}=JSON.parse(fs.readFileSync(0,"utf8"));
         await open();
         assert.equal(await hide.count(), 0);
         await code.waitFor();
-        assert(await photo.isVisible());
+        assert(await photo.locator("svg").isVisible());
         assert(await dlg.getByRole("button",{name:"Upload photo"}).isVisible());
         await size(1440,900,"manual");
         await code.fill("12345678");

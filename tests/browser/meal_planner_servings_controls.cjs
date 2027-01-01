@@ -1,5 +1,5 @@
 const {customPlan, legacyCustomPlan, selectDates, dateRange} = require('./meal_planner_test_helpers.cjs');
-const {chromium} = require(process.argv[2]);
+const {chromium} = require('./queued_playwright.cjs')(process.argv[2]);
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path');
 const base = process.argv[3], cookie = JSON.parse(fs.readFileSync(0, 'utf8'));

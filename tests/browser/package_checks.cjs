@@ -1,4 +1,4 @@
-const {chromium} = require(process.argv[1]);
+const {chromium} = require(process.env.AI_PANTRY_BROWSER_GATE || './queued_playwright.cjs')(process.argv[1]);
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');

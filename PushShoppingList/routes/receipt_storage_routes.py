@@ -43,6 +43,9 @@ def manage():
 
 def _download(record, index, attachment):
     photos = record.get("photos") or []
+    # Storage follows receipt order. Links to the original files keep their
+    # upload numbers even when the products were recognized in reverse order.
+    order = sorted(range(1, len(photos)+1), key=lambda i: photos[i-1].get("upload_number", i))
     if photos and index is None:
         if not attachment:
             return make_response(render_template("pantry_receipt_photos.html", receipt_id=record["receipt_id"],
@@ -50,8 +53,8 @@ def _download(record, index, attachment):
                                                  date=record.get("purchase_date")))
         buffer = BytesIO()
         with ZipFile(buffer, "w") as archive:
-            for i in range(1, len(photos)+1):
-                archive.writestr(f"{i:02d}-" + receipt_storage.filename(record, i),
+            for number, i in enumerate(order, 1):
+                archive.writestr(f"{number:02d}-" + receipt_storage.filename(record, i),
                                  receipt_storage.read_original(record, i))
         buffer.seek(0)
         mime, name = "application/zip", "Receipt-photos.zip"
@@ -60,6 +63,7 @@ def _download(record, index, attachment):
             index = request.args.get("photo", type=int)
             if not index or not 1 <= index <= len(photos):
                 abort(404)
+            index = order[index-1]
         index = index or 1
         name = receipt_storage.filename(record, index)
         mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
@@ -76,6 +80,13 @@ def _preview(record, kind):
     try:
         if data.startswith(b"%PDF-"):
             if kind == "lines":
+                manifest = record.get("photo_pdf")
+                if manifest:
+                    # Camera PDFs have no embedded text. Keep purchase-line navigation
+                    # working with the same local OCR as an individual receipt image.
+                    pages = [pantry_receipts.image_layout(pdf_rendering.page_png(data, n).getvalue())
+                             for n in range(1, manifest["pages"] + 1)]
+                    return jsonify(pages=pages)
                 return jsonify(pages=pdf_rendering.text_layout(data, pantry_receipts.TEXT_LIMIT))
             page = request.args.get("page", 0, type=int)
             return send_file(pdf_rendering.page_png(data, page), mimetype="image/png", etag=False)

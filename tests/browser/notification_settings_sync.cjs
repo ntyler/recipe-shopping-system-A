@@ -1,4 +1,4 @@
-const {chromium} = require(process.argv[1]);
+const {chromium} = require(process.env.AI_PANTRY_BROWSER_GATE || './queued_playwright.cjs')(process.argv[1]);
 const assert = require("node:assert/strict");
 const cookie = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
 const base = process.argv[2];
@@ -38,7 +38,7 @@ const base = process.argv[2];
                 assert.deepEqual(req.postDataJSON(), {});
                 return route.continue();
             }
-            if (pathname === "/account/notifications/summary-failure-email/test" && req.method() === "POST") {
+            if (["/account/notifications/summary-failure-email/test", "/account/notifications/summary-phone-failure-email/test"].includes(pathname) && req.method() === "POST") {
                 assert.deepEqual(req.postDataJSON(), {});
                 return route.continue();
             }
@@ -197,6 +197,25 @@ const base = process.argv[2];
         await phone.locator("[data-mail-toggle]").click();
         await history.waitFor({state:"hidden"});
         assert.equal(await option(phone, "summary_email_failure_push").isChecked(), false);
+        const followup = "summary_phone_failure_email";
+        assert.equal(await option(phone, followup).isChecked(), false);
+        const testFollowup = phone.getByRole("button", {name:"Send test email for failed phone alerts"});
+        await testFollowup.evaluate(button => { button.click(); button.click(); });
+        const sentFollowup = phone.locator("[data-phone-failure-test-result]");
+        await sentFollowup.getByRole("status").filter({hasText:"accepted"}).waitFor();
+        await sentFollowup.locator("details[open]").waitFor();
+        const followupSample = {
+            subject:await sentFollowup.locator("[data-phone-failure-test-subject]").textContent(),
+            body:await sentFollowup.locator("[data-phone-failure-test-body]").textContent()
+        };
+        assert.match(followupSample.subject, /^\[Test\].*Phone alert failed/);
+        assert.match(followupSample.body, /2 automatic retries/);
+        assert.equal(await phone.locator("[data-phone-failure-test]").isDisabled(), true);
+        assert.equal(await option(phone, followup).isChecked(), false);
+        await sentFollowup.locator("summary").click();
+        await option(phone, followup).check();
+        await phone.locator("[data-phone-failure-status]").filter({hasText:"Saved."}).waitFor();
+        await phone.locator("[data-phone-failure-hint]").filter({hasText:"Turn on email alerts"}).waitFor();
         await option(phone, "summary_email_failure_push").check();
         await phone.locator("[data-email-phone-hint]").filter({hasText:"Turn on email alerts"}).waitFor();
         await option(phone, "summary_failure_email").check();
@@ -205,6 +224,9 @@ const base = process.argv[2];
         await refresh(desktop);
         await desktop.locator('[data-notification-preference="summary_failure_email"]:checked').waitFor();
         await desktop.locator('[data-notification-preference="summary_email_failure_push"]:checked').waitFor();
+        await desktop.locator('[data-notification-preference="summary_phone_failure_email"]:checked').waitFor();
+        await phone.locator("[data-phone-failure-hint]").waitFor({state:"hidden"});
+        assert.ok(await phone.locator(".phone-failure-email").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
         assert.ok(await phone.locator(".summary-email-phone").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
         const retryCount = page => page.locator("[data-email-retry-count]");
         const retryMinutes = page => page.locator("[data-email-retry-minutes]");
@@ -280,6 +302,8 @@ const base = process.argv[2];
         await saved(desktop);
         await refresh(phone);
         await phone.locator("[data-email-phone-hint]").filter({hasText:"Enable push"}).waitFor();
+        await phone.locator("[data-phone-failure-hint]").filter({hasText:"Enable push"}).waitFor();
+        assert.equal(await option(phone, followup).isChecked(), true);
         assert.equal(await phone.locator("[data-email-phone-test]").isDisabled(), true);
         await phone.locator("[data-email-phone-setup]").click();
         assert.ok(await phone.locator("[data-push-notifications-enable]").evaluate(el => el === document.activeElement));
@@ -332,7 +356,8 @@ const base = process.argv[2];
             {weekly_spending_schedule:{weekday:2,hour:18,timezone:"America/New_York"}},
             {weekly_spending_schedule:{weekday:2,hour:9,timezone:"America/New_York"}},
             {weekly_spending_schedule:{weekday:2,hour:9,timezone:"America/Chicago"}},
-            {preferences: {budget_alerts: true}}, {preferences: {summary_email_failure_push: true}},
+            {preferences: {budget_alerts: true}}, {preferences: {summary_phone_failure_email: true}},
+            {preferences: {summary_email_failure_push: true}},
             {preferences: {summary_failure_email: true}},
             {summary_failure_email_retry:{count:0,minutes:"increasing"}},
             {summary_failure_email_retry:{count:2,minutes:"increasing"}},
@@ -471,7 +496,7 @@ const base = process.argv[2];
         assert.equal(await option(phone,"daily_spending").isChecked(),true);
         assert.deepEqual(writes.slice(before).map(write => write.custom_summary.action),
             ["create","create","pause","resume","update","delete"]);
-        console.log(JSON.stringify({errors, sample, pushSample}));
+        console.log(JSON.stringify({errors, sample, pushSample, followupSample}));
     } finally {
         await browser.close();
     }

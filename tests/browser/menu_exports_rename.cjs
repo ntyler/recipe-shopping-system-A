@@ -1,6 +1,6 @@
-const {chromium} = require(process.argv[1]);
+const {chromium} = require(process.env.AI_PANTRY_BROWSER_GATE || './queued_playwright.cjs')(process.argv[1]);
 const assert = require("node:assert/strict");
-const {screens, archive, ...cookie} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const {screens, archive, numbered, ...cookie} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
 const base = process.argv[2];
 
 (async () => {
@@ -8,7 +8,7 @@ const base = process.argv[2];
     try {
         const page = await browser.newPage({viewport:{width:1366, height:850}});
         await page.context().addCookies([{...cookie, url:base}]);
-        const errors = [], edits = [];
+        const errors = [], edits = [], undos = [];
         page.on("pageerror", error => errors.push(error.message));
         page.on("console", message => {
             if (["error","warning"].includes(message.type()) && !message.text().includes("409"))
@@ -20,6 +20,8 @@ const base = process.argv[2];
                 return route.fulfill({contentType:"text/javascript", body:""});
             if (url.pathname === "/api/device-status") return route.fulfill({json:{ok:true}});
             if (request.method() === "PATCH") edits.push(request.postDataJSON());
+            if (url.pathname === "/api/menu-exports/undo-rename" && request.method() === "POST")
+                undos.push(request.postDataJSON());
             return route.continue();
         });
         const shot = async name => {
@@ -33,6 +35,8 @@ const base = process.argv[2];
         const name = dialog.getByRole("textbox", {name:"PDF name"});
         const save = dialog.getByRole("button", {name:"Save name"});
         const search = root.getByRole("searchbox");
+        const undo = root.getByRole("button", {name:"Undo last bulk rename"});
+        const restore = root.getByRole("dialog", {name:"Undo last bulk rename"});
         await page.goto(base + "/menus/exported-pdfs");
         assert.equal(page.url(), base + "/menus/exported-pdfs");
         assert.match(await page.title(), /Exported PDFs/);
@@ -70,6 +74,7 @@ const base = process.argv[2];
         await name.press("Enter");
         await dialog.waitFor({state:"hidden"});
         await root.getByText(/Renamed to .*Weekend Dinner.pdf/).waitFor();
+        assert.ok(await undo.isHidden());
         assert.equal(edits.length, 2);
         assert.equal(await search.inputValue(), "");
         assert.deepEqual(await cards.locator("h3").allTextContents(),
@@ -88,6 +93,108 @@ const base = process.argv[2];
         assert.equal(pdf.suggestedFilename(), "Weekend Dinner.pdf");
         await renamed.getByRole("button", {name:/Preview Weekend Dinner/}).click();
         await root.getByRole("dialog").locator('img[alt*="Page 1 of 2"]').first().waitFor();
+        await page.keyboard.press("Escape");
+        await search.fill("");
+
+        const batch = root.getByRole("button", {name:"Rename selected"});
+        const preview = root.getByRole("dialog", {name:"Rename 3 PDFs"});
+        const baseName = preview.getByRole("textbox", {name:"PDF name"});
+        const start = preview.getByRole("spinbutton", {name:"Start at"});
+        const names = preview.locator("li strong");
+        const apply = preview.getByRole("button", {name:"Save names"});
+        assert.ok(await batch.isDisabled());
+        await card("Summer Lunch").getByRole("checkbox").check();
+        assert.ok(await batch.isDisabled());
+        await card("Garden Brunch").getByRole("checkbox").check();
+        await card("Winter Supper").getByRole("checkbox").check();
+        await search.fill("Summer");
+        await batch.click();
+        await preview.getByText("Includes 2 PDFs hidden by filters.").waitFor();
+        await baseName.fill("Brunch.pdf");
+        assert.deepEqual(await names.allTextContents(), ["Brunch 01.pdf", "Brunch 02.pdf", "Brunch 03.pdf"]);
+        await start.fill("0");
+        await apply.click();
+        assert.ok(await start.evaluate(el => !el.validity.valid));
+        await preview.getByRole("button", {name:"Cancel"}).click();
+        assert.equal(edits.length, 2);
+        await search.fill("");
+        await cards.locator(".ml-preview:visible").nth(3).waitFor();
+        await batch.click();
+        assert.equal(await start.inputValue(), "1");
+        assert.equal(await baseName.inputValue(), "");
+        await baseName.fill("Weekend Menus");
+        await page.mouse.move(0, 0);
+        await shot("numbered");
+        for (const width of [320,390]) {
+            await page.setViewportSize({width, height:844});
+            for (const el of [root, batch, preview, apply, preview.locator("li").first()])
+                assert.ok(await el.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+        }
+        await shot("numbered-mobile");
+        await start.fill("7");
+        await preview.getByRole("button", {name:/Move up.*Garden Brunch/}).click();
+        assert.match(await preview.locator("li small").first().textContent(), /Garden Brunch/);
+        const filenames = ["Weekend Menus 07.pdf", "Weekend Menus 08.pdf", "Weekend Menus 09.pdf"];
+        assert.deepEqual(await names.allTextContents(), filenames);
+        await apply.click();
+        await root.getByText("Renamed 3 PDFs.").waitFor();
+        assert.ok(await undo.isVisible());
+        assert.equal(edits.length, 3);
+        assert.equal(edits[2].start, 7);
+        assert.equal(edits[2].sources.length, 3);
+        assert.equal(await root.locator(".ml-export-check input:checked").count(), 3);
+        await page.setViewportSize({width:1366, height:850});
+        assert.deepEqual(await cards.locator("h3").allTextContents(),
+            ["Weekend Dinner", "Weekend Menus 07", "Weekend Menus 08", "Weekend Menus 09"]);
+        await shot("numbered-library");
+        const [batchZip] = await Promise.all([page.waitForEvent("download"), root.getByRole("button", {name:"Download ZIP"}).click()]);
+        await batchZip.saveAs(numbered);
+        await page.reload();
+        await card("Weekend Menus 07").locator(".ml-preview").waitFor();
+        await search.fill("Weekend Menus");
+        assert.equal(await cards.count(), 3);
+        await card("Weekend Menus 08").getByRole("button", {name:/Rename PDF/}).click();
+        assert.equal(await name.inputValue(), "Weekend Menus 08");
+        assert.ok(await dialog.getByRole("spinbutton").isHidden());
+        await dialog.getByRole("button", {name:"Cancel"}).click();
+        await search.fill("Weekend Menus 08");
+        await card("Weekend Menus 08").getByRole("checkbox").check();
+        await undo.click();
+        await restore.getByText(/Includes 2 PDFs hidden by filters/).waitFor();
+        await restore.getByRole("button", {name:"Cancel"}).click();
+        assert.equal(undos.length, 0);
+        await search.fill("");
+        await cards.locator(".ml-preview:visible").nth(3).waitFor();
+        await page.mouse.move(0, 0);
+        await shot("undo-library");
+        await undo.click();
+        const previous = ["Garden Brunch", "Summer Lunch", "Winter Supper"];
+        assert.deepEqual(await restore.locator("li small").allTextContents(), filenames.map(n => n.slice(0, -4)));
+        assert.deepEqual(await restore.locator("li strong").allTextContents(), previous);
+        const confirm = restore.getByRole("button", {name:"Restore names"});
+        await shot("undo");
+        for (const width of [320, 390]) {
+            await page.setViewportSize({width, height:844});
+            for (const el of [root, restore, confirm, restore.locator("li").first()])
+                assert.ok(await el.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+        }
+        await shot("undo-mobile");
+        await confirm.click();
+        await root.getByText("Restored previous names for 3 PDFs.").waitFor();
+        assert.equal(undos.length, 1);
+        assert.deepEqual(Object.keys(undos[0]), ["id"]);
+        assert.ok(await undo.isHidden());
+        assert.ok(await card("Summer Lunch").getByRole("checkbox").isChecked());
+        assert.deepEqual(await cards.locator("h3").allTextContents(),
+            ["Garden Brunch", "Summer Lunch", "Weekend Dinner", "Winter Supper"]);
+        await page.setViewportSize({width:1366, height:850});
+        await shot("undo-restored");
+        await page.reload();
+        await card("Summer Lunch").locator(".ml-preview").waitFor();
+        assert.ok(await undo.isHidden());
+        const [original] = await Promise.all([page.waitForEvent("download"),
+            card("Summer Lunch").getByRole("link", {name:/Download Summer Lunch/}).click()]);
+        assert.equal(original.suggestedFilename(), "Summer_Lunch_menu.pdf");
         console.log(JSON.stringify({errors}));
     } finally {
         await browser.close();

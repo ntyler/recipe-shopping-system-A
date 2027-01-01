@@ -1,4 +1,4 @@
-const {chromium} = require(process.argv[1]);
+const {chromium} = require(process.env.AI_PANTRY_BROWSER_GATE || './queued_playwright.cjs')(process.argv[1]);
 const assert = require("node:assert/strict");
 const cookie = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
 const base = process.argv[2];
@@ -91,6 +91,20 @@ const filtered = all + "&type=recipes";
         }
         assert.match(await suggestion(0).getAttribute("aria-description"),/In meal plan · Today · Breakfast \+1\smore/);
         assert.match(await suggestion(1).locator(".app-search-status").getAttribute("title"),/In cart/);
+        // Wrap to the last option, then scroll back up past the Favorites toolbar.
+        await page.setViewportSize({width:568,height:320});
+        const count = await suggestions.count();
+        for (let i=count-1; i>=0; i--) {
+            await input.press("ArrowUp");
+            assert.ok(await suggestions.nth(i).evaluate(row=>{
+                const menu=row.closest("[data-global-search-dropdown]");
+                const toolbar=menu.querySelector(".app-global-search-scope-toolbar");
+                const box=row.getBoundingClientRect();
+                return row.getAttribute("aria-selected")==="true" &&
+                    box.top>=toolbar.getBoundingClientRect().bottom-1 &&
+                    box.bottom<=menu.getBoundingClientRect().bottom+1;
+            }), "Selected option stays fully visible below Favorites");
+        }
         for (const width of [1366,1920,768,320,375,430,390]) {
             await page.setViewportSize({width,height:width>1099?920:844});
             for (const theme of ["light","dark"]) {

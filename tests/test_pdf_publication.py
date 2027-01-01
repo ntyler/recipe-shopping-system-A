@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 from flask import session
-from browser_queue import browser_slot
+from browser_queue import browser_scenario
 from PushShoppingList.services import pdf_publication_service as publication
 import test_pdf_health as checks
 from test_recipe_pdf_durability import one_page_text_pdf
@@ -793,7 +793,7 @@ def test_missing_pdf_offers_creation_without_publishing(monkeypatch, tmp_path):
 
 
 @pytest.mark.skipif(os.getenv("AI_PANTRY_TEST_PDF") != "1", reason="Requires the Chrome PDF renderer")
-@browser_slot()
+@browser_scenario()
 def test_print_saved_layout(monkeypatch, tmp_path, rules_app):
     from PushShoppingList.services.recipe_preview_service import render_saved_recipe_pdf
     from pypdf import PdfReader

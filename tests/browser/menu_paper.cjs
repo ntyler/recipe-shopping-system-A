@@ -1,4 +1,4 @@
-const {chromium} = require(process.argv[2]);
+const {chromium} = require('./queued_playwright.cjs')(process.argv[2]);
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const assets = path.resolve(__dirname, "../../PushShoppingList/static");

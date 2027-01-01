@@ -12,7 +12,7 @@ from PIL import Image
 import pytest
 from werkzeug.serving import make_server
 
-from browser_queue import browser_slot
+from browser_queue import browser_env, browser_scenario
 from PushShoppingList.services import recipe_master_image_service as images
 from PushShoppingList.services import recipe_master_data_service as md
 from test_ingredient_inline_editor import editor_app, tomato
@@ -29,7 +29,7 @@ def playwright_runtime():
     return node, module
 
 
-@browser_slot()
+@browser_scenario()
 def run_browser(editor_app, scenario, options, *, timeout=180):
     node, module = playwright_runtime()
     server = make_server("127.0.0.1", 0, editor_app, threaded=True)
@@ -38,6 +38,7 @@ def run_browser(editor_app, scenario, options, *, timeout=180):
     try:
         result = subprocess.run(
             [node, "-e", scenario, module, f"http://127.0.0.1:{server.server_port}"],
+            env=browser_env(),
             input=json.dumps(options), capture_output=True, text=True, encoding="utf-8", timeout=timeout,
         )
         assert result.returncode == 0, result.stdout + result.stderr

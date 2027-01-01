@@ -35,6 +35,11 @@
                 <button type="button" data-merge-selected="{{ url_for('static', filename='js/menu-export-merge.js') }}" aria-haspopup="dialog" disabled>
                     {{ icons.svg_icon("document") }} Merge PDFs
                 </button>
+                {% if rename_exports_url %}
+                <button type="button" data-rename-selected="{{ rename_exports_url }}" aria-haspopup="dialog" disabled>
+                    {{ icons.svg_icon("edit") }} Rename selected
+                </button>
+                {% endif %}
                 <button type="button" data-delete-selected aria-label="Delete selected" title="Delete selected" aria-haspopup="dialog" disabled>
                     {{ icons.svg_icon("trash") }} <span>Delete selected</span>
                 </button>
@@ -42,7 +47,16 @@
             <span role="status" data-download-status></span>
         </div>
     </div>
-    <div class="ml-line ml-sub"><strong role="status"></strong><button hidden type="button" data-clear>Clear filters</button></div>
+    <div class="ml-line ml-sub">
+        <strong role="status"></strong>
+        <button hidden type="button" data-clear>Clear filters</button>
+        <button hidden type="button" data-undo-rename aria-haspopup="dialog">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9 4 4 9l5 5M4 9h10a6 6 0 0 1 0 12h-3"/>
+            </svg>
+            Undo last bulk rename
+        </button>
+    </div>
     <div class="ml-books menu-stream" aria-busy="true"></div>
     <div class="ml-message" role="status"><p>Loading exported PDFs…</p><button type="button" hidden>Try again</button></div>
     <template class="ml-template">
@@ -76,8 +90,20 @@
             <button type="button" data-close aria-label="Close">{{ icons.svg_icon("x") }}</button>
         </div>
         <form>
-            <label for="renamePdfName">PDF name</label>
-            <input type="text" id="renamePdfName" name="name" maxlength="104" autocomplete="off" required autofocus>
+            <div class="ml-rename-fields">
+                <label for="renamePdfName">PDF name
+                    <input type="text" id="renamePdfName" name="name" placeholder="e.g. Weekend menus" maxlength="104" autocomplete="off" required autofocus>
+                </label>
+                <label hidden>Start at
+                    <input type="number" data-number-start min="1" max="999999" value="1" step="1" inputmode="numeric" required disabled>
+                </label>
+            </div>
+            <div class="ml-rename-preview" hidden>
+                <div class="ml-line"><strong>Preview</strong><span>Use the arrows to reorder</span></div>
+                <p data-rename-hidden hidden></p>
+                <ol data-rename-order aria-label="New PDF filenames"></ol>
+                <p role="status" data-rename-status></p>
+            </div>
             <p id="renamePdfNote">The new name will appear in your library and future downloads. Your menus stay the same.</p>
             <p role="alert" hidden></p>
             <div class="ml-links">
@@ -86,6 +112,21 @@
             </div>
         </form>
     </dialog>
+    <dialog data-dialog="undo-rename" aria-labelledby="undoRenameTitle" aria-describedby="undoRenameNote">
+        <div class="ml-line">
+            <h3 id="undoRenameTitle">Undo last bulk rename</h3>
+            <button type="button" data-close aria-label="Close">{{ icons.svg_icon("x") }}</button>
+        </div>
+        <p id="undoRenameNote"></p>
+        <div class="ml-rename-preview">
+            <ol data-undo-order aria-label="Current and previous PDF names"></ol>
+        </div>
+        <p role="alert" hidden></p>
+        <div class="ml-links">
+            <button type="button" data-close>Cancel</button>
+            <button type="button" data-restore-names class="ml-main">Restore names</button>
+        </div>
+    </dialog>
     <dialog data-dialog="merge-pdfs" aria-labelledby="mergePdfsTitle" aria-describedby="mergePdfsNote">
         <div class="ml-line">
             <h3 id="mergePdfsTitle">Merge PDFs</h3>
@@ -93,9 +134,9 @@
         </div>
         <p id="mergePdfsNote">All pages will be combined in the order below. The original PDFs will stay in your library.</p>
         <ol data-merge-order aria-label="PDF order"></ol>
-        <template data-merge-row>
+        <template data-order-row>
             <li>
-                <div class="ml-merge-file">
+                <div class="ml-order-file">
                     <strong></strong>
                     <small></small>
                 </div>

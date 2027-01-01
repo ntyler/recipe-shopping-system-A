@@ -1,6 +1,6 @@
 const fs=require("node:fs");
 const assert=require("node:assert/strict");
-const {chromium}=require(process.argv[1]);
+const {chromium}=require(process.env.AI_PANTRY_BROWSER_GATE || './queued_playwright.cjs')(process.argv[1]);
 const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,exception,completion,focused,keep,excerpt,expansion,related,passages,evidenceBatch,attachAll}=JSON.parse(fs.readFileSync(0,"utf8"));
 (async()=>{
     const browser=await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});

@@ -78,7 +78,8 @@ def read_original(record, number=1):
     if record.get("pasted_text") and not record.get("stored_path"):
         return record["pasted_text"].encode()
     file = pantry.receipt_file_for_record(_parts(record)[number-1])
-    if not file or file.stat().st_size > pantry_receipts.FILE_LIMIT:
+    limit = pantry_receipts.BATCH_LIMIT if record.get("photo_pdf") else pantry_receipts.FILE_LIMIT
+    if not file or file.stat().st_size > limit:
         raise FileNotFoundError
     return file.read_bytes()
 
@@ -143,7 +144,7 @@ def _forget(record):
     if record.get("photo_rows"):
         record["review_photo_count"] = len(record["photos"])
     for field in ("stored_path", "original_filename", "pasted_text", "text_excerpt",
-                  "photos", "cloud_id", "cloud_parts", "original_bytes"):
+                  "photos", "cloud_id", "cloud_parts", "original_bytes", "photo_pdf", "pdf_pending"):
         record.pop(field, None)
 
 
@@ -219,8 +220,64 @@ def move(history, record, target):
         finish_cleanup(history, record)
         raise StorageError("Move failed. The original is still in its previous location.") from None
     record["remove_copies"] = original
+    _queue_pdf(record)
     pantry.save_receipt_history(history)
     finish_cleanup(history, record)
+    _try_pdf(history, record)
+
+
+def _queue_pdf(record):
+    """Only newly completed cloud imports or explicit moves are eligible."""
+    if (location(record) == "cloud" and record.get("status") in ("added", "completed", "saved", "committed")
+            and len(_parts(record)) > 1 and record.get("checkout", {}).get("photo_digests")):
+        record["pdf_pending"] = True
+    else:
+        record.pop("pdf_pending", None)
+
+
+def _try_pdf(history, record):
+    """Publish a verified replacement before scheduling deletion of unshared originals."""
+    if not record.get("pdf_pending") or record.get("remove_copies") or location(record) != "cloud":
+        return
+    try:
+        from . import receipt_pdf
+        vault = r2.Vault(_owner(), record["cloud_id"])
+        files = (read_original(record, n) for n in range(1, len(_parts(record)) + 1))
+        data, manifest = receipt_pdf.build(files, record.get("photo_pdf"), record["checkout"]["photo_digests"])
+        parts, writes = cloud.plan(history, vault, uuid.uuid4().hex, [data])
+    except Exception:
+        # Image decoders, the PDF renderer and the vault can fail independently.
+        # Keep the original source references and the persisted retry request.
+        return
+    old = _copies(record)
+    if writes:
+        record["remove_copies"] = cloud.removal(vault.identity, writes)
+        pantry.save_receipt_history(history)
+        try:
+            for address, content in writes.items():
+                vault.write(*address, content)  # Includes authenticated read-back and byte comparison.
+        except StorageError:
+            finish_cleanup(history, record)
+            return
+    record.update(photo_pdf=manifest, original_filename="Receipt.pdf", cloud_parts=parts,
+                  original_bytes=len(data), remove_copies=old)
+    record.pop("photos", None)
+    record.pop("pdf_pending", None)
+    # An earlier download is still a duplicate even after the next extension.
+    record.setdefault("receipt_pdf_digests", []).append(manifest["digest"])
+    pantry.save_receipt_history(history)
+    finish_cleanup(history, record)
+
+
+def save_approved(history, record):
+    """Commit the purchase first. A conversion retry never touches Pantry."""
+    _queue_pdf(record)
+    pantry.save_receipt_history(history)
+    try:
+        finish_cleanup(history, record)
+        _try_pdf(history, record)
+    except StorageError:
+        pass  # Persisted cleanup and conversion requests are retried by the monitor.
 
 
 def _attach_photos(draft, record, combined, prepend):
@@ -229,7 +286,11 @@ def _attach_photos(draft, record, combined, prepend):
     photos = []
     for source in (first, second):
         if source.get("photos"):
-            photos.extend(source["photos"])
+            offset = len(photos)
+            for photo in source["photos"]:
+                if "upload_number" in photo:
+                    photo = dict(photo, upload_number=offset + photo["upload_number"])
+                photos.append(photo)
         else:
             part = {"filename": filename(source, 1)}
             if source.get("stored_path"):
@@ -340,11 +401,7 @@ def finalize(history, record, *, credited=False):
             _forget(record)
         if record["status"] == "cancelled" and not record.get("added_count") and not credited:
             record.pop("checkout", None)
-    pantry.save_receipt_history(history)
-    try:
-        finish_cleanup(history, record)
-    except StorageError:
-        pass  # The inventory change is committed. Report queued cleanup in Settings.
+    save_approved(history, record)
 
 
 def _deadline(record, lifetime):
@@ -430,6 +487,8 @@ def cleanup_due(history, now=None):
             finish_cleanup(history, record)
             if expired(record, settings["days"], now, settings["pending_hours"]):
                 discard(history, record)
+            elif record.get("pdf_pending"):
+                _try_pdf(history, record)
         except StorageError:
             continue
     _cleanup_staging(history, now, settings["pending_hours"])
@@ -453,7 +512,9 @@ def overview(history):
         rows.append(dict(id=rec["receipt_id"], store=view.get("store_name") or "Receipt",
                          created=rec.get("created_at", ""), date=view.get("purchase_date"),
                          status=rec.get("status"), photos=view["photo_count"], location=where,
-                         bytes=size(rec) if where else 0, cleanup=bool(rec.get("remove_copies")),
+                         bytes=size(rec) if where else 0, cleanup=bool(rec.get("remove_copies") or rec.get("pdf_pending")),
+                         pdf_pending=bool(rec.get("pdf_pending")),
+                         pdf_pages=(rec.get("photo_pdf") or {}).get("pages") if not rec.get("photos") else None,
                          shared=rec["receipt_id"] in shared, review_expires_at=deadline.isoformat() if deadline else None))
     return dict(settings=settings, cloud_ready=bool(r2.config()), cloud_bytes=cloud_bytes,
                 cloud_originals=cloud_originals, revision=revision(history),

@@ -128,6 +128,11 @@ def validate(raw, resolve):
         else:
             raise ValueError("Choose at least one day for " + row["label"] + ".")
         row["target"] = resolve(raw_row.get("target"))
+        if raw_row.get("detected"):
+            key = raw_row["detected"]
+            if not isinstance(key, str) or len(key) != 32:
+                raise ValueError("Review the suggested service again.")
+            row["detected"] = key
         rules.append(row)
     _conflicts(rules)
     return dict(zone=tz.key, rules=rules, fallback=resolve(raw.get("fallback")))

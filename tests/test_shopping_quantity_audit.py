@@ -131,7 +131,7 @@ def check(name, display, *parts):
 @pytest.mark.parametrize("name,saved,parts,kind,term", [
     ("cilantro", "7 bunches", [("5.875 cups", "chopped"), ("10 tbsp", "chopped")], "purchase", "19½ oz"),
     ("ginger", "3 oz", [("10 tsp", "grated"), ("5 tbsp", "grated"), ("1 tbsp", "sliced")],
-     "conversion", "8⅓ tbsp grated"),
+     "purchase", "8⅓ tbsp grated"),
     ("ají amarillo pepper", "12", [("11 each", "seeded and sliced"), ("1 tbsp", "minced")],
      "purchase", "one extra"),
     ("ají amarillo pepper", "11", [("11 each", "seeded and sliced"), ("1 tbsp", "minced")],
@@ -150,6 +150,60 @@ def check(name, display, *parts):
 def test_preparation_arithmetic(name, saved, parts, kind, term):
     result = check(name, saved, *parts)
     assert result["kind"] == kind and term in result["reason"]
+
+
+@pytest.mark.parametrize("saved,kind", [
+    ("2 oz", "conversion"), ("2.5 oz", "conversion"), ("75 g", "purchase"),
+    ("3 oz", "purchase"), ("85 g", "purchase"), ("¼ lb", "purchase"),
+    ("5 oz", "conversion"), ("11 oz", "conversion"),
+])
+def test_ginger_shopping_range(saved, kind):
+    result = check("fresh ginger", saved, ("10 tsp", "grated, fresh"), ("5 tbsp", "finely grated"),
+                   ("1 tbsp", "thinly sliced, fresh"))
+    assert result["kind"] == kind
+    assert result["confidence"] == ("medium" if kind == "purchase" else "low")
+    totals = result["subtotals"]
+    assert totals["grated"] == dict(tbsp="8 1/3", prepared_g="50")
+    assert totals["sliced"] == dict(tbsp="1", prepared_g="14.25")
+    assert totals["root_oz"] == ["2.58", "2.95"] and totals["shopping_limit_oz"] == 4
+
+
+def test_ginger_losses_are_preparation_specific():
+    sliced = check("ginger", "2 oz", ("¼ cup", "sliced"))
+    assert sliced["subtotals"]["root_oz"] == ["2.16", "2.16"]
+    assert "grated" not in sliced["subtotals"] and "grater" not in sliced["reason"]
+    grated = check("Ginger", "1 oz", ("3 tbsp", "fresh, grated"))
+    assert grated["kind"] == "purchase" and grated["subtotals"]["root_oz"] == ["0.74", "0.87"]
+    assert check("ginger", "3 oz", ("3 oz", "fresh"))["kind"] == "exact"
+    assert check("Ginger", "3 oz", ("1 cup", "minced"))["kind"] == "conversion"
+    assert check("ginger", "3 oz", ("1 tbsp", "grated"), ("2 tsp", "ground"))["kind"] == "conversion"
+    assert check("ginger", "3 fl oz", ("6 tbsp", "grated"))["kind"] == "exact"
+
+
+def test_ginger_audit_preserves_manual_choice_and_raw_answer(cart, monkeypatch):
+    rows, body = cart
+    item, row = next(iter(rows.items()))
+    row.update(name="Ginger", primary=dict(status="manual", display="3 oz"), sources=[
+        dict(quantity="10 tsp", preparation="grated, fresh", label="Private title"),
+        dict(quantity="5 tbsp", preparation="grated"), dict(quantity="1 tbsp", preparation="thinly sliced")])
+    body.update(groups={item: [item]}, versions={item: row["quantity_version"]})
+    before = deepcopy(rows)
+
+    def answer(batch, *, meter, **kwargs):
+        meter.start(batch, "mock")
+        data, = batch
+        assert data["subtotals"]["root_oz"] == ["2.58", "2.95"]
+        assert "Private title" not in str(data) and "multiplicity" not in data
+        return [dict(id=data["id"], verdict="difference", reason="Incorrectly counted 16 tbsp.")]
+
+    monkeypatch.setattr(ai, "_request", answer)
+    for action in ("quick_review", "deep_suggest"):
+        result = est.handle("guest", dict(body, action=action))
+        checked = result["checks"][item]
+        assert checked["kind"] == "purchase" and checked["confidence"] == "medium"
+        assert checked["target"] == "3 oz" and "8⅓ tbsp grated" in checked["reason"]
+        assert not result["proposals"] and rows == before
+    assert checked["model"]["kind"] == "difference"
 
 
 def test_incompatible_measures_have_no_automatic_equivalence():

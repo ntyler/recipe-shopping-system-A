@@ -1,0 +1,95 @@
+const {chromium} = require(process.env.AI_PANTRY_BROWSER_GATE || './queued_playwright.cjs')(process.argv[1]);
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const origin = process.argv[2], {changedMenu,...cookie} = JSON.parse(fs.readFileSync(0,"utf8"));
+(async()=>{
+    const browser = await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
+    const context = await browser.newContext({viewport:{width:1440,height:960},timezoneId:"America/Indiana/Indianapolis",reducedMotion:"reduce"});
+    const page = await context.newPage();
+    const errors=[];
+    page.setDefaultTimeout(22000);
+    page.on("pageerror",e=>errors.push(e.message));
+    page.on("console",m=>{if(["warning","error"].includes(m.type()))errors.push(m.text()+" "+m.location().url);});
+    await page.context().addCookies([{...cookie,url:origin}]);
+    await page.context().route("**/*",route=>{
+        const {origin:site,pathname}=new URL(route.request().url());
+        if(site!==origin || pathname==="/static/js/firebase-auth.js") return route.fulfill({contentType:"text/javascript",body:""});
+        if(pathname==="/api/device-status") return route.fulfill({json:{ok:true}});
+        return route.continue();
+    });
+    const shot=async name=>{
+        if(process.env.RECIPE_SCREENSHOTS)await page.screenshot({path:process.env.RECIPE_SCREENSHOTS+"/smart-"+name+".png"});
+    };
+    const btn=(s,name)=>s.getByRole("button",{name,exact:true});
+    const menus=page.locator("[data-menus]");
+    const linked=page.locator("[data-linked-library]");
+    const schedule=page.locator("dialog.msch[open]:not(.msch-modal)");
+    const review=page.locator(".smart-review[open]");
+    const tile=name=>review.locator(".smart-row").filter({has:page.locator(".smart-name").getByText(name,{exact:true})});
+    try {
+        if(changedMenu) {
+            await page.goto(origin+"/menu-import/preview/"+changedMenu,{timeout:95000});
+            await page.getByRole("link",{name:"Review suggestions"}).click();
+            const lunch=tile("Lunch");
+            await lunch.getByText(/Replace Weekdays/).waitFor();
+            assert.equal(await lunch.getByLabel("Ends").inputValue(),"16:00");
+            await lunch.locator(".smart-previous input").check();
+            await shot("change");
+            await btn(review,"Apply reviewed (1)").click();
+            await schedule.locator(".smart-staged").first().waitFor();
+            await btn(schedule,"Save schedule").click();
+            await schedule.waitFor({state:"hidden"});
+            console.log(JSON.stringify({errors}));
+            return;
+        }
+        await page.goto(origin+"/menus",{timeout:95000});
+        await menus.locator(".smart-badge").first().waitFor();
+        await menus.locator(".ml-card").filter({hasText:"Harbor Kitchen"}).locator(".smart-badge").click();
+        await review.getByText(/Page 2/).waitFor();
+        assert.equal(await review.locator(".smart-row").count(),4);
+        await shot("review");
+        await btn(tile("Brunch"),"Add to draft").click();
+        await review.getByText(/Complete the days/).waitFor();
+        await btn(review,"Select complete hours").click();
+        await btn(review,"Apply reviewed (3)").click();
+        await schedule.locator(".smart-staged").first().waitFor();
+        await shot("week");
+        await btn(schedule,"Preview menu").click();
+        const preview=page.getByRole("dialog",{name:"Service preview"});
+        await preview.getByText("Roast tomato soup").waitFor();
+        assert.equal(await preview.getByText("Grilled trout").count(),0);
+        await btn(preview,"Close").click();
+        await btn(schedule,"Save schedule").click();
+        await schedule.waitFor({state:"hidden"});
+        await page.goto(origin+"/cookbooks#cookbooksCard/supper/menu",{timeout:95000});
+        await page.locator(".cb-menu").getByText("Roast tomato soup").first().waitFor();
+        await page.locator(".cb-menu").getByText("Iced tea").first().waitFor();
+        assert.equal(await page.locator(".cb-menu").getByText("Blueberry pancakes").count(),0);
+        await shot("restaurant");
+        await page.locator('[data-cb="linked"]').first().click();
+        await btn(linked,"Detect schedules").click();
+        await tile("Brunch").waitFor();
+        await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
+        await page.setViewportSize({width:390,height:844});
+        await shot("mobile");
+        assert.ok(await review.evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+        await btn(tile("Brunch"),"Dismiss").click();
+        await review.waitFor({state:"hidden"});
+        await btn(schedule,"Close schedule").click();
+        await btn(linked,"Manage schedule").click();
+        page.once("dialog",d=>d.accept());
+        await btn(schedule,"Undo suggested changes").click();
+        await schedule.waitFor({state:"hidden"});
+        await linked.locator(".smart-badge").first().waitFor();
+        await btn(linked,"Detect schedules").click();
+        await tile("Lunch").waitFor();
+        await shot("mobile-review");
+        await page.setViewportSize({width:1440,height:960});
+        await shot("dark");
+        console.log(JSON.stringify({errors}));
+    } catch(e) {
+        await shot("failure");
+        if(process.env.RECIPE_SCREENSHOTS)fs.writeFileSync(process.env.RECIPE_SCREENSHOTS+"/smart-error.txt",e.stack+"\n"+JSON.stringify(errors));
+        throw Error(e.stack+JSON.stringify(errors));
+    } finally {await browser.close();}
+})();

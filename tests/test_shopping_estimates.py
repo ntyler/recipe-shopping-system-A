@@ -202,12 +202,16 @@ def test_entire_quantity_review_browser(shop, staged, monkeypatch):
     """Verify exact amounts and protect manual decisions in both review modes."""
     from PushShoppingList.services import product_selection_service as products
     monkeypatch.setattr(products, "recipe_url_rows", lambda: [])
-    names = ["Salt", "Milk", "Butter", "Ginger"]
+    names = ["Salt", "Milk", "Butter", "Ginger", "Cilantro"]
     with shop.app.test_request_context("/"):
         session["user_id"] = "user-a"
         shopping.save_items(names)
-        items = [dict(id=n, name=n, quantity=q) for n, q in zip(names, ["1 tsp", "2 cups", "4 oz", "3 tbsp"])]
-        items[-1]["quantity_parts"] = [dict(ingredient="Ginger", quantity="3 tbsp", preparation="grated")]
+        items = [dict(id=n, name=n, quantity=q)
+                 for n, q in zip(names, ["1 tsp", "2 cups", "4 oz", "9 1/3 tbsp", "1 cup"])]
+        items[-2]["quantity_parts"] = [
+            dict(ingredient="Ginger", quantity="8 1/3 tbsp", preparation="grated, fresh"),
+            dict(ingredient="Ginger", quantity="1 tbsp", preparation="thinly sliced, fresh")]
+        items[-1]["quantity_parts"] = [dict(ingredient="Cilantro", quantity="1 cup", preparation="chopped")]
         source = dict(id="meal:1", recipe_name="Private recipe", recipe_url="https://example.org/sample",
                       servings=1, items=items)
         doc = dict(lists=[dict(id="current", name="Current", contributions=[source], checked={})])
@@ -215,9 +219,11 @@ def test_entire_quantity_review_browser(shop, staged, monkeypatch):
         rows = estimates._rows("current", plans.load_shopping_plans())
         milk = next(r for r in rows.values() if r["name"] == "Milk")
         ginger = next(r for r in rows.values() if r["name"] == "Ginger")
+        herb = next(r for r in rows.values() if r["name"] == "Cilantro")
         doc["quantity_decisions"] = {"current": {
             milk["quantity_id"]: estimates.decision(milk, estimates._manual(milk, "3 cups")),
-            ginger["quantity_id"]: estimates.decision(ginger, estimates._manual(ginger, "1 oz"))}}
+            ginger["quantity_id"]: estimates.decision(ginger, estimates._manual(ginger, "3 oz")),
+            herb["quantity_id"]: estimates.decision(herb, estimates._manual(herb, "2 bunches"))}}
         plans._save(doc)
         before = plans.load_shopping_plans()
     calls = []
@@ -234,7 +240,8 @@ def test_entire_quantity_review_browser(shop, staged, monkeypatch):
     result = run_browser(shop.app, f"require({json.dumps(str(script.resolve()))})",
                          dict(cookie=dict(name=cookie.key, value=cookie.value), estimates="entire"))
     assert result == {"errors": []}
-    assert len(calls) == 1 and len(calls[0]) == 4
+    assert len(calls) == 1 and len(calls[0]) == 5
+    assert next(p for p in calls[0] if p["ingredient"] == "Ginger")["subtotals"]["grated"]["prepared_g"] == "50"
     assert not staged
     with shop.app.test_request_context("/"):
         session["user_id"] = "user-a"

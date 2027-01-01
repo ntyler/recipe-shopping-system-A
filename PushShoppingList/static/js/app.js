@@ -4592,17 +4592,23 @@ function globalAppSearchCreateOption(form, result, query, index) {
     copy.className = "app-global-search-result-copy";
     const title = document.createElement("strong");
     title.append(globalAppSearchHighlightedTitle(result.title, query));
+    copy.append(title);
+
+    // Shortcut headings already identify the action. Keep the hints that add detail.
     const context = document.createElement("span");
     context.className = "app-global-search-result-context";
-    const resultType = document.createElement("span");
-    resultType.className = "app-global-search-result-type";
-    resultType.textContent = result.type || "Result";
-    context.append(resultType);
-    if (result.secondary) {
-        context.append(document.createTextNode(" • "));
+    if (!result.sourceNavLink && !result.isViewAll) {
+        const resultType = document.createElement("span");
+        resultType.className = "app-global-search-result-type";
+        resultType.textContent = result.type || "Result";
+        context.append(resultType);
+    }
+    const repeatsTitle = result.sourceNavLink && result.secondary === `Open ${result.title}`;
+    if (result.secondary && !repeatsTitle) {
+        if (context.children.length) context.append(document.createTextNode(" • "));
         context.append(globalAppSearchHighlightedTitle(result.secondary, query));
     }
-    copy.append(title, context);
+    if (context.textContent) copy.append(context);
     option.append(copy);
     return option;
 }

@@ -14,7 +14,7 @@ from bs4 import BeautifulSoup
 from flask import Flask
 import pytest
 
-from browser_queue import browser_slot
+from browser_queue import browser_scenario
 from PushShoppingList.routes.recipe_routes import recipe_bp
 from PushShoppingList.services import recipe_preview_service as preview
 
@@ -1018,7 +1018,7 @@ def test_pdf_executes_only_repository_renderer_with_authoritative_projection(rec
 
 @pytest.mark.skipif(os.getenv("AI_PANTRY_TEST_PDF") != "1", reason="Requires the Chrome PDF renderer")
 @pytest.mark.parametrize("combined,details", [(False, True), (False, False), (True, True), (True, False)])
-@browser_slot()
+@browser_scenario()
 def test_print_bundle_and_nutrition_fit_one_letter_page(recipe, monkeypatch, tmp_path, combined, details):
     from pypdf import PdfReader
 
@@ -1088,7 +1088,7 @@ def test_print_bundle_and_nutrition_fit_one_letter_page(recipe, monkeypatch, tmp
     (False, 2, "4cups", "2cups"), (True, 0.5, "1cup", "1/2cup"),
     (True, 1, "2cups", "1cup"), (True, 2, "4cups", "2cups"), (True, 3, "6cups", "3cups"),
 ])
-@browser_slot()
+@browser_scenario()
 def test_print_selected_bundle_title_and_scaled_components_once(
         recipe, monkeypatch, tmp_path, combined, scale, broth, cubes):
     from pypdf import PdfReader

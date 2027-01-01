@@ -110,13 +110,15 @@
         find("[data-count]").textContent = localCount + (state.cloud_originals ?? originals.length - localCount);
         find("[data-retry]").hidden = !pending.length;
         find("[data-pending]").hidden = !pending.length;
-        find("[data-pending]").textContent = "Cleanup pending for " + count(pending.length) + ". Check storage access and retry.";
+        find("[data-pending]").textContent = pending.some(r => r.pdf_pending)
+            ? "Receipt PDF creation is pending. Your source files are safe. The app will retry automatically."
+            : "Cleanup pending for " + count(pending.length) + ". Check storage access and retry.";
         form.elements.mode.value = settings.mode;
         form.elements.days.value = settings.days;
         form.elements.pending_hours.value = settings.pending_hours;
         find('[value="cloud"]').disabled = !cloudReady;
         find("[data-cloud-note]").textContent = cloudReady ?
-            "Encrypt originals before saving them in Cloudflare R2. Identical files use one copy in your account." :
+            "Receipt files are encrypted before upload to Cloudflare R2. Approved photo sets become one PDF. Uncertain overlaps stay on separate pages." :
             "Unavailable until the server administrator connects a private R2 bucket.";
         dirty();
         bulk.replaceChildren();
@@ -140,7 +142,9 @@
             const actions = document.createElement("div");
             actions.className = "rs-actions";
             const date = row.date || row.created.slice(0,10);
-            const status = ({cancelled:"Canceled",failed:"Failed",pending:"Pending review"})[row.status];
+            const status = row.pdf_pending ? "PDF pending" : row.pdf_pages
+                ? (row.pdf_pages === 1 ? "Receipt PDF" : row.pdf_pages + "-page PDF")
+                : ({cancelled:"Canceled",failed:"Failed",pending:"Pending review"})[row.status];
             label.append(make("strong", [row.store,date].filter(Boolean).join(" · ")),
                 make("span", [labels[row.location],row.photos ? row.photos+" photos" : "",bytes(row.bytes),
                     row.shared ? "File used by multiple entries" : "", status,
@@ -152,7 +156,7 @@
                 label.append(timer);
             }
             const url = "/pantry/receipts/"+encodeURIComponent(row.id)+"/file";
-            const view = make("a","View"), download = make("a",row.photos ? "Download ZIP" : "Download");
+            const view = make("a","View"), download = make("a",row.photos ? "Download ZIP" : row.pdf_pages ? "Download PDF" : "Download");
             view.href = url;
             view.target = "_blank";
             view.rel = "noopener noreferrer";

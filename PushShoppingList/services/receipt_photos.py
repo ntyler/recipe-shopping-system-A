@@ -81,10 +81,41 @@ def _assemble(record, omitted):
     ]
 
 
+def _ordered(photos, texts, digests):
+    """Use only an unambiguous chain of exact product overlaps to change batch order."""
+    lines = [[_identity(dict(raw_line=item["raw"], product_name=item["name"],
+                             quantity=item["quantity"], line_total=item["purchase_price"]))
+              for item in purchases.checkout(text)["items"]] for text in texts]
+    next_page, previous = {}, set()
+    for i, a in enumerate(lines):
+        for j, b in enumerate(lines):
+            if i == j:
+                continue
+            for n in range(min(len(a), len(b)) - 1, 1, -1):
+                if (len({row[1] for row in b[:n]}) >= 2
+                        and all(_same(x, y) for x, y in zip(a[-n:], b[:n]))):
+                    if i in next_page or j in previous:
+                        return photos, texts, digests
+                    next_page[i] = j
+                    previous.add(j)
+                    break
+    roots = set(range(len(photos))) - previous
+    if len(roots) == 1:
+        order = [roots.pop()]
+        while order[-1] in next_page:
+            order.append(next_page[order[-1]])
+        if len(order) == len(photos) and order != list(range(len(photos))):
+            # Preserve original attachment numbers for review links and ZIP downloads.
+            return ([dict(photos[i], upload_number=i+1) for i in order],
+                    [texts[i] for i in order], [digests[i] for i in order])
+    return photos, texts, digests
+
+
 def _combine(rid, photos, texts, digests, created_at):
-    combined = "\n".join(texts)
-    if len(combined) > receipts.TEXT_LIMIT:
+    if sum(map(len, texts)) + len(texts) - 1 > receipts.TEXT_LIMIT:
         raise ValueError("The combined receipt exceeds 100,000 characters.")
+    photos, texts, digests = _ordered(photos, texts, digests)
+    combined = "\n".join(texts)
     meta, transactions = {}, set()
     catalog = receipts.stores()
     for text in texts:
@@ -225,7 +256,9 @@ def review(record):
     if not record.get("photo_rows"):
         return None
     skipped = set(record["photo_skips"])
-    pages = [dict(number=i, rows=[], check=record["photo_checks"].get(str(i)))
+    photos = record.get("photos") or []
+    pages = [dict(number=photos[i-1].get("upload_number", i) if photos else i,
+                  rows=[], check=record["photo_checks"].get(str(i)))
              for i in range(1, record.get("review_photo_count", len(record.get("photos", [])))+1)]
     for index, row in enumerate(record["photo_rows"]):
         pages[row["photo_number"]-1]["rows"].append(dict(

@@ -1285,6 +1285,15 @@ def test_summary_email_failure_push():
 
 @account_bp.route("/account/notifications/summary-failure-email/test", methods=["POST"])
 def test_summary_failure_email():
+    return _test_failure_email(phone_failure=False)
+
+
+@account_bp.route("/account/notifications/summary-phone-failure-email/test", methods=["POST"])
+def test_phone_failure_email():
+    return _test_failure_email(phone_failure=True)
+
+
+def _test_failure_email(*, phone_failure):
     from PushShoppingList.services import email_service
 
     error = notification_account_error()
@@ -1299,7 +1308,7 @@ def test_summary_failure_email():
     if not accounts.can_receive_summary_email(user):
         return jsonify(success=False, errors=["Verify your account email before sending a test."]), 403, headers
 
-    result = email_service.send_summary_failure_test(user)
+    result = email_service.send_summary_failure_test(user, phone_failure=phone_failure)
     if result["ok"]:
         return jsonify(success=True, preview=result["preview"], retry_after=result["retry_after"]), 200, headers
     if result.get("configured") is False:
@@ -1311,8 +1320,8 @@ def test_summary_failure_email():
     if result.get("throttled"):
         return jsonify(success=False, errors=["A test was requested recently. Please wait before trying again."],
                        retry_after=wait), 429, headers
-    return jsonify(success=False, errors=["Couldn’t confirm the test email. Check your inbox before trying again."],
-                   retry_after=wait), 502, headers
+    error = result.get("error") or "Couldn’t confirm the test email. Check your inbox before trying again."
+    return jsonify(success=False, errors=[error], retry_after=wait), 502, headers
 
 
 @account_bp.route("/account/notifications/custom-test", methods=["POST"])

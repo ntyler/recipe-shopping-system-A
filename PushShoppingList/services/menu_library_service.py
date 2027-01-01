@@ -205,6 +205,14 @@ def library_projection(cookbook_id=None, *, available=False):
     items = defaultdict(list)
     for item in store["items"]:
         items[item.get("menu_id")].append(item)
+    from . import menu_service_hours as hours
+    groups = defaultdict(list)
+    grouped_items = defaultdict(list)
+    for item in store["items"]:
+        grouped_items[item.get("menu_section_id")].append(item)
+    for section in store["sections"]:
+        groups[section.get("menu_id")].append(dict(section, items=grouped_items[section.get("id")]))
+    menu_ids = {m["id"] for m in store["menus"] if m.get("id")}
     cards = []
     covers = {}
     stamp = None
@@ -267,8 +275,19 @@ def library_projection(cookbook_id=None, *, available=False):
             edit = url_for("menu_bp.cookbook_menu_builder_route", cookbook_id=book["id"], menu=mid)
         else:
             edit = url_for("menu_bp.menu_edit_route", menu_id=mid)
+        candidate, sections = hours.cookbook_source(book, dishes) if imported_book else (menu, groups[mid])
+        destinations = []
+        if dishes and not (imported_book and candidate["id"] in menu_ids):
+            for bid in members or [""]:
+                owner = books.get(bid, {})
+                assigned = restaurants.get(owner.get("restaurant_id"))
+                pending = hours.proposals(candidate, sections, restaurant, owner, assigned)
+                if pending:
+                    destinations.append(dict(book=bid, count=len(pending),
+                                             changed=any(p["previous"] is not None for p in pending)))
         cards.append({
             "id": key, "books": list(members.values()),
+            "suggestions": destinations, "scheduleMenu": "menu:" + candidate["id"],
             "activations": states.get(key, []),
             "restaurantId": menu.get("restaurant_id") or "",
             "cookbookId": menu.get("cookbook_id") or "",

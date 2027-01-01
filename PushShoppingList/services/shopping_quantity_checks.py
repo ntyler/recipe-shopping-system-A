@@ -6,6 +6,7 @@ import re
 
 from . import shopping_estimate_evidence as evidence
 from . import shopping_recipe_analysis as analysis
+from . import shopping_ginger_yields as ginger
 from . import shopping_totals as totals
 from . import shopping_weights as weights
 
@@ -164,12 +165,12 @@ def _result(kind, reason, rule=""):
     return dict(kind=kind, reason=reason, rule=rule)
 
 
-def _purchase(offer, wanted, rule, *, uncertain=False):
+def _purchase(offer, wanted, rule):
     amount = totals._parse(offer["entry"], "")
     if not amount:
         return None
     matched = _sum([("", *amount)]) == wanted
-    kind = "purchase" if matched and not uncertain else "conversion"
+    kind = "purchase" if matched else "conversion"
     return _result(kind, offer["explanation"], rule)
 
 
@@ -198,11 +199,12 @@ def _special(name, parts, wanted, target):
         cups = _cup_total(parts)
         if cups:
             return _purchase(analysis.cilantro_purchase(cups), wanted, "Assume 1 cup chopped per 3 oz bunch.")
-    if name in {"ginger", "fresh ginger"} and "mass" in wanted:
-        offer = analysis.ginger_purchase(parts)
-        if offer:
-            return _purchase(offer, wanted, "Uncertain root yield. Grated and sliced have different yields. "
-                             "Conservative allowance of 1.25 oz per tbsp grated and 0.5 oz per tbsp sliced.", uncertain=True)
+    if name in {"ginger", "fresh ginger"} and set(wanted) == {"mass"}:
+        estimate = ginger.estimate(parts)
+        if estimate:
+            return estimate.check(wanted["mass"])
+        if any(weights.measure(unit)[0] == "volume" for _, _, unit in parts):
+            return _result("conversion", "Confirm how the fresh ginger is prepared before estimating root weight.")
     if name.endswith(" pepper"):
         offer = evidence._peppers(parts)
         if offer:

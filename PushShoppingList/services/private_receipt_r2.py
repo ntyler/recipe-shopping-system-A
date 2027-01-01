@@ -10,7 +10,9 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from dotenv import dotenv_values
 
 CONFIG_PATH = Path(__file__).resolve().parents[2] / ".env.receipts"
-LIMIT = 10 * 1024 * 1024
+# A generated PDF can contain the full photo batch. Individual uploads are
+# still checked against the smaller FILE_LIMIT before reaching the vault.
+LIMIT = 40 * 1024 * 1024
 ERROR = "Private cloud storage is unavailable. Check the receipt bucket settings and try again."
 
 

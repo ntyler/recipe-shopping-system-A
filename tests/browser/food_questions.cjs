@@ -1,4 +1,4 @@
-const {chromium,webkit,devices} = require(process.argv[1]);
+const {chromium,webkit,devices} = require(process.env.AI_PANTRY_BROWSER_GATE || './queued_playwright.cjs')(process.argv[1]);
 const assert = require('node:assert/strict');
 const base = process.argv[2];
 const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));

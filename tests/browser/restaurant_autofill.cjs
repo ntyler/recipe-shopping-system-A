@@ -1,5 +1,5 @@
 // Isolated server uses fixture HTML and a stub for vision only. Never change the OS clipboard.
-const {chromium} = require(process.argv[1]);
+const {chromium} = require(process.env.AI_PANTRY_BROWSER_GATE || './queued_playwright.cjs')(process.argv[1]);
 const fs = require("node:fs");
 const assert = require("node:assert/strict");
 const {cookie, cookbooks} = JSON.parse(fs.readFileSync(0, "utf8"));

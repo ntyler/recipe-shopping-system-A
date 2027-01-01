@@ -116,8 +116,12 @@ def test_sidebar_has_exact_group_order_and_one_import_destination():
     assert "Price Comparison" not in navigation
     assert 'href="{{ url_for(\'pantry_bp.pantry_coming_soon_route\') }}"' in navigation
 
-    create_heading = import_workspace.index('id="createRecipesImportHeading"')
-    menu_heading = import_workspace.index('id="createMenusImportHeading"')
+    # The Import page and its source picker share the same methods with distinct heading IDs.
+    assert 'import_methods("create")' in import_workspace
+    assert 'import_methods("pick")' in import_workspace
+    methods = import_workspace.split("{% macro import_methods(prefix) %}", 1)[1].split("{% endmacro %}", 1)[0]
+    create_heading = methods.index('id="{{ prefix }}RecipesImportHeading"')
+    menu_heading = methods.index('id="{{ prefix }}MenusImportHeading"')
     assert create_heading < menu_heading
     for page_target in (
         "recipeUrlsPage",
@@ -127,8 +131,8 @@ def test_sidebar_has_exact_group_order_and_one_import_destination():
         "menuUrlPage",
         "menuDocumentPage",
     ):
-        assert f'import_link("{page_target}"' in import_workspace
-    assert "Scan Barcode" not in import_workspace[create_heading:menu_heading + 1000]
+        assert f'import_link("{page_target}"' in methods
+    assert "Scan Barcode" not in methods
 
 
 def test_sidebar_navigation_uses_exact_lucide_outline_icon_mappings_only():

@@ -1,5 +1,5 @@
 // Run via pytest -s tests/benchmark_shopping.py::test_fresh_recipe_preview.
-const {chromium} = require(process.argv[2]);
+const {chromium} = require('./queued_playwright.cjs')(process.argv[2]);
 const assert = require('node:assert/strict');
 const base = process.argv[3];
 const {cookie, url, count} = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));

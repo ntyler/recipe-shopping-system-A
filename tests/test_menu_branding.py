@@ -8,7 +8,7 @@ import pytest
 from bs4 import BeautifulSoup
 from PIL import Image
 
-from browser_queue import browser_slot
+from browser_queue import browser_env, browser_scenario
 from PushShoppingList.services import menu_studio_service as studio, menu_studio_sources as sources
 from PushShoppingList.services import menu_brand_service as branding, menu_identity as identity
 from PushShoppingList.services import menu_pdf_service as pdf
@@ -100,10 +100,10 @@ def test_exact_custom_print_size_and_old_default(monkeypatch):
     assert options["print_options"]["paperHeight"] == 8.25
 
 
-@browser_slot()
+@browser_scenario()
 def test_branded_preview_and_print_pagination():
     from test_ingredient_image_lightbox import playwright_runtime
 
     node, module = playwright_runtime()
     script = Path(__file__).with_name("browser") / "menu_paper.cjs"
-    subprocess.run([node, str(script), module], check=True, timeout=180)
+    subprocess.run([node, str(script), module], check=True, timeout=180, env=browser_env())

@@ -10,6 +10,7 @@ window.createMenuTimeline = function createMenuTimeline(root, view, covers, life
         design:"Redesigned",merge:"Merged",backup:"Backup",restore:"Restored",ai:"AI refinement",pdf:"PDF exported",
         activated:"Activated",deactivated:"Deactivated",scheduled:"Scheduled",cancelled:"Schedule cancelled",
         schedule_created:"Schedule created",schedule_updated:"Schedule updated",automatic:"Automatic activation",
+        suggestions_applied:"Suggested hours applied",undo_suggestions:"Previous schedule restored",
         service_end:"Service ended",synced:"Auto-synced",override:"Temporary override",end_override:"Override ended",
         pause:"Schedule paused",resume:"Schedule resumed",remove:"Schedule removed"};
     const kinds = {added:"Added",removed:"Removed",increase:"Price up",decrease:"Price down",price:"Price",

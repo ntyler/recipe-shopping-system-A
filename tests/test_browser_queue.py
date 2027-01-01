@@ -3,14 +3,18 @@
 from contextlib import ExitStack
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import sys
+import threading
 import time
 from types import SimpleNamespace
 
 import pytest
 
 import browser_queue as queue
+import run_queue
 
 
 # Use independent interpreters, as in two terminals or pytest workers.
@@ -107,6 +111,8 @@ def test_larger_limit_does_not_bypass_existing_job(launch):
 def test_shared_runner_waits_before_startup_and_releases_after_timeout(tmp_path, monkeypatch, launch):
     import test_ingredient_image_lightbox as runner
 
+    # Exercise the standalone runner, outside a pytest case's shared reservation.
+    monkeypatch.setattr(queue, "_test_reservation", None)
     directory = tmp_path / "queue"
     monkeypatch.setattr(queue, "_queue_dir", lambda: directory)
     monkeypatch.delenv(queue.LIMIT_ENV, raising=False)
@@ -128,10 +134,11 @@ def test_shared_runner_waits_before_startup_and_releases_after_timeout(tmp_path,
     def run(*args, **kwargs):
         events.append("browser")
         assert kwargs["timeout"] == 17
+        assert kwargs["env"][queue.PARENT_ENV] == str(os.getpid())
         raise subprocess.TimeoutExpired("browser", 17)
 
     # Exercise real test server startup without launching an actual browser.
-    monkeypatch.setattr(queue, "time", SimpleNamespace(sleep=on_wait))
+    monkeypatch.setattr(run_queue, "time", SimpleNamespace(sleep=on_wait))
     monkeypatch.setattr(runner, "make_server", start_server)
     monkeypatch.setattr(runner, "playwright_runtime", lambda: ("node", "playwright"))
     monkeypatch.setattr(runner, "subprocess", SimpleNamespace(run=run))
@@ -151,7 +158,7 @@ def test_failure_and_cancelled_waiter_release_tickets(tmp_path, monkeypatch):
     with pytest.raises(subprocess.TimeoutExpired):
         with queue.browser_slot():
             with monkeypatch.context() as patch:
-                patch.setattr(queue.time, "sleep", cancel)
+                patch.setattr(run_queue.time, "sleep", cancel)
                 with pytest.raises(KeyboardInterrupt), queue.browser_slot():
                     pytest.fail("Waiting browser started early")
             assert len(list(tmp_path.glob("*.ticket"))) == 1
@@ -164,3 +171,129 @@ def test_invalid_limit_never_launches_a_browser(monkeypatch, value):
     monkeypatch.setenv(queue.LIMIT_ENV, value)
     with pytest.raises(ValueError, match=queue.LIMIT_ENV), queue.browser_slot():
         pytest.fail("Invalid capacity was accepted")
+
+
+def test_private_temp_cannot_split_the_queue(monkeypatch, tmp_path):
+    original = queue._queue_dir()
+    monkeypatch.setenv("TEMP", str(tmp_path))
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    monkeypatch.setattr(run_queue.tempfile, "tempdir", str(tmp_path))
+    assert queue._queue_dir() == original
+
+
+def test_status_omits_parameters_and_preserves_older_tickets(tmp_path, monkeypatch):
+    monkeypatch.setattr(queue, "_queue_dir", lambda: tmp_path)
+    monkeypatch.setenv("PYTEST_CURRENT_TEST", "tests/test_preview.py::test_print[private] (call)")
+    with queue.browser_slot():
+        legacy = tmp_path / "00000000000000000002-1.ticket"
+        legacy.touch()
+        assert queue.queue_status() == [
+            {"ticket": 1, "pid": os.getpid(), "state": "running",
+             "test": "tests/test_preview.py::test_print"},
+            {"ticket": 2, "state": "legacy"},
+        ]
+        assert legacy.exists()
+
+
+def test_server_thread_and_browser_share_one_case(tmp_path, monkeypatch, browser_reservation):
+    from PushShoppingList.services import recipe_extract_service as extract
+
+    monkeypatch.setattr(queue, "_queue_dir", lambda: tmp_path)
+    calls = []
+
+    def fake_driver(options):
+        calls.append(queue.queue_status())
+
+    monkeypatch.setattr(extract, "create_selenium_managed_chrome_driver", fake_driver)
+    assert not browser_reservation.reserved
+    # Simulate a Flask endpoint invoked with no Playwright client.
+    extract.create_headless_chrome_driver(prefer_undetected=False)
+    assert browser_reservation.reserved
+    with queue.browser_scenario():
+        worker = threading.Thread(target=extract.create_headless_chrome_driver,
+                                  kwargs={"prefer_undetected": False})
+        worker.start()
+        worker.join(timeout=10)
+    assert not worker.is_alive()
+    assert len(calls) == 2 and calls[0] == calls[1]
+    assert len(calls[0]) == 1 and calls[0][0]["state"] == "running"
+
+
+def test_direct_node_joins_python_queue_once(tmp_path, launch, monkeypatch):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node required")
+    # Run the real Node gate with a tiny fake module and a private queue.
+    tests = Path(__file__).resolve().parent
+    folder = tmp_path / "browser"
+    folder.mkdir()
+    shutil.copy(tests / "browser" / "queued_playwright.cjs", folder)
+    (tmp_path / "browser_queue.py").write_text(
+        f"import sys\nsys.path.insert(0, {str(tests)!r})\n"
+        "import browser_queue as q\nfrom pathlib import Path\n"
+        "q._queue_dir = lambda: Path(__file__).parent / 'queue'\n"
+        "sys.exit(q.main(sys.argv[1:]))\n"
+    )
+    scenario = folder / "example.cjs"
+    scenario.write_text(
+        "const fs = require('./queued_playwright.cjs')(process.argv[1]);\n"
+        "console.log(fs.readFileSync(0, 'utf8')); process.exitCode = 7;\n"
+    )
+    monkeypatch.setattr(queue, "_queue_dir", lambda: tmp_path / "queue")
+    monkeypatch.setenv(queue.PARENT_ENV, "999999999")  # stale inherited marker
+    monkeypatch.delenv(queue.LIMIT_ENV, raising=False)
+    first, release, _ = launch("pytest")
+    first("started")
+    with subprocess.Popen([node, str(scenario), "node:fs"], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as child:
+        try:
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline and child.poll() is None:
+                rows = queue.queue_status()
+                if len(rows) == 2 and rows[1].get("state") == "waiting":
+                    break
+                time.sleep(0.05)
+            assert [r["state"] for r in rows] == ["running", "waiting"]
+            assert rows[1]["test"] == "example.cjs"
+        finally:
+            release()
+        out, err = child.communicate("input survives the wait", timeout=30)
+        assert child.returncode == 7, err
+        assert out.strip() == "input survives the wait"
+    assert not queue.queue_status()
+
+
+def test_one_off_command_returns_its_exit_code_and_cleans_up(tmp_path, monkeypatch):
+    monkeypatch.setattr(queue, "_queue_dir", lambda: tmp_path)
+    monkeypatch.setattr(queue, "_test_reservation", None)
+    result = queue.run_browser_command(
+        [sys.executable, "-c", "import os,sys; print(os.environ['AI_PANTRY_BROWSER_QUEUE_PARENT']); sys.exit(3)"],
+        text=True, capture_output=True, timeout=20,
+    )
+    assert int(result.stdout) == os.getpid()
+    assert result.returncode == 3
+    assert not queue.queue_status()
+
+
+def test_repository_browser_launchers_use_the_queue():
+    """Catch new direct Playwright imports and inline browser subprocesses."""
+    root = Path(__file__).resolve().parents[1]
+    launch = re.compile(r"\.(?:launch|launchPersistentContext|launch_persistent_context)\s*\(")
+    bypass = []
+    for directory in ("tests", "scripts", "tools"):
+        for path in (root / directory).rglob("*"):
+            if path.suffix not in {".cjs", ".mjs", ".js", ".py"} or "node_modules" in path.parts:
+                continue
+            source = path.read_text(encoding="utf-8-sig")
+            if path.suffix == ".py":
+                if not (launch.search(source) or "AI_PANTRY_PLAYWRIGHT_MODULE" in source
+                        or re.search(r"webdriver\.(?:Chrome|Edge|Firefox)\s*\(", source)):
+                    continue
+                if "run_browser_command(" in source or "@browser_scenario()" in source:
+                    continue
+                if "run_browser(" in source and "subprocess.run(" not in source:
+                    continue
+            elif not launch.search(source) or "queued_playwright.cjs" in source:
+                continue
+            bypass.append(str(path.relative_to(root)))
+    assert not bypass, f"Use the queued browser helpers in {bypass}"

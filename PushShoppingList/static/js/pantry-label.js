@@ -65,12 +65,9 @@ window.pantryLabel = (() => {
     }
 
     const stampLabels = {use_by:'Use by',best_by:'Best by',expires:'Expires'};
-    function formatStamp({kind,date}) {
-        return stampLabels[kind]+' '+new Date(date+'T00:00:00Z')
-            .toLocaleDateString('en-US',{dateStyle:'long',timeZone:'UTC'});
-    }
-    // English speech recognition can return "March 21st, 2030" or spell out
-    // both the day and year. Parse only a complete date, never relative text.
+    const longDate = date => new Date(date+'T00:00:00Z').toLocaleDateString('en-US',{dateStyle:'long',timeZone:'UTC'});
+    const formatStamp = ({kind,date}) => stampLabels[kind]+' '+longDate(date);
+    // English speech recognition can return digits or spell out the numbers.
     const months = new Map([['sept',9]]);
     'january february march april may june july august september october november december'.split(' ')
         .forEach((name,i)=>months.set(name,i+1).set(name.slice(0,3),i+1));
@@ -97,7 +94,8 @@ window.pantryLabel = (() => {
         const match = /^(?:please )?add(?: (.+))? to (?:my |the )?(shopping list|pantry)$/.exec(command);
         if (!match) return;
         const [,what,destination] = match;
-        if (!what || what==='it' || what==='this') return {destination,quantity:1};
+        if (!what) return {destination};
+        if (what==='it' || what==='this') return {destination,quantity:1};
         if (destination!=='pantry') return;
         const count = what.replace(/ of (?:these|those|them)$/,'').replace(/-/g,' ');
         return {destination,quantity:spokenNumber(count)};
@@ -116,16 +114,43 @@ window.pantryLabel = (() => {
         if ((prefix==='and' ? words.pop() : prefix)==='thousand' && words.pop()==='two') return 2000+suffix;
         return NaN;
     }
-    function spokenStamp(command) {
-        const text = command.replace(/’/g,"'").replace(/[,.-]/g,' ').replace(/\s+/g,' ').trim()
+    const weekdays = 'sunday monday tuesday wednesday thursday friday saturday'.split(' ');
+    function relativeDays(value,today) {
+        if (value==='today') return 0;
+        if (value==='tomorrow') return 1;
+        if (value==='day after tomorrow') return 2;
+        if (value==='next week') return 7;
+        const weekday = /^(?:(next|this|coming) )?([a-z]+)\.?$/.exec(value);
+        if (weekday) {
+            const target = weekdays.findIndex(day=>weekday[2]===day || weekday[2]===day.slice(0,3));
+            if (target>=0) {
+                const days = (target-today.getDay()+7)%7;
+                // "Next Friday" is strictly in the future, including on Fridays.
+                return days || (weekday[1]==='next' ? 7 : 0);
+            }
+        }
+        const span = /^(?:in (.+)|(.+) from (?:now|today))$/.exec(value);
+        if (!span) return;
+        const duration = /^(\d{1,3}|[a-z]+(?:[ -][a-z]+)?) (days?|weeks?)$/.exec(span[1] || span[2]);
+        if (!duration) return NaN;
+        const amount = duration[1].replace('-',' ');
+        const count = amount==='a' ? 1 : /^\d+$/.test(amount) ? Number(amount) : spokenNumber(amount);
+        return count>0 ? count*(duration[2].startsWith('week') ? 7 : 1) : NaN;
+    }
+    function spokenStamp(command,today=new Date()) {
+        const text = command.replace(/’/g,"'").replace(/,/g,' ').replace(/\s+/g,' ').trim()
             .replace(/^no /,'').replace(/^(?:it is|it's|the) /,'');
         const prefix = text.match(/^(?:(?:it|this) )?(expires?|expiration(?: date)?|use by|best (?:before|by|if used by))(?: is| on)?\b/);
         const kind = prefix?.[1].startsWith('best') ? 'best_by' : prefix?.[1]==='use by' ? 'use_by' : 'expires';
-        const value = text.slice(prefix?.[0].length || 0).trim()
-            .replace(/^the /,'').replace(/(\d)(?:st|nd|rd|th)\b/g,'$1');
-        const invalid = {message:'Please say the month name, day and full year, like March 15, 2028.'};
+        const phrase = text.slice(prefix?.[0].length || 0).trim().replace(/^the /,'');
+        const offset = relativeDays(phrase,today);
+        if (Number.isInteger(offset))
+            return calendarStamp(kind,today.getFullYear(),today.getMonth()+1,today.getDate(),offset);
+        if (Number.isNaN(offset)) return {message:'Say a whole number of days or weeks, like “in two weeks”.'};
+        const value = phrase.replace(/[.-]/g,' ').replace(/\s+/g,' ').trim().replace(/(\d)(?:st|nd|rd|th)\b/g,'$1');
+        const invalid = {message:'Please say a valid month name and day. You can include the full year.'};
         let day, month, year;
-        const numeric = value.match(/^(\d{1,4})[ /](\d{1,2})[ /](\d{1,4})$/);
+        const numeric = value.match(/^(\d{1,4})[ /](\d{1,2})(?:[ /](\d{1,4}))?$/);
         if (numeric) {
             const [a,b,c] = numeric.slice(1).map(Number);
             if (a>=1000) [year,month,day] = [a,b,c];
@@ -133,24 +158,68 @@ window.pantryLabel = (() => {
             else if (b>12 || a===b) [month,day,year] = [a,b,c];
             else return invalid;
         } else {
-            const words = value.split(' ');
+            let words = value.split(' ');
             if (!prefix && !/^\d/.test(value) && !words.some(word=>months.has(word))) return;
             year = takeYear(words);
+            if (Number.isNaN(year)) words = value.split(' ');
             month = months.has(words[0]) ? months.get(words.shift()) : months.get(words.pop());
             if (!month) return invalid;
             day = spokenNumber(words.join(' ').replace(/^the | of$/g,''),true);
         }
+        if (!Number.isInteger(year)) {
+            // Compare local calendar days, not timestamps. Today stays in this
+            // year even late at night when the UTC date may already differ.
+            const thisMonth = today.getMonth()+1;
+            const passed = month<thisMonth || (month===thisMonth && day<today.getDate());
+            year = today.getFullYear() + (passed ? 1 : 0);
+        }
+        return calendarStamp(kind,year,month,day) || invalid;
+    }
+    function calendarStamp(kind,year,month,day,offset=0) {
         // Reject calendar rollovers (including a non-leap February 29).
         const check = new Date(Date.UTC(year,month-1,day));
-        if (!(year>=1000 && year<=9999) || check.getUTCMonth()!==month-1 || check.getUTCDate()!==day) return invalid;
+        if (!(year>=1000 && year<=9999) || check.getUTCMonth()!==month-1 || check.getUTCDate()!==day) return;
+        // Advance the device's local calendar date, independent of DST and time of day.
+        check.setUTCDate(check.getUTCDate()+offset);
         const stamp = {kind,date:check.toISOString().slice(0,10)};
         return {...stamp,label:formatStamp(stamp)};
+    }
+    const repeatSplit = 'Say the count and date for each group, like “two expire next Friday and one expires in two weeks”.';
+    function spokenGroups(command,expected) {
+        // Only split before another counted date. Preserve commas in dates
+        // and the "and" in years such as "two thousand and thirty".
+        const clauses = command.replace(/^no,? /,'').split(/(?:,? and |, )(?=[\w-]+(?: [a-z]+)? (?:expires?|best|use by)\b)/);
+        if (clauses.length<2) return;
+        // All groups use the same local day, even across midnight.
+        const today = new Date(), batches = [];
+        for (const clause of clauses) {
+            const match = /^([\w-]+(?: [a-z]+)?) ((?:expires?|use by|best (?:by|before|if used by))\b.*)$/.exec(clause);
+            const count = match && spokenNumber(match[1].replace(/-/g,' '));
+            const stamp = match && spokenStamp(match[2],today);
+            if (!(count>0) || !stamp?.date) return {split:true,message:repeatSplit};
+            const same = batches.find(b=>b.date===stamp.date && b.kind===stamp.kind);
+            if (same) same.quantity += count;
+            else batches.push({quantity:count,kind:stamp.kind,date:stamp.date});
+        }
+        const quantity = batches.reduce((sum,b)=>sum+b.quantity,0);
+        if (expected && quantity!==expected)
+            return {split:true,message:'I counted '+quantity+' packages instead of '+expected+'. '+repeatSplit};
+        if (quantity>99) return {split:true,message:'Please add up to 99 packages at a time.'};
+        const label = batches.map(b=>{
+            const type = b.kind==='expires' ? (b.quantity===1 ? 'expires on' : 'expire on') : stampLabels[b.kind].toLowerCase();
+            return b.quantity+' '+type+' '+longDate(b.date);
+        }).join('. ');
+        return {split:true,batches,quantity,label};
+    }
+    function spokenDates(command,quantity) {
+        if (command==='different dates' || command==='split dates') return {split:true,message:repeatSplit};
+        return spokenGroups(command,quantity) || spokenStamp(command);
     }
     function stampFrom(result) {
         // Only the server's unambiguous calendar date is suitable for storage.
         // The verbatim printed_date may be partial or have two interpretations.
         const {expiration_date:date,expiration_date_type:kind} = result;
-        return date && stampLabels[kind] ? {date,kind} : null;
+        return date && stampLabels[kind] ? {date,kind,label:formatStamp({date,kind})} : null;
     }
     async function readStamp(product,file,signal,progress) {
         const scanner = window.foodLabelScanner;
@@ -207,7 +276,9 @@ window.pantryLabel = (() => {
                 'Allow microphone access in your browser, then tap Mic off to retry.' :
                 'Voice commands unavailable. Tap Mic off to retry.');
         }
-        async function addProduct({destination,quantity},heardFor) {
+        async function addProduct({destination,quantity:requested,initial},heardFor) {
+            // Without an explicit count a split can supply the total itself.
+            let quantity = requested ?? 1;
             const product = currentProduct();
             if (!product || (heardFor!==undefined && product!==heardFor)) {
                 voice.guide('Wait for the product result, then ask me to add it.');
@@ -230,17 +301,22 @@ window.pantryLabel = (() => {
             if (product.saved.has(destination))
                 return report(product.name+' was already added to your '+destination+' for this scan.');
             if (product.pending.has(destination)) return;
+            if (initial && !initial.quantity) return report(initial.message);
             if (!Number.isInteger(quantity) || quantity<1 || quantity>99)
                 return report('Please say a whole number from 1 to 99, like “add three of these to my pantry”.');
             results.querySelector('.pp-scan-receipt')?.remove();
             product.pending.add(destination);
             try {
+                let dates = initial || product.stamp;
                 if (destination==='pantry') {
-                    if (!product.stamp) {
-                        const stamp = await requestDate((file,requestSignal,progress)=>
-                            readStamp(product,file,requestSignal,progress),voice.feedback,quantity);
-                        if (!stamp || signal.aborted || product!==currentProduct()) return;
-                        if (stamp.date) product.stamp = stamp;
+                    if (!dates || quantity>1) {
+                        stampHelp.textContent = quantity>1 ?
+                            'Try “two expire next Friday and one expires in two weeks”. Say “cancel add” to cancel.' :
+                            'Include “use by” or “best by” if printed. Say “capture date” for a photo or “cancel add” to cancel.';
+                        dates = await requestDate((file,requestSignal,progress)=>
+                            readStamp(product,file,requestSignal,progress),voice.feedback,requested,dates);
+                        if (!dates || signal.aborted || product!==currentProduct()) return;
+                        quantity = dates.quantity ?? quantity;
                     }
                     const payload = new FormData();
                     for (const [key,value] of Object.entries({
@@ -248,9 +324,14 @@ window.pantryLabel = (() => {
                         product_name:product.name,ingredient_name:product.ingredient,
                         barcode:product.barcode,ingredients:product.ingredients
                     })) payload.set(key,value);
-                    if (product.stamp) {
-                        payload.set('expiration_date',product.stamp.date);
-                        payload.set('expiration_date_type',product.stamp.kind);
+                    if (dates.batches?.length>1) {
+                        payload.set('date_batches',JSON.stringify(dates.batches.map(b=>({
+                            quantity:b.quantity,expiration_date:b.date,expiration_date_type:b.kind
+                        }))));
+                    } else if (!dates.skipped) {
+                        const stamp = dates.batches?.[0] || dates;
+                        payload.set('expiration_date',stamp.date);
+                        payload.set('expiration_date_type',stamp.kind);
                     }
                     await savePantryItem(payload);
                 } else {
@@ -259,10 +340,7 @@ window.pantryLabel = (() => {
                 product.saved.add(destination);
                 const item = quantity>1 ? quantity+' packages of '+product.name : product.name;
                 let message = 'Added '+item+' to your '+destination+'.';
-                if (destination==='pantry') {
-                    const stamp = product.stamp;
-                    message += stamp ? ' '+formatStamp(stamp)+'.' : ' No date saved.';
-                }
+                if (destination==='pantry') message += dates.skipped ? ' No date saved.' : ' '+dates.label+'.';
                 report(message);
             } catch {
                 report('Couldn’t confirm the save. Check your '+destination+' before trying again.');
@@ -287,9 +365,11 @@ window.pantryLabel = (() => {
                     const result = event.results[event.results.length-1];
                     if (!result?.isFinal) return;
                     const command = result[0].transcript.trim().toLowerCase().replace(/[.!?,]+$/,'').replace(/\s+/g,' ');
-                    if ((heardFor===undefined || heardFor===currentProduct()) && dateCommand(command,spokenStamp)) return;
+                    if ((heardFor===undefined || heardFor===currentProduct()) && dateCommand(command,spokenDates)) return;
                     const add = spokenAddition(command);
+                    const groups = !add && currentProduct() && spokenGroups(command);
                     if (add) addProduct(add,heardFor);
+                    else if (groups) addProduct({destination:'pantry',quantity:groups.quantity,initial:groups},heardFor);
                     else if (command==='repeat that') voice.repeat();
                     else if (command==='next product') {
                         nextProduct();
@@ -340,14 +420,13 @@ window.pantryLabel = (() => {
         panel.after(instructions);
         const stampHelp = document.createElement('small');
         stampHelp.className = 'pp-stamp-commands';
-        stampHelp.textContent = 'Include “use by” or “best by” if printed. Say “capture date” for a photo or “cancel add” to cancel.';
         instructions.after(stampHelp);
         if (voice.speaking) playbackChanged();
         else listen();
     }
 
     // Share camera, AI upload and correction handling. Each caller owns its form and save action.
-    function connectPhotos({dialog,form,root,viewport,viewer,show,changed,clearResults,checkRules,commands}) {
+    function connectPhotos({dialog,form,root,viewport,viewer,show,changed,clearResults,checkRules,commands,barcodeCard=false}) {
         const scanner = window.foodLabelScanner;
         const controller = new AbortController(), {signal} = controller;
         const fields = form.elements, find = selector => form.querySelector(selector);
@@ -420,7 +499,13 @@ window.pantryLabel = (() => {
                 camera.stopCamera();
             }
         },{signal,capture:true});
-        scanner.cameraButton(find('[data-camera]')).onclick = () => camera.startCamera();
+        const capture = find('[data-camera]');
+        if (barcodeCard) {
+            capture.classList.add('pp-scan-card');
+            capture.setAttribute('aria-describedby','ppBarcodeHint');
+            capture.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>Scan Barcode`;
+        } else scanner.cameraButton(capture);
+        capture.onclick = () => camera.startCamera();
         find('[data-upload]').onclick = () => camera.picker();
         scanner.cameraButton(dateButton).onclick = () => camera.startCamera();
         scanner.cameraButton(find('[data-scan-stamp]')).onclick = () => camera.startCamera();
@@ -744,7 +829,7 @@ window.pantryLabel = (() => {
                 scan.voice?.speak(lookup.announcement,true);
             }
         }
-        const scan = connectPhotos({dialog,form,root,viewport:root,viewer,show,clearResults,commands,changed:()=>{},
+        const scan = connectPhotos({dialog,form,root,viewport:root,viewer,show,clearResults,commands,barcodeCard:!rulesOnly,changed:()=>{},
             checkRules:rulesOnly ? async cameraSignal => {
                 await run(() => checkLabel(cameraSignal));
                 return lookup;

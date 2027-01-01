@@ -912,7 +912,7 @@
     let checkingMenu=false;
     function publicationKey(saved) {
         const {active,scheduled,previous}=saved;
-        return JSON.stringify([active?.id,active?.key,active?.latest,active?.title,active?.mode,
+        return JSON.stringify([active?.id,active?.key,active?.latest,active?.title,active?.mode,active?.sections,
             scheduled?.target?.key,scheduled?.at,previous?.id,previous?.key,saved.schedule]);
     }
     async function recheckMenu() {

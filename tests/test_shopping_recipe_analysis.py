@@ -52,8 +52,9 @@ def test_recipe_conversions_use_scaled_cart_amounts_once(recipes, monkeypatch):
     offers, warning = deep.suggest(rows)
     assert rows == before and not warning
     assert {k: v["entry"] for k, v in offers.items()} == dict(
-        cilantro="7 bunch", ginger="11 ounce", potato="", flour="1110 gram", milk="2 can", cubes="1 package")
-    assert offers["ginger"]["confidence"] == "low"
+        cilantro="7 bunch", ginger="3 ounce", potato="", flour="1110 gram", milk="2 can", cubes="1 package")
+    assert offers["ginger"]["confidence"] == "medium"
+    assert "2.58–2.95 oz" in offers["ginger"]["explanation"]
     assert "8⅓ tbsp grated" in offers["ginger"]["explanation"] and "1 tbsp sliced" in offers["ginger"]["explanation"]
     assert offers["potato"]["display"] == "18 potatoes + 3 lb"
     assert offers["cubes"]["confidence"] == "low" and offers["cubes"]["unlinked"]

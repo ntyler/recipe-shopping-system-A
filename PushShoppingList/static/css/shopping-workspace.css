@@ -16,7 +16,7 @@
     }
     /* Use the same panel tones across the desktop and mobile navigation. */
     :is(.app-topbar,.app-header-search,.app-sidebar,.app-mobile-nav-drawer,.app-mobile-bottom-nav,
-        .notice-popover,.app-page-workspace-notifications,:where(#noticePreferences),.shop-location-dialog,.pp-picker) {
+        .notice-popover,.app-page-workspace-notifications,:where(#noticePreferences),.shop-location-dialog,.pp-picker,.eh-panel) {
         --nav-control:color-mix(in srgb,var(--app-text) 5%,var(--shop-panel));
         --nav-hover:color-mix(in srgb,var(--app-text) 10%,var(--shop-panel));
         --nav-selected:color-mix(in srgb,var(--app-primary) 13%,var(--shop-panel));
@@ -57,12 +57,6 @@
     }
     .app-header-search .app-global-search-shortcut {
         background:var(--shop-panel); border:var(--shop-line); border-radius:6px; color:var(--app-muted);
-    }
-    .app-header-search .app-global-search-result-icon { background:var(--nav-control); color:var(--app-muted); }
-    .app-header-search .app-global-search-result-type { color:var(--nav-label); font-weight:600; }
-    .app-header-search .app-global-search-result-copy strong { font-weight:650; }
-    .app-header-search .app-global-search-result:is(:hover,:focus-visible,.is-active) .app-global-search-result-icon {
-        color:var(--app-primary-hover);
     }
     body.app-shell-body .app-topbar .app-toolbar-actions { display:flex; align-items:center; flex:none; gap:8px; }
     body.app-shell-body .app-topbar :is(.app-help-button,.app-account-label,.app-profile-menu-trigger-chevron) { display:none; }

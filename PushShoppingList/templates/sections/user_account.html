@@ -852,8 +852,9 @@
                             <span data-summary-email-status role="status" hidden></span>
                         </p>
                     </div>
-                    <div class="summary-email-actions">
-                        <button type="button" class="secondary" data-summary-email-test aria-describedby="summaryFailureEmailHelp"
+                    {% macro test_email_button(phone_failure=false) %}
+                        <button type="button" class="secondary" {% if phone_failure %}data-phone-failure-test aria-describedby="phoneFailureEmailHelp"
+                                {% else %}data-summary-email-test aria-describedby="summaryFailureEmailHelp"{% endif %}
                                 {% if not password_reset_email_configured or not current_user.email_verified or not current_user.email %}disabled{% endif %}>
                             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                  stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -861,7 +862,24 @@
                                 <path d="m3 6 9 7 9-7"></path>
                             </svg>
                             <span>Send test email</span>
+                            {% if phone_failure %}<span class="sr-only"> for failed phone alerts</span>{% endif %}
                         </button>
+                    {% endmacro %}
+                    {% macro test_email_result(phone_failure=false) %}
+                    {% set prefix = "phone-failure" if phone_failure else "summary" %}
+                    <div class="summary-email-result" {% if phone_failure %}data-phone-failure-test-result{% else %}data-email-test-result{% endif %} hidden>
+                        <p data-{{ prefix }}-test-status role="status"></p>
+                        <details hidden>
+                            <summary>{{ "View phone alert email" if phone_failure else "View sent email" }}</summary>
+                            <div class="summary-email-copy">
+                                <strong data-{{ prefix }}-test-subject></strong>
+                                <p data-{{ prefix }}-test-body></p>
+                            </div>
+                        </details>
+                    </div>
+                    {% endmacro %}
+                    <div class="summary-email-actions">
+                        {{ test_email_button() }}
                         <button type="button" class="secondary" data-mail-toggle
                                 aria-expanded="false" aria-controls="summaryEmailHistory">
                             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -944,6 +962,31 @@
                         </div>
                     </div>
                     {{ alert_retry_controls("summary_email_failure_push_retry", push=true) }}
+                    <div class="phone-failure-email">
+                        <div>
+                            <label>
+                                <input type="checkbox" data-notification-preference="summary_phone_failure_email"
+                                       aria-describedby="phoneFailureEmailHelp"
+                                       {% if current_user.notification_preferences.summary_phone_failure_email %}checked{% endif %}>
+                                <span>Email me if the phone alert fails</span>
+                            </label>
+                            <p id="phoneFailureEmailHelp">
+                                After the last push attempt fails, send one email to <strong>{{ current_user.email }}</strong>
+                                with the reason and how to resend the phone alert.
+                                {% if not password_reset_email_configured %}
+                                <span class="email-unavailable">Email delivery isn’t configured on this server.</span>
+                                {% elif not current_user.email_verified or not current_user.email %}
+                                <span class="email-unavailable">Verify your account email to receive these alerts.</span>
+                                {% endif %}
+                                <span data-phone-failure-hint role="status" hidden></span>
+                                <span data-phone-failure-status role="status" hidden></span>
+                            </p>
+                        </div>
+                        <div class="summary-email-actions">
+                            {{ test_email_button(phone_failure=true) }}
+                        </div>
+                    </div>
+                    {{ test_email_result(phone_failure=true) }}
                     <div class="summary-email-result" data-phone-test-result hidden>
                         <p role="status"></p>
                         <details hidden>
@@ -957,16 +1000,7 @@
                     {% with push_history=true %}
                         {% include "sections/summary_email_history.html" %}
                     {% endwith %}
-                    <div class="summary-email-result" data-email-test-result hidden>
-                        <p data-summary-test-status role="status"></p>
-                        <details hidden>
-                            <summary>View sent email</summary>
-                            <div class="summary-email-copy">
-                                <strong data-summary-test-subject></strong>
-                                <p data-summary-test-body></p>
-                            </div>
-                        </details>
-                    </div>
+                    {{ test_email_result() }}
                     {% with push_history=false %}
                         {% include "sections/summary_email_history.html" %}
                     {% endwith %}
@@ -1118,7 +1152,7 @@
                     <p class="phone-disabled">Enable push above to connect your phone.</p>
                 </div>
                 <div class="notification-options">
-                    {% for preference in current_user.notification_preference_options if preference.key not in ("all_notifications", "pantry_keep_history", "budget_alerts", "summary_failure_email", "summary_email_failure_push") and not preference.key.endswith("_spending") %}
+                    {% for preference in current_user.notification_preference_options if preference.key not in ("all_notifications", "pantry_keep_history", "budget_alerts", "summary_failure_email", "summary_email_failure_push", "summary_phone_failure_email") and not preference.key.endswith("_spending") %}
                         <label>
                             <input type="checkbox" data-notification-preference="{{ preference.key }}"
                                    {% if preference.enabled %}checked{% endif %}>

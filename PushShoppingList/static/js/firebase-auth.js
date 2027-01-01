@@ -443,7 +443,9 @@ function setPushNotificationsStatus(message, type = "success", inline = false) {
     const reminder = document.querySelector("[data-keep-timing-status]");
     const email = document.querySelector("[data-summary-email-status]");
     const pushRetry = document.querySelector("[data-push-retry-status]");
-    const status = inline === "push-retry" ? pushRetry : inline === "email" ? email : inline ? reminder : general;
+    const phoneFailure = document.querySelector("[data-phone-failure-status]");
+    const status = inline === "phone-failure" ? phoneFailure :
+        inline === "push-retry" ? pushRetry : inline === "email" ? email : inline ? reminder : general;
 
     if (!status) {
         return;
@@ -453,6 +455,7 @@ function setPushNotificationsStatus(message, type = "success", inline = false) {
     if (reminder) reminder.hidden = true;
     if (email) email.hidden = true;
     if (pushRetry) pushRetry.hidden = true;
+    if (phoneFailure) phoneFailure.hidden = true;
     status.textContent = message || "";
     status.classList.toggle("success", type === "success");
     status.classList.toggle("error", type === "error");
@@ -538,6 +541,14 @@ function updatePushNotificationControls(panel, enabled) {
         paused ? "Turn on Allow notifications to resume alerts." :
         !emailAlert.checked ? "Turn on email alerts above to receive these pushes." : "";
     hint.hidden = !hint.textContent;
+    const followup = panel.querySelector('[data-notification-preference="summary_phone_failure_email"]');
+    const followupHint = panel.querySelector("[data-phone-failure-hint]");
+    followupHint.textContent = !followup.checked ? "" :
+        paused ? "Turn on Allow notifications to resume these emails." :
+        !emailAlert.checked ? "Turn on email alerts for custom summaries above." :
+        !phoneAlert.checked ? "Turn on “Notify my phone if the alert email fails” above." :
+        !enabled || !panel.dataset.notificationTopic ? "Enable push and connect your phone to use this alert." : "";
+    followupHint.hidden = !followupHint.textContent;
     updateBrowserPermission(panel);
 }
 
@@ -861,7 +872,8 @@ async function saveNotificationSettings(panel, enabled = null, options = {}) {
     setPushNotificationsBusy(panel, true);
     const emailChanged = preferences.summary_failure_email !== undefined
         || preferences.summary_email_failure_push !== undefined || body.summary_failure_email_retry;
-    const inline = body.summary_email_failure_push_retry ? "push-retry" :
+    const inline = preferences.summary_phone_failure_email !== undefined ? "phone-failure" :
+        body.summary_email_failure_push_retry ? "push-retry" :
         emailChanged ? "email" : body.pantry_keep_reminder_hours !== undefined;
     if (inline) setPushNotificationsStatus("Saving…", "pending", inline);
     else setPushNotificationsStatus(options.statusMessage || "Saving notification settings...", "pending");
@@ -1113,13 +1125,13 @@ function bindPhoneSetup(panel) {
     });
 }
 
-function bindSummaryAlertTest(panel, channel) {
+function bindSummaryAlertTest(panel, {channel, buttonSelector, resultSelector, path}) {
     const push = channel === "push";
-    const button = panel.querySelector(push ? "[data-email-phone-test]" : "[data-summary-email-test]");
+    const button = panel.querySelector(buttonSelector);
     if (!button || (!push && button.disabled)) return;
     const label = button.querySelector("span");
     const initialLabel = label.textContent;
-    const result = panel.querySelector(push ? "[data-phone-test-result]" : "[data-email-test-result]");
+    const result = panel.querySelector(resultSelector);
     const status = result.querySelector('[role="status"]');
     const preview = result.querySelector("details");
 
@@ -1162,7 +1174,6 @@ function bindSummaryAlertTest(panel, channel) {
             : "Sending a sample failure alert to your account email…");
         let wait = 0;
         try {
-            const path = push ? "/summary-failure-email/test-push" : "/summary-failure-email/test";
             const response = await notificationAccountRequest(path, {
                 method: "POST", body: "{}", cache: "no-store",
                 headers: {Accept:"application/json"}, signal: AbortSignal.timeout(push ? 15000 : 45000)
@@ -1177,11 +1188,11 @@ function bindSummaryAlertTest(panel, channel) {
                 }
                 panel.dispatchEvent(new Event("notifications:saved"));
             } else {
-                preview.querySelector("[data-summary-test-subject]").textContent = response.preview.subject;
-                preview.querySelector("[data-summary-test-body]").textContent = response.preview.body;
+                preview.querySelector(".summary-email-copy strong").textContent = response.preview.subject;
+                preview.querySelector(".summary-email-copy p").textContent = response.preview.body;
             }
             preview.hidden = false;
-            preview.open = push;
+            preview.open = push || channel === "phone-failure-email";
             show("success", push ? "Push service accepted the test. Check your phone for the [Test] alert."
                 : "Mail server accepted the test email. Check your inbox or spam folder.");
         } catch (error) {
@@ -1193,7 +1204,7 @@ function bindSummaryAlertTest(panel, channel) {
         } finally {
             button.removeAttribute("aria-busy");
             resetAfter(wait);
-            if (!push) panel.dispatchEvent(new Event("summary-email:tested"));
+            if (channel === "email") panel.dispatchEvent(new Event("summary-email:tested"));
         }
     });
 }
@@ -1208,8 +1219,18 @@ function bindPushNotificationsPanel() {
     customSpending = bindCustomSpending(panel, notificationAccountRequest, saveNotificationSettings);
     bindPhoneSetup(panel);
     for (const group of panel.querySelectorAll(".alert-retries")) alertRetrySettings(group);
-    bindSummaryAlertTest(panel, "email");
-    bindSummaryAlertTest(panel, "push");
+    bindSummaryAlertTest(panel, {
+        channel:"email", path:"/summary-failure-email/test",
+        buttonSelector:"[data-summary-email-test]", resultSelector:"[data-email-test-result]"
+    });
+    bindSummaryAlertTest(panel, {
+        channel:"push", path:"/summary-failure-email/test-push",
+        buttonSelector:"[data-email-phone-test]", resultSelector:"[data-phone-test-result]"
+    });
+    bindSummaryAlertTest(panel, {
+        channel:"phone-failure-email", path:"/summary-phone-failure-email/test",
+        buttonSelector:"[data-phone-failure-test]", resultSelector:"[data-phone-failure-test-result]"
+    });
     bindSummaryEmailHistory(panel, notificationAccountRequest);
     bindNotificationSync(panel);
     panel.addEventListener("notifications:show", () => checkLocalSubscription(panel));

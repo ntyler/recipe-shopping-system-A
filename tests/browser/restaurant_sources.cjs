@@ -1,5 +1,5 @@
 // Real workspace navigation, 1,000 rows without scrolling and explicit master actions.
-const {chromium} = require(process.argv[1]);
+const {chromium} = require(process.env.AI_PANTRY_BROWSER_GATE || './queued_playwright.cjs')(process.argv[1]);
 const fs = require("fs");
 const assert = require("node:assert/strict");
 const {cookie} = JSON.parse(fs.readFileSync(0, "utf8"));

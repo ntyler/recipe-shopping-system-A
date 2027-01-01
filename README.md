@@ -814,9 +814,25 @@ Common files:
 - `output/*.json`: extracted recipe JSON output. Recipe PDF Cloudflare R2 metadata is saved in each recipe output under `pdf.r2_object_key`, `pdf.r2_public_url`, `pdf.uploaded_at`, and `pdf.cloud_status`.
 - `output/sorted_ingredients.txt`: sorted shopping-list text
 
+## Local pytest runs
+
+Run `python -m pytest` or `pytest` normally. AI Pantry admits **one pytest run at a time** by default across local checkouts for the same user. New runs wait in arrival order before test collection. Sessions already running when this change is installed keep running under their original code.
+
+Use `python tests/pytest_queue.py --status` to see ticket numbers, process IDs, test files and running or waiting states. Leaving the terminal open lets a queued run start automatically. An interrupted or failed run releases its place. If a process crashes, the next waiter reclaims its ticket.
+
+Set `AI_PANTRY_PYTEST_LIMIT` to a positive integer to change the run limit. Use the same value across shells. A higher setting respects the lower limits of earlier tickets. The browser limit is separate and still applies inside each run. For example, to allow two pytest runs while keeping the default of one browser test, use the following in PowerShell.
+
+```powershell
+$env:AI_PANTRY_PYTEST_LIMIT = '2'
+python -m pytest tests/test_pytest_queue.py
+Remove-Item Env:AI_PANTRY_PYTEST_LIMIT
+```
+
+Admission applies to sessions that load `tests/conftest.py`, including collection-only runs. The offline food accuracy launcher reserves a slot for its isolated process. A pytest-xdist controller and its workers count as one run. The `-n` option still controls parallelism inside that run. Python startup, plugin loading and unrelated programs can still use CPU while jobs wait.
+
 ## Automated browser tests
 
-Run browser tests with pytest as usual. AI Pantry runs **one browser scenario at a time** by default, shared across pytest commands and workers using the same local temporary directory. Additional scenarios wait in arrival order. The queue also covers the shopping browser benchmarks and opt-in Chrome PDF tests. Ordinary unit tests and interactive Edge tabs stay outside it.
+Run browser tests with pytest as usual. AI Pantry admits **one browser test at a time** by default for the current user across local checkouts and workers, even with different temporary directories. Additional tests wait in arrival order. The queue covers Playwright, browser benchmarks, Chrome PDF tests and Selenium renders triggered by Flask endpoints. A test and its server threads share a reservation until teardown. One test can use several Chrome processes. Ordinary unit tests, interactive Edge tabs and independent applications stay outside the queue.
 
 Use `-s` to see a message showing how many jobs are ahead. Waiting does not use the scenario's browser timeout. Cancelling a queued run releases its place, and the next waiter can reclaim a crashed runner's slot. Already running jobs keep their place. Processes started before this change finish under their original code.
 
@@ -828,7 +844,13 @@ python -m pytest -s tests/test_menu_branding.py::test_branded_preview_and_print_
 Remove-Item Env:AI_PANTRY_BROWSER_TEST_LIMIT
 ```
 
-Use the same limit across shells. If limits differ, a job respects the lowest limit among itself and all jobs ahead of it. Use the shared `run_browser` helper for new scenarios. For a launcher that bypasses it, use `@browser_slot()` from `tests/browser_queue.py` once around the outer launch, before starting the test server.
+Use the same limit across shells. If limits differ, a job respects the lowest limit among itself and all jobs ahead of it.
+
+Run `python tests/browser_queue.py --status` to see ticket order, test names and process IDs. Older workers show as `legacy` until they finish. Status reports the last state written by each owner. A later admission reclaims abandoned tickets.
+
+For one-off QA scripts that launch browsers directly, put the command behind the same queue. For example, use `python tests/browser_queue.py -- node path/to/check.mjs` or call `run_browser_command([node, script, ...], timeout=180)` from Python. Run pytest and scripts that already acquire their own reservation directly.
+
+Use `run_browser` from `tests/test_ingredient_image_lightbox.py` for new Playwright scenarios. Load Playwright through `queued_playwright.cjs` as in the existing scenarios so direct Node runs also wait. If a custom test needs its own server, decorate the outer launcher with `@browser_scenario()` and pass `env=browser_env()` to its Node subprocess. These helpers live in `tests/browser_queue.py`.
 
 ## Troubleshooting
 

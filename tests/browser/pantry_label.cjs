@@ -1,4 +1,4 @@
-const {chromium} = require(process.argv[1]);
+const {chromium} = require(process.env.AI_PANTRY_BROWSER_GATE || './queued_playwright.cjs')(process.argv[1]);
 const assert = require('node:assert/strict');
 const base = process.argv[2], fs = require('node:fs');
 const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'));
@@ -56,7 +56,7 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
             Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,
                 value:async()=>{throw new Error('No camera');}});
         });
-        await click('Scan with camera');
+        await dialog.getByRole('button',{name:'Scan Barcode',exact:true}).press('Enter');
         await dialog.getByText(/Camera unavailable/).waitFor();
         await page.evaluate(()=>{
             const canvas = document.createElement('canvas');
@@ -71,7 +71,7 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
                 return window.cameraStream;
             }});
         });
-        await click('Scan with camera');
+        await click('Scan Barcode');
         await click('Capture photo');
         await dialog.getByLabel('Remove photo 1').click();
         assert.equal(await page.evaluate(()=>cameraStream.active),false);
@@ -152,7 +152,8 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         assert(await rulesButton(picker).evaluate(el=>document.activeElement===el));
         await picker.getByRole('button',{name:'Close Scan products'}).click();
         await page.close();
-        page = await openPage({viewport:{width:393,height:704},hasTouch:true,isMobile:true});
+        page = await openPage({viewport:{width:393,height:704},hasTouch:true,isMobile:true,
+            timezoneId:'America/Indiana/Indianapolis'});
         await page.goto(base+'/cookbooks');
         await page.evaluate(()=>{
             delete window.BarcodeDetector;
@@ -385,6 +386,10 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         assert.equal(additions[0].postDataJSON().additions[0].name,'Sample Stock Mix');
         // A numeric quantity uses the stamp from the original scan only once.
         await say('Add 4 of these to my pantry');
+        await hear('Best by February 29, 2032 for all 4 packages');
+        assert.equal(additions.length,1);
+        await finishSpeech();
+        await say('Yes');
         await hear('Added 4 packages of Sample Stock Mix to your pantry. Best by February 29, 2032');
         assert.equal(uploads.length,2);
         assert.equal(additions.length,2);
@@ -454,7 +459,7 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         await hear('whole number');
         await finishSpeech();
         await say('Add three of these to my pantry.');
-        await hear('say the month, day and year');
+        await hear('how many expire on each date');
         assert.match(await speaking(),/for all 3 packages/);
         assert.equal(await rules.getByText(/whole number/).count(),0);
         await finishSpeech();
@@ -462,11 +467,48 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         await hear('The date isn’t clear');
         await shot('rules-dictate');
         await finishSpeech();
-        for (const invalid of ['February 29th, 2031','04/06/2032','March 14','June eighth twenty eight']) {
+        // The local calendar is still December 31 even though UTC is in January.
+        await page.clock.setFixedTime(new Date('2031-12-31T23:30:00-05:00'));
+        await say('One expires December 31 and two expire January 1');
+        await hear('1 expires on December 31, 2031. 2 expire on January 1, 2032');
+        await finishSpeech();
+        await say('One expires tomorrow and two expire next Friday');
+        await hear('1 expires on January 1, 2032. 2 expire on January 2, 2032');
+        await finishSpeech();
+        await say('Use by February 29th');
+        await hear('Use by February 29, 2032');
+        await finishSpeech();
+        // Friday evening before the spring time change. Elapsed hours would
+        // give Saturday, and "next Friday" must not mean today.
+        await page.clock.setFixedTime(new Date('2032-03-12T23:30:00-05:00'));
+        await say('2 expire next Friday and 1 expires in 2 weeks');
+        await hear('2 expire on March 19, 2032. 1 expires on March 26, 2032');
+        await finishSpeech();
+        await say('In two and a half days');
+        await hear('whole number of days or weeks');
+        await finishSpeech();
+        await page.clock.setFixedTime(new Date('2032-03-22T23:30:00-04:00'));
+        for (const invalid of ['February 29th, 2031','February 29th','04/06/2032','March 32','June eighth twenty eight']) {
             await say(invalid);
             await hear('full year');
             await finishSpeech();
         }
+        for (const [phrase,expected] of [
+            ['Use by the day after tomorrow','Use by March 24, 2032'],
+            ['Best by next Friday','Best by March 26, 2032'],
+            ['In a week','Expires March 29, 2032'],
+            ['In 10 days','Expires April 1, 2032'],
+            ['One expires in two weeks and two expire on April 5','3 expire on April 5, 2032'],
+            ['March 14','Expires March 14, 2033'],
+            ['Best by March twenty-second','Best by March 22, 2032'],
+            ['Use by March 23rd','Use by March 23, 2032'],
+            ['Two expire March 15 and one expires March 22, 2035','2 expire on March 15, 2033. 1 expires on March 22, 2035']
+        ]) {
+            await say(phrase);
+            await hear(expected);
+            await finishSpeech();
+        }
+        // An explicit past year or day is never rolled forward.
         await say('It expires on March twenty-first, twenty thirty-two.');
         await hear('Expires March 21, 2032');
         await finishSpeech();
@@ -485,6 +527,25 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         await listening();
         await rules.getByRole('button',{name:'Save date',exact:true}).waitFor();
         await shot('rules-confirm-date');
+        // Changing a shared date to a split replaces the pending confirmation.
+        await say('Two expire on March 15 and two expire on March 22');
+        await hear('I counted 4 packages instead of 3');
+        await finishSpeech();
+        await say('Yes');
+        assert.equal(additions.length,4);
+        await say('Two expire on March 15th and one expires on March 22nd.');
+        await hear('2 expire on March 15, 2033. 1 expires on March 22, 2032');
+        await finishSpeech();
+        await say('Two expire next Friday and one expires in two weeks.');
+        const breakdown = '2 expire on March 26, 2032. 1 expires on April 5, 2032';
+        await hear(breakdown);
+        await finishSpeech();
+        await say('Repeat that');
+        await hear(breakdown);
+        await finishSpeech();
+        await listening();
+        await rules.getByRole('button',{name:'Save dates',exact:true}).waitFor();
+        await shot('rules-split-dates');
         await page.evaluate(()=>turnPackage('warnings'));
         await page.waitForTimeout(1600);
         await page.evaluate(()=>{ listeners.at(-1).say('yes',false); listeners.at(-1).say('do not save date'); });
@@ -492,7 +553,8 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         assert.equal(additions.length,4);
         assert.equal(uploads.length,6);
         await say('Yes.');
-        await hear('Added 3 packages of Cold Brew to your pantry. Use by February 29, 2032.');
+        await hear('Added 3 packages of Cold Brew to your pantry. '+breakdown+'.');
+        await page.clock.setFixedTime(new Date());
         assert.equal(additions.length,5);
         assert.equal(checks.length,3);
         assert(await page.evaluate(()=>rulesStream.active));

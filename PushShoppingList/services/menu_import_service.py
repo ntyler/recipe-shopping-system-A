@@ -81,6 +81,9 @@ Rules:
 - Return only valid JSON.
 - Extract restaurant metadata when present.
 - Extract menu sections and menu item names.
+- Keep service hours and day names in section headings. Copy exact breakfast, brunch, lunch,
+  dinner, happy hour and late-night hours into menu.service_hours when printed.
+  Include the 1-based source page when known. Never infer missing hours or days.
 - Preserve source menu descriptions only when present.
 - Preserve source menu prices only when present.
 - Preserve item order URLs only when present.
@@ -105,6 +108,7 @@ Return this JSON shape:
     "promotions": []
   }},
   "menu": {{
+    "service_hours": [{{"text": "verbatim service heading and hours", "page": null}}],
     "menu_title": "string",
     "menu_subtitle": "string or null",
     "menu_description": "string or null",
@@ -420,6 +424,7 @@ def build_fact_result(
             "restaurant_name": restaurant_name,
         },
         "menu": {
+            "service_hours": menu.get("service_hours") if isinstance(menu.get("service_hours"), list) else [],
             "menu_title": clean_recipe_text(menu.get("menu_title") or menu.get("title") or f"{restaurant_name} Menu"),
             "menu_subtitle": menu.get("menu_subtitle") or menu.get("subtitle") or None,
             "menu_description": menu.get("menu_description") or menu.get("description") or None,
@@ -600,7 +605,7 @@ def extract_menu_facts_from_upload(file_storage):
                 extracted_text = ""
     elif import_source_type == "pdf":
         try:
-            extracted_text = extract_text_from_pdf(upload_path)
+            extracted_text = extract_text_from_pdf(upload_path, page_separator="\f")
         except Exception:
             extracted_text = ""
     else:

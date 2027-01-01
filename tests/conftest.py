@@ -1,9 +1,13 @@
 """Repository-wide deterministic Flask session configuration for tests."""
 
+from contextlib import ExitStack
+from functools import wraps
 import os
 
 import pytest
 
+import browser_queue
+from pytest_queue import pytest_configure
 
 os.environ["SHOPPING_APP_ENV"] = "testing"
 # Keep imports and ranking tests offline even if the shell or .env has a real key.
@@ -35,3 +39,23 @@ def isolate_recipe_master_database(monkeypatch, tmp_path):
         "RECIPE_MASTER_DB_PATH",
         tmp_path / "recipe_master.sqlite3",
     )
+
+
+@pytest.fixture(autouse=True)
+def browser_reservation(monkeypatch):
+    # Some Flask endpoints render thumbnails or PDFs through Selenium even
+    # when the test uses only a Flask test client. Reserve on first use.
+    from PushShoppingList.services import recipe_extract_service as extract
+
+    with ExitStack() as stack:
+        reservation = browser_queue.BrowserReservation(stack)
+        monkeypatch.setattr(browser_queue, "_test_reservation", reservation)
+        create_driver = extract.create_headless_chrome_driver
+
+        @wraps(create_driver)
+        def queued_driver(*args, **kwargs):
+            reservation.reserve()
+            return create_driver(*args, **kwargs)
+
+        monkeypatch.setattr(extract, "create_headless_chrome_driver", queued_driver)
+        yield reservation

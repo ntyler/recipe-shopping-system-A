@@ -169,11 +169,7 @@ def finish(history, part):
                   total_item_count=int(parent.get("total_item_count") or 0) + sum(r.get("quantity") or 1 for r in rows),
                   added_count=plan["previous"] + len(commit["indices"]), last_updated=pantry.now_iso())
     history["receipts"].remove(part)
-    pantry.save_receipt_history(history)
-    try:
-        storage.finish_cleanup(history, parent)
-    except storage.StorageError:
-        pass  # The persisted removal job will retry.
+    storage.save_approved(history, parent)
 
 
 def recover(history, inventory=None):

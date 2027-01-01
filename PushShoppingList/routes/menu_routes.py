@@ -34,7 +34,8 @@ from PushShoppingList.services.menu_pdf_service import export_upload_menu_pdf
 from PushShoppingList.services.menu_pdf_service import generate_menu_pdf
 from PushShoppingList.services.menu_pdf_service import upload_menu_pdf
 from PushShoppingList.services.menu_export_service import (
-    ExportConflict, delete_export, exported_pdfs, find_export, rename_export, save_merged_export,
+    ExportConflict, delete_export, export_library, find_export, rename_export, rename_exports, save_merged_export,
+    undo_export_rename,
 )
 from PushShoppingList.services import cloudflare_r2_storage as r2
 from PushShoppingList.services.menu_library_service import (
@@ -103,11 +104,23 @@ def first_menu_url_from_form():
     return ""
 
 
+def schedule_proposals(menu_detail):
+    from PushShoppingList.services.cookbook_service import cookbook_card_catalog, find_cookbook
+    from PushShoppingList.services.menu_service_hours import proposals
+    menu = menu_detail.get("menu") or {}
+    if not menu.get("id"):
+        return []
+    book = find_cookbook(cookbook_card_catalog(), menu["cookbook_id"]) if menu.get("cookbook_id") else None
+    assigned = restaurant_for(load_menu_store(), book["restaurant_id"]) if book and book.get("restaurant_id") else None
+    return proposals(menu, menu_detail.get("sections", []), menu_detail.get("restaurant"), book or {}, assigned)
+
+
 def render_menu_preview(menu_detail, fact_result=None, validation_message="", status_code=200):
     return render_template(
         "menus/menu_preview.html",
         **menu_template_context(
             menu_detail=menu_detail,
+            service_proposals=schedule_proposals(menu_detail or {}),
             fact_result=fact_result or {},
             validation_message=validation_message,
         ),
@@ -288,6 +301,9 @@ def menu_import_preview_route():
             "success": True,
             "menu_id": menu_detail.get("menu", {}).get("id", ""),
             "preview_url": url_for("menu_bp.menu_import_preview_get_route", menu_id=menu_detail.get("menu", {}).get("id", "")),
+            "schedule_suggestions": schedule_proposals(menu_detail),
+            "schedule_review_url": url_for("menu_bp.menus_page", detectMenu="menu:"+menu_detail["menu"]["id"],
+                                           scheduleBook=menu_detail["menu"].get("cookbook_id", "")),
             "menu": menu_detail,
             "fact_result": fact_result,
         }))
@@ -526,7 +542,9 @@ def exported_pdfs_page():
         return auth
     viewer = active_user_id()
     save_url = url_for("menu_bp.save_merged_pdf", viewer_user_id=viewer) if viewer else None
-    return private_menu_response(render_template("menus/exports.html", **menu_template_context(save_merge_url=save_url)))
+    rename_url = url_for("menu_bp.rename_exported_pdf", viewer_user_id=viewer) if viewer else None
+    return private_menu_response(render_template(
+        "menus/exports.html", **menu_template_context(save_merge_url=save_url, rename_exports_url=rename_url)))
 
 
 @menu_bp.get("/api/menu-exports")
@@ -534,7 +552,7 @@ def menu_exports():
     auth = require_account_for_import(wants_json=True)
     if auth:
         return auth
-    return private_menu_response(jsonify(exports=exported_pdfs()))
+    return private_menu_response(jsonify(export_library()))
 
 
 @menu_bp.post("/api/menu-exports")
@@ -560,8 +578,9 @@ def save_merged_pdf():
     return private_menu_response((jsonify(ok=True, export=row, pages=pages), 201))
 
 
+@menu_bp.patch("/api/menu-exports")
 @menu_bp.patch("/api/menu-exports/<export_id>")
-def rename_exported_pdf(export_id):
+def rename_exported_pdf(export_id=None):
     auth = require_account_for_import(wants_json=True)
     if auth:
         return auth
@@ -569,9 +588,12 @@ def rename_exported_pdf(export_id):
     if not viewer or request.args.getlist("viewer_user_id") != [viewer]:
         abort(403)
     data = request.get_json(silent=True)
-    if not isinstance(data, dict) or not isinstance(data.get("revision"), str):
-        return private_menu_response((jsonify(error="Choose the PDF you want to rename."), 400))
+    if not isinstance(data, dict) or (export_id and not isinstance(data.get("revision"), str)):
+        return private_menu_response((jsonify(error="Choose the PDFs you want to rename."), 400))
     try:
+        if export_id is None:
+            result = rename_exports(data.get("name"), data.get("sources"), data.get("start", 1))
+            return private_menu_response(jsonify(ok=True, **result))
         row = rename_export(export_id, data["revision"], data.get("name"))
     except LookupError as exc:
         return private_menu_response((jsonify(error=str(exc)), 404))
@@ -580,9 +602,30 @@ def rename_exported_pdf(export_id):
     except ValueError as exc:
         return private_menu_response((jsonify(error=str(exc)), 400))
     except Exception:
-        current_app.logger.exception("Could not rename a menu PDF")
-        return private_menu_response((jsonify(error="Couldn’t rename this PDF. Please try again."), 503))
+        current_app.logger.exception("Could not rename menu PDFs")
+        return private_menu_response((jsonify(error="Couldn’t save the new names. Please try again."), 503))
     return private_menu_response(jsonify(ok=True, export=row))
+
+
+@menu_bp.post("/api/menu-exports/undo-rename")
+def undo_pdf_rename():
+    auth = require_account_for_import(wants_json=True)
+    if auth:
+        return auth
+    viewer = active_user_id()
+    if not viewer or request.args.getlist("viewer_user_id") != [viewer]:
+        abort(403)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get("id"), str) or not data["id"]:
+        return private_menu_response((jsonify(error="Choose the bulk rename to undo."), 400))
+    try:
+        result = undo_export_rename(data["id"])
+    except (ExportConflict, LookupError) as exc:
+        return private_menu_response((jsonify(error=str(exc)), 409))
+    except Exception:
+        current_app.logger.exception("Could not undo the last bulk PDF rename")
+        return private_menu_response((jsonify(error="Couldn’t restore the PDF names. Please try again."), 503))
+    return private_menu_response(jsonify(ok=True, **result))
 
 
 @menu_bp.delete("/api/menu-exports/<export_id>")

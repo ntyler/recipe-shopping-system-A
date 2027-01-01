@@ -10,7 +10,7 @@ from flask import Response, render_template_string, send_from_directory
 import pytest
 from werkzeug.serving import make_server
 
-from browser_queue import browser_slot
+from browser_queue import browser_env, browser_scenario
 from PushShoppingList.routes import main_routes
 from PushShoppingList.services import recipe_url_service
 from PushShoppingList.services.recipe_url_service import recipe_edit_page_url
@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.mark.parametrize('script', ['meal_planner_editors.cjs', 'meal_calendar_drag.cjs', 'meal_planner_yield_split.cjs', 'meal_planner_shared_portions.cjs', 'meal_planner_recipe_portions.cjs', 'meal_planner_yield_coverage.cjs', 'meal_planner_upcoming_days.cjs', 'meal_planner_people_days.cjs', 'meal_planner_serving_preferences.cjs', 'meal_planner_servings_controls.cjs', 'meal_planner_distribution_actions.cjs', 'meal_planner_calendar_switch.cjs', 'meal_planner_auto_split.cjs', 'meal_planner_editable_yield.cjs', 'meal_planner_saved_plans.cjs'])
-@browser_slot()
+@browser_scenario()
 def test_simultaneous_meal_editors_in_chromium(scoped_client, monkeypatch, script):
     node = shutil.which('node')
     module = os.environ.get('AI_PANTRY_PLAYWRIGHT_MODULE', 'playwright')
@@ -82,6 +82,7 @@ def test_simultaneous_meal_editors_in_chromium(scoped_client, monkeypatch, scrip
     try:
         result = subprocess.run(
             [node, str(ROOT / 'tests/browser' / script), module, f'http://127.0.0.1:{server.server_port}'],
+            env=browser_env(),
             input=json.dumps({'name': cookie.key, 'value': cookie.value, 'domain': '127.0.0.1', 'path': '/'}),
             capture_output=True, text=True, timeout=180,
         )

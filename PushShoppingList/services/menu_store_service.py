@@ -86,6 +86,7 @@ def empty_store():
         "items": [],
         "pdf_logs": [],
         "pdf_exports": [],
+        "pdf_rename_undo": [],
         "menu_history": [],
         "menu_artwork": [],
     }
@@ -327,6 +328,11 @@ def apply_nonempty_fields(target, source):
 def upsert_restaurant(payload, raw_restaurant, source_url=""):
     now = utc_now_iso()
     normalized = normalize_restaurant_fields(raw_restaurant, source_url=source_url)
+    if isinstance(raw_restaurant, dict) and raw_restaurant.get("weekly_hours"):
+        from .restaurant_hours_service import normalize_weekly_hours
+        weekly = normalize_weekly_hours(raw_restaurant["weekly_hours"])
+        if weekly:
+            normalized["weekly_hours"] = weekly
     restaurant = find_restaurant(
         payload,
         normalized.get("restaurant_name", ""),
@@ -342,6 +348,10 @@ def upsert_restaurant(payload, raw_restaurant, source_url=""):
         restaurant.setdefault("created_at", restaurant.get("imported_at") or now)
         existing_name = clean_text(restaurant.get("restaurant_name"))
         incoming_name = clean_text(normalized.get("restaurant_name"))
+        if restaurant.get("weekly_hours"):
+            # Importing another menu must not replace the restaurant's saved hours.
+            normalized.pop("weekly_hours", None)
+            normalized.pop("hours_text", None)
         apply_nonempty_fields(restaurant, normalized)
         if (
             existing_name
@@ -538,6 +548,9 @@ def upsert_menu_from_facts(facts, cookbook_id="", cookbook_name=""):
             "model_source": clean_text(facts.get("model_source")),
             "updated_at": now,
         })
+        if menu_source_type == "imported_menu":
+            from .menu_service_hours import import_evidence
+            menu["service_evidence"] = import_evidence(facts)
         replace_menu_sections_and_items(payload, menu, sections)
         capture(payload, menu["id"], "import" if menu_source_type == "imported_menu" else "create")
         save_menu_store(payload)

@@ -9,12 +9,12 @@ from pathlib import Path
 import pytest
 from werkzeug.serving import make_server
 
-from browser_queue import browser_slot
+from browser_queue import browser_env, browser_scenario
 from test_unit_registry_management import unit_registry_app, sign_in
 from test_unit_edit_usage_flow import seed_usage, reference_measurements
 
 
-@browser_slot()
+@browser_scenario()
 def run_registry_browser(unit_registry_app, script):
     node = shutil.which('node')
     module = os.environ.get('AI_PANTRY_PLAYWRIGHT_MODULE', 'playwright')
@@ -32,6 +32,7 @@ def run_registry_browser(unit_registry_app, script):
     try:
         result = subprocess.run(
             [node, str(Path(__file__).parent / 'browser' / script), module, f'http://127.0.0.1:{server.server_port}'],
+            env=browser_env(),
             input=json.dumps(browser_cookie), capture_output=True, text=True,
             # 84 row checks and 126 real browser zoom cases share this one process.
             # Playwright still times out individual interactions in 10 seconds.

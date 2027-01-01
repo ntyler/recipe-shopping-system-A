@@ -85,11 +85,13 @@ class MenuCatalog:
             active = selection(book)
             entry = _entry(self.store, active)
             sections = entry["data"]["sections"]
-            if active["mode"] != "fixed" or entry is history.capture(self.store,source_id):
+            if active.get("sections"):
+                sections = [s for s in sections if s["section_name"] in active["sections"]]
+            elif active["mode"] != "fixed" or entry is history.capture(self.store,source_id):
                 links.append({"name": self.choices[key]["name"],
                               "url": url_for("menu_bp.menu_view_route", menu_id=source_id)})
             for pdf in history._export_rows(self.store, {entry["key"]:entry}, {source_id:entry}):
-                if pdf["base"] == entry["key"] and pdf["href"]:
+                if not active.get("sections") and pdf["base"] == entry["key"] and pdf["href"]:
                     links.append(dict(name=pdf["title"]+" (PDF)", url=pdf["href"]))
         else:
             snapshot = snapshots.load_menu_mega_json_snapshot(source_id) or {}

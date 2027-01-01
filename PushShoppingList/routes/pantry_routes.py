@@ -144,7 +144,10 @@ def add_pantry_item_route():
 
     scanned = request.form.get("from_label") == "1"
     fields = {}
+    batches = None
     source = "manual"
+    if "date_batches" in request.form and not scanned:
+        return jsonify(ok=False, error="Scan a product before splitting dates."), 400
     if scanned:
         from PushShoppingList.services import pantry_label, storage_service
         uid = storage_service.active_user_id()
@@ -152,11 +155,13 @@ def add_pantry_item_route():
             return jsonify(ok=False, error="Refresh to verify your account."), 403
         try:
             fields = pantry_label.reviewed_fields(request.form)
+            if "date_batches" in request.form:
+                batches = pantry_label.reviewed_batches(request.form)
         except ValueError as error:
             return jsonify(ok=False, error=str(error)), 400
         source = "photo" if request.form.get("analyzed") == "1" else "barcode" if fields.get("barcode") else "manual"
 
-    result = add_or_increment_pantry_item({
+    item = {
         **fields,
         "ingredient_name": ingredient_name,
         "product_name": request.form.get("product_name", ""),
@@ -175,8 +180,18 @@ def add_pantry_item_route():
         "frozen_date": request.form.get("frozen_date", ""),
         "storage_location": request.form.get("storage_location", ""),
         "status": request.form.get("status", ""),
-    }, reference_date=pantry_local_day(), merge_existing=not scanned)
-    action = "added" if result.get("created") else "updated"
+    }
+    today = pantry_local_day()
+    if batches:
+        # Stage all dates in one snapshot so a conflict cannot leave a partial add.
+        inventory = load_pantry_inventory()
+        for batch in batches:
+            stage_pantry_item(inventory, {**item, **batch}, reference_date=today, merge_existing=False)
+        save_pantry_inventory(inventory)
+        action = "added"
+    else:
+        result = add_or_increment_pantry_item(item, reference_date=today, merge_existing=not scanned)
+        action = "added" if result.get("created") else "updated"
     pantry_message("success", f"{ingredient_name} {action} in pantry.")
     return redirect(url_for("main_bp.index", _anchor="aiPantryInventory"))
 

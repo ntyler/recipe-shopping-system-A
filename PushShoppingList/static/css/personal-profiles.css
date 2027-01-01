@@ -300,6 +300,21 @@
     .pp-dialog .pp-barcode footer button { padding-inline:6px; font-size:12px; }
 }
 .pp-dialog .pp-barcode button:hover { background:var(--barcode-hover); border:var(--barcode-line); }
+.pp-barcode .pp-photo-tools:has(.pp-scan-card) { align-items:stretch; }
+.pp-dialog .pp-barcode .pp-photo-tools button.pp-scan-card {
+    flex-direction:column; gap:6px; min-height:94px; padding:8px;
+    border:2px dashed var(--app-border-strong); border-radius:12px;
+    background:var(--barcode-panel); color:var(--app-text); font-size:15px; font-weight:650;
+    transition:background-color .15s, border-color .15s;
+}
+.pp-barcode .pp-scan-card svg {
+    width:24px; height:24px; padding:8px; box-sizing:content-box;
+    border-radius:50%; background:var(--barcode-control);
+    fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round;
+}
+.pp-dialog .pp-barcode button.pp-scan-card:enabled:is(:hover,:focus-visible) {
+    border-color:var(--barcode-accent); background:var(--barcode-control); color:var(--app-text-strong);
+}
 .pp-barcode footer button.pp-primary { background:var(--shop-fill,#00ed99); color:#032018; border:0; min-width:132px; }
 .pp-dialog .pp-barcode .pp-primary:hover { background:#36f6b2; border:0; }
 .pp-dialog .pp-barcode :is(input,select,textarea,button,summary,a):focus-visible { outline:2px solid var(--app-focus); outline-offset:2px; }

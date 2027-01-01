@@ -183,6 +183,7 @@ NOTIFICATION_PREFERENCE_OPTIONS = (
     ("budget_alerts", "Budget Alerts"),
     ("summary_failure_email", "Email me when a custom summary fails"),
     ("summary_email_failure_push", "Notify my phone if the alert email fails"),
+    ("summary_phone_failure_email", "Email me if the phone alert fails"),
     ("custom_spending", "Custom spending summary"),
     ("daily_spending", "Daily spending summary"),
     ("weekly_spending", "Weekly spending summary"),
@@ -205,7 +206,8 @@ DEFAULT_RECIPE_PDF_PREFERENCES = {
 }
 
 DEFAULT_NOTIFICATION_PREFERENCES = {
-    key: key not in {"budget_alerts", "pantry_keep_history", "summary_failure_email", "summary_email_failure_push"}
+    key: key not in {"budget_alerts", "pantry_keep_history", "summary_failure_email",
+                     "summary_email_failure_push", "summary_phone_failure_email"}
     and not key.endswith("_spending")
     for key, _label in NOTIFICATION_PREFERENCE_OPTIONS
 }
@@ -656,6 +658,11 @@ def summary_failure_email_enabled(user):
 def summary_email_failure_push_enabled(user):
     return (summary_failure_email_enabled(user) and bool(notification_topic(user))
             and notification_preference_enabled(user, "summary_email_failure_push"))
+
+
+def summary_phone_failure_email_enabled(user):
+    return (summary_email_failure_push_enabled(user)
+            and (user.get("notification_preferences") or {}).get("summary_phone_failure_email") is True)
 
 
 def notification_preference_enabled(user, preference_key=""):
@@ -2550,7 +2557,10 @@ def update_notification_settings(
     save_users(payload)
     changes = preferences or {}
     stop_email = changes.get("summary_failure_email") is False or changes.get("all_notifications") is False
-    if stop_email or enabled is False or changes.get("summary_email_failure_push") is False:
+    stop_phone = stop_email or enabled is False or changes.get("summary_email_failure_push") is False
+    if stop_phone or changes.get("summary_phone_failure_email") is False:
+        custom_push_history.cancel_phone_failure_emails(user_id)
+    if stop_phone:
         custom_push_history.cancel_email_failure_pushes(user_id)
     elif summary_email_failure_push_retry is not None and previous_push_retry != summary_email_failure_push_retry:
         custom_push_history.reschedule_alert_retries(
@@ -2667,7 +2677,7 @@ def send_test_email_failure_push(user_id):
     if not notifications_enabled(user) or not topic:
         return {"ok": False, "status": 409, "error": "Enable push and connect your phone before sending a test."}
 
-    limited = custom_push_history.reserve_summary_test(user_id, push=True)
+    limited = custom_push_history.reserve_summary_test(user_id, channel="push")
     if limited:
         if limited.get("throttled"):
             return {**limited, "status": 429, "error": "A test push was just requested. Please wait before trying again."}
@@ -2708,7 +2718,7 @@ def resend_email_failure_push(user_id, attempt_id):
             return {"ok": False, "status": 404, "error": "This push is no longer available."}
         test = source["summary_id"] is None
         if test:
-            limited = custom_push_history.reserve_summary_test(user_id, push=True)
+            limited = custom_push_history.reserve_summary_test(user_id, channel="push")
             if limited:
                 if limited.get("throttled"):
                     return {**limited, "status": 429, "error": "A test push was just requested."}
@@ -2741,8 +2751,20 @@ def resolve_failed_email_push(user_id, item, result, now):
         custom_push_history.retry_email_failure_push(user_id, item, now + timedelta(minutes=delays[index]))
         return True
     if index <= len(delays):
-        custom_push_history.mark_final_email_push_failure(user_id, item, result["attempt_id"], len(delays))
+        custom_push_history.mark_final_email_push_failure(
+            user_id, item, result["attempt_id"], len(delays),
+            email_on_failure=summary_phone_failure_email_enabled(user) and user["email"].strip() == item["recipient"])
     return False
+
+
+@_users_registry_write_lock()
+def reserve_phone_failure_email(user_id, failure):
+    """Recheck consent, address and summary immediately before claiming the email."""
+    user = find_user_by_id(user_id)
+    entry = custom_schedules.lookup(user, failure["summary_id"]) if summary_phone_failure_email_enabled(user) else None
+    eligible = bool(entry and user["email"].strip() == failure["recipient"] and not failure["superseded"])
+    if custom_push_history.claim_phone_failure_email(user_id, failure["id"], eligible=eligible):
+        return user, entry
 
 
 def send_email_failure_push(user_id, item):

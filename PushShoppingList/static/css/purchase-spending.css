@@ -111,6 +111,11 @@
 .ph-root .sp-panel:has([aria-current=true]) li button:where(:hover,:focus-visible) {
     background:var(--ph-subtle); color:var(--ph-ink);
 }
+.sp-match-count { float:right; color:var(--ph-green); font-size:.9rem; font-weight:600; }
+.ph-root .sp-panel li button.sp-category-match {
+    background:color-mix(in srgb,var(--ph-green) 7%,var(--ph-bg));
+    box-shadow:inset 3px 0 color-mix(in srgb,var(--ph-green) 45%,transparent);
+}
 .ph-root .sp-panel li button[aria-current=true] {
     background:var(--ph-tint); color:var(--ph-green); box-shadow:inset 3px 0 var(--ph-green);
 }

@@ -952,7 +952,8 @@
         tag.hidden=detail.hidden=!check;
         if (!check) return;
         tag.dataset.kind=check.kind;
-        tag.textContent=auditLabels[check.kind]+(check.combined?' · combined':'');
+        const confidence=check.confidence?' · '+check.confidence+' confidence':'';
+        tag.textContent=auditLabels[check.kind]+confidence+(check.combined?' · combined':'');
         const line=check.combined?'Combined '+check.combined+' · '+check.target+' — ':'';
         detail.textContent=line+check.reason+(row.primary.status==='manual'?' Manual total protected.':'');
         if (check.shared) {

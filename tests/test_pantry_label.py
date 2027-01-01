@@ -112,6 +112,32 @@ def test_reviewed_pantries_do_not_share_dates(grocery):
         assert label in pantry_service.pantry_reminder_for_item(item, date.fromisoformat(day))["message"]
 
 
+def test_split_scan_is_all_or_nothing(grocery):
+    k = grocery
+    data = dict(from_label="1", viewer="user-a", ingredient_name="Milk", quantity="3",
+                barcode=READING["barcode"], ingredients="Milk")
+    first = dict(quantity=2, expiration_date="2032-03-15", expiration_date_type="expires")
+    second = dict(quantity=1, expiration_date="2032-03-22", expiration_date_type="use_by")
+
+    def save(groups, **changes):
+        return k.client.post("/pantry/items/add", headers={"X-Pantry-Workspace": "1"},
+                             data={**data, "date_batches": json.dumps(groups), **changes})
+
+    before = inventory(k)
+    assert save([first, second], viewer="user-b").status_code == 403
+    assert save([first, second], quantity="4").status_code == 400
+    assert save([first, second], expiration_date="2032-03-22", expiration_date_type="expires").status_code == 400
+    for invalid in [dict(expiration_date="2032-02-31"), dict(expiration_date_type="packed_on"),
+                    dict(quantity=0), dict(quantity=1.5), dict(quantity=True)]:
+        assert save([first, {**second, **invalid}]).status_code == 400
+    assert inventory(k) == before
+    assert save([first, second]).json["ok"]
+    rows = [i for i in inventory(k) if i.get("barcode") == READING["barcode"]]
+    assert len(rows) == 2 and len({i["batch_id"] for i in rows}) == 2
+    assert sorted((i["quantity"], i["expiration_date"], i["expiration_date_type"]) for i in rows) == [
+        (1, "2032-03-22", "use_by"), (2, "2032-03-15", "expires")]
+
+
 def test_pantry_scan_browser(grocery):
     k = grocery
     stamp = dict(READING, name="", ingredients="", barcode="", quality="partial")
@@ -142,8 +168,9 @@ def test_pantry_scan_browser(grocery):
     assert water[0]["expiration_date"] == "2033-03-15"
     assert water[0]["expiration_date_type"] == "expires"
     coffee = [i for i in inventory(k) if i.get("barcode") == "001122334455"]
-    assert len(coffee) == 1 and coffee[0]["quantity"] == 3 and coffee[0]["ingredients"] == "Water, coffee."
-    assert coffee[0]["expiration_date"] == "2032-02-29" and coffee[0]["expiration_date_type"] == "use_by"
+    assert len(coffee) == 2 and len({i["batch_id"] for i in coffee}) == 2
+    assert all(i["ingredients"] == "Water, coffee." and i["expiration_date_type"] == "expires" for i in coffee)
+    assert {i["expiration_date"]: i["quantity"] for i in coffee} == {"2032-03-26": 2, "2032-04-05": 1}
     rows = [i for i in inventory(k) if i.get("barcode") == READING["barcode"]]
     assert sorted(row["quantity"] for row in rows) == [1, 3, 4]
     assert next(row for row in rows if row["quantity"] == 4)["expiration_date"] == "2032-02-29"

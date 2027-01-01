@@ -255,12 +255,17 @@ def test_header_and_mobile_sheet(monkeypatch, tmp_path):
         await group.locator('[data-history-toggle]').click();
         await panel.getByText(/Corn Spoon Bread/).first().waitFor();
         await page.keyboard.press('Escape');
+        assert(await group.locator('[data-history-toggle]').evaluate(el=>el===document.activeElement));
         await render('Cancel',preview);
         await render('3x');
         await group.locator('[data-history-toggle]').click();
         await panel.getByText(/24 servings/).waitFor();
         await panel.getByText(/36 servings/).waitFor();
         if (shots) await page.screenshot({path:shots+'/history-desktop.png'});
+        await panel.getByText(/24 servings/).hover();
+        assert.equal(await panel.locator('.eh-range').count(),2);
+        assert.equal(await panel.locator('footer').innerText(),'Undo 2 changes');
+        if (shots) await panel.screenshot({path:shots+'/history-range.png'});
         await panel.getByText(/24 servings/).click();
         await page.waitForFunction(()=>document.querySelector('#recipePreviewServings').value==='12');
         await group.locator('[data-history-step="redo"]').click();
@@ -270,6 +275,8 @@ def test_header_and_mobile_sheet(monkeypatch, tmp_path):
         await panel.getByText(/24 servings/).waitFor();
         if (shots) await page.screenshot({path:shots+'/history-mobile.png'});
         assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        assert(await panel.locator('button').evaluateAll(buttons=>buttons.every(button=>
+            button.getBoundingClientRect().height>=44)));
         await panel.getByText(/24 servings/).click();
         await page.waitForFunction(()=>document.querySelector('#recipePreviewServings').value==='12');
     """)

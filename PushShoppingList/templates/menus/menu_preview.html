@@ -32,6 +32,19 @@
     {% else %}
         {% set menu = menu_detail.menu %}
         {% set restaurant = menu_detail.restaurant %}
+        {% if service_proposals %}
+        <section class="menu-panel" aria-label="Smart schedule detection">
+            <div class="menu-panel-header">
+                <h2>Suggested service hours</h2>
+                <a class="menu-secondary-link" href="{{ url_for('menu_bp.menus_page', detectMenu='menu:' ~ menu.id, scheduleBook=menu.cookbook_id) }}">Review suggestions</a>
+            </div>
+            <p>Check these hours before applying them. Your current schedule is unchanged.</p>
+            {% for item in service_proposals %}
+            <p><strong>{{ item.label }}</strong> · {{ item.start or 'Start missing' }} – {{ item.end or 'End missing' }}
+                · {{ item.confidence|capitalize }} confidence{% if item.evidence.page %} · Page {{ item.evidence.page }}{% endif %}</p>
+            {% endfor %}
+        </section>
+        {% endif %}
         <section class="menu-preview-summary">
             <div>
                 <span>Source type</span>

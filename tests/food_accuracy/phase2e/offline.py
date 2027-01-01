@@ -1,6 +1,7 @@
 """Run a frozen selection of offline regression tests in a disposable checkout."""
 import argparse
 import ast
+import multiprocessing
 import os
 from pathlib import Path
 import shutil
@@ -28,6 +29,7 @@ def copy_sources(base):
         name in ("PushShoppingList/data/health_conditions.json",
                  "PushShoppingList/data/iso_4217_currency_symbols_2026-01-01.csv"))}
     files.update(Path(__file__).resolve().parent.glob("*.py"))
+    files.update(ROOT / "tests" / name for name in ("run_queue.py", "pytest_queue.py"))
     files.add(Path(__file__).resolve().with_name("editorial.sha256"))
     files.add(ROOT / "tests/test_food_validation.py")
     files.add(ROOT / "tests/test_food_readiness.py")
@@ -89,19 +91,30 @@ def run(base, mode):
     return pytest.main(options+files)
 
 
+def run_worker(base, mode):
+    # Only the parent touches the host queue. Keep all worker writes inside
+    # the disposable checkout, including pytest configuration and teardown.
+    isolated(base)
+    import pytest_queue
+    pytest_queue.use_controller_slot()
+    raise SystemExit(run(base, mode))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", choices=["focused","broad","scale"])
     mode = parser.parse_args().mode
     if not sys.flags.isolated or not sys.dont_write_bytecode:
         parser.error("Run with python -IB")
-    with tempfile.TemporaryDirectory(prefix="pantry_v2_") as temp:
+    sys.path.insert(0, str(ROOT / "tests"))
+    from pytest_queue import pytest_slot
+
+    with pytest_slot(f"offline.py ({mode})"), tempfile.TemporaryDirectory(prefix="pantry_v2_") as temp:
         base = Path(temp).resolve()
         if ROOT in base.parents:
             raise RuntimeError("Select a system temp directory outside the app")
         copy_sources(base)
-        try:
-            isolated(base)
-            raise SystemExit(run(base,mode))
-        finally:
-            os.chdir(ROOT)
+        worker = multiprocessing.get_context("spawn").Process(target=run_worker, args=(base, mode))
+        worker.start()
+        worker.join()
+        raise SystemExit(worker.exitcode)

@@ -133,10 +133,12 @@
         });
     }
     function renderPanel(view, blocked) {
-        const header = make('header','Edit history');
+        const header = make('header');
+        const heading = make('h2','Edit history');
+        heading.prepend(toggle.querySelector('svg').cloneNode(true));
         const dismiss = button('×',()=>close(true));
         dismiss.setAttribute('aria-label','Close edit history');
-        header.append(dismiss);
+        header.append(heading,dismiss);
         const title = make('div',view.title || scope.title || headings[scope.area] || 'No editable workspace','eh-scope');
         const list = make('div','','eh-list');
         const footer = make('footer');
@@ -149,6 +151,7 @@
                 render();
             });
             changeView.disabled = blocked;
+            changeView.className = 'eh-switch';
             header.insertBefore(changeView,dismiss);
         }
         if (view===saved && scope.record==null && saved.records.length>1) {
@@ -162,10 +165,12 @@
         for (const dir of directions) {
             const entries = view[dir];
             if (!entries.length) continue;
-            const section = make('div');
+            const section = make('div','','eh-'+dir);
+            const arrow = group.querySelector('[data-history-step='+dir+'] svg');
             section.append(make('small',names[dir]+' · '+entries.length));
             const rows = entries.map((entry,i)=>{
-                const row = button((dir==='undo'?'↶ ':'↷ ')+entry.label,()=>move(dir,i+1,entry));
+                const row = button('',()=>move(dir,i+1,entry));
+                row.append(arrow.cloneNode(true),make('span',entry.label));
                 row.disabled = blocked;
                 row.title = names[dir]+' '+(i+1)+(i?' changes':' change');
                 const seconds = Math.max(0,Math.floor((Date.now()-entry.time)/1000));

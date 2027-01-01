@@ -162,6 +162,12 @@ html[data-public-auth-theme="dark"] .ph-root { --ph-rule:#284253; }
 .ph-root .ph-strip:hover { background:var(--ph-hover); color:var(--ph-ink); }
 .ph-flex { justify-content:space-between; flex-wrap:wrap; }
 .ph-items-heading { margin-top:10px; }
+.ph-match-count { margin-inline-start:10px; color:var(--ph-green); font-size:.9rem; font-weight:600; white-space:nowrap; }
+.ph-entry.ph-receipt-match {
+    background:color-mix(in srgb,var(--ph-green) 7%,var(--ph-bg));
+    box-shadow:inset 3px 0 color-mix(in srgb,var(--ph-green) 45%,transparent);
+    border-radius:9px;
+}
 .ph-entry:has(.ph-item[aria-current=true]) {
     background:var(--ph-tint); box-shadow:inset 3px 0 var(--ph-green); border-radius:9px;
 }

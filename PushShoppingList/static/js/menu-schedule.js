@@ -66,7 +66,7 @@ window.MenuSchedule = (() => {
         dialog.setAttribute("aria-label",title);
         return dialog;
     };
-    function open(book="") {
+    function open(book="",detect=false,focus="",linkedOnly=false) {
         const host=el("div","ml ma-stack"), dialog=panel("Manage schedule");
         const body=el("div","msch-body"), heading=el("div","msch-head"), footer=el("div","msch-foot");
         const notice=el("div","msch-message");
@@ -106,7 +106,7 @@ window.MenuSchedule = (() => {
             heading.replaceChildren(el("h2","","Manage schedule"),close);
             message("Loading menu versions…");
             try {
-                const data=await api({book:id,zone:Intl.DateTimeFormat().resolvedOptions().timeZone});
+                const data=await api({book:id,menu:focus,zone:Intl.DateTimeFormat().resolvedOptions().timeZone});
                 if (request!==ticket) return;
                 model=data;
                 book=model.book;
@@ -114,7 +114,10 @@ window.MenuSchedule = (() => {
                     a.title.localeCompare(b.title));
                 draft=structuredClone(model.plan || {zone:model.zone,rules:[],fallback:null});
                 at=""; dirty=false;
-                await simulate(draft,false);
+                if (await simulate(draft,false) && detect) {
+                    detect=false;
+                    review(focus);
+                }
             } catch(e) {message(e.message,true);}
             finally {lock(false);}
         }
@@ -144,9 +147,12 @@ window.MenuSchedule = (() => {
             if (busy) return;
             if (action==="remove" && !confirm("Remove this schedule and keep the current selection?")) return;
             if (action==="pause" && !confirm("Pause automatic switching and keep the current selection?")) return;
+            if (action==="undo_suggestions" && !confirm("Restore the schedule and menu selection from before the last suggested changes?")) return;
             if (action==="save") {
                 const ids=new Set([draft.fallback,...draft.rules.map(row=>row.target)].filter(Boolean).map(t=>t.id));
                 const extra=model.menus.filter(m=>ids.has(m.id) && !m.linked.includes(book));
+                if (model.menus.some(m=>ids.has(m.id) && m.virtual) &&
+                    !confirm("Save a fixed copy of the selected cookbook dishes as a menu for this schedule?")) return;
                 if (extra.length && !confirm("Also link these menus to this cookbook? "+extra.map(m=>m.title).join(", "))) return;
             }
             lock(true);
@@ -175,7 +181,7 @@ window.MenuSchedule = (() => {
                 !m.linked.includes(book)?"Will link":""].filter(Boolean).join(" · ")]);
             const source=select([["","Closed"],...options],initial?.id || "",()=>revisions(null));
             const versions=el("div");
-            let revision;
+            let revision,scope;
             function revisions(chosen) {
                 const m=model.menus.find(row=>row.id===source.value);
                 versions.replaceChildren();
@@ -186,11 +192,26 @@ window.MenuSchedule = (() => {
                 const mode=chosen?.mode==="auto"?"auto":chosen?.key || list[0][0];
                 revision=select([...list,["auto","Auto-sync future edits"]],mode);
                 versions.append(label("Version",revision));
+                const subset=el("details");
+                function changeCategories() {
+                    const r=m.versions.find(r=>r.key===revision.value);
+                    scope=categories(r?.sections || [],r?.key===chosen?.key?chosen?.sections:[]);
+                    subset.hidden=!r || !r.sections || r.sections.length<2;
+                    const summary=el("summary");
+                    const refresh=()=>{summary.textContent="Categories · "+scope.choices.querySelectorAll(":checked").length+
+                        " of "+(r?.sections.length || 0);};
+                    scope.choices.onchange=refresh;
+                    refresh();
+                    subset.replaceChildren(summary,scope.choices);
+                }
+                revision.onchange=changeCategories;
+                changeCategories();
+                versions.append(subset);
             }
             wrap.append(label(title,source),versions);
             revisions(initial);
             return {wrap,value:()=>!source.value?null:revision.value==="auto"?{id:source.value,mode:"auto"}:
-                {id:source.value,mode:"fixed",key:revision.value}};
+                {id:source.value,mode:"fixed",key:revision.value,sections:scope.value()}};
         }
         function weekdays(chosen) {
             const picked=new Set(chosen), controls=el("div","msch-days");
@@ -251,8 +272,12 @@ window.MenuSchedule = (() => {
                 if (remove) copy.rules.splice(index,1);
                 else {
                     if (!once.hidden && !date.value) {error.textContent="Choose a service date.";return;}
+                    let target;
+                    try {target=menu.value();} catch(err) {error.textContent=err.message;return;}
                     const item={label:name.value.trim(),start:start.value,end:end.value,days:chosen.value(),
-                        date:once.hidden?"":date.value,from:from.value,through:through.value,target:menu.value()};
+                        date:once.hidden?"":date.value,from:from.value,through:through.value,target};
+                    if (target?.id===existing?.target?.id && target?.key===existing?.target?.key && existing?.detected)
+                        item.detected=existing.detected;
                     if(existing)copy.rules[index]=item;else copy.rules.push(item);
                 }
                 form.inert=true;
@@ -277,7 +302,9 @@ window.MenuSchedule = (() => {
             const error=el("div","msch-error");
             const save=btn("Apply settings",async()=>{
                 form.inert=true;
-                if(await simulate({...draft,zone:zone.value.trim(),fallback:fallback.value()},true,"",error)) form.close();
+                try {
+                    if(await simulate({...draft,zone:zone.value.trim(),fallback:fallback.value()},true,"",error)) form.close();
+                } catch(err) {error.textContent=err.message;}
                 form.inert=false;
             },"ml-main");
             form.append(label("Restaurant time zone",zone),zones,
@@ -317,6 +344,7 @@ window.MenuSchedule = (() => {
                         try {
                             const {plan}=await api({book:picker.value});
                             if (!plan) throw Error("This cookbook no longer has a schedule.");
+                            for (const rule of plan.rules) delete rule.detected;
                             if(await simulate({...draft,rules:plan.rules,fallback:plan.fallback},true,at,error))form.close();
                         } catch(e) {error.textContent=e.message;}
                         finally {form.inert=false;}
@@ -344,7 +372,9 @@ window.MenuSchedule = (() => {
             const error=el("div","msch-error");
             form.append(list,target.wrap,error,btn("Add opening hours",async()=>{
                 if (!ranges.size) {error.textContent="No opening times saved.";return;}
-                const more=[...ranges.values()].map(r=>({...r,target:target.value()}));
+                let selection;
+                try {selection=target.value();} catch(err) {error.textContent=err.message;return;}
+                const more=[...ranges.values()].map(r=>({...r,target:selection}));
                 if (await simulate({...draft,rules:[...draft.rules,...more]},true,at,error))form.close();
             },"ml-main"));
             form.showModal();
@@ -421,6 +451,7 @@ window.MenuSchedule = (() => {
                     const item=draft.rules[slot.index];
                     if (!item) continue;
                     const block=btn("",()=>editor(slot.index),"msch-block");
+                    if(staged(item)) block.classList.add("smart-staged");
                     if (slot.end-slot.start<180) block.classList.add("msch-compact");
                     const range=short(slot.start)+" – "+short(slot.end);
                     block.title=item.label+" · "+range+" · "+targetLabel(item.target);
@@ -442,18 +473,193 @@ window.MenuSchedule = (() => {
             wrap.append(grid);
             return wrap;
         }
+        function pending(menu) {
+            if (!menu.linked.includes(book) && (linkedOnly || (menu.id!==focus && menu.linked.length))) return [];
+            return (menu.suggestions || []).filter(s=>!draft.rules.some(r=>r.detected===s.id));
+        }
+        const staged = row => row.detected && !model.plan?.rules.some(r=>r.detected===row.detected);
+
+        function categories(names,selected=[]) {
+            const choices=el("div","smart-categories");
+            const boxes=names.map(name=>{
+                const box=input("checkbox");
+                box.checked=!selected.length || selected.includes(name);
+                const wrap=el("label");
+                wrap.append(box,el("span","",name));
+                choices.append(wrap);
+                return box;
+            });
+            function value() {
+                const checked=names.filter((_,i)=>boxes[i].checked);
+                if (names.length && !checked.length) throw Error("Select at least one category.");
+                return checked.length===names.length?[]:checked;
+            }
+            return {choices,value};
+        }
+        function review(preferred="") {
+            const form=modal("Smart schedule detection");
+            form.classList.add("smart-review");
+            const sources=model.menus.filter(m=>pending(m).length);
+            const bookPicker=select(model.books.map(b=>[b.id,b.name]),book,async id=>{
+                if (!abandon()) {bookPicker.value=book;return;}
+                form.close();
+                detect=true;
+                await load(id);
+            });
+            const menu=sources.find(m=>m.id===preferred) || sources[0];
+            const picker=select(sources.map(m=>{
+                const duplicate=sources.some(other=>other.id!==m.id && other.title===m.title);
+                const date=m.versions[0].at;
+                const suffix=duplicate && date?" · "+new Date(date).toLocaleString():"";
+                return [m.id,m.title+suffix+(!m.linked.includes(book)?" · Will link":"")];
+            }),menu?.id || "",id=>{form.close();review(id);});
+            const filters=group(label("Cookbook",bookPicker));
+            if (menu) filters.append(label("Imported menu",picker));
+            const error=el("div","msch-error");
+            error.setAttribute("role","alert");
+            form.append(filters);
+            const reset=btn("Show dismissed",()=>feedback("reset_dismissed",[]));
+            reset.hidden=!model.ignored;
+            async function feedback(action,ids) {
+                form.inert=true;
+                try {
+                    const response=await api({book,action,token:model.token,ids},true);
+                    model.token=response.token;
+                    form.close();
+                    ActiveMenus.notify(book);
+                    if(action==="reset_dismissed") {
+                        detect=true;
+                        await load(book);
+                    } else {
+                        model.ignored=true;
+                        menu.suggestions=menu.suggestions.filter(p=>!ids.includes(p.id));
+                        render();
+                        if (pending(menu).length) review(menu.id);
+                        else message("Suggestions dismissed for this cookbook. Its hours are unchanged.");
+                    }
+                } catch(err) {error.textContent=err.message;}
+                finally {form.inert=false;}
+            }
+            reset.disabled=dirty;
+            if (!menu) {
+                form.append(el("p","","No new meal hours to review. Try another cookbook or add a service manually."),
+                    error,group(reset,btn("Back to schedule",()=>form.close(),"ml-main")));
+                form.showModal();
+                return;
+            }
+            focus=menu.id;
+            const proposals=pending(menu), rows=[];
+            const caption=el("small","smart-hint","Review menu text and hours in "+draft.zone+
+                ". Save schedule pins the reviewed revision.");
+            if (menu.virtual) caption.textContent+=" Saving creates a fixed menu copy from the imported recipes.";
+            const allReady=btn("Select complete hours",()=>{
+                for (const row of rows) row.choose.checked=!!(row.start.value && row.end.value && (!row.prior || row.replace.checked));
+                update();
+            });
+            const list=el("div","smart-list");
+            const apply=btn("Apply reviewed",()=>stage(rows.filter(row=>row.choose.checked)),"ml-main");
+            const dismiss=btn("Dismiss all",()=>feedback("dismiss",proposals.map(p=>p.id)));
+            const status=el("small");
+            const update=()=>{
+                const n=rows.filter(row=>row.choose.checked).length;
+                apply.disabled=!n;
+                apply.textContent="Apply reviewed ("+n+")";
+                status.textContent=n+" of "+rows.length+" selected";
+            };
+            async function stage(chosen) {
+                if(!chosen.length || busy) return;
+                const copy=structuredClone(draft), replaced=new Set();
+                try {
+                    for(const {item,start,end,days,scope,prior,replace} of chosen) {
+                        const {label,id}=item;
+                        if(!start.value || !end.value || !days.value().length) throw Error("Complete the days and hours for "+label+".");
+                        const target={id:menu.id,key:menu.versions[0].key,mode:"fixed",sections:scope.value()};
+                        const rule={label,days:days.value(),start:start.value,end:end.value,target,detected:id};
+                        if (prior && replace.checked) {
+                            const i=draft.rules.indexOf(prior);
+                            if (replaced.has(i)) throw Error("Choose only one replacement for "+label+".");
+                            replaced.add(i);
+                            copy.rules[i]={...prior,...rule};
+                        } else copy.rules.push(rule);
+                    }
+                    form.inert=true;
+                    if (await simulate(copy,true,at,error)) {
+                        form.close();
+                        message("Dashed services are in your draft. Review the week, then save to activate.");
+                    }
+                } catch(err) {error.textContent=err.message;}
+                finally {form.inert=false;}
+            }
+            for (const item of proposals) {
+                const tile=el("article","smart-row");
+                const choose=input("checkbox"), title=el("label","smart-name");
+                choose.setAttribute("aria-label","Review "+item.label);
+                choose.onchange=update;
+                title.append(choose,el("strong","",item.label));
+                const badge=el("span","smart-confidence "+item.confidence,
+                    item.confidence[0].toUpperCase()+item.confidence.slice(1)+" confidence");
+                const intro=group(title,badge);
+                const ref=item.evidence;
+                const proof=el("div","smart-proof");
+                proof.append(el("span","",ref.source+(ref.page?" · Page "+ref.page:"")),el("q","",ref.text));
+                const main=el("div","smart-main");
+                main.append(intro,proof);
+                const start=input("time",item.start),end=input("time",item.end),days=weekdays(item.days);
+                const controls=el("div","smart-times");
+                controls.append(label("Starts",start),label("Ends",end));
+                const prior=item.previous===null?null:draft.rules.find(r=>
+                    JSON.stringify(r)===JSON.stringify(model.plan?.rules[item.previous]));
+                const replace=input("checkbox");
+                if (prior) {
+                    const current=el("label","smart-previous");
+                    replace.onchange=()=>{choose.checked=replace.checked;update();};
+                    current.append(replace,el("span","","Replace "+daysLabel(prior.days)+" · "+prior.start+" – "+prior.end+
+                        " · "+targetLabel(prior.target)));
+                    main.append(current);
+                }
+                const buttons=group(btn(prior?"Keep current":"Dismiss",()=>feedback("dismiss",[item.id])),
+                    btn("Add to draft",()=>stage([row]),"msch-add"));
+                const scope=categories(menu.versions[0].sections,item.sections);
+                const options=el("details","smart-options");
+                const summary=el("summary");
+                const updateDays=()=>{
+                    summary.textContent=(days.value().length?daysLabel(days.value()):"Choose days")+" · "+
+                        (scope.choices.querySelectorAll(":checked").length===menu.versions[0].sections.length?
+                            "All categories":scope.choices.querySelectorAll(":checked").length+" categories");
+                };
+                days.controls.addEventListener("click",updateDays);
+                scope.choices.onchange=updateDays;
+                updateDays();
+                options.append(summary,days.controls,el("small","","Included categories · fixed revision"),scope.choices);
+                const row={item,start,end,days,scope,choose,prior,replace};
+                rows.push(row);
+                main.append(options);
+                if(item.notes.length) main.append(el("small","smart-notes",item.notes.join(" ")));
+                const actions=el("div","smart-row-actions");
+                actions.append(controls,buttons);
+                tile.append(main,actions);
+                list.append(tile);
+            }
+            update();
+            form.append(caption,group(status,allReady),list,error,group(dismiss,reset,apply));
+            form.showModal();
+        }
         function services() {
             const side=el("section","msch-side");
+            const count=model.menus.reduce((n,m)=>n+pending(m).length,0);
+            side.append(btn("Detect schedules"+(count?" · "+count+" suggested":""),()=>review(focus),"smart-open"));
             side.append(group(el("h3","","Services"),btn("+ Add service",()=>editor(-1,"Custom"),"msch-add")));
             const list=el("div","msch-list");
             const ordered=draft.rules.map((row,i)=>({row,i})).sort((a,b)=>
                 (a.row.date || "").localeCompare(b.row.date || "") || a.row.start.localeCompare(b.row.start));
             for(const {row,i} of ordered) {
                 const item=btn("",()=>editor(i),"msch-item");
+                if (staged(row)) item.classList.add("smart-staged");
                 item.style.setProperty("--service",color(row,i));
                 const title=group(el("strong","",row.label),el("span","",short(minutes(row.start))+" – "+short(minutes(row.end))));
                 const dates=row.date?"Exception · "+row.date:[daysLabel(row.days),row.from,row.through].filter(Boolean).join(" · ");
                 item.append(title,el("small","",dates),el("span","",targetLabel(row.target)));
+                if(row.target?.sections?.length) item.append(el("small","",row.target.sections.join(" · ")));
                 list.append(item);
             }
             if(!ordered.length) list.append(el("small","","Choose a template, then assign its hours and menu version."));
@@ -490,6 +696,9 @@ window.MenuSchedule = (() => {
             const grid=weekGrid();
             calendar.append(toolbar,grid);
             const gaps=days.some(day=>day.blocks.some(b=>b.index===null));
+            const between=new Set(days.flatMap(day=>day.blocks.filter(b=>b.index===null && b.start>0 && b.end<1440)
+                .map(b=>short(b.start)+"–"+short(b.end))));
+            if (between.size) calendar.append(el("small","smart-gap","Gaps between services · "+[...between].join(", ")));
             calendar.append(el("small","msch-caption",gaps?"Unassigned hours · "+targetLabel(draft.fallback)+
                 ". Select a block to edit, drag to move or pull the lower edge to resize.":"Every hour is assigned. Select a block to edit its service."));
             main.append(calendar,services());
@@ -526,6 +735,7 @@ window.MenuSchedule = (() => {
             save.disabled=!dirty || (!remove && !draft.rules.length) || !!model.oneTime;
             const actions=group();
             if(model.plan) {
+                if(model.canUndo && !dirty) actions.append(btn("Undo suggested changes",()=>publish("undo_suggestions")));
                 const paused=model.plan.paused;
                 const pause=btn(paused?"Resume":"Pause",()=>publish(paused?"resume":"pause"));
                 pause.disabled=dirty;

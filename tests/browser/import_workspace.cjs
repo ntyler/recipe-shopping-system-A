@@ -1,4 +1,4 @@
-const {chromium} = require(process.argv[1]);
+const {chromium} = require(process.env.AI_PANTRY_BROWSER_GATE || './queued_playwright.cjs')(process.argv[1]);
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const cookie = JSON.parse(fs.readFileSync(0, "utf8"));
@@ -35,7 +35,7 @@ const base = process.argv[2];
     await page.route("**/*", intercept);
     const panels = page.locator([
         ".im-page:visible",
-        ".im-page:visible :is(.im-grid,.im-method,.im-panel,.im-result,.im-preview,.im-progress-choice):visible",
+        ".im-page:visible :is(.im-create-card,.im-grid,.im-method,.im-panel,.im-result,.im-preview,.im-progress-choice):visible",
         "#importSourceSheet[open]",
         "#extractProgressModalBackdrop [role=dialog]:visible",
         "#recipeFileLoadingOverlay [role=dialog]:visible",
@@ -47,6 +47,8 @@ const base = process.argv[2];
         if (process.env.RULES_QA) await page.screenshot({path: process.env.RULES_QA + "/" + name + ".png"});
     };
     const home = page.locator("#importPage");
+    const create = home.getByRole("button", {name:"Start New Import", exact:true});
+    const picker = page.getByRole("dialog", {name:"Start New Import"});
     const flow = page.locator(".im-flow:visible");
     const back = () => flow.locator(".im-back").click();
     const open = async id => {
@@ -61,6 +63,7 @@ const base = process.argv[2];
         await home.locator(".im-result").first().waitFor();
         assert.equal(await home.locator(".im-result").count(), 5);
         assert.equal(await home.locator(".im-method").count(), 6);
+        assert.ok(await create.locator("svg").isVisible());
         const hideBadges = home.getByRole("checkbox", {name: "Hide AI-Inferred Recipe badges"});
         const badges = home.locator(".im-inferred:visible");
         assert.equal(await hideBadges.count(), 0);
@@ -77,6 +80,16 @@ const base = process.argv[2];
                 assert.ok(await home.locator(".im-method").evaluateAll(rows => rows.every(el => el.getBoundingClientRect().height >= 44)));
             }
         }
+        await create.press("Enter");
+        await picker.waitFor();
+        const targets = root => root.locator(".im-method").evaluateAll(links => links.map(link => link.hash));
+        assert.deepEqual(await targets(picker), await targets(home));
+        await shot("import-picker-desktop");
+        await page.keyboard.press("Escape");
+        assert.ok(await create.evaluate(el => el === document.activeElement));
+        assert.equal(uploads.length, 0);
+        await create.click();
+        await picker.getByRole("button", {name:"Close import options"}).click();
         await home.locator(".im-tips summary").press("Enter");
         await home.getByRole("link", {name:"Help & Support"}).waitFor();
         await shot("import-tips");
@@ -89,9 +102,21 @@ const base = process.argv[2];
             }), "Keyboard focus must stay visible inside the clipped panel");
         }
         await page.setViewportSize({width:390, height:844});
-        await open("recipeUrlsPage");
+        await create.click();
+        await shot("import-picker-mobile");
+        await picker.getByRole("link", {name:"Website URL"}).click();
+        await page.locator("#recipeUrlsPage").waitFor();
+        assert.ok(await picker.isHidden());
+        assert.equal(uploads.length, 0);
         const field = flow.locator("textarea");
         const start = flow.locator("[data-import-start]");
+        const submitMenu = async () => {
+            await flow.locator("[data-import-progress]").selectOption("watch");
+            // The mock job stops before processing. Only accept the expected menu estimate.
+            page.once("dialog", dialog => dialog.type() === "confirm" && dialog.message().includes("AI allowance")
+                ? dialog.accept() : dialog.dismiss());
+            await start.click();
+        };
         await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
             configurable:true, value:{readText:async () => "https://example.com/main"}
         }));
@@ -161,7 +186,8 @@ const base = process.argv[2];
             assert.ok(await start.isDisabled());
             await choose("[data-import-choose]", file, source);
             assert.equal(uploads.length, before);
-            await start.click();
+            if (id === "menuDocumentPage") await submitMenu();
+            else await start.click();
             await page.locator("#recipeFileLoadingOverlay .recipe-qty-progress-close").waitFor();
             await page.waitForFunction(() => !document.querySelector(".im-flow[aria-busy=true]"));
             if (id === "scanRecipePage") await shot("file-progress");
@@ -176,7 +202,10 @@ const base = process.argv[2];
             assert(await start.evaluate(el => el === document.activeElement));
             await back();
         }
-        await open("menuUrlPage");
+        await create.click();
+        await picker.getByRole("link", {name:"Restaurant Website"}).click();
+        await page.locator("#menuUrlPage").waitFor();
+        assert.ok(await picker.isHidden());
         await field.fill("https://example.com/menu");
         const suggest = flow.getByRole("button", {name:"Use Pisco Mar"});
         await suggest.waitFor();
@@ -194,7 +223,7 @@ const base = process.argv[2];
         await flow.getByRole("radio", {name:/Pisco Mar/}).waitFor();
         await flow.getByRole("searchbox", {name:/Search by restaurant/}).press("Escape");
         const menuRequest = page.waitForRequest("**/api/jobs/menu-import");
-        await start.click();
+        await submitMenu();
         await menuRequest;
         await page.locator("#extractSummary", {hasText:"Test import stopped before processing"}).waitFor();
         assert.equal(uploads.at(-1).pathname, "/api/jobs/menu-import");

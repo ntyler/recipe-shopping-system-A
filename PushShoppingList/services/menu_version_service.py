@@ -30,7 +30,11 @@ def _fingerprint(detail):
     rows = [(s["section_name"], [{k:v for k,v in item.items() if k not in
              ("id", "menu_section_id", "imported_at", "last_seen_at", "updated_at")} for item in s["items"]])
             for s in detail["sections"]]
-    return _digest([[menu.get(k) for k in fields], rows])
+    content = [[menu.get(k) for k in fields], rows]
+    descriptions = [s.get("section_description") for s in detail["sections"]]
+    if menu.get("service_evidence") or any(descriptions):
+        content.append([menu.get("service_evidence") or [], descriptions])
+    return _digest(content)
 
 
 def _art(doc):

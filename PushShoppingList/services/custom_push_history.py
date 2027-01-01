@@ -20,9 +20,13 @@ PAGE_SIZE = 10
 SUMMARY_TEST_WAIT = 60
 
 
-def reserve_summary_test(user_id, *, push=False):
-    """Limit sample sends across tabs and workers without blocking the other channel."""
-    key = "summary-email-push-test" if push else "summary-email-test"
+def reserve_summary_test(user_id, *, channel="email"):
+    """Limit samples across tabs and workers independently for each kind of alert."""
+    key = {
+        "email": "summary-email-test",
+        "push": "summary-email-push-test",
+        "phone-failure-email": "summary-phone-failure-email-test",
+    }[channel]
     try:
         folder = user_data_root(user_id) / ".locks"
         stamp = folder / f"{key}.last"
@@ -56,7 +60,7 @@ def _store(user_id):
             message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'unknown', http_code INTEGER
         )""")
         db.execute("CREATE INDEX IF NOT EXISTS by_summary ON attempts(summary_id, id)")
-        if db.execute("PRAGMA user_version").fetchone()[0] < 10:
+        if db.execute("PRAGMA user_version").fetchone()[0] < 11:
             # Both the scheduler and a settings request can open an existing log on upgrade.
             with db:
                 db.execute("BEGIN IMMEDIATE")
@@ -130,7 +134,14 @@ def _store(user_id):
                         db.execute("ALTER TABLE email_push_attempts ADD COLUMN retry_limit INTEGER")
                     db.execute("""CREATE INDEX IF NOT EXISTS exhausted_email_pushes ON email_push_attempts(email_id)
                                   WHERE retry_limit IS NOT NULL""")
-                    db.execute("PRAGMA user_version = 10")
+                if version < 11:
+                    # Only newly finalized pushes can queue a follow-up email.
+                    columns = {row["name"] for row in db.execute("PRAGMA table_info(email_push_attempts)")}
+                    if "fallback_status" not in columns:
+                        db.execute("ALTER TABLE email_push_attempts ADD COLUMN fallback_status TEXT")
+                    db.execute("""CREATE INDEX IF NOT EXISTS pending_phone_failure_emails ON email_push_attempts(id)
+                                  WHERE fallback_status = 'pending'""")
+                    db.execute("PRAGMA user_version = 11")
         yield db
 
 
@@ -449,15 +460,56 @@ def retry_email_failure_push(user_id, item, due):
     """, (due.astimezone(timezone.utc).isoformat(), item["email_id"], item["tries"] + 1))
 
 
-def mark_final_email_push_failure(user_id, item, attempt_id, retry_limit):
+def mark_final_email_push_failure(user_id, item, attempt_id, retry_limit, *, email_on_failure=False):
     """A cancelled queue or an unconfirmed delivery must never generate an alert."""
     if attempt_id:
         _write(user_id, """
-            UPDATE email_push_attempts SET retry_limit = ?
-            WHERE id = ? AND email_id = ? AND status = 'failed' AND resend_of IS NULL
+            UPDATE email_push_attempts SET retry_limit = ?, fallback_status = ?
+            WHERE id = ? AND email_id = ? AND status = 'failed' AND resend_of IS NULL AND retry_limit IS NULL
               AND EXISTS (SELECT 1 FROM email_failure_pushes
                           WHERE email_id = ? AND tries = ? AND due IS NULL)
-        """, (retry_limit, attempt_id, item["email_id"], item["email_id"], item["tries"] + 1))
+        """, (retry_limit, "pending" if email_on_failure else None, attempt_id,
+              item["email_id"], item["email_id"], item["tries"] + 1))
+
+
+def pending_phone_failure_emails(user_id):
+    """Read pending work under failure_email_lock, including sends interrupted before claim."""
+    if not (user_data_root(user_id) / "custom-push-history.sqlite3").is_file():
+        return []
+    with _store(user_id) as db:
+        return db.execute("""
+            SELECT a.id, a.summary_name, a.completed_at, a.retry_number, a.retry_limit, a.reason,
+                   e.recipient, p.summary_id,
+                   (EXISTS (SELECT 1 FROM email_push_attempts newer WHERE newer.email_id = e.id AND newer.id > a.id)
+                    OR EXISTS (SELECT 1 FROM email_attempts newer WHERE newer.push_id = e.push_id AND newer.id > e.id))
+                   AS superseded
+            FROM email_push_attempts a
+            JOIN email_attempts e ON e.id = a.email_id
+            JOIN attempts p ON p.id = e.push_id
+            WHERE a.fallback_status = 'pending' AND a.status = 'failed' AND a.resend_of IS NULL
+        """).fetchall()
+
+
+def claim_phone_failure_email(user_id, attempt_id, *, eligible):
+    # Commit before SMTP. A crash or lost reply must not send the same email again.
+    with _store(user_id) as db:
+        changed = db.execute("""
+            UPDATE email_push_attempts SET fallback_status = ? WHERE id = ? AND fallback_status = 'pending'
+        """, ("unknown" if eligible else "cancelled", attempt_id)).rowcount
+        return eligible and changed == 1
+
+
+def finish_phone_failure_email(user_id, attempt_id, status):
+    _write(user_id, """
+        UPDATE email_push_attempts SET fallback_status = ? WHERE id = ? AND fallback_status = 'unknown'
+    """, (status, attempt_id))
+
+
+def cancel_phone_failure_emails(user_id):
+    if (user_data_root(user_id) / "custom-push-history.sqlite3").is_file():
+        _write(user_id, """
+            UPDATE email_push_attempts SET fallback_status = 'cancelled' WHERE fallback_status = 'pending'
+        """, ())
 
 
 def exhausted_email_pushes(user_id, recipient):

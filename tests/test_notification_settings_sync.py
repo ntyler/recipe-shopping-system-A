@@ -124,5 +124,6 @@ def test_notification_sync_between_browsers(rules_app, monkeypatch, firebase_web
     (topic, title, message, tags), = phone_samples
     assert topic == "shopping-user-sample-only-notifications-qa"
     assert report["pushSample"] == {"title": title, "message": message}
-    email, = emails
+    email, followup = emails
     assert report["sample"] == {"subject": str(email["Subject"]), "body": email.get_content()}
+    assert report["followupSample"] == {"subject": str(followup["Subject"]), "body": followup.get_content()}

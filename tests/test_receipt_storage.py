@@ -630,11 +630,13 @@ def test_cloud_encryption_round_trip_and_offline_cleanup(rules_app, inventory, b
     with ZipFile(BytesIO(c.get(file(rid)+"?download=1").data)) as z:
         assert [z.read(n) for n in z.namelist()] == [image(i) for i in (1,2,3)]
     assert confirm(c, rid).status_code == 200
+    pdf = c.get(file(rid)).data
+    assert pdf.startswith(b"%PDF-") and len(bucket.data) == 1
     assert act(c, "move", id=rid, target="local")["records"][0]["location"] == "local"
-    assert not bucket.data and c.get(file(rid)+"?photo=3").data == image(3)
+    assert not bucket.data and c.get(file(rid)).data == pdf
     bucket.corrupt = True
     act(c, "move", id=rid, target="cloud", code=409)
-    assert not bucket.data and c.get(file(rid)+"?photo=2").data == image(2)
+    assert not bucket.data and c.get(file(rid)).data == pdf
     bucket.corrupt = False
     assert act(c, "move", id=rid, target="cloud")["records"][0]["location"] == "cloud"
     bucket.offline = True

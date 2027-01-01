@@ -1,4 +1,4 @@
-const {chromium} = require(process.argv[1]);
+const {chromium} = require(process.env.AI_PANTRY_BROWSER_GATE || './queued_playwright.cjs')(process.argv[1]);
 const assert = require("node:assert/strict");
 const {cookie, recipe, publicUrl} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
 const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;

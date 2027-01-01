@@ -851,6 +851,18 @@
         & .ml-main:hover { color: var(--app-on-primary, var(--app-bg)); }
         & [data-download-status] { flex-basis: 100%; overflow-wrap: anywhere; }
         & [data-download-status] a { color: var(--menu-accent); font-weight: 650; }
+        & .ml-sub [data-undo-rename] {
+            margin-left: auto; padding-inline: 10px; background: var(--app-primary-soft);
+            &:hover { box-shadow: inset 0 0 0 1px var(--app-primary); }
+        }
+        & [data-dialog="undo-rename"] {
+            width: min(460px, calc(100% - 24px)); box-sizing: border-box;
+            & p { color: var(--app-muted); margin: 12px 0; font-size: 14px; line-height: 1.5; }
+            & [role=alert] { color: var(--app-danger); }
+            & .ml-order-file strong { color: var(--menu-accent); }
+            & .ml-links { grid-template-columns: auto 1fr; }
+            & .ml-links button { padding-inline: 9px; }
+        }
         & :is([data-download-status], [data-merge-status]):empty { display: none; }
         & .ml-download-error { color: var(--app-danger); }
         & [data-delete-selected]:enabled {
@@ -872,19 +884,19 @@
             border-color: var(--app-primary); box-shadow: 0 0 0 1px var(--app-primary);
             & .ml-cover { background: var(--app-primary-soft); }
         }
-        @container menus (width < 780px) {
+        @container menus (width < 980px) {
             & .ml-export-selection { gap: 4px 8px; font-size: 13px; }
             & .ml-export-selection button { padding: 6px; font-size: 13px; }
             & .ml-export-actions { width: 100%; }
             & .ml-export-actions button { flex: 1; }
             & [data-clear-selection] { margin-left: auto; }
         }
-        @container menus (width < 425px) {
-            & .ml-export-actions [data-delete-selected] { flex: 0 0 44px; }
-            & [data-delete-selected] span { display: none; }
+        @container menus (width < 575px) {
+            & .ml-export-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            & .ml-export-actions button { padding-inline: 3px; gap: 4px; }
         }
         @container menus (width < 315px) {
-            & :is([data-download-selected], [data-merge-selected]) svg { display: none; }
+            & .ml-export-actions svg { display: none; }
         }
         & .mv-options select { display: none; }
         & .mv-options .mv-open-pdf { order: -1; margin-right: auto; }
@@ -914,15 +926,28 @@
         & [data-dialog="rename-pdf"] {
             width: min(420px, calc(100% - 24px)); box-sizing: border-box;
             & form { grid-template-columns: minmax(0, 1fr); }
-            & label { margin-bottom: -6px; }
+            & .ml-rename-fields { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+            & label { min-width: 0; }
             & p { margin: 0; font-size: 14px; line-height: 1.5; color: var(--app-muted); }
             & [role=alert] { color: var(--app-danger); }
             & .ml-links { grid-template-columns: 1fr 1fr; margin-top: 4px; }
+            &.ml-numbered {
+                width: min(560px, calc(100% - 24px));
+                & .ml-rename-fields { grid-template-columns: minmax(0, 1fr) 106px; }
+                & .ml-rename-preview .ml-line { font-size: 14px; margin-bottom: 8px; }
+                & .ml-rename-preview span { font-size: 13px; color: var(--app-muted); }
+                & [data-rename-hidden] { margin-bottom: 8px; color: var(--app-text-strong); }
+                & [data-rename-status]:empty { display: none; }
+                & [data-rename-order] { margin: 0; max-height: min(36dvh, 340px); }
+                & .ml-order-file small { order: -1; }
+                & .ml-order-file strong { color: var(--menu-accent); }
+                @container menus (width < 460px) {
+                    & .ml-rename-fields { grid-template-columns: minmax(0, 1fr) 86px; gap: 8px; }
+                    & input, & .ml-links button { padding-inline: 7px; }
+                }
+            }
         }
-        & [data-dialog="merge-pdfs"] {
-            width: min(560px, calc(100% - 24px)); box-sizing: border-box;
-            & h3 { font-size: 20px; }
-            & p { margin: 12px 0; font-size: 14px; line-height: 1.5; }
+        & :is([data-dialog="merge-pdfs"], .ml-rename-preview) {
             & ol {
                 counter-reset: pdf-order; list-style: none; padding: 0; margin: 16px 0;
                 max-height: min(40dvh, 380px); overflow-y: auto; overscroll-behavior: contain;
@@ -933,12 +958,22 @@
                 counter-increment: pdf-order;
             }
             & li + li { border-top: var(--ml-line); }
-            & li::before { content: counter(pdf-order); min-width: 1.4em; color: var(--app-muted); text-align: center; font-size: 14px; }
+            & [data-merge-order] li::before { content: counter(pdf-order); min-width: 1.4em; color: var(--app-muted); text-align: center; font-size: 14px; }
             & li img { width: 38px; height: 50px; object-fit: contain; }
-            & .ml-merge-file { display: grid; gap: 4px; min-width: 0; flex: 1; font-size: 14px; }
+            & .ml-order-file { display: grid; gap: 4px; min-width: 0; flex: 1; font-size: 14px; }
             & small { color: var(--app-muted); font-size: 12px; }
             & li button { flex: 0 0 44px; padding: 0; }
             & li button:disabled { opacity: .35; }
+            @container menus (width < 460px) {
+                & li { gap: 4px; padding: 10px 6px; }
+                & li img { display: none; }
+                & ol { max-height: 32dvh; }
+            }
+        }
+        & [data-dialog="merge-pdfs"] {
+            width: min(560px, calc(100% - 24px)); box-sizing: border-box;
+            & h3 { font-size: 20px; }
+            & p { margin: 12px 0; font-size: 14px; line-height: 1.5; }
             & .ml-merge-save {
                 margin: 0 0 14px;
                 & label { color: var(--app-text-strong); }
@@ -948,11 +983,8 @@
             }
             & .ml-links { grid-template-columns: 1fr auto; }
             @container menus (width < 460px) {
-                & li { gap: 4px; padding: 10px 6px; }
-                & li img { display: none; }
                 & .ml-merge-save > div { flex-direction: column; }
                 & .ml-links button { padding-inline: 8px; font-size: 13px; }
-                & ol { max-height: 32dvh; }
             }
         }
         & [data-dialog="delete-pdf"] {

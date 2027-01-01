@@ -350,7 +350,10 @@ def duplicate_import(record, *, records=None, inventory=None, corrections=None, 
             continue
         prior = pantry.receipt_summary(other)
         previous = _import_evidence(other)
-        match = _match_import(info, facts, prior, previous, corrections)
+        if facts.get("file_digest") in other.get("receipt_pdf_digests", ()):
+            match = "exact", 0
+        else:
+            match = _match_import(info, facts, prior, previous, corrections)
         if not match and (fragments.is_photo(record) or fragments.is_photo(other)):
             # A crop may contain neither the merchant nor the date or total.
             partial = fragments.overlap(prior, previous, info, facts)

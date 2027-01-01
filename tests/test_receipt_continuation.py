@@ -87,9 +87,13 @@ def test_separate_approvals_preserve_purchase_snapshots_and_originals(rules_app,
         assert len(trip["lines"]) == 7 and trip["total"] == "17.00"
         if mode == "history":
             assert not storage.location(row) and not list(Path(pantry.PANTRY_RECEIPT_UPLOAD_DIR).glob("*"))
+        elif mode == "cloud":
+            assert storage.read_original(row).startswith(b"%PDF-")
+            assert row["photo_pdf"]["frames"] == 3 and not row.get("photos")
         else:
             assert [storage.read_original(row, n) for n in (1, 2, 3)] == [image(n) for n in (1, 2, 3)]
-    assert len(bucket.data) == len(bucket.puts) == (3 if mode == "cloud" else 0)
+    assert len(bucket.data) == int(mode == "cloud")
+    assert len(bucket.puts) == (5 if mode == "cloud" else 0)
 
 
 def test_remaining_photos_together_and_selection(rules_app, inventory, monkeypatch):
@@ -179,7 +183,7 @@ def test_interrupted_final_save_recovers_without_double_credit(rules_app, invent
         row, = pantry.load_receipt_history()["receipts"]
         assert row["receipt_id"] == rid and row["added_count"] == 5
         assert len([x for x in pantry.load_pantry_inventory()["items"] if x.get("source_receipt_id")==rid]) == 5
-    assert commit(inventory, draft).status_code == 400 and len(bucket.data) == 2
+    assert commit(inventory, draft).status_code == 400 and len(bucket.data) == 1
 
 
 def test_continue_while_last_page_review_is_pending(rules_app, inventory, monkeypatch):
