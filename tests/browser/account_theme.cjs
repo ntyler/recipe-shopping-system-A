@@ -8,8 +8,16 @@ const options = JSON.parse(fs.readFileSync(0, "utf8"));
     try {
         const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, colorScheme: "light", reducedMotion: "reduce" });
         page.setDefaultTimeout(5000);
-        page.on("pageerror", e => errors.push(e.message));
-        page.on("console", m => { if (["warning", "error"].includes(m.type())) errors.push(m.text().slice(0,140)); });
+        page.setDefaultNavigationTimeout(30000);
+        if (options.screens) fs.mkdirSync(options.screens, {recursive:true});
+        const recordError = message => {
+            errors.push(message);
+            if (options.screens) fs.appendFileSync(options.screens + "/profile-errors.log", message + "\n");
+        };
+        page.on("pageerror", e => recordError(e.stack || e.message));
+        page.on("console", m => {
+            if (["warning", "error"].includes(m.type())) recordError(m.text().slice(0,140) + " " + m.location().url);
+        });
         await page.route("**/*", route => {
             const {origin, pathname} = new URL(route.request().url());
             // Leave the application's panel event handlers intact. Block all external SDK traffic.
@@ -28,7 +36,6 @@ const options = JSON.parse(fs.readFileSync(0, "utf8"));
         const profile = page.locator("#userAccountSection");
         const capture = async name => {
             if (!options.screens) return;
-            fs.mkdirSync(options.screens, {recursive:true});
             await page.screenshot({path:options.screens+"/profile-"+name+".png",animations:"disabled"});
         };
         await page.goto(base + "/profile-test");
@@ -92,6 +99,16 @@ const options = JSON.parse(fs.readFileSync(0, "utf8"));
             }
         };
         const overview = ".app-profile-overview";
+        const accountButton = page.locator('[data-app-sidebar] [data-shop="account"]');
+        const checkLayout = async name => {
+            const overflow = await profile.evaluate(root => [root, ...root.querySelectorAll(
+                ".user-account-profile, .user-account-identity, .user-account-detail-list, .app-profile-overview, " +
+                ".app-profile-card-header, .app-profile-usage-list, .app-profile-cost-card, .profile-settings-link"
+            )].filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.className));
+            assert.deepEqual(overflow, [], name + " overflow");
+        };
+        assert.equal(await accountButton.getAttribute("aria-current"), "page");
+        assert.equal(await page.locator('[data-app-sidebar] [aria-current="page"]').count(), 1);
         assert.match(await profile.innerText(), /Alex Morgan/);
         const shares = await profile.locator(".app-profile-usage-list > div").evaluateAll(rows =>
             rows.map(row => parseFloat(getComputedStyle(row).getPropertyValue("--share"))));
@@ -105,9 +122,13 @@ const options = JSON.parse(fs.readFileSync(0, "utf8"));
                 await check("#userAccountSection");
                 assert.equal(await profile.locator(".app-profile-action-grid").count(), 0);
                 assert.ok(await profile.locator(".profile-settings-link").isVisible());
-                assert.ok(await profile.evaluate(el => el.scrollWidth <= el.clientWidth + 1), name + " overflow");
+                await checkLayout(name);
                 if (options.screens) {
-                    if (width < 1000) await page.setViewportSize({width, height:width < 540 ? 1980 : 1440});
+                    if (width < 1000) {
+                        await capture(name + "-viewport-" + mode);
+                        const bottom = await profile.evaluate(el => el.getBoundingClientRect().bottom);
+                        await page.setViewportSize({width, height:Math.ceil(bottom) + 96});
+                    }
                     await capture(name + "-" + mode);
                     await page.setViewportSize({width,height});
                 }
@@ -117,15 +138,37 @@ const options = JSON.parse(fs.readFileSync(0, "utf8"));
         const menu = page.locator(".user-account-menu-panel");
         const rect = await menu.boundingBox();
         assert.ok(rect.x >= 0 && rect.x + rect.width <= 320, JSON.stringify(rect));
+        await capture("small-menu");
         await click(".user-account-menu summary");
 
         await page.setViewportSize({width:390,height:844});
         await click(".user-firebase-info-btn");
         await inspect("#firebaseAuthInfoPopover");
+        await capture("mobile-security");
         const popover = await page.locator("#firebaseAuthInfoPopover").boundingBox();
         assert.ok(popover.x >= 0 && popover.x + popover.width <= 390);
         await page.keyboard.press("Escape");
         await page.setViewportSize({width:1600,height:1000});
+        await set("dark");
+        await accountButton.click();
+        const headerMenu = page.locator("[data-profile-menu-panel]");
+        await headerMenu.waitFor();
+        await capture("account-menu");
+        await headerMenu.getByRole("menuitem", {name:"My Profile"}).click();
+        await headerMenu.waitFor({state:"hidden"});
+        await profile.waitFor();
+        await profile.locator(".app-profile-edit").click();
+        await page.locator("#userProfileEditForm").waitFor();
+        await capture("edit-profile");
+        assert.equal(await accountButton.getAttribute("aria-current"), null);
+        await page.goBack();
+        await profile.waitFor();
+        await click('[data-shop="cart"]');
+        await page.locator('#shopCart').waitFor();
+        await checkLayout("with shopping list");
+        await capture("with-list");
+        await click('[data-shop="cart"]');
+        await page.locator('#shopCart').waitFor({state:"hidden"});
         await set("system");
         for (const colorScheme of ["dark", "light"]) {
             await page.emulateMedia({colorScheme});
@@ -145,12 +188,15 @@ const options = JSON.parse(fs.readFileSync(0, "utf8"));
         await inspect(".user-firebase-info-modal");
         await page.keyboard.press("Escape");
         await click(".user-account-menu summary");
+        await set("dark");
+        await capture("actions");
         await inspect(".user-account-menu-panel");
         await click(".user-account-menu-panel button");
         await inspect("#userProfileEditForm");
         await page.goBack();
         await click(overview + " .app-profile-cost-card button");
         await inspect("#accountUsageDashboardPanel");
+        await capture("billing");
         for (const [key, panel] of [
             ["security", "#accountTwoFactorPanel"],
             ["notifications", "#accountPushNotificationsPanel"],
@@ -170,6 +216,13 @@ const options = JSON.parse(fs.readFileSync(0, "utf8"));
         await profile.waitFor();
         assert.equal(await resolved(), "dark");
         await check(overview);
+        await click(overview + " .app-profile-usage-card button");
+        await page.locator("#accountUsageDashboardPanel").waitFor();
+        await page.goBack();
+        await profile.waitFor();
+        await settings.click();
+        await page.locator("#settingsProfilePanel").waitFor();
+        await capture("settings");
         console.log(JSON.stringify({errors}));
     } finally { await browser.close(); }
 })().catch(error => {console.error(error);process.exitCode=1;});

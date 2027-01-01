@@ -419,7 +419,7 @@
 @media print { .pdf-job-toasts { display: none; } }
 
 /* Budget alerts show the balance even in the compact bell drawer. */
-.notice-row[data-kind=budget] .notice-subject { white-space:normal; overflow-wrap:anywhere; }
+.notice-row:is([data-kind=budget], [data-kind=pantry]) .notice-subject { white-space:normal; overflow-wrap:anywhere; }
 .notice-row[data-kind=budget] .notice-symbol {
     color:#855200; background:#fff1cc;
 }

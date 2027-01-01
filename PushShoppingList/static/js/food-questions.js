@@ -284,6 +284,39 @@ window.foodQuestions = (() => {
         if (reminders?.length) why.append(el('strong','Shopping reminders'),el('p',reminders.join(', ')));
     }
     const post = data => window.ingredientAssessments.request(data,'/api/food_rules/questions');
+    async function waitForResult(data,{signal,box,show,cancelHost,foot}) {
+        const job = data.job;
+        let stop, cancelled = false;
+        const removeStop = () => stop?.remove();
+        if (signal?.aborted || !box.open) throw Error('Request cancelled.');
+        if (data.status !== 'completed') {
+            stop = action('Cancel request', async () => {
+                stop.disabled = true;
+                try {
+                    await window.ingredientAssessments.request({},'/api/jobs/'+encodeURIComponent(job)+'/cancel');
+                    cancelled = true;
+                } catch (err) { show(err.message,true); stop.disabled = false; }
+            });
+            if (cancelHost) cancelHost.append(stop);
+            else foot.insertBefore(stop,foot.lastChild);
+            signal?.addEventListener('abort',removeStop,{once:true});
+        }
+        try {
+            for (let i=0; data.status !== 'completed'; i++) {
+                if (data.status === 'failed') throw Error(data.error || 'AI unavailable. Try again.');
+                if (i >= 130) throw Error('Request is still processing. Check Jobs or retry later.');
+                if (i) await delay(i < 12 ? 800 : 2500);
+                if (cancelled || signal?.aborted || !box.open || ['cancelled','cancel_requested'].includes(data.status))
+                    throw Error('Request cancelled.');
+                data = await post({action:'progress',job});
+            }
+            if (cancelled || signal?.aborted || !box.open) throw Error('Request cancelled.');
+            return data;
+        } finally {
+            signal?.removeEventListener('abort',removeStop);
+            removeStop();
+        }
+    }
     const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
 
     // Keep preferences on this device, scoped to the signed-in viewer. Never store question text.
@@ -834,39 +867,9 @@ window.foodQuestions = (() => {
             });
         }
         async function ai(type, extra, signal, upload, cancelHost) {
-            let data = upload ? await upload({...payload,context:report.context,action:type,consent:true,...extra})
+            const data = upload ? await upload({...payload,context:report.context,action:type,consent:true,...extra})
                 : await request(type,{consent:true,...extra});
-            const job = data.job;
-            let stop, cancelled = false;
-            const removeStop = () => stop?.remove();
-            if (signal?.aborted || !box.open) throw Error('Request cancelled.');
-            if (data.status !== 'completed') {
-                stop = action('Cancel request', async () => {
-                    stop.disabled = true;
-                    try {
-                        await window.ingredientAssessments.request({},'/api/jobs/'+encodeURIComponent(job)+'/cancel');
-                        cancelled = true;
-                    } catch (err) { show(err.message,true); stop.disabled = false; }
-                });
-                if (cancelHost) cancelHost.append(stop);
-                else foot.insertBefore(stop,foot.lastChild);
-                signal?.addEventListener('abort',removeStop,{once:true});
-            }
-            try {
-                for (let i=0; data.status !== 'completed'; i++) {
-                    if (data.status === 'failed') throw Error(data.error || 'AI unavailable. Try again.');
-                    if (i >= 130) throw Error('Request is still processing. Check Jobs or retry later.');
-                    if (i) await delay(i < 12 ? 800 : 2500);
-                    if (cancelled || signal?.aborted || !box.open || ['cancelled','cancel_requested'].includes(data.status))
-                        throw Error('Request cancelled.');
-                    data = await post({action:'progress',job});
-                }
-                if (cancelled || signal?.aborted || !box.open) throw Error('Request cancelled.');
-                return data;
-            } finally {
-                signal?.removeEventListener('abort',removeStop);
-                removeStop();
-            }
+            return waitForResult(data,{signal,box,show,cancelHost,foot});
         }
         // An in-flight request can serve a card again after hiding it or changing languages.
         function translationTask(key,params,masked,billable) {
@@ -1369,5 +1372,5 @@ window.foodQuestions = (() => {
         });
         run(inspect);
     }
-    return {button,draftId,checkLabel,checkStatus,checkAction};
+    return {button,draftId,checkLabel,checkStatus,checkAction,waitForResult};
 })();

@@ -71,7 +71,7 @@
             <p>{% if studio_data.recipes %}Start with the {{ studio_data.recipes|length }} recipe{{ '' if studio_data.recipes|length == 1 else 's' }} in {{ display_name }}.{% else %}Add recipes to {{ display_name }} to design a menu, or recreate one from a source.{% endif %}</p>
             <div class="ms-choices">
             {% for mode,asset,title,description in [
-                ('recreate','original','Recreate the original','Match an existing menu from a website, PDF, or photos.'),
+                ('recreate','original','Recreate the original','Match the dishes and branding from a website, PDF, or photos.'),
                 ('design','design','Design a new menu','Choose a look and describe the dining experience.'),
                 ('surprise','surprise','Surprise me','Let AI curate the dishes and design the menu.')
             ] %}
@@ -98,6 +98,7 @@
         <div class="ms-bar">
             <button class="ms-plain" id="msBack">{{ icon('back') }} Studio</button>
             <span class="ms-divider"></span><strong id="msName"></strong>
+            <button type="button" id="msDimensions" title="Change paper size" aria-label="Change paper size">8.5 × 11 in</button>
             <div class="ms-actions">
                 <button class="ms-plain" id="msUndo" title="Undo" aria-label="Undo">{{ icon('undo') }}</button>
                 <button class="ms-plain" id="msRedo" title="Redo" aria-label="Redo">{{ icon('redo') }}</button>
@@ -128,7 +129,51 @@
                 <div class="ms-hints">
                     <button>Shorten descriptions</button><button>Add a chef’s selection</button>
                 </div>
-                <section class="ms-design"><h3>Design</h3>{{ swatches() }}</section>
+                <section class="ms-design">
+                    <h3>Restaurant branding</h3>
+                    <div id="msBrandResult" hidden>
+                        <div class="ms-row"><img id="msMark" alt=""><strong id="msBrandName"></strong></div>
+                        <small id="msBrandSummary"></small>
+                        <button id="msRestore">Use original design</button>
+                    </div>
+                    {% if current_user and current_user.is_admin %}
+                    <button id="msAnalyze">{{ icon('spark') }} Match a menu or website</button>
+                    {% endif %}
+                    <details id="msVisual">
+                        <summary>Typography &amp; layout {{ icon('down') }}</summary>
+                        <div class="ms-pair">
+                            <label>Headings<input data-brand="heading" list="msFonts" maxlength="55"></label>
+                            <label>Dish text<input data-brand="body" list="msFonts" maxlength="55"></label>
+                        </div>
+                        <datalist id="msFonts">{% for face in ['Verdana','Georgia','Arial','Segoe UI','Trebuchet MS','Palatino Linotype','Times New Roman','Garamond','Arial Narrow','Courier New'] %}<option value="{{ face }}">{% endfor %}</datalist>
+                        <small id="msFontNote"></small>
+                        <div class="ms-pair">
+                            <label>Name alignment<select data-brand="alignment"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></label>
+                            <label>Page border<select data-brand="border"><option value="none">None</option><option value="single">Single</option><option value="double">Double</option></select></label>
+                        </div>
+                        <div class="ms-pair">
+                            <label>Section style<select data-brand="section"><option value="plain">Plain</option><option value="center">Centered</option><option value="rule">Ruled</option><option value="band">Color band</option></select></label>
+                            <label>Heading size<input required type="number" min="16" max="38" data-brand="sectionSize"></label>
+                        </div>
+                        <label>Reading order<select data-brand="flow"><option value="rows">Across each section</option><option value="columns">Down each column</option></select></label>
+                        <label>Price position<select data-brand="price"><option value="right">Right</option><option value="inline">After dish</option><option value="dots">Dotted lines</option></select></label>
+                        <div class="ms-pair">
+                            <label>Type size<input required type="number" min="13" max="24" data-brand="size"></label>
+                            <label>Spacing<input required type="number" min="6" max="32" data-brand="gap"></label>
+                        </div>
+                        <label><input type="checkbox" data-brand="separators"> Dish separators</label>
+                        <label><input type="checkbox" data-brand="bold"> Bold dish names</label>
+                        <label><input type="checkbox" data-brand="uppercase"> Uppercase sections</label>
+                        <label id="msBannerText"><input type="checkbox" data-brand="bannerText"> Overlay title on banner</label>
+                        {% for field,label in [('logo','Logo'),('banner','Banner')] %}
+                        <label id="msToggle{{ field }}"><input type="checkbox" data-brand="show{{ label }}"> Show {{ label|lower }}</label>
+                        {% if current_user and current_user.is_admin %}
+                        <label>{{ label }} image<input type="file" accept="image/png,image/jpeg,image/webp" data-artwork="{{ field }}"></label>
+                        {% endif %}
+                        {% endfor %}
+                    </details>
+                    <details><summary>Studio presets {{ icon('down') }}</summary>{{ swatches() }}</details>
+                </section>
                 <details><summary>Menu details {{ icon('down') }}</summary>
                     <label>Restaurant<input data-field="restaurant" maxlength="100"></label>
                     <label>Menu title<input data-field="title" maxlength="80"></label>
@@ -143,8 +188,8 @@
                     <div id="msChecks" class="ms-list"></div>
                 </details>
                 <details><summary>Advanced {{ icon('down') }}</summary>
-                    <label>Typography<select data-field="font"><option value="classic">Classic serif</option><option value="modern">Modern sans</option><option value="editorial">Editorial</option></select></label>
-                    <label>Layout<select data-field="columns"><option value="1">Single column</option><option value="2">Two columns</option></select></label>
+                    <label>Typography<select data-field="font"><option value="source">Custom fonts</option><option value="classic">Classic serif</option><option value="modern">Modern sans</option><option value="editorial">Editorial</option></select></label>
+                    <label>Layout<select data-field="columns"><option value="1">Single column</option><option value="2">Two columns</option><option value="3">Three columns</option></select></label>
                     <div class="ms-colors">{% for field in ['paper','ink','accent'] %}<label>{{ field|capitalize }}<input data-field="{{ field }}" type="color"></label>{% endfor %}</div>
                     <label><input data-field="compact" type="checkbox"> Compact spacing</label>
                     <label><input data-field="ornament" type="checkbox"> Botanical ornament</label>
@@ -155,12 +200,31 @@
             </aside>
         </div>
     </section>
+    <dialog id="msPaper" aria-labelledby="msPaperTitle"><form>
+        <div class="ms-row"><h2 id="msPaperTitle">Menu size</h2>{{ close_button() }}</div>
+        <label>Paper size<select name="preset">
+            <option value="custom">Custom size</option><option value="8.5,11">US Letter</option>
+            <option value="8.5,14">US Legal</option><option value="11,17">Tabloid</option>
+            <option value="5.5,8.5">Half Letter</option><option value="8.26772,11.69291">A4</option>
+            <option value="11.69291,16.53543">A3</option><option value="5.82677,8.26772">A5</option>
+        </select></label>
+        <label>Units<select name="unit"><option value="1">Inches</option><option value="25.4">Millimeters</option><option value="2.54">Centimeters</option></select></label>
+        <div class="ms-pair">
+            <label>Width<input type="number" name="width" required step="any" inputmode="decimal"></label>
+            <label>Height<input type="number" name="height" required step="any" inputmode="decimal"></label>
+        </div>
+        <button type="button" id="msSwap">Swap width and height</button>
+        <small id="msLimits"></small>
+        <button class="ms-primary">Apply size</button>
+    </form></dialog>
     <dialog id="msDesign" aria-labelledby="msDesignTitle"><form>
         <div class="ms-row"><h2 id="msDesignTitle">Design a new menu</h2>{{ close_button() }}</div>
         <label>What’s the dining experience?
             <textarea name="brief" maxlength="2400" rows="4" placeholder="An intimate dinner for two. Feature sushi, a few warm plates and a light dessert. Keep it to one page."></textarea>
         </label>
-        <h3>Choose a look</h3>{{ swatches() }}
+        <h3>Starting style</h3>
+        <button type="button" id="msFree" aria-pressed="true">Let AI choose the style</button>
+        {{ swatches() }}
         <details><summary>Choose recipes <small>All available</small>{{ icon('down') }}</summary>
             <input type="search" placeholder="Search dishes or sections" aria-label="Search recipes">
             <button type="button" class="ms-plain" id="msClear">Clear selection</button>
@@ -170,17 +234,18 @@
     </form></dialog>
     <dialog id="msRecreate" aria-labelledby="msSourceTitle">
         <div class="ms-row"><h2 id="msSourceTitle">Recreate the original</h2>{{ close_button() }}</div>
-        {% if originals %}
-        <button id="msOriginal" class="ms-original">{{ icon('book') }} Use {{ originals }} saved menu item{{ '' if originals == 1 else 's' }} {{ icon('arrow') }}</button>
-        {% endif %}
+        <p id="msSourceHint"></p>
         {% if current_user and current_user.is_admin %}
         <form>
             <label>Restaurant website or menu URL<input name="url" type="url" placeholder="https://restaurant.com/menu"></label>
             <label>Or upload menu pages<input name="photos" type="file" accept="image/png,image/jpeg,image/webp,application/pdf" multiple></label>
             <small>Up to 10 photos or PDFs, 20 MB total. Review prices and recipe matches after import.</small>
-            <button class="ms-primary">Recreate menu {{ icon('arrow') }}</button>
+            <button class="ms-primary"><span id="msSourceAction">Recreate menu</span> {{ icon('arrow') }}</button>
         </form>
         {% else %}<p>Website, PDF and photo imports require an administrator account.</p>{% endif %}
+        {% if originals %}
+        <button id="msOriginal" class="ms-original">{{ icon('book') }} Use {{ originals }} saved menu item{{ '' if originals == 1 else 's' }} only {{ icon('arrow') }}</button>
+        {% endif %}
     </dialog>
     <dialog id="msDish" aria-labelledby="msDishTitle"><form>
         <div class="ms-row"><h2 id="msDishTitle">Edit dish</h2>{{ close_button() }}</div>

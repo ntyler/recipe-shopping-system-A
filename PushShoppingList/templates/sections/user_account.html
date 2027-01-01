@@ -1,10 +1,18 @@
 {% import "includes/app_shell_macros.html" as shell %}
 <section id="userAccountSection" class="recipe-card user-account-card">
-    <div class="app-profile-heading">
-        <h2 class="user-account-heading">{% if current_user %}Profile{% else %}User Account{% endif %}</h2>
-        {% if current_user %}<p>Manage your account information and preferences.</p>{% endif %}
-    </div>
     {% set account_action_token = password_reset_token|default("") or two_factor_recovery_token|default("") or account_delete_token|default("") %}
+    <div class="app-profile-heading">
+        {% if current_user and not account_action_token %}
+            <h2 class="user-account-heading">Account</h2>
+            <button type="button" class="app-profile-edit" aria-controls="userProfileEditForm"
+                    onclick="return toggleUserProfileEditor(true)">
+                {{ shell.svg_icon("edit") }} Edit profile
+            </button>
+        {% else %}
+            <h2 class="user-account-heading">{% if current_user %}Profile{% else %}User Account{% endif %}</h2>
+            {% if current_user %}<p>Manage your account information and preferences.</p>{% endif %}
+        {% endif %}
+    </div>
 
     {% set account_messages = get_flashed_messages(with_categories=true) %}
     {% if account_messages %}
@@ -186,11 +194,13 @@
             </div>
 
             <div class="user-account-summary">
-                <div class="user-account-name">{{ current_user.display_name }}</div>
-                {% if current_user.display_name != current_user.username and current_user.username != current_user.email %}
-                    <div class="user-account-email">{{ current_user.username }}</div>
-                {% endif %}
-                <div class="user-account-email">{{ current_user.email }}</div>
+                <div class="user-account-identity">
+                    <div class="user-account-name">{{ current_user.display_name }}</div>
+                    {% if current_user.display_name != current_user.username and current_user.username != current_user.email %}
+                        <div class="user-account-email">{{ current_user.username }}</div>
+                    {% endif %}
+                    <div class="user-account-email">{{ current_user.email }}</div>
+                </div>
                 {% if current_user.auth_provider == "firebase" %}
                     <div class="user-firebase-auth-wrap"
                          data-firebase-connected-indicator
@@ -201,7 +211,7 @@
                                 data-firebase-auth-info-trigger
                                 aria-expanded="false"
                                 aria-controls="firebaseAuthInfoPopover">
-                            Secure sign-in via Firebase
+                            {{ shell.svg_icon("shield-check") }} Secure sign-in via Firebase
                         </button>
                         <button type="button"
                                 class="user-firebase-info-btn"
@@ -239,7 +249,7 @@
                                             class="user-firebase-info-modal-close"
                                             data-firebase-auth-modal-close
                                             aria-label="Close sign-in protection details">
-                                        X
+                                        {{ shell.svg_icon("x") }}
                                     </button>
                                 </div>
                                 <div class="user-firebase-info-modal-body">
@@ -293,7 +303,7 @@
                                     class="user-account-menu-item"
                                     role="menuitem"
                                     onclick="return toggleUserProfileEditor()">
-                                <span class="user-account-menu-item-icon" aria-hidden="true">⚙</span>
+                                <span class="user-account-menu-item-icon" aria-hidden="true">{{ shell.svg_icon("settings") }}</span>
                                 <span class="user-account-menu-item-label">Account Settings</span>
                             </button>
                             {% if has_account_notices %}
@@ -302,7 +312,7 @@
                                         role="menuitem"
                                         aria-controls="accountNoticesPanel"
                                         onclick="return toggleAccountNoticesPanel()">
-                                    <span class="user-account-menu-item-icon" aria-hidden="true">🔔</span>
+                                    <span class="user-account-menu-item-icon" aria-hidden="true">{{ shell.svg_icon("bell") }}</span>
                                     <span class="user-account-menu-item-label">Account Notices</span>
                                 </button>
                             {% endif %}
@@ -315,7 +325,7 @@
                                     role="menuitem"
                                     aria-controls="accountUsageDashboardPanel"
                                     onclick="return toggleUsageDashboardPanel()">
-                                <span class="user-account-menu-item-icon" aria-hidden="true">📊</span>
+                                <span class="user-account-menu-item-icon" aria-hidden="true">{{ shell.svg_icon("billing") }}</span>
                                 <span class="user-account-menu-item-label">AI Usage &amp; Billing</span>
                             </button>
                             {% if chatgpt_models_dashboard and chatgpt_models_dashboard.is_admin %}
@@ -325,7 +335,7 @@
                                         aria-controls="chatGptModelsSection"
                                         data-model-nav
                                         onclick="return toggleChatGptModelsPanel()">
-                                    <span class="user-account-menu-item-icon" aria-hidden="true">🤖</span>
+                                    <span class="user-account-menu-item-icon" aria-hidden="true">{{ shell.svg_icon("brain") }}</span>
                                     <span class="user-account-menu-item-label">AI Model Management</span>
                                 </button>
                             {% endif %}
@@ -339,7 +349,7 @@
                                     aria-controls="jobActivitySection"
                                     data-job-activity-open
                                     onclick="return openJobActivityPanel()">
-                                <span class="user-account-menu-item-icon" aria-hidden="true">J</span>
+                                <span class="user-account-menu-item-icon" aria-hidden="true">{{ shell.svg_icon("clock") }}</span>
                                 <span class="user-account-menu-item-label">Job Activity / Import Progress</span>
                             </button>
                         </div>
@@ -349,7 +359,7 @@
                             <a class="user-account-menu-item"
                                role="menuitem"
                                data-family-settings-link href="{{ url_for('main_bp.family_members_route') }}">
-                                <span class="user-account-menu-item-icon" aria-hidden="true">F</span>
+                                <span class="user-account-menu-item-icon" aria-hidden="true">{{ shell.svg_icon("users") }}</span>
                                 <span class="user-account-menu-item-label">Family Members</span>
                             </a>
                         </div>
@@ -359,25 +369,25 @@
                             <a class="user-account-menu-item"
                                role="menuitem"
                                href="{{ url_for('main_bp.master_data_ingredients_route') }}">
-                                <span class="user-account-menu-item-icon" aria-hidden="true">I</span>
+                                <span class="user-account-menu-item-icon" aria-hidden="true">{{ shell.svg_icon("leaf") }}</span>
                                 <span class="user-account-menu-item-label">Ingredient</span>
                             </a>
                             <a class="user-account-menu-item"
                                role="menuitem"
                                href="{{ url_for('main_bp.master_data_equipment_route') }}">
-                                <span class="user-account-menu-item-icon" aria-hidden="true">E</span>
+                                <span class="user-account-menu-item-icon" aria-hidden="true">{{ shell.svg_icon("cooking-pot") }}</span>
                                 <span class="user-account-menu-item-label">Equipment</span>
                             </a>
                             <a class="user-account-menu-item"
                                role="menuitem"
                                href="{{ url_for('main_bp.master_data_units_route') }}">
-                                <span class="user-account-menu-item-icon" aria-hidden="true">U</span>
+                                <span class="user-account-menu-item-icon" aria-hidden="true">{{ shell.svg_icon("list") }}</span>
                                 <span class="user-account-menu-item-label">Units</span>
                             </a>
                             <a class="user-account-menu-item"
                                role="menuitem"
                                href="{{ url_for('main_bp.master_data_store_sections_route') }}">
-                                <span class="user-account-menu-item-icon" aria-hidden="true">S</span>
+                                <span class="user-account-menu-item-icon" aria-hidden="true">{{ shell.svg_icon("stores") }}</span>
                                 <span class="user-account-menu-item-label">Store Sections</span>
                             </a>
                         </div>
@@ -390,7 +400,7 @@
                                         role="menuitem"
                                         aria-controls="adminSupportSection"
                                         onclick="return openSettingsSection('admin-support')">
-                                    <span class="user-account-menu-item-icon" aria-hidden="true">A</span>
+                                    <span class="user-account-menu-item-icon" aria-hidden="true">{{ shell.svg_icon("wrench") }}</span>
                                     <span class="user-account-menu-item-label">System Maintenance</span>
                                 </button>
                             </div>
@@ -402,7 +412,7 @@
                                         role="menuitem"
                                         aria-controls="screenSettingsCard"
                                         onclick="return toggleScreenSettingsPanel()">
-                                    <span class="user-account-menu-item-icon" aria-hidden="true">â–£</span>
+                                    <span class="user-account-menu-item-icon" aria-hidden="true">{{ shell.svg_icon("monitor") }}</span>
                                     <span class="user-account-menu-item-label">Screen Settings</span>
                                 </button>
                             </div>
@@ -415,7 +425,7 @@
                                     role="menuitem"
                                     aria-controls="aiPantrySection"
                                     onclick="return openAiPantryPanel()">
-                                <span class="user-account-menu-item-icon" aria-hidden="true">P</span>
+                                <span class="user-account-menu-item-icon" aria-hidden="true">{{ shell.svg_icon("pantry") }}</span>
                                 <span class="user-account-menu-item-label">AI Pantry</span>
                             </button>
                         </div>
@@ -430,7 +440,7 @@
                                 <button type="submit"
                                         class="user-account-menu-item user-account-menu-danger"
                                         role="menuitem">
-                                    <span class="user-account-menu-item-icon" aria-hidden="true">↪</span>
+                                    <span class="user-account-menu-item-icon" aria-hidden="true">{{ shell.svg_icon("log-out") }}</span>
                                     <span class="user-account-menu-item-label">Sign Out</span>
                                 </button>
                             </form>
@@ -443,7 +453,7 @@
                                     role="menuitem"
                                     data-delete-account-open
                                     aria-controls="accountDeletePanel">
-                                <span class="user-account-menu-item-icon" aria-hidden="true">🗑</span>
+                                <span class="user-account-menu-item-icon" aria-hidden="true">{{ shell.svg_icon("trash") }}</span>
                                 <span class="user-account-menu-item-label">Delete Account</span>
                             </button>
                         </div>
@@ -456,8 +466,8 @@
             {% set profile_usage = openai_usage_dashboard|default({}) %}
             <section class="app-profile-usage-card">
                 <div class="app-profile-card-header">
-                    <h3>AI Usage This Month</h3>
-                    <button type="button" onclick="return toggleUsageDashboardPanel(true)">View full usage history</button>
+                    <h3>AI usage this month</h3>
+                    <button type="button" onclick="return toggleUsageDashboardPanel(true)">View full usage history {{ shell.svg_icon("chevron-right") }}</button>
                 </div>
                 {% set activity_counts = [
                     ("Recipe Imports", profile_usage.monthly_recipe_import_count|default(0)),
@@ -476,7 +486,10 @@
                 <small>{{ "Bars show the share of activity in these four categories." if activity_total else "No activity recorded in these categories." }}</small>
             </section>
             <section class="app-profile-cost-card">
-                <div class="app-profile-card-header"><h3>Estimated AI Cost</h3></div>
+                <div class="app-profile-card-header">
+                    <h3>Estimated AI cost</h3>
+                    <button type="button" onclick="return toggleUsageDashboardPanel(true)">View billing details {{ shell.svg_icon("chevron-right") }}</button>
+                </div>
                 {% set profile_cost_label = profile_usage.monthly_estimated_cost_label or "Not available yet" %}
                 <strong{% if "not" in profile_cost_label|lower %} class="is-unavailable"{% endif %}>{{ profile_cost_label }}</strong>
                 <span>Estimated API cost this month</span>
@@ -484,10 +497,13 @@
                     <div><dt>Requests</dt><dd>{{ profile_usage.monthly_request_count|default(0) }}</dd></div>
                     <div><dt>Tokens</dt><dd>{{ "{:,}".format(profile_usage.monthly_total_tokens|default(0)) }}</dd></div>
                 </dl>
-                <button type="button" onclick="return toggleUsageDashboardPanel(true)">View billing details</button>
             </section>
             <a class="profile-settings-link" href="#settingsWorkspaceSection" data-app-nav-link
-               data-app-nav-action="settings-section" data-app-nav-target="settingsWorkspaceSection">Settings {{ shell.svg_icon("chevron-right") }}</a>
+               data-app-nav-action="settings-section" data-app-nav-target="settingsWorkspaceSection" aria-label="Settings">
+                {{ shell.svg_icon("settings") }}
+                <span>Settings<small>Manage your account information and preferences.</small></span>
+                {{ shell.svg_icon("chevron-right") }}
+            </a>
         </div>
 
         {% if has_account_notices %}
@@ -789,6 +805,24 @@
              data-web-push-public-key="{{ current_user.web_push_public_key }}"
              hidden>
             <div class="app-section-divider recipe-entry-section-divider user-push-notifications-divider" aria-hidden="true"></div>
+            <div class="notification-account">
+                <label>
+                    <input type="checkbox" data-notification-preference="all_notifications"
+                           aria-describedby="accountAlertsHelp" {% if current_user.notification_preferences.all_notifications %}checked{% endif %}>
+                    <span>Allow notifications</span>
+                </label>
+                <p id="accountAlertsHelp">
+                    <span class="alerts-on">Turn off to pause the bell, inbox and automatic push notifications on all devices.</span>
+                    <span class="alerts-off">Notifications are paused on all devices. Your individual choices are saved.</span>
+                </p>
+                <div class="notification-inbox">
+                    <div>
+                        <h4>Bell and inbox</h4>
+                        <p data-inbox-summary aria-live="polite">Choose alerts for Pantry, shopping, imports and support.</p>
+                    </div>
+                    <button type="button" class="secondary" data-inbox-settings aria-haspopup="dialog">Choose inbox alerts</button>
+                </div>
+            </div>
             <div class="user-push-panel-header">
                 <h3>Push Notifications</h3>
                 <button type="button"
@@ -802,15 +836,25 @@
             <div class="notification-status" data-push-state-card>
                 <span class="notification-indicator" aria-hidden="true"></span>
                 <div>
-                    <strong data-push-notifications-status-label>Notifications {{ "Enabled" if enabled else "Disabled" }}</strong>
-                    <p data-push-notifications-summary>{{ "Account alerts are on for connected devices." if enabled else "Turn on account alerts to receive updates." }}</p>
+                    <strong data-push-notifications-status-label>Push {{ "enabled" if enabled else "disabled" }}</strong>
+                    <p data-push-notifications-summary>{{ "Push is set up for connected devices." if enabled else "Enable push to receive alerts on connected devices." }}</p>
                 </div>
-                <button type="button" data-push-notifications-enable {% if enabled %}hidden{% endif %}>Enable Notifications</button>
-                <button type="button" class="secondary" data-push-notifications-disable {% if not enabled %}hidden{% endif %}>Disable Notifications</button>
+                <button type="button" class="secondary" data-open-phone-setup aria-controls="phonePushSetup">Phone setup</button>
+                <button type="button" data-push-notifications-enable {% if enabled %}hidden{% endif %}>Enable push</button>
+                <button type="button" class="secondary" data-push-notifications-disable {% if not enabled %}hidden{% endif %}>Disable push</button>
             </div>
 
             <fieldset class="notification-preferences">
-                <legend>Notification Preferences</legend>
+                <legend>Push notifications</legend>
+                <div class="keep-reminder-push">
+                    <label>
+                        <input type="checkbox" data-notification-preference="pantry_keep_history"
+                               aria-describedby="keepReminderHelp" {% if current_user.notification_preferences.pantry_keep_history %}checked{% endif %}>
+                        <span>Pantry Undo &amp; Redo on my phone</span>
+                    </label>
+                    <p id="keepReminderHelp">Remind me in the last 24 hours before Keep history and saved checkbox selections expire. Requires phone push and the Pantry Undo &amp; Redo inbox alert.</p>
+                    <p class="keep-reminder-muted">Turn on Pantry Undo &amp; Redo in “Choose inbox alerts” to receive reminders.</p>
+                </div>
                 <div class="budget-push">
                     <label>
                         <input type="checkbox" data-notification-preference="budget_alerts"
@@ -889,7 +933,7 @@
                         </div>
                     </section>
                     {% endfor %}
-                    <details data-phone-setup>
+                    <details data-phone-setup id="phonePushSetup">
                         <summary>Connect your phone</summary>
                         <div class="phone-steps">
                             <div>
@@ -908,10 +952,10 @@
                             <img data-phone-code width="148" height="148" alt="Scan to copy your private ntfy topic" hidden>
                         </div>
                     </details>
-                    <p class="phone-disabled">Enable notifications above to connect your phone.</p>
+                    <p class="phone-disabled">Enable push above to connect your phone.</p>
                 </div>
                 <div class="notification-options">
-                    {% for preference in current_user.notification_preference_options if preference.key != "budget_alerts" and not preference.key.endswith("_spending") %}
+                    {% for preference in current_user.notification_preference_options if preference.key not in ("all_notifications", "pantry_keep_history", "budget_alerts") and not preference.key.endswith("_spending") %}
                         <label>
                             <input type="checkbox" data-notification-preference="{{ preference.key }}"
                                    {% if preference.enabled %}checked{% endif %}>

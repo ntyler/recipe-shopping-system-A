@@ -143,23 +143,16 @@
     font-size: 16px;
     text-align: left;
 }
-.settings-account-row, .settings-buttons, .profile-settings-link {
+.settings-account-row, .settings-buttons {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
 }
-.settings-account-row, .profile-settings-link {
+.settings-account-row {
     width: 100%;
     justify-content: space-between;
 }
-.profile-settings-link {
-    grid-column: 1 / -1;
-    color: var(--app-primary-hover);
-    padding: 12px;
-    font-weight: 700;
-}
-.profile-settings-link:focus-visible { outline: 2px solid var(--app-focus); }
 #settingsWorkspaceSection :is(.settings-account-block, [data-settings-host], [data-account-stale]) button {
     margin: 0;
     min-height: 40px;
@@ -507,7 +500,7 @@
     background: var(--app-surface-soft);
     border: 1px solid var(--app-border);
 }
-[data-notifications-enabled="1"] .notification-status {
+[data-notifications-enabled="1"]:has([data-notification-preference="all_notifications"]:checked) .notification-status {
     background: var(--app-primary-soft);
     border-color: color-mix(in srgb, var(--app-primary) 45%, var(--app-border));
     color: var(--app-primary-hover);
@@ -521,7 +514,7 @@
     border-radius: 50%;
     background: var(--app-muted);
 }
-[data-notifications-enabled="1"] .notification-indicator,
+[data-notifications-enabled="1"]:has([data-notification-preference="all_notifications"]:checked) .notification-indicator,
 .connected [data-notification-device-status]::before { background: var(--account-button); }
 .pending [data-notification-device-status]::before { background: var(--app-warning); }
 [data-notification-device-status]::before { margin-right: 6px; }
@@ -715,14 +708,33 @@
 }
 
 /* Budget phone alerts share the account's ntfy subscription. */
-#accountPushNotificationsPanel .budget-push {
+#accountPushNotificationsPanel .notification-inbox {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid var(--app-border);
+}
+.notification-inbox > div { flex: 1 1 240px; }
+.notification-account:has(input:checked) .alerts-off,
+.notification-account:has(input:not(:checked)) .alerts-on,
+html:not([data-keep-reminders-muted]) .keep-reminder-muted { display: none; }
+#accountPushNotificationsPanel :is(.alerts-off, .keep-reminder-muted) {
+    color: var(--app-warning);
+    font-weight: 600;
+}
+#accountPushNotificationsPanel :is(.budget-push, .keep-reminder-push, .notification-account) {
     margin: 12px 0 6px;
     border: 1px solid var(--app-border);
     border-radius: var(--app-radius-md);
     background: var(--app-surface-soft);
     padding: 14px 16px;
 }
-#accountPushNotificationsPanel .budget-push label {
+#accountPushNotificationsPanel .notification-account { margin: 0; }
+#accountPushNotificationsPanel :is(.budget-push, .keep-reminder-push, .notification-account) label {
     display: flex;
     gap: 10px;
     align-items: center;
@@ -754,6 +766,7 @@
 .budget-push .phone-topic code { flex-basis: 100%; overflow-wrap: anywhere; }
 .budget-push [data-phone-code] { border-radius: 6px; margin-inline: auto; image-rendering: pixelated; }
 [data-notifications-enabled="0"] [data-phone-setup],
+[data-notifications-enabled="0"] [data-open-phone-setup],
 [data-notifications-enabled="1"] .phone-disabled,
 html:not([data-budget-alerts-muted]) .budget-push-muted { display: none; }
 #accountPushNotificationsPanel :is(.budget-push-muted, .phone-disabled) { margin-top: 8px; color: var(--app-text); font-weight: 600; }
@@ -833,9 +846,55 @@ html:not([data-budget-alerts-muted]) .budget-push-muted { display: none; }
 }
 
 /* Custom spending summary */
-.custom-push { container-type: inline-size; }
+.custom-push { container-type: inline-size; scroll-margin-top: 122px; }
 .custom-push [hidden] { display: none !important; }
-.custom-push .summary-title > strong { font-size: 16px; }
+.custom-push .summary-title > strong { font-size: 16px; margin-right: auto; }
+.custom-push .custom-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+}
+.custom-push .custom-item {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) auto;
+    gap: 10px;
+    align-items: center;
+    border-top: 1px solid var(--app-border);
+    padding: 14px 0;
+}
+.custom-push .custom-item:first-child { margin-top: 12px; }
+.custom-push .custom-item:last-child { padding-bottom: 2px; }
+.custom-push :is(.custom-info, .summary-preview > strong) { overflow-wrap: anywhere; }
+.custom-push .custom-info { border-left: 3px solid var(--app-border); padding-left: 12px; }
+.custom-push .custom-item[data-active="1"] .custom-info { border-color: var(--account-button); }
+.custom-push :is(.custom-item-title, .custom-tools, .custom-confirm) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 7px;
+}
+.custom-push .custom-item-title { margin-bottom: 3px; gap: 10px; }
+.custom-push .custom-item-title strong { font-size: 16px; }
+.custom-push .custom-confirm { grid-column: 1 / -1; }
+.custom-push .custom-confirm strong { margin-right: auto; }
+#accountPushNotificationsPanel .custom-push .custom-item button {
+    font-size: 14px;
+    padding: 7px 10px;
+    min-height: 36px;
+    width: auto;
+}
+#settingsWorkspaceSection #accountPushNotificationsPanel .custom-push button[data-custom-delete] { color: var(--app-danger); }
+.custom-push .custom-overview { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.custom-push [data-custom-feedback] { margin-left: auto; color: var(--app-primary-hover); }
+.custom-push [data-custom-feedback]:empty { display: none; }
+#accountPushNotificationsPanel .custom-push [data-remove] {
+    background-color: #b52b34;
+    color: #fff;
+    border-color: #b52b34;
+}
+#accountPushNotificationsPanel .custom-push [data-schedule-label] { color: var(--app-text); }
+#accountPushNotificationsPanel .custom-push small[data-period-label]:not(:empty) { margin-top: 2px; }
+.custom-push .custom-timing { margin-top: 11px; }
 .custom-push .custom-state {
     font-size: 12px;
     font-weight: 650;
@@ -843,11 +902,21 @@ html:not([data-budget-alerts-muted]) .budget-push-muted { display: none; }
     border: 1px solid var(--app-border);
     padding: 2px 8px;
     border-radius: 999px;
-    margin-right: auto;
 }
-.custom-push[data-active="1"] .custom-state {
+.custom-push [data-active="1"] .custom-state {
     color: var(--app-primary-hover);
     background: var(--app-primary-soft);
+}
+@container (max-width: 690px) {
+    .custom-push .custom-item { grid-template-columns: minmax(0,1fr); }
+    #accountPushNotificationsPanel .custom-push .custom-tools button {
+        flex: 1 0 auto;
+        min-height: 42px;
+        padding-inline: 7px;
+    }
+}
+@container (max-width: 305px) {
+    .custom-push .custom-tools { display: grid; grid-template-columns: 1fr 1fr; }
 }
 .custom-push [data-custom-editor] { margin-top: 16px; }
 .custom-push .custom-layout {

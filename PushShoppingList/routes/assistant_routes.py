@@ -1,6 +1,5 @@
 """Account-scoped conversations. A confirmed proposal is claimed once before any write."""
 from contextlib import closing
-from dataclasses import dataclass
 from datetime import date
 import json
 import secrets
@@ -11,12 +10,12 @@ from flask import Blueprint, Response, g, jsonify, request
 
 from ..services import assistant_service as assistant, assistant_workspace as workspace
 from ..services import storage_service, user_management_service, workspace_history
+from ..services import keep_history
+from ..services.keep_history import KEEP_UNDO_SECONDS
 from ..services.meal_plan_shopping_service import ShoppingPlanError
 
 assistant_bp = Blueprint("assistant_bp", __name__, url_prefix="/api/assistant")
 TTL = 15 * 60
-# Bulk Pantry Undo and Redo share a deadline with their saved checkbox selections.
-KEEP_UNDO_SECONDS = 30 * 24 * 60 * 60
 
 
 @assistant_bp.before_request
@@ -48,37 +47,6 @@ def unavailable(exc):
     return jsonify(error="Could not verify the latest changes. Refresh the assistant before retrying."), 409
 
 
-def _ensure_keep_history(db):
-    # Originally the profile was the primary key, so only one Undo could survive.
-    schema = """CREATE TABLE IF NOT EXISTS trash_keep_undo (
-        profile TEXT NOT NULL, token TEXT PRIMARY KEY, created REAL NOT NULL,
-        kept INTEGER NOT NULL, batch_ids TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0,
-        stack_order INTEGER NOT NULL DEFAULT 0, selection TEXT)"""
-    db.execute(schema)
-    legacy = "SELECT 1 FROM pragma_table_info('trash_keep_undo') WHERE name='profile' AND pk=1"
-    has_redo = "SELECT 1 FROM pragma_table_info('trash_keep_undo') WHERE name='undone'"
-    has_order = "SELECT 1 FROM pragma_table_info('trash_keep_undo') WHERE name='stack_order'"
-    has_selection = "SELECT 1 FROM pragma_table_info('trash_keep_undo') WHERE name='selection'"
-    if not db.execute(has_selection).fetchone():
-        with db:
-            db.execute("BEGIN IMMEDIATE")
-            if db.execute(legacy).fetchone():
-                db.execute("ALTER TABLE trash_keep_undo RENAME TO legacy_keep_undo")
-                db.execute(schema)
-                db.execute("""INSERT INTO trash_keep_undo(profile,token,created,kept,batch_ids)
-                              SELECT profile,token,created,kept,batch_ids FROM legacy_keep_undo""")
-                db.execute("DROP TABLE legacy_keep_undo")
-            elif not db.execute(has_order).fetchone():  # Another connection may have upgraded first.
-                if not db.execute(has_redo).fetchone():
-                    db.execute("ALTER TABLE trash_keep_undo ADD COLUMN undone INTEGER NOT NULL DEFAULT 0")
-                db.execute("ALTER TABLE trash_keep_undo ADD COLUMN stack_order INTEGER NOT NULL DEFAULT 0")
-                # Older rows kept their insertion order. Redo read it in reverse.
-                db.execute("UPDATE trash_keep_undo SET stack_order=CASE WHEN undone THEN -rowid ELSE rowid END")
-            if not db.execute(has_selection).fetchone():
-                db.execute("ALTER TABLE trash_keep_undo ADD COLUMN selection TEXT")
-    db.execute("CREATE INDEX IF NOT EXISTS keep_history ON trash_keep_undo(profile, created)")
-
-
 def _db():
     db = sqlite3.connect(storage_service.workspace_data_root() / ".assistant.sqlite3", timeout=5)
     db.row_factory = sqlite3.Row
@@ -89,7 +57,7 @@ def _db():
     db.execute("CREATE INDEX IF NOT EXISTS conversations ON turns(profile, chat, created)")
     db.execute("""CREATE TABLE IF NOT EXISTS trash_exclusions (
         profile TEXT NOT NULL, batch_id TEXT NOT NULL, PRIMARY KEY(profile, batch_id))""")
-    _ensure_keep_history(db)
+    keep_history.ensure_schema(db)
     db.execute("""CREATE TABLE IF NOT EXISTS drafts (
         profile TEXT NOT NULL, chat TEXT NOT NULL, text TEXT NOT NULL, version INTEGER NOT NULL,
         PRIMARY KEY(profile, chat))""")
@@ -223,7 +191,7 @@ def _set_kept_batches(db, profile, batch_ids, *, keep):
 
 def _remember_exclusions(db, profile, batch_ids, selected):
     checked = {batch_ids[i] for i in selected}
-    kept = _kept_batches(db, profile)
+    kept = keep_history.kept_batches(db, profile)
     remove = checked & kept
     add = set(batch_ids) - checked - kept
     _invalidate_keep_history(db, profile, add | remove)
@@ -231,12 +199,8 @@ def _remember_exclusions(db, profile, batch_ids, selected):
     _set_kept_batches(db, profile, add, keep=True)
 
 
-def _kept_batches(db, profile):
-    return {row[0] for row in db.execute("SELECT batch_id FROM trash_exclusions WHERE profile=?", (profile,))}
-
-
 def _remembered_selection(db, profile, batch_ids):
-    excluded = _kept_batches(db, profile)
+    excluded = keep_history.kept_batches(db, profile)
     return [i for i, key in enumerate(batch_ids) if key not in excluded]
 
 
@@ -316,27 +280,8 @@ def _keep_request(body, preview):
     return direction, keys
 
 
-@dataclass
-class _KeepStep:
-    token: str
-    keep: bool
-    ids: set
-    expires_at: float
-    selection: dict
-
-
 def _keep_history(db, profile):
-    rows = db.execute("""SELECT token,kept,batch_ids,undone,created,selection
-                         FROM trash_keep_undo WHERE profile=? AND created>?
-                         ORDER BY stack_order DESC""", (profile, time.time() - KEEP_UNDO_SECONDS))
-    history = {"undo": [], "redo": []}
-    for row in rows:
-        stack = history["redo" if row["undone"] else "undo"]
-        ids = json.loads(row["batch_ids"])
-        selection = json.loads(row["selection"]) if row["selection"] else dict(version=0, selected=ids)
-        stack.append(_KeepStep(row["token"], bool(row["kept"]), set(ids),
-                               row["created"] + KEEP_UNDO_SECONDS, selection))
-    return history
+    return keep_history.load(db, profile, time.time(), KEEP_UNDO_SECONDS)
 
 
 def _record_keep_step(db, profile, changed, keep, direction, step):
@@ -374,24 +319,6 @@ def _invalidate_keep_history(db, profile, changed):
                 blocked.update(step.ids)
 
 
-def _available_keep_steps(history, kept, expired):
-    # Starting from the same current state, simulate each path independently.
-    # Undo expects the original result, Redo expects its opposite.
-    available = {"undo": [], "redo": []}
-    for direction, stack in history.items():
-        state, blocked = set(kept), set()
-        for step in stack:
-            keys = step.ids
-            was_kept = step.keep if direction == "undo" else not step.keep
-            matches = keys.issubset(state) if was_kept else keys.isdisjoint(state)
-            if not matches or not keys.issubset(expired) or not blocked.isdisjoint(keys):
-                blocked.update(keys)
-                continue
-            available[direction].append(step)
-            state.symmetric_difference_update(keys)
-    return available
-
-
 @assistant_bp.post("/trash-keeps/preview", defaults={"preview": True})
 @assistant_bp.route("/trash-keeps", methods=["GET", "POST"])
 def trash_keeps(preview=False):
@@ -411,7 +338,7 @@ def trash_keeps(preview=False):
         if writing:
             db.execute("DELETE FROM trash_keep_undo WHERE profile=? AND created<=?",
                        (profile, time.time() - KEEP_UNDO_SECONDS))
-        kept = _kept_batches(db, profile)
+        kept = keep_history.kept_batches(db, profile)
         history = _keep_history(db, profile)
         has_history = any(history.values())
         if not writing:
@@ -422,7 +349,7 @@ def trash_keeps(preview=False):
         ids = {item["id"] for item in inventory["items"]
                if (writing or has_history or item["id"] in kept)
                and workspace.pantry.pantry_item_lifecycle_status(item, today)["urgency"] == "expired"}
-        available = _available_keep_steps(history, kept, ids)
+        available = keep_history.available_steps(history, kept, ids)
         if writing:
             step = None
             if direction:
@@ -462,8 +389,8 @@ def trash_keeps(preview=False):
                     _invalidate_keep_history(db, profile, changed)
                 _set_kept_batches(db, profile, changed, keep=keep)
                 _sync_kept_batches(db, profile, changed)
-                kept = _kept_batches(db, profile)
-                available = _available_keep_steps(_keep_history(db, profile), kept, ids)
+                kept = keep_history.kept_batches(db, profile)
+                available = keep_history.available_steps(_keep_history(db, profile), kept, ids)
         result = dict(profile=profile, kept=sorted(kept & ids))
         if writing and "ids" in body:
             result["changed"] = len(changed)

@@ -639,6 +639,69 @@ const base = process.argv[2];
         await button("Cancel").click();
         await panel.getByText("Cancelled. No changes made.").waitFor();
     }
+    async function keepReminders() {
+        const capture = async (device, name) => {
+            if (screens) await device.screenshot({path:screens+"/"+name+".png",animations:"disabled"});
+        };
+        await page.locator("#notificationBell").click();
+        const notice = page.locator('#notificationPopover [data-kind="pantry"]');
+        await notice.getByText("Pantry Undo expires soon").waitFor();
+        assert.match(await notice.textContent(), /1 selected.*saved checkboxes expire/);
+        await capture(page, "pantry-reminder");
+        await notice.locator("a").click();
+        await expectPantryTab(page,"expired","#aiPantryExpired");
+        await page.locator(".pw-keep-history").getByText("1 of 2 selected").waitFor();
+        assert.ok(!new URL(page.url()).searchParams.has("keep_history"));
+        await capture(page, "reminder-history");
+        await page.goto(base+"/#settingsNotificationsPanel");
+        await page.locator("[data-notifications-bound]").waitFor();
+        const master = '[data-notification-preference="all_notifications"]';
+        const push = '[data-notification-preference="pantry_keep_history"]';
+        assert.ok(await page.locator(master).isChecked());
+        assert.ok(!await page.locator(push).isChecked());
+        await page.locator("[data-inbox-summary]").filter({hasText:/reminders are on/}).waitFor();
+        await capture(page,"notification-settings");
+        await page.locator("[data-open-phone-setup]").click();
+        await page.locator("[data-phone-setup][open] [data-phone-code]").waitFor();
+        await page.locator("[data-phone-setup] summary").click();
+        await page.locator("[data-inbox-settings]").click();
+        const dialog = page.locator("#noticePreferences");
+        const choice = dialog.getByRole("switch",{name:"Pantry Undo & Redo"});
+        await choice.uncheck();
+        await dialog.locator('[type="submit"]').click();
+        await dialog.waitFor({state:"hidden"});
+        await page.locator(".keep-reminder-muted").waitFor();
+        const saved = page.waitForResponse(res => res.url().includes("/account/notifications?") &&
+            res.request().method()==="POST" && res.ok());
+        await page.locator(master).uncheck();
+        await saved;
+        const mobile = await device(390,844,phoneCookie);
+        const phone = await mobile.newPage();
+        await phone.goto(base+"/#settingsNotificationsPanel");
+        await phone.locator("[data-notifications-bound]").waitFor();
+        await phone.locator(".keep-reminder-muted").waitFor();
+        assert.ok(!await phone.locator(master).isChecked());
+        await phone.getByText("Push paused",{exact:true}).waitFor();
+        await capture(phone,"notification-settings-mobile");
+        await phone.locator("[data-inbox-settings]").click();
+        const mobileDialog = phone.locator("#noticePreferences");
+        await mobileDialog.waitFor();
+        assert.ok(!await mobileDialog.getByRole("switch",{name:"Pantry Undo & Redo"}).isChecked());
+        assert.ok(await mobileDialog.evaluate(el=>el.scrollWidth <= el.clientWidth + 1));
+        await capture(phone,"notification-topics-mobile");
+        await mobileDialog.getByRole("switch",{name:"Pantry Undo & Redo"}).check();
+        await mobileDialog.locator('[type="submit"]').click();
+        await mobileDialog.waitFor({state:"hidden"});
+        await phone.locator(".keep-reminder-muted").waitFor({state:"hidden"});
+        await phone.locator(master).check();
+        await phone.locator('[data-notifications-bound][aria-busy="false"]').waitFor();
+        await page.reload();
+        await page.locator(master+":checked").waitFor();
+        await page.locator("#notificationBell").click();
+        await notice.waitFor();
+        assert.ok(!await notice.locator("[data-notice-read]").count());
+        await mobile.close();
+    }
     try {
         await page.goto(base+"/");
         await page.locator(".app-sidebar [data-open-assistant]").waitFor();
@@ -646,6 +709,11 @@ const base = process.argv[2];
         assert.ok((await page.title()).length > 0);
         assert.equal(await page.locator("vite-error-overlay,webpack-dev-server-client-overlay").count(),0);
         await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
+        if (scenario === "keep-reminder") {
+            await keepReminders();
+            console.log(JSON.stringify({errors}));
+            return;
+        }
         await page.locator(".app-sidebar [data-open-assistant]").click();
         await panel.locator(".aa-prompts button").first().waitFor();
         await panel.getByText("Pantry · 13 expired · 0 marked Use Soon").waitFor();

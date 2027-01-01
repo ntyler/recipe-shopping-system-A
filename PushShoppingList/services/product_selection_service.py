@@ -405,6 +405,7 @@ def load_item_quantity_context(items=None, *, for_shopping=False, projection=Non
     if for_shopping:
         from .ingredient_unit_service import normalize_fraction_text, unit_registry_payload
         from .shopping_projection_cache import recipe_projections
+        from .shopping_provenance import fallback, resolver
         from .shopping_totals import identity, recipe_images
         requested = {identity(item) for item in items or []}
         from .shopping_sections import approved_labels
@@ -477,6 +478,7 @@ def load_item_quantity_context(items=None, *, for_shopping=False, projection=Non
         if for_shopping:
             recipe_label = recipe_data.get("recipe_title") or meta.get("name") or recipe_label
 
+        recover = resolver(meta, requested) if for_shopping else None
         for index, ingredient in enumerate(resolved_ingredients):
             if not isinstance(ingredient, dict):
                 continue
@@ -493,7 +495,8 @@ def load_item_quantity_context(items=None, *, for_shopping=False, projection=Non
             if not name:
                 continue
 
-            item_key = normalize_item_key(name)
+            restored_key = recover(ingredient) if recover else None
+            item_key = restored_key or normalize_item_key(name)
             purchase_mapping = purchase_mapping_for_recipe_ingredient(ingredient, item_state=item_state)
             purchase_group_key = purchase_mapping["purchase_group_key"]
             if item_keys and item_key not in item_keys:
@@ -541,6 +544,8 @@ def load_item_quantity_context(items=None, *, for_shopping=False, projection=Non
                 quantity_sources[purchase_group_key][-1]["direct"] = True
             if for_shopping:
                 source = quantity_sources[purchase_group_key][-1]
+                if restored_key or recipe_data.get("_shopping_fallback"):
+                    source["recovered"] = "Saved ingredient" if recipe_data.get("_shopping_fallback") else "Shopping name"
                 master_id = ingredient.get("ingredient_id") or ingredient.get("master_ingredient_id")
                 if master_id:
                     source["master_ids"] = [str(master_id)]
@@ -569,6 +574,11 @@ def load_item_quantity_context(items=None, *, for_shopping=False, projection=Non
         snapshot = isinstance(recipe_data, dict)
         if not snapshot:
             recipe_data = outputs.get(key) if for_shopping else load_saved_recipe_output(url)
+        if for_shopping and not recipe_data and meta.get("ingredients"):
+            backup = fallback(meta)
+            if backup:
+                recipe_data = dict(backup, _shopping_fallback=True)
+                snapshot = True
         if not recipe_data:
             continue
         if recipe_scales is not None:

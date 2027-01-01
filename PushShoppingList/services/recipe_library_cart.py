@@ -443,6 +443,8 @@ def _project(before, selections, *, subset=None, offer_selection=False):
                 raise RecipePreviewError("Add ingredients to this recipe in the editor first.")
             record = (dict(prior) if direct else
                       ingredients.recipe_ingredients_record(url, names, recipe, existing=prior))
+            from .shopping_provenance import capture
+            record["shopping_source"] = capture(recipe, resolved["items"])
             record["shopping_keep"] = sorted(standalone.intersection(_stored_keys(names)))
             scaled = quantities.calculate_scaled_values_locally(recipe, scale, choices)
             record.update(url=url, shopping_active=True, ingredients=names, quantity=scale,

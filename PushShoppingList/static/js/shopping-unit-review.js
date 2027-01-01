@@ -6,7 +6,7 @@ export function reviewUnits({dialog,esc,api,list,saved,persist,estimates,busy,ba
     const prev=find('[data-edit=back]');
     prev.removeAttribute('data-edit');
     prev.dataset.unitBack='';
-    if (estimates) prev.textContent='← Estimates';
+    if (estimates) prev.textContent='← Review quantities';
     prev.onclick=back;
     find('header').insertAdjacentHTML('beforeend',`
         <div class="st-unit-scope" role="group" aria-label="Recipes to review">

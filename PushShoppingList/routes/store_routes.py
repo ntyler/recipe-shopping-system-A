@@ -169,7 +169,7 @@ def add_store_route():
         return redirect("/#store-options")
 
     try:
-        png = logos.prepare_upload(request.files.get("store_logo"))
+        png = logos.prepare_upload(request.files.get("store_logo"), cropped=request.form.get("logo_cropped") == "1")
     except ValueError as error:
         return jsonify(ok=False, error=str(error)), 400
     settings = add_store(request.form, logo_png=png)
@@ -183,7 +183,7 @@ def update_store_route(store_key):
 
     if user and is_admin_user(user):
         try:
-            png = logos.prepare_upload(request.files.get("store_logo"))
+            png = logos.prepare_upload(request.files.get("store_logo"), cropped=request.form.get("logo_cropped") == "1")
         except ValueError as error:
             return jsonify(ok=False, error=str(error)), 400
         settings = update_store(store_key, request.form, logo_png=png)

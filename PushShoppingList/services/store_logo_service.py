@@ -14,7 +14,7 @@ from urllib.parse import urljoin, urlsplit
 from uuid import uuid4
 
 from bs4 import BeautifulSoup
-from PIL import Image, ImageOps
+from PIL import Image, ImageChops, ImageOps
 
 # Share the existing public-address checks and DNS-pinned TLS transport.
 from .health_reference_source import _PinnedHTTPS, ReviewError
@@ -100,18 +100,19 @@ def read_logo(stores, ref):
     # Only use a validated reference from the current account, never a URL path component.
     for _, site, token in logo_sources(stores):
         if token == ref:
-            return cached_logo(site) if site else (_UPLOADS / (token + ".png")).read_bytes()
+            png = cached_logo(site) if site else (_UPLOADS / (token + ".png")).read_bytes()
+            return _fit_saved_logo(png, uploaded=not site) if png else png
     raise KeyError(ref)
 
 
-def prepare_upload(file):
+def prepare_upload(file, *, cropped=False):
     if not file:
         return None
     data = file.read(_UPLOAD_LIMIT + 1)
     if len(data) > _UPLOAD_LIMIT:
         raise ValueError("Choose a logo that’s 5 MB or smaller.")
     try:
-        png = _thumbnail(data, formats=_UPLOAD_FORMATS)
+        png = _thumbnail(data, formats=_UPLOAD_FORMATS, cropped=cropped)
     except (OSError, ValueError, Image.DecompressionBombError, SyntaxError, IndexError, OverflowError):
         png = None
     if not png:
@@ -220,20 +221,56 @@ def _candidates(url, html):
         yield icon
 
 
-def _thumbnail(payload, *, formats=("PNG", "JPEG", "WEBP", "ICO", "GIF")):
+def _trim_margins(pixels):
+    """Remove empty outer rows and columns. Never erase pixels inside the artwork."""
+    alpha = pixels.getchannel("A")
+    box = alpha.point(lambda value: 255 if value > 8 else 0).getbbox()
+    if not box:
+        return pixels
+    # Only treat white as paper on an opaque rectangle. White artwork on transparent
+    # backgrounds, outlines, counters and light lettering must survive intact.
+    if alpha.crop(box).getextrema()[0] >= 248:
+        r, g, b = pixels.crop(box).convert("RGB").split()
+        darkest = ImageChops.darker(r, ImageChops.darker(g, b))
+        ink = darkest.point(lambda value: 255 if value < 248 else 0).getbbox()
+        if ink and ink[2] - ink[0] >= 2 and ink[3] - ink[1] >= 2:
+            box = (box[0] + ink[0], box[1] + ink[1], box[0] + ink[2], box[1] + ink[3])
+    if box == (0, 0, *pixels.size):
+        return pixels
+    return pixels.crop(box)
+
+
+def _png(pixels):
+    out = BytesIO()
+    pixels.save(out, format="PNG")
+    return out.getvalue()
+
+
+def _fit_saved_logo(png, *, uploaded):
+    # Older website caches and uploads predate trimming. Adapt them on read, keeping
+    # the original files intact. The crop editor exports a fixed 256 × 150 frame.
+    with Image.open(BytesIO(png), formats=("PNG",)) as image:
+        if uploaded and image.size == (256, 150):
+            return png
+        pixels = image.convert("RGBA")
+        trimmed = _trim_margins(pixels)
+        return png if trimmed is pixels else _png(trimmed)
+
+
+def _thumbnail(payload, *, formats=("PNG", "JPEG", "WEBP", "ICO", "GIF"), cropped=False):
     # Only decoded pixels survive. Never serve a remote SVG, HTML, or metadata.
     with Image.open(BytesIO(payload), formats=formats) as image:
         if min(image.size) < 12 or image.width * image.height > 6_000_000:
             return None
-        image = ImageOps.exif_transpose(image)
-        image.thumbnail((256, 192), Image.Resampling.LANCZOS)
-        pixels = image.convert("RGBA")
+        pixels = ImageOps.exif_transpose(image).convert("RGBA")
         pixels.info.clear()
         if not pixels.getbbox():
             return None
-        out = BytesIO()
-        pixels.save(out, format="PNG")
-        return out.getvalue()
+        # Trim before shrinking so a small mark on a large white page stays sharp.
+        if not (cropped and pixels.size == (256, 150)):
+            pixels = _trim_margins(pixels)
+        pixels.thumbnail((256, 192), Image.Resampling.LANCZOS)
+        return _png(pixels)
 
 
 def discover(site):

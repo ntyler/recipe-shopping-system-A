@@ -4,7 +4,7 @@
     const root = document.getElementById("menuStudio");
     if (!root?.dataset.base) return;
     const {base,sprig} = root.dataset;
-    const {recipes,opened} = JSON.parse($("Data").textContent);
+    const {recipes,opened,reference} = JSON.parse($("Data").textContent);
     const byId = new Map(recipes.map(row => [row.recipe,row]));
     const paper = window.MenuPaper;
     const designer = $("Design").querySelector("form");
@@ -13,7 +13,7 @@
     const requestText = $("Refine").querySelector("textarea");
     const back = [], forward = [];
     let draft, id="", revision="", saved="", page=0, pages=[], zoom=null, scale=1, timer, selected;
-    let look="forest";
+    let look="", matchOnly=false;
     const dirty = () => draft && JSON.stringify(draft) !== saved;
 
     function alertUser(message) {
@@ -54,7 +54,9 @@
         draft=null;
         location.assign(base);
     };
+    $("Free").onclick=() => { look=""; markTheme(designer,look); };
     function markTheme(area,theme) {
+        if (area===designer) $("Free").setAttribute("aria-pressed",!theme);
         area.querySelectorAll("[data-look]").forEach(el => {
             el.setAttribute("aria-pressed",el.dataset.look===theme);
         });
@@ -66,7 +68,7 @@
             if (designer.contains(el)) {
                 look=look===theme ? "" : theme;
                 markTheme(designer,look);
-            } else change(doc => Object.assign(doc,{theme,paper:"",ink:"",accent:""}));
+            } else change(doc => Object.assign(doc,{theme,paper:"",ink:"",accent:"",font:"classic",ornament:true}));
         };
     });
     markTheme(designer,look);
@@ -96,7 +98,7 @@
     root.querySelectorAll("[data-mode]").forEach(el => el.onclick = () => {
         const mode=el.dataset.mode;
         if (mode==="design") { selectRecipes(); $("Design").showModal(); }
-        else if (mode==="recreate") $("Recreate").showModal();
+        else if (mode==="recreate") showReference(false);
         else generate("generate",{mode},"Curating dishes and designing your menu…");
     });
     function generate(action,body,label) {
@@ -116,6 +118,23 @@
     };
     if ($("Original")) $("Original").onclick=() => generate("original",{},"Restoring the original dishes…");
     const source=$("Recreate").querySelector("form");
+    function showReference(only) {
+        matchOnly=only;
+        $("SourceTitle").textContent=only ? "Match restaurant branding" : "Recreate the original";
+        $("SourceHint").textContent=only
+            ? "Apply the restaurant’s artwork, colors, type and layout. Your dishes, prices and paper size stay the same."
+            : "AI will read the dishes, prices and design, then match the dishes to this cookbook.";
+        if ($("Original")) $("Original").hidden=only;
+        if (source) {
+            $("SourceAction").textContent=only ? "Apply branding" : "Recreate menu";
+            if (!source.elements.photos.files.length && !source.elements.url.value) source.elements.url.value=reference || "";
+        }
+        $("Recreate").showModal();
+    }
+    if ($("Analyze")) $("Analyze").onclick=() => showReference(true);
+    if (source) source.elements.photos.onchange=() => {
+        if (source.elements.photos.files.length) source.elements.url.value="";
+    };
     if (source) source.onsubmit=e => {
         e.preventDefault();
         const data=new FormData(source);
@@ -124,7 +143,13 @@
             return alertUser("Choose up to 10 files totaling at most 20 MB.");
         if (Boolean(data.get("url").trim())===Boolean(files.length))
             return alertUser("Provide either one website or a set of files.");
-        generate("import",data,"Reading the menu and matching recipes…");
+        if (matchOnly) return run("Analyzing the artwork, typography and layout…",async () => {
+            const result=await post(base+"/studio/brand",data);
+            change(doc => applyBrand(doc,result.brand));
+            $("Recreate").close();
+            toast("Branding applied. Your dishes and prices are unchanged.");
+        });
+        generate("import",data,"Reading dishes, matching recipes and analyzing branding…");
     };
     function open(doc) {
         draft=doc;
@@ -179,16 +204,17 @@
     }
     const viewport=$("Viewport");
     function fit() {
-        if (!pages.length) return;
+        if (!pages.length || !draft) return;
         const gutter=innerWidth<=680 ? 20 : 36;
-        scale=zoom ?? Math.min((viewport.clientWidth-gutter)/816,(viewport.clientHeight-24)/1056,1.18);
-        scale=Math.max(.22,scale);
-        $("Size").style.width=Math.ceil(816*scale)+"px";
-        $("Size").style.height=Math.ceil(1056*scale)+"px";
+        const [width,height]=paper.dimensions(draft);
+        scale=zoom ?? Math.min((viewport.clientWidth-gutter)/width,(viewport.clientHeight-24)/height,1.18);
+        scale=Math.max(.05,scale);
+        $("Size").style.width=Math.ceil(width*scale)+"px";
+        $("Size").style.height=Math.ceil(height*scale)+"px";
         $("Sheets").style.transform="scale("+scale+")";
         $("Zoom").textContent=Math.round(scale*100)+"%";
         $("More").disabled=scale>=2;
-        $("Less").disabled=scale<=.25;
+        $("Less").disabled=scale<=.06;
     }
     function showPage(index) {
         page=Math.max(0,Math.min(index,pages.length-1));
@@ -204,7 +230,7 @@
     $("Prev").onclick=() => showPage(page-1);
     $("Next").onclick=() => showPage(page+1);
     $("More").onclick=() => {zoom=Math.min(2,scale+.12); fit();};
-    $("Less").onclick=() => {zoom=Math.max(.25,scale-.12); fit();};
+    $("Less").onclick=() => {zoom=Math.max(.05,scale-.12); fit();};
     $("Zoom").onclick=() => {zoom=null; fit();};
     document.addEventListener("keydown",e => {
         if (!draft || root.querySelector("dialog[open]") || e.target.matches("input,select,textarea,[contenteditable]")) return;
@@ -217,11 +243,124 @@
             e.preventDefault(); $("Save").click();
         }
     });
+    const paperForm=$("Paper").querySelector("form");
+    const {width,height,preset,unit}=paperForm.elements;
+    let units=1, inchSize=[];
+    const round=v => Number(v.toFixed(5));
+    const displayValue=v => Number((v*units).toFixed(units===1 ? 4 : 2));
+    function renderDimensions() {
+        units=({in:1,cm:2.54,mm:25.4})[draft.unit] || 1;
+        unit.value=String(units);
+        const size=[draft.width || 8.5,draft.height || 11];
+        $("Dimensions").textContent=size.map(displayValue).join(" × ")+" "+({1:"in",2.54:"cm",25.4:"mm"})[units];
+    }
+    function showSize(values) {
+        inchSize=values;
+        [width,height].forEach((input,i) => {
+            input.min=round(3.5*units);
+            input.max=round(36*units);
+            input.value=displayValue(values[i]);
+        });
+        preset.value=[...preset.options].find(o=>o.value===values.join(","))?.value || "custom";
+        $("Limits").textContent="Each side can be "+width.min+" to "+width.max+" "+unit.selectedOptions[0].text.toLowerCase()+".";
+    }
+    $("Dimensions").onclick=() => {
+        renderDimensions();
+        showSize([draft.width || 8.5,draft.height || 11]);
+        $("Paper").showModal();
+    };
+    [width,height].forEach((input,i)=>input.oninput=()=>{
+        inchSize[i]=round(input.valueAsNumber/units);
+        preset.value="custom";
+    });
+    preset.onchange=() => {
+        if (preset.value==="custom") return width.focus();
+        showSize(preset.value.split(",").map(Number));
+    };
+    $("Swap").onclick=() => showSize([...inchSize].reverse());
+    unit.onchange=() => { units=Number(unit.value); showSize(inchSize); };
+    paperForm.onsubmit=e => {
+        e.preventDefault();
+        zoom=null;
+        page=0;
+        change(doc => Object.assign(doc,{width:inchSize[0],height:inchSize[1],unit:({1:"in",2.54:"cm",25.4:"mm"})[units]}));
+        renderDimensions();
+        showPage(0);
+        $("Paper").close();
+    };
+
+    const visual=root.querySelectorAll("[data-brand]");
+    function customBrand(doc) {
+        if (doc.brand?.body) return doc.brand;
+        const [paperColor,ink,accent]=paper.colors(doc);
+        return {source:"Custom design",heading:doc.font==="modern" ? "Segoe UI" : "Georgia",body:"Arial",
+            fallback:"sans-serif",alignment:"center",flow:"columns",section:"rule",border:"none",price:"right",
+            bold:true,separators:false,uppercase:false,size:17,gap:15,sectionSize:24,
+            paper:paperColor,ink,accent,columns:doc.columns,showLogo:true,showBanner:true};
+    }
+    function applyBrand(doc,brand) {
+        Object.assign(doc,{theme:"source",font:"source",compact:false,ornament:false,brand,
+            paper:brand.paper,ink:brand.ink,accent:brand.accent,columns:brand.columns});
+    }
+    function activate(doc) {
+        if (doc.theme!=="source") applyBrand(doc,customBrand(doc));
+        return doc.brand;
+    }
+    $("Restore").onclick=() => change(doc=>applyBrand(doc,doc.brand));
+    function renderBrand() {
+        const brand=customBrand(draft);
+        $("BrandResult").hidden=!draft.brand?.body;
+        $("Restore").hidden=draft.theme==="source" && ["paper","ink","accent","columns"].every(k=>draft[k]===brand[k]);
+        $("BrandName").textContent=brand.source;
+        $("BrandSummary").textContent=brand.summary || "";
+        $("Mark").hidden=!brand.logo && !brand.banner;
+        if (!$("Mark").hidden) $("Mark").src=brand.logo || brand.banner;
+        $("Togglelogo").hidden=!brand.logo;
+        $("Togglebanner").hidden=!brand.banner;
+        $("BannerText").hidden=!brand.banner || !brand.showBanner;
+        $("FontNote").textContent="Unavailable fonts use a local substitute in preview and print.";
+        visual.forEach(el=>{
+            if (el.type==="checkbox") el.checked=brand[el.dataset.brand];
+            else el.value=brand[el.dataset.brand];
+        });
+    }
+    visual.forEach(el=>el.onchange=()=>{
+        if (!el.reportValidity()) return;
+        const value=el.type==="checkbox" ? el.checked : el.type==="number" ? el.valueAsNumber : el.value.trim();
+        if (["heading","body"].includes(el.dataset.brand) && !/^[\p{L}\p{N} _.\-]{1,55}$/u.test(value)) {
+            renderBrand();
+            return alertUser("Use a single font family name such as Georgia.");
+        }
+        change(doc=>{
+            activate(doc)[el.dataset.brand]=value;
+            if (["heading","body"].includes(el.dataset.brand)) doc.font="source";
+        });
+    });
+    root.querySelectorAll("[data-artwork]").forEach(el=>el.onchange=()=>{
+        const file=el.files[0];
+        if (!file) return;
+        const role=el.dataset.artwork;
+        el.value="";
+        const body=new FormData();
+        body.append("role",role);
+        body.append("artwork",file);
+        run("Preparing the "+role+"…",async ()=>{
+            const result=await post(base+"/studio/artwork",body);
+            change(doc=>{
+                const b=activate(doc);
+                b[role]=result.image;
+                b[role==="logo" ? "showLogo" : "showBanner"]=true;
+            });
+        });
+    });
     const controls=root.querySelectorAll("[data-field]");
     controls.forEach(el => el.onchange=() => {
         let value=el.type==="checkbox" ? el.checked : el.value.trim();
         if (el.dataset.field==="restaurant" && !value) { el.value=draft.restaurant; return; }
-        change(doc => doc[el.dataset.field]=el.dataset.field==="columns" ? Number(value) : value);
+        change(doc => {
+            if (el.dataset.field==="font" && value==="source") activate(doc);
+            doc[el.dataset.field]=el.dataset.field==="columns" ? Number(value) : value;
+        });
     });
     function issue(row) {
         return [!byId.has(row.recipe) && "Match recipe",row.check && "Check source",
@@ -246,6 +385,8 @@
         $("Save").textContent=dirty() ? "Save menu" : "Saved";
         $("Save").disabled=!dirty();
         markTheme($("Editor"),draft.theme);
+        renderBrand();
+        renderDimensions();
         const colors=paper.colors(draft);
         controls.forEach(el => {
             const key=el.dataset.field;

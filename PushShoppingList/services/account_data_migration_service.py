@@ -204,7 +204,7 @@ _OBJECT_FIELDS = {
     "two_factor_recovery",
     "two_factor_setup",
 }
-_ARRAY_FIELDS = {"firebase_provider_ids", "notification_devices"}
+_ARRAY_FIELDS = {"firebase_provider_ids", "notification_devices", "custom_spending_summaries"}
 KNOWN_ACCOUNT_FIELDS = frozenset(
     _STRING_FIELDS | _BOOLEAN_FIELDS | _OBJECT_FIELDS | _ARRAY_FIELDS
 )
@@ -222,6 +222,7 @@ PROFILE_FIELDS = frozenset({
     "last_test_notification",
     "notification_devices",
     "notification_preferences",
+    "custom_spending_summaries",
     "custom_spending_schedule",
     "daily_spending_schedule",
     "weekly_spending_schedule",
@@ -297,6 +298,8 @@ _NOTIFICATION_DEVICE_FIELDS = frozenset({
 })
 _NOTIFICATION_PREFERENCE_FIELDS = frozenset({
     "budget_alerts",
+    "all_notifications",
+    "pantry_keep_history",
     "custom_spending",
     "daily_spending",
     "weekly_spending",
@@ -569,6 +572,10 @@ def _validate_account_record(record: object) -> Mapping[str, object]:
         _validate_notification_devices(record["notification_devices"])
     if "notification_preferences" in record:
         _validate_notification_preferences(record["notification_preferences"])
+    if "custom_spending_summaries" in record:
+        from PushShoppingList.services import custom_schedules
+        if custom_schedules.LEGACY in record or not custom_schedules.valid_collection(record[custom_schedules.FIELD]):
+            raise _AccountShapeError("invalid_custom_spending_summaries")
     if any(key.endswith("_spending_schedule") for key in record):
         from PushShoppingList.services import spending_summaries
         for report in spending_summaries.REPORTS:

@@ -3,14 +3,22 @@ from collections import defaultdict
 from datetime import datetime
 import uuid
 import json
+import sqlite3
 
 from PushShoppingList.services import feedback_service as tickets
+from PushShoppingList.services import keep_reminders, user_account_service as accounts_service
 from PushShoppingList.services import durable_document_runtime_service as documents
 from PushShoppingList.services.storage_service import scoped_package_path
 
 
 CUSTOMER_TOPICS = {
+    "pantry_keep_history": ("Pantry Undo & Redo", "24 hours before Keep history and its saved checkbox selections expire."),
     "budget_alerts": ("Budget alerts", "When a monthly grocery or category budget is close to, at or over its limit."),
+    "meal": ("Meal plans", "When meals are added to your plan."),
+    "price": ("Price drops", "When a saved product drops in price."),
+    "scan": ("Product scans", "Updates from product scans on this device."),
+    "handoff": ("Shared shopping trips", "Messages, substitutions and purchases from your shopper."),
+    "activity": ("Background tasks", "Show running jobs in the bell while they finish."),
     "imports": ("Imports", "When a recipe or menu import finishes or needs attention."),
     "recipe_pdfs": ("Recipe PDFs", "When a shared recipe PDF is ready or needs attention."),
     "support_replies": ("Support replies", "When the support team replies to your ticket."),
@@ -118,13 +126,21 @@ def _read_positions():
     return positions
 
 
-def _shopping_events(uid, *, budgets=True):
+def _shopping_events(uid, muted):
     from PushShoppingList.services.storage_service import active_user_id
     if active_user_id() != uid:
         return
     from PushShoppingList.services import meal_plan_service, product_selection_service, shopping_workspace
     read = _read_positions()
-    if budgets:
+    if keep_reminders.TOPIC not in muted:
+        try:
+            for notice in keep_reminders.due(uid):
+                notice["unread"] = notice["id"] not in read
+                yield notice, None, notice["id"]
+        except (sqlite3.Error, OSError, ValueError):
+            from flask import current_app
+            current_app.logger.warning("Pantry Keep history is unavailable", exc_info=True)
+    if "budget_alerts" not in muted:
         from . import budget_alerts
         from PushShoppingList.routes.main_routes import request_local_calendar_date
         for notice in budget_alerts.active(uid, request_local_calendar_date()):
@@ -136,7 +152,8 @@ def _shopping_events(uid, *, budgets=True):
         return (dict(id=identity, category=category, view="mine", topic=category, **target,
                      title=title, subject=subject, reference=action, created_at=stamp, unread=identity not in read),
                 None, identity)
-    for meal in meal_plan_service.load_meal_plan()["meals"]:
+    meals = [] if "meal" in muted else meal_plan_service.load_meal_plan()["meals"]
+    for meal in meals:
         notice, item, identity = event("meal", dict(meal=meal["id"], date=meal["date"]), meal["created_at"],
                                        meal["meal_type"].title()+" planned", meal["recipe_name"]+" · "+meal["date"], "View meal plan")
         # Display metadata must not change the identity of an already read notice.
@@ -147,6 +164,8 @@ def _shopping_events(uid, *, budgets=True):
         else:
             notice["meal_group"] = shopping_workspace.key(uid, meal["recipe_url"], meal["created_at"])
         yield notice, item, identity
+    if "price" in muted:
+        return
     data = product_selection_service.load_product_choices()
     if data.get("price_drops"):
         offers = shopping_workspace.catalog(data)
@@ -203,9 +222,13 @@ def _events(payload, user):
     """Yield a public event and its private read target, scoped to this viewer."""
     uid = user["user_id"]
     muted = payload.get("notification_mutes", {}).get(uid, [])
-    yield from _shopping_events(uid, budgets="budget_alerts" not in muted)
-    yield from _pdf_events(uid)
-    yield from _import_events(uid)
+    if not accounts_service.alerts_allowed(user):
+        return
+    yield from _shopping_events(uid, muted)
+    if "recipe_pdfs" not in muted:
+        yield from _pdf_events(uid)
+    if "imports" not in muted:
+        yield from _import_events(uid)
     staff = tickets.is_feedback_admin(user)
     for item in payload["feedback"]:
         if item["user"]["user_id"] == uid:
@@ -241,6 +264,8 @@ def inbox(user, *, state="all", view="", topic="", search="", limit=0):
     unread = [event for event in events if event["unread"]]
     result = {
         "viewer": user["user_id"],
+        "notifications_paused": not accounts_service.alerts_allowed(user),
+        "preferences": preferences(payload, user),
         "budget_alerts_muted": "budget_alerts" in payload.get("notification_mutes", {}).get(user["user_id"], []),
         "total": len(events),
         "unread_count": len(unread),
@@ -253,6 +278,12 @@ def inbox(user, *, state="all", view="", topic="", search="", limit=0):
     }
     from .import_activity import active_tasks
     result["activity"] = active_tasks(user["user_id"])
+    muted = payload.get("notification_mutes", {}).get(user["user_id"], [])
+    for job in result["activity"]:
+        if (result["notifications_paused"] or "activity" in muted
+                or ("imports" in muted and job["job_type"].endswith("-import"))
+                or ("recipe_pdfs" in muted and "pdf" in job["job_type"])):
+            job["muted"] = True
     if limit:
         query = search.strip().casefold()
         filtered = [
@@ -263,7 +294,7 @@ def inbox(user, *, state="all", view="", topic="", search="", limit=0):
         count = sum(e["unread"] for e in filtered)
         matches = [e for e in filtered if state == "all" or e["unread"] == (state == "unread")]
         result.update(
-            items=matches[:limit], matches=len(matches), preferences=preferences(payload, user),
+            items=matches[:limit], matches=len(matches),
             topics=sorted({e["topic"] for e in events}),
             counts={"all": len(filtered), "unread": count, "read": len(filtered) - count},
         )

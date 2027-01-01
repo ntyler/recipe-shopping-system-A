@@ -984,7 +984,7 @@ def notification_account_error():
 
 @account_bp.route("/account/notifications/custom-preview", methods=["POST"])
 def preview_custom_spending():
-    from PushShoppingList.services import custom_spending, spending_summaries as summaries
+    from PushShoppingList.services import custom_schedules, custom_spending, spending_summaries as summaries
 
     error = notification_account_error()
     if error:
@@ -993,9 +993,18 @@ def preview_custom_spending():
     if not user:
         return jsonify(success=False, errors=["Sign in to preview spending."]), 401
     draft = request.get_json(silent=True)
+    item_id = request.args.get("summary_id")
+    previous = user.get("custom_spending_schedule") or {}
+    if item_id == "new":
+        previous = {}
+    elif item_id is not None:
+        item = custom_schedules.lookup(user, item_id)
+        if not item:
+            return jsonify(success=False, errors=["This summary no longer exists. Reopen Settings."]), 409
+        previous = item["schedule"]
     try:
         now = datetime.now(summaries.validate(custom_spending, draft))
-        schedule = summaries.make_schedule(custom_spending, draft, user.get("custom_spending_schedule") or {}, now)
+        schedule = summaries.make_schedule(custom_spending, draft, previous, now)
     except ValueError as exc:
         return jsonify(success=False, errors=[str(exc)]), 400
     message = custom_spending.build(now.date(), draft)
@@ -1021,11 +1030,28 @@ def update_notification_settings_route():
             except ValueError as exc:
                 return jsonify(success=False, errors=[str(exc)]), 400
             day = datetime.now(zone).date()
+            title = report.TITLE
             if report is summaries.custom_spending:
-                text = report.build(day, user.get("custom_spending_schedule") or report.DEFAULT)
+                from PushShoppingList.services import custom_schedules
+
+                items = custom_schedules.entries(user)
+                item_id = request.args.get("summary_id")
+                if item_id is not None:
+                    item = custom_schedules.lookup(user, item_id)
+                    if not item:
+                        return jsonify(success=False, errors=["This summary no longer exists."]), 404
+                else:
+                    item = items[0] if items else None
+                try:
+                    if item:
+                        title, text = report.notification(day, item)
+                    else:
+                        text = report.build(day)
+                except ValueError as exc:
+                    return jsonify(success=False, errors=[str(exc)]), 400
             else:
                 text = report.build(day)
-            return jsonify(success=True, title=report.TITLE, message=text), 200, {
+            return jsonify(success=True, title=title, message=text), 200, {
                 "Cache-Control": "private, no-store"}
         if request.args.get("phone_code") == "1":
             # The topic grants access to the account's notification stream. Never
@@ -1042,7 +1068,8 @@ def update_notification_settings_route():
         fields = (
             "user_id", "notifications_enabled", "notification_preferences", "notification_devices",
             "browser_push_connected", "notification_topic", "ntfy_url", "ntfy_deep_link",
-            "last_test_notification_label", "custom_spending_schedule", "daily_spending_schedule", "weekly_spending_schedule",
+            "last_test_notification_label", "custom_spending_schedule", "custom_spending_summaries",
+            "daily_spending_schedule", "weekly_spending_schedule",
             "monthly_spending_schedule",
             "biweekly_spending_schedule", "quarterly_spending_schedule",
             "semiannual_spending_schedule",
@@ -1053,8 +1080,11 @@ def update_notification_settings_route():
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
         return jsonify(success=False, errors=["Invalid notification settings."]), 400
+    if "custom_summary" in payload and not isinstance(payload["custom_summary"], dict):
+        return jsonify(success=False, errors=["Invalid custom summary."]), 400
     result = update_notification_settings(
         session.get("user_id"),
+        custom_summary=payload.get("custom_summary"),
         enabled=payload.get("enabled"),
         preferences=payload.get("preferences"),
         custom_schedule=payload.get("custom_spending_schedule"),
@@ -1069,7 +1099,7 @@ def update_notification_settings_route():
         browser_permission=payload.get("browser_permission") if "browser_permission" in payload else None,
         device_info=payload.get("device") if isinstance(payload.get("device"), dict) else None,
     )
-    return json_account_result(result)
+    return json_account_result(result, error_status=result.get("status", 400))
 
 
 @account_bp.route("/account/notifications/device-subscribe", methods=["POST"])

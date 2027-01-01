@@ -280,10 +280,10 @@ def test_firebase_connected_status_has_customer_friendly_security_details():
     assert "max-width: calc(100vw - 56px);" in css
     assert "overflow-wrap: anywhere;" in css
     learn_styles = css.split(".user-firebase-info-learn {", 1)[1].split("}", 1)[0]
-    assert "background: var(--app-surface-soft);" in learn_styles
-    assert "color: var(--app-primary-hover);" in learn_styles
+    assert "background: var(--profile-control);" in learn_styles
+    assert "color: var(--app-text-strong);" in learn_styles
     assert ".user-firebase-info-learn:hover" in css
-    assert "width: min(100%, calc(100vw - 96px));" in css
+    assert ".user-firebase-info-popover { width: min(100%, 360px); }" in css
     assert ".user-firebase-info-modal-backdrop" in css
     assert ".user-firebase-info-modal-backdrop.open" in css
 
@@ -718,15 +718,13 @@ def test_admin_support_has_local_title_image_generation_test_action():
 def test_mobile_account_dates_stack_left_aligned():
     css = (ROOT / "PushShoppingList/static/css/app.css").read_text(encoding="utf-8")
 
-    mobile_start = css.index("@media (max-width: 650px)", css.index(".user-account-profile"))
-    detail_start = css.index(".user-account-detail-list {", mobile_start)
-    detail_end = css.index(".user-account-actions", detail_start)
-    mobile_detail_css = css[detail_start:detail_end]
-
-    assert "width: min(100%, 240px);" in mobile_detail_css
-    assert "text-align: left;" in mobile_detail_css
-    assert "grid-template-columns: minmax(0, 1fr);" in mobile_detail_css
-    assert "justify-items: start;" in mobile_detail_css
+    compact = css.split("@container account (max-width: 820px)", 1)[1]
+    dates = compact.split(".user-account-detail-list {", 1)[1].split("}", 1)[0]
+    assert "repeat(auto-fit, minmax(min(100%, 190px), 1fr))" in dates
+    assert "text-align: left;" in dates
+    phone = compact.split("@container account (max-width: 415px)", 1)[1]
+    row = phone.split(".user-account-detail-list div {", 1)[1].split("}", 1)[0]
+    assert "grid-template-columns: 72px minmax(0, 1fr);" in row
 
 
 def test_mobile_account_menu_sits_beside_profile_summary():
@@ -736,25 +734,15 @@ def test_mobile_account_menu_sits_beside_profile_summary():
     mobile_end = css.index(".user-ntfy-link-row", mobile_start)
     mobile_css = css[mobile_start:mobile_end]
 
-    assert "grid-template-columns: minmax(0, 1fr) auto;" in mobile_css
-    assert "grid-template-areas:" in mobile_css
-    assert '"avatar avatar"' in mobile_css
-    assert '"summary actions"' in mobile_css
-    assert ".user-account-avatar-wrap {" in mobile_css
-    assert "grid-area: avatar;" in mobile_css
-    assert "justify-self: center;" in mobile_css
-    assert ".user-account-summary {" in mobile_css
-    assert "grid-area: summary;" in mobile_css
-    assert "grid-column: 1 / -1;" in mobile_css
-    assert "grid-row: 2;" in mobile_css
-    assert "padding-right: 50px;" in mobile_css
-    assert "padding-left: 50px;" in mobile_css
-    assert ".user-account-actions {" in mobile_css
-    assert "grid-area: actions;" in mobile_css
-    assert "grid-column: 2;" in mobile_css
-    assert "align-self: start;" in mobile_css
-    assert "justify-self: end;" in mobile_css
-    assert "width: auto;" in mobile_css
+    compact = css.split("@container account (max-width: 820px)", 1)[1]
+    grid = compact.split(".user-account-profile {", 1)[1].split("}", 1)[0]
+    assert "grid-template-columns: auto minmax(0, 1fr) auto;" in grid
+    assert '"avatar identity actions"' in grid
+    assert '"dates dates dates"' in grid
+    assert "grid-area: avatar;" in css
+    assert "grid-area: identity;" in css
+    assert "grid-area: actions;" in css
+    assert ".user-account-actions { align-self: center; }" in compact
     assert ".user-account-menu-panel {" in mobile_css
     assert "right: 0;" in mobile_css
     assert "transform: none;" in mobile_css

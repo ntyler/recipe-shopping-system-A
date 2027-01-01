@@ -20,7 +20,7 @@ from PushShoppingList.routes.recipe_routes import require_account_for_import
 from PushShoppingList.routes.recipe_routes import selected_import_cookbook_from_form
 from PushShoppingList.routes.recipe_routes import selected_import_cookbook_from_json
 from PushShoppingList.routes.recipe_routes import with_openai_usage_dashboard
-from PushShoppingList.services import menu_studio_service as studio, menu_studio_sources
+from PushShoppingList.services import menu_studio_service as studio, menu_studio_sources, menu_brand_service, menu_identity
 from PushShoppingList.services.cookbook_service import load_cookbooks
 from PushShoppingList.services.cookbook_service import resolve_cookbook_destination
 from PushShoppingList.services.extraction_progress_service import load_progress
@@ -159,7 +159,8 @@ def render_cookbook_menu_builder(cookbook_id="", error="", status_code=200):
         **menu_template_context(
             error=error, book=book, cookbooks=books, recent=recent, display_name=studio.book_name(book),
             originals=sum(row["original"] for row in recipes.values()),
-            studio_data=dict(recipes=studio.editor_catalog(recipes), opened=opened),
+            studio_data=dict(recipes=studio.editor_catalog(recipes), opened=opened,
+                             reference=menu_brand_service.suggested_url(book)),
             versions={name: static_asset_version(name) for name in assets},
         )), status_code))
 
@@ -171,7 +172,7 @@ def studio_action(cookbook_id, action):
         return auth
     if request.headers.get("X-Requested-With") != "fetch":
         abort(403)
-    if action == "import":
+    if action in ("import", "brand", "artwork"):
         admin = require_admin_for_menu_import(wants_json=True)
         if admin:
             return admin
@@ -184,11 +185,24 @@ def studio_action(cookbook_id, action):
     data = request.get_json(silent=True) or {}
     if not isinstance(data, dict):
         return jsonify(error="Invalid menu request."), 400
-    if action not in ("save", "original", "import", "generate"):
+    if action not in ("save", "original", "import", "generate", "brand", "artwork"):
         abort(404)
     try:
         if action == "save":
             return private_menu_response(jsonify(studio.save(book, recipes, data)))
+        if action == "artwork":
+            upload = request.files.get("artwork")
+            raw = upload.read(menu_studio_sources.LIMIT + 1) if upload else b""
+            if raw.startswith(b"%PDF-") or len(raw) > menu_studio_sources.LIMIT:
+                raise ValueError("Use a PNG, WebP or JPEG under 20 MB.")
+            image = menu_identity.image_data(raw, banner=request.form.get("role") == "banner")
+            if not image:
+                raise ValueError("Unable to read this image. Use a PNG, WebP or JPEG.")
+            return private_menu_response(jsonify(image=image))
+        if action == "brand":
+            design = menu_studio_sources.read_reference(request.form.get("url", "").strip(),
+                [f for f in request.files.getlist("photos") if f.filename], design_only=True)
+            return private_menu_response(jsonify(brand=design["brand"], model=design.get("model")))
         if action == "original":
             draft = studio.from_cookbook(book, recipes)
         elif action == "import":

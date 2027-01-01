@@ -1,0 +1,102 @@
+"""Account-owned custom recaps. Apply one named change under the account write lock."""
+import re
+from uuid import uuid4
+
+FIELD = "custom_spending_summaries"
+LEGACY = "custom_spending_schedule"
+STALE = "This summary changed on another device. Reopen it before saving."
+
+
+class Conflict(ValueError):
+    pass
+
+
+def entries(user):
+    """Expose the original schedule once, retaining its cycle and delivery history."""
+    if FIELD in user:
+        return user[FIELD]
+    original = user.get(LEGACY)
+    if not original:
+        return []
+    active = user.get("notification_preferences", {}).get("custom_spending", False)
+    return [dict(id="original", name="Custom spending", revision=1, enabled=bool(active), schedule=original)]
+
+
+def lookup(user, item_id):
+    return next((item for item in entries(user) if item["id"] == item_id), None)
+
+
+def _valid_name(name):
+    return isinstance(name, str) and 1 <= len(name) <= 60 and name == name.strip() and name.isprintable()
+
+
+def valid_collection(items):
+    from . import custom_spending, spending_summaries
+
+    if not isinstance(items, list):
+        return False
+    ids, names = set(), set()
+    for item in items:
+        if not isinstance(item, dict) or set(item) != {"id", "name", "enabled", "revision", "schedule"}:
+            return False
+        key, name = item["id"], item["name"]
+        if (not isinstance(key, str) or not re.fullmatch(r"original|[0-9a-f]{32}", key) or key in ids
+                or not _valid_name(name) or name.casefold() in names
+                or type(item["enabled"]) is not bool or type(item["revision"]) is not int or item["revision"] < 1
+                or not spending_summaries.valid_record(custom_spending, item["schedule"])):
+            return False
+        ids.add(key)
+        names.add(name.casefold())
+    return True
+
+
+def restart(item, now):
+    from . import custom_spending, spending_summaries
+
+    schedule = item["schedule"]
+    selection = spending_summaries.options(custom_spending, schedule)
+    item["schedule"] = spending_summaries.make_schedule(custom_spending, selection, schedule, now)
+
+
+def change(user, command, now):
+    from . import custom_spending, spending_summaries
+
+    action = command.get("action") if isinstance(command, dict) else None
+    if action not in ("create", "update", "pause", "resume", "delete"):
+        raise ValueError("Choose a valid summary action.")
+    expected = {"action"}
+    if action != "create":
+        expected.update(("id", "revision"))
+    if action in ("create", "update"):
+        expected.update(("name", "schedule"))
+    if set(command) != expected:
+        raise ValueError("Invalid summary details.")
+
+    items = entries(user)
+    if action == "create":
+        item = dict(id=uuid4().hex, enabled=True, revision=0)
+    else:
+        item = next((row for row in items if row["id"] == command["id"]), None)
+        if item is None or type(command["revision"]) is not int or item["revision"] != command["revision"]:
+            raise Conflict(STALE)
+
+    if action in ("create", "update"):
+        name = command["name"]
+        if not _valid_name(name):
+            raise ValueError("Enter a summary name of up to 60 characters.")
+        if any(row["id"] != item["id"] and row["name"].casefold() == name.casefold() for row in items):
+            raise ValueError("Choose a different name. A summary with that name already exists.")
+        schedule = spending_summaries.make_schedule(custom_spending, command["schedule"], item.get("schedule", {}), now)
+        item.update(name=name, schedule=schedule)
+        if action == "create":
+            items.append(item)
+    elif action == "delete":
+        items.remove(item)
+    else:
+        if action == "resume":
+            restart(item, now)
+        item["enabled"] = action == "resume"
+    item["revision"] += 1
+    user[FIELD] = items
+    user.pop(LEGACY, None)
+    user.setdefault("notification_preferences", {})["custom_spending"] = any(row["enabled"] for row in items)

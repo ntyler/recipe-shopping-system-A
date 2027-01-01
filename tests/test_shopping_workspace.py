@@ -227,13 +227,50 @@ def test_shopping_browser(shop, monkeypatch):
     assert result=={"errors":[]}
 
 
+def test_detailed_saved_recipe_update_browser(shop, monkeypatch):
+    from PushShoppingList.services import recipe_url_service
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    other = "https://example.com/dressing"
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        original = editor.load_recipe_output(URL)
+        records = {}
+        for url, title, amount, scale in [(URL, "Lemon chicken", "1/4", 2), (other, "Garden dressing", "1/2", 1)]:
+            items = [dict(ingredient="lemon juice", quantity=amount, unit="cup", preparation="fresh",
+                          recipe_ingredient_id="juice"), dict(ingredient="salt", quantity="1", unit="tsp",
+                                                             recipe_ingredient_id="salt")]
+            editor.save_recipe_output(url, dict(original, source_url=url, recipe_id=title, recipe_title=title,
+                                                ingredients=items, servings="4"))
+            records[url] = dict(name=title, url=url, quantity=scale, ingredients=["lemon juice", "salt"])
+        recipe_url_service.save_recipe_urls([URL, other])
+        ingredients.save_recipe_ingredients(records)
+        shopping.save_items(["=== PRODUCE ===", "fresh lemon juice", "lemon juice", "salt"])
+        saved = dict(id="meal:week", recipe_name="Garden dressing", recipe_url=other, servings=2,
+                     items=[dict(id="juice", name="lemon juice", quantity="2 tsp")])
+        plans._save(dict(lists=[dict(id="second", name="Weekly", contributions=[saved], checked={})]))
+    cookie = shop.client.get_cookie(shop.app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).parent / "browser" / "shopping_workspace.cjs"
+    result = run_browser(shop.app, f"require({json.dumps(str(script.resolve()))})",
+                         dict(cookie=dict(name=cookie.key, value=cookie.value), totals="recipe_update"))
+    assert result == {"errors": []}
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        juice, salt = editor.load_recipe_output(URL)["ingredients"]
+        assert (juice["quantity"], juice["unit"], juice["preparation"]) == ("2", "tablespoon", "fresh")
+        assert salt["quantity"] == "1"
+        other_juice = editor.load_recipe_output(other)["ingredients"][0]
+        assert (other_juice["quantity"], other_juice["unit"]) == ("1/3", "cup")
+        weekly = next(r for r in plans.load_shopping_plans()["lists"] if r["id"] == "second")
+        assert weekly["contributions"][0]["items"][0]["quantity"] == "1/6 cup"
+
+
 def test_detailed_recipe_quantities_browser(shop):
     from PushShoppingList.services import recipe_url_service
 
     other = "https://example.com/dressing"
     with shop.app.test_request_context("/"):
         session["user_id"] = "user-a"
-        shopping.save_items(["=== PRODUCE ===", "fresh lemon juice", "lemon juice", "basil", "lime juice"])
+        shopping.save_items(["=== PRODUCE ===", "fresh lemon juice", "lemon juice", "basil", "lime juice", "stock"])
         records = {}
         for url, title, amount in [(URL, "Lemon chicken", "1/4"), (other, "Garden dressing", "1/2")]:
             items = [dict(ingredient="lemon juice", quantity=amount, unit="cup", preparation="fresh")]
@@ -245,7 +282,11 @@ def test_detailed_recipe_quantities_browser(shop):
         ingredients.save_recipe_ingredients(records)
         saved = dict(id="meal:week", recipe_name="Garden dressing", recipe_url=other, servings=2,
                      items=[dict(id="juice", name="lemon juice", quantity="2 tsp")])
-        plans._save(dict(lists=[dict(id="second", name="Weekly", contributions=[saved], checked={})]))
+        meals_in_cart = [dict(id=f"meal:{day}", recipe_name="Soup", recipe_url="https://example.com/soup",
+                              servings=2, items=[dict(id="stock", name="stock", quantity=amount)])
+                         for day, amount in [("monday", "1 cup"), ("tuesday", "2 cups")]]
+        plans._save(dict(lists=[dict(id="second", name="Weekly", contributions=[saved], checked={}),
+                                dict(id="current", name="Current", contributions=meals_in_cart, checked={})]))
 
     cookie = shop.client.get_cookie(shop.app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).parent / "browser" / "shopping_workspace.cjs"
@@ -256,6 +297,9 @@ def test_detailed_recipe_quantities_browser(shop):
         session["user_id"] = "user-a"
         assert ingredients.load_recipe_ingredients() == records
         assert shopping.load_items().count("fresh lemon juice") == 1
+        current = next(r for r in plans.load_shopping_plans()["lists"] if r["id"] == "current")
+        assert [c["items"][0]["quantity"] for c in current["contributions"] if c["id"].startswith("meal:")] == [
+            "1 cup", "3 cups"]
 
 
 def test_shopping_totals_browser(shop, monkeypatch, tmp_path):

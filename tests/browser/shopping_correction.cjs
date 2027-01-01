@@ -15,7 +15,7 @@ module.exports=async({page,loc,click,snap,paint,editor})=>{
     await click('#shopCart [data-shop=view-shopping-list]');
     await click('#shopCart .le-tools summary');
     await click('#shopCart .st-estimate');
-    await editor.getByText(/No reliable suggestions/).waitFor();
+    await editor.getByRole("heading",{name:"Review quantities"}).waitFor();
     assert.equal(await editor.getAttribute('role'),'complementary');
     await snap('review-open');
     const garlic=editor.locator('section[aria-label="Garlic"]');
@@ -34,7 +34,7 @@ module.exports=async({page,loc,click,snap,paint,editor})=>{
     await editor.getByText('Recipe unavailable').waitFor();
     assert.equal(page.url(),before);
     await garlic.locator('[data-edit=adjust]').click();
-    await garlic.locator('input').fill('2 bulbs');
+    await garlic.locator('[data-unit-amount]').fill('2 bulbs');
     const documentId=await editor.evaluate(el=>el.dataset.qaDocument='persistent');
     const lookups=calls.filter(action=>action==='locate').length;
     await garlic.locator('a[data-source]').first().click();
@@ -62,7 +62,7 @@ module.exports=async({page,loc,click,snap,paint,editor})=>{
     await page.waitForFunction(()=>document.querySelector('.st-correction [name=amount]')?.value==='3');
     await garlic.locator('a[data-source]').first().click();
     await page.waitForFunction(()=>document.querySelector('.st-correction [name=amount]')?.value==='1/4');
-    assert.equal(await garlic.locator('input').inputValue(),'2 bulbs');
+    assert.equal(await garlic.locator('[data-unit-amount]').inputValue(),'2 bulbs');
     const save=box.locator('[data-correct]');
     const initialWidth=(await save.boundingBox()).width;
     let release;
@@ -97,12 +97,16 @@ module.exports=async({page,loc,click,snap,paint,editor})=>{
     try {await editor.getByText(/Shopping quantities refreshed/).waitFor({timeout:15000});}
     catch(e) {throw Error(e.message+' '+await page.locator('.st-correction').allTextContents()+' '+await editor.innerText())}
     await snap('review-saved');
-    assert.equal(calls.filter(c=>c==='suggest').length,1);
+    assert.equal(calls.filter(c=>c==='suggest').length,0);
     assert.equal(calls.filter(c=>c==='correct').length,2);
+    // The corrected item moves to Resolved and the next item opens.
+    await editor.locator('section[aria-label="Tomato"] .st-body').waitFor();
+    await editor.locator('[data-filter=resolved]').click();
+    await open(garlic);
     assert.match(await garlic.innerText(),/12 known/);
     assert.match(await garlic.innerText(),/1\/2 cup/);
     assert.match(await garlic.innerText(),/6 cloves/);
-    assert.ok(await garlic.locator('input').isDisabled());
+    assert.ok(await garlic.locator('[data-unit-amount]').isDisabled());
     assert.ok(await garlic.locator('[data-more]').isVisible());
     // Correct each repeated occurrence without affecting its sibling.
     await open(garlic);
@@ -160,5 +164,5 @@ module.exports=async({page,loc,click,snap,paint,editor})=>{
     await go();
     assert.equal(await box.locator('[name=amount]').inputValue(),'2');
     assert.ok(await editor.isHidden());
-    assert.equal(calls.filter(c=>c==='suggest').length,1);
+    assert.equal(calls.filter(c=>c==='suggest').length,0);
 };

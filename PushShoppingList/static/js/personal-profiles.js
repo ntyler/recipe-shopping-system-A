@@ -335,21 +335,15 @@
         select.onchange();
     }
 
-    function barcode() {
-        back=choose;
+    function barcode(review) {
+        let scan;
+        back=()=>{ if (scan.back()===false) choose(); };
         page("Check product label",`<p class="pp-shopping-for">Shopping for <strong>${esc(summary(data.selected))}</strong></p>
-            <p id="ppBarcodeHint">Search saved pantry barcodes or enter the label.</p>
-            <div class="pp-code-row">
-                <label>Barcode<input type="text" inputmode="numeric" name="barcode" maxlength="18"
-                    placeholder="6–18 digits" aria-describedby="ppBarcodeHint"></label>
-                ${"BarcodeDetector" in window?`<label class="pp-scan-photo">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h4l2-3h6l2 3h4a1 1 0 0 1 1 1v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="4"/></svg>
-                    Scan a photo<input name="photo" type="file" accept="image/*" capture="environment">
-                </label><small class="pp-photo-name"></small>`:""}
-            </div>
-            <label>Ingredients and label claims<textarea name="label" rows="4" maxlength="12000"
-                placeholder="Type or paste the text from the package" aria-describedby="ppBarcodeHint"></textarea></label>
-            <div role="status"></div>`,"Check rules",async()=>{
+            ${window.pantryLabel.markup}`,"Check rules",()=>scan.submit());
+        find("form").classList.add("pp-barcode");
+        const icon=document.querySelector('template[data-global-search-icon-template="barcode"]');
+        if (icon) find("#ppTitle").prepend(icon.content.cloneNode(true));
+        scan=window.pantryLabel.mount({dialog,viewer,review,run,check:async partial=>{
             const result=await request({action:"label",barcode:find("[name=barcode]").value.trim(),label:find("[name=label]").value.trim()});
             const results=find("[role=status]");
             results.innerHTML=`<strong>${esc(result.name || "Label check")}</strong>
@@ -357,7 +351,7 @@
                 ${result.checks.map(c=>`<div class="pp-record"><strong>${esc(name(c.person))}</strong>
                     ${[["Avoid",c.blocked_by,"avoid"],["Missing requirement",c.missing_required,"missing"],["Review",c.review,"review"],["Unknown",c.insufficient,"unknown"],["Preferred",c.preferred,"preferred"]]
                     .filter(([,list])=>list.length).map(([key,list,kind])=>`<div data-check="${kind}"><b>${key}</b> · ${esc(list.join(", "))}</div>`).join("")}
-                    ${result.has_label&&!c.needs_review?"No restriction found in the supplied text.":""}</div>`).join("")}
+                    ${partial?"Partial label. Check the full package.":result.has_label&&!c.needs_review?"No restriction found in the supplied text.":""}</div>`).join("")}
                 ${result.ingredient_name && window.shoppingWorkspace?.recipeLinksForIngredient
                     ? `<details class="pp-recipes"><summary>Recipes using ${esc(result.ingredient_name)}</summary><div></div></details>` : ""}`;
             results.scrollIntoView({block:"nearest"});
@@ -375,28 +369,15 @@
                     links.textContent="Couldn’t load saved recipes. Reopen this section to retry.";
                 }
             };
-        });
-        find("form").classList.add("pp-barcode");
-        const icon=document.querySelector('template[data-global-search-icon-template="barcode"]');
-        if (icon) find("#ppTitle").prepend(icon.content.cloneNode(true));
-        const photo=find("[name=photo]");
-        if (photo) photo.onchange=()=>run(async()=>{
-            find(".pp-photo-name").textContent=photo.files[0]?.name || "";
-            if (!photo.files.length) return;
-            const bitmap=await createImageBitmap(photo.files[0]);
-            try {
-                const [code]=await new BarcodeDetector().detect(bitmap);
-                if (!code) throw Error("Couldn’t read this photo. Enter the barcode manually.");
-                find("[name=barcode]").value=code.rawValue;
-            } finally {bitmap.close();}
-        });
+            return result;
+        }});
     }
     const commands={
         "active-rules":()=>{
             choose();
             if (data.single) startEditing(data.single,"quick-rules");
         },
-        switch:()=>choose(), manage:()=>manage(), lists, barcode, assign, inspect,
+        switch:()=>choose(), manage:()=>manage(), lists, barcode:()=>barcode(), assign, inspect,
         "quick-edit":id=>startEditing(id,"quick-edit"),
         "quick-rules":id=>startEditing(id,"quick-rules"),
         rules:openRules,
@@ -468,7 +449,10 @@
             return `<button type="button" class="pp-share" data-person="${combined?"inspect":"assign"}" data-id="${esc(id)}">${esc(appliesTo(id))}</button>`;
         }};
     }
-    window.personalProfiles={mount};
+    window.personalProfiles={mount,scanPackage:review=>run(async()=>{
+        data=await request();
+        barcode(review);
+    })};
     let headerVersion=0;
     async function refreshHeading(initial=false) {
         const version=++headerVersion;

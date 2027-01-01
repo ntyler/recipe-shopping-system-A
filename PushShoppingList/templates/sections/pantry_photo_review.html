@@ -1,0 +1,45 @@
+{% set rid = pantry_receipt_review.receipt_id %}
+<section class="pr-combined" {% if photo_review.checks %}data-check-required{% endif %}>
+    <div class="pr-combined-heading">
+        <h3>{{ photo_review.pages|length }} receipt photos combined</h3>
+        <a target="_blank" rel="noopener" href="{{ url_for('pantry_bp.view_pantry_receipt_file_route',receipt_id=rid) }}">View all photos</a>
+    </div>
+    {% if photo_review.checks %}
+        {% if duplicate %}
+        <p class="pr-attention">{{ duplicate.warning }}
+            <a href="/purchase-history?purchase={{ duplicate.purchase }}" target="_blank" rel="noopener">View existing purchase</a>
+        </p>
+        {% endif %}
+        <p class="pr-attention">Check the overlaps before adding items to Pantry. {% if photo_review.skipped %}{{ photo_review.skipped }} suggested skip{{ 's' if photo_review.skipped != 1 }}.{% endif %}</p>
+    {% else %}
+        <p>{{ photo_review.skipped }} overlapping line{{ 's' if photo_review.skipped != 1 }} {{ 'skipped' if photo_review.revision != 'initial' else 'automatically skipped' }} · {{ receipt_candidates|length }} product line{{ 's' if receipt_candidates|length != 1 }} to review</p>
+    {% endif %}
+    {% if not photo_review.checks %}<details><summary>Review overlaps</summary>{% endif %}
+    <form method="POST" action="{{ url_for('pantry_bp.add_receipt_candidates_route') }}" data-photo-form>
+        <input type="hidden" name="receipt_id" value="{{ rid }}">
+        <input type="hidden" name="photo_revision" value="{{ photo_review.revision }}">
+        <p>Check only the lines to skip. If you bought an item twice, leave both purchases unchecked.</p>
+        {% for page in photo_review.pages %}
+        <section class="pr-photo-sheet">
+            <div class="pr-combined-heading">
+                <h4>Photo {{ page.number }}</h4>
+                <a target="_blank" rel="noopener" href="{{ url_for('pantry_bp.view_pantry_receipt_file_route',receipt_id=rid,photo=page.number) }}">Open photo {{ page.number }}</a>
+            </div>
+            {% if page.check %}<p class="pr-attention">{{ page.check }}</p>{% endif %}
+            {% for row in page.rows %}
+            <label class="pr-omit" title="{{ row.raw }}">
+                <input type="checkbox" name="omit_line" value="{{ row.index }}" {% if row.skip %}checked{% endif %}>
+                <span>Skip</span><strong>{{ row.name }}{% if row.code %}<small>{{ row.code }}</small>{% endif %}</strong>
+                <span>Qty {{ row.quantity }}{% if row.price %} · {{ row.price }}{% endif %}</span>
+            </label>
+            {% endfor %}
+        </section>
+        {% endfor %}
+        <div class="pr-buttons pr-resolve">
+            <span data-skip-count aria-live="polite">{{ photo_review.skipped }} marked to skip</span>
+            <button type="submit" name="action" value="cancel" class="secondary" formnovalidate>Cancel receipt</button>
+            <button type="submit" name="action" value="resolve_photos" class="pw-primary">Confirm &amp; review items</button>
+        </div>
+    </form>
+    {% if not photo_review.checks %}</details>{% endif %}
+</section>

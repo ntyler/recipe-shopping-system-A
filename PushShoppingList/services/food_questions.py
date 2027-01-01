@@ -276,6 +276,13 @@ def describe(body, recipe, scope, who, items):
 
 def handle(body, uploads=None):
     action = body.get("action")
+    if action == "pantry_label":
+        from . import food_label_scanner
+        from .storage_service import active_user_id
+        if not active_user_id() or body.get("viewer") != active_user_id():
+            raise ValueError("Refresh to verify your account.")
+        binding = answers.fingerprint([action, active_user_id()])
+        return food_label_scanner.submit(body, binding, uploads, action=action)
     if isinstance(action, str) and action.startswith("package_"):
         from . import package_reviews
         return package_reviews.handle(action, body, uploads)

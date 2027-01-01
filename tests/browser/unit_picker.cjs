@@ -6,7 +6,7 @@ async function otherFields(page, editor, snap) {
     const toggle = garlic.locator('.st-disclosure');
     if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
     await garlic.locator('[data-edit=adjust]').click();
-    const total = garlic.locator('input');
+    const total = garlic.locator('[data-unit-amount]');
     await total.fill('2');
     assert.equal(await menu.count(), 0);
     await total.fill('2 ');
@@ -65,7 +65,7 @@ module.exports = async ({page, click, snap, paint, editor, estimates}) => {
     await click('#shopCart [data-shop=view-shopping-list]');
     await click('#shopCart .le-tools summary');
     await click('#shopCart .st-estimate');
-    await editor.getByText(/No reliable suggestions/).waitFor();
+    await editor.getByRole("heading",{name:"Review quantities"}).waitFor();
     if (estimates === 'fields') return otherFields(page, editor, snap);
     const card = editor.locator('section[aria-label="Lemon-lime soda"]');
     const disclosure = card.locator('.st-disclosure');

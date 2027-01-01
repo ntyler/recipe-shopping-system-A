@@ -426,7 +426,100 @@ def test_image_and_ticket(chat):
     assert not read(client)["chats"]
 
 
-@pytest.mark.parametrize("scenario", ["main", "trash", "keeps", "bulk-keeps"])
+def seed_keep_reminder(client):
+    import time
+    from types import SimpleNamespace
+    from PushShoppingList.routes import assistant_routes as routes
+
+    url = BASE + "/trash-keeps"
+    scope = dict(profile=read(client)["revision"], revision=client.get("/sections/pantry?view=items").json["revision"])
+    created = time.time() - routes.KEEP_UNDO_SECONDS + 9 * 3600
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(routes, "time", SimpleNamespace(time=lambda: created))
+        step = client.post(url, headers=HEADERS, json=dict(scope, ids=["0", "1"], keep=True)).json["undo"]
+    preview = dict(scope, undo=step["token"], ids=["0"], selection_version=0)
+    saved = client.post(url + "/preview", headers=HEADERS, json=preview).json["selection"]
+    return step["expires_at"], dict(preview, selection_version=saved["version"])
+
+
+def test_keep_reminder_lifetime_and_read_identity(chat, monkeypatch):
+    from types import SimpleNamespace
+    from PushShoppingList.services import keep_reminders as reminders
+
+    client, _ = chat
+    seed_pantry(client, date.today(), [dict(ingredient_name=name, expiration_date="2020-01-01")
+                                      for name in ("Eggs", "Milk")])
+    deadline, preview = seed_keep_reminder(client)
+    now = deadline - 86401
+    monkeypatch.setattr(reminders, "time", SimpleNamespace(time=lambda: now))
+    api = "/api/notifications"
+    def inbox():
+        return client.get(api + "?limit=20&topic=pantry_keep_history").json["items"]
+    assert inbox() == []
+    now += 1
+    first, = inbox()
+    assert first["unread"] and first["expires_at"] == deadline and "1 selected" in first["subject"]
+    assert "Undo" in first["title"] and preview["undo"] not in str(first)
+    assert client.post(api, headers=HEADERS, json={"ids": [first["id"]]}).status_code == 200
+    assert client.post(BASE + "/trash-keeps", headers=HEADERS, json=preview).status_code == 200
+    split, = inbox()
+    assert split["id"] == first["id"] and not split["unread"] and "Undo and Redo" in split["title"]
+    with monkeypatch.context() as patch:
+        patch.setattr(ai.workspace, "profile", lambda: ("Different profile", "other"))
+        assert inbox() == []
+    now = deadline
+    assert inbox() == []
+
+
+def test_keep_reminder_global_preferences_and_phone_delivery(chat, monkeypatch):
+    from PushShoppingList.services import keep_reminders as reminders, user_account_service as accounts
+
+    client, _ = chat
+    seed_pantry(client, date.today(), [dict(ingredient_name=name, expiration_date="2020-01-01")
+                                      for name in ("Eggs", "Milk")])
+    _, preview = seed_keep_reminder(client)
+    url = "/account/notifications?viewer_user_id=user-a"
+    api = "/api/notifications"
+    messages = []
+    def fake_send(uid, title, body, **details):
+        messages.append((uid, body, details["preference_key"]))
+        return {"ok": len(messages) > 1}
+    monkeypatch.setattr(accounts, "send_user_notification", fake_send)
+    def run():
+        reminders.run_due(client.application)
+    def configure(**prefs):
+        assert client.post(url, json={"preferences": prefs}).status_code == 200
+    def mute(value):
+        assert client.post(api + "/preferences", headers=HEADERS,
+                           json={"preferences": {reminders.TOPIC: not value}}).status_code == 200
+    def visible():
+        return any(e["topic"] == reminders.TOPIC for e in client.get(api).json["drawer"])
+    assert client.post(url, json={"enabled": True}).status_code == 200
+    assert visible()
+    run()
+    configure(pantry_keep_history=True)
+    mute(True)
+    assert not visible()
+    run()
+    mute(False)
+    configure(all_notifications=False)
+    assert not visible() and client.get(api).json["notifications_paused"]
+    assert not accounts.notification_preference_enabled(accounts.find_user_by_id("user-a"), "recipe_import_complete")
+    run()
+    assert not messages
+    configure(all_notifications=True)
+    assert visible()
+    run()
+    run()
+    assert client.post(BASE + "/trash-keeps", headers=HEADERS, json=preview).status_code == 200
+    run()
+    assert len(messages) == 2  # One failure, one successful retry, no duplicate after the split.
+    assert all(uid == "user-a" and "Milk" not in body and key == reminders.TOPIC for uid, body, key in messages)
+    seed_pantry(client, date.today(), [])
+    assert not visible()
+
+
+@pytest.mark.parametrize("scenario", ["main", "trash", "keeps", "bulk-keeps", "keep-reminder"])
 def test_assistant_browser(chat, firebase_web_config_stub, scenario):
     client, calls = chat
     seed_pantry(client, date.today(), [
@@ -434,6 +527,8 @@ def test_assistant_browser(chat, firebase_web_config_stub, scenario):
              expiration_date=(date.today() + timedelta(days=10 if i >= 13 else -5)).isoformat())
         for i in range(15)
     ])
+    if scenario == "keep-reminder":
+        seed_keep_reminder(client)
     cookie = client.get_cookie(client.application.config["SESSION_COOKIE_NAME"])
     phone = client.application.test_client()
     with phone.session_transaction() as session:
@@ -453,7 +548,7 @@ def test_assistant_browser(chat, firebase_web_config_stub, scenario):
         "scenario": scenario,
     }, timeout=300)
     assert result["errors"] == [], result["errors"][:3]
-    if scenario in {"trash", "keeps", "bulk-keeps"}:
+    if scenario in {"trash", "keeps", "bulk-keeps", "keep-reminder"}:
         assert not calls
     else:
         assert any(call["text"] == "Plan dinners and shop" for call in calls)

@@ -202,7 +202,10 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
     function receiptBody(group) {
         const url=group.receipt?`/pantry/receipts/${encodeURIComponent(group.receipt)}/file`:'';
         let preview='';
-        if (url && ['png','jpg','jpeg','gif','webp','avif','bmp'].includes(group.file_type))
+        if (url && group.photo_count>1)
+            preview=Array.from({length:group.photo_count},(_,i)=>
+                `<a href="${url}?photo=${i+1}" target="_blank" rel="noopener"><img loading="lazy" src="${url}?photo=${i+1}" alt="Receipt photo ${i+1} of ${group.photo_count}"></a>`).join('');
+        else if (url && ['png','jpg','jpeg','gif','webp','avif','bmp'].includes(group.file_type))
             preview=`<img src="${url}" alt="Scanned receipt">`;
         else if (url && group.file_type==='pdf')
             preview=`<iframe loading="lazy" src="${url}" title="Receipt PDF"></iframe>`;

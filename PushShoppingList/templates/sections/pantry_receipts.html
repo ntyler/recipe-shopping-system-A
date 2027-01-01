@@ -8,8 +8,9 @@
 </div>
 <section id="pr-upload" role="tabpanel" aria-labelledby="pr-upload-tab" hidden>
     <form id="aiPantryUploadReceipt" method="post" enctype="multipart/form-data"
-          action="{{ url_for('pantry_bp.upload_receipt_route') }}" data-limit="{{ receipt_limit }}">
-        <input type="file" name="receipt_file" accept="{{ receipt_extensions|join(',') }}" hidden>
+          action="{{ url_for('pantry_bp.upload_receipt_route') }}" data-limit="{{ receipt_limit }}"
+          data-photo-limit="{{ receipt_photo_limit }}" data-batch-limit="{{ receipt_batch_limit }}">
+        <input type="file" name="receipt_file" accept="{{ receipt_extensions|join(',') }}" multiple hidden>
         <input type="file" data-camera accept="image/*" capture="environment" hidden>
         <div class="pr-drop">
             <span class="pr-upload-icon">{{ svg_icon("cloud-upload") }}</span>
@@ -22,8 +23,13 @@
                 <button type="button" data-capture>{{ svg_icon("camera") }}Take Photo</button>
                 <button type="button" data-remove hidden>{{ svg_icon("trash") }}Remove</button>
             </div>
-            <p class="pr-limits">One image, PDF, TXT or CSV file &middot; Up to {{ receipt_limit // 1048576 }} MB</p>
+            <p class="pr-limits">Up to {{ receipt_photo_limit }} photos of one receipt, or one PDF, TXT or CSV · {{ receipt_limit // 1048576 }} MB each · {{ receipt_batch_limit // 1048576 }} MB total</p>
         </div>
+        <section class="pr-parts" hidden>
+            <h3>Photo order</h3>
+            <p>Arrange photos from top to bottom. Overlap each photo by 2–3 product lines.</p>
+            <ol aria-label="Receipt photos in order"></ol>
+        </section>
         <details class="pr-paste">
             <summary>{{ svg_icon("document") }}Paste receipt text instead {{ svg_icon("chevron-down") }}</summary>
             <label>Receipt text

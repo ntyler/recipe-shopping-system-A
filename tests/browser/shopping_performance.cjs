@@ -21,7 +21,7 @@ module.exports = async ({page,loc,click,paint}) => {
     });
     await time('review', async () => {
         await click('#shopCart .st-estimate');
-        await dock.getByText(/No reliable suggestions/).waitFor();
+        await dock.getByRole("heading",{name:"Review quantities"}).waitFor();
     });
     const soda = dock.locator('section[aria-label="Lemon-lime soda"]');
     const toggle = soda.locator('.st-disclosure');

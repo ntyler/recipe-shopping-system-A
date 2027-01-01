@@ -249,3 +249,12 @@ def build(day, config=DEFAULT):
 
     data = purchase_spending.records(purchase_history.for_display(spending_only=True))
     return summary(data, grocery_budgets.recorded_plans(), day, config)
+
+
+def notification(day, item):
+    """Produce the same named message for a saved preview and its scheduled push."""
+    message = build(day, item["schedule"])
+    # The title travels in an HTTP header. Send non-ASCII names in the UTF-8 body.
+    if item["name"].isascii():
+        return "AI Pantry | " + item["name"], message
+    return TITLE, item["name"] + "\n" + message

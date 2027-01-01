@@ -1,7 +1,7 @@
 const {chromium} = require(process.argv[1]);
 const assert = require("node:assert/strict");
 const base = process.argv[2];
-const {cookie, logo: artwork} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const {cookie, logo: artwork, padded} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
 const upload = {name:"market.png", mimeType:"image/png", buffer:Buffer.from(artwork, "base64")};
 
 (async () => {
@@ -52,6 +52,21 @@ const upload = {name:"market.png", mimeType:"image/png", buffer:Buffer.from(artw
         // Use isolated image data so the tests never read or replace the desktop clipboard.
         const picker = dialog.locator("store-logo-picker");
         const paste = dialog.locator("[data-paste-logo]");
+        const crop = dialog.locator("[data-crop-logo]");
+        const editor = page.locator("dialog.logo-crop[open]");
+        const frame = editor.locator(".logo-crop-frame canvas");
+        const zoom = editor.getByRole("slider", {name:"Zoom"});
+        const applyCrop = async () => {
+            await editor.getByRole("button", {name:"Apply crop"}).click();
+            await editor.waitFor({state:"hidden"});
+            await preview.evaluate(img => img.decode());
+        };
+        // The automatically discovered image can be adjusted, and Cancel leaves it intact.
+        await picker.locator("store-logo img").evaluate(img => img.decode());
+        await crop.click();
+        await editor.locator("[data-zoom-in]").click();
+        await editor.getByRole("button", {name:"Cancel"}).click();
+        assert.equal(await choose.evaluate(el => el.files.length), 0);
         const transfer = await page.evaluateHandle(async data => {
             const image = await (await fetch("data:image/png;base64," + data)).blob();
             const transfer = new DataTransfer();
@@ -74,6 +89,12 @@ const upload = {name:"market.png", mimeType:"image/png", buffer:Buffer.from(artw
         await dialog.locator("small[role=alert]").waitFor();
         await choose.setInputFiles(upload);
         await preview.evaluate(img => img.decode());
+        await crop.click();
+        await zoom.fill("160");
+        await applyCrop();
+        await reset.click();
+        assert.equal(await choose.evaluate(el => el.files[0].name), upload.name, "Undo restores the original selection");
+        await preview.evaluate(img => img.decode());
         assert.equal(await reset.textContent(), "Undo");
         await reset.click();
         assert.equal(await preview.count(), 0);
@@ -87,10 +108,35 @@ const upload = {name:"market.png", mimeType:"image/png", buffer:Buffer.from(artw
         assert.equal(await name.evaluate((el, clipboardData) =>
             el.dispatchEvent(new ClipboardEvent("paste", {clipboardData, bubbles:true, cancelable:true})), transfer), false);
         await preview.evaluate(img => img.decode());
+        await crop.click();
+        assert(await editor.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+        await zoom.fill("50");
+        await frame.press("Shift+ArrowRight");
+        const pixels = el => el.toDataURL();
+        const cropped = await frame.evaluate(pixels);
+        assert.equal(await editor.locator(".logo-crop-result canvas").evaluate(pixels), cropped);
+        await applyCrop();
+        await crop.click();
+        assert.equal(await zoom.inputValue(), "50");
+        assert.equal(await frame.evaluate(pixels), cropped, "Reopening uses the original source");
+        await editor.locator("[data-crop-reset]").click();
+        assert.equal(await zoom.inputValue(), "100");
+        assert.notEqual(await frame.evaluate(pixels), cropped);
+        await page.keyboard.press("Escape");
+        await editor.waitFor({state:"hidden"});
+        assert(await dialog.isVisible());
         assert.equal(await name.inputValue(), "The Grocer");
         await save.click();
         const manual = row.locator("store-logo img[src*='upload-']");
         await manual.evaluate(img => img.decode());
+        const savedPixels = img => {
+            const canvas = document.createElement("canvas");
+            canvas.width = img.naturalWidth;
+            canvas.height = img.naturalHeight;
+            canvas.getContext("2d").drawImage(img, 0, 0);
+            return canvas.toDataURL();
+        };
+        assert.equal(await manual.evaluate(savedPixels), cropped, "Saved PNG matches the card preview");
         const uploadedSrc = await manual.getAttribute("src");
         await manage.click();
         await reset.waitFor();
@@ -110,6 +156,7 @@ const upload = {name:"market.png", mimeType:"image/png", buffer:Buffer.from(artw
         const sidebar = page.locator("[data-shopping-stores] store-logo[brand=the_grocer] img");
         await sidebar.evaluate(img => img.decode());
         assert.equal(await sidebar.getAttribute("src"), uploadedSrc);
+        assert.equal(await sidebar.evaluate(savedPixels), cropped);
         assert(await sidebar.isVisible());
         await page.goto(base + "/stores");
         await manage.click();
@@ -143,15 +190,31 @@ const upload = {name:"market.png", mimeType:"image/png", buffer:Buffer.from(artw
         assert.equal(await picker.getAttribute("data-dragging"), null);
         await preview.evaluate(img => img.decode());
         assert.equal(await choose.evaluate(el => el.files[0].name), "drop.png");
+        await crop.click();
+        await zoom.fill("140");
+        await applyCrop();
         await save.click();
         await page.locator("[data-store-row=no_website] store-logo img[src*='upload-']").evaluate(img => img.decode());
         const aldi = page.locator("[data-store-row=aldi]");
         await aldi.locator("[data-store-action=manage]").click();
-        await choose.setInputFiles(upload);
+        await choose.setInputFiles({...upload, buffer:Buffer.from(padded, "base64")});
+        const fitted = picker.locator(".store-logo-preview canvas");
+        await fitted.waitFor();
+        assert.deepEqual(await fitted.evaluate(el => [el.width, el.height]), [140, 60]);
+        await crop.click();
+        await zoom.fill("60");
+        await applyCrop();
+        assert.equal(await fitted.count(), 0, "Manual positioning wins over automatic trim");
+        await reset.click();
+        await fitted.waitFor();
         await save.click();
-        await aldi.locator("store-logo img[src*='upload-']").evaluate(img => img.decode());
+        const aldiImage = aldi.locator("store-logo img[src*='upload-']");
+        await aldiImage.evaluate(img => img.decode());
+        assert.deepEqual(await aldiImage.evaluate(img => [img.naturalWidth, img.naturalHeight]), [140, 60]);
         await page.goto(base + "/shopping-lists");
-        await page.locator("[data-shopping-stores] store-logo[brand=aldi] img[src*='upload-']").evaluate(img => img.decode());
+        const aldiSidebar = page.locator("[data-shopping-stores] store-logo[brand=aldi] img[src*='upload-']");
+        await aldiSidebar.evaluate(img => img.decode());
+        assert.deepEqual(await aldiSidebar.evaluate(img => [img.naturalWidth, img.naturalHeight]), [140, 60]);
         await page.goto(base + "/stores");
         await aldi.locator("[data-store-action=manage]").click();
         await dialog.getByRole("button", {name:"Restore default"}).click();

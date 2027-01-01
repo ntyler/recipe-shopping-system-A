@@ -1422,7 +1422,7 @@ def food_questions_route():
             if not request.content_length or request.content_length > 25 * 1024 * 1024:
                 return jsonify(error="Choose up to 24 MB of photos per product."), 413
             body = json.loads(request.form.get("payload", "{}"))
-            if not isinstance(body, dict) or body.get("action") not in ("label", "package_stage"):
+            if not isinstance(body, dict) or body.get("action") not in ("label", "pantry_label", "package_stage"):
                 return jsonify(error="Choose label photos to analyze."), 400
             uploads = request.files.getlist("photos")
         else:

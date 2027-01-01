@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
-module.exports = async function shoppingSourceQuantities({page,click,snap,errors,output}) {
+module.exports = async function shoppingSourceQuantities({page,click,snap,errors,output,totals}) {
     page.on('console',m=>{if (['warning','error'].includes(m.type())) errors.push(m.text());});
     assert.equal(new URL(page.url()).pathname,'/recipe/edit');
     assert.ok(await page.title());
@@ -27,6 +27,98 @@ module.exports = async function shoppingSourceQuantities({page,click,snap,errors
     const chicken='Lemon chicken', dressing='Garden dressing';
     await page.setViewportSize({width:1440,height:960});
     await open();
+    if (totals==='repair') {
+        const modal=page.locator('dialog.shop-modal[open] .shop-repair');
+        const action=name=>modal.getByRole('combobox',{name:'Action for '+name,exact:true});
+        await row('lemon').getByRole('button',{name:'Review source for lemon'}).click();
+        await action('lemon').waitFor();
+        assert.equal(await modal.locator('section').count(),1);
+        assert.match(await modal.innerText(),/Related amounts[\s\S]*Lemon chicken/);
+        await modal.getByRole('button',{name:'Cancel'}).click();
+        await cart.locator('summary.shop-control').filter({hasText:'List tools'}).click();
+        await cart.getByRole('button',{name:/Repair missing recipe links/}).click();
+        await action('basil').waitFor();
+        assert.equal(await modal.locator('section').count(),4);
+        const search=modal.getByRole('searchbox');
+        await search.fill('lettuce');
+        assert.equal(await modal.locator('section:visible').count(),1);
+        await search.clear();
+        await action('lemon').selectOption('keep');
+        await action('lettuce').selectOption('remove');
+        await snap('repair-desktop');
+        if (output) await page.locator('dialog.shop-modal[open]').screenshot({path:path.join(output,'repair-dialog.png')});
+        await page.setViewportSize({width:390,height:844});
+        await action('basil').selectOption('link');
+        await modal.locator('[data-recipe]').selectOption({label:chicken});
+        await qty.fill('3');
+        await unit.fill('each');
+        await unit.press('Tab');
+        assert(await modal.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        await modal.getByText(/Adds a separate amount/).scrollIntoViewIfNeeded();
+        await snap('repair-mobile');
+        await modal.locator('[type=submit]').click();
+        await modal.waitFor({state:'hidden'});
+        await edit(row('basil'),chicken).waitFor();
+        assert.match(await row('lemon').innerText(),/Standalone item/);
+        assert.equal(await row('lettuce').count(),0);
+        await page.reload();
+        await open();
+        await edit(row('basil'),chicken).waitFor();
+        assert.equal(await row('lettuce').count(),0);
+        return;
+    }
+    if (totals==='recipe_update') {
+        const update=form.getByRole('checkbox',{name:'Update saved recipe too'});
+        const both=form.getByRole('button',{name:'Save both'});
+        const done=async()=>{
+            await both.click();
+            await form.waitFor({state:'hidden'});
+        };
+        await edit(alias,chicken).click();
+        await update.waitFor();
+        assert.equal(await update.isChecked(),false);
+        assert.equal(await qty.inputValue(),'1/2');
+        await update.check();
+        await form.locator('output').filter({hasText:'2×'}).waitFor();
+        await update.uncheck();
+        await save('1','cup');
+        await edit(alias,chicken).filter({hasText:'1 cup'}).waitFor();
+        await edit(alias,chicken).click();
+        await qty.fill('4');
+        await unit.fill('tablespoon');
+        await unit.press('Tab');
+        await update.check();
+        await form.locator('output').filter({hasText:'1/4 cup → 2 tablespoons'}).waitFor();
+        await snap('recipe-opt-in');
+        if (output) await page.locator('.shop-modal[open]').screenshot({path:path.join(output,'update-recipe.png')});
+        await done();
+        await edit(alias,chicken).filter({hasText:'4 tablespoons'}).waitFor();
+        assert.match(await edit(alias,dressing).innerText(),/1\/2 cup/);
+        await page.reload();
+        await open();
+        await edit(alias,chicken).filter({hasText:'4 tablespoons'}).waitFor();
+        await page.setViewportSize({width:390,height:844});
+        await cart.locator('[data-shop=list]').selectOption('second');
+        await cart.locator('[data-st-list=second] [data-st-mode=detailed]').click();
+        await edit(juice,dressing).click();
+        await update.waitFor();
+        assert.equal(await update.isChecked(),false);
+        await qty.fill('1/6');
+        await unit.fill('cup');
+        await unit.press('Tab');
+        await update.check();
+        await form.locator('[name=baseAmount]').fill('1/3');
+        await form.locator('output').filter({hasText:'1/2 cup → 1/3 cup'}).waitFor();
+        assert.ok(await qty.evaluate(input=>{
+            const style=getComputedStyle(input);
+            const brightness=color=>color.match(/\d+/g).slice(0,3).reduce((a,n,i)=>a+Number(n)*[.299,.587,.114][i],0);
+            return Math.abs(brightness(style.color)-brightness(style.backgroundColor))>100;
+        }));
+        await snap('recipe-opt-in-phone');
+        await done();
+        await edit(juice,dressing).filter({hasText:'1/6 cup'}).waitFor();
+        return;
+    }
     await edit(alias,chicken).waitFor();
     assert.equal(await alias.locator('.st-sources li a').count(),2);
     assert.match(await alias.innerText(),/already counted under lemon juice/);
@@ -88,4 +180,17 @@ module.exports = async function shoppingSourceQuantities({page,click,snap,errors
     await save('1/4','cup');
     await edit(row('lemon juice',full),chicken).filter({hasText:'1/4 cup'}).waitFor();
     assert.equal(await row('lemon juice',full).locator('.st-lines b').innerText(),initial);
+    // Open the standalone ingredient screen from which the issue was reported.
+    await page.goto(new URL('/admin/master-data/ingredients',page.url()).href);
+    assert.match(new URL(page.url()).pathname,/\/ingredients/);
+    await open();
+    await edit(alias,chicken).filter({hasText:'1/4 cup'}).waitFor();
+    await snap('ingredient-sidebar');
+    const stock=row('stock');
+    await stock.locator('[data-plan="meal:tuesday"]').click();
+    await qty.waitFor();
+    assert.equal(await qty.inputValue(),'2');
+    await save('3','cup');
+    await stock.locator('[data-plan="meal:tuesday"]').filter({hasText:'3 cups'}).waitFor();
+    assert.match(await stock.locator('[data-plan="meal:monday"]').innerText(),/1 cup/);
 };

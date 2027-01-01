@@ -1,6 +1,8 @@
 (() => {
     "use strict";
     let workspace;
+    let openHistoryOnLoad = location.hash === "#aiPantryExpired" &&
+        new URLSearchParams(location.search).get("keep_history") === "1";
     const scope = () => "pantry:" + recipeFavoriteSyncScope() + ":";
     const paths = {
         all: "aiPantryInventory", soon: "aiPantryUseSoon", expired: "aiPantryExpired", trash: "aiPantryTrash",
@@ -35,11 +37,15 @@
     const section = item => item.category || nice(item.store_section);
     const urgency = (a, b) => life(a).sort_key[0] - life(b).sort_key[0] ||
         collator.compare(life(a).sort_key[1], life(b).sort_key[1]);
+    const dateLabel = item => ({best_by:"Best by", expires:"Expires"})[item.expiration_date_type] || "Use by";
     const dateText = item => {
         const status = life(item);
         if (status.key === "untracked") return "No date available";
         if (status.key === "frozen") return "Frozen";
-        if (isExpired(item)) return Math.abs(status.days_until) + (status.days_until === -1 ? " day" : " days") + " past use-by";
+        if (isExpired(item)) {
+            const past = ({best_by:"best-by",expires:"expiration"})[item.expiration_date_type] || "use-by";
+            return Math.abs(status.days_until) + (status.days_until === -1 ? " day" : " days") + " past " + past;
+        }
         if (status.days_until > 3) {
             const day = new Date(status.target_date + "T12:00");
             return status.target_label + " " + (window.interfaceFormats?.date(day) ??
@@ -399,13 +405,16 @@
             }
             if (!container.childElementCount) container.append(node("p", "No Keep changes are available."));
         }
-        historyButton.onclick = () => {
+        function showKeepHistory() {
             panel("Keep history");
             const container = node("div", null, "pw-keep-history");
             body.append(node("p", "Each change and its saved selection expire together. The next step is listed first."),
                 container);
             renderKeepHistory(container);
             updateKeepClocks();
+        }
+        historyButton.onclick = () => {
+            showKeepHistory();
             syncKeeps();
         };
         function previewKeepStep(direction) {
@@ -525,6 +534,9 @@
                         saved = result.selection;
                     }
                     message.textContent = "Selection saved";
+                    if (entry.expires_at * 1000 - Date.now() <= 86400000) {
+                        document.dispatchEvent(new Event("notifications:changed"));
+                    }
                 } catch (err) {
                     if (err.selection) {
                         showSelection(err.selection, "Updated on another device. Review your selection.");
@@ -635,6 +647,14 @@
                 keepProfile = result.profile;
                 keepHistory = {undo:result.undo, redo:result.redo, revision:result.revision};
                 keepError.hidden = true;
+                if (change) document.dispatchEvent(new Event("notifications:changed"));
+                if (openHistoryOnLoad && tab === "expired" && !dialog.open && !root.closest("[hidden]")) {
+                    openHistoryOnLoad = false;
+                    const url = new URL(location.href);
+                    url.searchParams.delete("keep_history");
+                    window.history.replaceState(window.history.state, "", url);
+                    showKeepHistory();
+                }
                 if (change?.ids && !direction) {
                     const ids = change.ids;
                     // Leave a newer selection alone if it changed while this request was in flight.
@@ -826,7 +846,7 @@
             displayRestriction(el,item);
             const badge = get(".pw-date");
             badge.dataset.level = life(item).urgency;
-            badge.title = [item.freeze_by_date && "Freeze by " + item.freeze_by_date, item.expiration_date && "Use by " + item.expiration_date].filter(Boolean).join(" · ");
+            badge.title = [item.freeze_by_date && "Freeze by " + item.freeze_by_date, item.expiration_date && dateLabel(item) + " " + item.expiration_date].filter(Boolean).join(" · ");
             badge.querySelector("span").textContent = dateText(item);
             const actions = get(".pw-actions");
             actions.setAttribute("aria-label", "Actions for " + name(item));
@@ -1422,6 +1442,10 @@
             const version = panel(item ? "Edit item" : "Add Item");
             const form = clone("pwEditor");
             const fields = form.elements;
+            let scan;
+            const updateDateLabel = details => {
+                fields.expiration_date.parentElement.firstChild.textContent = dateLabel(details);
+            };
             if (item?.status === "used") fields.status.add(new Option("Used", "used"));
             for (const location of data.locations) fields.storage_location.add(new Option(location.label,location.value));
             for (const category of data.sections) fields.store_section.add(new Option(nice(category),category));
@@ -1442,6 +1466,7 @@
                     if (!field.name || full[field.name] == null) continue;
                     field.value = full[field.name];
                 }
+                updateDateLabel(full);
                 const source = form.querySelector(".pw-source");
             if (item.status === "frozen" && item.frozen_best_by_date_label) {
                 source.append(node("p","Frozen best by " + item.frozen_best_by_date_label));
@@ -1470,11 +1495,31 @@
                 input.name = "store";
                 store.append(input);
                 form.querySelector("details").append(store);
+                if (window.personalProfiles?.scanPackage) {
+                    const scanButton = btn("Scan label or date", () => window.personalProfiles.scanPackage({
+                        ...scan, product_name:fields.product_name.value, expiration_date:fields.expiration_date.value,
+                        apply(values) {
+                            if (version !== modalVersion) return;
+                            scan = values;
+                            fields.product_name.value = values.product_name;
+                            if (!fields.ingredient_name.value) fields.ingredient_name.value = values.product_name;
+                            fields.expiration_date.value = values.expiration_date;
+                            updateDateLabel(values);
+                            dirty = true;
+                        },
+                    }), "wide");
+                    form.prepend(window.foodLabelScanner.cameraButton(scanButton));
+                }
             }
             form.onsubmit = event => {
                 event.preventDefault();
                 const values = new FormData(form);
-                if (!item && data.items.some(i => !i.separate_batch && i.status !== "used" && !isExpired(i) &&
+                if (scan) {
+                    for (const [key,value] of Object.entries(scan)) {
+                        if (!values.has(key)) values.set(key,value);
+                    }
+                }
+                if (!item && !scan && data.items.some(i => !i.separate_batch && i.status !== "used" && !isExpired(i) &&
                     (!fields.purchased_date.value || !i.purchased_date || i.purchased_date === fields.purchased_date.value) &&
                     (!fields.expiration_date.value || !i.expiration_date || i.expiration_date === fields.expiration_date.value) &&
                     (!fields.storage_location.value || !i.storage_location || fields.storage_location.value === i.storage_location) &&
@@ -1735,6 +1780,7 @@
             const explicit = Object.keys(paths).find(k => paths[k] === target);
             const previous = ["all","soon","expired","trash"].includes(initial?.tab) ? initial.tab : "all";
             const key = explicit || (target==="aiPantrySection" || target==="pantryPage" ? previous : "all");
+            if (key === "expired" && dialog.open && body.querySelector(".pw-keep-history")) return;
             if (dialog.open && dirty) return;
             close();
             const restore = initial && previous===key;

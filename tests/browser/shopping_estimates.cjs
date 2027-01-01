@@ -73,14 +73,66 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
     await click('.shop-cart');
     await click('#shopCart [data-shop=view-shopping-list]');
     await click('#shopCart .le-tools summary');
+    if (estimates==='review') {
+        const calls=[];
+        page.on('request',r=>{if (r.url().includes('/api/shopping/estimates')) calls.push(r.postDataJSON().action);});
+        assert.ok(audit.title && new URL(audit.url).pathname==='/recipe/edit');
+        assert.equal(await page.locator('vite-error-overlay,nextjs-portal').count(),0);
+        await button(drawer,3).click();
+        await editor.getByRole('heading',{name:'Review quantities'}).waitFor();
+        const soda=card('Lemon-lime soda');
+        const shot=async name=>{
+            await paint();
+            if(output) await editor.screenshot({path:path.join(output,name+'.png')});
+            assert.ok(await editor.evaluate(d=>[d,...d.querySelectorAll('header,footer,.st-cards,.st-origin')]
+                .every(el=>el.scrollWidth<=el.clientWidth+1)));
+        };
+        await expand('Lemon-lime soda');
+        await shot('review-desktop');
+        assert.deepEqual(calls,[]);
+        const field=soda.locator('.st-flagged [data-line-unit]');
+        assert.equal(await soda.locator('.st-flagged [data-qty]').inputValue(),'2');
+        await action(soda,'Use bottle');
+        assert.equal(await field.inputValue(),'bottle');
+        await action(soda,'Save changes');
+        await editor.getByText(/Saved · 3 bottles/).waitFor();
+        await editor.locator('[data-filter=needs]').filter({hasText:'(2)'}).waitFor();
+        await editor.locator('[data-filter=resolved]').click();
+        await expand('Lemon-lime soda');
+        await soda.locator('[data-more][aria-expanded=false]').click();
+        await soda.locator('[data-edit=exclude]').first().click();
+        await action(soda,'Undo');
+        assert.ok(await soda.locator('.st-save-lines').isHidden());
+        await soda.locator('[data-edit=exclude]').first().click();
+        await action(soda,'Save changes');
+        await soda.locator('.st-count').filter({hasText:'1 recipe'}).waitFor();
+        await editor.locator('[data-filter=needs]').click();
+        await size(390,844);
+        await expand('Garlic');
+        await shot('review-mobile');
+        await action(card('Garlic'),'Keep separate');
+        await action(editor,'Apply selected');
+        await editor.getByText(/Shopping totals saved/).waitFor();
+        await expand('Yellow onion');
+        await action(card('Yellow onion'),'Remove from list');
+        await action(card('Yellow onion'),'Remove item');
+        await editor.getByText('Item removed from this list.').waitFor();
+        assert.equal(await card('Yellow onion').count(),0);
+        await page.locator('.eh-notice button').filter({hasText:'Undo'}).click();
+        await card('Yellow onion').waitFor();
+        assert.ok(!calls.some(action=>action.includes('suggest')));
+        await size(320,680);
+        await shot('review-small');
+        return;
+    }
     if (estimates==='deep') {
         assert.ok(audit.title && new URL(audit.url).pathname==='/recipe/edit');
         assert.equal(await page.locator('vite-error-overlay,nextjs-portal').count(),0);
         await button(drawer,16).click();
-        await editor.getByText(/No reliable suggestions/).waitFor();
+        await editor.getByRole('heading',{name:'Review quantities'}).waitFor();
         await expand('Squash A');
         await action(card('Squash A'),'Set shopping total');
-        await card('Squash A').locator('input').fill('5 each');
+        await card('Squash A').locator('[data-unit-amount]').fill('5 each');
         await expand('Squash B');
         await action(card('Squash B'),'Skip');
         // An interrupted second batch must not lose or resend the first 12.
@@ -113,7 +165,7 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
         await action(editor,'Deselect estimates');
         assert.equal(await editor.locator('[data-choice=accept]').count(),0);
         await action(editor,'Select suggestions (14)');
-        assert.equal(await card('Squash A').locator('input').inputValue(),'5 each');
+        assert.equal(await card('Squash A').locator('[data-unit-amount]').inputValue(),'5 each');
         assert.equal(await card('Squash B').getAttribute('data-choice'),'skip');
         await save('Apply selected');
         await button(drawer,1).waitFor();
@@ -139,8 +191,8 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
         const requests=[];
         page.on('request',r=>{if (r.url().includes('/api/shopping/estimates')) requests.push(r.postDataJSON().action)});
         await page.locator('#shopCart .st-estimate').click();
-        await editor.getByText(/No reliable suggestions/).waitFor();
-        assert.equal(await editor.locator('section[data-edit-id]').count(),107);
+        await editor.getByRole('heading',{name:'Review quantities'}).waitFor();
+        assert.equal(await editor.locator('section[data-edit-id]:visible').count(),107);
         await expand('Lemon-lime soda');
         for (const [row,src] of [[soda,'/static/images/ai-pantry-logo.svg'],[garlic,'/static/images/cookbook-art.svg']]) {
             const photo = row.locator('.st-art img:not([hidden])');
@@ -193,7 +245,7 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
             await expand('Lemon-lime soda');
         }
         await action(soda,'Set shopping total');
-        const input = soda.locator('input');
+        const input = soda.locator('[data-unit-amount]');
         await input.fill('2 bottles');
         await capture('edit',320);
         await size(390,844);
@@ -280,12 +332,12 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
         assert.ok(await editor.isVisible());
         assert.equal(await input.inputValue(),'2 bottles');
         assert.equal(await scroll(),before);
-        assert.deepEqual(requests,['suggest']);
+        assert.deepEqual(requests,[]);
         await input.fill('');
         await expand('Garlic');
         await action(editor,'Apply selected');
         assert.ok(await input.evaluate(el=>document.activeElement===el));
-        assert.deepEqual(requests,['suggest']);
+        assert.deepEqual(requests,[]);
         // An invalid *unit* is diagnosed by the server, including its row ID.
         // Replay the validation payload without polluting the browser console.
         await input.fill('2 mystery');
@@ -304,7 +356,7 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
         await action(editor,'Cancel');
         await page.evaluate(()=>window.aiPantryTheme.setPreference('light'));
         await page.locator('#shopCart .st-estimate').click();
-        await editor.getByText(/No reliable suggestions/).waitFor();
+        await editor.getByRole('heading',{name:'Review quantities'}).waitFor();
         assert.equal(await editor.locator('[data-choice]').count(),0);
         await expand('Cilantro');
         await editor.locator('.st-cards').evaluate(el=>{el.scrollTop=0});
@@ -328,7 +380,7 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
     }
     await button(drawer,3).waitFor();
     audit.drawer=await loc(drawer).innerText();
-    assert.doesNotMatch(audit.drawer,/Review/);
+    assert.match(audit.drawer,/Review quantities/);
     assert.equal(await amount(drawer,'Lemon').innerText(),'5');
     assert.equal(await amount(drawer,'Large onions').innerText(),'7');
     assert.equal(await amount(drawer,'Garlic').innerText(),'Set quantity');
@@ -341,7 +393,7 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
         assert.ok(await loc('#shopCart .shop-scroll').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     }
     await item(drawer,'Garlic').locator('.st-set').click();
-    await editor.locator('input').fill('3 bulbs');
+    await editor.locator('[data-unit-amount]').fill('3 bulbs');
     await action(editor,'Cancel');
     assert.equal(await amount(drawer,'Garlic').innerText(),'Set quantity');
 
@@ -360,18 +412,20 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
     });
     const started = page.waitForRequest(endpoint);
     await button(drawer,3).evaluate(b=>{ b.click(); b.click(); });
+    await action(editor,'AI suggestions');
     await started;
     await editor.locator('[data-edit=back]').click();
     release();
     await button(drawer,3).click();
+    await action(editor,'AI suggestions');
     await editor.getByText('Temporarily unavailable',{exact:false}).first().waitFor();
     assert.equal(attempts,2);
     await expand('Lemon-lime soda');
     await action(card('Lemon-lime soda'),'Set shopping total');
-    await card('Lemon-lime soda').locator('input').fill('4 bottles');
+    await card('Lemon-lime soda').locator('[data-unit-amount]').fill('4 bottles');
     await action(editor,'Retry');
     await editor.getByText(/1 suggested/).waitFor();
-    assert.equal(await card('Lemon-lime soda').locator('input').inputValue(),'4 bottles');
+    assert.equal(await card('Lemon-lime soda').locator('[data-unit-amount]').inputValue(),'4 bottles');
     assert.equal(await card('Lemon-lime soda').locator('.st-disclosure').getAttribute('aria-expanded'),'true');
     await expand('Garlic');
     await action(card('Garlic'),'Accept');
@@ -384,13 +438,13 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
     await size(1920,1080);
     await snap('suggested');
     await action(card('Garlic'),'Adjust');
-    await card('Garlic').locator('input').fill('9 bulbs');
+    await card('Garlic').locator('[data-unit-amount]').fill('9 bulbs');
     await action(card('Garlic'),'Accept');
     await expand('Yellow onion');
     await action(card('Yellow onion'),'Skip');
     await expand('Lemon-lime soda');
     await action(card('Lemon-lime soda'),'Set shopping total');
-    await card('Lemon-lime soda').locator('input').fill('2 bottles');
+    await card('Lemon-lime soda').locator('[data-unit-amount]').fill('2 bottles');
     await snap('proposals');
     await save('Apply selected');
     await button(drawer,1).waitFor();
@@ -413,10 +467,10 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
     await snap('full');
     await item(full,'Yellow onion').locator('.st-set').click();
     await card('Yellow onion').locator('.st-disclosure').waitFor();
-    await editor.locator('input').fill('3 each');
+    await editor.locator('[data-unit-amount]').fill('3 each');
     await save('Save total');
     assert.equal(await amount(full,'Yellow onion').innerText(),'3');
-    assert.ok(await loc(full+' .st-estimate').isHidden());
+    await button(full,0).waitFor();
     await page.reload();
     await amount(full,'Garlic').waitFor();
     assert.equal(await amount(full,'Garlic').innerText(),'≈ 2 bulbs');
@@ -431,7 +485,7 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
     await button(saved,3).waitFor();
     await item(saved,'Garlic').locator('.st-set').click();
     assert.equal(await card('Garlic').locator('.st-origin a').count(),3);
-    await editor.locator('input').fill('4 bulbs');
+    await editor.locator('[data-unit-amount]').fill('4 bulbs');
     await save('Save total');
     await button(saved,2).waitFor();
     assert.equal(await amount(saved,'Garlic').innerText(),'4 bulbs');
@@ -446,7 +500,7 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
     await page.keyboard.press('Escape');
     await item(full,'Garlic').locator('.st-toggle').click();
     await action(item(full,'Garlic'),'Edit');
-    await editor.locator('input').fill('3 bulbs');
+    await editor.locator('[data-unit-amount]').fill('3 bulbs');
     await save('Save total');
     assert.equal(await amount(full,'Garlic').innerText(),'3 bulbs');
     if(output) fs.writeFileSync(path.join(output,'audit.json'),JSON.stringify(audit,null,2));

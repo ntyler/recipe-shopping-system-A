@@ -760,6 +760,12 @@ function setUserAccountWorkspaceVisible(visible) {
     }
 
     section.hidden = !visible;
+    // Account opens the profile menu, so it isn't one of the regular page links.
+    document.querySelectorAll('[data-shop="account"]').forEach(button => {
+        button.classList.toggle("is-active", visible);
+        if (visible) button.setAttribute("aria-current", "page");
+        else button.removeAttribute("aria-current");
+    });
     return section;
 }
 
@@ -812,6 +818,7 @@ function openUserAccountWorkspace(options = {}) {
     }
 
     const targetId = options.targetId || "userAccountSection";
+    if (targetId === "userAccountSection") appShellSetActiveLink(null);
     const target = targetId ? document.getElementById(targetId) : null;
     const scrollTarget = target || section;
 

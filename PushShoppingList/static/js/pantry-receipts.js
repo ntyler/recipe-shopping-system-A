@@ -49,51 +49,104 @@
         const thumb = field(".pr-thumbnail");
         const submitter = field("[type=submit]");
         const status = field("[data-upload-status]");
-        let file, url;
+        const parts = field(".pr-parts");
+        const queue = [];
         const types = input.accept.split(",");
         const controller = new AbortController();
-
+        const documentFile = file => /\.(pdf|txt|csv)$/i.test(file.name);
         function sync() {
-            const ready = Boolean(file || paste.value.trim());
+            const ready = Boolean(queue.length || paste.value.trim());
             markDirty(ready);
             submitter.disabled = !ready;
             warning.hidden = true;
         }
 
+        function remove(index) {
+            const [entry] = queue.splice(index,1);
+            if (entry?.url) URL.revokeObjectURL(entry.url);
+            draw();
+        }
+
+        function move(index, step) {
+            const at = index + step;
+            if (at < 0 || at >= queue.length) return;
+            queue.splice(at,0,queue.splice(index,1)[0]);
+            draw();
+            parts.querySelectorAll("li")[at].focus();
+        }
+
+        function draw() {
+            const {node,btn} = ctx;
+            const first = queue[0];
+            const multi = queue.length > 1;
+            const isDocument = Boolean(first && !first.url);
+            const icon = field(".pr-upload-icon");
+            thumb.hidden = true;
+            thumb.removeAttribute("src");
+            icon.hidden = multi || isDocument;
+            field("[data-doc]").hidden = !isDocument;
+            if (first?.url && !multi) {
+                thumb.onload = () => { thumb.hidden = false; icon.hidden = true; };
+                thumb.onerror = () => { thumb.hidden = true; icon.hidden = false; };
+                thumb.src = first.url;
+            }
+            const list = parts.querySelector("ol");
+            list.replaceChildren();
+            parts.hidden = !multi;
+            if (multi) queue.forEach(({file,url},index) => {
+                const row = node("li");
+                row.tabIndex = -1;
+                const image = node("img");
+                image.alt = "Photo " + (index+1);
+                image.src = url;
+                const name = node("strong", file.name);
+                const actions = node("div", "", "pr-part-actions");
+                const up = btn("↑", () => move(index,-1));
+                const down = btn("↓", () => move(index,1));
+                const del = btn("Remove", () => remove(index));
+                up.disabled = index === 0;
+                down.disabled = index === queue.length-1;
+                for (const [button,label] of [[up,"Move photo " + (index+1) + " up"],
+                    [down,"Move photo " + (index+1) + " down"],[del,"Remove photo " + (index+1)]]) {
+                    button.title = label;
+                    button.setAttribute("aria-label",label);
+                }
+                actions.append(up,down,del);
+                row.append(node("span", String(index+1)),image,name,actions);
+                list.append(row);
+            });
+            field(".pr-file-name").textContent = multi ? queue.length + " photos · One receipt" :
+                first?.file.name || "Drag and drop your receipt here";
+            field(".pr-file-info").textContent = multi ? "Add another photo or check the order below." :
+                first?.url ? "Long receipt? Add the next photo with 2–3 product lines overlapping." :
+                first ? "One document selected" : "For a long receipt, take or select multiple photos.";
+            field("[data-remove]").hidden = !first || multi;
+            field("[data-browse] span").textContent = first?.url ? "Add photos" : first ? "Replace file" : "Browse Files";
+            field("[data-capture]").hidden = isDocument;
+            status.textContent = multi ? "Ready to combine" : first ? "File selected" : "";
+            sync();
+        }
+
         function pick(files) {
-            const next = files?.[0];
-            if (files?.length > 1) return error("Process one receipt at a time.");
-            if (next) {
-                if (!next.size) return error("This file is empty. Choose another file.");
-                if (next.size > Number(form.dataset.limit)) return error("Choose a receipt up to 10 MB.");
-                if (!types.some(ext => next.name.toLowerCase().endsWith(ext))) {
+            const next = Array.from(files || []);
+            if (!next.length) return;
+            for (const file of next) {
+                if (!file.size) return error("This file is empty. Choose another file.");
+                if (file.size > Number(form.dataset.limit)) return error("Each receipt file can be up to 10 MB.");
+                if (!types.some(ext => file.name.toLowerCase().endsWith(ext))) {
                     return error("Choose a supported receipt image, PDF, TXT or CSV file.");
                 }
             }
-            file = next;
-            if (url) URL.revokeObjectURL(url);
-            url = null;
-            thumb.hidden = true;
-            const icon = field(".pr-upload-icon");
-            const isDocument = file && /\.(pdf|txt|csv)$/i.test(file.name);
-            icon.hidden = Boolean(isDocument);
-            field("[data-doc]").hidden = !isDocument;
-            if (file && !isDocument) {
-                url = URL.createObjectURL(file);
-                thumb.onload = () => { thumb.hidden = false; icon.hidden = true; };
-                thumb.onerror = () => { thumb.hidden = true; icon.hidden = false; };
-                thumb.src = url;
-            } else {
-                thumb.removeAttribute("src");
-            }
-            field(".pr-file-name").textContent = file?.name || "Drag and drop your receipt here";
-            field(".pr-file-info").textContent = file
-                ? (file.size >= 1048576 ? (file.size / 1048576).toFixed(1) + " MB" : Math.ceil(file.size / 1024) + " KB")
-                : "You can also paste a receipt image.";
-            field("[data-remove]").hidden = !file;
-            field("[data-browse] span").textContent = file ? "Replace file" : "Browse Files";
-            status.textContent = file ? "File selected" : "";
-            sync();
+            const replacing = queue.length === 1 && !queue[0].url;
+            const count = (replacing ? 0 : queue.length) + next.length;
+            if (count > 1 && next.some(documentFile)) return error("Combine photos only. Upload documents separately.");
+            if (count > Number(form.dataset.photoLimit)) return error("Choose up to " + form.dataset.photoLimit + " photos.");
+            const bytes = replacing ? 0 : queue.reduce((n,entry) => n+entry.file.size,0);
+            if (next.reduce((n,f) => n+f.size,bytes) > Number(form.dataset.batchLimit))
+                return error("Choose photos totaling up to 40 MB.");
+            if (replacing) queue.pop();
+            for (const file of next) queue.push({file,url:documentFile(file) ? null : URL.createObjectURL(file)});
+            draw();
         }
 
         function choose(source) {
@@ -102,7 +155,7 @@
         }
         field("[data-browse]").onclick = () => choose(input);
         field("[data-capture]").onclick = () => choose(camera);
-        field("[data-remove]").onclick = () => pick([]);
+        field("[data-remove]").onclick = () => remove(0);
         for (const source of [input, camera]) {
             source.onchange = () => { if (source.files.length) pick(source.files); };
         }
@@ -130,10 +183,11 @@
             event.preventDefault();
             if (submitter.disabled || body.inert) return;
             const values = new FormData();
-            if (file) values.set("receipt_file", file);
+            if (queue.length > 1 && paste.value.trim()) return error("Remove the pasted text to combine photos.");
+            for (const entry of queue) values.append("receipt_file",entry.file);
             values.set("receipt_text", paste.value.trim());
             submitter.disabled = true;
-            status.textContent = "Reading receipt…";
+            status.textContent = queue.length > 1 ? "Combining " + queue.length + " photos…" : "Reading receipt…";
             await submit(form.getAttribute("action"), values, processed);
             status.textContent = "";
             submitter.disabled = false;
@@ -143,19 +197,47 @@
             form.after(review);
             bindPantryReceiptConfidenceToggle(review);
             bindPantryReceiptDateWarnings(review);
-            const editor = review.querySelector("form");
+            const editor = review.querySelector("[data-receipt-items-editor]");
+            const combined = review.querySelector(".pr-combined");
+            const header = review.querySelector(".ai-pantry-section-header");
+            const required = combined?.hasAttribute("data-check-required");
+            if (combined) {
+                const overlaps = combined.querySelector("[data-photo-form]");
+                const details = combined.querySelector("details");
+                if (details) details.ontoggle = () => {
+                    if (!details.open && overlaps.querySelector("[name=omit_line]:checked:not([checked]),[name=omit_line][checked]:not(:checked)")) {
+                        details.open = true;
+                        return error("Confirm your changes to the skipped lines before continuing.");
+                    }
+                    editor.hidden = header.hidden = details.open;
+                };
+                overlaps.onchange = () => {
+                    const n = overlaps.querySelectorAll("[name=omit_line]:checked").length;
+                    overlaps.querySelector("[data-skip-count]").textContent = n + " marked to skip";
+                };
+                overlaps.onsubmit = event => {
+                    event.preventDefault();
+                    const values = new FormData(overlaps,event.submitter);
+                    const cancel = values.get("action") === "cancel";
+                    if (cancel && !confirm("Cancel this receipt review?")) return;
+                    if (!cancel && !overlaps.querySelector("[name=omit_line]:not(:checked)"))
+                        return error("Keep at least one receipt item.");
+                    submit(overlaps.getAttribute("action"), values, cancel ? undefined : processed);
+                };
+            }
             const purchased = editor.elements.purchase_date;
             let confirmation;
             function showDuplicate(match) {
                 const {node, btn, link} = ctx;
                 const receipt = normalize(match);
-                const header = review.querySelector(".ai-pantry-section-header");
+                if (combined) combined.hidden = true;
                 confirmation = null;
                 header.hidden = editor.hidden = true;
                 review.querySelector(".pr-duplicate")?.remove();
                 const panel = node("section", "", "pr-duplicate");
                 panel.setAttribute("aria-labelledby", "pr-duplicate-title");
-                const title = node("h3", "This receipt has already been imported.");
+                const possible = match.kind === "possible" || match.kind === "photo";
+                const title = node("h3", match.warning || "This receipt has already been imported.");
                 title.id = "pr-duplicate-title";
                 title.tabIndex = -1;
                 const day = receipt.purchased?.toLocaleDateString(window.interfaceFormats?.numberLocale,
@@ -177,21 +259,31 @@
                 }, "pw-primary");
                 const proceed = btn("Import anyway", () => {
                     confirmation = match.confirmation;
-                    panel.replaceChildren(node("strong", "You’re reviewing a duplicate. Adding items will increase Pantry quantities again."));
+                    panel.replaceChildren(node("strong", possible ?
+                        "This may be a duplicate. Check the items before adding them to Pantry." :
+                        "You’re reviewing a duplicate. Adding items will increase Pantry quantities again."));
+                    if (combined) combined.hidden = false;
                     header.hidden = editor.hidden = false;
                     editor.querySelector('[value="all"][name="action"]').textContent = "Add all again";
                     editor.querySelector('[value="selected"][name="action"]').textContent = "Add selected again";
                     editor.elements.store_name.focus({preventScroll:true});
                 });
                 actions.append(view, cancel, proceed);
-                panel.append(title, facts, node("p", message + " Nothing has been added again."), actions);
+                panel.append(title, facts);
+                if (match.kind === "photo") {
+                    panel.append(node("p", "At least one photo belongs to this earlier purchase."));
+                } else if (possible) {
+                    panel.append(node("p", "The store, date and total match this purchase. " +
+                        match.matching_lines + " items also match by name and price."));
+                }
+                panel.append(node("p", message + " Nothing has been added again."), actions);
                 review.prepend(panel);
                 requestAnimationFrame(() => {
                     panel.closest('[role="tabpanel"]')?.scrollTo(0, 0);
                     title.focus({preventScroll:true});
                 });
             }
-            if (review.dataset.duplicate) showDuplicate(JSON.parse(review.dataset.duplicate));
+            if (!required && review.dataset.duplicate) showDuplicate(JSON.parse(review.dataset.duplicate));
             // Keep item-level corrections intact as the shared purchase date changes.
             let previous = purchased.value;
             const suggestions = new Map();
@@ -229,7 +321,7 @@
             };
         }
         return () => {
-            if (url) URL.revokeObjectURL(url);
+            for (const entry of queue) if (entry.url) URL.revokeObjectURL(entry.url);
             controller.abort();
         };
     }
@@ -283,7 +375,7 @@
             if (record.total !== null) facts.append(node("strong", "Total  " + money(record)));
             const actions = node("div", "", "pr-buttons");
             if (record.has_file || record.has_text) {
-                actions.append(link("View Receipt", "/pantry/receipts/" + encodeURIComponent(id) + "/file"));
+                actions.append(link(record.photo_count > 1 ? "View " + record.photo_count + " photos" : "View Receipt", "/pantry/receipts/" + encodeURIComponent(id) + "/file"));
             }
             if (linked.has(id)) actions.append(btn("Show Items", () => filter({receipt:id})));
             if (record.can_resume) actions.append(btn("Resume Review", () => resume(id), "pw-primary"));

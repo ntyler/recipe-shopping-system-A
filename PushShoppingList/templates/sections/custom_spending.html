@@ -30,19 +30,51 @@
 </div>
 {% endmacro %}
 <section class="spending-summary custom-push" data-custom-push data-ranked-summary
-         data-enabled="{{ '1' if current_user.notification_preferences.custom_spending else '0' }}"
-         data-schedule='{{ current_user.custom_spending_schedule|default(none)|tojson }}'>
+         data-summaries='{{ current_user.custom_spending_summaries|default([])|tojson }}'>
     <div class="summary-title">
-        <strong>Custom spending summary</strong>
-        <span class="custom-state" data-state></span>
-        <button class="secondary" type="button" data-custom-toggle hidden>Pause</button>
-        <button class="secondary" type="button" data-custom-edit aria-expanded="false"
-                aria-controls="customSpendingEditor">Customize</button>
+        <strong data-heading>Custom spending summaries</strong>
+        <button type="button" data-custom-add aria-controls="customSpendingEditor">+ New summary</button>
+        <button class="secondary" type="button" data-custom-back hidden>Back to list</button>
     </div>
-    <p class="summary-help" data-custom-description>Choose when to get a recap, which dates to compare and what to include.</p>
+    <div data-manager>
+        <p class="summary-help custom-overview" aria-live="polite">
+            <span data-custom-description></span>
+            <strong data-custom-feedback></strong>
+        </p>
+        <ul class="custom-list" data-custom-list aria-label="Saved spending summaries"></ul>
+        <p class="custom-problem" data-list-error role="alert" hidden></p>
+    </div>
+    <template data-item-template>
+        <li class="custom-item" data-custom-item>
+            <div class="custom-info">
+                <div class="custom-item-title">
+                    <strong data-item-name></strong>
+                    <span class="custom-state" data-state></span>
+                </div>
+                <p data-schedule-label></p>
+                <small data-period-label></small>
+            </div>
+            <div class="custom-tools" role="group">
+                <button type="button" class="secondary" data-custom-edit>Edit</button>
+                <button type="button" class="secondary" data-custom-toggle>Pause</button>
+                <button type="button" class="secondary" data-custom-copy>Duplicate</button>
+                <button type="button" class="secondary" data-custom-delete>Delete</button>
+            </div>
+            <div class="custom-confirm" data-confirm hidden>
+                <strong>Delete this summary?</strong>
+                <button type="button" class="secondary" data-keep>Cancel</button>
+                <button type="button" data-remove>Delete summary</button>
+            </div>
+        </li>
+    </template>
     <div id="customSpendingEditor" data-custom-editor hidden>
         <div class="custom-layout">
             <div class="custom-controls">
+                <label class="custom-field">Summary name
+                    <input data-custom-name type="text" maxlength="60" required autocomplete="off"
+                           placeholder="e.g. Friday check-in" aria-describedby="customNameProblem">
+                </label>
+                <small id="customNameProblem" class="custom-problem" data-name-problem hidden></small>
                 <div class="custom-timing">
                     <label class="custom-field">Repeat every
                         <input type="number" min="1" data-interval aria-label="Repeat every" inputmode="numeric">
@@ -92,7 +124,7 @@
             </div>
             <aside class="custom-sample">
                 <div class="summary-preview">
-                    <strong>Notification preview</strong>
+                    <strong data-preview-name>Notification preview</strong>
                     <div data-custom-message role="status"></div>
                 </div>
                 <small data-next></small>

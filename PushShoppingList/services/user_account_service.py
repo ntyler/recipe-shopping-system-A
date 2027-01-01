@@ -23,6 +23,7 @@ from werkzeug.security import check_password_hash
 from werkzeug.security import generate_password_hash
 from werkzeug.utils import secure_filename
 
+from PushShoppingList.services import custom_schedules
 from PushShoppingList.services.firebase_auth_service import delete_firebase_auth_user
 from PushShoppingList.services.two_factor_service import ISSUER_NAME
 from PushShoppingList.services.two_factor_service import backup_codes_remaining
@@ -166,6 +167,8 @@ TWO_FACTOR_RECOVERY_TTL_MINUTES = 30
 NTFY_TOPIC_PREFIX = os.getenv("SHOPPING_APP_NTFY_TOPIC_PREFIX", "shopping-user").strip() or "shopping-user"
 WEB_PUSH_PUBLIC_KEY = os.getenv("SHOPPING_APP_WEB_PUSH_PUBLIC_KEY", os.getenv("VAPID_PUBLIC_KEY", "")).strip()
 NOTIFICATION_PREFERENCE_OPTIONS = (
+    ("all_notifications", "Allow notifications"),
+    ("pantry_keep_history", "Pantry Keep history reminders"),
     ("recipe_import_complete", "Recipe Import Complete"),
     ("recipe_pdf_generated", "Recipe PDF Generated"),
     ("cloudflare_upload_complete", "Cloudflare Upload Complete"),
@@ -195,7 +198,7 @@ DEFAULT_RECIPE_PDF_PREFERENCES = {
 }
 
 DEFAULT_NOTIFICATION_PREFERENCES = {
-    key: key != "budget_alerts" and not key.endswith("_spending")
+    key: key not in {"budget_alerts", "pantry_keep_history"} and not key.endswith("_spending")
     for key, _label in NOTIFICATION_PREFERENCE_OPTIONS
 }
 SUPPORTED_NOTIFICATION_DEVICES = (
@@ -618,7 +621,17 @@ def notifications_enabled(user):
     return bool(notification_topic(user))
 
 
+def alerts_allowed(user):
+    """Account-wide pause is independent of device enrollment and individual topics."""
+    return normalize_notification_preferences((user or {}).get("notification_preferences"))["all_notifications"]
+
+
 def notification_preference_enabled(user, preference_key=""):
+    return alerts_allowed(user) and _push_configured(user, preference_key)
+
+
+def _push_configured(user, preference_key):
+    # Pausing delivery must not restart recurring schedules or change their dates.
     if not notifications_enabled(user):
         return False
 
@@ -688,6 +701,7 @@ def public_user(user):
         "ntfy_deep_link": ntfy_deep_link(ntfy_topic),
         "notifications_enabled": notifications_enabled(user),
         "notification_preferences": notification_preferences,
+        "custom_spending_summaries": custom_schedules.entries(user),
         "custom_spending_schedule": user.get("custom_spending_schedule"),
         "daily_spending_schedule": user.get("daily_spending_schedule"),
         "weekly_spending_schedule": user.get("weekly_spending_schedule"),
@@ -2369,6 +2383,7 @@ def update_notification_settings(
     biweekly_schedule=None,
     daily_schedule=None,
     custom_schedule=None,
+    custom_summary=None,
 ):
     payload = load_users()
     user = find_user_by_id_in_payload(payload, user_id)
@@ -2387,7 +2402,7 @@ def update_notification_settings(
         "semiannual_spending": semiannual_schedule,
         "yearly_spending": yearly_schedule,
     }
-    was_on = {key: notification_preference_enabled(user, key) for key in choices}
+    was_on = {key: _push_configured(user, key) for key in choices}
     if enabled is not None and not isinstance(enabled, bool):
         return {"ok": False, "errors": ["Choose whether to enable notifications."]}
     if preferences is not None:
@@ -2407,11 +2422,29 @@ def update_notification_settings(
         if user["notifications_enabled"]:
             ensure_user_notification_topic_fields(user)
 
+    explicit_legacy = custom_schedule is not None or (preferences and "custom_spending" in preferences)
+    if explicit_legacy and (custom_summary is not None or custom_schedules.FIELD in user):
+        return {"ok": False, "status": 409, "errors": ["Reload Settings to manage individual summaries."]}
+    try:
+        now = datetime.now(timezone.utc)
+        if custom_summary is not None:
+            custom_schedules.change(user, custom_summary, now)
+        if enabled and not was_on["custom_spending"]:
+            for item in user.get(custom_schedules.FIELD, []):
+                if item["enabled"]:
+                    custom_schedules.restart(item, now)
+    except custom_schedules.Conflict as exc:
+        return {"ok": False, "status": 409, "errors": [str(exc)]}
+    except ValueError as exc:
+        return {"ok": False, "errors": [str(exc)]}
+
     for report in summaries.REPORTS:
+        if report is summaries.custom_spending and custom_schedules.FIELD in user:
+            continue
         key = report.PREFERENCE
         selection = choices[key]
         previous = user.get(key + "_schedule") or {}
-        active = notification_preference_enabled(user, key)
+        active = _push_configured(user, key)
         if selection is None:
             if not active or (was_on[key] and previous):
                 continue
@@ -2484,7 +2517,7 @@ def start_device_notification_subscription(user_id, device_type):
 
 
 @_users_registry_write_lock()
-def record_notification_sent(user_id, timestamp=None, *, test=False, summary_sent=None):
+def record_notification_sent(user_id, timestamp=None, *, test=False, summary_sent=None, custom_id=None):
     # Delivery can take several seconds. Record it against the latest account settings.
     payload = load_users()
     user = find_user_by_id_in_payload(payload, user_id)
@@ -2497,7 +2530,11 @@ def record_notification_sent(user_id, timestamp=None, *, test=False, summary_sen
         user["last_test_notification"] = timestamp
     if summary_sent:
         key, delivered = summary_sent
-        schedule = user.get(key + "_schedule")
+        if custom_id:
+            entry = custom_schedules.lookup(user, custom_id)
+            schedule = entry and entry["schedule"]
+        else:
+            schedule = user.get(key + "_schedule")
         if schedule:
             schedule["last_sent"] = max(schedule["last_sent"], delivered)
     user["last_notification_sent"] = timestamp
@@ -2515,6 +2552,7 @@ def send_user_notification(
     priority="",
     *,
     summary_delivery=None,
+    custom_entry=None,
 ):
     payload = load_users()
     user = find_user_by_id_in_payload(payload, user_id)
@@ -2523,9 +2561,11 @@ def send_user_notification(
         return {"ok": False, "error": "User was not found."}
 
     # A summary may have been disabled or rescheduled while its totals were loading.
-    if summary_delivery and (not account_can_sign_in(user)
-                             or user.get(preference_key + "_schedule") != summary_delivery[0]):
-        return {"ok": False, "skipped": True, "reason": "schedule_changed"}
+    if summary_delivery:
+        current = (custom_schedules.lookup(user, custom_entry["id"]) if custom_entry
+                   else user.get(preference_key + "_schedule"))
+        if not account_can_sign_in(user) or current != (custom_entry or summary_delivery[0]):
+            return {"ok": False, "skipped": True, "reason": "schedule_changed"}
     if not notification_preference_enabled(user, preference_key):
         return {"ok": False, "skipped": True, "reason": "notifications_disabled"}
 
@@ -2551,7 +2591,10 @@ def send_user_notification(
         return {"ok": False, "error": "The notification could not be sent."}
 
     if summary_delivery:
-        return {"ok": True, "user": record_notification_sent(user_id, summary_sent=(preference_key, summary_delivery[1]))}
+        recorded = record_notification_sent(
+            user_id, summary_sent=(preference_key, summary_delivery[1]),
+            custom_id=custom_entry["id"] if custom_entry else None)
+        return {"ok": True, "user": recorded}
     return {"ok": True, "user": record_notification_sent(user_id)}
 
 

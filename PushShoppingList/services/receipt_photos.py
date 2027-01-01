@@ -1,0 +1,191 @@
+"""Ordered photos of one checkout. Never deduplicate products across an entire basket."""
+from difflib import SequenceMatcher
+import hashlib
+from pathlib import Path
+import re
+import uuid
+
+from . import pantry_receipts as receipts, pantry_service as pantry, purchase_receipts as purchases
+
+
+_ADDRESS = re.compile(
+    r"^\d{3,6}\s+.+\s(?:rd|road|st|street|ave|avenue|blvd|drive|dr|ln|lane|pike|hwy|highway)\.?$", re.I
+)
+
+
+def _identity(row):
+    code = re.match(r"^\*?(\d{4,14})\s", row["raw_line"])
+    name = receipts.normalized(row["product_name"]).replace(" ", "")
+    return (code[1] if code else "", name, row["quantity"], row.get("line_total"))
+
+
+def _same(a, b):
+    # A missing barcode is common at the edge of a photo. Two different readable
+    # codes or two different prices/quantities cannot safely be reconciled.
+    if a[0] and b[0] and a[0] != b[0]:
+        return False
+    product = (a[0] and a[0] == b[0]) or (a[1] and a[1] == b[1])
+    return product and a[3] is not None and a[2:] == b[2:]
+
+
+def boundary(previous, incoming):
+    """Return indices in the new photo and any reason the join needs human review."""
+    left = list(map(_identity, previous))
+    right = list(map(_identity, incoming))
+    for size in range(min(len(left), len(right)), 0, -1):
+        if not all(left[i-size][1] == right[i][1] or
+                   (right[i][0] and left[i-size][0] == right[i][0]) for i in range(size)):
+            continue
+        conflicts = [i for i in range(size) if not _same(left[i-size], right[i])
+                     or left[i-size][1] != right[i][1]]
+        if conflicts:
+            names = ", ".join(incoming[i]["product_name"] for i in conflicts[:3])
+            return set(range(size)), f"Check {names}. The product details differ between photos."
+        if len({row[1] for row in right[:size]}) >= 2:
+            return set(range(size)), ""
+        return set(range(size)), "The same product appears on both sides. Check how many times it was purchased."
+
+    # OCR can drop a row, split a description or misread a quantity. Suggest
+    # matches only near the boundary, never silently discard these lines.
+    tail, head = left[-12:], right[:12]
+    possible = set()
+    for key in (0, 1):
+        align = SequenceMatcher(None, [a[key] for a in tail], [b[key] for b in head], autojunk=False)
+        for i, j, size in align.get_matching_blocks():
+            if size and j <= 2 and len(tail) - i - size <= 2:
+                possible.update(k for k in range(j, j+size) if head[k][key] and _same(tail[i+k-j], head[k]))
+    if possible:
+        return possible, "Some lines match, but their order or details differ. Check the suggested skips."
+    return set(), "No clear overlap found. Check for repeated lines or a gap between photos."
+
+
+def _assemble(record, omitted):
+    rows = record["photo_rows"]
+    candidates = [row for i, row in enumerate(rows) if i not in omitted]
+    if not candidates:
+        raise ValueError("Keep at least one receipt item.")
+    record["pending_candidates"] = candidates
+    record["candidate_count"] = len(candidates)
+    record["total_item_count"] = sum(row["quantity"] or 1 for row in candidates)
+    record["photo_skips"] = sorted(omitted)
+    record["checkout"]["items"] = [
+        dict(name=row["product_name"], quantity=row["quantity"], raw=row["raw_line"],
+             purchase_price=f'{row["line_total"]:.2f}')
+        for row in candidates if row.get("line_total") is not None
+    ]
+
+
+def _combine(rid, photos, texts, digests):
+    combined = "\n".join(texts)
+    if len(combined) > receipts.TEXT_LIMIT:
+        raise ValueError("The combined receipt exceeds 100,000 characters.")
+    meta, transactions = {}, set()
+    catalog = receipts.stores()
+    for text in texts:
+        lines = [s.strip() for s in text.splitlines() if s.strip()]
+        info = receipts.metadata(text, pantry.receipt_purchase_date(lines), catalog)
+        transaction = purchases.checkout(text).get("transaction_id")
+        if transaction:
+            transactions.add(transaction)
+        for field in ("store_name", "purchase_date", "currency_code", "receipt_total"):
+            if meta.get(field) and info.get(field) and meta[field] != info[field]:
+                raise ValueError("The photos have conflicting receipt details. Check that they show one purchase.")
+        meta.update({key: value for key, value in info.items() if value})
+    if len(transactions) > 1:
+        raise ValueError("The photos show different transaction numbers. Process separate purchases individually.")
+    purchased = meta.setdefault("purchase_date", "")
+    meta.setdefault("store_name", "")
+    checkout = purchases.checkout(combined)
+    checkout["photo_digests"] = digests
+    checkout["file_digest"] = hashlib.sha256("".join(sorted(digests)).encode()).hexdigest()
+    rows, checks, skipped, previous = [], {}, set(), []
+    for page, text in enumerate(texts, 1):
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        # A street number in the header can look like a short product code.
+        products = [line for i, line in enumerate(lines) if i >= 10 or not _ADDRESS.fullmatch(line)]
+        candidates = [dict(candidate, photo_number=page) for row in pantry.receipt_product_rows(products)
+                      if (candidate := pantry.receipt_candidate(**row, purchased_date=purchased))]
+        if not candidates:
+            checks[str(page)] = "No products detected. Check that this photo only shows receipt details."
+            continue
+        if digests[page-1] in digests[:page-1]:
+            # An identical file selected twice is the same photo, even in non-adjacent positions.
+            skipped.update(range(len(rows), len(rows)+len(candidates)))
+        elif previous:
+            overlap, reason = boundary(previous, candidates)
+            skipped.update(len(rows)+i for i in overlap)
+            if reason:
+                checks[str(page)] = reason
+            previous = candidates
+        else:
+            previous = candidates
+        rows.extend(candidates)
+    if not rows:
+        raise ValueError("No purchases detected. Try clearer receipt photos.")
+    record = dict(receipt_id=rid, created_at=pantry.now_iso(), status="pending",
+                  original_filename=f"{len(photos)} receipt photos", stored_path=photos[0]["stored_path"],
+                  photos=photos, photo_rows=rows, photo_checks=checks, checkout=checkout,
+                  text_excerpt=combined[:500], **meta)
+    _assemble(record, skipped)
+    return record
+
+
+def save(uploads):
+    if not 2 <= len(uploads) <= receipts.PHOTO_LIMIT:
+        raise ValueError(f"Choose up to {receipts.PHOTO_LIMIT} photos of one receipt.")
+    rid = uuid.uuid4().hex
+    paths, photos, texts, digests = [], [], [], []
+    total = 0
+    try:
+        for index, upload in enumerate(uploads, 1):
+            filename, data = receipts.clean_upload(upload)
+            suffix = Path(filename).suffix.lower()
+            if suffix not in receipts.IMAGE_FORMATS:
+                raise ValueError("Combine only photos of one receipt. Upload a PDF or text file separately.")
+            total += len(data)
+            if total > receipts.BATCH_LIMIT:
+                raise ValueError("Choose receipt photos totaling up to 40 MB.")
+            pantry.PANTRY_RECEIPT_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+            path = pantry.PANTRY_RECEIPT_UPLOAD_DIR / f"{rid}_{index:02}{suffix}"
+            paths.append(path)
+            path.write_bytes(data)
+            photos.append(dict(stored_path=f"pantry_receipts/{path.name}", filename=filename))
+            digests.append(hashlib.sha256(data).hexdigest())
+        for page, path in enumerate(paths, 1):
+            text = pantry.extract_receipt_text_from_file(path).strip()
+            if not text:
+                raise ValueError(f"Couldn’t read photo {page}. Replace it with a clearer photo and try again.")
+            texts.append(text)
+        record = _combine(rid, photos, texts, digests)
+        pantry.append_receipt_history(record)
+    except Exception:
+        for path in paths:
+            path.unlink(missing_ok=True)
+        raise
+    return dict(receipt_id=rid, record=record, candidates=record["pending_candidates"])
+
+
+def review(record):
+    if not record.get("photo_rows"):
+        return None
+    skipped = set(record["photo_skips"])
+    pages = [dict(number=i, rows=[], check=record["photo_checks"].get(str(i)))
+             for i in range(1, len(record["photos"])+1)]
+    for index, row in enumerate(record["photo_rows"]):
+        pages[row["photo_number"]-1]["rows"].append(dict(
+            index=index, skip=index in skipped, name=row["product_name"], quantity=row["quantity"],
+            price=row.get("line_total_label"), code=_identity(row)[0], raw=row["raw_line"]))
+    return dict(pages=pages, skipped=len(skipped), checks=len(record["photo_checks"]),
+                revision=record.get("photo_revision", "initial"))
+
+
+def resolve(rid, values):
+    """Called under the receipt write lock. Rebuild the evidence before the duplicate check."""
+    history = pantry.load_receipt_history()
+    record = next(r for r in history["receipts"] if r["receipt_id"] == rid)
+    allowed = {str(i) for i in range(len(record["photo_rows"]))}
+    if not set(values) <= allowed:
+        raise ValueError("Check the receipt lines and try again.")
+    _assemble(record, {int(v) for v in values})
+    record.update(photo_checks={}, photo_revision=uuid.uuid4().hex)
+    pantry.save_receipt_history(history)

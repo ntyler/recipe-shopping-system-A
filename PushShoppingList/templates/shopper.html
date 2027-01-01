@@ -1,0 +1,19 @@
+{% import "includes/app_shell_macros.html" as shell %}
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+    <title>Shopping list · AI Pantry</title>
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='images/ai-pantry-logo.svg') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/handoff.css') }}">
+    <script defer src="{{ url_for('static', filename='js/handoff.js') }}"></script>
+</head>
+<body class="ho-shopper">
+    <main class="ho">
+        <header class="ho-brand">{{ shell.brand_mark() }} AI Pantry<div id="ho-messages"></div></header>
+        <div id="ho-live"><p>Opening shopping list…</p></div>
+        <noscript>Enable JavaScript to use this shared list.</noscript>
+    </main>
+</body>
+</html>

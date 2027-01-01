@@ -57,6 +57,9 @@ mimetypes.add_type("image/webp", ".webp")
 
 
 PUBLIC_ENDPOINTS = {
+    "handoff_bp.shopper_page",
+    "handoff_bp.trip_action",
+    "handoff_bp.trip_photo",
     "main_bp.index",
     "main_bp.terms_route",
     "main_bp.privacy_route",
@@ -115,6 +118,7 @@ GUEST_BLOCKED_ENDPOINTS = {
 }
 
 PROTECTED_BLUEPRINTS = {
+    "handoff_bp",
     "assistant_bp",
     "account_bp",
     "main_bp",
@@ -365,6 +369,8 @@ def create_app(config=None):
     app.register_blueprint(main_bp)
     app.register_blueprint(menu_bp)
     app.register_blueprint(pantry_bp)
+    from PushShoppingList.routes.handoff_routes import handoff_bp
+    app.register_blueprint(handoff_bp)
     app.register_blueprint(pdf_bp)
     app.register_blueprint(recipe_bp)
     app.register_blueprint(store_bp)

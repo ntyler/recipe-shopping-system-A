@@ -456,7 +456,9 @@ def _saved_recipe_outputs():
             continue
 
         if isinstance(data, dict):
-            yield normalize_recipe_url_key(data.get("source_url", "")), json_path, data
+            # Menu imports may share a page URL while each dish has its own record.
+            from .recipe_edit_service import recipe_output_identity_key
+            yield recipe_output_identity_key(data), json_path, data
 
 
 def ingredient_key(text):

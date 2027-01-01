@@ -13,6 +13,7 @@ from .openai_usage_service import record_openai_usage
 from .storage_service import active_user_id
 
 TYPE = "food-question"
+VISION_ACTIONS = ("label", "packages", "pantry_label")
 CACHE_SECONDS = 7 * 86400
 PENDING_SECONDS = 900
 TEXT = {"type": "string"}
@@ -93,21 +94,22 @@ def validate(action, result, data):
 
 
 def _model(action):
-    if action in ("label", "packages"):
+    if action in VISION_ACTIONS:
         from .recipe_extract_service import resolve_openai_model
         return resolve_openai_model("vision").model
     return model_value_for_env(knowledge.MODEL)[0]
 
 
-def generate(action, data):
+def generate(action, data, *, trip_photos=None):
     from .recipe_extract_service import build_openai_chat_payload, get_openai_client
     model = _model(action)
-    vision = action in ("label", "packages")
+    vision = action in VISION_ACTIONS
     if vision:
-        from . import food_label_scanner as scanner, package_photos
-        reader = package_photos if action == "packages" else scanner
+        from . import food_label_scanner as scanner, package_photos, pantry_label
+        reader = {"packages": package_photos, "label": scanner, "pantry_label": pantry_label}[action]
         prompt, schema = reader.PROMPT, reader.SCHEMA
-        content = scanner.vision_input(data["photos"])
+        content = (scanner.vision_input(trip_photos, inline=True) if trip_photos is not None
+                   else scanner.vision_input(data["photos"]))
     else:
         prompt, schema = BASE + PROMPTS[action], SCHEMAS[action]
         if action == "translate":
@@ -125,6 +127,8 @@ def generate(action, data):
     raw = response.choices[0].message.content
     if not isinstance(raw, str) or len(raw) > (80000 if vision else 40000):
         raise ValueError()
+    if action == "pantry_label":
+        return pantry_label.validate(json.loads(raw)), model
     if action == "packages":
         return package_photos.validate(json.loads(raw), data["photos"]), model
     if action == "label":

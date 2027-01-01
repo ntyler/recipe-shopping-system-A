@@ -123,16 +123,16 @@ def photo(photo_id):
     return row[0]
 
 
-def vision_input(ids):
+def vision_input(ids, *, inline=False):
     content = []
     for number, key in enumerate(ids, 1):
-        encoded = base64.b64encode(photo(key)).decode("ascii")
+        encoded = base64.b64encode(key if inline else photo(key)).decode("ascii")
         content.extend([dict(type="text", text=f"Photo {number}"),
                         dict(type="image_url", image_url=dict(url="data:image/jpeg;base64," + encoded, detail="high"))])
     return content
 
 
-def submit(body, binding, uploads):
+def submit(body, binding, uploads, *, action="label"):
     specs = body.get("photos")
     if (body.get("consent") is not True or not isinstance(specs, list) or not 1 <= len(specs) <= MAX_PHOTOS
             or uploads is None):
@@ -175,7 +175,7 @@ def submit(body, binding, uploads):
             raise ValueError("Too many temporary label photos. Try again later.")
         db.executemany("INSERT OR REPLACE INTO label_photos VALUES (?,?,?,?)",
                        [(key, binding, time.time(), raw) for key, raw in prepared.items()])
-    return jobs.submit("label", dict(photos=list(prepared)), binding)
+    return jobs.submit(action, dict(photos=list(prepared)), binding)
 
 
 def update_links(db, uid, products):

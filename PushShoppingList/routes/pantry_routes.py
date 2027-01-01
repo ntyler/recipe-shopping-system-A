@@ -7,7 +7,7 @@ from PushShoppingList.services import pantry_cleanup
 from PushShoppingList.services.pantry_service import InventoryConflict
 from flask import redirect
 from flask import request
-from flask import send_file
+from flask import render_template, send_file
 from flask import session
 from flask import url_for
 
@@ -20,7 +20,8 @@ from PushShoppingList.services.pantry_service import delete_pantry_item
 from PushShoppingList.services.pantry_service import delete_pantry_items
 from PushShoppingList.services.pantry_service import move_pantry_items
 from PushShoppingList.services.pantry_service import generate_pantry_item_image
-from PushShoppingList.services import pantry_receipts, purchase_receipts
+from PushShoppingList.services import pantry_receipts, purchase_receipts, receipt_photos
+from PushShoppingList.services.pantry_service import receipt_file_for_record
 from PushShoppingList.services.file_lock_service import workspace_write_lock
 from PushShoppingList.services.pantry_service import load_pantry_inventory, save_pantry_inventory, stage_pantry_item
 from PushShoppingList.services.pantry_service import receipt_review, receipt_history_record, receipt_candidate_lifecycle_dates
@@ -142,7 +143,22 @@ def add_pantry_item_route():
         pantry_message("error", "Ingredient name is required.")
         return redirect(url_for("main_bp.index", _anchor="aiPantryAddItems"))
 
+    scanned = request.form.get("from_label") == "1"
+    fields = {}
+    source = "manual"
+    if scanned:
+        from PushShoppingList.services import pantry_label, storage_service
+        uid = storage_service.active_user_id()
+        if not uid or request.form.get("viewer") != uid:
+            return jsonify(ok=False, error="Refresh to verify your account."), 403
+        try:
+            fields = pantry_label.reviewed_fields(request.form)
+        except ValueError as error:
+            return jsonify(ok=False, error=str(error)), 400
+        source = "photo" if request.form.get("analyzed") == "1" else "barcode" if fields.get("barcode") else "manual"
+
     result = add_or_increment_pantry_item({
+        **fields,
         "ingredient_name": ingredient_name,
         "product_name": request.form.get("product_name", ""),
         "store": request.form.get("store", ""),
@@ -150,8 +166,8 @@ def add_pantry_item_route():
         "quantity": request.form.get("quantity") or 1,
         "unit": request.form.get("unit", ""),
         "store_section": request.form.get("store_section", ""),
-        "source": "manual",
-        "confidence": DEFAULT_CONFIDENCE_BY_SOURCE["manual"],
+        "source": source,
+        "confidence": DEFAULT_CONFIDENCE_BY_SOURCE[source],
         "notes": request.form.get("notes", ""),
         "purchased_date": request.form.get("purchased_date", ""),
         "opened_date": request.form.get("opened_date", ""),
@@ -160,7 +176,7 @@ def add_pantry_item_route():
         "frozen_date": request.form.get("frozen_date", ""),
         "storage_location": request.form.get("storage_location", ""),
         "status": request.form.get("status", ""),
-    }, reference_date=pantry_local_day())
+    }, reference_date=pantry_local_day(), merge_existing=not scanned)
     action = "added" if result.get("created") else "updated"
     pantry_message("success", f"{ingredient_name} {action} in pantry.")
     return redirect(url_for("main_bp.index", _anchor="aiPantryInventory"))
@@ -384,12 +400,17 @@ def receipt_error(message):
 
 @pantry_bp.route("/pantry/receipt/upload", methods=["POST"])
 def upload_receipt_route():
-    if (request.content_length or 0) > pantry_receipts.FILE_LIMIT + 512 * 1024:
-        return receipt_error("Choose a receipt up to 10 MB.")
-    if len(request.files.getlist("receipt_file")) > 1:
-        return receipt_error("Process one receipt at a time.")
+    if (request.content_length or 0) > pantry_receipts.BATCH_LIMIT + 512 * 1024:
+        return receipt_error("Choose receipt photos totaling up to 40 MB.")
+    uploads = [file for file in request.files.getlist("receipt_file") if file.filename]
+    pasted = request.form.get("receipt_text", "")
     try:
-        result = save_receipt_upload(request.files.get("receipt_file"), request.form.get("receipt_text", ""))
+        if len(uploads) > 1:
+            if pasted.strip():
+                return receipt_error("Remove the pasted text to process multiple photos.")
+            result = receipt_photos.save(uploads)
+        else:
+            result = save_receipt_upload(uploads[0] if uploads else None, pasted)
     except ValueError as exc:
         return receipt_error(str(exc))
     if not result["candidates"]:
@@ -400,17 +421,30 @@ def upload_receipt_route():
     if request.headers.get("X-Pantry-Workspace") == "1":
         duplicate = purchase_receipts.duplicate_import(result["record"])
         return jsonify(ok=True, receipt_id=result["receipt_id"], duplicate=duplicate,
-                       message="This receipt has already been imported." if duplicate else message)
+                       message=duplicate["warning"] if duplicate else message)
     pantry_message("success", message)
     return redirect(url_for("main_bp.index", _anchor="aiPantryReceiptReview"))
 
 
 @pantry_bp.route("/pantry/receipts/<receipt_id>/file")
 def view_pantry_receipt_file_route(receipt_id):
-    receipt_path = pantry_receipt_upload_file_path(receipt_id)
+    record = receipt_history_record(receipt_id)
+    photos = record.get("photos") or []
+    part = request.args.get("photo")
+    if photos and part is None:
+        return render_template("pantry_receipt_photos.html", receipt_id=receipt_id, count=len(photos),
+                               store=record.get("store_name"), date=record.get("purchase_date")), {
+                                   "Cache-Control": "private, no-store"}
+    if part is not None:
+        number = request.args.get("photo", type=int)
+        if not number or not 1 <= number <= len(photos):
+            abort(404)
+        receipt_path = receipt_file_for_record(photos[number-1])
+    else:
+        receipt_path = pantry_receipt_upload_file_path(receipt_id)
 
     if not receipt_path:
-        text = receipt_history_record(receipt_id).get("pasted_text")
+        text = record.get("pasted_text")
         if text:
             return text, {"Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff"}
         abort(404)
@@ -419,7 +453,7 @@ def view_pantry_receipt_file_route(receipt_id):
         receipt_path,
         mimetype=mimetypes.guess_type(receipt_path.name)[0] or "application/octet-stream",
         as_attachment=False,
-        download_name=receipt_path.name.removeprefix(receipt_id + "_"),
+        download_name=photos[number-1]["filename"] if part is not None else receipt_path.name.removeprefix(receipt_id + "_"),
         max_age=0,
     )
 
@@ -448,6 +482,21 @@ def commit_receipt():
         pantry_message("success", "Receipt review cancelled.")
         return redirect(url_for("main_bp.index", _anchor="aiPantryUploadReceipt"))
 
+    photos = review.get("photo_review")
+    if photos:
+        if request.form.get("photo_revision", "initial") != photos["revision"]:
+            return receipt_error("The photo review changed. Reopen this receipt before adding items.")
+        if action == "resolve_photos":
+            try:
+                receipt_photos.resolve(review["receipt_id"], request.form.getlist("omit_line"))
+            except ValueError as exc:
+                return receipt_error(str(exc))
+            session["pantry_receipt_review"] = {"receipt_id": review["receipt_id"]}
+            if request.headers.get("X-Pantry-Workspace") == "1":
+                return jsonify(ok=True, receipt_id=review["receipt_id"], message="Review the combined items.")
+            return redirect(url_for("main_bp.index", _anchor="aiPantryReceiptReview"))
+        if photos["checks"]:
+            return receipt_error("Check the photo overlaps before adding items.")
     if action == "all":
         selected_indexes = set(range(len(candidates)))
     else:
@@ -468,7 +517,7 @@ def commit_receipt():
     duplicate = purchase_receipts.duplicate_import(
         receipt_history_record(review["receipt_id"]), inventory=inventory, corrections=metadata)
     if duplicate and request.form.get("duplicate_confirmation") != duplicate["confirmation"]:
-        message = "This receipt has already been imported."
+        message = duplicate["warning"]
         if request.headers.get("X-Pantry-Workspace") == "1":
             return jsonify(ok=False, duplicate=duplicate, error=message), 409
         session["pantry_receipt_review"] = {"receipt_id": review["receipt_id"]}

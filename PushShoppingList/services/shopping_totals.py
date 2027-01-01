@@ -97,7 +97,7 @@ def _attributes(source, detail, product):
         # Standard buy-as hints (e.g. lemons for juice) don't change the
         # measured ingredient. An explicit change in purchase form can.
         default = purchase_mapping_for_item(product)["purchasable_item"]
-        if identity(purchase) != identity(default):
+        if identity(purchase) != identity(default) and identity(purchase) != original:
             detail["purchase"] = purchase
     attributes = ("" if same_product(original, product) else original,
                   key(detail.get("size")), key(detail.get("package_size")), opaque, key(detail.get("purchase")))
@@ -198,6 +198,20 @@ def _originals(sources):
                    "ref": (ref, index) if ref else None}
 
 
+def source_lines(name, sources):
+    """Return displayed line order with private native and component indexes."""
+    seen = set()
+    for index, raw in enumerate(sources):
+        for component, source in enumerate(_originals([raw])):
+            ref = source.get("ref") or source.get("meal_plan_source_id")
+            if ref:
+                token = (ref, key(source.get("item_key") or name))
+                if token in seen:
+                    continue
+                seen.add(token)
+            yield index, component, source
+
+
 def _invalid_measure(part, unit_label):
     """Only flag a conflict when two distinct units are actually present."""
     if not part:
@@ -226,23 +240,21 @@ def _combination_reason(totals):
 
 def summarize(name, sources, *, buckets=None):
     """Combine only compatible measurements and retain every contributing line."""
-    details, parsed, seen = [], [], set()
+    details, parsed = [], []
     sources = list(sources)
     partial = any(s.get("amount_unspecified") for s in sources)
     product = identity(name)
-    for source in _originals(sources):
-        ref = source.get("ref") or source.get("meal_plan_source_id")
-        if ref:
-            token = (ref, key(source.get("item_key") or name))
-            if token in seen:
-                continue
-            seen.add(token)
+    for _, _, source in source_lines(name, sources):
         raw = str(source.get("quantity") or "").strip()
         if not raw and "value" in source:
             raw = f"{source.get('value') or ''} {source.get('unit') or ''}".strip()
         detail = dict(label=source.get("label") or "Unknown source", quantity=raw,
                       ingredient=source.get("ingredient") or name, url=source.get("url") or "")
-        origin = source.get("meal_plan_source_id") or ref
+        if source.get("missing"):
+            detail["missing"] = True
+        if source.get("recovered"):
+            detail["recovered"] = source["recovered"]
+        origin = source.get("meal_plan_source_id") or source.get("ref")
         if isinstance(origin, tuple):
             origin = origin[0]
         if isinstance(origin, str) and origin.startswith(("meal:", "batch:")):
@@ -294,6 +306,9 @@ def summarize(name, sources, *, buckets=None):
             if has_measure or not _countable(detail["ingredient"]):
                 partial = True
                 detail["note"] = "Unit unspecified"
+                from .ingredient_count_service import classify
+                if classify(detail) == "safe":
+                    detail["suggested_unit"] = "each"
                 continue
             unit = "each"
         family, ratio = _UNITS.get(unit, (unit, 1))
@@ -318,6 +333,14 @@ def summarize(name, sources, *, buckets=None):
     result = dict(totals=lines, sources=details, primary=primary)
     if len(totals) > 1 and primary["status"] == "review":
         result["combination"] = _combination_reason(totals)
+        # Different forms require consent. Only offer an exact conversion
+        # within one unit family, and never hide an unknown remainder.
+        families = {family for _, family, _ in totals}
+        if not partial and len(families) == 1:
+            family = next(iter(families))
+            amount = sum(n for n, _ in totals.values())
+            units = [unit for _, group in totals.values() for unit in group]
+            result["combined_quantity"] = _compact(_format(family, amount, units))
     if primary["status"] in ("partial", "review"):
         if any(s.get("amount_unspecified") for s in sources):
             result["missing_demand"] = True
@@ -326,7 +349,7 @@ def summarize(name, sources, *, buckets=None):
         from .shopping_workspace import key as fingerprint
         from .shopping_yields import YIELDS
         # Navigation metadata is not a change to a shopper's previous approval.
-        basis = [{k: v for k, v in s.items() if k not in ("editor", "snapshot")} for s in sources]
+        basis = [{k: v for k, v in s.items() if k not in ("editor", "snapshot", "recovered", "missing")} for s in sources]
         result["quantity_basis"] = fingerprint(name, basis, lines, YIELDS.get(product))
     if len(lines) == 1:
         result["amount"] = lines[0]

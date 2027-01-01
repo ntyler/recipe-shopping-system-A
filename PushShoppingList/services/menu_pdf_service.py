@@ -54,12 +54,15 @@ def render_menu_pdf_html(menu_id):
 def studio_print_document(detail):
     """Run only packaged rendering code. The draft is a Selenium value, never script or HTML."""
     from .menu_studio_service import saved_draft
+    from .menu_identity import dimensions
 
     static = Path(__file__).resolve().parents[1] / "static"
     css = (static / "css/menu-paper.css").read_text(encoding="utf-8")
     script = (static / "js/menu-paper.js").read_text(encoding="utf-8")
     sprig = base64.b64encode((static / "images/studio/sprig.webp").read_bytes()).decode("ascii")
     draft = saved_draft(detail)
+    size = dimensions(draft)
+    css += f"\n@page {{size:{size['width']}in {size['height']}in; margin:0}}"
 
     def prepare(driver):
         driver.execute_script(script)
@@ -69,11 +72,16 @@ def studio_print_document(detail):
         )
         if not count:
             raise ValueError("There are no dishes to print.")
+        driver.execute_async_script("""
+            const done = arguments[0];
+            Promise.all([...document.images].map(img => img.decode().catch(() => null))).then(() => done());
+        """)
 
     html = ('<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0}' +
             css + '</style></head><body>Preparing menu…</body></html>')
     return html, dict(prepare_document=prepare, preserve_source_styles=True, print_options={
         "printBackground": True, "preferCSSPageSize": True, "displayHeaderFooter": False,
+        "paperWidth": size["width"], "paperHeight": size["height"],
         "marginTop": 0, "marginBottom": 0, "marginLeft": 0, "marginRight": 0,
     })
 

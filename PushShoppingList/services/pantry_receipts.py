@@ -16,6 +16,8 @@ from werkzeug.utils import secure_filename
 from PushShoppingList.services.store_settings_service import load_store_settings
 
 FILE_LIMIT = 10 * 1024 * 1024
+PHOTO_LIMIT = 8
+BATCH_LIMIT = 40 * 1024 * 1024
 TEXT_LIMIT = 100000
 HISTORY_LOCK = RLock()
 IMAGE_FORMATS = {
@@ -115,7 +117,8 @@ def merchant(lines, catalog):
         header = re.sub(r"^(?:welcome to|store:|merchant:)\s*", "", line, flags=re.I)
         header = re.split(r"\s+(?:[-–|]\s+|(?:store\s*)?(?:no\.?\s*)?#?\s*\d+\b)|#\d+", header, maxsplit=1, flags=re.I)[0]
         label = normalized(header)
-        if label == "meijer savings":
+        # In the all-caps savings heading OCR can confuse I with T, L or 1.
+        if re.fullmatch(r"me[itl1]jer savings", label):
             label = "meijer"
         if label in names:
             return names[label], catalog[names[label]]
@@ -170,6 +173,7 @@ def summary(record):
     view = {field: record.get(field) for field in fields}
     stored = Path(str(record.get("stored_path") or "")).name
     view["filename"] = record.get("original_filename") or stored.removeprefix(str(record["receipt_id"]) + "_")
+    view["photo_count"] = len(record.get("photos") or [])
     view["has_file"] = bool(stored)
     view["has_text"] = bool(record.get("pasted_text"))
     view["can_resume"] = bool(record.get("pending_candidates") and record.get("status") == "pending")

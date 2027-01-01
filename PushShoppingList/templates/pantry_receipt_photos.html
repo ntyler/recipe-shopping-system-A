@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ store or "Receipt" }} · {{ count }} photos · AI Pantry</title>
+    <style>
+        :root { color-scheme: light dark; font: 16px/1.5 system-ui,sans-serif; }
+        body { max-width: 52rem; margin: auto; padding: 1rem; }
+        h1 { margin: 0; font-size: 1.4rem; }
+        p { margin: .3rem 0 1rem; }
+        figure { margin: 1rem 0 2rem; }
+        figcaption { display: flex; justify-content: space-between; margin-bottom: .5rem; }
+        img { display: block; max-width: 100%; margin: auto; }
+    </style>
+</head>
+<body>
+    <h1>{{ store or "Receipt" }}</h1>
+    <p>{% if date %}{{ date }} · {% endif %}{{ count }} receipt photos</p>
+    {% for number in range(1, count+1) %}
+    {% set url = url_for('pantry_bp.view_pantry_receipt_file_route', receipt_id=receipt_id, photo=number) %}
+    <figure>
+        <figcaption><strong>Photo {{ number }} of {{ count }}</strong><a href="{{ url }}">Open original</a></figcaption>
+        <a href="{{ url }}"><img loading="lazy" src="{{ url }}" alt="Receipt photo {{ number }}"></a>
+    </figure>
+    {% endfor %}
+</body>
+</html>

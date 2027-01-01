@@ -234,6 +234,7 @@
                         ${item.rule_warning?`<small class="pp-warning">${escape(item.rule_warning)}</small>`:""}</span>
                         </div>`;
                 const heading = `<button type="button" data-shopping-list-back>← All saved lists</button><h4>${escape(s.list.name)}</h4>
+                    ${window.aiPantryHandoff ? `<button type="button" class="shop-primary" data-handoff-list="${escape(s.list.id)}">Send to shopper</button>` : ''}
                     <button type="button" data-shop="edit-list" data-list="${escape(s.list.id)}">Edit list</button>`;
                 if (window.ShoppingTotals) {
                     root.innerHTML = heading + (window.ShoppingSelection?.startButton || '');

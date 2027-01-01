@@ -138,13 +138,17 @@ def _basket(rows):
     return Counter((_name(row), str(row.get("quantity") or ""), _cents(row.get("purchase_price"))) for row in rows)
 
 
-def _confidence(source, target):
+def _conflicting_checkout(source, target):
     for field in ("transaction_id", "currency"):
         a, b = (str(group.get(field) or "").strip().upper() for group in (source, target))
         if a and b and a != b:
-            return ""
+            return True
     a, b = _cents(source.get("total")), _cents(target.get("total"))
-    if a is not None and b is not None and a != b:
+    return a is not None and b is not None and a != b
+
+
+def _confidence(source, target):
+    if _conflicting_checkout(source, target):
         return ""
     if source.get("_digest") and source["_digest"] == target.get("_digest"):
         return "Identical receipt files"
@@ -174,21 +178,66 @@ def _checkout_group(info, facts):
                 transaction_id=facts.get("transaction_id"), lines=facts.get("items", []))
 
 
-def _same_checkout(info, facts, prior, previous):
-    store = pantry_receipts.normalized(info.get("store_name") or "")
-    day = info.get("purchase_date")
-    return bool(store and day and day == prior.get("purchase_date")
-                and store == pantry_receipts.normalized(prior.get("store_name") or "")
-                and _confidence(_checkout_group(info, facts), _checkout_group(prior, previous)))
+def _priced_products(rows):
+    """OCR can split words, confuse letters with digits or miss a quantity."""
+    products = Counter()
+    for row in rows:
+        name = _name(row).replace(" ", "")
+        # Only fold digits embedded in words, preserving product and size numbers.
+        name = re.sub(r"(?<=[a-z])0(?=[a-z])", "o", name)
+        name = re.sub(r"(?<=[a-z])1(?=[a-z])", "i", name)
+        price = _cents(row.get("purchase_price"))
+        if name and price:
+            products[name, price] += 1
+    return products
+
+
+def _possible_overlap(left, right):
+    """A partial basket can prompt a review, never an automatic history merge."""
+    if not _cents(left["total"]) or not _cents(right["total"]) or _conflicting_checkout(left, right):
+        return 0
+    a, b = _priced_products(left["lines"]), _priced_products(right["lines"])
+    common = a & b  # Match each line at most once, regardless of scan order.
+    count = sum(common.values())
+    if count * 5 < 3 * max(sum(a.values()), sum(b.values())):
+        return 0
+    # Multiple copies of one familiar product aren't independent evidence.
+    if len({name for name, _ in common}) < 2:
+        return 0
+    return count
 
 
 def _match_import(info, facts, prior, previous, corrections=None):
     if any(facts.get(field) and facts[field] == previous.get(field)
            for field in ("file_digest", "text_digest")):
-        return "exact"
-    if _same_checkout(info, facts, prior, previous) or (
-            corrections and _same_checkout(corrections, facts, prior, previous)):
-        return "checkout"
+        return "exact", 0
+    # An individual crop often has no date or total. Still recognize the saved original.
+    images = set(facts.get("photo_digests", []))
+    originals = set(previous.get("photo_digests", []))
+    if images or originals:
+        if facts.get("file_digest"):
+            images.add(facts["file_digest"])
+        if previous.get("file_digest"):
+            originals.add(previous["file_digest"])
+        if images & originals:
+            return "photo", 0
+    store = pantry_receipts.normalized(prior.get("store_name") or "")
+    day = prior.get("purchase_date")
+    if not store or not day:
+        return None
+    original = _checkout_group(prior, previous)
+    overlap = 0
+    for current in (info, corrections):
+        if not current or current.get("purchase_date") != day:
+            continue
+        if pantry_receipts.normalized(current.get("store_name") or "") != store:
+            continue
+        candidate = _checkout_group(current, facts)
+        if _confidence(candidate, original):
+            return "checkout", 0
+        overlap = max(overlap, _possible_overlap(candidate, original))
+    if overlap:
+        return "possible", overlap
     return None
 
 
@@ -197,6 +246,9 @@ def shopping_receipts(records, inventory):
     offered = []
     for record in records:
         if record.get("status") != "pending" or not record.get("pending_candidates"):
+            continue
+        # A multi-photo review can change row indices. Only commit it in receipt review.
+        if record.get("photos"):
             continue
         if duplicate_import(record, records=records, inventory=inventory):
             continue
@@ -243,16 +295,21 @@ def duplicate_import(record, *, records=None, inventory=None, corrections=None):
         match = _match_import(info, facts, prior, _import_evidence(other), corrections)
         if not match:
             continue
-        # Prefer the visible original over an attached receipt or a possible re-scan.
-        priority = (match != "exact", not completed, bool(other.get("linked_purchase_group")))
-        matches.append((priority, group, prior, count))
+        # Prefer a confirmed match, then the closest basket and its visible original.
+        kind, overlap = match
+        priority = (("exact", "checkout", "photo", "possible").index(kind), -overlap,
+                    not completed, bool(other.get("linked_purchase_group")))
+        matches.append((priority, group, prior, count, kind, overlap))
     if not matches:
         return None
-    _, group, prior, count = min(matches, key=lambda row: row[0])
+    _, group, prior, count, kind, overlap = min(matches, key=lambda row: row[0])
     # Consent belongs to this review and this set of prior imports. A second tab
     # importing another copy invalidates an earlier confirmation.
-    confirmation = key("repeat-receipt", rid, sorted((g, n) for _, g, _, n in matches))
+    confirmation = key("repeat-receipt", rid, sorted((g, n) for _, g, _, n, _, _ in matches))
+    warning = ("Possible duplicate receipt detected" if kind in ("possible", "photo")
+               else "This receipt has already been imported.")
     return dict(purchase=group, confirmation=confirmation, added_count=count,
+                kind=kind, matching_lines=overlap, warning=warning,
                 store_name=prior.get("store_name"), purchase_date=prior.get("purchase_date"),
                 receipt_total=prior.get("receipt_total"), currency_code=prior.get("currency_code"))
 

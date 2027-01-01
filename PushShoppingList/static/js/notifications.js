@@ -88,7 +88,7 @@
         link.href = (page ? "" : home) + "#" + target;
         if (event.category && event.category!=="support") {
             row.dataset.kind = event.category;
-            const symbol = {meal:"meal", price:"price", budget:"shopping-cart", scan:"camera", pdf:"document", import:"document"}[event.category];
+            const symbol = {meal:"meal", price:"price", budget:"shopping-cart", pantry:"pantry", scan:"camera", pdf:"document", import:"document"}[event.category];
             const svg = icons?.querySelector('[data-icon="'+symbol+'"] svg');
             if (svg) row.querySelector(".notice-symbol").replaceChildren(svg.cloneNode(true));
             row.querySelector("[data-notice-source]").textContent = event.reference;
@@ -124,12 +124,19 @@
                     close();
                     location.assign(link.href);
                 });
-            } else if (event.category === 'budget') {
-                row.dataset.level = event.level;
-                const path = document.querySelector('[data-purchase-history-link]')?.pathname || '/purchase-history';
-                link.href = path+'?'+new URLSearchParams({
-                    view:'spending',month:event.month,currency:event.currency,budget:event.budget
-                });
+            } else if (event.category === 'budget' || event.category === 'pantry') {
+                if (event.category === 'pantry') {
+                    const deadline = new Date(event.expires_at * 1000);
+                    row.querySelector(".notice-subject").textContent += " " + deadline.toLocaleString(undefined,
+                        {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}) + ".";
+                    link.href = (document.body.dataset.appPantryPath || "/pantry") + "?keep_history=1#aiPantryExpired";
+                } else {
+                    row.dataset.level = event.level;
+                    const path = document.querySelector('[data-purchase-history-link]')?.pathname || '/purchase-history';
+                    link.href = path+'?'+new URLSearchParams({
+                        view:'spending',month:event.month,currency:event.currency,budget:event.budget
+                    });
+                }
                 link.addEventListener('click', async e=>{
                     if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.defaultPrevented) return;
                     e.preventDefault();
@@ -260,7 +267,8 @@
         if (!rows.length) {
             const empty = document.createElement("p");
             empty.className = "notice-empty";
-            empty.textContent = box === center && search.value.trim() ? "No notifications match your search."
+            empty.textContent = snapshot.notifications_paused ? "Notifications are paused in Settings."
+                : box === center && search.value.trim() ? "No notifications match your search."
                 : (box===menu?drawerFilter:state) === "unread" && !snapshot.unread_count ? "You’re all caught up."
                 : !snapshot.total ? "No notifications yet."
                 : "No notifications match these filters.";
@@ -292,11 +300,36 @@
         }
     }
 
+    function visibleScans() {
+        return snapshot?.notifications_paused || snapshot?.preferences?.some(p => p.key === "scan" && !p.enabled)
+            ? [] : scanEvents;
+    }
+
+    function updateInboxSettings(data) {
+        const prefs = data.preferences;
+        const keep = prefs?.find(p => p.key === "pantry_keep_history");
+        document.documentElement.toggleAttribute("data-keep-reminders-muted", keep?.enabled === false);
+        const summary = document.querySelector("[data-inbox-summary]");
+        if (summary && prefs) {
+            const text = prefs.filter(p => p.enabled).length + " of " + prefs.length + " alerts selected. " +
+                (data.notifications_paused ? "Delivery paused." :
+                keep?.enabled ? "Pantry Undo & Redo reminders are on." : "Pantry Undo & Redo reminders are off.");
+            if (summary.textContent !== text) summary.textContent = text;
+        }
+    }
+
     function render(data) {
         snapshot = data;
+        updateInboxSettings(data);
+        const muteTrips = !!data.notifications_paused || !!data.preferences?.some(pref => pref.key === "handoff" && !pref.enabled);
+        if (document.documentElement.hasAttribute("data-handoff-muted") !== muteTrips) {
+            document.documentElement.toggleAttribute("data-handoff-muted", muteTrips);
+            document.dispatchEvent(new Event("notifications:handoff"));
+        }
         document.documentElement.toggleAttribute("data-budget-alerts-muted", !!data.budget_alerts_muted);
         scanEvents = scanEvents.filter(e=>e.expires*1000>Date.now());
-        const count = data.unread_count + scanEvents.filter(e=>e.unread).length;
+        const scans = visibleScans();
+        const count = data.unread_count + scans.filter(e=>e.unread).length;
         badge.textContent = count > 99 ? "99+" : String(count);
         badge.hidden = count === 0;
         menu.querySelector("[data-notice-unread]").textContent = count ? count + " unread" : "";
@@ -307,7 +340,7 @@
             if (!count && document.activeElement === all) (box === menu ? bell : search).focus();
             all.hidden = !count;
         }
-        const events = [...scanEvents,...(data.drawer || data.recent)].sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
+        const events = [...scans,...(data.drawer || data.recent)].sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
         showList(menu, events.filter(e=>drawerFilter==="all" || e.unread));
         if (center) {
             page.querySelector("[data-notice-count]").textContent = count;
@@ -368,7 +401,7 @@
     function clearSession() {
         scanEvents = [];
         render({recent:[], items:[], unread_count:0, matches:0, unread_tickets:{mine:{},admin:{}}, views:[]});
-        page?.querySelector("#noticePreferences")?.close();
+        document.getElementById("noticePreferences")?.close();
         snapshot = null;
         showError("Sign in again to view notifications.");
     }
@@ -442,6 +475,8 @@
 
     function bindPreferences() {
         const dialog = page.querySelector("#noticePreferences");
+        // Share the same role-scoped choices even while the inbox page is hidden.
+        document.body.append(dialog);
         const open = page.querySelector("[data-notice-preferences]");
         const form = dialog.querySelector("form");
         const error = dialog.querySelector('[role="alert"]');
@@ -450,8 +485,13 @@
         const description = confirmation.textContent;
         let initial;
         let confirmationTimer;
-        open.addEventListener("click", () => {
-            if (!snapshot?.preferences) return;
+        async function showPreferences() {
+            if (!snapshot?.preferences) await refresh();
+            if (!snapshot?.preferences) {
+                const summary = document.querySelector("[data-inbox-summary]");
+                if (summary) summary.textContent = "Couldn’t load inbox choices. Try again.";
+                return;
+            }
             initial = snapshot.preferences;
             clearTimeout(confirmationTimer);
             confirmation.textContent = description;
@@ -475,6 +515,10 @@
                 }
             }
             dialog.showModal();
+        }
+        open.addEventListener("click", showPreferences);
+        document.addEventListener("click", event => {
+            if (event.target.closest("[data-inbox-settings]")) showPreferences();
         });
         form.querySelector("[data-notice-defaults]").addEventListener("click", () => {
             for (const input of form.querySelectorAll("input")) input.checked = true;
@@ -502,6 +546,7 @@
                 for (const pref of snapshot?.preferences || []) {
                     if (pref.key in patch) pref.enabled = patch[pref.key];
                 }
+                if (snapshot) updateInboxSettings(snapshot);
                 dialog.close();
                 confirmation.textContent = "Notification preferences saved.";
                 confirmationTimer = setTimeout(() => { confirmation.textContent = description; }, 4000);
@@ -516,7 +561,7 @@
     for (const box of boxes) {
         box.addEventListener("click", event => {
             const button = event.target.closest("button");
-            if (button?.hasAttribute("data-notice-all")) acknowledge([...(snapshot?.unread_ids||[]),...scanEvents.filter(e=>e.unread).map(e=>e.id)]);
+            if (button?.hasAttribute("data-notice-all")) acknowledge([...(snapshot?.unread_ids||[]),...visibleScans().filter(e=>e.unread).map(e=>e.id)]);
             if (button?.dataset.noticeRead) acknowledge([button.dataset.noticeRead]);
             if (event.target.closest("a") && !event.defaultPrevented) close();
         });
@@ -541,7 +586,7 @@
         category.addEventListener("change", () => { limit = pageSize; refresh(); });
         more.addEventListener("click", () => { limit += pageSize; refresh(); });
         new MutationObserver(() => {
-            if (page.hidden) page.querySelector("#noticePreferences").close();
+            if (page.hidden) document.getElementById("noticePreferences").close();
             else refresh();
         })
             .observe(page, {attributes:true, attributeFilter:["hidden"]});

@@ -54,6 +54,26 @@ def test_notification_changes_are_partial_and_account_scoped(rules_app):
     assert guest.get(url, headers={"Accept": "application/json"}).status_code in (401, 403)
 
 
+def test_global_pause_keeps_individual_choices_and_schedules(rules_app):
+    first, second = signed_in(rules_app), signed_in(rules_app)
+    url = "/account/notifications?viewer_user_id=user-a"
+    settings = first.post(url, json={
+        "enabled": True, "preferences": {"pantry_keep_history": True, "weekly_spending": True},
+        "weekly_spending_schedule": {"weekday": 6, "hour": 17, "timezone": "America/New_York"},
+    }).json["user"]
+    schedule = settings["weekly_spending_schedule"]
+    assert schedule and first.post(url, json={"preferences": {"all_notifications": False}}).status_code == 200
+    assert second.get("/api/notifications").json["notifications_paused"]
+    assert not signed_in(rules_app, "user-b").get("/api/notifications").json["notifications_paused"]
+    paused = second.get(url).json["user"]
+    assert paused["notification_preferences"]["pantry_keep_history"] and paused["notifications_enabled"]
+    assert not accounts.notification_preference_enabled(paused, "weekly_spending")
+    resumed = second.post(url, json={"preferences": {"all_notifications": True}}).json["user"]
+    assert resumed["weekly_spending_schedule"] == schedule
+    assert accounts.notification_preference_enabled(resumed, "weekly_spending")
+    assert accounts.notification_preference_enabled(resumed, "pantry_keep_history")
+
+
 def test_notification_sync_between_browsers(rules_app, monkeypatch, firebase_web_config_stub):
     monkeypatch.setenv("OPENAI_API_KEY", "")
     monkeypatch.setattr(accounts, "WEB_PUSH_PUBLIC_KEY", "AQID")

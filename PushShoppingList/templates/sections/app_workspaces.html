@@ -137,6 +137,12 @@
             {% endif %}
         </div>
         <div class="app-page-actions">
+            {% if current_user and not is_guest_demo|default(false) %}
+            <button type="button" class="app-page-primary-action ho-send" data-handoff-list="current">
+                <svg class="app-icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3 3 10l8 3 3 8 7-18M11 13 21 3"/></svg>
+                <span>Send to shopper</span>
+            </button>
+            {% endif %}
             <button type="button" class="app-page-primary-action" data-shop="edit-list" data-list="current" aria-controls="shopCart">
                 {{ shell.svg_icon("edit") }}<span>Edit list</span>
             </button>
@@ -147,6 +153,7 @@
         </div>
     </div>
 
+    <div id="ho-live" class="ho" hidden></div>
     <div class="sl-actions">
         <div class="app-page-tabs" aria-label="Shopping list collection">
             <span class="app-page-tab-label is-active">Current List <span data-shopping-count>{{ shopping_count }}</span></span>
@@ -1073,7 +1080,7 @@
             <header>
                 <h3 id="noticePreferencesTitle">Notification Preferences</h3>
                 <button type="button" data-notice-cancel aria-label="Close notification preferences">{{ shell.svg_icon("x") }}</button>
-                <p id="noticePreferencesHelp">Choose which new updates appear in your inbox and on the bell. Your history and push settings stay the same.</p>
+                <p id="noticePreferencesHelp">Choose alerts for the bell and inbox. Muting Pantry Undo &amp; Redo or budget alerts also pauses their phone reminders.</p>
             </header>
             <div class="notice-settings-body">
                 <fieldset data-notice-group="mine"><legend>My notifications</legend></fieldset>

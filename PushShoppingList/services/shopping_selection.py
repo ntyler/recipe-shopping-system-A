@@ -77,14 +77,18 @@ def _parts(row, raw, record):
         if uid in seen:
             continue
         seen.add(uid)
+        missing = source.get("missing") and not source.get("quantity")
         manual = bool(source.get("addition") or source.get("manual") or
-                      not (origin or source.get("url") or source.get("ref")))
+                      not (missing or origin or source.get("url") or source.get("ref")))
         if current and totals.key(member) not in members and len(members) == 1:
             member = row["name"]
         yield dict(id=uid, member=totals.key(member) if current else name,
                    item=item["id"] if item else None, origin=origin, manual=manual,
                    **({"recipe_extra": True} if source.get("recipe_extra") else {}),
-                   label="Added by you" if manual else source.get("label") or "Recipe",
+                   **({"missing": True} if missing else {}),
+                   **({"recovered": True} if source.get("recovered") else {}),
+                   label=("Source unknown" if missing else "Standalone item" if source.get("addition", {}).get("standalone")
+                          else "Added by you" if manual else source.get("label") or "Recipe"),
                    url=source.get("url", ""), quantity=_amount(source),
                    checked=record.get("source_checks", {}).get(uid,
                            record.get("checked", {}).get(item["id"], False) if item else False))
@@ -384,7 +388,7 @@ def _save_recipe_edits(before, after, doc, index, updates, label):
                              dict(recipe_cart_edit=True, changes=list(history._changes(before, after))))
 
 
-def _add_ingredient(body, key, info, matched, targets, record, after, *, factor=1):
+def _add_ingredient(body, key, info, matched, targets, record, after, *, factor=1, repair_member=None):
     """Attach shopping demand to the recipe, without creating another serving or meal."""
     name = _entry(dict(name=body.get("name")))["name"]
     identity = totals.identity(name)
@@ -402,7 +406,7 @@ def _add_ingredient(body, key, info, matched, targets, record, after, *, factor=
     existing = next((row for row in targets.values() if not row.get("id")
                      and totals.identity(row["name"]) == identity), None)
     if existing:
-        name = existing["name"]
+        name = repair_member or existing["name"]
     section = existing.get("section") if existing else sections.classify([name])[name]["section"]
     item = dict(id=shop.key("recipe-item", key, identity), name=name, quantity=quantity, section=section)
     if not existing:
@@ -773,6 +777,11 @@ def execute(body, user):
             raise shop.Changed("Reopen your shopping list.")
         record = records[list_id]
         snapshot, targets, offers = _snapshot(list_id, record, before, user)
+        if body["action"] in ("repair_index", "repair_apply"):
+            if list_id != "current":
+                raise ValueError("Recipe link repair is only available on the current list.")
+            from . import shopping_link_repair
+            return shopping_link_repair.execute(body, snapshot, targets, offers, record, doc, before, after)
         if body["action"] == "selection_index":
             return snapshot
         if snapshot["version"] != body.get("version"):

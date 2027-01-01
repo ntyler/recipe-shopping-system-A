@@ -256,8 +256,10 @@ def test_sidebar_import_targets_keep_existing_active_state_and_barcode_behavior(
     assert ".app-sidebar-collapsed .app-nav-text," in css
     assert ".app-sidebar-collapsed .app-sidebar-promo-action-icon" in css
     assert "overflow-y: auto;" in css
-    assert navigation.count('data-tooltip=') == 16
-    assert navigation.count('aria-label=') == 16
+    # Include the signed-in Purchase History link and Account menu trigger.
+    assert navigation.count('data-tooltip=') == 18
+    assert navigation.count('aria-label=') == 18
+    assert 'data-shop="account" aria-label="Account"' in navigation
     assert 'data-app-page-aliases="recipeUrlsPage importDocumentPage scanRecipePage generateImagePage menuUrlPage menuDocumentPage"' in navigation
     assert 'data-app-mobile-nav-toggle' in mobile_navigation
     assert 'data-app-mobile-nav-drawer' in mobile_navigation
@@ -472,7 +474,9 @@ def test_header_profile_control_renders_accessible_grouped_dropdown_and_interact
     assert "const HEADER_PROFILE_MENU_OPEN_DELAY_MS = 175;" in script
     assert "const HEADER_PROFILE_MENU_CLOSE_DELAY_MS = 200;" in script
     assert "function bindHeaderProfileMenus()" in script
-    assert 'menu.addEventListener("pointerenter"' in script
+    assert 'menu.addEventListener("pointermove"' in script
+    assert "(!event.movementX && !event.movementY)" in script
+    assert "scheduleHeaderProfileMenuOpen(menu);" in script
     assert 'menu.addEventListener("pointerleave"' in script
     assert 'event.target.closest("[data-profile-menu]")' in script
     assert 'closeHeaderProfileMenu(openMenu, { focusTrigger: true });' in script

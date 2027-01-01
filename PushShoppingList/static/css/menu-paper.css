@@ -1,4 +1,7 @@
-/* Letter, 96 CSS pixels per inch. Preview scales the completed sheet as one unit. */
+/* The preview and print document share the same 96 CSS pixels per inch. */
+.mp-page { overflow:hidden; flex:none; box-shadow:0 6px 28px #0007; }
+#msSheets .mp-page { contain:layout size; }
+.mp-page[hidden] { display:none!important; }
 .mp-sheet, .mp-sheet * { box-sizing:border-box; }
 .mp-sheet {
     --face: Georgia,"Times New Roman",serif;
@@ -8,12 +11,12 @@
     --gap: 22px;
     --section: 23px;
     --rail: 23px;
-    width:816px; height:1056px; flex:none; padding:54px 70px 70px;
+    transform-origin:0 0; flex:none; padding:54px 70px 70px;
     display:flex; flex-direction:column; position:relative; isolation:isolate;
     color:var(--ink); background:var(--paper); overflow-wrap:anywhere;
     font:normal 18px/1.3 var(--face); letter-spacing:normal;
     print-color-adjust:exact; -webkit-print-color-adjust:exact;
-    box-shadow:0 6px 28px #0007; text-align:left;
+    text-align:left;
 }
 .mp-sheet::before,.mp-sheet::after {
     content:""; position:absolute; inset:var(--rail); border:2px solid var(--gold); pointer-events:none;
@@ -74,8 +77,37 @@
 .mp-sheet .mp-small { --item:16px; --desc:13px; }
 .mp-foot { display:flex; position:absolute; inset:auto 70px 40px; color:var(--gold); font:14px var(--body); }
 .mp-foot span:last-child { margin-left:auto; }
+.mp-triple .mp-columns { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.mp-sheet .mp-columns.mp-across { grid-template-columns:minmax(0,1fr); }
+.mp-grid { display:grid; flex:none; gap:30px; align-items:stretch; }
+.mp-grid + .mp-grid { margin-top:var(--gap); }
+.mp-sheet .mp-grid .mp-dish {
+    margin:0; display:flex; flex-direction:column; justify-content:flex-start; align-items:stretch; gap:0;
+}
+.mp-sheet[data-theme=source] { padding:36px 44px 58px; }
+.mp-sheet[data-border=none]::before,.mp-sheet:is([data-border=none],[data-border=single])::after { content:none; }
+.mp-sheet[data-border=none]:has(.mp-banner) { padding-top:0; }
+.mp-banner { display:grid; place-items:center; position:relative; flex:none; margin-bottom:20px; overflow:hidden; }
+[data-border=none] .mp-banner { margin-inline:-44px; }
+.mp-banner img { position:absolute; inset:0; object-fit:cover; object-position:50% 23%; width:100%; height:100%; }
+.mp-banner span { position:relative; color:white; font:normal 38px/1.1 var(--face); text-shadow:0 1px 10px #000a; text-align:center; }
+.mp-identity { display:flex; gap:18px; align-items:center; flex:none; margin-bottom:24px; }
+.mp-wordmark { flex:1; min-width:0; }
+.mp-logo { width:30%; object-fit:contain; }
+.mp-service { font:normal 20px var(--body); margin-top:6px; }
+[data-theme=source] .mp-section { font-weight:400; letter-spacing:normal; text-align:left; }
+[data-uppercase=false] .mp-section { text-transform:none; }
+[data-theme=source] .mp-section::before,[data-theme=source]:not([data-section=rule]) .mp-section::after { content:none; }
+[data-section=center] .mp-section { text-align:center; justify-content:center; }
+[data-section=band] .mp-section { background:var(--gold); color:var(--paper); padding:.2em .5em; }
+.mp-sheet[data-theme=source] .mp-dish { font-family:var(--body); line-height:1.4; }
+[data-bold=true] .mp-dish-name { font-weight:bold; }
+[data-separators=true] .mp-dish { border-bottom:1px solid color-mix(in srgb,var(--ink) 13%,transparent); padding-bottom:calc(var(--gap)*.65); }
+[data-price=dots] .mp-heading:has(.mp-price)::after { content:""; order:1; flex:1; align-self:baseline; border-bottom:1px dotted currentColor; opacity:.6; }
+[data-price=dots] .mp-price { order:2; }
+[data-price=inline] .mp-heading { justify-content:flex-start; }
+[data-theme=source] .mp-foot { inset:auto 44px 30px; color:var(--ink); font-size:12px; }
 @media print {
-    @page { size:letter portrait; margin:0; }
-    .mp-sheet { box-shadow:none; break-after:page; break-inside:avoid; }
-    .mp-sheet:last-child { break-after:auto; }
+    .mp-page { box-shadow:none; break-after:page; break-inside:avoid; }
+    .mp-page:last-child { break-after:auto; }
 }

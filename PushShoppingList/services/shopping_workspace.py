@@ -233,7 +233,7 @@ def history(inventory=None, *, include_recipes=True):
                             date=info.get("purchase_date") or str(info.get("created_at") or "")[:10],
                             name=info.get("store_name") or "Receipt", store=info.get("store_name") or "", lines=lines,
                             incomplete=len(lines)<int(info.get("added_count") or 0),
-                            receipt=rid if info["has_file"] else None,
+                            receipt=rid if info["has_file"] else None, photo_count=info.get("photo_count", 0),
                             file_type=info["filename"].rpartition(".")[-1].lower() if info["has_file"] else "",
                             linked_to=receipt.get("linked_purchase_group", ""),
                             text=receipt.get("pasted_text","") if info["has_text"] else "",
@@ -358,7 +358,7 @@ def include_current_amounts(rows, *, document=None, editing=False, only=None, in
         if len(row.get("members", [])) > 1 or not sources:
             for name in row.get("members", [row["name"]]):
                 if products.normalize_item_key(name) not in covered:
-                    sources.append(dict(ingredient=name, quantity=""))
+                    sources.append(dict(ingredient=name, quantity="", missing=True))
         elif any(s.get("manual") for s in sources):
             sources = [s for s in sources if s.get("manual") or s.get("meal_plan_source_id")]
         if edits:

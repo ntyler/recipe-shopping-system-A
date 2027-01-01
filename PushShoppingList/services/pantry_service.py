@@ -405,6 +405,7 @@ def normalize_pantry_item(item):
     product_name = str(item.get("product_name") or "").strip()
     category = str(item.get("category") or "").strip()
     normalized_name = normalize_ingredient_name(item.get("normalized_name") or ingredient_name)
+    printed_type = item.get("expiration_date_type")
     opened_date = normalize_date_value(item.get("opened_date"))
     frozen_date = normalize_date_value(item.get("frozen_date"))
     storage_location = clean_storage_location(item.get("storage_location"))
@@ -436,6 +437,8 @@ def normalize_pantry_item(item):
         "purchased_date": normalize_date_value(item.get("purchased_date")),
         "opened_date": opened_date,
         "expiration_date": normalize_date_value(item.get("expiration_date")),
+        **({"expiration_date_type": printed_type} if item.get("expiration_date") and
+           printed_type in ("use_by", "best_by", "expires") else {}),
         "freeze_by_date": normalize_date_value(item.get("freeze_by_date")),
         "frozen_date": frozen_date,
         "storage_location": storage_location,
@@ -978,7 +981,11 @@ def prepare_pantry_item_for_add(item, reference_date=None):
         prepared["purchased_date"] = reference
     if prepared.get("opened_date") and not prepared.get("status"):
         prepared["status"] = "opened"
-    return apply_lifecycle_suggestions(prepared, reference_date=reference)
+    suggested = apply_lifecycle_suggestions(prepared, reference_date=reference)
+    # Skipping a package date is explicit. Don't turn a shelf-life estimate into a printed date.
+    if prepared.get("skip_expiration_estimate") and not prepared.get("expiration_date"):
+        suggested["expiration_date"] = ""
+    return suggested
 
 
 def add_or_increment_pantry_item(item, user_id=None, guest_session_id=None, reference_date=None, merge_existing=True):
@@ -1630,6 +1637,10 @@ def frozen_best_by_label(item):
     return f"Best frozen until {best_by_label}" if best_by_label else ""
 
 
+def pantry_date_label(item):
+    return {"best_by": "Best by", "expires": "Expires"}.get(item.get("expiration_date_type"), "Use by")
+
+
 def pantry_target_dates(item):
     targets = []
     if item.get("freeze_by_date") and item.get("status") != "frozen":
@@ -1643,7 +1654,7 @@ def pantry_target_dates(item):
         targets.append({
             "field": "expiration_date",
             "date": item.get("expiration_date"),
-            "label": "Use by",
+            "label": pantry_date_label(item),
             "action": "use",
         })
     if len(targets) < 2:
@@ -1670,7 +1681,7 @@ def pantry_freeze_deadline(item):
             "field": "expiration_date",
             "date": use_by,
             "value": item.get("expiration_date", ""),
-            "label": "Use by",
+            "label": pantry_date_label(item),
         }
 
     return {}
@@ -1759,7 +1770,7 @@ def pantry_item_lifecycle_status(item, reference_date=None):
         urgency = "soon"
         rank = 4
     elif days_until < 0:
-        label = "Past use-by"
+        label = {"Best by": "Past best-by", "Expires": "Expired"}.get(target["label"], "Past use-by")
         detail = f"{target['label']} was {abs(days_until)} day{'s' if abs(days_until) != 1 else ''} ago"
         urgency = "expired"
         rank = 0
@@ -2712,8 +2723,9 @@ def receipt_review(reference, *, check_duplicate=True):
     candidates = record.get("pending_candidates") or reference.get("candidates")
     if not candidates:
         return {}
-    from . import purchase_receipts
+    from . import purchase_receipts, receipt_photos
     return hydrate_receipt_review_dates({
+        "photo_review": receipt_photos.review(record),
         "duplicate": purchase_receipts.duplicate_import(record) if check_duplicate and record else None,
         **reference, "candidates": candidates,
         "purchased_date": record.get("purchase_date") or reference.get("purchased_date", ""),
@@ -2842,6 +2854,9 @@ def update_receipt_history_status(receipt_id, status, added_count=0, metadata=No
             receipt["added_count"] = added_count
             receipt["last_updated"] = now_iso()
             receipt.pop("pending_candidates", None)
+            receipt.pop("photo_rows", None)
+            receipt.pop("photo_checks", None)
+            receipt.pop("photo_revision", None)
             if metadata:
                 receipt.update(metadata)
             break

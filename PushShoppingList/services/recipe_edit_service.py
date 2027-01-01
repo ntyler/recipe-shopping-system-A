@@ -11837,6 +11837,7 @@ def update_recipe_ingredient_record(
     sync_master=True,
 ):
     from .recipe_ingredient_service import shopping_fields
+    from .shopping_provenance import capture
     data = load_recipe_ingredients()
     key = normalize_recipe_url_key(url)
     existing = data.get(key, {})
@@ -11865,6 +11866,7 @@ def update_recipe_ingredient_record(
         "scaled_servings": existing.get("scaled_servings"),
         "scaled_ingredients": existing.get("scaled_ingredients", {}),
         "ingredients": resolved_names,
+        "shopping_source": capture(recipe_data, resolved_items),
         "ingredient_details": ingredient_detail_records(
             ingredients=resolved_items,
             recipe_metadata={"ingredients": resolved_items},

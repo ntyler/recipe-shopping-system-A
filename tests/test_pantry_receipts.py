@@ -228,6 +228,97 @@ def test_rescans_need_shared_checkout_evidence(rules_app, inventory):
         assert not check(changed)
 
 
+def test_partial_receipt_overlap_is_a_review_signal_only():
+    from PushShoppingList.services import purchase_receipts as matcher
+
+    rows = [dict(name=name, quantity=1, purchase_price=f"{i}.00")
+            for i, name in enumerate(["Whole Milk", "Green Onions", "Black Beans", "Tea", "Coffee"], 1)]
+    first = dict(receipt_id="original", status="added", added_count=5,
+                 store_name="Meijer", purchase_date="2026-06-28", receipt_total="15.00", currency_code="USD",
+                 checkout=dict(items=rows, transaction_id="A1234"))
+    # A split word and an OCR substitution. Only three of five prices survived.
+    noisy = [dict(rows[2], name="BlackBeans"), rows[1], dict(rows[0], name="Wh0le Milk")]
+    scan = dict(first, receipt_id="scan", added_count=0, status="pending",
+                checkout=dict(items=noisy), receipt_total="15", currency_code="")
+
+    def check(**changes):
+        return matcher.duplicate_import({**scan, **changes}, records=[first], inventory={})
+
+    result = check()
+    assert (result["kind"], result["matching_lines"]) == ("possible", 3)
+    assert result["warning"] == "Possible duplicate receipt detected"
+    assert check(checkout=dict(items=noisy, transaction_id="A1234"))["kind"] == "checkout"
+    assert not check(checkout=dict(items=noisy, transaction_id="B1234"))
+    assert not check(checkout=dict(items=noisy[:2]))
+    assert not check(checkout=dict(items=[*noisy[:2], dict(noisy[2], purchase_price="9.99")]))
+    assert not check(checkout=dict(items=[rows[0]] * 5))
+    for changes in (dict(store_name="Target"), dict(purchase_date="2026-06-29"),
+                    dict(receipt_total="15.01"), dict(receipt_total=""), dict(currency_code="CAD"),
+                    dict(purchase_date=""), dict(store_name="")):
+        assert not check(**changes)
+
+    # An exact copy must win even when another saved purchase looks similar.
+    copy = dict(scan, receipt_id="copy", status="added", added_count=3,
+                checkout=dict(items=noisy, file_digest="exact"))
+    exact = matcher.duplicate_import(dict(scan, checkout=copy["checkout"]), records=[first, copy], inventory={})
+    assert exact["kind"] == "exact" and exact["added_count"] == 3
+    assert not matcher._confidence(dict(lines=rows, total="15"), dict(lines=noisy, total="15"))
+
+
+def test_possible_photo_duplicate_after_using_and_removing_pdf_items(rules_app, inventory, monkeypatch):
+    from PushShoppingList.services import purchase_receipts as matcher
+
+    original = "\n".join(["Meijer", "06/28/2026", "11111 WHOLE MILK 1.00 F", "22222 PEAS 2.00 F",
+                          "33333 GREEN ONIONS 3.00 F", "44444 BLACK BEANS 4.00 F", "55555 TEA 5.00 F",
+                          "TOTAL USD 15.00"])
+    scanned = original.replace("44444 BLACK BEANS 4.00 F\n55555 TEA 5.00 F", "blurred")
+    monkeypatch.setattr(pantry, "extract_pdf_text", lambda path: original)
+    monkeypatch.setattr(receipts, "image_text", lambda path: scanned)
+
+    def send(extension):
+        data = BytesIO()
+        if extension == "pdf":
+            data.write(b"%PDF-1.4\n%%EOF")
+        else:
+            Image.new("RGB", (20, 20), "white").save(data, "PNG" if extension == "png" else "JPEG")
+        data.seek(0)
+        response = inventory.post(UPLOAD, headers=HEADERS, data={"receipt_file": (data, "receipt." + extension)})
+        assert response.status_code == 200
+        return response.get_json()
+
+    pdf = send("pdf")
+    stale = send("jpg")
+    assert not pdf["duplicate"] and not stale["duplicate"]
+    assert inventory.post(COMMIT, headers=HEADERS, data={"receipt_id": pdf["receipt_id"], "action": "all"}).status_code == 200
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        ids = [i["id"] for i in pantry.load_pantry_inventory()["items"] if i.get("source_receipt_id") == pdf["receipt_id"]]
+        assert len(ids) == 5
+        assert pantry.update_pantry_item_lifecycle_action(ids[0], "mark_used")["ok"]
+        assert pantry.delete_pantry_items(ids[1:])["ok"]
+
+    form = {"receipt_id": stale["receipt_id"], "action": "all", "store_name": "Other Store"}
+    blocked = inventory.post(COMMIT, headers=HEADERS, data=form)
+    assert blocked.status_code == 409 and blocked.get_json()["duplicate"]["kind"] == "possible"
+    screen = send("png")
+    match = screen["duplicate"]
+    assert match["kind"] == "possible" and match["added_count"] == 5 and match["matching_lines"] == 3
+    assert match["warning"] == screen["message"] == blocked.get_json()["error"]
+    assert match["warning"] in inventory.get(VIEW + "receipts&id=" + screen["receipt_id"]).text
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert not list(matcher.shopping_receipts(pantry.load_receipt_history()["receipts"], pantry.load_pantry_inventory()))
+    assert len(inventory.get(VIEW + "items").get_json()["items"]) == 3
+    request = {"receipt_id": screen["receipt_id"], "action": "selected", "candidate_index": "0",
+               "duplicate_confirmation": blocked.get_json()["duplicate"]["confirmation"]}
+    assert inventory.post(COMMIT, headers=HEADERS, data=request).status_code == 409
+    assert inventory.post(COMMIT, headers=HEADERS, data=dict(form, action="cancel")).status_code == 200
+    request["duplicate_confirmation"] = match["confirmation"]
+    assert inventory.post(COMMIT, headers=HEADERS, data=request).status_code == 200
+    assert inventory.post(COMMIT, headers=HEADERS, data=request).status_code == 400
+    assert len(inventory.get(VIEW + "items").get_json()["items"]) == 4
+
+
 def test_receipt_browser(rules_app, inventory):
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"
@@ -236,7 +327,8 @@ def test_receipt_browser(rules_app, inventory):
                  candidate_count=4, total_item_count=6, added_count=0),
             dict(receipt_id="older", created_at="2026-06-28T18:00:00Z", purchase_date="2026-06-27",
                  store_name="ALDI", store_id="aldi", receipt_total="27.55", currency_code="USD",
-                 status="added", candidate_count=3, total_item_count=5, added_count=3, pasted_text="Sample purchase"),
+                 status="added", candidate_count=3, total_item_count=5, added_count=3,
+                 pasted_text="ALDI\n06/27/2026\n11111 PEAS 5.00 F\n22222 LEMON 2.55 F\n33333 TEA 20.00 F\nTOTAL 27.55"),
         ]})
         stock = pantry.load_pantry_inventory()
         lime = next(item for item in stock["items"] if item["id"] == "lime")

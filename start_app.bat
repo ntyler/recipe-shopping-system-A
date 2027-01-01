@@ -22,6 +22,7 @@ call :load_user_env SHOPPING_APP_SMTP_FROM_NAME
 call :load_user_env SHOPPING_APP_SMTP_USE_TLS
 call :load_user_env SHOPPING_APP_PASSWORD_RESET_BASE_URL
 call :load_user_env SHOPPING_APP_ACCOUNT_LINK_BASE_URL
+call :load_user_env SHOPPING_APP_SHOPPER_BASE_URL
 call :load_user_env SHOPPING_APP_OPEN_BROWSER
 call :load_user_env REDIS_URL
 call :load_user_env JOB_QUEUE_THREAD_FALLBACK

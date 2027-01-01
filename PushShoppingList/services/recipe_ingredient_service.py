@@ -148,6 +148,8 @@ def ingredient_detail_records(ingredients=None, recipe_metadata=None):
             continue
         item = normalize_ingredient_unit_fields(dict(item))
         row = {
+            **{field: item[field] for field in ("recipe_ingredient_id", "ingredient_id", "master_ingredient_id",
+                                                 "requirement_id", "option_id", "alternative_id") if item.get(field)},
             "original_text": str(item.get("original_text") or "").strip(),
             "parsed_name": str(item.get("parsed_name") or "").strip(),
             "normalized_name": str(item.get("normalized_name") or item.get("ingredient") or "").strip(),
@@ -196,6 +198,9 @@ def save_ingredients_for_recipe(url, ingredients, recipe_metadata=None, *, add_t
     )
     if add_to_cart:
         data[key]["shopping_active"] = True
+        data[key]["shopping_uses"] = data[key].get("shopping_uses", 0) + 1
+        if isinstance(recipe_metadata, dict) and recipe_metadata.get("shopping_source"):
+            data[key]["shopping_source"] = recipe_metadata["shopping_source"]
     else:
         data[key].setdefault("library_imported_at", datetime.now(timezone.utc).isoformat())
     save_recipe_ingredients(data)
@@ -278,16 +283,14 @@ def load_ingredients_from_saved_output(recipe_key):
 
 
 def remove_unused_ingredients_from_shopping_list(removed_ingredients, remaining_recipe_data):
-    removed_keys = {
-        ingredient_key(ingredient)
-        for ingredient in removed_ingredients
-    }
-    remaining_keys = {
-        ingredient_key(ingredient)
-        for recipe_data in remaining_recipe_data.values()
-        if recipe_data.get("shopping_active", True)
-        for ingredient in recipe_data.get("ingredients", [])
-    }
+    def keys(names):
+        return {ingredient_key(value) for name in names
+                for value in (name, normalize_ingredient_for_shopping_list(name)) if value}
+
+    removed_keys = keys(removed_ingredients)
+    remaining_keys = keys(name for recipe in remaining_recipe_data.values()
+                          if recipe.get("shopping_active", True)
+                          for name in recipe.get("ingredients", []) + recipe.get("shopping_keep", []))
     keys_to_remove = removed_keys - remaining_keys
 
     if not keys_to_remove:
@@ -297,10 +300,13 @@ def remove_unused_ingredients_from_shopping_list(removed_ingredients, remaining_
     from .meal_plan_shopping_service import load_shopping_plans
     from .storage_service import active_user_id
     if active_user_id():
-        manual = {ingredient_key(row["name"]) for record in load_shopping_plans()["lists"]
-                  if record["id"] == "current" for source in record["contributions"]
-                  if source.get("added_by_user") for row in source["items"]}
-        keys_to_remove -= manual
+        from .item_state_service import load_item_state
+        protected = keys(row["name"] for record in load_shopping_plans()["lists"]
+                         if record["id"] == "current" for source in record["contributions"]
+                         for row in source["items"])
+        protected.update(keys(name for name, state in load_item_state().items()
+                              if isinstance(state, dict) and state.get("manual_qty")))
+        keys_to_remove -= protected
     filtered_items = []
 
     for item in load_items():

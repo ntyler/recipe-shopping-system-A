@@ -4,7 +4,7 @@ from threading import Thread
 from time import sleep
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from . import biweekly_spending, custom_spending, daily_spending, monthly_spending
+from . import biweekly_spending, custom_schedules, custom_spending, daily_spending, monthly_spending
 from . import quarterly_spending, semiannual_spending, weekly_spending, yearly_spending
 from . import user_account_service as accounts
 from .file_lock_service import process_lock
@@ -107,8 +107,10 @@ def make_schedule(report, selection, previous, now):
     return dict(selection, starts_on=start.isoformat(), last_sent=previous.get("last_sent", ""))
 
 
-def due(report, user, now):
-    schedule = user.get(report.PREFERENCE + "_schedule")
+def due(report, user, now, entry=None):
+    if entry is not None and not entry["enabled"]:
+        return None
+    schedule = entry["schedule"] if entry else user.get(report.PREFERENCE + "_schedule")
     if (not schedule or not accounts.account_can_sign_in(user)
             or not accounts.notification_preference_enabled(user, report.PREFERENCE)
             or not accounts.notification_topic(user)):
@@ -142,7 +144,7 @@ def due(report, user, now):
     return target
 
 
-def _deliver(app, uid, report, now):
+def _deliver(app, uid, report, now, custom_id=None):
     from .budget_push import account_context
     with account_context(app, uid) as viewer:
         if not viewer:
@@ -151,25 +153,38 @@ def _deliver(app, uid, report, now):
         lock = workspace_data_root() / ".locks" / (report.PREFERENCE.replace("_", "-") + ".guard")
         with process_lock(lock, timeout_seconds=12):
             user = accounts.find_user_by_id(uid)
-            day = user and due(report, user, now)
-            if day:
+            if not user:
+                return
+            entry = custom_schedules.lookup(user, custom_id) if custom_id else None
+            if custom_id and not entry:
+                return
+            day = due(report, user, now, entry)
+            if not day:
+                return
+            title = report.TITLE
+            if entry:
+                schedule = entry["schedule"]
+                title, message = report.notification(day, entry)
+            else:
                 schedule = user[report.PREFERENCE + "_schedule"]
-                message = report.build(day, schedule) if report is custom_spending else report.build(day)
-                result = accounts.send_user_notification(
-                    uid, report.TITLE, message, preference_key=report.PREFERENCE,
-                    tags="shopping_cart", summary_delivery=(schedule, day.isoformat()))
-                if not result.get("ok") and not result.get("skipped"):
-                    app.logger.warning("%s delivery failed. Will retry on the next check.", report.PREFERENCE)
+                message = report.build(day)
+            result = accounts.send_user_notification(
+                uid, title, message, preference_key=report.PREFERENCE, tags="shopping_cart",
+                summary_delivery=(schedule, day.isoformat()), custom_entry=entry)
+            if not result.get("ok") and not result.get("skipped"):
+                app.logger.warning("%s delivery failed. Will retry on the next check.", report.PREFERENCE)
 
 
 def run_due(app, now):
     for user in accounts.load_users().get("users", []):
         for report in REPORTS:
-            try:
-                if due(report, user, now):
-                    _deliver(app, user["user_id"], report, now)
-            except Exception:
-                app.logger.exception("Could not deliver %s", report.PREFERENCE)
+            entries = custom_schedules.entries(user) if report is custom_spending else (None,)
+            for entry in entries:
+                try:
+                    if due(report, user, now, entry):
+                        _deliver(app, user["user_id"], report, now, entry["id"] if entry else None)
+                except Exception:
+                    app.logger.exception("Could not deliver %s", report.PREFERENCE)
 
 
 def start_monitor(app):

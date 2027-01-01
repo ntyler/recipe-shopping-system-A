@@ -85,6 +85,8 @@ def review(context, inventory):
     lines = []
     for row in rows:
         line = row["pantry"]
+        if context.get("trip_preview") and not cooking:
+            line["section"] = row.get("section", "")
         line.update(members=row.get("members", [row["name"]]), checked=row.get("checked", False),
                     retail=bool(row.get("id")),
                     mixed=row.get("mixed", False), package=row.get("size", "") if row.get("id") else "",
@@ -304,7 +306,7 @@ def _consume(inventory, line, entry, preview, operation):
                 before=pb.label(remaining/factor+n, unit), after=pb.label(remaining/factor, unit))
 
 
-def execute(body):
+def execute(body, *, trip_replacements=None):
     action = body.get("action")
     inventory = pantry.load_pantry_inventory()
     if action == "review":
@@ -342,6 +344,11 @@ def execute(body):
         if action == "cook":
             changes.append(_consume(inventory, line, entry, preview, operation))
         elif action == "purchase":
+            if trip_replacements and line["key"] in trip_replacements:
+                # The substitute satisfies the list line but must not inherit the
+                # original item's barcode, existing stock or recipe allocation.
+                line = dict(line, name=trip_replacements[line["key"]], store="", sku="",
+                            barcode="", lots=[], protected="0", reason="Substitution")
             changes.append(_purchase(inventory, ledger, line, entry, preview, operation))
         else:
             changes.append(_edit(inventory, ledger, line, entry, operation, action, preview))

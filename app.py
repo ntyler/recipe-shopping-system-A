@@ -88,6 +88,7 @@ def run_waitress_server():
 if __name__ == "__main__":
     from PushShoppingList.services.health_reference_monitor import start_monitor
     from PushShoppingList.services.spending_summaries import start_monitor as start_spending_summaries
+    from PushShoppingList.services.keep_reminders import start_monitor as start_keep_reminders
     from PushShoppingList.services.static_asset_service import warm_startup_resources
 
     import sqlite3
@@ -100,6 +101,7 @@ if __name__ == "__main__":
         app.logger.exception("Could not resume local PDF jobs")
     start_monitor()
     start_spending_summaries(app)
+    start_keep_reminders(app)
     server = os.getenv("SHOPPING_APP_SERVER", "waitress").strip().lower()
 
     if server in {"flask", "flask-dev", "development"} or env_truthy("SHOPPING_APP_USE_FLASK_DEV_SERVER"):

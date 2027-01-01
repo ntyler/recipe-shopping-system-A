@@ -9,6 +9,7 @@ from .file_lock_service import workspace_write_lock
 ROUTES = {
     "pantry": {
         "pantry_bp.reconcile_pantry": "Reconcile pantry",
+        "handoff_bp.manage": "Add shared purchases to pantry",
         "pantry_bp.add_pantry_item_route": "Add pantry item",
         "pantry_bp.update_pantry_item_route": "Edit pantry item",
         "pantry_bp.add_pantry_storage_location_route": "Add storage location",
@@ -209,6 +210,9 @@ TITLES = {"pantry": "Pantry", "planner": "Meal Planner", "family": "Family Membe
 
 
 def eligible(area):
+    if request.endpoint == "handoff_bp.manage":
+        body = request.get_json(silent=True)
+        return isinstance(body, dict) and body.get("action") == "confirm"
     if request.endpoint == "main_bp.add_meal_prep_batches_route":
         body = request.get_json(silent=True)
         if isinstance(body, dict) and body.get("library_action") == "review":
@@ -222,9 +226,9 @@ def eligible(area):
         if area == "restaurants":
             return action == "edit"
         if request.endpoint == "product_bp.shopping_workspace":
-            return action in ("quantity", "edit", "selection_apply", "price_apply")
+            return action in ("quantity", "edit", "selection_apply", "price_apply", "repair_apply")
         if request.endpoint == "product_bp.shopping_estimates":
-            return action == "apply"
+            return action in ("apply", "review_sources")
     return True
 
 
@@ -476,7 +480,7 @@ def capture(area, label, before, after, args):
         elif body.get("additions") and not body.get("changes"):
             additions = body["additions"]
             label = "Add " + (str(additions[0].get("name")) if len(additions)==1 else f"{len(additions)} items")
-        if body.get("action") in ("selection_apply", "price_apply"):
+        if body.get("action") in ("selection_apply", "price_apply", "repair_apply", "review_sources"):
             label = g.shopping_selection_label
         if body.get("action") == "quantity":
             label = "Adjust package quantity"

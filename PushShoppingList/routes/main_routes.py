@@ -8317,7 +8317,7 @@ def pantry_cards(inventory, today, *, progressive=True, deferred=False):
     fields = (
         "id", "ingredient_name", "product_name", "quantity", "unit", "store_section", "category",
         "storage_location", "storage_location_label", "source", "source_receipt_id", "purchased_date", "store",
-        "expiration_date", "freeze_by_date", "frozen_best_by_date_label", "status", "confidence_label", "image_display_url",
+        "expiration_date", "expiration_date_type", "freeze_by_date", "frozen_best_by_date_label", "status", "confidence_label", "image_display_url",
         "image_srcset", "name_suggestion", "lifecycle_status", "opened_date", "frozen_date",
     )
     cards = []
@@ -8386,6 +8386,7 @@ def pantry_workspace_tool(view):
             pantry_receipt_review=review, pantry_receipt_history=history,
             receipt_stores=catalog, receipt_currencies=pantry_receipts.CURRENCIES,
             receipt_extensions=pantry_receipts.EXTENSIONS, receipt_limit=pantry_receipts.FILE_LIMIT,
+            receipt_photo_limit=pantry_receipts.PHOTO_LIMIT, receipt_batch_limit=pantry_receipts.BATCH_LIMIT,
             receipt_text_limit=pantry_receipts.TEXT_LIMIT,
         )
     if view == "feeling":
@@ -8969,6 +8970,7 @@ def restore_cookbook_recipes_to_log(recipe_urls, option_selections=None):
     urls = []
     ingredients_by_recipe = {}
     selected_options_by_recipe = {}
+    shopping_sources = {}
     all_ingredients = []
     unresolved_requirements = []
     option_selections = option_selections if isinstance(option_selections, dict) else {}
@@ -8999,6 +9001,8 @@ def restore_cookbook_recipes_to_log(recipe_urls, option_selections=None):
                 for item in resolution["items"]
                 if shopping_item_name(item)
             ]
+            from PushShoppingList.services.shopping_provenance import capture
+            shopping_sources[url] = capture(recipe_data, resolution["items"])
             selected_options_by_recipe[url] = resolution["selected_options"]
         else:
             ingredients = recipe_ingredients_for_record(recipe)
@@ -9026,6 +9030,8 @@ def restore_cookbook_recipes_to_log(recipe_urls, option_selections=None):
         if not url:
             continue
 
+        if url in shopping_sources:
+            recipe = dict(recipe, shopping_source=shopping_sources[url])
         save_ingredients_for_recipe(url, ingredients_by_recipe.get(url, []), recipe, add_to_cart=True)
         save_recipe_url_name(url, recipe.get("name", ""))
         save_recipe_url_quantity(url, recipe.get("quantity", 1))

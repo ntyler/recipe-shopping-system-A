@@ -4,7 +4,7 @@ export function bindCustomSpending(panel, request, save) {
     if (!section) return null;
     const get = key => section.querySelector("[data-" + key + "]");
     const editor = get("custom-editor");
-    const edit = get("custom-edit"), toggle = get("custom-toggle"), submit = get("custom-save");
+    const submit = get("custom-save");
     const message = get("custom-message"), error = get("error");
     const details = Array.from(section.querySelectorAll("[data-detail]"));
     const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -19,28 +19,116 @@ export function bindCustomSpending(panel, request, save) {
         const field = key => group.querySelector("[data-" + key + "]");
         return [name, {group, kind:field("kind"), days:field("days"), start:field("start"), end:field("end")}];
     }));
-    let saved = JSON.parse(section.dataset.schedule), enabled = section.dataset.enabled === "1";
-    let zone, timer, pending, draftKey, previewed;
+    let summaries = JSON.parse(section.dataset.summaries);
+    let zone, timer, pending, previewed;
     const textFor = (hour) => new Date(2026, 0, 1, hour).toLocaleTimeString([], {hour:"numeric", minute:"2-digit"});
     for (let i = 0; i < 24; i++) get("hour").add(new Option(textFor(i), String(i)));
 
-    function describe() {
-        const active = enabled && panel.dataset.notificationsEnabled === "1";
-        get("state").textContent = active ? "On" : enabled ? "Muted" : saved ? "Paused" : "Off";
-        section.dataset.active = active ? "1" : "0";
-        toggle.hidden = !saved || !editor.hidden;
-        toggle.textContent = enabled ? "Pause" : "Resume";
-        edit.textContent = !editor.hidden ? "Close" : saved ? "Edit" : "Customize";
-        edit.setAttribute("aria-expanded", String(!editor.hidden));
-        submit.textContent = enabled || panel.dataset.notificationsEnabled !== "1" ? "Save changes" : "Save & enable";
-        if (!saved) return;
-        const {interval, unit, weekday, monthday, hour, timezone} = saved;
+    const list = get("custom-list"), add = get("custom-add"), name = get("custom-name");
+    const alertsOn = () => panel.dataset.notificationsEnabled === "1";
+    const current = item => summaries.find(row => row.id === item.id);
+    const target = item => ({id:item.id, revision:item.revision});
+    let editing, lastView, feedbackTimer;
+
+    function periodLabel(value) {
+        if (value.kind === "dates") return value.start + " – " + value.end;
+        if (value.kind === "rolling") return "Last " + value.days + (value.days === 1 ? " full day" : " full days");
+        return Array.from(ranges.compare.kind.options).find(option => option.value === value.kind).text;
+    }
+
+    function reportLabel(schedule) {
+        const fields = schedule.include;
+        if (fields.every(key => key === "budget" || key === "pace")) {
+            return fields.length === 2 ? "Monthly balance and outlook" :
+                fields.includes("pace") ? "Month-end outlook" : "Monthly balance";
+        }
+        const compare = fields.includes("change") ? " vs. " + periodLabel(schedule.compare).toLowerCase() : "";
+        const count = fields.length === 1 ? details.find(box => box.value === fields[0]).parentElement.textContent.trim()
+            : fields.length + " details";
+        return periodLabel(schedule.period) + compare + " · " + count;
+    }
+
+    function timing({interval, unit, weekday, monthday, hour, timezone}, showZone) {
         const frequency = interval === 1 ? unit.slice(0, -1) : interval + " " + unit;
         const when = unit === "weeks" ? " on " + get("weekday").options[weekday].text :
             unit === "months" ? " on day " + monthday : "";
-        get("custom-description").textContent = "Every " + frequency + when + " at " + textFor(hour) +
-            " · " + timezone.replaceAll("_", " ") + " · " + saved.include.length +
-            (saved.include.length === 1 ? " detail" : " details");
+        return "Every " + frequency + when + " at " + textFor(hour) + (showZone ? " · " + timezone.replaceAll("_", " ") : "");
+    }
+
+    function listError(text) {
+        get("list-error").textContent = text;
+        get("list-error").hidden = !text;
+    }
+
+    function rowFor(item, showZone) {
+        const row = get("item-template").content.firstElementChild.cloneNode(true);
+        const field = key => row.querySelector("[data-" + key + "]");
+        const tools = row.querySelector(".custom-tools");
+        const active = item.enabled && alertsOn();
+        row.dataset.id = item.id;
+        row.dataset.active = active ? "1" : "0";
+        field("item-name").textContent = item.name;
+        field("state").textContent = active ? "On" : item.enabled ? "Muted" : "Paused";
+        field("schedule-label").textContent = timing(item.schedule, showZone);
+        field("period-label").textContent = reportLabel(item.schedule);
+        tools.setAttribute("aria-label", item.name);
+        field("custom-toggle").textContent = item.enabled ? "Pause" : "Resume";
+        field("custom-edit").onclick = () => openEditor(item);
+        field("custom-copy").onclick = () => openEditor(item, true);
+
+        const change = async action => {
+            if (panel.getAttribute("aria-busy") === "true") return;
+            listError("");
+            const result = await save(panel, null, {custom:{action, ...target(item)}, onError:listError});
+            if (!result) return;
+            confirmChange({pause:"Paused", resume:"Resumed", delete:"Deleted"}[action]);
+            const updated = Array.from(list.children).find(child => child.dataset.id === item.id);
+            (updated?.querySelector("[data-custom-toggle]") || add).focus({preventScroll:true});
+        };
+        field("custom-toggle").onclick = () => change(item.enabled ? "pause" : "resume");
+        function confirmDelete(show) {
+            field("confirm").hidden = !show;
+            tools.hidden = show;
+            field(show ? "keep" : "custom-delete").focus({preventScroll:true});
+        }
+        field("custom-delete").onclick = () => confirmDelete(true);
+        field("keep").onclick = () => confirmDelete(false);
+        field("remove").onclick = () => change("delete");
+        return row;
+    }
+
+    function renderList() {
+        const view = JSON.stringify([alertsOn(), summaries]);
+        if (lastView === view) return;
+        lastView = view;
+        const on = summaries.filter(item => item.enabled).length;
+        const paused = summaries.length - on;
+        const zones = new Set(summaries.map(item => item.schedule.timezone));
+        const sharedZone = zones.size === 1 ? summaries[0].schedule.timezone.replaceAll("_", " ") : "";
+        get("custom-description").textContent = !summaries.length
+            ? "Choose when to get a recap, which dates to compare and what to include."
+            : alertsOn() ? on + " active · " + paused + " paused" + (sharedZone ? " · " + sharedZone : "")
+                : "Account notifications are off. Enable them above to receive summaries.";
+        list.replaceChildren(...summaries.map(item => rowFor(item, !sharedZone || !alertsOn())));
+    }
+
+    function confirmChange(message) {
+        const feedback = get("custom-feedback");
+        if (!feedback) return;
+        clearTimeout(feedbackTimer);
+        feedback.textContent = message;
+        feedbackTimer = setTimeout(() => { feedback.textContent = ""; }, 4000);
+    }
+
+    function validateName() {
+        const label = name.value.trim();
+        const duplicate = summaries.some(row => row.id !== editing?.id && row.name.toLowerCase() === label.toLowerCase());
+        const problem = duplicate ? "Choose a different name. This one is already in use." : "";
+        get("name-problem").textContent = problem;
+        get("name-problem").hidden = !problem;
+        get("preview-name").textContent = label || "Notification preview";
+        name.setAttribute("aria-invalid", String(duplicate));
+        submit.disabled = !label || duplicate || !previewed;
     }
 
     function readRange(range) {
@@ -136,7 +224,7 @@ export function bindCustomSpending(panel, request, save) {
             try {
                 const result = await request("/custom-preview", {
                     method:"POST", body:JSON.stringify(draft), cache:"no-store", signal:controller.signal
-                });
+                }, {summary_id: editing?.id || "new"});
                 if (controller.signal.aborted) return;
                 message.replaceChildren();
                 for (const [index, line] of result.message.split("\n").entries()) {
@@ -149,9 +237,10 @@ export function bindCustomSpending(panel, request, save) {
                 }
                 const next = new Date(result.next_on + "T00:00:00Z").toLocaleDateString(undefined,
                     {weekday:"short", month:"short", day:"numeric", year:"numeric", timeZone:"UTC"});
-                get("next").textContent = "Next delivery · " + next + " at " + textFor(draft.hour);
+                const label = editing && !editing.enabled ? "Next if resumed" : alertsOn() ? "Next delivery" : "If enabled";
+                get("next").textContent = label + " · " + next + " at " + textFor(draft.hour);
                 previewed = JSON.stringify(draft);
-                submit.disabled = false;
+                validateName();
             } catch (err) {
                 if (!controller.signal.aborted) message.textContent = err.message || "Could not preview this summary.";
             }
@@ -162,19 +251,25 @@ export function bindCustomSpending(panel, request, save) {
         cancelPreview();
         editor.hidden = true;
         message.replaceChildren();
-        describe();
-        edit.focus({preventScroll:true});
+        add.hidden = get("manager").hidden = false;
+        get("custom-back").hidden = true;
+        get("heading").textContent = "Custom spending summaries";
+        renderList();
+        const row = Array.from(list.children).find(child => child.dataset.id === editing?.id);
+        (row?.querySelector("[data-custom-edit]") || add).focus({preventScroll:true});
+        section.scrollIntoView({block:"nearest"});
+        editing = null;
     }
 
-    function savedKey() {
-        const values = saved || defaults;
-        return JSON.stringify([enabled, ...Object.keys(defaults).map(k => values[k])]);
-    }
-
-    edit.addEventListener("click", () => {
-        if (!editor.hidden) return close();
-        const config = saved || defaults;
-        draftKey = savedKey();
+    function openEditor(item, copy = false) {
+        editing = copy ? null : item;
+        const config = item?.schedule || defaults;
+        listError("");
+        get("heading").textContent = editing ? "Edit spending summary" : copy ? "Duplicate summary" : "New spending summary";
+        name.value = copy ? item.name.slice(0, 53) + " (copy)" : item?.name || "";
+        submit.textContent = editing ? "Save changes" : alertsOn() ? "Save & enable" : "Save summary";
+        add.hidden = get("manager").hidden = true;
+        get("custom-back").hidden = false;
         zone = config.timezone;
         for (const key of ["interval", "unit", "weekday", "monthday", "hour"]) get(key).value = config[key];
         for (const [key, range] of Object.entries(ranges)) {
@@ -185,30 +280,46 @@ export function bindCustomSpending(panel, request, save) {
         }
         for (const box of details) box.checked = config.include.includes(box.value);
         editor.hidden = false;
-        describe();
         updatePreview(true);
+        validateName();
+        section.scrollIntoView({block:"start"});
+        name.focus({preventScroll:true});
+        if (copy) name.select();
+    }
+
+    add.onclick = () => openEditor(null);
+    editor.addEventListener("input", event => {
+        if (event.target === name) validateName();
+        else updatePreview();
     });
-    editor.addEventListener("input", () => updatePreview());
     get("local").addEventListener("click", () => { zone = deviceZone; updatePreview(true); });
-    get("custom-cancel").addEventListener("click", close);
+    get("custom-back").onclick = get("custom-cancel").onclick = close;
     submit.addEventListener("click", async () => {
         if (panel.getAttribute("aria-busy") === "true") return;
-        if (draftKey !== savedKey()) return showError("This summary changed on another device. Reopen it before saving.");
+        if (editing && current(editing)?.revision !== editing.revision) {
+            return showError("This summary changed on another device. Reopen it before saving.");
+        }
         const draft = selection();
         if (JSON.stringify(draft) !== previewed) return updatePreview(true);
-        const result = await save(panel, null, {custom:{enabled:true, schedule:draft}});
-        if (result) close();
-        else showError("Could not save the summary. Check your connection and try again.");
+        const action = editing ? {action:"update", ...target(editing)} : {action:"create"};
+        const custom = {...action, name:name.value.trim(), schedule:draft};
+        const result = await save(panel, null, {custom, onError:showError});
+        if (result) {
+            confirmChange(editing ? "Saved" : "Created");
+            close();
+        }
     });
-    toggle.addEventListener("click", () => {
-        if (panel.getAttribute("aria-busy") !== "true") save(panel, null, {custom:{enabled:!enabled}});
-    });
-    describe();
+    renderList();
     return {
         apply(user) {
-            saved = user.custom_spending_schedule;
-            enabled = Boolean(user.notification_preferences?.custom_spending);
-            describe();
+            summaries = user.custom_spending_summaries || [];
+            if (editor.hidden) renderList();
+            else {
+                validateName();
+                if (editing && current(editing)?.revision !== editing.revision && panel.getAttribute("aria-busy") !== "true") {
+                    showError("This summary changed on another device. Reopen it before saving.");
+                }
+            }
         }
     };
 }

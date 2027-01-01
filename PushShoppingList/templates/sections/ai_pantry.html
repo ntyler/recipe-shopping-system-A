@@ -790,8 +790,8 @@
                   action="{{ url_for('pantry_bp.upload_receipt_route') }}"
                   enctype="multipart/form-data">
                 <label class="ai-pantry-form-field">
-                    <span>Receipt image or PDF</span>
-                    <input type="file" name="receipt_file" accept="image/*,.pdf,.txt,.csv">
+                    <span>Photos of one receipt in top-to-bottom order, or one PDF, TXT or CSV</span>
+                    <input type="file" name="receipt_file" accept="image/*,.pdf,.txt,.csv" multiple>
                 </label>
                 <label class="ai-pantry-form-field">
                     <span>Pasted receipt text</span>
@@ -830,7 +830,9 @@
             {% set duplicate = pantry_receipt_review.duplicate %}
             <section id="aiPantryReceiptReview" class="ai-pantry-section ai-pantry-review-section"
                      {% if duplicate %}data-duplicate='{{ duplicate|tojson }}'{% endif %}>
-                <div class="ai-pantry-section-header">
+                {% set photo_review = pantry_receipt_review.photo_review %}
+                {% if photo_review %}{% include "sections/pantry_photo_review.html" %}{% endif %}
+                <div class="ai-pantry-section-header" {% if photo_review and photo_review.checks %}hidden{% endif %}>
                     <h3>Detected Purchases</h3>
                     <div class="ai-pantry-review-header-actions">
                         <label class="ai-pantry-confidence-toggle">
@@ -843,11 +845,19 @@
                         <p>{{ receipt_candidates|length }} product{{ 's' if receipt_candidates|length != 1 }} · {{ quantity }} item{{ 's' if quantity != 1 }}</p>
                     </div>
                 </div>
-                <form method="POST" action="{{ url_for('pantry_bp.add_receipt_candidates_route') }}">
+                <form method="POST" data-receipt-items-editor action="{{ url_for('pantry_bp.add_receipt_candidates_route') }}"
+                      {% if photo_review and photo_review.checks %}hidden{% endif %}>
+                    {% if photo_review %}<input type="hidden" name="photo_revision" value="{{ photo_review.revision }}">{% endif %}
                     <input type="hidden" name="receipt_id" value="{{ pantry_receipt_review.receipt_id }}">
                     {% if duplicate and pantry_tool != "receipts" %}
                     <div role="alert">
-                        <p>This receipt has already been imported. Adding it again will increase Pantry quantities.</p>
+                        <strong>{{ duplicate.warning }}</strong>
+                        {% if duplicate.kind == "photo" %}
+                        <p>One or more of these photos belong to a previously imported receipt.</p>
+                        {% elif duplicate.kind == "possible" %}
+                        <p>The store, date, total and {{ duplicate.matching_lines }} item lines match an earlier purchase.</p>
+                        {% endif %}
+                        <p>Check the original before adding items to Pantry.</p>
                         <a href="/purchase-history?purchase={{ duplicate.purchase }}" target="_blank" rel="noopener">View existing purchase</a>
                         <label><input type="checkbox" name="duplicate_confirmation" value="{{ duplicate.confirmation }}"> Import anyway</label>
                     </div>

@@ -38,9 +38,12 @@
                 <circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>
             </svg>List tools`;
         const hint=pantry?'Pantry &amp; quantities':'Quantity tools';
+        const repairCount = rows.reduce((n,row)=>n+(row.sources || []).filter(unlinked).length,0);
         const quantities=`
-            <button type="button" class="st-estimate" data-estimate="bulk" aria-controls="shoppingReview" ${count?'':'hidden'}>
-            ${sparkle}<span>Estimate missing quantities (${count})</span></button>
+            ${list==='current'?`<button type="button" class="st-fix-units" data-shop="repair-links">
+                Repair missing recipe links${repairCount?' ('+repairCount+')':''}</button>`:''}
+            <button type="button" class="st-estimate" data-estimate="bulk" aria-controls="shoppingReview" ${rows.some(row=>row.quantity_version)?'':'hidden'}>
+            ${sparkle}<span>Review quantities (${count})</span></button>
             <button type="button" class="st-fix-units" data-estimate="units" aria-controls="shoppingReview">Fix missing units</button>`;
         if (drawer) return `<div class="st-actions">${modes}
             <details class="le-tools" ${sessionStorage.getItem('shop-tools:'+viewer)==='open'?'open':''}>
@@ -123,12 +126,18 @@
                 const match = missing.get(key(form+' '+source.ingredient));
                 if (!match) continue;
                 if (!related.has(match)) related.set(match,[]);
-                related.get(match).push({source, name:row.display_name || row.name, key:row.pantry.key});
+                related.get(match).push(recipeEntry(row,source,row.sources.indexOf(source)));
             }
         }
         return rows.map(row=>related.has(row) ? {...row,recipeReferences:related.get(row)} : row);
     }
-    function recipeControl(source, name, group) {
+    function recipeEntry(row,source,index) {
+        const target=source.url && source.kind!=='manual' && source.kind!=='recipe_extra' ?
+            {id:row.quantity_id,version:row.quantity_version,source:index,origin:source.editor || null,
+                ingredient:source.ingredient,snapshot:source.snapshot} : null;
+        return {source,name:row.display_name || row.name,key:row.pantry?.key,target};
+    }
+    function recipeControl(source, name, group, target) {
         // Treat a recipe identifier as data here. Only sourceLink builds a URL.
         const url = source.kind==='manual' ? '' : source.url;
         const label = source.label?.replace(/^Meal plan: /,'') || 'Recipe';
@@ -138,6 +147,7 @@
         const action = `Edit quantity and unit of ${name} for ${label}`;
         return `<button type="button" class="st-recipe-amount" data-shop="source-quantity"
             data-ingredient="${esc(group)}" data-url="${esc(url)}" data-plan="${esc(source.plan_ref)}"
+            ${target?`data-recipe-target="${esc(JSON.stringify(target))}"`:''}
             data-kind="${esc(source.kind)}" data-value="${esc(value)}" aria-label="${esc(action)}" title="${esc(action)}">
             ${text || 'Set qty'}<svg class="app-icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M4 20l4.5-1L21 6.5 17.5 3 5 15.5z"/></svg>
         </button>`;
@@ -163,16 +173,17 @@
         const pantry=row.pantry;
         const related=row.recipeReferences;
         const matches=related && new Set(related.map(r=>r.source.url)).size;
+        const missing=list==='current' && row.sources?.some(unlinked) && !related;
         const quantity=matches ? (matches===1?'1 recipe match':matches+' recipe matches') :
             pantry?.buy ? (pantry.amount==='0'?'Enough in pantry':'Buy '+pantry.buy)+', need '+pantry.need : display;
         const label = [row.display_name || row.name,state,quantity,'quantity details'].filter(Boolean).join(', ');
         const indicator=pantry?.amount==='0'?'✓ Enough':pantry?.buy;
         const amounts = related ? `<span class="st-lines"><b>${quantity}</b></span>` :
-            `${pantry?.buy && pantry.amount!=='0'?'<small class="pb-buy">Buy</small>':''}<span class="st-lines">${status==='review'?warning:''}<b>${esc(indicator||display)}</b>${status==='partial'?warning:''}</span>`;
+            `${pantry?.buy && pantry.amount!=='0'?'<small class="pb-buy">Buy</small>':''}<span class="st-lines">${status==='review'?warning:''}<b>${esc(missing && status==='review'?'Review source':indicator||display)}</b>${status==='partial'?warning:''}</span>`;
         const caption=related ? '' : window.PantryShopping?.caption(pantry)||'';
         if (!row.sources?.length && !totals.length && !explanation) return {amount:amounts, details:caption};
         const approved = status==='accepted' || status==='manual';
-        const edit = !related && status==='review' && row.quantity_version;
+        const edit = !missing && !related && status==='review' && row.quantity_version;
         const info = row.quantity_version && (approved || ['partial','review'].includes(status)) ? esc(JSON.stringify({name:row.display_name || row.name,id:row.quantity_id,
             master_ids:row.master_ids,recipe_images:row.recipe_images,version:row.quantity_version,
             primary:row.primary,totals,combination:row.combination,
@@ -192,33 +203,36 @@
             ${approved?`<strong>${status==='manual'?'Manual total':'Accepted estimate'}</strong>`:''}
             <button type="button" data-estimate="edit" aria-controls="shoppingReview">${approved?'Edit':related?'Set separate quantity':'Set quantity'}</button>
             ${approved?'<button type="button" data-estimate="clear">Clear</button>':''}</div>` : '';
-        const reason = related ? `<div class="st-basis">Recipe amounts already counted under ${[...new Set(related.map(r=>esc(r.name)))].join(', ')}.</div>` :
+        const reason = missing && status==='review' ? '' : related ? `<div class="st-basis">Recipe amounts already counted under ${[...new Set(related.map(r=>esc(r.name)))].join(', ')}.</div>` :
             explanation ? `<div class="st-basis">${esc(explanation)}${references(row.primary)}</div>` : '';
         const hasManual = row.sources?.some(s=>s.addition);
         const total = hasManual && row.sources.length>1 && status==='exact'
             ? `<div class="st-purchase-total"><strong>Total</strong><strong>${esc(display)}</strong></div>` : '';
         const section = row.quantity_id ? `<button type="button" class="ic-action" data-classify-item="${esc(row.quantity_id)}"
             data-classify-list="${esc(list)}">Store section</button>` : '';
-        const entries = related || (row.sources||[]).map(source=>({source,name:row.display_name || row.name,key:pantry?.key}));
+        const entries = related || (row.sources||[]).map((source,i)=>recipeEntry(row,source,i));
         const actions = section+tools;
-        const details = caption+`<div class="st-sources" ${open?'':'hidden'}>${related?'':actions}${subtotals}${reason}<ul>${entries.map(({source,name,key})=>{
+        const details = caption+`<div class="st-sources" ${open?'':'hidden'}>${related?'':actions}${subtotals}${reason}<ul>${entries.map(({source,name,key,target})=>{
             if (unlinked(source)) {
                 const connect = list==='current' && key && row.sources.length===1 ?
                     `<button type="button" class="st-recipe-amount" data-shop="link-recipe" data-ingredient="${esc(key)}"
                         aria-label="Link ${esc(name)} to a recipe">Link recipe</button>` : '';
-                return `<li><span>No linked recipe</span><span>${connect}</span></li>`;
+                const review = list==='current' ? `<button type="button" class="st-recipe-amount" data-shop="repair-links"
+                    data-group="${esc(key)}" aria-label="Review source for ${esc(source.ingredient || name)}">Review source</button>` : '';
+                return `<li class="st-unlinked"><span>${review?'Source unknown':'No linked recipe'}${!connect && review?'<small>'+esc(source.ingredient)+'</small>':''}</span>
+                    <span>${review}${connect}</span></li>`;
             }
             const prefix = source.kind==='meal_plan' && !/^Meal plan\b/i.test(source.label) ? 'Meal plan · ' : '';
-            const link = source.addition?.purchase_lines ? 'Purchase History' : source.addition?.restock_key ? 'Pantry restocking' : source.addition ? 'Manual addition' : prefix+sourceLink(source);
+            const link = source.addition?.standalone ? 'Standalone item' : source.addition?.purchase_lines ? 'Purchase History' : source.addition?.restock_key ? 'Pantry restocking' : source.addition ? 'Manual addition' : prefix+sourceLink(source);
             const editAddition = source.addition?.source ?
                 `<button type="button" class="st-edit-addition" data-shop="edit-addition" data-source="${esc(source.addition.source)}" data-list="${esc(list)}"
                 aria-label="Edit manual addition of ${esc(source.quantity)} ${esc(row.display_name || row.name)}">Edit</button>` : '';
             const original = !related && source.ingredient && source.ingredient.toLowerCase()!==row.name.toLowerCase();
             const notes = sourceNotes(related ? {...source,size:'',preparation:''} : source);
             const sourceKey = source.addition?.source || source.plan_ref || source.url || '';
-            return `<li data-pick-ref="${esc(sourceKey)}"><span>${link}${editAddition}${original?`<small>${esc(source.ingredient)}</small>`:''}</span>
-                <span>${recipeControl(source,name,key)}${notes?`<small>${esc(notes)}</small>`:''}${source.note?`<em>${esc(source.note)}</em>`:''}</span></li>`;
-        }).join('')}</ul>${total}${related?`<div class="st-related-actions">${actions}</div>`:''}${window.PantryShopping?.details(related ? {...pantry,reason:''} : pantry)||''}</div>`;
+            return `<li data-pick-ref="${esc(sourceKey)}"><span>${link}${source.recovered?'<small>Recipe link restored</small>':''}${editAddition}${original?`<small>${esc(source.ingredient)}</small>`:''}</span>
+                <span>${recipeControl(source,name,key,target)}${notes?`<small>${esc(notes)}</small>`:''}${source.note?`<em>${esc(source.note)}</em>`:''}</span></li>`;
+        }).join('')}</ul>${total}${related?`<div class="st-related-actions">${actions}</div>`:''}${window.PantryShopping?.details(related || missing ? {...pantry,reason:''} : pantry)||''}</div>`;
         return {amount, details};
     }
     function expand(button, open) {
@@ -278,6 +292,7 @@
         root.dataset.stReady = '1';
         const groups = root.querySelectorAll('[data-st-group]');
         const rows = withRecipeReferences([...groups].map(g=>JSON.parse(g.dataset.stGroup)));
+        root.shoppingRows=rows;
         root.querySelector('[data-st-switch]').innerHTML = switcher('current',rows);
         document.querySelectorAll('[data-shopping-count]').forEach(el=>{el.textContent=groups.length;});
         groups.forEach((group,index)=>{

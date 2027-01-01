@@ -466,6 +466,7 @@ function setPushNotificationsBusy(panel, busy, allowPreferenceChanges = false) {
         button.disabled = busy;
     });
     panel.querySelector(".notification-preferences").disabled = busy && !allowPreferenceChanges;
+    panel.querySelector('[data-notification-preference="all_notifications"]').disabled = busy && !allowPreferenceChanges;
 }
 
 function collectNotificationPreferences(panel) {
@@ -490,11 +491,13 @@ function updatePushNotificationControls(panel, enabled) {
     }
 
     panel.dataset.notificationsEnabled = enabled ? "1" : "0";
+    const paused = !panel.querySelector('[data-notification-preference="all_notifications"]').checked;
     panel.querySelector("[data-push-notifications-status-label]").textContent =
-        enabled ? "Notifications Enabled" : "Notifications Disabled";
-    panel.querySelector("[data-push-notifications-summary]").textContent = enabled
-        ? "Account alerts are on for connected devices."
-        : "Turn on account alerts to receive updates.";
+        !enabled ? "Push disabled" : paused ? "Push paused" : "Push enabled";
+    panel.querySelector("[data-push-notifications-summary]").textContent = !enabled
+        ? "Enable push to receive alerts on connected devices."
+        : paused ? "Turn on Allow notifications to resume automatic alerts."
+        : "Push is set up for connected devices.";
     panel.querySelector("[data-push-notifications-enable]").hidden = enabled;
     panel.querySelector("[data-push-notifications-disable]").hidden = !enabled;
     panel.querySelector("[data-push-device-subscribe]").hidden = !enabled;
@@ -543,7 +546,6 @@ function applyNotificationSettingsUser(panel, user) {
     const phoneChanged = panel.dataset.notificationTopic !== user.notification_topic ||
         (panel.dataset.notificationsEnabled === "1") !== Boolean(user.notifications_enabled);
     panel.dataset.browserConnected = user.browser_push_connected ? "1" : "0";
-    updatePushNotificationControls(panel, Boolean(user.notifications_enabled));
     updatePushNotificationTopicUi(panel, user);
     if (phoneChanged) panel.dispatchEvent(new Event("phone:updated"));
     updatePushNotificationDevices(panel, user.notification_devices || []);
@@ -556,6 +558,7 @@ function applyNotificationSettingsUser(panel, user) {
             input.checked = input.defaultChecked = Boolean(preferences[key]);
         }
     });
+    updatePushNotificationControls(panel, Boolean(user.notifications_enabled));
     for (const summary of spendingSummaries) summary.apply(user[summary.key]);
     customSpending?.apply(user);
 }
@@ -745,7 +748,10 @@ function bindNotificationSync(panel) {
         }
     }
     channel?.addEventListener("message", refresh);
-    panel.addEventListener("notifications:saved", () => channel?.postMessage("saved"));
+    panel.addEventListener("notifications:saved", () => {
+        channel?.postMessage("saved");
+        document.dispatchEvent(new Event("notifications:changed"));
+    });
     panel.addEventListener("notifications:show", refresh);
     window.addEventListener("online", refresh);
     window.addEventListener("focus", refresh);
@@ -758,10 +764,7 @@ function bindNotificationSync(panel) {
 async function saveNotificationSettings(panel, enabled = null, options = {}) {
     const preferences = collectNotificationPreferences(panel);
     const body = {};
-    if (options.custom) {
-        preferences.custom_spending = options.custom.enabled;
-        body.custom_spending_schedule = options.custom.schedule;
-    }
+    if (options.custom) body.custom_summary = options.custom;
     if (Object.keys(preferences).length) body.preferences = preferences;
     for (const summary of spendingSummaries) body[summary.key] = summary.changes();
 
@@ -793,13 +796,15 @@ async function saveNotificationSettings(panel, enabled = null, options = {}) {
         if (!result.user) throw new Error("Could not save notification settings. Please try again.");
         applyNotificationSettingsUser(panel, result.user);
         panel.dispatchEvent(new Event("notifications:saved"));
-        setPushNotificationsStatus(options.successMessage || "Notification settings saved.", options.successType || "success");
+        setPushNotificationsStatus(options.custom ? "" : options.successMessage || "Notification settings saved.",
+            options.successType || "success");
         return result;
     } catch (error) {
         panel.querySelectorAll("[data-notification-preference]").forEach(input => {
             input.checked = input.defaultChecked;
         });
         for (const summary of spendingSummaries) summary.reset();
+        options.onError?.(error.message);
         setPushNotificationsStatus(error.message, "error");
     } finally {
         setPushNotificationsBusy(panel, false);
@@ -979,6 +984,11 @@ function bindSpendingSummary(section) {
 
 function bindPhoneSetup(panel) {
     const setup = panel.querySelector("[data-phone-setup]");
+    panel.querySelector("[data-open-phone-setup]").addEventListener("click", () => {
+        setup.open = true;
+        setup.querySelector("summary").focus({preventScroll:true});
+        setup.scrollIntoView({block:"center"});
+    });
     const code = setup.querySelector("[data-phone-code]");
     const topic = setup.querySelector("[data-phone-topic]");
     const copy = setup.querySelector("[data-phone-copy]");

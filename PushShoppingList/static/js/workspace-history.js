@@ -48,7 +48,8 @@
         clearTimeout(timer);
         // A modal makes the rest of the document inert, including the normal
         // history notice. Keep this same receipt and action reachable in Discover.
-        const host = find('#recipeDiscovery[open], #mealPlanShoppingListsDialog[open]') || document.body;
+        const host = find('#recipeDiscovery[open], #mealPlanShoppingListsDialog[open]') ||
+            find('#shoppingReview[open] footer:has(.st-next)') || document.body;
         if (notice.parentElement !== host) host.append(notice);
         notice.replaceChildren(make('span',text));
         if (run) notice.append(button(names[direction], () => {notice.hidden = true; run();}));

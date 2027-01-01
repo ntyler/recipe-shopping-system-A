@@ -17,6 +17,110 @@ window.foodLabelScanner = (() => {
         return button;
     };
 
+    function photoError(files,kept) {
+        if (kept.length + files.length > 6) return 'Use up to six photos per product.';
+        if ([...files].some(f => !/\.(png|jpe?g|webp|heic|heif)$/i.test(f.name) || !f.size || f.size > 10485760))
+            return 'Use JPEG, PNG, WebP or HEIC images up to 10 MB each.';
+        if ([...files,...kept.map(p=>p.file).filter(Boolean)].reduce((n,f) => n+f.size,0) > 24*1048576)
+            return 'Choose up to 24 MB per product.';
+    }
+
+    async function uploadPhotos(payload,photos,signal) {
+        const form = new FormData();
+        form.append('payload',JSON.stringify(payload));
+        for (const pic of photos) if (pic.file) form.append('photos',pic.file);
+        const response = await fetch('/api/food_rules/questions',{method:'POST',body:form,signal});
+        const data = await response.json().catch(()=>null);
+        if (!response.ok || !data) throw Error(data?.error || 'Upload failed. Check the photos and retry.');
+        return data;
+    }
+
+    // One camera lifecycle for recipe evidence and pantry intake. A late permission
+    // response must never restart the camera after the user leaves the dialog.
+    function createCapture({root,viewport,show,addFiles}) {
+        let stream, camera, cameraTrigger, revision = 0;
+        const el = tag => document.createElement(tag);
+        const action = (text,handler,cls='') => {
+            const button = el('button');
+            button.type = 'button';
+            button.className = cls;
+            button.textContent = text;
+            button.onclick = handler;
+            return button;
+        };
+        function stopCamera() {
+            revision++;
+            stream?.getTracks().forEach(t => t.stop());
+            stream = null;
+            camera?.remove();
+            camera = null;
+            if (cameraTrigger) {
+                root.querySelector('.fl-page').hidden = false;
+                cameraTrigger.focus({preventScroll:true});
+                cameraTrigger = null;
+            }
+        }
+        function picker(capture=false, replace=-1) {
+            const file = document.createElement('input');
+            file.type = 'file';
+            file.accept = 'image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif';
+            file.multiple = !capture && replace < 0;
+            if (capture) file.setAttribute('capture','environment');
+            file.onchange = () => addFiles(file.files, replace);
+            file.click();
+        }
+        async function startCamera(replace=-1) {
+            if (matchMedia('(pointer: coarse)').matches || !navigator.mediaDevices?.getUserMedia)
+                return picker(true,replace);
+            stopCamera();
+            const token = revision;
+            const video = el('video');
+            video.autoplay = video.muted = video.playsInline = true;
+            video.setAttribute('aria-label','Live camera preview');
+            camera = el('section');
+            camera.className = 'fq-note fl-camera-view';
+            const snap = action('Capture photo',() => {
+                const canvas = el('canvas');
+                canvas.width = video.videoWidth;
+                canvas.height = video.videoHeight;
+                canvas.getContext('2d').drawImage(video,0,0);
+                snap.disabled = true;
+                canvas.toBlob(blob => {
+                    if (token !== revision) return;
+                    stopCamera();
+                    if (!blob) return show('Could not capture the photo. Try Upload Image.',true);
+                    addFiles([new File([blob],'label.jpg',{type:'image/jpeg'})],replace);
+                },'image/jpeg',0.94);
+            },'fq-primary-btn');
+            snap.disabled = true;
+            video.onloadeddata = () => { snap.disabled = false; };
+            const heading = el('strong'), buttons = el('div');
+            heading.textContent = 'Keep the label flat and fill the frame';
+            buttons.className = 'fq-actions';
+            buttons.append(snap,action('Cancel camera',stopCamera));
+            camera.append(heading, video, buttons);
+            cameraTrigger = document.activeElement;
+            root.querySelector('.fl-page').hidden = true;
+            root.prepend(camera);
+            camera.querySelector('button:last-child').focus({preventScroll:true});
+            viewport.scrollTop = 0;
+            try {
+                const media = await navigator.mediaDevices.getUserMedia({audio:false,
+                    video:{facingMode:{ideal:'environment'},width:{ideal:2200},height:{ideal:1600}}});
+                if (token !== revision) return media.getTracks().forEach(t => t.stop());
+                stream = media;
+                video.srcObject = media;
+                await video.play();
+                if (token === revision) snap.focus({preventScroll:true});
+            } catch {
+                if (token !== revision) return;
+                stopCamera();
+                show('Camera unavailable. Allow camera access or choose Upload Image.',true);
+            }
+        }
+        return {startCamera,stopCamera,picker,get active() { return Boolean(camera); }};
+    }
+
     function mount({el,action,field,input,select,details,main,viewport,show,run,ai,request,back,
                     report,item,record,mode,draft,restoreDraft,saved}) {
         const controller = new AbortController(), {signal} = controller;
@@ -36,8 +140,10 @@ window.foodLabelScanner = (() => {
         };
         const root = el('section','','fl-root');
         main.append(root);
-        let active = products[0], stream, camera, zoom, selectedPhoto = 0;
-        let confirmed = false, save, consent, revision = 0, cameraTrigger;
+        let active = products[0], zoom, selectedPhoto = 0;
+        let confirmed = false, save, consent;
+        const capture = createCapture({root,viewport,show,addFiles});
+        const {startCamera,stopCamera,picker} = capture;
         function dispose() {
             controller.abort();
             stopCamera();
@@ -46,21 +152,9 @@ window.foodLabelScanner = (() => {
         function release(pic) {
             if (pic.file) URL.revokeObjectURL(pic.url);
         }
-        function stopCamera() {
-            revision++;
-            stream?.getTracks().forEach(t => t.stop());
-            stream = null;
-            camera?.remove();
-            camera = null;
-            if (cameraTrigger) {
-                root.querySelector('.fl-page').hidden = false;
-                cameraTrigger.focus({preventScroll:true});
-                cameraTrigger = null;
-            }
-        }
         function goBack() {
             if (zoom) return closeZoom();
-            if (camera) return stopCamera();
+            if (capture.active) return stopCamera();
             back();
         }
         function switchProduct(p) {
@@ -90,11 +184,8 @@ window.foodLabelScanner = (() => {
         function addFiles(files, replace=-1) {
             if (main.disabled || signal.aborted || !files.length || zoom) return;
             const kept = active.photos.filter((_,i) => i !== replace);
-            if (kept.length + files.length > 6) return show('Use up to six photos per product.',true);
-            if ([...files].some(f => !/\.(png|jpe?g|webp|heic|heif)$/i.test(f.name) || !f.size || f.size > 10485760))
-                return show('Use JPEG, PNG, WebP or HEIC images up to 10 MB each.',true);
-            if ([...files,...kept.map(p=>p.file).filter(Boolean)].reduce((n,f) => n+f.size,0) > 24*1048576)
-                return show('Choose up to 24 MB per product.',true);
+            const problem = photoError(files,kept);
+            if (problem) return show(problem,true);
             if (active.label && !confirm('Changing photos requires new analysis and resets edits for this product. Continue?')) return;
             const pics = [...files].map(file => ({file, url:URL.createObjectURL(file), rotation:0}));
             if (replace >= 0) {
@@ -103,15 +194,6 @@ window.foodLabelScanner = (() => {
             } else active.photos.push(...pics);
             show('');
             changedPhotos();
-        }
-        function picker(capture=false, replace=-1) {
-            const file = document.createElement('input');
-            file.type = 'file';
-            file.accept = 'image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif';
-            file.multiple = !capture && replace < 0;
-            if (capture) file.setAttribute('capture','environment');
-            file.onchange = () => addFiles(file.files, replace);
-            file.click();
         }
         root.addEventListener('dragover',e => e.preventDefault());
         root.addEventListener('drop',e => {
@@ -127,51 +209,6 @@ window.foodLabelScanner = (() => {
             }
         },{signal});
 
-        async function startCamera(replace=-1) {
-            if (matchMedia('(pointer: coarse)').matches || !navigator.mediaDevices?.getUserMedia)
-                return picker(true,replace);
-            stopCamera();
-            const token = revision;
-            const video = el('video');
-            video.autoplay = video.muted = video.playsInline = true;
-            video.setAttribute('aria-label','Live camera preview');
-            camera = el('section','','fq-note fl-camera-view');
-            const snap = action('Capture photo',() => {
-                const canvas = el('canvas');
-                canvas.width = video.videoWidth;
-                canvas.height = video.videoHeight;
-                canvas.getContext('2d').drawImage(video,0,0);
-                snap.disabled = true;
-                canvas.toBlob(blob => {
-                    if (token !== revision) return;
-                    stopCamera();
-                    if (!blob) return show('Could not capture the photo. Try Upload Image.',true);
-                    addFiles([new File([blob],'label.jpg',{type:'image/jpeg'})],replace);
-                },'image/jpeg',0.94);
-            },'fq-primary-btn');
-            snap.disabled = true;
-            video.onloadeddata = () => { snap.disabled = false; };
-            camera.append(el('strong','Keep the panel flat and fill the frame'), video,
-                actions(snap,action('Cancel camera',stopCamera)));
-            cameraTrigger = document.activeElement;
-            root.querySelector('.fl-page').hidden = true;
-            root.prepend(camera);
-            camera.querySelector('button:last-child').focus({preventScroll:true});
-            viewport.scrollTop = 0;
-            try {
-                const media = await navigator.mediaDevices.getUserMedia({audio:false,
-                    video:{facingMode:{ideal:'environment'},width:{ideal:2200},height:{ideal:1600}}});
-                if (token !== revision) return media.getTracks().forEach(t => t.stop());
-                stream = media;
-                video.srcObject = media;
-                await video.play();
-                snap.focus({preventScroll:true});
-            } catch {
-                if (token !== revision) return;
-                stopCamera();
-                show('Camera unavailable. Allow camera access or choose Upload Image.',true);
-            }
-        }
         function preview(pic,i) {
             const image = el('img');
             image.src = pic.url;
@@ -265,15 +302,8 @@ window.foodLabelScanner = (() => {
             const p = active;
             run(async () => {
                 const specs = p.photos.map(({id,rotation}) => ({id,rotation}));
-                const result = await ai('label',{target:scope.target,photos:specs},signal,async payload => {
-                    const form = new FormData();
-                    form.append('payload',JSON.stringify(payload));
-                    for (const pic of p.photos) if (pic.file) form.append('photos',pic.file);
-                    const response = await fetch('/api/food_rules/questions',{method:'POST',body:form,signal});
-                    const data = await response.json().catch(()=>null);
-                    if (!response.ok || !data) throw Error(data?.error || 'Upload failed. Check the photos and retry.');
-                    return data;
-                });
+                const result = await ai('label',{target:scope.target,photos:specs},signal,
+                    payload => uploadPhotos(payload,p.photos,signal));
                 p.job = result.job;
                 p.original = result.result.label;
                 p.label = structuredClone(p.original);
@@ -540,5 +570,5 @@ window.foodLabelScanner = (() => {
         if (record.scan) recheck();
         return {dispose,back:goBack};
     }
-    return {mount,cameraButton};
+    return {mount,cameraButton,createCapture,photoError,uploadPhotos};
 })();

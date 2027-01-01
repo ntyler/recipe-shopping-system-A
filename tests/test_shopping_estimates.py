@@ -815,3 +815,115 @@ def test_bulk_unit_review_scope_undo_and_no_ai(shop, correction_recipes, monkeyp
     assert post("undo", token=result["undo"])["count"] == 5
     assert sum(r["kind"] == "safe" for r in post("review")["items"]) == 5
 
+
+@pytest.mark.parametrize("list_id", ["current", "second"])
+def test_review_quantity_sources(shop, staged, list_id):
+    headers = {"X-CSRF-Token": shop.client.get(API+"&view=cart").json["csrf"]}
+
+    def send(action, **kw):
+        return shop.client.post(ENDPOINT, headers=headers, json=dict(action=action, list=list_id, **kw))
+
+    def rows():
+        return {r["name"]: r for r in send("review").json["rows"]}
+
+    def update(row, **kw):
+        return send("review_sources", id=row["quantity_id"], version=row["quantity_version"], **kw)
+
+    soda = rows()["Lemon-lime soda"]
+    missing = next(i for i, s in enumerate(soda["sources"]) if s.get("note"))
+    invalid = update(soda, edits=[dict(index=0, exclude=True), dict(index=1, entry="0 cup")])
+    assert invalid.status_code == 400 and rows()["Lemon-lime soda"] == soda
+    saved = update(soda, edits=[dict(index=missing, entry="2 bottles")])
+    assert saved.status_code == 200, saved.json
+    assert rows()["Lemon-lime soda"]["primary"]["display"] == "3 bottles"
+    assert update(soda, remove=True).status_code == 409
+    juice = rows()["Lemon juice"]
+    excluded = update(juice, edits=[dict(index=3, exclude=True)])
+    assert excluded.status_code == 200, excluded.json
+    assert excluded.headers.get("X-Edit-History", "").startswith("[")
+    current = rows()["Lemon juice"]
+    assert len(current["sources"]) == 3 and current["primary"]["display"] == "1¾ cups"
+    assert update(current, remove=True).status_code == 200
+    assert "Lemon juice" not in rows() and "Fresh lemon juice" in rows()
+    assert not staged
+
+
+def test_review_quantity_decisions_and_unknown(shop, staged):
+    headers = {"X-CSRF-Token": shop.client.get(API+"&view=cart").json["csrf"]}
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        shopping.save_items(shopping.load_items()+["Mystery food"])
+        doc = plans.load_shopping_plans()
+        doc["lists"][-1]["contributions"][0]["items"][1]["quantity_parts"][0]["preparation"] = "fresh"
+        plans._save(doc)
+
+    def send(action, **kw):
+        return shop.client.post(ENDPOINT, headers=headers, json=dict(action=action, list="current", **kw))
+
+    def get(name):
+        return next(r for r in send("review").json["rows"] if r["name"] == name)
+
+    def binding(name):
+        row = get(name)
+        return dict(id=row["quantity_id"], version=row["quantity_version"])
+
+    key = binding("Mystery food")
+    assert send("review_sources", **key, edits=[dict(index=0, entry="1/2 cup")]).status_code == 200
+    assert get("Mystery food")["primary"]["display"] == "½ cup"
+    assert send("review_sources", **binding("Mystery food"), remove=True).status_code == 200
+    assert send("apply", changes=[dict(**binding("Garlic"), kind="combine")]).status_code == 400
+    assert send("apply", changes=[dict(**binding("Garlic"), kind="separate")]).status_code == 200
+    assert " + " in get("Garlic")["primary"]["display"]
+    juice = get("Lemon juice")
+    assert send("apply", changes=[dict(**binding("Lemon juice"), kind="combine")]).status_code == 200
+    assert get("Lemon juice")["primary"]["display"] == juice["combined_quantity"]
+    assert not staged
+
+
+def test_review_quantities_browser(shop, staged):
+    cookie = shop.client.get_cookie(shop.app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).parent / "browser" / "shopping_workspace.cjs"
+    result = run_browser(shop.app, f"require({json.dumps(str(script.resolve()))})",
+                         dict(cookie=dict(name=cookie.key, value=cookie.value), estimates="review"))
+    assert result == {"errors": []}
+    assert not staged
+
+
+def test_review_quantity_recipe_lines_are_independent(shop, correction_recipes):
+    from test_shopping_workspace import editor
+    headers = {"X-CSRF-Token": shop.client.get(API+"&view=cart").json["csrf"]}
+    url = "https://example.com/other-0"
+
+    def send(action, **values):
+        return shop.client.post(ENDPOINT, headers=headers, json=dict(action=action, list="current", **values))
+
+    def source_row():
+        return next(r for r in send("review").json["rows"] if r["name"] == "Garlic")
+
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        original = editor.load_recipe_output(url)["ingredients"]
+    row = source_row()
+    first, second = [i for i, source in enumerate(row["sources"]) if source["url"] == url]
+    saved = send("review_sources", id=row["quantity_id"], version=row["quantity_version"],
+                 edits=[dict(index=first, exclude=True), dict(index=second, entry="1 1/2 tbsp")])
+    assert saved.status_code == 200, saved.json
+    changed = source_row()
+    assert len(changed["sources"]) == len(row["sources"]) - 1
+    remaining, = [source for source in changed["sources"] if source["url"] == url]
+    assert totals._parse(remaining["quantity"], "Garlic") == totals._parse("1 1/2 tbsp", "Garlic")
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert editor.load_recipe_output(url)["ingredients"] == original
+
+
+def test_review_quantity_lemon_juice_examples():
+    juice = totals.summarize("Lemon juice", [
+        dict(quantity="0.25 cup", preparation="fresh"), dict(quantity="0.25 cups", preparation="fresh"),
+        dict(quantity="1 tablespoon")])
+    assert juice["combined_quantity"] == "9 tbsp"
+    assert len(juice["totals"]) == 2
+    assert "combined_quantity" not in totals.summarize("Lemon juice", [
+        dict(quantity="1 cup", preparation="fresh"), dict(quantity="1 tbsp"), dict(quantity="")])
+    missing = totals.summarize("Tomato", [dict(quantity="2"), dict(quantity="1 cup")])
+    assert missing["sources"][0]["suggested_unit"] == "each"

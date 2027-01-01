@@ -115,12 +115,44 @@
     <div class="store-logo-controls">
         <input type="file" name="store_logo" accept="image/png,image/jpeg,image/webp" hidden>
         <input type="hidden" name="reset_logo">
+        <input type="hidden" name="logo_cropped">
         <button type="button" data-choose-logo>Upload logo</button>
         <button type="button" data-paste-logo aria-label="Paste logo from clipboard" title="Paste logo from clipboard">Paste</button>
+        <button type="button" data-crop-logo aria-label="Crop and zoom logo" title="Crop and zoom logo">Crop</button>
         <button type="button" data-reset-logo hidden></button>
         <span class="store-logo-drop-hint">Drop an image or press <span data-paste-shortcut>Ctrl+V</span></span>
         <small aria-live="polite"></small>
     </div>
+</template>
+<template data-logo-crop-editor>
+    <dialog class="logo-crop" aria-labelledby="logoCropTitle" aria-describedby="logoCropHelp">
+        <div class="logo-crop-line">
+            <h3 id="logoCropTitle">Crop logo</h3>
+            <button type="button" data-crop-reset>Reset</button>
+        </div>
+        <p id="logoCropHelp">Drag the logo or use the arrow keys to move it.</p>
+        <div class="logo-crop-frame">
+            <canvas width="256" height="150" tabindex="0" aria-label="Position logo" aria-describedby="logoCropHelp"></canvas>
+        </div>
+        <div class="logo-crop-line">
+            <label for="logoCropZoom">Zoom</label>
+            <output for="logoCropZoom">100%</output>
+        </div>
+        <div class="logo-crop-line">
+            <button type="button" data-zoom-out aria-label="Zoom out">−</button>
+            <input id="logoCropZoom" type="range" min="50" max="500" value="100" step="1">
+            <button type="button" data-zoom-in aria-label="Zoom in">+</button>
+        </div>
+        <div class="logo-crop-line logo-crop-result">
+            Card preview
+            <canvas width="256" height="150" aria-label="Logo as shown on a store card"></canvas>
+        </div>
+        <div role="alert"></div>
+        <div class="logo-crop-line logo-crop-actions">
+            <button type="button" data-crop-cancel>Cancel</button>
+            <button type="button" data-crop-apply>Apply crop</button>
+        </div>
+    </dialog>
 </template>
 <script src="{{ url_for('static', filename='js/store-logos.js', v=app_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/app-catalogs.bundle.js') }}"></script>
@@ -152,6 +184,11 @@
 <script type="module" src="{{ url_for('static', filename='js/unit-picker.js') }}"></script>
 {% if current_user %}{% include "sections/recipe_discovery.html" %}{% endif %}
 <script src="{{ url_for('static', filename='js/recipe-discovery.js', v=discovery_js_version) }}"></script>
+{% endif %}
+{% if current_user and not is_guest_demo|default(false) and not app_public_auth|default(false) %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/handoff.css') }}">
+<script defer src="{{ url_for('static', filename='js/handoff.js') }}"
+        data-owner="{{ current_user.user_id }}" data-csrf="{{ session.get('admin_csrf', '') }}"></script>
 {% endif %}
 {% block app_scripts %}{% endblock %}
 </body>

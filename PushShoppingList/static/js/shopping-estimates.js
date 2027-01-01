@@ -15,10 +15,10 @@
     const deepBatchSize = 12;
     // The server signs approvals for 30 minutes. Leave a little time for transit.
     const draftProposal = (proposal,row) => ({...proposal,version:row.version,expires:Date.now()+1790000});
-    const selected = '[data-choice=accept],[data-choice=adjust],[data-choice=clear]';
+    const selected = '[data-choice=accept],[data-choice=adjust],[data-choice=clear],[data-choice=combine],[data-choice=separate]';
     // Review every contribution, including unopened pages and pending rows.
     const reviewRow = r => ({
-        name:r.name,master_ids:r.master_ids,recipe_images:r.recipe_images,id:r.quantity_id,
+        name:r.display_name || r.name,combined:r.combined_quantity,master_ids:r.master_ids,recipe_images:r.recipe_images,id:r.quantity_id,
         version:r.quantity_version,primary:r.primary,totals:r.totals,
         combination:r.combination,missingDemand:r.missing_demand,sources:r.sources || []
     });
@@ -52,7 +52,7 @@
         draft.choices={};
         for (const el of cards.querySelectorAll('[data-choice]')) {
             const id=el.dataset.editId;
-            draft.choices[id]={choice:el.dataset.choice,value:el.querySelector('input')?.value,
+            draft.choices[id]={choice:el.dataset.choice,value:el.querySelector('[data-unit-amount]')?.value,
                 version:rows.find(r=>r.id===id)?.version};
         }
         draft.expanded=[...cards.querySelectorAll('[data-more][aria-expanded=true]')].map(b=>b.closest('section').dataset.editId);
@@ -69,7 +69,7 @@
         remember();
         const {draft,opener,origin,list}=session;
         if (discard) {
-            draft.choices={};draft.proposals={};draft.suggested=false;
+            draft.choices={};draft.proposals={};draft.lines={};draft.suggested=false;
         }
         delete draft.target;
         delete cache.active;
@@ -78,7 +78,10 @@
         window.shoppingWorkspace.review(false,back && (origin==='cart'||!opener?.isConnected),draft.cartScroll);
         if (back && origin==='plan' && opener?.isConnected) {
             const plan=opener.closest('dialog');
-            if (plan && !plan.open) plan.showModal();
+            if (draft.refreshPlan) {
+                delete draft.refreshPlan;
+                window.MealPlanShopping.openList(list);
+            } else if (plan && !plan.open) plan.showModal();
         } else if (back && !opener?.isConnected && list!=='current' && draft.origin==='plan') {
             window.shoppingWorkspace.close(false);
             window.shoppingWorkspace.openList(list);
@@ -170,11 +173,11 @@
             const index=row.sources.indexOf(source);
             const link=recipeUrl(source);
             const entry=entries.length>1?' · '+(i+1)+' of '+entries.length:'';
-            const title=link ? sourceLink({...source,label:label+entry}).replace('<a ',`<a aria-label="${esc(label+entry)}" data-source="${index}" ${problem?'data-problem':''} `) : esc(label);
-            return `<div class="st-contribution${problem?' st-attention':''}">
+            const title=link ? sourceLink({...source,label:label+entry}).replace('<a ',`<a title="Edit original recipe" aria-label="${esc(label+entry)}" data-source="${index}" ${problem?'data-problem':''} `) : esc(label);
+            return `<div data-line="${index}" class="st-contribution${problem?' st-attention':''}">
                 <div>${icon(problem?'alert':'good')}${title}</div>
                 <small>${esc(source.quantity||source.requirement||'')}${problem && (source.quantity||source.requirement)?' · ':''}${problem && link?
-                    `<button type="button" class="st-fix-issue" aria-label="Fix ${esc(problem)} in ${esc(label)}">${esc(problem)}</button>`:esc(problem||'')}</small>
+                    `<button type="button" class="st-fix-issue" aria-label="Fix ${esc(problem)} for ${esc(label)}">${esc(problem)}</button>`:esc(problem||'')}</small>
                 ${source.quantity && source.requirement && source.quantity!==source.requirement?`<small>Required · ${esc(source.requirement)}</small>`:''}
                 ${context?`<small class="st-context">${esc(context)}</small>`:''}
             </div>`;
@@ -220,7 +223,7 @@
         const primary = row.primary;
         const entry = primary.entry || (primary.status==='partial'?primary.display:'');
         const saved = ['accepted','manual'].includes(primary.status);
-        const warning = flagged.length>0 || row.missingDemand || primary.status==='partial';
+        const warning = unresolved(row) && (flagged.length>0 || row.missingDemand || primary.status==='partial');
         return `<section data-edit-id="${esc(row.id)}" aria-label="${esc(row.name)}">
             <div class="st-heading">
                 <span aria-hidden="true" class="st-art st-art-${artwork(row.name)}">${window.IngredientLinks?.markup(row.name,row,'image') || ''}</span>
@@ -231,41 +234,255 @@
                     ${row.sources?.length?`<span class="st-confirmed">${known.length?icon('good'):''}${known.length} known</span>`:''}
                 </button>
                 <button type="button" class="st-issue ${warning?'st-attention':'st-info-text'}" aria-controls="${id}">
-                    ${icon(warning?'alert':'info')}<span>${sourceSummary(row,flagged)}</span></button>
+                    ${icon(warning?'alert':'info')}<span>${mode==='bulk' && !unresolved(row)?esc(primary.display):sourceSummary(row,flagged)}</span></button>
                 <span class="st-selection" hidden></span>
             </div>
             <div class="st-body" id="${id}" ${index===0?'':'hidden'}>
+            ${mode==='bulk'?'<p class="st-list-scope">Changes here apply to this list only.</p>':''}
             ${window.IngredientLinks?.markup(row.name,row,'link') || ''}
             ${breakdownList(row,groups,id)}
-            ${basis(row,groups)}
-            ${mode==='bulk'?offer(null):''}
+            ${mode==='bulk' && !row.totals.length?'':basis(row,groups)}
+            ${mode==='bulk'?`<div class="st-save-lines st-options" hidden>
+                ${trigger('save-lines','Save changes')}${trigger('discard-lines','Reset')}</div>
+                ${row.combination && !flagged.length && !row.missingDemand?`<div class="st-combine st-options">
+                    ${row.combined?trigger('combine','Combine · '+row.combined,'aria-pressed="false"'):''}
+                    ${trigger('separate','Keep separate','aria-pressed="false"')}</div>`:''}
+                ${offer(null)}`:''}
             ${saved?`<p>${esc(primary.explanation)}</p>${references(primary)}`:''}
-            <label hidden>Total to buy
+            <label class="st-total-input" hidden>Total to buy
                 <input type="text" data-unit-picker data-unit-amount autocomplete="off" maxlength="60" placeholder="e.g. 2 each or 1 1/2 cups"
                     value="${esc(entry)}" aria-label="${esc(row.name)} total to buy" disabled>
-            </label></div></section>`;
+            </label>
+            ${mode==='bulk'?`<div class="st-removal">
+                ${trigger('remove','Remove from list')}
+                <div hidden>Remove ${esc(row.name)} from this list? Saved recipes stay unchanged.
+                    <div class="st-options">${trigger('confirm-remove','Remove item')}${trigger('cancel-remove','Cancel')}</div>
+                </div></div>`:''}</div></section>`;
+    }
+    // Defer field creation until the shopper opens the row.
+    function measure(source) {
+        const raw=(source.requirement || source.quantity || '').trim();
+        const parts=raw.match(/^(\d+\s+\d+\/\d+|\d+\/\d+|\d*\s*[¼½¾⅐-⅞]|\d*\.\d+|\d+)\s*([^\d/+–-]*)$/u);
+        const amount=parts?.[1]?.trim() || '';
+        const portion=source.ingredient?.match(/\b(clove|slice)s?$/i)?.[1];
+        const implicit=amount && !issue(source) ? portion || 'each' : '';
+        const unit=parts?.[2] || implicit || (!/[\d+]/.test(raw) && source.note==='Amount unspecified'?raw:'');
+        return {amount,unit};
+    }
+    function lineFields(section,row) {
+        if (session?.mode!=='bulk' || !row || section.dataset.ready) return;
+        section.dataset.ready='1';
+        const pending=session.draft.lines[row.id]?.values || {};
+        const units=new Set(row.sources.filter(src=>!issue(src)).map(src=>measure(src).unit).filter(Boolean));
+        const hint=units.size===1?[...units][0]:'';
+        for(const el of section.querySelectorAll('[data-line]')) {
+            const index=Number(el.dataset.line);
+            const source=row.sources[index], label=sourceName(source) || row.name;
+            const {amount,unit}=measure(source);
+            const suggestion=!unit && issue(source) ? source.suggested_unit || hint : '';
+            el.insertAdjacentHTML('beforeend',`<div class="st-fields">
+                <label>Qty<input data-qty maxlength="29" autocomplete="off" aria-label="Quantity for ${esc(label)}"
+                    placeholder="Qty" value="${esc(amount)}"></label>
+                <label>Unit<input data-line-unit data-unit-picker maxlength="30" autocomplete="off"
+                    aria-label="Unit for ${esc(label)}" placeholder="Choose unit" value="${esc(unit)}"></label>
+                ${row.sources.length>1?trigger('exclude','×',`aria-label="Exclude ${esc(label)} from this shopping total" title="Exclude from this list"`):''}
+            </div>
+            ${suggestion?trigger('hint','Use '+suggestion,`data-unit="${esc(suggestion)}"`):''}
+            <div class="st-excluded" hidden>Excluded from this total ${trigger('restore-line','Undo')}</div>`);
+            const current=pending[index];
+            if (current) {
+                el.querySelector('[data-qty]').value=current.amount;
+                el.querySelector('[data-line-unit]').value=current.unit;
+            }
+            showLine(el,current?.exclude || false);
+        }
+        lineState(section,row);
+    }
+    function showLine(el,excluded) {
+        el.querySelector('.st-fields').hidden=excluded;
+        el.querySelector('.st-excluded').hidden=!excluded;
+        const hint=el.querySelector('[data-edit=hint]');
+        if (hint) hint.hidden=excluded || !!el.querySelector('[data-line-unit]').value.trim();
+    }
+    function lineState(section,row) {
+        const values={};
+        for(const el of section.querySelectorAll('[data-line]')) {
+            const qty=el.querySelector('[data-qty]'), field=el.querySelector('[data-line-unit]');
+            const amount=qty.value.trim(), unit=field.value.trim(), exclude=el.querySelector('.st-fields').hidden;
+            if (exclude || amount!==qty.defaultValue || unit!==field.defaultValue)
+                values[el.dataset.line]={amount,unit,exclude};
+        }
+        const changed=Object.keys(values).length>0;
+        if (changed) session.draft.lines[row.id]={values,version:row.version};
+        else delete session.draft.lines[row.id];
+        section.querySelector('.st-save-lines').hidden=!changed;
+        section.querySelector('.st-offer').hidden=changed;
+        section.querySelector('.st-combine')?.toggleAttribute('hidden',changed);
+        if (changed && section.dataset.choice) {
+            delete section.dataset.choice;
+            section.querySelectorAll('.st-options [aria-pressed]').forEach(b=>b.setAttribute('aria-pressed','false'));
+            section.querySelector('.st-total-input').hidden=true;
+            section.querySelector('[data-unit-amount]').disabled=true;
+            section.querySelector('[data-unit-amount]').required=false;
+            selection(section);
+        }
+        const title=section.querySelector('.st-selection');
+        if (changed) {
+            title.hidden=false;
+            title.textContent='Unsaved changes';
+        } else selection(section);
+    }
+    function lineChanged(el) {
+        const section=el.closest('section');
+        showLine(el,el.querySelector('.st-fields').hidden);
+        lineState(section,session.rows.find(r=>r.id===section.dataset.editId));
+        remember();
+        reviewTools(session);
+    }
+    function filterRows(s,filter,focus=false) {
+        const need=s.rows.filter(unresolved).length;
+        s.draft.filter=filter || (need || s.restoring?'needs':'resolved');
+        const needs=s.draft.filter==='needs';
+        const cards=dialog.querySelector('.st-cards');
+        const sections=cards.querySelectorAll('[data-edit-id]');
+        const open=s.draft.open;
+        let active;
+        sections.forEach((el,i)=>{
+            el.hidden=unresolved(s.rows[i])!==needs;
+            if (!el.hidden && el.dataset.editId===open) active=el;
+            if ((el.hidden || focus && el.dataset.editId!==open) && el.querySelector('.st-disclosure').getAttribute('aria-expanded')==='true')
+                disclosure(el.querySelector('.st-disclosure'),false);
+        });
+        for(const b of dialog.querySelectorAll('[data-filter]')) {
+            const pending=b.dataset.filter==='needs';
+            b.setAttribute('aria-pressed',String(pending===needs));
+            b.textContent=(pending?'Needs attention':'Resolved')+' ('+(pending?need:s.rows.length-need)+')';
+        }
+        const first=cards.querySelector('section:not([hidden])');
+        const empty=cards.querySelector('.st-empty');
+        empty.hidden=!!first;
+        empty.textContent=needs?'All quantities reviewed.':'No resolved quantities yet.';
+        const target=active || (focus || open!=='' ? first : null);
+        if (target) {
+            const toggle=target.querySelector('.st-disclosure');
+            disclosure(toggle,true);
+            if (focus) {
+                toggle.focus({preventScroll:true});
+                scrollCard(target,true);
+            }
+        }
+        if (focus && !target) cards.scrollTop=0;
+        dialog.querySelector('[data-edit=next]').hidden=!needs || !need;
+        dialog.querySelector('.st-next span').dataset.issues=needs?(need?need+' to review':'Review complete'):'Resolved';
+    }
+    function advance(s,id,position) {
+        const pos=position ?? s.rows.findIndex(row=>row.id===id);
+        const ordered=s.rows.slice(pos+1).concat(s.rows.slice(0,pos+1));
+        const next=ordered.find(row=>unresolved(row) && !s.draft.choices[row.id]) || ordered.find(unresolved);
+        s.draft.open=next?.id || '';
+        filterRows(s,'needs',true);
+        remember();
+        reviewTools(s);
+    }
+    async function saveLines(section,remove=false) {
+        const s=session, id=section.dataset.editId;
+        if (!s || s.saving || s.restoring) return;
+        if (s.busy) return message(s.deep?'Stop AI review before saving these changes.':'Wait for suggestions to finish, then save changes.');
+        const row=s.rows.find(r=>r.id===id);
+        const edits=[];
+        if (!remove) {
+            for (const [key,value] of Object.entries(s.draft.lines[id]?.values || {})) {
+                const {amount,unit,exclude}=value;
+                if (!exclude && (!amount || !unit)) {
+                    const el=section.querySelector('[data-line="'+key+'"]');
+                    if (el.closest('ul').hidden) disclosure(section.querySelector('[data-more]'),true);
+                    const input=el.querySelector(amount?'[data-line-unit]':'[data-qty]');
+                    input.setAttribute('aria-invalid','true');
+                    input.focus();
+                    return message('Enter a quantity and a unit. Use each for a count.');
+                }
+                edits.push({index:Number(key),exclude,entry:amount+' '+unit});
+            }
+            if (edits.length===row.sources.length && edits.every(e=>e.exclude))
+                return message('To exclude every contribution, choose Remove from list.');
+            if (!edits.length) return;
+        }
+        remember();
+        s.saving=true;
+        ++s.serial;
+        const form=dialog.querySelector('form');
+        form.inert=true;
+        message('');
+        status(remove?'Removing item…':'Saving changes…');
+        try {
+            const saved=await api({action:'review_sources',list:s.list,id,version:row.version,remove,edits},AbortSignal.timeout(60000));
+            if (session!==s) return;
+            delete s.draft.lines[id];
+            delete s.draft.choices[id];
+            delete s.draft.proposals[id];
+            delete section.dataset.choice;
+            persist();
+            const position=s.rows.indexOf(row);
+            // Show Undo after reloading so it cannot race the initial refresh.
+            s.draft.refreshPlan ||= s.origin==='plan';
+            const ok=await reload(s);
+            window.shoppingWorkspace.selectionSaved(saved);
+            if (!ok || session!==s) {
+                if (session===s) message('Changes saved. Refresh the list to see updated quantities.','refresh');
+                return;
+            }
+            const changed=s.rows.find(r=>r.id===id);
+            if (s.draft.filter==='needs') {
+                if (changed && unresolved(changed)) {
+                    s.draft.open=id;
+                    filterRows(s,'needs',true);
+                } else advance(s,id,changed?position:position-1);
+            } else {
+                filterRows(s,'resolved',true);
+            }
+            status(remove?'Item removed from this list.':changed?'Saved · '+(changed.primary.status==='review'?changed.totals.join(' + ')||'Check amounts':changed.primary.display):'Shopping list updated.');
+            remember();
+        } catch(error) {
+            if (session===s) {
+                status('');
+                message(error.message,error.code===409?'refresh':false);
+            }
+        } finally {
+            s.saving=false;
+            form.inert=false;
+        }
     }
     function disclosure(button, open) {
+        if (open && button.matches('.st-disclosure') && session?.mode==='bulk') {
+            const section=button.closest('section');
+            lineFields(section,session.rows.find(r=>r.id===section.dataset.editId));
+        }
         button.setAttribute('aria-expanded',String(open));
         document.getElementById(button.getAttribute('aria-controls')).hidden = !open;
+    }
+    function scrollCard(section, align=false) {
+        // Keep the drawer and shopping page in place, even for a tall card.
+        const cards=section.parentElement;
+        const box=section.getBoundingClientRect(), view=cards.getBoundingClientRect();
+        if (align || box.top<view.top || box.bottom>view.bottom) {
+            cards.scrollTop+=Math.floor(box.top-view.top);
+        }
     }
     function reveal(section, open=true) {
         const previous = dialog.querySelector('.st-disclosure[aria-expanded=true]');
         if (previous) disclosure(previous,false);
         const button = section.querySelector('.st-disclosure');
         disclosure(button,open);
-        if (open && section.offsetHeight > section.parentElement.clientHeight) {
-            button.scrollIntoView({block:'start'});
-        } else section.scrollIntoView({block:'nearest'});
+        scrollCard(section);
     }
     function selection(section) {
         const label = section.querySelector('.st-selection');
         const choice = section.dataset.choice;
-        const amount = choice==='adjust' ? section.querySelector('input').value.trim() :
+        const amount = choice==='adjust' ? section.querySelector('[data-unit-amount]').value.trim() :
             section.querySelector('.st-product b')?.textContent;
         const suggested = section.querySelector('.st-product[data-unlinked]')?'Rough estimate':'Suggested';
         label.hidden = !choice && !amount;
-        label.textContent = !choice ? suggested+' · '+amount : choice==='skip' ? 'Skipped' :
+        label.textContent = choice==='combine'?'Combine amounts':choice==='separate'?'Keep separate':!choice ? suggested+' · '+amount : choice==='skip' ? 'Skipped' :
             amount ? 'Selected · '+amount : 'Enter a total';
     }
     function select(section, action, focus=true) {
@@ -273,7 +490,7 @@
         section.querySelectorAll('[aria-pressed]').forEach(button=>{
             button.setAttribute('aria-pressed',String(button.dataset.edit===action));
         });
-        const label = section.querySelector('label');
+        const label = section.querySelector('.st-total-input');
         label.hidden = action!=='adjust';
         const input = label.querySelector('input');
         input.required = !label.hidden;
@@ -306,8 +523,8 @@
             const count = rowsOf(root).filter(unresolved).length;
             const button = root.querySelector('.st-estimate');
             if (button) {
-                button.hidden = !count;
-                button.querySelector('span').textContent = `Estimate missing quantities (${count})`;
+                button.hidden = !rowsOf(root).length;
+                button.querySelector('span').textContent = `Review quantities (${count})`;
             }
             root.scrollTop = scroll;
         });
@@ -468,16 +685,19 @@
         dialog.innerHTML=`<form novalidate>
           <header>
             <div class="st-navigation">${trigger('back','← Shopping list')}${trigger('close','×','aria-label="Close panel"')}</div>
-            <h2 id="st-title">${bulk?sparkle+'Estimate missing quantities':clear?'Clear shopping total?':'Set shopping quantity'}</h2>
-            ${bulk?`<div class="st-options st-review-actions">${trigger('deep','Deep AI review','hidden')}
-                ${trigger('units','Fix missing units')}</div>
-                <p data-deep-hint hidden>Uses AI allowance. Unlinked items get rough estimates.</p>
+            <div class="st-title-row"><h2 id="st-title">${bulk?sparkle+'Review quantities':clear?'Clear shopping total?':'Set shopping quantity'}</h2>
+                ${bulk?trigger('units','Fix missing units'):''}</div>
+            ${bulk?`<div class="st-filters" role="group" aria-label="Review status">
+                <button type="button" data-filter="needs">Needs attention</button>
+                <button type="button" data-filter="resolved">Resolved</button></div>
+                <div class="st-options st-review-actions">${trigger('suggest','AI suggestions')}${trigger('deep','Deep AI review','hidden')}</div>
+                <p data-deep-hint hidden>AI is optional and uses your allowance.</p>
                 <div class="st-options" data-bulk-options hidden>${trigger('select-suggestions','Select suggestions')}
                 ${trigger('deselect','Deselect estimates')}</div>`:''}
             ${clear?'<p>Restore the calculated amount for this item.</p>':''}
             <div role="status"></div><div role="alert" hidden></div>
           </header>
-          <div class="st-cards">${cards}</div>
+          <div class="st-cards">${cards}<p class="st-empty" hidden></p></div>
           <footer>
             ${bulk?`<div class="st-next"><span></span>${trigger('next','Next issue →')}</div>`:''}
             ${trigger('cancel','Cancel')}<button type="submit" ${clear?'':'disabled'}>${bulk?'Apply selected':clear?'Clear total':'Save total'}</button>
@@ -485,6 +705,7 @@
     }
     function mount(s, rows) {
         const {draft,mode}=s;
+        draft.lines??={};
         const clear=mode==='clear', bulk=mode==='bulk';
         const previous=s.rows;
         s.rows=rows;
@@ -512,75 +733,87 @@
                 el.replaceWith(replacement);
                 el=replacement;
             }
+            const pending=draft.lines[row.id];
+            if (pending && pending.version!==row.version) {
+                delete draft.lines[row.id];
+                changed=true;
+            }
             const old=draft.choices?.[row.id];
             const proposal=draft.proposals[row.id];
             if (proposal && (row.version!==proposal.version || proposal.expires<=Date.now())) delete draft.proposals[row.id];
+            if (pending?.version===row.version) {
+                const title=el.querySelector('.st-selection');
+                title.textContent='Unsaved changes';
+                title.hidden=false;
+            }
             if (bulk && draft.proposals[row.id]) {
                 el.querySelector('.st-offer').outerHTML=offer(proposal.primary);
-                if (proposal.primary.entry) el.querySelector('input').value=proposal.primary.entry;
-                selection(el);
+                if (proposal.primary.entry) el.querySelector('[data-unit-amount]').value=proposal.primary.entry;
+                if (!draft.lines[row.id]) selection(el);
             }
             if (!bulk && row.version) select(el,'adjust',false);
             if (old && row.version && old.version===row.version && (old.choice!=='accept'||draft.proposals[row.id])) {
-                el.querySelector('input').value=old.value||'';
+                el.querySelector('[data-unit-amount]').value=old.value||'';
                 select(el, old.choice,false);
             } else if (old && row.version) {
                 changed=true;
-                if (old.choice==='adjust') el.querySelector('input').value=old.value;
+                if (old.choice==='adjust') el.querySelector('[data-unit-amount]').value=old.value;
             }
             const toggle=el.querySelector('.st-disclosure');
             disclosure(toggle, restoreOpen?row.id===draft.open:i===0);
             const more=el.querySelector('[data-more]');
             if (more && draft.expanded?.includes(row.id)) disclosure(more,true);
-            if (bulk && !unresolved(row)) el.querySelector('.st-offer')?.remove();
+            if (bulk && more && !draft.expanded && !row.sources.some(issue) && row.sources.length<=6)
+                disclosure(more,true);
         });
         if (reuse) dialog.querySelector('button[type=submit]').disabled=!dialog.querySelector(selected);
         if (!bulk && rows.length && !rows[0].version) {
             dialog.querySelector('button[type=submit]').hidden=true;
             dialog.querySelector('#st-title').textContent='Shopping quantity';
         }
-        if (bulk && draft.suggested && rows.some(unresolved) && !rows.some(r=>draft.proposals[r.id])) {
+        if (bulk && draft.suggested && rows.some(unresolved) && !rows.some(r=>draft.proposals[r.id]) && draft.filter!=='resolved') {
             dialog.querySelector('[role=status]').insertAdjacentHTML('afterend',trigger('retry','Retry suggestions'));
         }
         if (changed) message('Some quantities changed. Check those totals again before applying.');
         dialog.querySelector('.st-cards').scrollTop=draft.scroll||0;
         if (bulk) {
-            const count=dialog.querySelectorAll('[data-problem]').length;
-            const remaining=rows.filter(unresolved).length;
-            dialog.querySelector('.st-next span').dataset.issues=count?count+' recipe '+(count===1?'issue':'issues'):
-                remaining?'Check shopping totals':'Review complete';
-            dialog.querySelector('[data-edit=next]').hidden=!count;
+            filterRows(s,draft.filter);
             reviewTools(s);
         }
     }
     function remaining(s) {
-        return s.rows.filter(r=>unresolved(r) && !s.draft.proposals[r.id] && !s.draft.choices[r.id]);
+        return s.rows.filter(r=>unresolved(r) && !s.draft.proposals[r.id] && !s.draft.choices[r.id] && !s.draft.lines[r.id]);
     }
     function reviewTools(s) {
         if (s.mode!=='bulk' || s.units || session!==s) return;
         const deep=dialog.querySelector('[data-edit=deep]');
         const count=remaining(s).length;
-        deep.hidden=!s.deep && !count;
+        deep.hidden=!s.deep && (!count || s.draft.filter==='resolved');
+        const suggest=dialog.querySelector('[data-edit=suggest]');
+        suggest.hidden=deep.hidden || s.deep || s.draft.suggested;
+        suggest.disabled=s.busy;
         deep.disabled=s.busy && !s.deep;
         deep.textContent=s.deep?'Stop AI review':'Deep AI review ('+count+')';
         dialog.querySelector('[data-deep-hint]').hidden=deep.hidden || s.deep;
         const proposals=s.rows.filter(r=>unresolved(r) && s.draft.proposals[r.id]);
-        const available=proposals.filter(r=>!s.draft.choices[r.id]).length;
+        const available=proposals.filter(r=>!s.draft.choices[r.id] && !s.draft.lines[r.id]).length;
         const accepted=proposals.some(r=>s.draft.choices[r.id]?.choice==='accept');
         const options=dialog.querySelector('[data-bulk-options]');
-        options.hidden=(!available && !accepted) || s.busy;
+        options.hidden=(!available && !accepted) || s.busy || s.draft.filter==='resolved';
         const selectAll=options.querySelector('[data-edit=select-suggestions]');
         selectAll.hidden=!available;
         selectAll.textContent='Select suggestions ('+available+')';
         options.querySelector('[data-edit=deselect]').hidden=!accepted;
         const chosen=dialog.querySelectorAll(selected).length;
+        dialog.querySelector('[type=submit]').disabled=s.busy || !chosen;
         const summary=dialog.querySelector('.st-next span');
         summary.textContent=chosen?chosen+' selected':summary.dataset.issues;
+        dialog.querySelector('[data-edit=next]').textContent=chosen?'Next →':'Next issue →';
     }
     function selectSuggestions(s,accept) {
         for (const el of dialog.querySelectorAll('section[data-edit-id]')) {
             if (!el.querySelector('[data-edit=accept]')) continue;
-            if (accept && !el.dataset.choice) select(el,'accept',false);
+            if (accept && !el.dataset.choice && !s.draft.lines[el.dataset.editId]) select(el,'accept',false);
             if (!accept && el.dataset.choice==='accept') {
                 delete el.dataset.choice;
                 el.querySelector('[data-edit=accept]').setAttribute('aria-pressed','false');
@@ -597,7 +830,8 @@
             method:'POST',cache:'no-store',signal,headers:{'Content-Type':'application/json','X-CSRF-Token':token},
             body:JSON.stringify(payload)
         });
-        const data=await response.json();
+        const data=await response.json().catch(()=>({error:'Could not read the shopping response. Try again.'}));
+        if (payload.action==='review_sources') data.marker=response.headers.get('X-Edit-History');
         if ([401,403].includes(response.status)) window.shoppingReview.reset();
         if (!response.ok || !data.ok || data.viewer!==viewer || data.list!==payload.list)
             throw Object.assign(Error(data.error||'Refresh your shopping list.'),{id:data.quantity_id,code:response.status});
@@ -605,7 +839,7 @@
     }
     function freshRows(s,rows) {
         const incoming=new Map(rows.map(r=>[r.quantity_id,reviewRow(r)]));
-        const ids=s.mode==='bulk'?[...new Set([...(s.draft.order||[]),...rows.filter(r=>unresolved(r)).map(r=>r.quantity_id)])]:[s.item];
+        const ids=s.mode==='bulk'?[...new Set([...(s.draft.order||[]),...rows.map(r=>r.quantity_id)])]:[s.item];
         return ids.map(id=>incoming.get(id)).filter(Boolean);
     }
     async function reload(s,saved=false,review=null) {
@@ -678,11 +912,11 @@
                     const el=sectionFor(row.id);
                     // Don't overwrite a manual choice, a skip, or a recipe correction
                     // made while the provider was working on this batch.
-                    if (!proposal || !el || el.dataset.choice ||
+                    if (!proposal || !el || el.dataset.choice || s.draft.lines[row.id] ||
                         !s.rows.some(r=>r.id===row.id && r.version===row.version)) continue;
                     s.draft.proposals[row.id]=draftProposal(proposal,row);
                     el.querySelector('.st-offer').outerHTML=offer(proposal.primary);
-                    el.querySelector('input').value=proposal.primary.entry;
+                    el.querySelector('[data-unit-amount]').value=proposal.primary.entry;
                     selection(el);
                 }
                 s.draft.suggested=true;
@@ -700,7 +934,7 @@
             if (controller.signal.aborted) {
                 message(controller.signal.reason==='timeout'?'AI review timed out. Retry the remaining items.':
                     'Review stopped. Completed suggestions are still available.');
-            } else message(error.message,error.code===409 && 'refresh');
+            } else message(error.code?error.message:'AI review interrupted. Enter amounts or retry the remaining items.',error.code===409 && 'refresh');
         } finally {
             if (s.controller===controller) s.deep=s.busy=false;
             if (current()) {
@@ -742,6 +976,7 @@
                     return freshRows(s,[byId.get(r.id)])[0]||r;
                 });
                 mount(s,rows);
+                advance(s,changes.at(-1).id);
                 status('Shopping totals saved. Recipes unchanged.');
                 remember();
                 return;
@@ -749,7 +984,7 @@
             remember();
             for (const row of s.rows) {
                 const proposal=data.proposals?.[row.id];
-                if (proposal && s.draft.choices[row.id]?.choice!=='accept')
+                if (proposal && !s.draft.lines[row.id] && !s.draft.choices[row.id])
                     s.draft.proposals[row.id]=draftProposal(proposal,row);
             }
             s.draft.suggested=true;
@@ -764,12 +999,17 @@
         } catch(error) {
             if (session!==s || s.units) return;
             status('');
-            message(error.message,error.code===409?'refresh':!apply);
+            const trouble=!apply && !error.code && /fetch|network|abort|timeout/i.test(error.message);
+            message(trouble?'AI suggestions unavailable. You can still enter quantities.':error.message,error.code===409?'refresh':!apply);
             const invalid=sectionFor(error.id);
             if (invalid) {
                 cards.inert=false;
+                if (invalid.hidden) {
+                    s.draft.open=invalid.dataset.editId;
+                    filterRows(s,s.draft.filter==='needs'?'resolved':'needs',true);
+                }
                 reveal(invalid);
-                const input=invalid.querySelector('input:enabled');
+                const input=invalid.querySelector('[data-unit-amount]:enabled');
                 if (input) {
                     input.setAttribute('aria-invalid','true');
                     input.focus();
@@ -858,6 +1098,7 @@
         const draft=mode==='bulk'?stored:{...fresh,choices:{},edits:stored.edits};
         if (!restoring) {
             draft.origin=origin;
+            if (mode==='bulk') draft.filter=rows.some(unresolved)?'needs':'resolved';
             draft.cartScroll=opener?.closest('.shop-scroll')?.scrollTop||0;
         }
         cache.active={list,mode,item:rows[0]?.id||cache.active?.item};
@@ -887,11 +1128,13 @@
         } else {
             remember();
             dialog.querySelector(mode==='edit'?'input':'[data-edit=back]')?.focus({preventScroll:true});
-            if (mode==='bulk' && !draft.suggested) request(s,'suggest');
+            // Suggestions are explicitly requested. Manual entry needs no AI service.
         }
     }
     window.shoppingReview={
         resume,
+        // Detailed view uses the same account, CSRF and revision checks as the correction queue.
+        recipeRequest:(payload)=>api(payload,AbortSignal.timeout(45000)),
         reconcile(list,rows) {
             // Header-only refreshes lack contributions. A complete cart
             // projection can revalidate the pinned queue without an AI call.
@@ -934,8 +1177,11 @@
         const root=opener.closest('[data-st-list]');
         const mode=opener.dataset.estimate;
         if (mode==='units') return start(root.dataset.stList,mode,[],opener);
-        const rows=mode==='bulk'?rowsOf(root).filter(unresolved):[read(opener.closest('.st-group').querySelector('[data-quantity-info]'))];
+        const rows=mode==='bulk'?rowsOf(root).sort((a,b)=>Number(unresolved(b))-Number(unresolved(a))):[read(opener.closest('.st-group').querySelector('[data-quantity-info]'))];
         if (rows.length) start(root.dataset.stList,mode,rows,opener);
+    });
+    window.addEventListener('shopping-selection-restored',()=>{
+        if (session?.mode==='bulk' && !session.units && !session.saving) reload(session);
     });
     window.addEventListener('pagehide',remember);
     window.addEventListener('pageshow',event=>{
@@ -954,7 +1200,12 @@
             const flagged = section.querySelectorAll('[data-source][data-problem]');
             reveal(section);
             remember();
-            if (source) jump(source);
+            if (session.mode==='bulk') {
+                const target=issue.closest('[data-line]') || section.querySelector('.st-flagged [data-line]');
+                const input=target?.querySelector('[data-qty]');
+                if (input) (input.value?target.querySelector('[data-line-unit]'):input).focus();
+                else section.querySelector('[data-more],.st-options button')?.focus();
+            } else if (source) jump(source);
             else if (flagged.length===1) jump(flagged[0]);
             else section.querySelector('.st-body [data-source],.st-options button')?.focus();
             return;
@@ -973,9 +1224,44 @@
             remember();
             return;
         }
+        const filter=event.target.closest('[data-filter]');
+        if (filter) {
+            remember();
+            session.draft.open=undefined;
+            filterRows(session,filter.dataset.filter,true);
+            remember();
+            reviewTools(session);
+            return;
+        }
         const button=event.target.closest('[data-edit]');
         if (!button || !session) return;
         const action=button.dataset.edit;
+        const section=button.closest('section');
+        const line=button.closest('[data-line]');
+        if (action==='save-lines') return saveLines(section);
+        if (action==='discard-lines') {
+            for(const el of section.querySelectorAll('[data-line]')) {
+                for(const field of el.querySelectorAll('input')) field.value=field.defaultValue;
+                showLine(el,false);
+            }
+            message('');
+            return lineChanged(section.querySelector('[data-line]'));
+        }
+        if (action==='exclude' || action==='restore-line' || action==='hint') {
+            if (action==='hint') line.querySelector('[data-line-unit]').value=button.dataset.unit;
+            showLine(line,action==='exclude');
+            return lineChanged(line);
+        }
+        if (action==='remove'||action==='cancel-remove') {
+            const box=button.closest('.st-removal');
+            const asking=action==='remove';
+            box.firstElementChild.hidden=asking;
+            box.lastElementChild.hidden=!asking;
+            box.querySelector(asking?'[data-edit=cancel-remove]':'[data-edit=remove]').focus();
+            return;
+        }
+        if (action==='confirm-remove') return saveLines(section,true);
+        if (action==='suggest') return request(session,'suggest');
         if (action==='back'||action==='cancel'||action==='close') close(action!=='close',action==='cancel');
         else if (action==='units') openUnits(session);
         else if (action==='deep') deepReview(session);
@@ -983,29 +1269,43 @@
         else if (action==='retry') request(session,'retry');
         else if (action==='refresh') reload(session,session.refreshSaved);
         else if (action==='next') {
-            const links=[...dialog.querySelectorAll('[data-source]')];
+            if (!session.draft.target && !document.querySelector('.st-correction')) {
+                return advance(session,session.draft.open);
+            }
+            const links=[...dialog.querySelectorAll('section:not([hidden]) [data-source]')];
             const cursor=session.draft.cursor;
             const index=links.findIndex(l=>l.closest('section').dataset.editId===cursor?.id && +l.dataset.source===cursor.source);
             const next=links.slice(index+1).concat(links.slice(0,index+1)).find(l=>l.hasAttribute('data-problem'));
             if (next) jump(next);
         } else {
-            select(button.closest('section'),action);
+            select(section,action);
             remember();
+            if (action==='skip') return advance(session,section.dataset.editId);
             reviewTools(session);
         }
     });
     dialog.addEventListener('input',event=>{
         if (session?.units) return;
         event.target.removeAttribute('aria-invalid');
+        const line=event.target.closest('[data-line]');
+        if (line) return lineChanged(line);
         selection(event.target.closest('section'));
         remember();
     });
     dialog.addEventListener('submit',event=>{
         event.preventDefault();
         if (!session || session.units || session.busy || session.saving) return;
-        const invalid=dialog.querySelector('input:invalid');
+        const editing=document.activeElement.closest('[data-line]');
+        if (editing) return saveLines(editing.closest('section'));
+        const invalid=dialog.querySelector('[data-unit-amount]:invalid');
         if (invalid) {
-            reveal(invalid.closest('section'));
+            const section=invalid.closest('section');
+            if (section.hidden) {
+                session.draft.open=section.dataset.editId;
+                filterRows(session,session.draft.filter==='needs'?'resolved':'needs',true);
+                reviewTools(session);
+            }
+            reveal(section);
             invalid.reportValidity();
             return;
         }
@@ -1015,7 +1315,7 @@
             if (choice==='skip') continue;
             const id=section.dataset.editId;
             const change={id,version:session.rows.find(r=>r.id===id).version,kind:choice};
-            if (choice==='adjust') {change.kind='manual';change.entry=section.querySelector('input').value;}
+            if (choice==='adjust') {change.kind='manual';change.entry=section.querySelector('[data-unit-amount]').value;}
             else if (choice==='accept') change.proposal=session.draft.proposals[id].token;
             changes.push(change);
         }

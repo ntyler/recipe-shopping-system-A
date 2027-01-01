@@ -99,8 +99,8 @@ const {cookie,totals,estimates,mealHtml,purchaseHistory}=JSON.parse(fs.readFileS
             return;
         }
         if (totals) {
-            const scenario = totals==='sources' ? './shopping_source_quantities.cjs' : './shopping_totals.cjs';
-            await require(scenario)({page,loc,click,snap,paint,errors,output});
+            const scenario = totals===true ? './shopping_totals.cjs' : './shopping_source_quantities.cjs';
+            await require(scenario)({page,loc,click,snap,paint,errors,output,totals});
             console.log(JSON.stringify({errors}));
             return;
         }
@@ -162,11 +162,12 @@ const {cookie,totals,estimates,mealHtml,purchaseHistory}=JSON.parse(fs.readFileS
             assert.ok(trash.x+trash.width<=recipes.close.x+recipes.close.width);
             const servings=loc('#shopCart .shop-recipe-servings input');
             const field=await servings.boundingBox();
-            const ingredients=await loc('#shopCart [data-shop=recipe-ingredients]').boundingBox();
+            const ingredients=await toggle.boundingBox();
+            const recipeName=await loc('#shopCart .shop-recipe-title a').boundingBox();
             const recipeRow=await loc('#shopCart .shop-recipes li').boundingBox();
-            assert.equal(ingredients.x,recipeRow.x);
-            assert.equal(ingredients.width,recipeRow.width);
-            assert.ok(ingredients.y>=field.y+field.height);
+            assert.equal(ingredients.x,recipeName.x);
+            assert.equal(ingredients.y,recipeName.y+recipeName.height,'Count directly beneath recipe name at '+width);
+            assert.ok(ingredients.x+ingredients.width<=recipeName.x+recipeName.width);
             const servingStyle=await actionStyle('[data-shop=recipe-step]:last-child');
             assert.equal(await servings.evaluate(el=>getComputedStyle(el).borderTop),servingStyle.borderTop);
             for (const selector of ['[data-shop=recipe-step]:first-child','[data-shop=recipe-step]:last-child']) {
@@ -238,7 +239,7 @@ const {cookie,totals,estimates,mealHtml,purchaseHistory}=JSON.parse(fs.readFileS
             assert.equal(pencil.width,trash.width);
             assert.equal(bin.width,trash.width);
             assert.equal(pencil.y,bin.y);
-            assert.ok(pencil.x+pencil.width<bin.x && bin.x+bin.width<=ingredients.x+ingredients.width);
+            assert.ok(pencil.x+pencil.width<bin.x && bin.x+bin.width<=recipeRow.x+recipeRow.width);
             if (width===320 || width===1912) await snap('ingredient-actions-'+width);
             await toggle.press('Enter');
         }

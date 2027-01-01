@@ -52,17 +52,17 @@ def project(rows, list_id, document, *, editing=False):
             row["primary"] = saved["primary"]
 
 
-def _rows(list_id, document, *, only=None):
+def _rows(list_id, document, *, only=None, inputs=None):
     record = next((r for r in document["lists"] if r["id"] == list_id), None)
     if list_id == "current":
         packages = (record or {}).get("packages", {}).values()
         rows = list(workspace.current_rows(shopping.load_items(), list(packages)))
-        workspace.include_current_amounts(rows, document=document, editing=True, only=only)
+        workspace.include_current_amounts(rows, document=document, editing=True, only=only, inputs=inputs)
     else:
         if not record:
             raise plans.ShoppingPlanError("This shopping list is unavailable.", 404)
         contributions = record.get("contributions", [])
-        rows = totals.saved_groups(plans._aggregate(contributions), contributions)
+        rows = totals.saved_groups(plans._aggregate(contributions), contributions, inputs=inputs)
         project(rows, list_id, document, editing=True)
     return {row["quantity_id"]: row for row in rows if row.get("quantity_id")}
 
@@ -98,6 +98,15 @@ def _decision(change, row, viewer, list_id):
         return None
     if action == "manual":
         return _manual(row, change.get("entry"))
+    if action in ("combine", "separate"):
+        if not row.get("combination") or row.get("qualification"):
+            raise ValueError("Complete the missing quantities first.")
+        if action == "combine" and not row.get("combined_quantity"):
+            raise ValueError("These units cannot be combined. Keep them separate or set a total.")
+        separate = action == "separate"
+        return dict(status="manual", mode=action,
+                    display=" + ".join(row["totals"]) if separate else row["combined_quantity"],
+                    explanation="Kept separate for this list." if separate else "Combined for this list.")
     if action != "accept" or not isinstance(change.get("proposal"), str):
         raise ValueError("Choose a valid quantity action.")
     try:
@@ -154,6 +163,9 @@ def handle(viewer, body):
     list_id = body.get("list")
     if not isinstance(list_id, str) or not list_id:
         raise ValueError("Choose a shopping list.")
+    if body.get("action") == "review_sources":
+        from .shopping_quantity_review import save
+        return save(list_id, body)
     if body.get("action") == "apply":
         return _apply(viewer, list_id, body.get("changes"))
     if body.get("action") in ("unit_review", "unit_apply", "unit_undo"):

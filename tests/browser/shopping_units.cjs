@@ -9,7 +9,7 @@ module.exports = async ({page,click,editor,snap})=>{
     await click('.shop-cart');
     await click('#shopCart [data-shop=view-shopping-list]');
     await click('#shopCart .le-tools summary');
-    await click('#shopCart .st-fix-units');
+    await click('#shopCart [data-estimate=units]');
     const panel=editor.locator('.st-unit-review');
     const safe=panel.locator('[data-kind=safe]');
     const apply=panel.locator('[data-unit-apply]');
@@ -36,7 +36,7 @@ module.exports = async ({page,click,editor,snap})=>{
     assert.doesNotMatch(await detailed.innerText(),/\beach\b/i);
     await snap('fix-units-saved');
     await panel.locator('[data-unit-back]').click();
-    await click('#shopCart .st-fix-units');
+    await click('#shopCart [data-estimate=units]');
     await safe.waitFor();
     await panel.locator('[data-unit-undo]').click();
     await panel.getByText('1 correction undone.').waitFor();
@@ -55,10 +55,10 @@ module.exports = async ({page,click,editor,snap})=>{
     assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     await panel.locator('[data-unit-cancel]').click();
     await click('#shopCart .st-estimate');
-    await editor.getByText(/No reliable suggestions/).waitFor();
+    await editor.getByRole("heading",{name:"Review quantities"}).waitFor();
     await editor.locator('[data-edit=units]').click();
     await safe.waitFor();
     await panel.locator('[data-unit-back]').click();
     await editor.locator('.st-disclosure').first().waitFor();
-    assert.equal(calls.filter(c=>c==='suggest').length,1);
+    assert.equal(calls.filter(c=>c==='suggest').length,0);
 };

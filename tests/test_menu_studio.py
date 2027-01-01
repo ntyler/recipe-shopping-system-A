@@ -80,9 +80,12 @@ def test_refinement_keeps_source_and_unmentioned_dishes(book, monkeypatch):
 
 def test_save_reopen_ownership_conflict_and_import_permissions(client):
     path = "/cookbooks/vel/menu-builder/studio/"
-    assert client.post(path + "import", data={"photos": (BytesIO(b"test"), "photo.jpg")}).status_code == 403
+    for action in ("import", "artwork", "brand"):
+        assert client.post(path + action, data={"photos": (BytesIO(b"test"), "photo.jpg")}).status_code == 403
     draft = client.post(path + "original", json={}).get_json()["draft"]
     draft["dishes"][1].update(price="$8", origin="estimate")
+    draft.update(width=11.81102, height=7.87402, unit="mm")
+    studio.identity.apply_profile(draft, studio.identity.profile(dict(body="Verdana", columns=2, flow="rows")))
     saved = client.post(path + "save", json={"draft": draft}).get_json()
     detail = menus.get_menu(saved["id"])
     assert studio.saved_draft(detail) == draft

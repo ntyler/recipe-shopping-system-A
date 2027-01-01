@@ -8,6 +8,8 @@ from PIL import Image
 import requests
 
 from . import menu_studio_service as studio
+from . import menu_brand_service as branding
+from . import menu_identity as identity
 from . import recipe_extract_service as extract
 from .restaurant_details_fetch_service import _public_http_url, RestaurantFetchError
 
@@ -19,8 +21,8 @@ visible dish, its original category, spelling, prices including currency, and de
 Do not invent, rewrite or fill in missing fields. Use empty strings for missing text and
 true for check when uncertain or illegible. Do not treat navigation or ingredients as dishes.
 If no menu is visible return an empty dishes list. Match the source typography, palette,
-columns, density and ornament as closely as the available style fields permit.
-""" + studio.STYLE
+columns, density and ornament as closely as the original.
+""" + branding.FILE_DESIGN
 
 
 def attachment(content):
@@ -41,8 +43,15 @@ def attachment(content):
     return {"type": "image_url", "image_url": {"url": encoded, "detail": "high"}}
 
 
-def transcribe(content):
-    data = studio.complete("transcribe", READ, content)
+def transcribe(content, first=None, design_only=False):
+    if design_only:
+        data = studio.complete("branding", branding.FILE_DESIGN + " Return design only. Omit dishes.", content)
+    else:
+        data = studio.complete("transcribe", READ, content)
+    if first:
+        identity.apply_profile(data, branding.file_profile(data, first))
+    if design_only:
+        return data
     if not isinstance(data.get("dishes"), list) or not data["dishes"]:
         raise ValueError("No dishes were visible. Try the direct menu link, PDF or photos of the pages.")
     return data
@@ -52,7 +61,7 @@ def fetch(url, *, post=None):
     for _ in range(5):
         try:
             url = _public_http_url(url)
-            with requests.request("POST" if post else "GET", url, data=post, stream=True,
+            with requests.request("POST" if post is not None else "GET", url, data=post, stream=True,
                                   headers=extract.menu_page_request_headers(), allow_redirects=False,
                                   timeout=(6, 18)) as response:
                 if response.is_redirect and not post:
@@ -72,15 +81,31 @@ def fetch(url, *, post=None):
     raise ValueError("Too many redirects. Use the direct menu link.")
 
 
-def website(url, follow_menu=True):
+def website(url, follow_menu=True, *, design_only=False, redirects=0):
     url, kind, body = fetch(url)
     if kind.startswith(("application/pdf", "image/")) or body.startswith(b"%PDF-"):
-        return transcribe([attachment(body)])
+        return transcribe([attachment(body)], body, design_only)
     soup = BeautifulSoup(body, "html.parser")
     text = soup.get_text(" ", strip=True)
     html = str(soup)
+    refresh = soup.find("meta", attrs={"http-equiv": lambda v: v and v.lower() == "refresh"})
+    if refresh and redirects < 2:
+        import re
+        target = re.search(r"url\s*=\s*([^;]+)", refresh.get("content", ""), re.I)
+        if target:
+            return website(urljoin(url, target[1].strip(" '\"")), follow_menu,
+                           design_only=design_only, redirects=redirects+1)
     restaurant = extract.extract_cartana_restaurant_id(url, html)
-    if restaurant:
+    if not restaurant and "T1/js/common.js" in html and "index_home.action" in url:
+        import json
+        import re
+        info = json.loads(fetch(urljoin(url, "getCompanyInfo_home.action"), post={"pageType": "D"})[2])
+        locations = info.get("restaurantList", [])
+        if len(locations) == 1 and re.fullmatch(r"RES\d+", locations[0].get("restaurantId", "")):
+            return website(urljoin(url, "menu_home.action?resInput=" + locations[0]["restaurantId"]),
+                           False, design_only=design_only)
+    dishes = []
+    if restaurant and not design_only:
         try:
             import json
             _, _, raw = fetch(extract.cartana_menu_api_url(url), post={"resInput": restaurant})
@@ -89,37 +114,51 @@ def website(url, follow_menu=True):
                            description=r.get("description") or r.get("menu_description"),
                            price=r.get("price") or r.get("menu_price"))
                       for s in sections for r in s.get("items", [])]
-            if dishes:
-                return dict(dishes=dishes, theme="parchment", compact=True, columns=2)
         except (ValueError, TypeError, KeyError):
             pass
-    if follow_menu and text.count("$") < 2:
+    if not dishes and follow_menu and text.count("$") < 2:
         for a in soup.select("a[href]"):
             href = urljoin(url, a["href"]).split("#")[0]
             if (href != url and urlparse(href).scheme in ("http", "https")
                     and a.get_text(" ", strip=True).casefold() in ("view menu", "menu", "our menu", "dinner menu", "menus")):
-                return website(href, False)
+                return website(href, False, design_only=design_only)
+    if design_only or dishes:
+        analysis = branding.analyze_website(fetch, url, soup, restaurant, dishes)
+        return identity.apply_profile(dict(analysis, dishes=dishes), analysis["brand"])
     if len(text) < 20:
         raise ValueError("This page has no readable menu. Try a PDF or photos instead.")
     if len(text) > 110000:
         raise ValueError("This page is too long. Use a direct link to the menu.")
     styles = " ".join(tag.get_text() for tag in soup.select("style"))[:3000]
-    return transcribe("Visible website text:\n" + text + "\nStyle clues:\n" + styles)
+    data = transcribe("Visible website text:\n" + text + "\nStyle clues:\n" + styles)
+    if soup.select_one("link[rel~=stylesheet], img[src], style"):
+        analysis = branding.analyze_website(fetch, url, soup, restaurant, data["dishes"])
+        return identity.apply_profile(data, analysis["brand"])
+    if isinstance(data.get("brand"), dict) and data["brand"]:
+        identity.apply_profile(data, identity.profile(data["brand"]))
+    return data
 
 
-def reconstruct(book, recipes, url, uploads):
+def read_reference(url, uploads, *, design_only=False):
     if url and uploads:
         raise ValueError("Use a link or files for one menu at a time.")
     if url:
-        return studio.match_original(website(url), book, recipes)
+        return website(url, design_only=design_only)
     if not 1 <= len(uploads) <= 10:
         raise ValueError("Provide a website or up to 10 photos or PDF files.")
     remaining = LIMIT
     content = [{"type": "text", "text": "Read these pages in order as a single menu."}]
+    first = None
     for upload in uploads:
         body = upload.read(remaining + 1)
         remaining -= len(body)
         if remaining < 0:
             raise ValueError("Choose files totaling at most 20 MB.")
+        if first is None:
+            first = body
         content.append(attachment(body))
-    return studio.match_original(transcribe(content), book, recipes)
+    return transcribe(content, first, design_only)
+
+
+def reconstruct(book, recipes, url, uploads):
+    return studio.match_original(read_reference(url, uploads), book, recipes)

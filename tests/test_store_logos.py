@@ -21,6 +21,72 @@ def artwork():
     return buf.getvalue()
 
 
+def padded_artwork(background="white", color="#358650", size=(1200, 900)):
+    # Deliberately off-center, with a white interior that must not be removed.
+    image = Image.new("RGBA", size, background)
+    image.paste(color, (35, 29, 175, 89))
+    image.paste("white", (70, 41, 140, 77))
+    buf = BytesIO()
+    image.save(buf, "PNG")
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize("background", ["white", "#fafbff", (0, 0, 0, 0)])
+def test_trim_before_resize_preserves_full_detail_and_inner_white(background):
+    png = logos._thumbnail(padded_artwork(background))
+    with Image.open(BytesIO(png)) as image:
+        assert image.size == (140, 60)
+        assert image.getpixel((0, 0)) == (53, 134, 80, 255)
+        assert image.getpixel((65, 25)) == (255, 255, 255, 255)
+
+
+def test_trim_preserves_white_ink_and_handles_empty_backgrounds():
+    transparent = (0, 0, 0, 0)
+    white_mark = logos._thumbnail(padded_artwork(transparent, "white"))
+    assert Image.open(BytesIO(white_mark)).size == (140, 60)
+    white_sheet = logos._thumbnail(padded_artwork("white", "white", (220, 120)))
+    assert Image.open(BytesIO(white_sheet)).size == (220, 120)
+    # White and colored details are both artwork on a transparent surface.
+    image = Image.new("RGBA", (160, 96), transparent)
+    image.paste("white", (10, 10, 45, 50))
+    image.paste("red", (60, 15, 99, 72))
+    assert logos._trim_margins(image).size == (89, 62)
+
+
+def test_existing_padded_logos_fit_without_rewriting_files(admin, tmp_path, website):
+    settings = data_dir(tmp_path) / "store_settings.json"
+    ref = "upload-" + "a" * 32
+    old_image = padded_artwork(size=(250, 155))
+    path = data_dir(tmp_path) / "store-logo-uploads" / (ref + ".png")
+    cache = data_dir(tmp_path) / "store-logos" / (logos._site_id("https://grocer.org") + ".png")
+    for file in (path, cache):
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(old_image)
+    settings.write_text(json.dumps({"stores": {
+        "first": {"label": "First", "logo_upload": ref},
+        "second": {"label": "Second", "url": "https://grocer.org/search"},
+    }}), encoding="utf8")
+    before = settings.read_bytes()
+    sources = admin.get("/api/stores/logos").json["logos"]
+    for key in ("first", "second"):
+        response = admin.get("/api/stores/logos/" + sources[key])
+        assert Image.open(BytesIO(response.data)).size == (140, 60)
+    assert settings.read_bytes() == before
+    assert path.read_bytes() == cache.read_bytes() == old_image
+    assert not website
+
+
+def test_new_manual_framing_and_legacy_crops_keep_intended_margins(admin):
+    png = padded_artwork(size=(256, 150))
+    assert logos._fit_saved_logo(png, uploaded=True) == png
+    assert Image.open(BytesIO(logos._fit_saved_logo(png, uploaded=False))).size == (140, 60)
+    for flag, expected in [("1", (256, 150)), ("", (140, 60))]:
+        result = admin.post("/update_store/aldi", data=dict(
+            ajax="1", logo_cropped=flag, store_logo=(BytesIO(png), "logo.png"))).json
+        saved = admin.get("/api/stores/logos/" + result["logos"]["aldi"])
+        assert Image.open(BytesIO(saved.data)).size == expected
+
+
 @pytest.fixture
 def admin(viewer, monkeypatch):
     monkeypatch.setattr(accounts, "ADMIN_EMAIL", "user-a@example.com")
@@ -236,7 +302,8 @@ def test_logo_browser(admin, rules_app, website, tmp_path):
     script = Path(__file__).with_name("browser") / "store_logos.cjs"
     report = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})",
                          dict(cookie=dict(name=cookie.key, value=cookie.value),
-                              logo=base64.b64encode(artwork()).decode("ascii")))
+                              logo=base64.b64encode(artwork()).decode("ascii"),
+                              padded=base64.b64encode(padded_artwork(size=(240, 180))).decode("ascii")))
     assert report["errors"] == []
     assert website == ["https://fresh.org/", "https://fresh.org/icon.png",
                        "https://grocer.org/", "https://grocer.org/brand.png"]

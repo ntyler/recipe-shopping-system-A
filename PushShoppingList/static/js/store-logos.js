@@ -7,6 +7,7 @@
     const endpoint = "/api/stores/logos";
     const query = viewer ? "?viewer_user_id=" + encodeURIComponent(viewer) : "";
     const pasteShortcut = /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "⌘V" : "Ctrl+V";
+    const fittedLogos = new Map();
     let catalog, loading;
 
     customElements.define("store-logo", class extends HTMLElement {
@@ -63,11 +64,179 @@
             image.alt = "";
             image.dataset.brand = "custom";
             image.onload = () => {
-                if (this.key === key && catalog?.get(key) === ref) this.replaceChildren(image);
+                if (this.key !== key || catalog?.get(key) !== ref) return;
+                image.onload = null;
+                fitSavedLogo(image, ref);
+                this.replaceChildren(image);
             };
             image.src = endpoint + "/" + encodeURIComponent(ref) + query;
         }
     });
+
+    // Older servers and cached thumbnails can still supply untrimmed artwork.
+    // Check each logo once per page and preserve the crop editor's exact frame.
+    function fitSavedLogo(image, ref) {
+        if (ref.startsWith("upload-") && image.naturalWidth === 256 && image.naturalHeight === 150) return;
+        if (!fittedLogos.has(ref)) {
+            const trimmed = trimMargins(image);
+            if (fittedLogos.size >= 64) fittedLogos.delete(fittedLogos.keys().next().value);
+            fittedLogos.set(ref, trimmed?.toDataURL() || null);
+        }
+        const fitted = fittedLogos.get(ref);
+        if (fitted) image.srcset = fitted;
+    }
+
+    // Mirror the server's edge detection locally. Keep the full source for manual
+    // cropping and don't transmit anything just to preview a file.
+    function trimMargins(image) {
+        const canvas = document.createElement("canvas");
+        const scale = Math.min(1, 768 / Math.max(image.naturalWidth, image.naturalHeight));
+        const w = canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+        const h = canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+        const ctx = canvas.getContext("2d", {willReadFrequently: true});
+        ctx.drawImage(image, 0, 0, w, h);
+        const pixels = ctx.getImageData(0, 0, w, h).data;
+        function bounds(whitePaper) {
+            let left = w, top = h, right = 0, bottom = 0;
+            for (let y = 0; y < h; y++) {
+                for (let x = 0; x < w; x++) {
+                    const i = 4 * (y * w + x);
+                    if (pixels[i + 3] <= 8) continue;
+                    if (whitePaper && Math.min(pixels[i], pixels[i + 1], pixels[i + 2]) >= 248) continue;
+                    left = Math.min(left, x);
+                    top = Math.min(top, y);
+                    right = Math.max(right, x + 1);
+                    bottom = Math.max(bottom, y + 1);
+                }
+            }
+            return {left, top, width: right - left, height: bottom - top};
+        }
+        let box = bounds(false);
+        if (box.width < 1 || box.height < 1) return;
+        const visible = ctx.getImageData(box.left, box.top, box.width, box.height);
+        if (!visible.data.some((value, i) => i % 4 === 3 && value < 248)) {
+            const ink = bounds(true);
+            if (ink.width >= 2 && ink.height >= 2) box = ink;
+        }
+        if (box.width === w && box.height === h) return;
+        const cropped = ctx.getImageData(box.left, box.top, box.width, box.height);
+        canvas.width = box.width;
+        canvas.height = box.height;
+        ctx.putImageData(cropped, 0, 0);
+        return canvas;
+    }
+
+    // The 88 × 58 card has roughly 78 × 48 pixels inside its border and logo padding.
+    // Draw in output pixels so the viewport, card preview and exported PNG use the same crop.
+    function editCrop(source, onApply) {
+        const dialog = document.querySelector("template[data-logo-crop-editor]").content.firstElementChild.cloneNode(true);
+        const find = selector => dialog.querySelector(selector);
+        const canvas = find(".logo-crop-frame canvas");
+        const result = find(".logo-crop-result canvas").getContext("2d");
+        const ctx = canvas.getContext("2d");
+        const slider = find("input");
+        const apply = find("[data-crop-apply]");
+        const {image} = source;
+        const {width, height} = canvas;
+        const fit = Math.min(width / image.naturalWidth, height / image.naturalHeight);
+        let {zoom, x, y} = source;
+        let drag;
+        ctx.imageSmoothingQuality = "high";
+
+        function draw() {
+            find("[role=alert]").textContent = "";
+            const w = image.naturalWidth * fit * zoom / 100;
+            const h = image.naturalHeight * fit * zoom / 100;
+            const limitX = Math.abs(width - w) / 2;
+            const limitY = Math.abs(height - h) / 2;
+            x = Math.max(-limitX, Math.min(limitX, x));
+            y = Math.max(-limitY, Math.min(limitY, y));
+            ctx.clearRect(0, 0, width, height);
+            if (source.background) {
+                ctx.fillStyle = source.background;
+                ctx.fillRect(0, 0, width, height);
+            }
+            ctx.drawImage(image, (width - w) / 2 + x, (height - h) / 2 + y, w, h);
+            result.clearRect(0, 0, width, height);
+            result.drawImage(canvas, 0, 0);
+        }
+
+        function setZoom(value) {
+            slider.value = value;
+            const next = slider.valueAsNumber;
+            x *= next / zoom;
+            y *= next / zoom;
+            zoom = next;
+            find("output").value = zoom + "%";
+            slider.setAttribute("aria-valuetext", zoom + "%");
+            find("[data-zoom-out]").disabled = zoom === Number(slider.min);
+            find("[data-zoom-in]").disabled = zoom === Number(slider.max);
+            draw();
+        }
+        slider.oninput = () => setZoom(slider.valueAsNumber);
+        find("[data-zoom-out]").onclick = () => setZoom(zoom - 10);
+        find("[data-zoom-in]").onclick = () => setZoom(zoom + 10);
+        find("[data-crop-reset]").onclick = () => {
+            x = y = 0;
+            setZoom(100);
+        };
+        canvas.onpointerdown = event => {
+            if (!event.isPrimary || event.button !== 0) return;
+            canvas.setPointerCapture(event.pointerId);
+            drag = {id: event.pointerId, left: event.clientX, top: event.clientY, x, y};
+        };
+        canvas.onpointermove = event => {
+            if (drag?.id !== event.pointerId) return;
+            const rect = canvas.getBoundingClientRect();
+            x = drag.x + (event.clientX - drag.left) * width / rect.width;
+            y = drag.y + (event.clientY - drag.top) * height / rect.height;
+            draw();
+        };
+        canvas.onlostpointercapture = () => { drag = null; };
+        canvas.onkeydown = event => {
+            const step = event.shiftKey ? 10 : 1;
+            switch (event.key) {
+                case "ArrowLeft": x -= step; break;
+                case "ArrowRight": x += step; break;
+                case "ArrowUp": y -= step; break;
+                case "ArrowDown": y += step; break;
+                default: return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+            draw();
+        };
+
+        dialog.onkeydown = event => {
+            if (event.key === "Escape") event.stopPropagation();
+        };
+        find("[data-crop-cancel]").onclick = () => dialog.close();
+        dialog.onclose = () => dialog.remove();
+        apply.onclick = () => {
+            const pixels = ctx.getImageData(0, 0, width, height).data;
+            if (!pixels.some((value, i) => i % 4 === 3 && value)) {
+                find("[role=alert]").textContent = "This crop is empty. Move the logo or zoom out.";
+                return;
+            }
+            const draft = {...source, x, y, zoom};
+            apply.disabled = true;
+            canvas.toBlob(blob => {
+                if (!dialog.open) return;
+                if (!blob) {
+                    find("[role=alert]").textContent = "Couldn’t create this crop. Try again.";
+                    apply.disabled = false;
+                    return;
+                }
+                dialog.close();
+                onApply(new File([blob], "store-logo.png", {type: "image/png"}), draft);
+            }, "image/png");
+        };
+        setZoom(zoom);
+        document.body.append(dialog);
+        dialog.showModal();
+        canvas.focus({preventScroll:true});
+        return dialog;
+    }
 
     customElements.define("store-logo-picker", class extends HTMLElement {
         open(key = this.getAttribute("brand")) {
@@ -83,8 +252,10 @@
             this.querySelector("[data-paste-shortcut]").textContent = pasteShortcut;
             this.choose.onclick = () => this.file.click();
             this.querySelector("[data-paste-logo]").onclick = () => this.pasteLogo();
+            this.querySelector("[data-crop-logo]").onclick = () => this.cropLogo();
             this.file.onchange = () => this.show();
             this.undo.onclick = () => {
+                if (this.cropDraft?.file) return this.selectFiles([this.cropDraft.file]);
                 const restoreDefault = !this.reset.value && !this.file.files.length;
                 this.file.value = "";
                 this.show(restoreDefault);
@@ -149,14 +320,29 @@
             }
         }
 
-        selectFiles(files) {
+        cropLogo() {
+            const image = this.preview.querySelector("img");
+            if (!image?.naturalWidth) return this.notice("Wait for the logo to finish loading.");
+            this.pendingPaste = null;
+            // Keep the original while editing, so reopening the crop can recover the trimmed edges.
+            const source = this.cropDraft || {
+                image, file: this.file.files[0], zoom: 100, x: 0, y: 0,
+                background: image.dataset.brand === "walmart" ? getComputedStyle(image).backgroundColor : null,
+            };
+            this.cropDialog = editCrop(source, (file, draft) => this.selectFiles([file], draft));
+            this.cropDialog.addEventListener("close", event => {
+                if (this.cropDialog === event.target) this.cropDialog = null;
+            }, {once: true});
+        }
+
+        selectFiles(files, draft = null) {
             if (this.choose.disabled) return;
             if (files.length !== 1) return this.notice("Choose one logo at a time.");
             // Keep the existing multipart form, validation, preview and undo path for every source.
             const transfer = new DataTransfer();
             transfer.items.add(files[0]);
             this.file.files = transfer.files;
-            this.show();
+            this.show(false, draft);
         }
 
         notice(message) {
@@ -172,7 +358,11 @@
             this.undo.textContent = pending ? "Undo" : images.has(this.key) ? "Restore default" : "Use automatic";
         }
 
-        show(reset = false) {
+        show(reset = false, draft = null) {
+            this.cropDraft = draft;
+            const cropped = this.querySelector("[name=logo_cropped]");
+            if (cropped) cropped.value = draft ? "1" : "";
+            this.querySelector("[data-crop-logo]").hidden = reset;
             this.pendingPaste = null;
             this.releasePreview();
             this.reset.value = reset ? "1" : "";
@@ -195,6 +385,12 @@
                     if (Math.min(image.naturalWidth, image.naturalHeight) < 12 ||
                             image.naturalWidth * image.naturalHeight > 6000000) {
                         this.invalid("Use an image at least 12 pixels on each side and up to 6 megapixels.");
+                    } else if (!draft) {
+                        const trimmed = trimMargins(image);
+                        if (trimmed) {
+                            trimmed.setAttribute("aria-label", "Logo with blank margins trimmed");
+                            image.after(trimmed);
+                        }
                     }
                 };
                 image.onerror = () => {
@@ -227,6 +423,8 @@
 
         close() {
             this.hidden = true;
+            this.cropDialog?.close();
+            this.cropDialog = this.cropDraft = null;
             this.listeners?.abort();
             this.pendingPaste = null;
             this.removeAttribute("data-dragging");

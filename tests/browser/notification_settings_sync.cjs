@@ -214,12 +214,15 @@ const base = process.argv[2];
             {preferences: {recipe_import_complete: false}}, {preferences: {shopping_list_updated: false}},
             {enabled: false}, {enabled: true},
         ]);
-        // A draft uses private previews without changing any preset or enabling delivery.
+        // Draft previews do not write settings. Each saved change targets only one summary.
         const before = writes.length;
         const custom = page => page.locator("[data-custom-push]");
-        const state = (page, value) => custom(page).locator("[data-state]").filter({hasText:value}).waitFor();
+        const row = (page, title) => custom(page).locator("[data-custom-item]").filter({hasText:title});
+        const state = (page, title, value) => row(page,title).locator("[data-state]").filter({hasText:value}).waitFor();
         const ready = page => custom(page).locator("[data-custom-save]:enabled").waitFor();
-        await custom(desktop).locator("[data-custom-edit]").click();
+        const first = "Friday shopping", second = "Monday review";
+        await custom(desktop).locator("[data-custom-add]").click();
+        await custom(desktop).locator("[data-custom-name]").fill(first);
         await custom(desktop).locator("[data-interval]").fill("3");
         await custom(desktop).locator("[data-weekday]").selectOption("4");
         await custom(desktop).locator('[data-range="period"] [data-kind]').selectOption("month_to_date");
@@ -228,38 +231,57 @@ const base = process.argv[2];
         await ready(desktop);
         assert.equal(writes.length, before);
         await custom(desktop).locator("[data-custom-save]").click();
-        await state(desktop, "On");
-        await saved(desktop);
+        await state(desktop, first, "On");
         assert.deepEqual(writes.at(-1), {
-            preferences:{custom_spending:true},
-            custom_spending_schedule:{
+            custom_summary:{action:"create", name:first, schedule:{
                 interval:3, unit:"weeks", weekday:4, monthday:1, hour:9, timezone:"America/New_York",
                 period:{kind:"month_to_date"}, compare:{kind:"year_ago"},
                 include:["total", "change", "stores", "budget", "pace"]
-            }
+            }}
         });
         await refresh(phone);
-        await state(phone, "On");
-        await custom(phone).locator("[data-custom-edit]").click();
+        await state(phone, first, "On");
+        await row(phone, first).locator("[data-custom-copy]").click();
         assert.equal(await custom(phone).locator("[data-interval]").inputValue(),"3");
         assert.equal(await custom(phone).locator("[data-detail][value=categories]").isChecked(),false);
+        await custom(phone).locator("[data-custom-name]").fill(first);
+        assert.equal(await custom(phone).locator("[data-custom-save]").isEnabled(),false);
+        await custom(phone).locator("[data-custom-name]").fill(second);
         await custom(phone).locator("[data-interval]").fill("2");
+        await custom(phone).locator("[data-weekday]").selectOption("0");
         await ready(phone);
-        await custom(desktop).locator("[data-custom-toggle]").click();
-        await state(desktop, "Paused");
-        await refresh(phone);
-        await state(phone, "Paused");
         await custom(phone).locator("[data-custom-save]").click();
+        await state(phone, second, "On");
+        assert.match(await row(phone, first).innerText(), /Every 3 weeks on Friday/);
+        assert.match(await row(phone, second).innerText(), /Every 2 weeks on Monday/);
+
+        await row(phone, first).locator("[data-custom-edit]").click();
+        await custom(phone).locator("[data-interval]").fill("4");
+        await ready(phone);
+        await row(desktop, first).locator("[data-custom-toggle]").click();
+        await state(desktop, first, "Paused");
+        await state(desktop, second, "On");
+        await refresh(phone);
         await custom(phone).locator("[data-error]").filter({hasText:"another device"}).waitFor();
-        assert.equal(await custom(phone).locator("[data-interval]").inputValue(),"2");
+        await custom(phone).locator("[data-custom-save]").click();
+        assert.equal(await custom(phone).locator("[data-interval]").inputValue(),"4");
         await custom(phone).locator("[data-custom-cancel]").click();
-        await custom(phone).locator("[data-custom-toggle]").click();
-        await state(phone, "On");
-        assert.deepEqual(writes.slice(before + 1), [
-            {preferences:{custom_spending:false}}, {preferences:{custom_spending:true}}
-        ]);
-        assert.match(await custom(phone).locator("[data-custom-description]").innerText(), /Every 3 weeks on Friday/);
+        await row(phone, first).locator("[data-custom-toggle]").click();
+        await state(phone, first, "On");
+        await row(phone, second).locator("[data-custom-edit]").click();
+        await custom(phone).locator("[data-custom-name]").fill("Weekend recap");
+        await ready(phone);
+        await custom(phone).locator("[data-custom-save]").click();
+        await state(phone, "Weekend recap", "On");
+        await row(phone, "Weekend recap").locator("[data-custom-delete]").click();
+        await row(phone, "Weekend recap").locator("[data-keep]").click();
+        await row(phone, "Weekend recap").locator("[data-custom-delete]").click();
+        await row(phone, "Weekend recap").locator("[data-remove]").click();
+        await row(phone, "Weekend recap").waitFor({state:"detached"});
+        await state(phone, first, "On");
         assert.equal(await option(phone,"daily_spending").isChecked(),true);
+        assert.deepEqual(writes.slice(before).map(write => write.custom_summary.action),
+            ["create","create","pause","resume","update","delete"]);
         console.log(JSON.stringify({errors}));
     } finally {
         await browser.close();

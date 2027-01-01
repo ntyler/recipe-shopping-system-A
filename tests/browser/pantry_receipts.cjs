@@ -186,6 +186,24 @@ const screens = process.env.PANTRY_RECEIPT_QA;
         await find("button[value=selected]").click();
         assert((await (await added).json()).ok);
         await dialog.waitFor({state:"hidden"});
+        // An incomplete scan has two of the earlier ALDI receipt's three lines.
+        await open();
+        await find("[name=receipt_file]").setInputFiles({
+            name:"partial.txt", mimeType:"text/plain",
+            buffer:Buffer.from("ALDI\n06/27/2026\n22222 LEMON 2.55 F\n11111 PEAS 5.00 F\nTOTAL 27.55")
+        });
+        await submit.click();
+        await duplicate.waitFor();
+        assert.equal(await duplicate.locator("h3").innerText(), "Possible duplicate receipt detected");
+        assert.match(await duplicate.innerText(), /2 items also match by name and price/);
+        assert(!await store.isVisible());
+        await duplicate.getByText("Import anyway").click();
+        await store.waitFor();
+        assert.match(await duplicate.innerText(), /may be a duplicate/);
+        assert.equal(await find("button[value=selected]").innerText(), "Add selected again");
+        page.once("dialog", d => d.accept());
+        await find("button[value=cancel]").click();
+        await dialog.waitFor({state:"hidden"});
         process.stdout.write(JSON.stringify({errors}));
     } catch (err) {
         console.error(err, errors, await dialog.innerText({timeout:1000}).catch(()=>""));
