@@ -336,6 +336,30 @@
         select.onchange();
     }
 
+    function spokenResult(product,result,partial) {
+        const messages=[];
+        const multiple=result.checks.length>1;
+        for (const c of result.checks) {
+            const issues=[];
+            const list=(prefix,labels)=>{
+                if (labels.length) issues.push(prefix+[...new Set(labels)].join(", ")+".");
+            };
+            // An unverified requirement can appear in both lists. Don't announce
+            // it as a confirmed violation when the label lacks the information.
+            list("Rule conflict. ",c.blocked_by);
+            list("Missing requirement. ",c.missing_required.filter(rule=>!c.insufficient.includes(rule)));
+            list("Review ",c.review);
+            list("Couldn't verify ",c.insufficient);
+            if (!c.checks.length) issues.push("No active food rules.");
+            if (issues.length) messages.push((multiple ? "For "+name(c.person)+". " : "")+issues.join(" "));
+        }
+        if (partial || !result.has_label) messages.push("Incomplete label. Check the package.");
+        if (!result.checks.length) messages.push("No active food rules.");
+        if (!messages.length) messages.push("No conflicts found on this label.");
+        const title=product || result.name;
+        return (title && !/^\d+$/.test(title) ? title+". " : "")+messages.join(" ");
+    }
+
     function barcode(scanPicker) {
         let scan;
         const rulesOnly=Boolean(scanPicker);
@@ -347,7 +371,11 @@
             scanPicker.querySelector('[data-person="scan-rules"]').focus({preventScroll:true});
         };
         scanPicker?.close();
-        page("Check product label",`<p class="pp-shopping-for">Shopping for <strong>${esc(summary(data.selected))}</strong></p>
+        page("Check product label",`<p class="pp-shopping-for"><span>Shopping for <strong>${esc(summary(data.selected))}</strong></span>
+            ${rulesOnly ? `<button type="button" class="pp-voice" aria-label="Spoken results" aria-describedby="ppVoiceNote">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3Z M16 8a6 6 0 0 1 0 8 M19 5a10 10 0 0 1 0 14"/></svg>
+                <span>Voice on</span></button>` : ""}</p>
+            ${rulesOnly ? '<small id="ppVoiceNote" aria-live="polite"></small>' : ""}
             ${window.pantryLabel.markup}`,"Check rules",()=>scan.submit());
         find("form").classList.add("pp-barcode");
         const icon=rulesOnly ? scanPicker.querySelector("h2 svg") : document.querySelector('template[data-global-search-icon-template="barcode"]')?.content;
@@ -356,6 +384,7 @@
             const result=await request({action:"label",barcode:find("[name=barcode]").value.trim(),label:find("[name=label]").value.trim()});
             const results=find("[role=status]");
             const product=rulesOnly && find("[name=product_name]").value.trim();
+            if (rulesOnly) result.announcement=spokenResult(product,result,partial);
             results.innerHTML=`${rulesOnly ? '<span class="pp-last-checked">Last checked</span> ' : ''}<strong>${esc(product || result.name || "Label check")}</strong>
                 ${result.has_label?"":"<p class='pp-warning'>Unknown ingredients. Check the package before choosing this product.</p>"}
                 ${result.checks.map(c=>`<div class="pp-record"><strong>${esc(name(c.person))}</strong>

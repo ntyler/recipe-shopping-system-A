@@ -158,6 +158,9 @@
         <div class="app-page-tabs" aria-label="Shopping list collection">
             <span class="app-page-tab-label is-active">Current List <span data-shopping-count>{{ shopping_count }}</span></span>
         </div>
+        <button type="button" class="sl-create-card" data-shop="create-list" aria-haspopup="dialog">
+            {{ shell.svg_icon("plus") }}<span>Create Shopping List</span>
+        </button>
         <section class="meal-shopping-saved-section">
             <button type="button" class="app-page-secondary-action" onclick="return MealPlanShopping.openLists()">{{ shell.svg_icon("folder") }} Saved meal shopping lists</button>
             <div data-meal-shopping-saved-lists></div>

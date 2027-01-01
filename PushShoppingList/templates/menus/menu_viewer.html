@@ -3,6 +3,7 @@
         <div class="mv-bar">
             <div class="mv-heading"><h3 id="{{ prefix }}Page"></h3><small></small></div>
             <div class="mv-diff-settings" hidden>
+                <button type="button" data-merge-mode aria-pressed="false" disabled>Select changes</button>
                 <label><input type="checkbox" data-highlight checked> Highlight changes</label>
                 <button type="button" data-swap title="Swap versions" aria-label="Swap versions">
                     <svg class="app-icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h17l-4-4M21 16H4l4 4"/></svg>
@@ -54,10 +55,71 @@
                 </div>
             </section>
             {% endfor %}
+            <section class="mm-proof" aria-label="Merged menu preview" hidden
+                     data-styles="{{ url_for('static', filename='css/menu-paper.css') }}"
+                     data-sprig="{{ url_for('static', filename='images/studio/sprig.webp') }}">
+                <div class="mm-paper"></div>
+                <div class="mm-page">
+                    <button data-mm-prev aria-label="Previous merged page">‹</button>
+                    <span role="status"></span>
+                    <button data-mm-next aria-label="Next merged page">›</button>
+                    <button data-mm-zoom aria-pressed="false">Zoom in</button>
+                </div>
+            </section>
             <aside id="{{ prefix }}Changes" class="mv-changes" aria-label="Menu changes" hidden>
                 <div class="mv-changes-heading"><strong></strong><button aria-label="Close changes list">{{ icons.svg_icon("x") }}</button></div>
+                <div class="mm-pick" hidden>
+                    <div class="mm-tools">
+                        <select data-mm-source aria-label="Copy changes from">
+                            <option value="right">Right → Left</option>
+                            <option value="left">Left → Right</option>
+                        </select>
+                        <button data-mm-undo>Undo</button><button data-mm-redo>Redo</button>
+                    </div>
+                    <div class="mm-direction"></div>
+                    <div class="mm-tools">
+                        <select data-mm-bulk aria-label="Select changes in bulk"></select>
+                        <button data-mm-clear>Clear</button>
+                    </div>
+                </div>
                 <div class="mv-change-list"></div>
                 <small>Left → Right · Across all pages</small>
+                <div class="mm-bottom" hidden>
+                    <div class="mm-total" role="status"></div>
+                    <div class="mm-tools">
+                        <button data-mm-preview>Preview merge</button>
+                        <button class="mm-primary" data-mm-apply>Apply selected</button>
+                    </div>
+                </div>
+                <div class="mm-review" hidden>
+                    <strong>Review changes</strong>
+                    <p data-mm-summary></p>
+                    <details open><summary>Selected changes</summary><ul></ul></details>
+                    <label>Save option
+                        <select data-mm-action>
+                            <option value="copy">Save as new version</option>
+                            <option value="update">Update existing version</option>
+                            <option value="studio">Open in Menu Studio</option>
+                        </select>
+                    </label>
+                    <label>Version name<input data-mm-name maxlength="80" type="text" autocomplete="off"></label>
+                    <p data-mm-hint></p>
+                    <label class="mm-confirm"><input type="checkbox" data-mm-removals><span></span></label>
+                    <label class="mm-confirm"><input type="checkbox" data-mm-matches><span></span></label>
+                    <label class="mm-confirm"><input type="checkbox" data-mm-update><span></span></label>
+                    <div class="mm-tools">
+                        <button data-mm-back>Back</button>
+                        <button data-mm-save class="mm-primary">Save new version</button>
+                    </div>
+                </div>
+                <div class="mm-result" hidden>
+                    <strong role="status"></strong>
+                    <p></p>
+                    <a data-mm-open>Open in Menu Studio</a>
+                    <a data-mm-backup>Open backup</a>
+                    <button class="mm-primary" data-mm-done>Done</button>
+                </div>
+                <div class="mm-error" role="alert" hidden></div>
             </aside>
         </div>
         <div class="mv-strip" role="group" aria-label="Page thumbnails"></div>

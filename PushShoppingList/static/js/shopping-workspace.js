@@ -358,6 +358,7 @@
         const rowsChanged = data.cartLoaded!==state?.cartLoaded || (drawer===cart && data!==state &&
             (JSON.stringify(data.rows)!==JSON.stringify(state?.rows) ||
              JSON.stringify(data.purchases)!==JSON.stringify(state?.purchases) ||
+             JSON.stringify(data.recipe_checks)!==JSON.stringify(state?.recipe_checks) ||
              JSON.stringify(data.recipe_servings)!==JSON.stringify(state?.recipe_servings)));
         if (data!==state) {
             offers = new Map(data.offers.map(v=>[v.id,v]));
@@ -433,23 +434,24 @@
             else if (drawer===cart) message(error.message);
         }
     }
-    async function write(body) {
+    async function write(body, onError) {
         if (busy || !state) return;
         busy=true;
         generation++;
         try {
-            const data=await api(drawer===cart?'cart':'',body);
+            const data=await api(drawer===cart || body.action==='create_list'?'cart':'',body);
             // Older servers return a header-only response to a successful write.
             if (data.cartLoaded && data.active==='current' && data.rows.some(r=>!r.id) &&
                 !data.rows.some(r=>r.totals || r.amount!=null)) data.cartLoaded=false;
             display(data);
             channel?.postMessage('changed');
-            if (body.action !== 'preferences') window.dispatchEvent(new Event('recipe-cart-changed'));
+            if (!['preferences','create_list'].includes(body.action)) window.dispatchEvent(new Event('recipe-cart-changed'));
             if (body.action==='quantity' && data.active==='current')
                 window.refreshLazySection?.('recipe-view',{cacheBust:true});
             return true;
         } catch (error) {
-            message(error.message+' Check the current list before retrying.');
+            if (onError) onError(error.message);
+            else message(error.message+' Check the current list before retrying.');
             try { display(await api(drawer===cart?'cart':'')); } catch { /* Leave existing quantities unchanged. */ }
             return false;
         } finally {
@@ -1009,7 +1011,7 @@
             return;
         }
         const hasServings=recipes.some(recipe=>servings?.[recipe.url]?.servings!=null);
-        host.innerHTML=`<div class="shop-recipe-headings">
+        host.innerHTML=`${state.active==='current'?window.ShoppingTotals?.recipeChecks?.(state.recipe_checks)||'':''}<div class="shop-recipe-headings">
             <span>Image</span>
             <span>Recipe</span>
             ${hasServings?'<span>Servings</span>':''}
@@ -2195,7 +2197,8 @@
                     </div>
                 </div>
             </div>
-            <div class="shop-scroll" data-st-list="${escape(state.active)}"><div class="shop-controls">
+            <div class="shop-scroll" data-st-list="${escape(state.active)}">
+            ${window.ShoppingTotals?.recipeChecks?.(state.recipe_checks)||''}<div class="shop-controls">
             ${controls||''}
             <button type="button" data-shop="location" class="shop-place shop-control" aria-haspopup="dialog">
                 ${storeLogo(store?.store) || icon('map-pin')}<span>${escape(state.home)} · ${methodName()}${store?'<small>'+escape([store.label,store.address].filter(Boolean).join(' · '))+'</small>':''}</span>
@@ -2222,6 +2225,7 @@
             </button></div>`);
         const host = cart.querySelector('[data-shop-lines]');
         host.closest('[data-st-list]').shoppingRows = state.rows;
+        host.closest('[data-st-list]').recipeChecks = state.recipe_checks;
         // Drain photos in list order even when the user never scrolls.
         // Release slots on failed images too.
         const queue = [];
@@ -2284,7 +2288,7 @@
                 <button type="button" class="shop-primary" data-person="scan-rules" aria-haspopup="dialog" aria-describedby="shopScanNotice">
                     ${icon('camera')}Use camera to verify rules
                 </button>
-                <small id="shopScanNotice">Rotate one package at a time and pause. The camera stays open between products. AI checks your rules automatically using up to 6 photos per product. Each read uses your allowance. Photos are cached privately for up to 7 days.</small>
+                <small id="shopScanNotice">Rotate one package at a time and pause. The camera stays open and can read results aloud. AI checks up to 6 photos per product. Each read uses your allowance. Photos are cached privately for up to 7 days.</small>
             </div>
             <small>Or choose a recipe to check packages against its ingredients.</small>
             <div class="shop-scan-list"><p>Loading recipes…</p></div>`, 'camera');
@@ -2597,6 +2601,52 @@
             drawProduct();
         }
     });
+    function createList(trigger) {
+        dialog('Create Shopping List', `
+            <form class="sl-create-form">
+                <label>List name<input name="name" maxlength="100" required autofocus autocomplete="off"
+                    placeholder="e.g. Weekend groceries"></label>
+                <small>You can find this list under Saved meal shopping lists.</small>
+                <p role="alert"></p>
+                <footer>${btn('close','Cancel')}<button type="submit" class="shop-primary">Create list</button></footer>
+            </form>`);
+        const form=modal.querySelector('.sl-create-form');
+        const input=form.elements.name;
+        const error=form.querySelector('[role=alert]');
+        const submit=form.querySelector('[type=submit]');
+        const preventClose=event=>event.preventDefault();
+        input.focus();
+        form.onsubmit=async event=>{
+            event.preventDefault();
+            if (submit.disabled) return;
+            const name=input.value.trim();
+            if (!name) {
+                error.textContent='Enter a list name.';
+                return input.focus();
+            }
+            error.textContent='';
+            modal.addEventListener('cancel',preventClose);
+            const controls=modal.querySelectorAll('button,input');
+            for (const el of controls) el.disabled=true;
+            submit.textContent='Creating…';
+            let created;
+            try {
+                if (!state) await refresh();
+                if (!state || busy) {
+                    error.textContent='Wait for your shopping lists to load and try again.';
+                } else {
+                    created=await write({action:'create_list',name},text=>{error.textContent=text;});
+                }
+            } finally {
+                modal.removeEventListener('cancel',preventClose);
+                for (const el of controls) el.disabled=false;
+                submit.textContent='Create list';
+            }
+            if (!created) return input.focus();
+            modal.close();
+            await openEditor(trigger,true);
+        };
+    }
     async function openEditor(trigger,quick) {
         selection.cancel();
         if(editor || busy) return;
@@ -2675,6 +2725,7 @@
         }
         if (editor && shop!=='cart' && shop!=='close') return editor.exit(true);
         if (shop==='close') return modal.open ? modal.close() : close();
+        if (shop==='create-list') return createList(el);
         if (shop==='account') return find('[data-profile-menu-trigger]').click();
         if (shop==='rules') return;
         if (shop==='cart') {

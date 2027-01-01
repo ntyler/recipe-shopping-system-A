@@ -73,7 +73,22 @@ class Review:
         active = ActiveIngredients(self.saved, self.metadata)
         checks = {item: [active.check(totals.identity(s.get("ingredient") or row["name"]), s, evidence._key(s))
                          for s in row["sources"]] for item, row in pending.items()}
-        self.conflicts = {i for i, states in checks.items() if any(c.active is False for c in states)}
+        self.problems = {}
+        for item, states in checks.items():
+            refs = set()
+            for source, check in zip(pending[item]["sources"], states):
+                if check.warning or check.active is False:
+                    self.problems[item] = check.warning or (
+                        "The selected recipe option changed. Refresh the list and check this ingredient.")
+                    break
+                if check.active:
+                    editor = source["editor"]
+                    ref = (evidence._key(source), editor.get("requirement"), editor.get("option"), editor.get("component"))
+                    if ref in refs:
+                        self.problems[item] = "The same recipe component appears twice. Check the ingredient sources."
+                        break
+                    refs.add(ref)
+        self.conflicts = set(self.problems)
         eligible = {i: r for i, r in pending.items() if i not in self.conflicts}
         self.offers = evidence.proposals(eligible, originals=self.saved, metadata=self.metadata, checks=checks)
         for item, row in eligible.items():

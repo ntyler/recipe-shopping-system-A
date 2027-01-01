@@ -183,8 +183,9 @@ def test_metadata_avoids_inventing_missing_data(monkeypatch):
 
 
 def test_duplicate_receipt_after_use_and_removal(rules_app, inventory):
-    def send(filename):
-        return inventory.post(UPLOAD, headers=HEADERS, data={"receipt_file": (BytesIO(TEXT.encode()), filename)}).get_json()
+    def send(filename, token=""):
+        return inventory.post(UPLOAD, headers=HEADERS, data={
+            "receipt_file": (BytesIO(TEXT.encode()), filename), "review_confirmation": token}).get_json()
 
     original = send("purchase.txt")
     assert not original["duplicate"]
@@ -200,6 +201,11 @@ def test_duplicate_receipt_after_use_and_removal(rules_app, inventory):
     assert prior["added_count"] == 1 and prior["store_name"] == "Meijer"
     assert prior["receipt_total"] == "5.29" and prior["purchase_date"] == "2026-07-04"
     assert "digest" not in json.dumps(renamed)
+    assert "receipt_id" not in renamed and prior["original_id"] == original["receipt_id"]
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert len(pantry.load_receipt_history()["receipts"]) == 1
+    renamed = send("new-name.txt", prior["confirmation"])
     review = inventory.get(VIEW + "receipts&id=" + renamed["receipt_id"])
     assert b"data-duplicate=" in review.data
     retry = dict(first, receipt_id=renamed["receipt_id"], store_name="Other", purchase_date="2026-07-05")
@@ -209,10 +215,14 @@ def test_duplicate_receipt_after_use_and_removal(rules_app, inventory):
 
     pasted = inventory.post(UPLOAD, headers=HEADERS, data={"receipt_text": TEXT.replace("   ", " ")}).get_json()
     assert pasted["duplicate"]["purchase"] == prior["purchase"]
+    pasted = inventory.post(UPLOAD, headers=HEADERS, data={"receipt_text": TEXT.replace("   ", " "),
+                            "review_confirmation": pasted["duplicate"]["confirmation"]}).get_json()
     selected = {"receipt_id": pasted["receipt_id"], "action": "selected", "candidate_index": "0",
                 "duplicate_confirmation": prior["confirmation"]}
     assert inventory.post(COMMIT, headers=HEADERS, data=selected).status_code == 409
     selected["duplicate_confirmation"] = pasted["duplicate"]["confirmation"]
+    assert inventory.post(COMMIT, headers=HEADERS, data=selected).status_code == 409
+    selected["confirm_repeat"] = "yes"
     assert inventory.post(COMMIT, headers=HEADERS, data=selected).get_json()["ok"]
     assert inventory.post(COMMIT, headers=HEADERS, data=selected).status_code == 400
     with rules_app.test_request_context("/"):
@@ -225,7 +235,7 @@ def test_duplicate_receipt_after_use_and_removal(rules_app, inventory):
         pantry.save_pantry_inventory({"items": []})
     attempt = send("again.txt")
     assert attempt["duplicate"]
-    assert inventory.post(COMMIT, headers=HEADERS, data=dict(first, receipt_id=attempt["receipt_id"])).status_code == 409
+    assert "receipt_id" not in attempt and inventory.post(COMMIT, headers=HEADERS, data=first).status_code == 400
     assert not inventory.get(VIEW + "items").get_json()["items"]
     other = rules_app.test_client()
     with other.session_transaction() as auth:
@@ -234,10 +244,17 @@ def test_duplicate_receipt_after_use_and_removal(rules_app, inventory):
 
 
 def test_duplicate_check_on_stale_and_partial_reviews(inventory):
-    def upload(text=TEXT):
-        return inventory.post(UPLOAD, headers=HEADERS, data={"receipt_text": text}).get_json()
+    def upload(text=TEXT + "\nTransaction #123456", token=""):
+        return inventory.post(UPLOAD, headers=HEADERS, data={"receipt_text": text, "review_confirmation": token}).get_json()
 
-    a, b = upload(), upload()
+    # Identical text in another format resumes the same draft. A distinct
+    # transcription may only become a checkout match after the first commit.
+    a = upload()
+    assert upload()["receipt_id"] == a["receipt_id"]
+    same = inventory.post(UPLOAD, headers=HEADERS, data={
+        "receipt_file": (BytesIO((TEXT + "\nTransaction #123456").encode()), "same.txt")}).get_json()
+    assert same["resumed"] and same["receipt_id"] == a["receipt_id"]
+    b = upload(TEXT + "\nTxn ID 123456\nThank you")
     assert not a["duplicate"] and not b["duplicate"]
     assert inventory.post(COMMIT, headers=HEADERS, data={"receipt_id": a["receipt_id"], "action": "selected",
                                                          "candidate_index": "0"}).get_json()["ok"]
@@ -246,11 +263,12 @@ def test_duplicate_check_on_stale_and_partial_reviews(inventory):
     assert blocked.status_code == 409 and blocked.get_json()["duplicate"]["added_count"] == 1
     assert len(inventory.get(VIEW + "items").get_json()["items"]) == 4
     assert not upload(TEXT.replace("WHOLE MILK", "FRESH LIME"))["duplicate"]
-    repeat = upload()
+    repeat = upload(token=upload()["duplicate"]["confirmation"])
     assert inventory.post(COMMIT, headers=HEADERS, data={
         "receipt_id": repeat["receipt_id"], "action": "all",
-        "duplicate_confirmation": repeat["duplicate"]["confirmation"]}).get_json()["ok"]
+        "duplicate_confirmation": repeat["duplicate"]["confirmation"], "confirm_repeat": "yes"}).get_json()["ok"]
     stale["duplicate_confirmation"] = blocked.get_json()["duplicate"]["confirmation"]
+    stale["confirm_repeat"] = "yes"
     assert inventory.post(COMMIT, headers=HEADERS, data=stale).status_code == 409
 
 
@@ -268,7 +286,7 @@ def test_two_clients_confirming_the_same_receipt(rules_app, inventory):
             "receipt_id": upload.get_json()["receipt_id"], "action": "all"}).status_code
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        assert sorted(pool.map(confirm, ["receipt.txt", "copy.txt"])) == [200, 409]
+        assert sorted(pool.map(confirm, ["receipt.txt", "copy.txt"])) == [200, 400]
     assert len(inventory.get(VIEW + "items").get_json()["items"]) == 4
 
 
@@ -344,15 +362,16 @@ def test_possible_photo_duplicate_after_using_and_removing_pdf_items(rules_app, 
     monkeypatch.setattr(pantry, "extract_pdf_text", lambda path: original)
     monkeypatch.setattr(receipts, "image_text", lambda path: scanned)
 
-    def send(extension):
+    def send(extension, token=""):
         data = BytesIO()
         if extension == "pdf":
             data.write(b"%PDF-1.4\n%%EOF")
         else:
             Image.new("RGB", (20, 20), "white").save(data, "PNG" if extension == "png" else "JPEG")
         data.seek(0)
-        response = inventory.post(UPLOAD, headers=HEADERS, data={"receipt_file": (data, "receipt." + extension)})
-        assert response.status_code == 200
+        response = inventory.post(UPLOAD, headers=HEADERS, data={
+            "receipt_file": (data, "receipt." + extension), "review_confirmation": token})
+        assert response.status_code == (409 if extension == "png" and not token else 200)
         return response.get_json()
 
     pdf = send("pdf")
@@ -373,6 +392,9 @@ def test_possible_photo_duplicate_after_using_and_removing_pdf_items(rules_app, 
     match = screen["duplicate"]
     assert match["kind"] == "possible" and match["added_count"] == 5 and match["matching_lines"] == 3
     assert match["warning"] == screen["message"] == blocked.get_json()["error"]
+    assert "receipt_id" not in screen and len(match["saved"]["items"]) == 5 and len(match["incoming"]["items"]) == 3
+    screen = send("png", match["confirmation"])
+    match = screen["duplicate"]
     assert match["warning"] in inventory.get(VIEW + "receipts&id=" + screen["receipt_id"]).text
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"
@@ -383,6 +405,7 @@ def test_possible_photo_duplicate_after_using_and_removing_pdf_items(rules_app, 
     assert inventory.post(COMMIT, headers=HEADERS, data=request).status_code == 409
     assert inventory.post(COMMIT, headers=HEADERS, data=dict(form, action="cancel")).status_code == 200
     request["duplicate_confirmation"] = match["confirmation"]
+    request["confirm_repeat"] = "yes"
     assert inventory.post(COMMIT, headers=HEADERS, data=request).status_code == 200
     assert inventory.post(COMMIT, headers=HEADERS, data=request).status_code == 400
     assert len(inventory.get(VIEW + "items").get_json()["items"]) == 4

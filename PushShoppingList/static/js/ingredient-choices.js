@@ -22,6 +22,32 @@ function recipeChoiceGroups(row) {
     return groups;
 }
 
+// A label naming one food can conceal other ingredients from the shopper.
+function recipeChoiceDisclosure(label, items) {
+    const key = s => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    if (items.length < 2 || !key(label)) return '';
+    const main = items.find(i => i.ingredient && [i.ingredient,
+        [i.preparation,i.ingredient].filter(Boolean).join(' '),
+        [i.ingredient,i.preparation].filter(Boolean).join(', ')].some(v=>key(v)===key(label)));
+    if (!main) return '';
+    const extras = items.filter(i => i.ingredient && key(i.ingredient)!==key(main.ingredient))
+        .map(i=>[i.quantity,i.unit,i.preparation,i.ingredient].filter(Boolean).join(' '));
+    return extras.length ? 'Choosing “'+label+'” also adds '+extras.join(' + ')+'.' : '';
+}
+
+function updateChoiceDisclosure(card) {
+    if (!card) return;
+    const notice = card.querySelector('[data-choice-disclosure]');
+    if (!notice) return;
+    const field = (row, key) => row.querySelector('[data-choice-field="'+key+'"]')?.value || '';
+    const items = [...card.querySelectorAll('[data-choice-component]')].map(row=>({
+        ingredient:field(row,'ingredient'), preparation:field(row,'preparation'),
+        quantity:field(row,'quantity'), unit:field(row,'unit')
+    }));
+    notice.textContent = recipeChoiceDisclosure(card.querySelector('[data-choice-option-label]')?.value, items);
+    notice.hidden = !notice.textContent;
+}
+
 function recipeChoiceKind(groups) {
     return groups.some(group => group.values.length > 1) ? 'bundle' : 'option';
 }
@@ -264,13 +290,17 @@ function renderRecipeIngredientChoicesView() {
                         const name = group.values[0]?.alternative_label || `${noun} ${optionIndex + 1}`;
                         return `<div class="recipe-choice-option${isDefault ? ' is-default' : ''}" data-choice-option="${optionIndex}"><div class="recipe-choice-option-heading"><label class="recipe-choice-select"><input type="radio" name="choice-default-${rows.indexOf(row)}" data-choice-default aria-label="Use ${escapeAttribute(name)} as default" ${isDefault ? 'checked' : ''}><span>${escapeHtml(name)}</span>${isDefault ? '<span class="recipe-choice-default-badge">Default</span>' : ''}</label>${editing ? `<div class="recipe-choice-tools">${recipeChoiceMoveButtons('option', kind, optionIndex, groups.length)}${recipeChoiceButton('option-remove', 'Remove ' + kind, recipeEditSvgIcon('trash'), groups.length <= 2)}</div>` : ''}</div>
                         ${editing ? `<label class="recipe-choice-option-name">${noun} label<input data-choice-option-label aria-label="${noun} label" placeholder="${noun} ${optionIndex + 1}" value="${escapeAttribute(group.values[0]?.alternative_label || '')}"></label>` : ''}
+                        <small data-choice-disclosure class="recipe-choice-disclosure" role="status" ${recipeChoiceDisclosure(name,group.values)?'':'hidden'}>${escapeHtml(recipeChoiceDisclosure(name,group.values))}</small>
                         <div class="recipe-choice-components">${group.values.map((value, index) => recipeChoiceIngredient(value, editing, index, group.values.length)).join('')}</div>${editing ? recipeChoiceButton('component-add', 'Add ingredient to ' + kind, '+ Add ingredient') : ''}</div>`;
                     }).join('')}</div>${editing ? `<div class="recipe-choice-group-footer"><span>Choosing an option adds every ingredient in it to the shopping list. Use a separate option for a replacement. Give each ingredient its own quantity before shopping. For unmeasured ingredients, add “to taste” or “as needed” in Notes.</span>${recipeChoiceButton('option-add', 'Add ' + kind, '+ Add ' + kind)}</div>` : ''}</article>`;
             }).join('') || '<p class="recipe-choices-empty">No choices yet. Use “Add choice group” or turn a standard ingredient into a choice.</p>'}</div></section>`;
 
         panel.querySelectorAll('[data-choice-field="unit"]').forEach(bindRecipeIngredientUnitPickerTrigger);
         panel.onclick = handleRecipeChoiceAction;
-        panel.oninput = handleRecipeChoiceInput;
+        panel.oninput = event => {
+            handleRecipeChoiceInput(event);
+            updateChoiceDisclosure(event.target.closest('[data-choice-option]'));
+        };
         panel.onchange = handleRecipeChoiceSelection;
         globalThis.scheduleEditorFoodReview?.();
     } finally {

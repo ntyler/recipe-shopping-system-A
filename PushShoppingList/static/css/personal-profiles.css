@@ -124,6 +124,16 @@
 .pp-barcode .pp-body { min-height:0; padding:var(--barcode-pad); overscroll-behavior:contain; }
 .pp-barcode .pp-shopping-for { color:var(--app-muted); margin-bottom:3px; }
 .pp-shopping-for strong { color:var(--app-text); }
+.pp-barcode .pp-shopping-for:has(.pp-voice) {
+    display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:-6px;
+}
+.pp-barcode button.pp-voice { min-height:40px; flex:none; gap:6px; padding:6px 10px; font-size:13px; }
+.pp-barcode .pp-voice[aria-pressed=true] {
+    background:color-mix(in srgb,var(--barcode-accent) 9%,var(--barcode-panel));
+    color:var(--barcode-accent); border-color:color-mix(in srgb,var(--barcode-accent) 35%,transparent);
+}
+.pp-barcode .pp-voice svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; }
+.pp-barcode #ppVoiceNote:not(:empty) { display:block; color:var(--app-muted); margin:5px 0 8px; }
 .pp-barcode #ppBarcodeHint { color:var(--app-muted); margin:8px 0 16px; font-size:13px; }
 .pp-barcode .pp-code-row { display:flex; align-items:end; flex-wrap:wrap; column-gap:10px; row-gap:8px; margin-bottom:16px; }
 .pp-code-row label:first-child { flex:1 1 136px; min-width:0; }

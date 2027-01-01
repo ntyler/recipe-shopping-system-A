@@ -4,7 +4,7 @@ from typing import NamedTuple
 
 from . import recipe_quantity_service as recipes, shopping_list_service as shopping
 from . import shopping_totals as totals
-from .ingredient_option_service import ingredient_requirements
+from .ingredient_option_service import choice_component_warning, ingredient_requirements
 from .recipe_url_service import normalize_recipe_url_key
 
 
@@ -15,6 +15,7 @@ class Check(NamedTuple):
     option: bool = False
     inferred: bool = False
     size: str = ""
+    warning: str = ""
 
 
 def _scale(recipe, record):
@@ -45,6 +46,7 @@ class ActiveIngredients:
         self.metadata = metadata
         self.choices = None
         self.components = {}
+        self.warnings = {}
 
     def _index(self, key):
         if self.choices is None:
@@ -60,6 +62,10 @@ class ActiveIngredients:
             for option in req["options"]:
                 if option["id"] != selected:
                     continue
+                if len(option["items"]) > 1:
+                    problem = choice_component_warning([req], {req["id"]: selected})
+                    if problem:
+                        self.warnings[key, req["id"], selected] = problem
                 for position, item in enumerate(option["items"]):
                     ref = (req["id"], selected, position)
                     # Never count the original heading as well as its selected bundle.
@@ -81,6 +87,9 @@ class ActiveIngredients:
         target = self.components[key].get((ref.get("requirement"), ref.get("option"), ref.get("component")))
         if not target:
             return Check(False)
+        problem = self.warnings.get((key, ref.get("requirement"), ref.get("option")))
+        if problem:
+            return Check(True, warning=problem)
         item, custom = target
         if totals.identity(item.get("ingredient") or "") != name:
             return Check(False)

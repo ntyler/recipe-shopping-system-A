@@ -248,7 +248,7 @@ def shopping_receipts(records, inventory, *, pending_hours=24):
 
     offered = []
     for record in records:
-        if record.get("status") != "pending" or not record.get("pending_candidates"):
+        if record.get("status") != "pending" or record.get("repeat_review") or not record.get("pending_candidates"):
             continue
         # A multi-photo review can change row indices. Only commit it in receipt review.
         if record.get("photos") or review_expired(record, pending_hours):
@@ -306,7 +306,18 @@ def merge_linked_history(records, lines, credits):
     return [r for r in records if r["receipt_id"] not in merged]
 
 
-def duplicate_import(record, *, records=None, inventory=None, corrections=None):
+def _comparison(record):
+    """Only send purchase details, never OCR excerpts, file paths or fingerprints."""
+    info = pantry.receipt_summary(record)
+    items = (record.get("checkout") or {}).get("items", [])
+    return dict(store_name=info.get("store_name"), purchase_date=info.get("purchase_date"),
+                receipt_total=info.get("receipt_total"), currency_code=info.get("currency_code"),
+                count=info.get("candidate_count"), items=[
+                    dict(name=row.get("name"), quantity=row.get("quantity"), price=row.get("purchase_price"))
+                    for row in items[:100]])
+
+
+def duplicate_import(record, *, records=None, inventory=None, corrections=None, preview=False):
     """Check this workspace's completed imports, independent of the remaining stock."""
     from .shopping_workspace import key
 
@@ -350,13 +361,58 @@ def duplicate_import(record, *, records=None, inventory=None, corrections=None):
     _, group, prior, count, kind, overlap = min(matches, key=lambda row: row[0])
     # Consent belongs to this review and this set of prior imports. A second tab
     # importing another copy invalidates an earlier confirmation.
-    confirmation = key("repeat-receipt", rid, sorted((g, n) for _, g, _, n, _, _ in matches))
-    warning = ("Possible duplicate receipt detected" if kind in ("possible", "photo")
+    prior_imports = sorted((g, n) for _, g, _, n, _, _ in matches)
+    # The upload comparison can only open a review. Adding stock requires a
+    # different confirmation tied to its saved ID, even across simultaneous tabs.
+    confirmation = (key("review-matched-upload", facts, prior_imports) if preview else
+                    key("repeat-receipt", rid, prior_imports))
+    original = next(r for r in records if r["receipt_id"] == prior["receipt_id"])
+    warning = ("Possible duplicate receipt detected" if kind != "exact"
                else "This receipt has already been imported.")
     return dict(purchase=group, confirmation=confirmation, added_count=count,
+                original_id=prior["receipt_id"] if prior["has_file"] or prior["has_text"] else None,
+                saved=_comparison(original), incoming=_comparison(record),
                 kind=kind, matching_lines=overlap, warning=warning,
                 store_name=prior.get("store_name"), purchase_date=prior.get("purchase_date"),
                 receipt_total=prior.get("receipt_total"), currency_code=prior.get("currency_code"))
+
+
+class UploadMatch(Exception):
+    """Unwind local staging before returning an existing review or a comparison."""
+
+    def __init__(self, *, review_id=None, duplicate=None):
+        super().__init__("Receipt already recognized.")
+        self.review_id = review_id
+        self.duplicate = duplicate
+
+
+def check_upload(history, record, review_token):
+    """Run under the account receipt lock before storing any new original or draft."""
+    from . import receipt_storage as storage
+
+    records = history["receipts"]
+    hours = storage.preferences(history)["pending_hours"]
+    facts = record.get("checkout") or {}
+    match = duplicate_import(record, records=records, preview=True)
+    if match and review_token != match["confirmation"]:
+        raise UploadMatch(duplicate=match)
+    if review_token and not match:
+        raise ValueError("The previous match changed. Upload the receipt again to check it.")
+    for draft in reversed(records):
+        if (draft.get("status") != "pending" or not draft.get("pending_candidates")
+                or storage.review_expired(draft, hours) or bool(draft.get("repeat_review")) != bool(match)):
+            continue
+        previous = draft.get("checkout") or {}
+        identical = any(facts.get(field) and facts[field] == previous.get(field)
+                        for field in ("file_digest", "text_digest"))
+        if identical:
+            # Preserve the first deadline and any edits, including photo order.
+            if draft.get("cloud_id"):
+                for number in range(1, len(draft.get("photos") or [draft]) + 1):
+                    storage.read_original(draft, number)
+            raise UploadMatch(review_id=draft["receipt_id"], duplicate=match)
+    if match:
+        record["repeat_review"] = True
 
 
 def _match_day(groups):

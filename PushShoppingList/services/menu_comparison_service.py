@@ -3,6 +3,8 @@ from collections import defaultdict
 from contextlib import closing
 from decimal import Decimal
 from difflib import SequenceMatcher
+from hashlib import sha256
+import json
 import re
 import unicodedata
 
@@ -121,6 +123,9 @@ def content_changes(left, right, old_positions, new_positions):
     def add(kind, i, j, before, after, field="row", percent=None):
         name = left[i]["name"] if i is not None else right[j]["name"]
         changes.append(dict(kind=kind, name=name, before=before, after=after, percent=percent,
+                            rows=[i, j], categories=[left[i]["category"] if i is not None else "",
+                                                    right[j]["category"] if j is not None else ""],
+                            reversePercent=_price(after, before)[1] if kind in ("increase", "decrease") else None,
                             left=_anchor(old_positions, i, field), right=_anchor(new_positions, j, field)))
 
     for i, a in enumerate(left):
@@ -154,22 +159,28 @@ def content_changes(left, right, old_positions, new_positions):
     return changes
 
 
+STYLE_FIELDS = {
+    "Theme": "theme", "Font": "font", "Columns": "columns", "Compact spacing": "compact",
+    "Show prices": "prices", "Show descriptions": "descriptions", "Ornament": "ornament",
+    "Paper color": "paper", "Text color": "ink", "Accent color": "accent",
+}
+BRAND_FIELDS = {
+    "Heading font": "heading", "Body font": "body", "Text size": "size",
+    "Section size": "sectionSize", "Spacing": "gap", "Alignment": "alignment",
+    "Section style": "section", "Column flow": "flow", "Border": "border",
+    "Price alignment": "price", "Uppercase": "uppercase", "Dividers": "separators",
+    "Bold type": "bold", "Banner title": "bannerText",
+}
+
+
 def _style(doc):
     brand = (doc.get("brand") or {}) if doc.get("theme") == "source" else {}
-    result = {
-        "Theme": {"forest":"Botanical", "parchment":"Classic", "midnight":"Midnight",
-                  "wine":"Garnet", "source":"Original design"}.get(doc.get("theme"), doc.get("theme")),
-        "Font": doc.get("font"), "Columns": doc.get("columns"),
-        "Page size": f"{doc.get('width', 8.5)} × {doc.get('height', 11)} in",
-        "Compact spacing": doc.get("compact"), "Show prices": doc.get("prices", True),
-        "Show descriptions": doc.get("descriptions", True), "Ornament": doc.get("ornament"),
-        "Paper color": doc.get("paper"), "Text color": doc.get("ink"), "Accent color": doc.get("accent"),
-    }
-    for label, key in (("Heading font", "heading"), ("Body font", "body"), ("Text size", "size"),
-                       ("Section size", "sectionSize"), ("Spacing", "gap"), ("Alignment", "alignment"),
-                       ("Section style", "section"), ("Column flow", "flow"), ("Border", "border"),
-                       ("Price alignment", "price"), ("Uppercase", "uppercase"), ("Dividers", "separators"),
-                       ("Bold type", "bold"), ("Banner title", "bannerText")):
+    result = {label: doc.get(key, True if key in ("prices", "descriptions") else None)
+              for label, key in STYLE_FIELDS.items()}
+    result["Theme"] = {"forest":"Botanical", "parchment":"Classic", "midnight":"Midnight",
+                       "wine":"Garnet", "source":"Original design"}.get(doc.get("theme"), doc.get("theme"))
+    result["Page size"] = f"{doc.get('width', 8.5)} × {doc.get('height', 11)} in"
+    for label, key in BRAND_FIELDS.items():
         if key in ("heading", "body") and doc.get("font") != "source":
             continue
         if key in brand:
@@ -184,14 +195,15 @@ def metadata_changes(old, new, section_positions=None):
     header = dict(page=1, box=[.04, .02, .92, .20])
     page = dict(page=1, box=[.012, .012, .976, .976])
 
-    def add(kind, label, a, b, area):
+    def add(kind, label, a, b, area, section=None):
         if a == b:
             return
         def text(value):
             if isinstance(value, bool):
                 return "On" if value else "Off"
             return clean(value)
-        changes.append(dict(kind=kind, name=label, before=text(a), after=text(b), left=area, right=area))
+        changes.append(dict(kind=kind, name=label, before=text(a), after=text(b), left=area, right=area,
+                            categories=[section, section] if section else []))
 
     for key in ("restaurant", "title", "address", "phone", "cuisine"):
         add("details", key.capitalize(), old.get(key, ""), new.get(key, ""), header)
@@ -215,10 +227,10 @@ def metadata_changes(old, new, section_positions=None):
     for name in dict.fromkeys([*sections[0], *sections[1]]):
         first, second = (items.get(name, {}) for items in sections)
         start = len(changes)
-        add("details", name + " · Section note", first.get("note", ""), second.get("note", ""), None)
+        add("details", name + " · Section note", first.get("note", ""), second.get("note", ""), None, name)
         if first.get("image", "") != second.get("image", ""):
             add("design", name + " · Section photo", "Previous image" if first.get("image") else "None",
-                "New image" if second.get("image") else "None", None)
+                "New image" if second.get("image") else "None", None, name)
         if section_positions:
             for change in changes[start:]:
                 change["left"], change["right"] = (side.get(name) for side in section_positions)
@@ -294,17 +306,19 @@ def _pdf_positions(content, rows):
     return result
 
 
-def _version(detail, version, document):
+def _positions(detail, version, document):
     content, positions = preview_document(detail, version, document)
-    rows = dishes(detail)
-    if positions is None:
-        positions = _pdf_positions(content, rows)
-    return rows, positions
+    return _pdf_positions(content, dishes(detail)) if positions is None else positions
 
 
-def compare(left, right, versions, documents):
-    old, a = _version(left, versions[0], documents[0])
-    new, b = _version(right, versions[1], documents[1])
+def snapshot(left, right):
+    """Bind selections to the original rows, order, labels and Studio revisions."""
+    data = [(d["menu"], d["sections"]) for d in (left, right)]
+    return sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def change_set(left, right, a=(), b=()):
+    old, new = dishes(left), dishes(right)
     changes = content_changes(old, new, a, b)
     styles = [detail["menu"].get("studio") for detail in (left, right)]
     sections = []
@@ -315,10 +329,22 @@ def compare(left, right, versions, documents):
                 anchors.setdefault(row["category"], dict(page=pos["page"], box=pos["section"]))
         sections.append(anchors)
     changes.extend(metadata_changes(*styles, section_positions=sections))
+    # IDs remain stable when the viewer sorts by print position or swaps merge direction.
+    for index, change in enumerate(changes):
+        change["id"] = index
+    return changes
+
+
+def compare(left, right, versions, documents):
+    a = _positions(left, versions[0], documents[0])
+    b = _positions(right, versions[1], documents[1])
+    changes = change_set(left, right, a, b)
 
     def order(change):
         return min(((pos["page"], pos["box"][1], pos["box"][0])
                     for pos in (change["left"], change["right"]) if pos), default=(float("inf"),))
 
     changes.sort(key=order)
-    return dict(changes=changes, designAvailable=all(styles), pdfFallback=any(documents))
+    editable = [bool(d["menu"].get("studio")) for d in (left, right)]
+    return dict(changes=changes, designAvailable=all(editable), pdfFallback=any(documents),
+                snapshot=snapshot(left, right), editable=editable)

@@ -25,7 +25,7 @@
         --space:clamp(14px,.85vw,18px);
         overflow:hidden;
     }
-    html:not([data-public-auth-theme="light"]) .recipe-preview-active :is(.app-sidebar,.app-topbar,.app-mobile-bottom-nav,#appContent) {
+    html:not([data-public-auth-theme="light"]) .recipe-preview-active :is(.app-sidebar,.app-topbar,#appContent) {
         background:#00121d;
     }
     html:not([data-public-auth-theme="light"]) .recipe-preview-active .app-sidebar { background:#001522; }

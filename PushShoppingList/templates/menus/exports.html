@@ -47,9 +47,27 @@
             <div class="ml-card-tools">
                 <button class="ml-preview" type="button" aria-haspopup="dialog" hidden>{{ icons.svg_icon("eye") }}<span>Preview</span></button>
                 <a class="ml-download" download>{{ icons.svg_icon("download") }}<span>Download</span></a>
+                <button class="ml-delete-pdf" type="button" aria-haspopup="dialog" title="Delete PDF" hidden>{{ icons.svg_icon("trash") }}</button>
             </div>
         </article>
     </template>
+    <dialog data-dialog="delete-pdf" aria-labelledby="deletePdfTitle" aria-describedby="deletePdfTarget deletePdfWarning">
+        <div class="ml-line">
+            <h3 id="deletePdfTitle">Permanently delete this PDF?</h3>
+            <button type="button" data-close aria-label="Close">{{ icons.svg_icon("x") }}</button>
+        </div>
+        <div id="deletePdfTarget">
+            <strong></strong>
+            <span></span>
+            <small></small>
+        </div>
+        <p id="deletePdfWarning">This PDF and its history entries will be deleted. <span hidden>The uploaded copy will also be deleted unless it’s shared.</span> The menu, other exports and your downloaded copies will stay. This can’t be undone.</p>
+        <p role="alert" hidden></p>
+        <div class="ml-links">
+            <button type="button" class="ml-danger">Delete PDF permanently</button>
+            <button type="button" data-cancel autofocus>Cancel</button>
+        </div>
+    </dialog>
     {% set prefix = "exports" %}
     {% include "menus/menu_viewer.html" %}
     <img class="ml-hover-page" popover="manual" alt="" aria-hidden="true">

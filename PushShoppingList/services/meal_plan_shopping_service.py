@@ -403,10 +403,17 @@ def list_shopping_plans():
     rows = current_groups(shopping.load_items(), state)
     decorate(rows, next((r for r in records if r["id"] == "current"), {}))
     count = len(purchase_rows(rows, state=state))
-    return [{"id": "current", "name": "Current shopping list", "item_count": count}] + [
-        {key: value for key, value in _list_detail(record).items() if key != "items"}
-        for record in records if record["id"] != "current"
-    ]
+    from .shopping_recipe_integrity import saved_checks
+    checks = saved_checks(records)
+    lists = [{"id": "current", "name": "Current shopping list", "item_count": count}]
+    for record in records:
+        if record["id"] == "current":
+            continue
+        summary = {k: v for k, v in _list_detail(record).items() if k != "items"}
+        if record["id"] in checks:
+            summary["recipe_check_count"] = len(checks[record["id"]])
+        lists.append(summary)
+    return lists
 
 
 def shopping_plan_detail(list_id, *, include_groups=False):
@@ -417,6 +424,10 @@ def shopping_plan_detail(list_id, *, include_groups=False):
         raise ShoppingPlanError("That saved shopping list was not found.", 404)
     detail = _list_detail(record)
     if include_groups:
+        from .shopping_recipe_integrity import saved_checks
+        warnings = saved_checks([record]).get(list_id)
+        if warnings:
+            detail["recipe_checks"] = warnings
         from .shopping_totals import format_additions, saved_groups, purchase_rows
         inputs = {}
         detail["groups"] = saved_groups([item for item in detail["items"] if item["sources"]],
@@ -457,6 +468,20 @@ def stage_contributions(destination, review, excluded):
             destination.setdefault("checked", {})[item["id"]] = False
 
 
+def append_named_list(document, name):
+    """Stage an empty saved list in the caller's locked shopping document."""
+    if not isinstance(name, str) or not name.strip() or len(name.strip()) > 100:
+        raise ShoppingPlanError("Enter a shopping-list name of 100 characters or fewer.")
+    name = name.strip()
+    if name.casefold() == "current shopping list" or any(
+        row["name"].casefold() == name.casefold() for row in document["lists"]
+    ):
+        raise ShoppingPlanError("A shopping list with that name already exists. Choose another name.")
+    record = {"id": uuid.uuid4().hex, "name": name, "contributions": [], "checked": {}}
+    document["lists"].append(record)
+    return record
+
+
 def add_meal_plan_shopping(payload):
     if not isinstance(payload, dict) or set(payload) - {"selection", "review_token", "excluded_item_ids", "list_id", "new_list_name"}:
         raise ShoppingPlanError("Provide a reviewed meal-plan selection and shopping-list destination.")
@@ -464,8 +489,6 @@ def add_meal_plan_shopping(payload):
     if ("list_id" in payload) == ("new_list_name" in payload):
         raise ShoppingPlanError("Choose an existing shopping list or name a new one.")
     name = payload.get("new_list_name")
-    if name is not None and (not isinstance(name, str) or not name.strip() or len(name.strip()) > 100):
-        raise ShoppingPlanError("Enter a shopping-list name of 100 characters or fewer.")
     list_id = payload.get("list_id")
     if list_id is not None and (not isinstance(list_id, str) or not list_id.strip()):
         raise ShoppingPlanError("Choose a shopping list.")
@@ -482,10 +505,7 @@ def add_meal_plan_shopping(payload):
             raise ShoppingPlanError("Select at least one ingredient to add.")
         stored = deepcopy(load_shopping_plans())
         if name is not None:
-            if name.strip().casefold() == "current shopping list" or any(row["name"].casefold() == name.strip().casefold() for row in stored["lists"]):
-                raise ShoppingPlanError("A shopping list with that name already exists. Choose it from the existing lists.")
-            destination = {"id": uuid.uuid4().hex, "name": name.strip(), "contributions": [], "checked": {}}
-            stored["lists"].append(destination)
+            destination = append_named_list(stored, name)
         else:
             destination = next((row for row in stored["lists"] if row["id"] == list_id), None)
             if destination is None and list_id == "current":

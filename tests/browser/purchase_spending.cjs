@@ -177,6 +177,17 @@ const {cookie,previewFiles}=JSON.parse(fs.readFileSync(0,'utf8'));
             assert.equal(await pdf.viewer.locator('mark').count(),0);
             await tea.click();
             await checkSynced(pdf,tea);
+            // A price history visit can target a different page in an already-open PDF.
+            await mode('prices');
+            await historyPage.locator('[data-product]').filter({hasText:'Red grapes'}).click();
+            await detail.locator('.ph-visit').press('Enter');
+            await checkSynced(pdf,grapes);
+            assert.match(await pdf.viewer.locator('.ph-paper img').getAttribute('src'),/page=2$/);
+            assert.ok(await pdf.viewer.locator('.ph-paper').evaluate(el=>el.scrollTop>0));
+            assert.equal(context.pages().length,2);
+            if (output) await pdf.tab.screenshot({path:path.join(output,engine+'-prices-to-pdf.png')});
+            await tea.click();
+            await checkSynced(pdf,tea);
             let textReceipt;
             for (const [day,name] of [[2,'Lemons'],[3,'Green beans']]) {
                 await trips.filter({hasText:'Jun '+day+' ·'}).click();

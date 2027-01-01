@@ -152,6 +152,11 @@
     & .pr-duplicate p { color: var(--muted); margin: 0; }
     & .pr-duplicate .pr-buttons { margin-top: 10px; }
     & .pr-duplicate a { margin-inline-end: auto; }
+    & .pr-comparison { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr)); gap:12px; }
+    & .pr-comparison section { min-width:0; border:var(--line); border-radius:8px; padding:12px; }
+    & .pr-comparison ul { padding:0; margin:8px 0 0; max-height:200px; overflow:auto; }
+    & .pr-comparison li { display:flex; justify-content:space-between; gap:8px; padding:4px 0; border-top:var(--line); }
+    & .pr-comparison li span + span { flex:none; font-variant-numeric:tabular-nums; }
     & .pr-metadata { grid-template-columns: 1.6fr 1.3fr 1fr 1fr; margin-bottom: 18px; }
     & .pr-metadata p { grid-column: 1 / -1; }
     & .ai-pantry-review-dates { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; }

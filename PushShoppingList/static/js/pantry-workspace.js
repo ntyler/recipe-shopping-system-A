@@ -1671,7 +1671,7 @@
             body.append(form);
         }
 
-        async function receipts(start = "upload", id = "") {
+        async function receipts(start = "upload", id = "", reviewedMatch = "") {
             const version = panel("Receipts & Images", true);
             body.append(node("p", "Loading receipts…"));
             try {
@@ -1680,11 +1680,12 @@
                 body.innerHTML = html;
                 const leave = () => !saving && (!dirty || confirm("Discard unsaved changes?"));
                 disposePanel = window.mountPantryReceipts({
-                    dialog, body, warning, start, items: data.items, get, submit, error, showImage,
+                    dialog, body, warning, start, items: data.items, get, submit, error, showImage, close, reviewedMatch,
                     node, btn, link, name, text, collator,
                     markDirty: value => { dirty = value; },
                     resume: receiptId => { if (leave()) receipts("review", receiptId); },
-                    processed: result => receipts("review", result.receipt_id),
+                    processed: result => receipts("review", result.receipt_id,
+                        result.reviewing_repeat ? result.duplicate.confirmation : ""),
                     filter(values) {
                         if (!leave()) return;
                         dirty = false;

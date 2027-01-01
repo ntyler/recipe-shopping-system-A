@@ -10,7 +10,7 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         const page = await browser.newPage({...options,colorScheme:'dark',reducedMotion:'reduce'});
         page.setDefaultTimeout(25000);
         page.on('pageerror',e=>errors.push(e.stack));
-        page.on('console',msg=>{ if (['warning','error'].includes(msg.type())) errors.push(msg.text()); });
+        page.on('console',msg=>{ if (['warning','error'].includes(msg.type())) errors.push(msg.text()+' '+msg.location().url); });
         await page.context().addCookies([{...cookie,url:base}]);
         await page.route('**/*',route=>{
             const {origin,pathname} = new URL(route.request().url());
@@ -131,12 +131,19 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         await search.fill('unmatched recipe');
         await picker.getByText(/No matching recipes/).waitFor();
         await page.evaluate(()=>{
+            // Don't silently send rule names to an online-only speech service.
+            Object.defineProperty(window,'speechSynthesis',{value:{
+                getVoices:()=>[{lang:'en-US',localService:false}],
+                speak:()=>{window.sharedSpeech=true;},cancel:()=>{}
+            }});
             Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>{
                 throw new Error('Camera denied');
             }});
         });
         await rulesButton(picker).click();
         await dialog.getByText(/Camera unavailable/).waitFor();
+        assert(await dialog.getByRole('button',{name:'Spoken results'}).isDisabled());
+        assert(!await page.evaluate(()=>window.sharedSpeech));
         assert(await dialog.getByRole('button',{name:'Upload photo'}).isVisible());
         await click('Back');
         assert.equal(await search.inputValue(),'unmatched recipe');
@@ -145,13 +152,34 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         await page.close();
         page = await openPage({viewport:{width:393,height:704},hasTouch:true,isMobile:true});
         await page.goto(base+'/cookbooks');
-        await page.evaluate(()=>{delete window.BarcodeDetector;});
+        await page.evaluate(()=>{
+            delete window.BarcodeDetector;
+            const speech = Object.assign(new EventTarget(),{
+                spoken:[],current:null,
+                getVoices:()=>[{lang:'en-US',localService:false,default:true},{lang:'en-US',localService:true}],
+                speak(utterance) {
+                    this.current=utterance;
+                    this.spoken.push(utterance);
+                    utterance.onstart();
+                },
+                cancel() {
+                    const previous=this.current;
+                    this.current=null;
+                    previous?.onerror({error:'canceled'});
+                }
+            });
+            Object.defineProperty(window,'speechSynthesis',{value:speech});
+            window.SpeechSynthesisUtterance=class { constructor(text) { this.text=text; } };
+        });
         await page.locator('[data-app-mobile-nav-toggle]:visible').first().tap();
         await page.locator('[data-app-mobile-nav-drawer] [data-shop=scan]').tap();
         const mobilePicker = page.locator('.shop-scan-picker[open]');
         await mobilePicker.getByRole('searchbox').waitFor();
         await shot('rules-mobile');
         const rules = page.locator('.pp-dialog[open]');
+        const voice = rules.getByRole('button',{name:'Spoken results'});
+        const spoken = ()=>page.evaluate(()=>speechSynthesis.spoken.map(u=>u.text));
+        const speaking = ()=>page.evaluate(()=>speechSynthesis.current?.text || '');
         const uploads = [];
         const checks = [];
         page.on('request',req=>{
@@ -209,12 +237,14 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         },image);
         await rulesButton(mobilePicker).tap();
         await rules.getByText(/Move closer or adjust the focus/).waitFor();
+        assert.equal(await voice.getAttribute('aria-pressed'),'true');
         assert.deepEqual(await page.evaluate(()=>[rulesConstraints.audio,rulesConstraints.video.facingMode.ideal]),[false,'environment']);
         const views = rules.locator('.fl-views img');
         assert.equal(await views.count(),0);
         await page.evaluate(()=>turnPackage('ingredients'));
         await views.first().waitFor();
         await rules.getByText(/Partial label. Show the rest/).waitFor();
+        assert.match(await speaking(),/Partial label.*ingredients/);
         await shot('rules-more');
         assert.deepEqual(checks,[]);
         assert.equal(uploads.length,1);
@@ -229,6 +259,8 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         await rules.locator('[data-check=avoid]').filter({hasText:'No Gluten'}).waitFor();
         const next = rules.getByRole('button',{name:'Next product'});
         await next.waitFor();
+        assert.match(await speaking(),/Sample Stock Mix.*Rule conflict.*No Gluten/);
+        assert(!(await speaking()).includes('No conflicts'));
         assert.equal(await page.evaluate(()=>rulesStream.active),true);
         assert.equal(uploads.length,2);
         assert.equal(checks.length,1);
@@ -247,16 +279,20 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         await page.evaluate(()=>turnPackage('ingredients'));
         await readyForNext.waitFor({state:'hidden'});
         assert(await next.isVisible());
+        assert.equal((await spoken()).filter(text=>text.includes('No Gluten')).length,1);
         assert.equal(uploads.length,2);
         await page.evaluate(()=>turnPackage('blank'));
         await readyForNext.waitFor();
         await page.evaluate(()=>turnPackage('water'));
         await views.first().waitFor();
+        assert.equal(await speaking(),'');
         assert.equal(await rules.locator('[role=status]').textContent(),'');
         assert.equal(await rules.locator('[name=barcode]').inputValue(),'');
         assert.equal(await rules.locator('textarea').inputValue(),'');
         await rules.getByText('Spring Water',{exact:true}).waitFor();
         await next.waitFor();
+        assert.match(await speaking(),/Spring Water.*No conflicts found on this label/);
+        assert(await page.evaluate(()=>speechSynthesis.spoken.every(u=>u.voice.localService)));
         assert.deepEqual(checks.slice(1),['Water.']);
         assert.equal(uploads.length,3);
         assert.equal(await rules.locator('[name=barcode]').inputValue(),'009876543210');
@@ -264,16 +300,21 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         assert.equal(await rules.locator('[data-check=avoid]').count(),0);
         await shot('rules-next');
         await rules.getByRole('button',{name:'Done',exact:true}).tap();
+        assert.equal(await speaking(),'');
         assert.equal(await page.evaluate(()=>rulesStream.active),false);
         assert.equal(await rules.locator('textarea').inputValue(),'Water.');
         await rules.locator('textarea').fill('Water');
         assert.equal(await rules.locator('[data-check=avoid]').count(),0);
         await rules.getByRole('button',{name:'Check rules'}).tap();
         await rules.locator('.pp-record').waitFor();
+        await voice.tap();
+        assert.equal(await speaking(),'');
+        const beforeMute=await spoken();
         assert.equal(uploads.length,3);
         await rules.getByRole('button',{name:'Back',exact:true}).tap();
         await rulesButton(mobilePicker).tap();
         await views.first().waitFor();
+        assert.equal(await voice.getAttribute('aria-pressed'),'false');
         await rules.getByRole('button',{name:'Review manually'}).tap();
         await addPhoto(rules,'Upload photo',labelPhoto);
         await rules.getByLabel('Remove photo 2').waitFor();
@@ -296,7 +337,11 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         await addPhoto(rules,'Scan with camera',labelPhoto);
         await rules.locator('[data-check=avoid]').filter({hasText:'No Gluten'}).waitFor();
         assert.equal(uploads.length,4);
+        assert.deepEqual(await spoken(),beforeMute);
+        await voice.tap();
+        assert.match(await speaking(),/Rule conflict.*No Gluten/);
         await rules.getByRole('button',{name:'Close',exact:true}).tap();
+        await page.waitForFunction(()=>!speechSynthesis.current);
         await page.goto(base+'/pantry');
         assert.equal(new URL(page.url()).pathname,'/pantry');
         assert.match(await page.title(),/Pantry/);

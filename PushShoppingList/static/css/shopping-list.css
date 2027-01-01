@@ -33,6 +33,26 @@
 }
 #shoppingListsPage .sl-actions :is(.meal-shopping-saved-section button,summary):hover { color:var(--app-text); }
 #shoppingListsPage .sl-actions .app-icon-svg { width:16px; height:16px; flex:none; }
+#shoppingListsPage .sl-create-card {
+    display:flex; flex-direction:column; justify-content:center; align-items:center; gap:6px;
+    width:202px; min-height:94px; padding:10px; margin:0; cursor:pointer;
+    border:2px dashed var(--app-border-strong); border-radius:12px; background:var(--shop-panel);
+    color:var(--app-text); font:inherit; font-size:15px; font-weight:650; text-wrap:balance;
+}
+#shoppingListsPage .sl-create-card .app-icon-svg {
+    width:24px; height:24px; padding:8px; box-sizing:content-box; border-radius:50%;
+    background:var(--shop-control-bg); color:var(--app-muted);
+}
+#shoppingListsPage .sl-create-card:is(:hover,:focus-visible) {
+    background:var(--shop-control-bg); border-color:var(--app-primary);
+}
+#shoppingListsPage .sl-create-card:focus-visible { outline:2px solid var(--app-focus); outline-offset:2px; }
+.shop-modal .sl-create-form { display:grid; gap:14px; margin:0; }
+.shop-modal .sl-create-form label { display:grid; gap:6px; font-weight:600; }
+.shop-modal .sl-create-form input { width:100%; min-width:0; text-align:left; cursor:text; }
+.shop-modal .sl-create-form [role=alert] { color:var(--app-danger); }
+.shop-modal .sl-create-form [role=alert]:empty { display:none; }
+.shop-modal .sl-create-form footer { display:grid; grid-template-columns:max-content 1fr; gap:8px; }
 #shoppingListsPage .sl-actions summary::-webkit-details-marker { display:none; }
 #shoppingListsPage .sl-actions summary::after,
 #shoppingViewsSection [data-dept]::before {
@@ -196,9 +216,14 @@ body.compact-mode #shoppingViewsSection .sl-results .sl-block { padding-block:4p
     #shoppingListsPage .app-page-heading-row h2 { font-size:1.38rem; margin:0; text-align:left; }
     #shoppingListsPage .app-page-heading-row .pp-trigger { grid-row:2; grid-column:1; justify-self:start; max-width:100%; }
     #shoppingListsPage .app-page-actions > :is(a,button) { grid-column:2; width:100%; min-height:40px; font-size:.86rem; }
-    #shoppingListsPage .sl-actions { justify-content:space-between; gap:4px; padding:0; margin-bottom:8px; }
+    #shoppingListsPage .sl-actions {
+        display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:4px 12px;
+        padding:4px 0 10px; margin-bottom:8px;
+    }
+    #shoppingListsPage .sl-create-card { width:100%; grid-row:span 2; font-size:14px; padding:8px; }
+    #shoppingListsPage .sl-tools[open] { grid-column:1/-1; }
     #shoppingListsPage .sl-actions .meal-shopping-saved-section button,
-    #shoppingListsPage .sl-actions summary { font-size:.84rem; gap:5px; }
+    #shoppingListsPage .sl-actions summary { font-size:.84rem; gap:5px; white-space:normal; text-align:left; }
     #shoppingListsPage .view-settings-card .view-control-row > *,
     #shoppingListsPage .view-settings-card .view-control-row form button { width:100%; }
     #shoppingListsPage .app-page-layout { display:flex; flex-direction:column; }
@@ -232,7 +257,7 @@ body.compact-mode #shoppingViewsSection .sl-results .sl-block { padding-block:4p
     #shoppingViewsSection .section-header-row { position:static; }
 }
 @media (max-width:374px) {
-    #shoppingListsPage .sl-actions .app-icon-svg { display:none; }
+    #shoppingListsPage .sl-actions :is(.meal-shopping-saved-section,summary) .app-icon-svg { display:none; }
     #shoppingListsPage .app-page-heading-row h2 { font-size:1.23rem; }
     #shoppingListsPage .sl-actions summary::after { margin-inline:0; }
     #shoppingViewsSection .sl-filter select { padding-inline:5px; }

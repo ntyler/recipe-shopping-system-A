@@ -54,6 +54,7 @@ function bundleCard(group, index, count, selected, expanded, kind) {
             </div>
             ${tools('option', kind, index, count)}
         </div>
+        <small data-choice-disclosure class="recipe-choice-disclosure" role="status" hidden></small>
         ${group.values.map((item, i) => ingredientRow(item, i, size, index, expanded.has(item) || !item.ingredient?.trim())).join('')}
         ${button('component-add', 'Add ingredient', icon('plus') + 'Add ingredient')}
     </section>`;
@@ -142,6 +143,8 @@ function bindBundle(card, group) {
         }
     };
     card.querySelectorAll('[data-choice-component]').forEach((node, i) => bindIngredient(node, group.rows[i]));
+    card.addEventListener('input', () => updateChoiceDisclosure(card));
+    updateChoiceDisclosure(card);
 }
 
 function bindBundles(panel, row, check, updateName) {

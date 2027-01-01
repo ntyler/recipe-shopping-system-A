@@ -391,6 +391,7 @@
         const container = document.createElement('div');
         container.dataset.stList = list.id;
         container.shoppingRows = groups;
+        container.recipeChecks = list.recipe_checks;
         const projected=row=>typeof row==='number'?list.items[row]:row;
         container.updateFinishAction=()=>container.toggleAttribute('data-ready-to-finish',rows.some(row=>{
             const pantry=projected(row).pantry;
@@ -417,7 +418,16 @@
         container.renderPantryFilter=render;
         render();
     }
-    window.ShoppingTotals = {mountCurrent, switcher, breakdown, saved, stream, status, esc, references,
+    function recipeChecks(checks) {
+        if (!checks?.length) return '';
+        const count = checks.length;
+        return `<details class="st-recipe-checks">
+            <summary>Check ${count} recipe${count===1?'':'s'} against this list</summary>
+            <p>Check the selected ingredients and servings. List-only edits can also cause differences. Your amounts are unchanged.</p>
+            ${checks.map(c=>`<strong>${esc(c.recipe)}</strong><ul>${c.details.map(line=>`<li>${esc(line)}</li>`).join('')}</ul>`).join('')}
+        </details>`;
+    }
+    window.ShoppingTotals = {mountCurrent, switcher, breakdown, saved, stream, status, esc, references, recipeChecks,
         recipeUrl, sourceLink, sourceNotes, previousRecipes, withRecipeReferences};
     mountCurrent();
 })();

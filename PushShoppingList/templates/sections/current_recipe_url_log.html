@@ -255,7 +255,9 @@
                     </select>
                 </label>
             </div>
-            <div class="rl-grid" aria-label="Recipe collection"></div>
+            <div class="rl-grid" aria-label="Recipe collection">
+                <button type="button" class="rl-create-card" data-action="create">{{ shell.svg_icon("plus") }} Create Recipe</button>
+            </div>
             <div class="rl-empty" hidden>
                 <h3>No recipes yet</h3>
                 <button type="button" data-action="reset">View All Recipes</button>

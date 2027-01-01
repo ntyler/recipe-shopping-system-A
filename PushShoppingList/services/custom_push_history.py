@@ -35,7 +35,7 @@ def _store(user_id):
             message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'unknown', http_code INTEGER
         )""")
         db.execute("CREATE INDEX IF NOT EXISTS by_summary ON attempts(summary_id, id)")
-        if db.execute("PRAGMA user_version").fetchone()[0] < 6:
+        if db.execute("PRAGMA user_version").fetchone()[0] < 7:
             # Both the scheduler and a settings request can open an existing log on upgrade.
             with db:
                 db.execute("BEGIN IMMEDIATE")
@@ -77,7 +77,13 @@ def _store(user_id):
                     db.execute("ALTER TABLE email_attempts ADD COLUMN retry_limit INTEGER")
                     db.execute("""CREATE INDEX exhausted_emails ON email_attempts(push_id)
                                   WHERE status = 'failed' AND retry_number = retry_limit""")
-                    db.execute("PRAGMA user_version = 6")
+                if version < 7:
+                    # Only new terminal failures can queue a phone alert. Never backfill old mail.
+                    db.execute("""CREATE TABLE IF NOT EXISTS email_failure_pushes (
+                        email_id INTEGER PRIMARY KEY REFERENCES email_attempts(id) ON DELETE CASCADE,
+                        due TEXT, tries INTEGER NOT NULL DEFAULT 0
+                    )""")
+                    db.execute("PRAGMA user_version = 7")
         yield db
 
 
@@ -126,7 +132,7 @@ def attempt(user_id, summary_id, kind, title, message, *, scheduled_for=None, re
         yield
 
 
-def _could_not_connect(exc):
+def could_not_connect(exc):
     # A refused connection or failed DNS lookup is safe to retry. A dropped
     # connection after posting is different: ntfy may already have the message.
     if isinstance(exc, (requests.ConnectTimeout, ConnectionRefusedError, socket.gaierror)):
@@ -152,7 +158,7 @@ def outcome(user_id, row_id, *, retry_at=None, legacy_timeout=False, email_due=N
     except (requests.RequestException, TimeoutError, ConnectionError) as exc:
         # Unconfirmed requests may have arrived. Only pre-existing schedules
         # without an explicit policy retain their prior timeout recovery.
-        if _could_not_connect(exc):
+        if could_not_connect(exc):
             status, kind = "failed", "connection"
         elif not legacy_timeout or not isinstance(exc, (requests.Timeout, TimeoutError)):
             retry_at = None
@@ -285,13 +291,20 @@ def start_email(user_id, push_id, name, retry_number, recipient, subject, body, 
           resend_of, retry_limit))
 
 
-def finish_email(user_id, row_id, status, reason=""):
+def finish_email(user_id, row_id, status, reason="", *, phone_due=None):
     if not row_id:
         return
     try:
         with _store(user_id) as db:
             db.execute("UPDATE email_attempts SET status = ?, reason = ?, completed_at = ? WHERE id = ?",
                        (status, reason, datetime.now(timezone.utc).isoformat(), row_id))
+            if status == "failed" and phone_due is not None:
+                # Persist the decision with the SMTP result, even if the worker stops here.
+                db.execute("""
+                    INSERT OR IGNORE INTO email_failure_pushes(email_id, due)
+                    SELECT id, ? FROM email_attempts
+                    WHERE id = ? AND push_id IS NOT NULL AND resend_of IS NULL AND retry_number = retry_limit
+                """, (phone_due.astimezone(timezone.utc).isoformat(), row_id))
             if status == "accepted":
                 # Commit the resend result and cancel the original occurrence’s retry together.
                 # The push referenced by the email may itself have been a manual resend.
@@ -305,6 +318,42 @@ def finish_email(user_id, row_id, status, reason=""):
                 """, (row_id,))
     except (OSError, sqlite3.Error):
         log.warning("Could not record the email delivery result.")
+
+
+def cancel_email_failure_pushes(user_id):
+    if (user_data_root(user_id) / "custom-push-history.sqlite3").is_file():
+        _write(user_id, "DELETE FROM email_failure_pushes", ())
+
+
+def due_email_failure_pushes(user_id, now):
+    """Read only the delivery details needed for a phone alert, never the email body."""
+    if not (user_data_root(user_id) / "custom-push-history.sqlite3").is_file():
+        return []
+    with _store(user_id) as db:
+        return db.execute("""
+            SELECT q.email_id, q.due, q.tries, e.summary_name, e.reason, e.retry_limit, e.recipient,
+                   p.summary_id, e.body != '' AS has_body
+            FROM email_failure_pushes q JOIN email_attempts e ON e.id = q.email_id
+            JOIN attempts p ON p.id = e.push_id
+            WHERE q.due <= ? AND e.status = 'failed'
+              AND NOT EXISTS (SELECT 1 FROM email_attempts newer WHERE newer.push_id = e.push_id AND newer.id > e.id)
+        """, (now.astimezone(timezone.utc).isoformat(),)).fetchall()
+
+
+def claim_email_failure_push(user_id, item):
+    # An interrupted or ambiguous push must not be posted twice.
+    with _store(user_id) as db:
+        return db.execute("""
+            UPDATE email_failure_pushes SET due = NULL, tries = tries + 1
+            WHERE email_id = ? AND due = ? AND tries = ?
+        """, (item["email_id"], item["due"], item["tries"])).rowcount == 1
+
+
+def retry_email_failure_push(user_id, item, due):
+    _write(user_id, """
+        UPDATE email_failure_pushes SET due = ?
+        WHERE email_id = ? AND tries = ? AND due IS NULL
+    """, (due.astimezone(timezone.utc).isoformat(), item["email_id"], item["tries"] + 1))
 
 
 def exhausted_emails(user_id, recipient):

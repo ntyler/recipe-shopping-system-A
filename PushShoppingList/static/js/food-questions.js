@@ -457,6 +457,87 @@ window.foodQuestions = (() => {
     }
 
     let stopCurrentReading;
+
+    // Automatic scans must never send profile or rule names to an online voice.
+    // Store only the viewer's mute preference. Keep the current result in memory.
+    function scanReader(button,note,viewerId,signal) {
+        const synth = window.speechSynthesis;
+        const language = {code:'en',tag:'en-US',name:'English'};
+        const key = 'food-rule-scan-muted:'+viewerId;
+        let muted = false, failed = false, active, timer, latest = '', voice;
+        try { muted = localStorage.getItem(key)==='1'; } catch { /* Storage is optional. */ }
+        function update() {
+            const on = !!voice && !muted && !failed;
+            button.disabled = !voice;
+            button.setAttribute('aria-pressed',String(on));
+            button.querySelector('span').textContent = failed ? 'Retry voice' : on ? 'Voice on' : 'Voice off';
+            note.textContent = !voice ? 'Spoken results need an English voice installed on this device.' :
+                failed ? 'Couldn’t play audio. Tap Retry voice to hear the latest result.' : '';
+        }
+        function stop() {
+            clearTimeout(timer);
+            if (!active) return;
+            active = stopCurrentReading = null;
+            try { synth.cancel(); } catch { /* The browser may already have stopped. */ }
+        }
+        function clear() {
+            latest = '';
+            stop();
+        }
+        function speak(text) {
+            if (signal.aborted || document.hidden) return;
+            stop();
+            latest = text;
+            if (!text || !voice || muted || failed) return;
+            stopCurrentReading?.();
+            function fail() {
+                stop();
+                failed = true;
+                update();
+            }
+            try {
+                const utterance = new SpeechSynthesisUtterance(text);
+                utterance.voice = voice;
+                utterance.lang = voice.lang;
+                active = utterance;
+                stopCurrentReading = stop;
+                utterance.onstart = utterance.onboundary = () => {
+                    if (active === utterance) clearTimeout(timer);
+                };
+                utterance.onend = () => {
+                    if (active !== utterance) return;
+                    clearTimeout(timer);
+                    active = stopCurrentReading = null;
+                };
+                utterance.onerror = () => { if (active === utterance) fail(); };
+                timer = setTimeout(fail,8000);
+                if (synth.paused) synth.resume();
+                synth.speak(utterance);
+            } catch { fail(); }
+        }
+        function loadVoice() {
+            const available = questionVoice(synth,language,false).voice;
+            const wasMissing = !voice;
+            voice = available?.localService === true ? available : null;
+            update();
+            if (wasMissing && voice && latest) speak(latest);
+        }
+        button.onclick = () => {
+            muted = !muted && !failed;
+            failed = false;
+            try { localStorage.setItem(key,muted ? '1' : '0'); } catch { /* Session only. */ }
+            update();
+            if (muted) stop();
+            else speak(latest || 'Voice alerts on.');
+        };
+        synth?.addEventListener?.('voiceschanged',loadVoice,{signal});
+        signal.addEventListener('abort',clear,{once:true});
+        document.addEventListener('visibilitychange',()=>{ if (document.hidden) clear(); },{signal});
+        window.addEventListener('pagehide',clear,{signal});
+        loadVoice();
+        return {speak,clear};
+    }
+
     function addQuestionReader(box, controls, text, language, speechOptions, options) {
         const controller = new AbortController();
         const {signal} = controller;
@@ -1372,5 +1453,5 @@ window.foodQuestions = (() => {
         });
         run(inspect);
     }
-    return {button,draftId,checkLabel,checkStatus,checkAction,waitForResult};
+    return {button,draftId,checkLabel,checkStatus,checkAction,waitForResult,scanReader};
 })();

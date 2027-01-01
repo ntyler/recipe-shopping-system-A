@@ -476,6 +476,90 @@
 }
 .ml dialog.ml-page-dialog .mv-mark.inset-label button { top:8px; left:1px; right:auto; }
 .ml dialog.ml-page-dialog .mv-mark button:hover { outline:2px solid var(--app-text-strong); }
+/* Use the existing change list for selection, then render an independent Studio proof. */
+.ml .mv-shell [data-merge-mode] {
+    font-size:13px; white-space:nowrap; color:var(--menu-accent); margin-right:6px;
+}
+.ml .mv-shell [data-merge-mode]:disabled { opacity:.55; }
+.ml .mm-selecting .mv-changes { width:clamp(295px,26%,395px); }
+.ml .mm-selecting .mv-changes-heading,
+.ml .mm-selecting .mv-changes > small,
+.ml .mm-selecting [data-show-list],
+.ml .mm-selecting [data-swap],
+.ml .mm-selecting .mv-options .ml-button,
+.ml .mm-previewing .mv-pane,
+.ml .mm-previewing .mv-controls,
+.ml .mm-previewing .mv-strip,
+.ml .mm-previewing .mv-heading small,
+.ml .mm-previewing .mv-diff,
+.ml .mm-previewing .mv-diff-settings label,
+.ml .mm-reviewing [data-merge-mode],
+.ml .mm-reviewing [data-compare],
+.ml .mm-reviewing :is(.mm-pick,.mm-bottom,.mv-change-list) { display:none; }
+.ml .mm-previewing .mv-heading::after { content:"Merged preview"; font-size:12px; color:var(--app-muted); }
+.ml .mm-selecting .mv-pane::before {
+    content:attr(data-transfer); display:block; text-align:center; padding:4px 8px;
+    color:var(--app-muted); font-size:12px; font-weight:700;
+}
+.ml .mm-selecting .mv-pane[data-transfer=Destination]::before {
+    color:var(--menu-accent); background:var(--app-primary-soft);
+}
+.ml .mm-selecting .mv-options select:disabled { opacity:1; cursor:default; }
+.ml .mm-pick, .ml .mm-bottom, .ml .mm-review, .ml .mm-result {
+    display:grid; grid-template-columns:minmax(0,1fr); gap:9px; padding:12px 14px;
+    color:var(--app-text-strong); font-size:14px; line-height:1.4;
+}
+.ml .mm-pick { padding-top:2px; }
+.ml .mm-pick, .ml .mm-bottom { flex:none; }
+.ml .mm-direction, .ml .mm-review p, .ml .mm-result p {
+    overflow-wrap:anywhere; color:var(--app-muted); font-size:13px; margin:0; line-height:1.45;
+}
+.ml .mm-direction { max-height:3em; overflow:auto; }
+.ml .mm-tools, .ml .mm-page { display:flex; align-items:center; gap:6px; }
+.ml .mv-shell .mm-tools :is(button,select), .ml .mm-page button {
+    font-size:13px; padding:6px 9px; min-height:34px; white-space:nowrap;
+}
+.ml .mv-shell .mm-tools select { flex:1 1 auto; min-width:0; width:0; }
+.ml .mm-bottom .mm-tools button, .ml .mm-review .mm-tools button { flex:auto; }
+.ml .mm-bottom .mm-total { font-weight:650; font-size:13px; }
+.ml dialog.ml-page-dialog .mv-shell button.mm-primary {
+    background:var(--app-primary); border-color:transparent; color:var(--app-bg);
+}
+.ml dialog.ml-page-dialog .mv-shell button.mm-primary:hover { filter:brightness(1.08); }
+.ml .mm-choice { display:flex; align-items:center; padding-left:12px; gap:4px; }
+.ml .mm-choice:has(:checked) { background:var(--app-primary-soft); }
+.ml .mv-shell .mm-choice input, .ml .mv-shell .mm-confirm input {
+    flex:none; width:17px; height:17px; min-height:0; padding:0; accent-color:var(--app-primary); cursor:pointer; margin:0;
+}
+.ml .mm-choice button[data-kind] { flex:1; width:auto; min-width:0; padding:10px; }
+.ml .mv-marks .mm-clickable { pointer-events:auto; cursor:pointer; }
+.ml .mv-marks .mm-selected {
+    background:color-mix(in srgb, var(--mark) 32%,transparent);
+    outline:2px solid var(--app-primary); outline-offset:2px;
+}
+.ml .mm-proof { flex:1; min-width:0; display:flex; flex-direction:column; background:var(--app-bg); }
+.ml .mm-paper { display:flex; flex:1; min-height:0; overflow:auto; justify-content:safe center; align-items:safe center; }
+.ml .mm-page { justify-content:center; font-size:14px; font-weight:600; padding:9px; border-top:1px solid var(--app-border); }
+.ml .mm-page :is([data-mm-prev],[data-mm-next]) { font-size:20px; min-width:36px; }
+.ml .mm-reviewing .mv-changes { width:clamp(320px,32%,435px); }
+.ml .mm-review, .ml .mm-result { overflow:auto; align-content:start; padding:20px; gap:16px; }
+.ml .mm-review > strong, .ml .mm-result > strong { font-size:19px; }
+.ml .mm-review label { display:grid; font-size:14px; font-weight:600; margin:0; gap:6px; }
+.ml .mm-review label.mm-confirm { display:flex; align-items:flex-start; cursor:pointer; font-size:13px; overflow-wrap:anywhere; }
+.ml .mm-review ul { max-height:20vh; overflow:auto; padding:0 0 0 17px; margin:7px 0; overflow-wrap:anywhere; }
+.ml .mm-review li { margin-bottom:6px; font-size:13px; }
+.ml .mm-review summary { cursor:pointer; font-weight:600; }
+.ml .mm-review :is(input[type=text],select) { width:100%; min-width:0; font-size:14px; font-weight:500; }
+.ml .mm-error { padding:12px; color:var(--app-text-strong); border-left:3px solid #f25961; overflow:auto; max-height:30%; }
+@media (max-height:660px) {
+    .ml .mm-selecting .mv-strip { display:none; }
+    .ml .mm-selecting .mm-pick, .ml .mm-selecting .mm-bottom { padding-block:4px; gap:3px; }
+}
+@media (max-height:540px) {
+    .ml .mm-selecting .mv-changes { overflow:auto; }
+    .ml .mm-selecting .mv-change-list { min-height:120px; }
+    .ml .mv-shell.mm-selecting { display:flex; }
+}
 .ml .mv-strip [data-changes]::after {
     content:attr(data-changes); position:absolute; right:-4px; top:-6px; min-width:17px;
     height:17px; line-height:17px; border-radius:10px; background:var(--app-primary);
@@ -551,9 +635,28 @@
         & .ml-card-tools :is(.ml-download, .ml-preview) {
             flex: 1; display: inline-flex; justify-content: center; gap: 6px; align-items: center;
             min-height: 44px; border-radius: 8px; text-decoration: none; color: var(--app-text-strong);
-            font-weight: 600; font-size: 14px; padding: 4px;
+            font-weight: 600; font-size: 13px; padding: 3px 1px;
         }
         & .ml-card-tools .ml-download:hover { background: var(--ml-quiet); }
+        & .ml-card-tools .ml-delete-pdf {
+            flex: none; width: 44px; padding: 0; color: var(--app-danger);
+            &:hover { color: var(--app-danger); background: var(--app-danger-soft); }
+        }
+        & [data-dialog="delete-pdf"] {
+            width: min(440px, calc(100% - 24px)); box-sizing: border-box;
+            & h3 { font-size: 18px; }
+            & p { margin: 14px 0; font-size: 14px; line-height: 1.5; }
+            & [role=alert] { color: var(--app-danger); }
+            & #deletePdfTarget {
+                display: grid; gap: 4px; padding: 12px; background: var(--ml-quiet);
+                border-radius: 8px; font-size: 14px; line-height: 1.4;
+            }
+            & #deletePdfTarget small { color: var(--app-muted); }
+        }
+        @container menus (width < 350px) {
+            & .ml-card-tools { padding-inline: 0; gap: 0; }
+            & .ml-card-tools :is(.ml-download,.ml-preview,.ml-delete-pdf) { min-width: 0; flex: 1; }
+        }
         @container menus (width < 655px) {
             & .ml-controls select { flex: 1; padding: 8px 5px; font-size: 13px; }
             & .ml-export-meta { padding-inline: 10px; }

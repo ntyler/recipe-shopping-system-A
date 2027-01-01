@@ -14,7 +14,7 @@
     const requestText = $("Refine").querySelector("textarea");
     const back = [], forward = [];
     let draft, id="", revision="", saved="", page=0, pages=[], zoom=null, scale=1, timer, selected;
-    let look="", matchOnly=false;
+    let look="", matchOnly=false, mergePlan;
     const dirty = () => draft && JSON.stringify(draft) !== saved;
 
     function alertUser(message) {
@@ -555,7 +555,10 @@
     };
     async function save(copy=false) {
         if (!copy && !dirty()) return;
-        const result=await post(base+"/studio/save",{id:copy ? "" : id,revision,draft});
+        const result=mergePlan
+            ? await post(mergePlan.url,{...mergePlan.body,action:"studio-copy",draft})
+            : await post(base+"/studio/save",{id:copy ? "" : id,revision,draft});
+        mergePlan=null;
         id=result.id;
         revision=result.revision;
         saved=JSON.stringify(draft);
@@ -615,5 +618,20 @@
     if (opened) {
         id=opened.id; revision=opened.revision; saved=JSON.stringify(opened.draft);
         open(opened.draft);
+    } else if (/^#menu-merge-[a-f0-9-]+$/.test(location.hash)) {
+        run("Opening merged draft…",async () => {
+            const key=location.hash.slice(1);
+            const plan=JSON.parse(sessionStorage.getItem(key) || "null");
+            if (!plan || !/^\/api\/menus\/[\w-]+\/merge\?/.test(plan.url))
+                throw Error("This draft expired. Reopen the menu comparison.");
+            const data=await post(plan.url,{...plan.body,action:"preview"});
+            if (new URL(data.studio,location.origin).pathname!==location.pathname)
+                throw Error("Open this draft from the destination cookbook.");
+            sessionStorage.removeItem(key);
+            history.replaceState(null,"",location.pathname+location.search);
+            mergePlan=plan;
+            open(data.draft);
+            toast("Merged draft · Save to create a new version");
+        });
     }
 })();

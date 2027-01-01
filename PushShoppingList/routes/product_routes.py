@@ -102,6 +102,12 @@ def shopping_workspace():
             # the workspace locks and keep routine header refreshes inexpensive.
             if cart and data.get("active") == "current":
                 shopping.hydrate_cart(data)
+            elif cart:
+                from PushShoppingList.services.shopping_recipe_integrity import saved_checks
+                active = data["active"]
+                warnings = saved_checks([comparison["lists"][active]]).get(active)
+                if warnings:
+                    data["recipe_checks"] = warnings
             if cart and data.get("rows"):
                 from PushShoppingList.services.pantry_balance import reconcile, cart_rows
                 display_rows = cart_rows(data)

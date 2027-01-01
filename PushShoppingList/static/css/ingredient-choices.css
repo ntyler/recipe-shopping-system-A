@@ -1,3 +1,7 @@
+.recipe-choice-disclosure:not([hidden]) {
+    display:block; margin:6px 0; padding:6px 9px; border-inline-start:3px solid var(--shop-warning, #b67617);
+    background:var(--app-primary-soft); color:var(--app-text); line-height:1.45; overflow-wrap:anywhere;
+}
 .recipe-choices-view { color: var(--app-text, #e5edf1); min-width: 0; }
 .recipe-choices-view[hidden] { display: none !important; }
 .recipe-choices-intro { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 4px 0 20px; }

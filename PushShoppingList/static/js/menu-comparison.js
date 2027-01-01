@@ -1,4 +1,4 @@
-// A read-only overlay on the two print previews. Coordinates are fractions of each page.
+// Coordinates are fractions of each printed page. Merging always stages edits separately.
 window.createMenuComparison = function createMenuComparison(panel, panes, covers, go, refresh) {
     "use strict";
     const find = selector => panel.querySelector(selector);
@@ -36,12 +36,17 @@ window.createMenuComparison = function createMenuComparison(panel, panes, covers
         toggle.setAttribute("aria-expanded", String(show));
         if (show) reveal();
     }
+    const merge = createMenuMerge(panel, panes, covers, {
+        result:() => result, changes:() => changes, label, showList,
+        render:() => { filter = ""; render(); },
+    });
     toggle.onclick = () => showList(sidebar.hidden);
     sidebar.querySelector("button").onclick = () => { showList(false); toggle.focus(); };
 
     function reveal() {
         list.querySelector("[aria-current]")?.removeAttribute("aria-current");
-        const row = list.children[selected];
+        const item = list.children[selected];
+        const row = item?.matches("button") ? item : item?.querySelector("button");
         if (!row) return;
         row.setAttribute("aria-current","true");
         if (sidebar.hidden) return;
@@ -114,7 +119,20 @@ window.createMenuComparison = function createMenuComparison(panel, panes, covers
             const badge = element("button", entries.length > 1 ? entries.length : symbol);
             badge.title = entries.map(k => label(changes[k])).join("\n");
             badge.setAttribute("aria-label",badge.title);
-            badge.onclick = () => select(entries[(entries.indexOf(selected)+1) % entries.length]);
+            const activate = () => {
+                const index = entries[(entries.indexOf(selected)+1) % entries.length];
+                select(index);
+                if (merge.enabled()) merge.toggle(changes[index]);
+            };
+            badge.onclick = activate;
+            if (merge.enabled()) {
+                mark.classList.toggle("mm-selected", entries.some(k => merge.checked(changes[k])));
+                badge.setAttribute("aria-pressed", String(merge.checked(change)));
+                if (change.kind !== "design" && change.kind !== "details") {
+                    mark.classList.add("mm-clickable");
+                    mark.onclick = e => { if (e.target === mark) activate(); };
+                }
+            }
             if (x < .065) mark.classList.add("inset-label");
             mark.append(badge);
             layer.append(mark);
@@ -137,7 +155,7 @@ window.createMenuComparison = function createMenuComparison(panel, panes, covers
     next.onclick = () => select(selected + 1);
 
     function render() {
-        const visible = result.changes.filter(c => mode.value === "all" ||
+        const visible = result.changes.map(merge.orient).filter(c => mode.value === "all" ||
             (mode.value === "design") === (c.kind === "design"));
         changes = visible.filter(c => !filter || c.kind === filter);
         selected = -1;
@@ -173,17 +191,19 @@ window.createMenuComparison = function createMenuComparison(panel, panes, covers
             button.append(element("small",symbol+" "+title+" · "+location),
                 element("strong",change.name),element("span",description(change)));
             button.onclick = () => select(i);
-            return button;
+            return merge.wrap(button, change);
         }));
         list.scrollTop = 0;
-        toggle.disabled = !changes.length;
-        if (!changes.length) showList(false);
+        toggle.disabled = !changes.length || merge.enabled();
+        if (!changes.length && !merge.enabled()) showList(false);
+        merge.sync(redraw);
         selection();
         redraw();
     }
     mode.onchange = () => { filter = ""; if (result) render(); };
 
     function reset() {
+        merge.reset();
         request?.abort();
         result = null;
         changes = [];
@@ -219,6 +239,7 @@ window.createMenuComparison = function createMenuComparison(panel, panes, covers
             const data = await response.json();
             if (signal.aborted) return;
             result = data;
+            merge.ready();
             render();
         } catch {
             if (!signal.aborted) {

@@ -250,7 +250,7 @@ window.foodLabelScanner = (() => {
 
     // One camera lifecycle for recipe evidence and pantry intake. A late permission
     // response must never restart the camera after the user leaves the dialog.
-    function createCapture({root,viewport,show,addFiles,autoPhotos,autoRead}) {
+    function createCapture({root,viewport,show,addFiles,autoPhotos,autoRead,onCamera}) {
         let stream, camera, cameraTrigger, session;
         const signatures = new WeakMap();
         const el = tag => document.createElement(tag);
@@ -339,6 +339,7 @@ window.foodLabelScanner = (() => {
             buttons.append(snap,done);
             camera.append(heading, video, buttons);
             if (autoPhotos) {
+                onCamera?.(signal);
                 guide = watchPackage({camera,video,heading,snap,done,photos:autoPhotos,signatures,capture,signal,autoRead});
                 document.addEventListener('visibilitychange',()=>{ if (document.hidden) stopCamera(); },{signal});
                 window.addEventListener('pagehide',stopCamera,{signal});

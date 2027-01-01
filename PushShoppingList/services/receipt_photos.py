@@ -130,7 +130,7 @@ def _combine(rid, photos, texts, digests, created_at):
     return record
 
 
-def save(uploads):
+def save(uploads, *, review_token=""):
     if not 2 <= len(uploads) <= receipts.PHOTO_LIMIT:
         raise ValueError(f"Choose up to {receipts.PHOTO_LIMIT} photos of one receipt.")
     rid = uuid.uuid4().hex
@@ -156,7 +156,7 @@ def save(uploads):
                 raise ValueError(f"Couldn’t read photo {page}. Replace it with a clearer photo and try again.")
             texts.append(text)
         record = _combine(rid, photos, texts, digests, created_at)
-        pantry.append_receipt_history(record)
+        pantry.append_receipt_history(record, review_token=review_token)
     return dict(receipt_id=rid, record=record, candidates=record["pending_candidates"])
 
 

@@ -234,6 +234,7 @@
                         ${item.rule_warning?`<small class="pp-warning">${escape(item.rule_warning)}</small>`:""}</span>
                         </div>`;
                 const heading = `<button type="button" data-shopping-list-back>← All saved lists</button><h4>${escape(s.list.name)}</h4>
+                    ${window.ShoppingTotals?.recipeChecks?.(s.list.recipe_checks)||''}
                     ${window.aiPantryHandoff ? `<button type="button" class="shop-primary" data-handoff-list="${escape(s.list.id)}">Send to shopper</button>` : ''}
                     <button type="button" data-shop="edit-list" data-list="${escape(s.list.id)}">Edit list</button>`;
                 if (window.ShoppingTotals) {
@@ -245,8 +246,8 @@
                 }
             } else {
                 const lists = (data.lists || []).filter(list => list.id !== 'current');
-                const link = list => `<button type="button" class="meal-shopping-saved-row" data-shopping-list-id="${escape(list.id)}"><strong>${escape(list.name)}</strong><span>${escape(list.item_count ?? '')} items →</span></button>`;
-                if (!lists.length) root.innerHTML='<p class="meal-shopping-empty">No saved meal shopping lists yet. Choose “New shopping list” when shopping a meal plan.</p>';
+                const link = list => `<button type="button" class="meal-shopping-saved-row" data-shopping-list-id="${escape(list.id)}"><strong>${escape(list.name)}${list.recipe_check_count?` <small class="pp-warning">Check ${list.recipe_check_count} recipe${list.recipe_check_count===1?'':'s'}</small>`:''}</strong><span>${escape(list.item_count ?? '')} items →</span></button>`;
+                if (!lists.length) root.innerHTML='<p class="meal-shopping-empty">No saved shopping lists yet. Choose “Create Shopping List” on the Shopping Lists page or start one from a meal plan.</p>';
                 else if (window.ShoppingTotals) {
                     const host = document.createElement("div");
                     root.append(host);

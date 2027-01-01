@@ -516,6 +516,14 @@ function updatePushNotificationControls(panel, enabled) {
     panel.querySelector("[data-push-device-subscribe]").hidden = !enabled;
     panel.querySelector("[data-push-notifications-test]").disabled =
         !enabled || panel.getAttribute("aria-busy") === "true";
+    const phoneAlert = panel.querySelector('[data-notification-preference="summary_email_failure_push"]');
+    const emailAlert = panel.querySelector('[data-notification-preference="summary_failure_email"]');
+    const hint = panel.querySelector("[data-email-phone-hint]");
+    hint.textContent = !phoneAlert.checked ? "" :
+        paused ? "Turn on Allow notifications to resume alerts." :
+        !emailAlert.checked ? "Turn on email alerts above to receive these pushes." :
+        !enabled ? "Enable push and connect your phone to receive alerts." : "";
+    hint.hidden = !hint.textContent;
     updateBrowserPermission(panel);
 }
 
@@ -832,8 +840,9 @@ async function saveNotificationSettings(panel, enabled = null, options = {}) {
     }
 
     setPushNotificationsBusy(panel, true);
-    const inline = preferences.summary_failure_email !== undefined || body.summary_failure_email_retry
-        ? "email" : body.pantry_keep_reminder_hours !== undefined;
+    const emailChanged = preferences.summary_failure_email !== undefined
+        || preferences.summary_email_failure_push !== undefined || body.summary_failure_email_retry;
+    const inline = emailChanged ? "email" : body.pantry_keep_reminder_hours !== undefined;
     if (inline) setPushNotificationsStatus("Saving…", "pending", inline);
     else setPushNotificationsStatus(options.statusMessage || "Saving notification settings...", "pending");
 
@@ -1038,7 +1047,15 @@ function bindSpendingSummary(section) {
 
 function bindPhoneSetup(panel) {
     const setup = panel.querySelector("[data-phone-setup]");
-    panel.querySelector("[data-open-phone-setup]").addEventListener("click", () => {
+    const enabled = () => panel.dataset.notificationsEnabled === "1";
+    const openSetup = panel.querySelector("[data-open-phone-setup]");
+    panel.querySelector("[data-email-phone-setup]").addEventListener("click", () => {
+        if (enabled()) return openSetup.click();
+        const enablePush = panel.querySelector("[data-push-notifications-enable]");
+        enablePush.focus({preventScroll:true});
+        enablePush.scrollIntoView({block:"center"});
+    });
+    openSetup.addEventListener("click", () => {
         setup.open = true;
         setup.querySelector("summary").focus({preventScroll:true});
         setup.scrollIntoView({block:"center"});
@@ -1049,7 +1066,6 @@ function bindPhoneSetup(panel) {
     setup.querySelector("[data-phone-test]").addEventListener("click", () => {
         if (panel.getAttribute("aria-busy") !== "true") panel.querySelector("[data-push-notifications-test]").click();
     });
-    const enabled = () => panel.dataset.notificationsEnabled === "1";
     const update = () => {
         topic.textContent = panel.dataset.notificationTopic || "";
         code.hidden = true;

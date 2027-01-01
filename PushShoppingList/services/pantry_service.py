@@ -2743,7 +2743,7 @@ def receipt_review(reference, *, check_duplicate=True):
     })
 
 
-def save_receipt_upload(upload=None, pasted_text=""):
+def save_receipt_upload(upload=None, pasted_text="", *, review_token=""):
     receipt_id = uuid.uuid4().hex
     timestamp = now_iso()
     filename = ""
@@ -2777,7 +2777,7 @@ def save_receipt_upload(upload=None, pasted_text=""):
             "pending_candidates": candidates,
             **pantry_receipts.metadata(receipt_text, receipt_purchase_date(lines)),
         }
-        append_receipt_history(record)
+        append_receipt_history(record, review_token=review_token)
     return {"receipt_id": receipt_id, "receipt_text": receipt_text, "candidates": candidates, "record": record}
 
 
@@ -2841,10 +2841,12 @@ def load_receipt_history():
     }
 
 
-def append_receipt_history(record):
+def append_receipt_history(record, *, review_token=None):
     with pantry_receipts.HISTORY_LOCK, workspace_write_lock("receipt-history", timeout_seconds=8):
         payload = load_receipt_history()
-        from . import receipt_storage
+        from . import purchase_receipts, receipt_storage
+        if review_token is not None:
+            purchase_receipts.check_upload(payload, record, review_token)
         receipt_storage.append(payload, record)
     return record
 
@@ -2925,7 +2927,8 @@ def receipt_history_for_view(limit=8, *, inventory=None):
                         len(purchase_receipts.credited_operations(record, credits)))
             if count:
                 record["added_count"] = count
-            elif closed:
+            elif closed or record.get("repeat_review") or purchase_receipts.duplicate_import(
+                    source, records=history["receipts"], inventory=inventory):
                 continue
         receipts.append(record)
     if has_links:

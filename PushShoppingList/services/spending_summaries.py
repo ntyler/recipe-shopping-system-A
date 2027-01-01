@@ -212,12 +212,27 @@ def _send_failure_emails(app, uid, now):
             user, name=entry["name"], failed_at=when.strftime("%b %d, %Y at %I:%M %p %Z"),
             retries=failure["retry_limit"], summary_id=entry["id"], attempt_id=failure["attempt_id"],
             email_retry=failure["email_tries"], email_retry_limit=custom_schedules.email_retry(user)["count"],
+            phone_due=now if accounts.summary_email_failure_push_enabled(user) else None,
             reason=custom_push_history.failure_reason(failure["original_code"], failure["original_kind"]),
         )
         if result.get("ok"):
             custom_push_history.clear_failure_email(uid, failure["failure_id"])
         else:
             app.logger.warning("Could not send a spending summary failure email.")
+
+
+def _send_email_failure_pushes(app, uid, now):
+    # The push provider may still be unavailable. Only retry definite, temporary failures.
+    delays = (5, 15)
+    for item in custom_push_history.due_email_failure_pushes(uid, now):
+        if not custom_push_history.claim_email_failure_push(uid, item):
+            continue
+        result = accounts.send_email_failure_push(uid, item)
+        if result.get("retryable") and item["tries"] < len(delays):
+            next_due = now + timedelta(minutes=delays[item["tries"]])
+            custom_push_history.retry_email_failure_push(uid, item, next_due)
+        elif not (result.get("ok") or result.get("skipped")):
+            app.logger.warning("Could not send the phone alert for a failed summary email.")
 
 
 def run_due(app, now):
@@ -238,6 +253,8 @@ def run_due(app, now):
             try:
                 with custom_push_history.failure_email_lock(user["user_id"]):
                     _send_failure_emails(app, user["user_id"], now)
+                    if accounts.summary_email_failure_push_enabled(user):
+                        _send_email_failure_pushes(app, user["user_id"], now)
             except WorkspaceLockTimeout:
                 # A manual send or another monitor is processing this account’s mail.
                 continue

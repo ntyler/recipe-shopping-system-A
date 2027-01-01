@@ -25,7 +25,9 @@ const base = process.argv[2];
 
     const recipes = page.locator("#currentRecipeUrlLogCard.rl");
     const cards = recipes.locator(".rl-card");
+    const create = recipes.getByRole("button", {name:"Create Recipe",exact:true});
     const region = page.locator("[data-app-content]");
+    const nav = page.locator(".app-mobile-bottom-nav");
     const tap = selector => recipes.locator(selector).tap();
     const count = n => page.waitForFunction(n => document.querySelectorAll("#recipesPage .rl-card").length === n,n);
     const capture = async name => {
@@ -38,9 +40,21 @@ const base = process.argv[2];
         assert.equal(await recipes.locator("[data-display]").inputValue(), "all");
         assert.equal(await recipes.locator("[data-open-pdfs]").count(),0);
         assert.equal(await page.locator("[data-current-recipe-row]").count(), 14);
+        assert.equal(await recipes.locator(".rl-count").innerText(), "14");
+        assert.ok(await create.evaluate(el => el === el.parentElement.lastElementChild && !!el.querySelector("svg")));
         for (const width of [320,390,768,1024,1440]) {
             await page.setViewportSize({width, height: 844});
             assert.ok(await region.evaluate(el => el.scrollWidth <= el.clientWidth), "Overflow at " + width);
+            assert.equal(await nav.isVisible(), width < 1100);
+            if (width < 1100) {
+                const tabs = nav.locator(".app-mobile-nav-link:visible");
+                assert.deepEqual(await tabs.allInnerTexts(), ["Home","Recipes","Lists","Planner","More"]);
+                assert.ok(await tabs.evaluateAll(links => links.every(link =>
+                    link.offsetWidth >= 44 && link.offsetHeight >= 44 && link.scrollWidth <= link.clientWidth + 1
+                )), "Bottom navigation tap targets and labels fit at " + width);
+            }
+            assert.ok(await create.evaluate(el => el.scrollWidth <= el.clientWidth + 1 &&
+                el.getBoundingClientRect().right <= innerWidth), "Create Recipe fits at " + width);
             if (width <= 390) {
                 const toolbar = recipes.locator(".rl-toolbar");
                 const sort = await toolbar.locator("[data-order]").boundingBox();
@@ -75,6 +89,7 @@ const base = process.argv[2];
         assert.match(await recipes.locator(".rl-chips").innerText(), /Example/);
         await tap(".rl-chips [data-action=reset]");
         await count(14);
+        assert.equal(await create.count(),0);
         await recipes.locator("[data-order]").selectOption("minutes");
         assert.equal(await cards.first().locator("h3").innerText(),"Recipe 12");
         assert.match(await cards.nth(1).locator("h3").innerText(),/Papas/);
@@ -87,10 +102,17 @@ const base = process.argv[2];
         assert.equal(await page.locator("#homeRecentRecipes [data-recipe-favorite]").first().getAttribute("aria-pressed"), "false");
         await page.reload();
         await recipes.getByText(/No favorites yet/).waitFor();
-        const nav = page.locator(".app-mobile-bottom-nav");
-        await nav.getByRole('button', {name:'Open all navigation'}).tap();
+        const more = nav.getByRole("button", {name:"Open all navigation"});
+        const selected = await nav.locator(".is-active:visible").evaluate(el => getComputedStyle(el).backgroundColor);
+        assert.notEqual(await more.evaluate(el => getComputedStyle(el).backgroundColor), selected);
+        await more.tap();
+        await page.keyboard.press("Escape");
+        assert.ok(await more.evaluate(el => document.activeElement === el));
+        await more.tap();
         await page.locator('#appMobileNavigationDrawer [data-app-page-target="cookbooksPage"]').tap();
         await page.locator("#mobileCookbooks .cb-open").first().tap();
+        assert.equal(await more.getAttribute("aria-expanded"), "false");
+        assert.equal(await more.evaluate(el => getComputedStyle(el).backgroundColor), selected);
         const heart = page.locator('#mobileBookRecipes .mr-heart[data-recipe-url="https://example.com/dish0"]');
         await heart.waitFor();
         assert.equal(await heart.getAttribute("aria-pressed"), "false");
@@ -139,7 +161,10 @@ const base = process.argv[2];
         assert.equal(await page.getByText("Manage full collection").count(),0);
         await page.locator("[data-current-recipe-row]").first().waitFor();
         await nav.getByText("Recipes", {exact: true}).tap();
-        await tap(".app-recipes-add-action");
+        await tap("[data-view=grid]");
+        await create.evaluate(el => el.scrollIntoView({block:"center",behavior:"instant"}));
+        await capture("create-recipe-phone");
+        await create.tap();
         await page.waitForURL("**/recipe/edit?**");
         await page.locator("#recipeEditModal").waitFor();
         console.log(JSON.stringify({errors}));

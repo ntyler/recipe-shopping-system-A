@@ -67,7 +67,14 @@ window.pantryLabel = (() => {
         const intake = find('.pp-intake');
         let scannedBarcode = '', skippedBarcode = '';
         let analyzed = false, partial = false, reviewedPhotos = false, lastReading = '';
+        const voice = checkRules && window.foodQuestions.scanReader(find('.pp-voice'),find('#ppVoiceNote'),viewer,signal);
         const camera = scanner.createCapture({root,viewport,show,addFiles,autoPhotos:checkRules ? photos : null,
+            onCamera:cameraSignal => {
+                // Start playback inside the opening tap for browsers that require user activation.
+                if (!voice) return;
+                cameraSignal.addEventListener('abort',voice.clear,{once:true});
+                voice.speak('Show the ingredients and warnings.');
+            },
             autoRead:checkRules ? live => readAndCheck(true,live) : null});
         // A local barcode may be available before the user asks to read the photos.
         // The rule checker only needs a date once the user chooses Add to pantry.
@@ -134,9 +141,13 @@ window.pantryLabel = (() => {
         }
         async function readAndCheck(automatic,live) {
             if (!await readPhotos(automatic,live) || signal.aborted || !dialog.open) return;
-            const checked = await checkRules();
+            const checked = await checkRules(live?.signal);
             if (!live || live.signal.aborted) return;
-            if (!checked) return camera.stopCamera();
+            if (!checked) {
+                camera.stopCamera();
+                voice?.speak('Couldn’t check your rules. Check the screen.');
+                return;
+            }
             return {barcode:code.value,reset:resetProduct};
         }
         if (checkRules) {
@@ -257,6 +268,7 @@ window.pantryLabel = (() => {
                     if (live && photos.length < scanner.maxPhotos) {
                         live.instructions.textContent = message;
                         live.progress.textContent = 'Waiting for a new view…';
+                        voice?.speak(message);
                         return;
                     }
                     throw Error(message + (photos.length >= scanner.maxPhotos ?
@@ -314,6 +326,7 @@ window.pantryLabel = (() => {
                 if (requestSignal.aborted || !dialog.open) return;
                 if (live) camera.stopCamera();
                 show(error.message);
+                if (live) voice?.speak('Label check stopped. Check the screen.');
             } finally {
                 if (!signal.aborted && !live) {
                     reading.hidden = true;
@@ -336,7 +349,7 @@ window.pantryLabel = (() => {
             }
             return true;
         }
-        return {camera,dispose,prepare,updateDatePrompt,get partial() { return partial; }};
+        return {camera,dispose,prepare,updateDatePrompt,voice,get partial() { return partial; }};
     }
 
     function attachEditor({dialog,form,viewer,changed}) {
@@ -393,6 +406,9 @@ window.pantryLabel = (() => {
         const clearResults = () => {
             results.replaceChildren();
             if (rulesOnly) {
+                // Capturing the first photo shouldn't cut off the opening cue
+                // or a request for another view. Clear a previous verdict only.
+                if (lookup) scan.voice?.clear();
                 find('#ppTitle').lastChild.textContent = 'Check product label';
                 submit.textContent = 'Check rules';
             }
@@ -415,18 +431,19 @@ window.pantryLabel = (() => {
             show('');
             root.scrollTop = 0;
         }
-        async function checkLabel() {
+        async function checkLabel(cameraSignal) {
             lookup = await check(scan.partial);
             if (!name.value && lookup.ingredient_name) name.value = lookup.name;
             if (rulesOnly) {
                 find('#ppTitle').lastChild.textContent = 'Food rule results';
                 submit.textContent = 'Recheck rules';
                 root.scrollTop = 0;
+                if (!cameraSignal?.aborted) scan.voice?.speak(lookup.announcement);
             }
         }
         const scan = connectPhotos({dialog,form,root,viewport:root,viewer,show,clearResults,changed:()=>{},
-            checkRules:rulesOnly ? async () => {
-                await run(checkLabel);
+            checkRules:rulesOnly ? async cameraSignal => {
+                await run(() => checkLabel(cameraSignal));
                 return Boolean(lookup);
             } : null});
         if (rulesOnly) {

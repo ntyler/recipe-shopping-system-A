@@ -423,7 +423,7 @@ def _email_failure(exc):
 
 
 def send_summary_failure_email(user, *, name, failed_at, retries, reason, summary_id, attempt_id,
-                               test=False, email_retry=0, email_retry_limit=None):
+                               test=False, email_retry=0, email_retry_limit=None, phone_due=None):
     """Send only the delivery details to the account's own verified address."""
     from . import custom_push_history as history
 
@@ -464,30 +464,31 @@ def send_summary_failure_email(user, *, name, failed_at, retries, reason, summar
     except Exception:
         row = history.start_email(uid, attempt_id, name, email_retry, recipient, subject, "",
                                   retry_limit=email_retry_limit)
-        history.finish_email(uid, row, "failed", "The email could not be prepared.")
+        history.finish_email(uid, row, "failed", "The email could not be prepared.", phone_due=phone_due)
         return {"ok": False, "configured": True}
 
     row = history.start_email(uid, attempt_id, name, email_retry, recipient, subject, body,
                               retry_limit=email_retry_limit)
-    result = _deliver_failure_email(uid, row, message)
+    result = _deliver_failure_email(uid, row, message, phone_due=phone_due)
     if test and result["ok"]:
         result["preview"] = {"subject": subject, "body": body}
     return result
 
 
-def _deliver_failure_email(uid, row, message):
+def _deliver_failure_email(uid, row, message, *, phone_due=None):
     from . import custom_push_history as history
 
     try:
         if not password_reset_email_configured():
-            history.finish_email(uid, row, "failed", "Email delivery is not configured on this server.")
+            history.finish_email(uid, row, "failed", "Email delivery is not configured on this server.",
+                                 phone_due=phone_due)
             return {"ok": False, "configured": False}
         config = smtp_config()
         message["From"] = formataddr((config["from_name"], config["from_email"]))
         _send_smtp(config, message)
     except Exception as exc:
         status, reason = _email_failure(exc)
-        history.finish_email(uid, row, status, reason)
+        history.finish_email(uid, row, status, reason, phone_due=phone_due)
         return {"ok": False, "configured": True, "error": reason}
     history.finish_email(uid, row, "accepted")
     return {"ok": True, "configured": True}

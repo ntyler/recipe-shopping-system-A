@@ -250,8 +250,7 @@ def handle(viewer, body):
     # Network requests must never hold either the shopping or planner lock.
     from .shopping_recipe_analysis import Review
     review = Review(pending, current=list_id == "current")
-    reasons = {i: dict(kind="manual", reason="The selected recipe option changed. Refresh the list and check this ingredient.")
-               for i in review.conflicts}
+    reasons = {i: dict(kind="manual", reason=problem) for i, problem in review.problems.items()}
     if deep:
         from . import shopping_deep_estimates
         suggestions, warning = shopping_deep_estimates.suggest(pending, reasons=reasons, review=review)

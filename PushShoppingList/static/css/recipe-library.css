@@ -206,6 +206,18 @@
         & button.rl-top { bottom:calc(80px + env(safe-area-inset-bottom,0px)); }
     }
     & .rl-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(225px,100%),1fr)); gap:16px; align-items:stretch; }
+    & button.rl-create-card {
+        flex-direction:column; gap:12px; padding-inline:6px; min-height:clamp(220px,30vw,360px);
+        border:2px dashed var(--app-border-strong); border-radius:12px;
+        background:var(--rl-surface); color:var(--app-text); font-size:17px; font-weight:650;
+        transition:background-color .15s,border-color .15s;
+        & svg {
+            width:36px; height:36px; padding:12px; box-sizing:content-box;
+            background:var(--rl-quiet); color:var(--muted); border-radius:50%;
+        }
+        &:is(:hover,:focus-visible) { border-color:var(--app-primary); background:var(--rl-quiet); }
+    }
+    &:is(.rl-list,.is-selecting) .rl-create-card { display:none; }
     & .rl-empty, & aside section { background:var(--rl-surface); border:var(--rl-line); border-radius:12px; }
     & .rl-card {
         background:var(--panel); border:var(--line); border-radius:13px;

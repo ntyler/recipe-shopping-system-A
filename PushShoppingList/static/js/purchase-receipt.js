@@ -14,8 +14,8 @@ window.PurchaseReceipt = (() => {
         ? new BroadcastChannel('ai-pantry-receipt:'+user) : null;
 
     // Only live viewers receive item clicks. Never open a tab or persist the selection.
-    function syncViewer(trip,id) {
-        channel?.postMessage({purchase:trip.group.group,receipt:attachment(trip).group,id});
+    function syncViewer(trip,id,view='Trips') {
+        channel?.postMessage({purchase:trip.group.group,receipt:attachment(trip).group,id,view});
     }
 
     function attachment({group,linked}) {
@@ -318,7 +318,7 @@ window.PurchaseReceipt = (() => {
             const item=trip.lines.find(line=>line.uid===message.id);
             if (!item) return;
             selectLine(item.uid);
-            hint.textContent=item.name+' selected in Trips.';
+            hint.textContent=item.name+(message.view==='Frequently purchased'?' highlighted from Frequently purchased.':' selected in Trips.');
         };
     }
 

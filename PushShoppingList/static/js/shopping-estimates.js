@@ -791,7 +791,7 @@
     function sectionFor(id) {
         return [...dialog.querySelectorAll('section[data-edit-id]')].find(el=>el.dataset.editId===id);
     }
-    function renderPanel(rows,mode) {
+    function renderPanel(rows,mode,checks) {
         const clear=mode==='clear', bulk=mode==='bulk';
         const sparkle=document.querySelector('#shopIcons')?.content.querySelector('[data-icon=sparkles]')?.innerHTML || '';
         const cards=clear && rows.length ? `<section data-edit-id="${esc(rows[0].id)}" data-choice="clear">
@@ -813,7 +813,7 @@
             ${clear?'<p>Restore the calculated amount for this item.</p>':''}
             <div role="status"></div><div role="alert" hidden></div>
           </header>
-          <div class="st-cards">${cards}<p class="st-empty" hidden></p></div>
+          <div class="st-cards">${bulk?window.ShoppingTotals.recipeChecks?.(checks)||'':''}${cards}<p class="st-empty" hidden></p></div>
           <footer>
             ${bulk?`<div class="st-next"><span></span>${trigger('next','Next issue →')}</div>`:''}
             ${trigger('cancel','Cancel')}<button type="submit" ${clear?'':'disabled'}>${bulk?'Apply selected':clear?'Clear total':'Save total'}</button>
@@ -842,7 +842,7 @@
             dialog.querySelector('[data-edit=retry]')?.remove();
             message('');
             status('');
-        } else renderPanel(rows,mode);
+        } else renderPanel(rows,mode,s.checks);
         if (clear) return;
         const sections=dialog.querySelectorAll('[data-edit-id]');
         const restoreOpen=bulk && (draft.open==='' || rows.some(row=>row.id===draft.open));
@@ -1283,7 +1283,8 @@
             if (restoring) Object.assign(draft,cache.single,{edits:stored.edits});
             cache.single=draft;
         }
-        const s=session={list,mode,rows,draft,opener,origin:draft.origin,serial:0,item:cache.active.item,restoring};
+        const checks=opener?.closest('[data-st-list]')?.recipeChecks;
+        const s=session={list,mode,rows,draft,opener,checks,origin:draft.origin,serial:0,item:cache.active.item,restoring};
         opener?.closest('dialog[open]')?.close();
         window.shoppingWorkspace.review(true);
         if (mode==='units') return openUnits(s);

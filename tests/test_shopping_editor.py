@@ -24,6 +24,26 @@ def change(row, kind, **kwargs):
     return dict(id=row["quantity_id"], version=row["quantity_version"], kind=kind, **kwargs)
 
 
+def test_create_named_shopping_list(shop):
+    client = shop.client
+    original = client.get(CART).json
+    for name in ["  ", "wEEKly ", "Current shopping list", "x" * 101, None]:
+        post(client, original, 400, action="create_list", name=name)
+    created = post(client, original, action="create_list", name="  Weekend groceries  ")
+    uid = created["active"]
+    assert uid not in {row["id"] for row in original["lists"]}
+    assert created["rows"] == []
+    assert created["lists"] == original["lists"] + [dict(id=uid, name="Weekend groceries")]
+    post(client, original, 409, action="create_list", name="Stale")
+    post(client, created, 400, action="create_list", name="weekend groceries")
+    post(client, created, additions=[dict(name="lemons")])
+    saved = client.get(CART).json
+    assert saved["active"] == uid
+    assert [row["name"] for row in saved["rows"]] == ["lemons"]
+    reopened = post(client, saved, action="preferences", list=original["active"])
+    assert [row["name"] for row in reopened["rows"]] == [row["name"] for row in original["rows"]]
+
+
 def test_list_history_keeps_other_list_edits_and_selection(shop):
     client = shop.client
     with client.session_transaction() as auth:
@@ -130,6 +150,14 @@ def test_protect_library_and_rollback(shop, monkeypatch):
         assert recipe_ingredient_service.load_recipe_ingredients() == recipes
         assert URL in str(recipe_url_service.load_recipe_urls())
         assert plans.load_shopping_plans()["lists"][:2] == plans_before["lists"]
+
+
+def test_create_shopping_list_browser(shop):
+    cookie = shop.client.get_cookie(shop.app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).parent / "browser" / "shopping_create_list.cjs"
+    result = run_browser(shop.app, f"require({json.dumps(str(script.resolve()))})",
+                         dict(cookie=dict(name=cookie.key, value=cookie.value)), timeout=300)
+    assert result == {"ok": True}
 
 
 def test_shopping_editor_browser(shop):

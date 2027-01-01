@@ -14,8 +14,8 @@
         --shop-accent:#28f1a3;
         --shop-warning:#ffbf46;
     }
-    /* Use the same panel tones for the header, the sidebar and its phone drawer. */
-    :is(.app-topbar,.app-header-search,.app-sidebar,.app-mobile-nav-drawer) {
+    /* Use the same panel tones across the desktop and mobile navigation. */
+    :is(.app-topbar,.app-header-search,.app-sidebar,.app-mobile-nav-drawer,.app-mobile-bottom-nav) {
         --nav-control:color-mix(in srgb,var(--app-text) 5%,var(--shop-panel));
         --nav-hover:color-mix(in srgb,var(--app-text) 10%,var(--shop-panel));
         --nav-selected:color-mix(in srgb,var(--app-primary) 13%,var(--shop-panel));
@@ -1027,6 +1027,13 @@
     #shoppingReview .st-saved { margin-top:10px; padding-top:8px; border-top:var(--shop-line); font-size:.88em; }
     #shoppingReview .st-saved summary { cursor:pointer; color:var(--app-muted); overflow-wrap:anywhere; }
     #shoppingReview .st-cards { min-height:0; }
+    .st-recipe-checks {
+        margin:8px 10px; padding:8px 10px; border-left:3px solid var(--shop-warning, #b67617);
+        background:var(--app-primary-soft); font-size:.9rem; line-height:1.45; overflow-wrap:anywhere;
+    }
+    .st-recipe-checks summary { cursor:pointer; font-weight:650; }
+    .st-recipe-checks p, .st-recipe-checks ul { margin:6px 0; }
+    .st-recipe-checks ul { padding-left:1.2em; }
     /* Review quantities shares the existing shopping drawer at every width. */
     #shoppingReview p.st-list-scope { margin:0 0 8px; font-size:.85rem; }
     #shoppingReview .st-filters {
@@ -1476,9 +1483,41 @@
         body.app-shell-body .app-mobile-bottom-nav[inert] { visibility:hidden; }
         body.app-shell-body .app-shell[data-app-layout] { --shop-side:0px; }
         body.app-shell-body .app-shell .app-sidebar { display:none; }
-        body.app-shell-body .app-mobile-bottom-nav { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); }
+        body.app-shell-body .app-mobile-bottom-nav {
+            display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:2px;
+            background:var(--shop-panel); border:var(--shop-line);
+            box-shadow:0 2px 12px rgb(0 0 0 / 12%);
+        }
         body.app-shell-body .app-mobile-bottom-nav .reading-in-drawer { display:none; }
         body.app-shell-body .app-mobile-bottom-nav .reading-planner { display:flex; }
+        body.app-shell-body .app-mobile-bottom-nav .app-mobile-nav-link {
+            position:relative; gap:3px; border:0; border-radius:9px;
+            font-size:clamp(11px,3vw,12px); font-weight:550;
+            color:var(--nav-label); background:transparent; box-shadow:none; outline:none;
+        }
+        .app-mobile-bottom-nav .app-mobile-nav-link .app-icon-svg {
+            width:21px; height:21px; color:var(--tab-icon,var(--app-muted));
+        }
+        @media (hover:hover) {
+            body.app-shell-body .app-mobile-bottom-nav .app-mobile-nav-link:hover {
+                background:var(--nav-hover); color:var(--app-text-strong); --tab-icon:currentColor;
+            }
+        }
+        body.app-shell-body .app-mobile-bottom-nav .app-mobile-nav-link:active { background:var(--nav-hover); }
+        /* A drawer-only destination belongs to More. Keep the actual page link current in the drawer. */
+        body.app-shell-body:not(.app-mobile-navigation-open) .app-mobile-bottom-nav .app-mobile-nav-link.is-active,
+        body.app-shell-body .app-mobile-bottom-nav [data-app-mobile-nav-toggle][aria-expanded=true],
+        .app-mobile-bottom-nav:not(:has(> .is-active:not(.reading-in-drawer))):has(~ .app-mobile-nav-drawer .app-nav-link.is-active) [data-app-mobile-nav-toggle] {
+            color:var(--app-primary-hover); --tab-icon:currentColor; background:var(--nav-selected);
+            font-weight:650; --tab-marker:var(--app-primary);
+        }
+        .app-mobile-bottom-nav .app-mobile-nav-link::before {
+            content:""; position:absolute; top:0; width:24px; height:3px;
+            border-radius:0 0 3px 3px; background:var(--tab-marker,transparent);
+        }
+        body.app-shell-body .app-mobile-bottom-nav .app-mobile-nav-link:focus-visible {
+            outline:2px solid var(--app-focus); outline-offset:-2px;
+        }
         #shopProduct { padding-bottom:110px; }
     }
     @media (min-width:768px) and (max-width:850px) {

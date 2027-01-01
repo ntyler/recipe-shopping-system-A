@@ -64,8 +64,10 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         }
         filter();
         if (id && !panes.hidden) {
-            if (mode==='trips') focusLine(id);
-            else get('.ph-heading h2')?.focus({preventScroll:true});
+            if (mode==='trips') {
+                // A price history visit identifies one receipt line, even for duplicate products.
+                if (focusLine(id) && attachment(current)) window.PurchaseReceipt.syncViewer(current,id);
+            } else get('.ph-heading h2')?.focus({preventScroll:true});
         }
     }
     function focusLine(id,highlight=false) {
@@ -432,11 +434,27 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         anchor=null;
         sync();
     }
+    function syncFrequentReceipts(id) {
+        const product=productList.find(p=>p.latest.uid===id);
+        if (!product) return;
+        // Each receipt has its own line IDs. Send just the first occurrence per trip.
+        const byTrip=new Map();
+        for (const {line} of product.rows) {
+            if (!byTrip.has(line.group)) byTrip.set(line.group,line.uid);
+        }
+        for (const trip of buckets) {
+            const uid=byTrip.get(trip.group);
+            if (uid && attachment(trip)) window.PurchaseReceipt.syncViewer(trip,uid,'Frequently purchased');
+        }
+    }
     function activateItem(row,event) {
         if (row.dataset.purchase && mode==='trips' && attachment(current) && !event?.shiftKey) {
             showReceipt(row.dataset.purchase);
             window.PurchaseReceipt.syncViewer(current,row.dataset.purchase);
-        } else toggle(row,event);
+        } else {
+            toggle(row,event);
+            if (mode==='frequent' && !event?.shiftKey) syncFrequentReceipts(row.dataset.purchase);
+        }
     }
     trips.onclick=e=>{
         const item=e.target.closest('[data-product]');

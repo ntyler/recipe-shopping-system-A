@@ -381,7 +381,7 @@ def product_worker_count(total_downloads=None):
 
 
 def load_item_quantity_context(items=None, *, for_shopping=False, projection=None, plan_document=None,
-                               recipe_scales=None, recipe_covers=None):
+                               recipe_scales=None, recipe_covers=None, recipe_audit=None):
     """Shopping needs original rows, including unknown amounts, before product formatting."""
     item_state = load_item_state()
     item_keys = {
@@ -436,12 +436,18 @@ def load_item_quantity_context(items=None, *, for_shopping=False, projection=Non
             for key in output_keys:
                 recipe_covers[key] = outputs.get(key, {}).get("cover_image") or recipe_meta.get(key, {}).get("cover_image")
             outputs = {key: data for key, data in outputs.items() if key in live_keys}
+        if recipe_audit is not None:
+            # Retain the original ingredient choices for this request only.
+            recipe_audit['originals'] = outputs.copy()
         for key, ingredients in shopping_ingredients_by_recipe(outputs.keys()).items():
             outputs[key] = dict(outputs[key], ingredients=ingredients)
         choices = {}
         if outputs:
             for url, selected in load_recipe_selections()["recipes"].items():
                 choices.setdefault(normalize_recipe_url_key(url), selected if isinstance(selected, dict) else {})
+
+        if recipe_audit is not None:
+            recipe_audit["selections"] = choices
 
     def recipe_sources(recipe, meta, recipe_data, has_preview_snapshot, selections):
         quantity_sources = {}

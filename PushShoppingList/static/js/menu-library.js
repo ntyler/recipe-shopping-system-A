@@ -461,6 +461,10 @@
             return pending;
         }
         find(".ml-message button").onclick = open;
+        root.addEventListener("menu-merged", () => {
+            if (pending) pending.then(() => open(false));
+            else open(false);
+        }, {signal});
         window.addEventListener("pageshow", e => { if (e.persisted && !root.closest("[hidden]")) open(); }, {signal});
         document.addEventListener("visibilitychange", () => {
             if (!document.hidden && !root.closest("[hidden]")) open(false);
@@ -809,6 +813,10 @@
         const {find, search, dialog, reset, restore, state, save} = controls(root, key, signal);
         const grid = find(".ml-books"), message = find(".ml-message"), clear = find("[data-clear]");
         const status = find("[data-status]"), order = find("[data-order]");
+        const removal = dialog("delete-pdf");
+        const confirm = removal?.querySelector(".ml-danger"), cancel = removal?.querySelector("[data-cancel]");
+        const failure = removal?.querySelector("[role=alert]");
+        if (cancel) cancel.onclick = () => removal.close();
         const previews = menuPreviews(root, dialog, signal, () => rows);
         const collection = cookbookCollection(grid, key, card, () => { reset(); render(); });
         const date = new Intl.DateTimeFormat(undefined, {dateStyle:"medium", timeStyle:"medium"});
@@ -838,8 +846,59 @@
             get(".ml-download").href = row.download;
             get(".ml-download").setAttribute("aria-label", "Download " + label);
             get(".ml-preview").setAttribute("aria-label", "Preview " + label);
+            if (row.delete && removal) {
+                const remove = get(".ml-delete-pdf");
+                remove.hidden = false;
+                remove.setAttribute("aria-label", "Delete PDF · " + label);
+                remove.onclick = () => confirmRemoval(row);
+            }
             previews.watch(get(".ml-cover"), row);
             return item;
+        }
+        function confirmRemoval(row) {
+            find("#deletePdfTarget strong").textContent = menuLabel(row);
+            find("#deletePdfTarget span").textContent = row.created ? date.format(row.created) : "";
+            find("#deletePdfTarget small").textContent = row.filename;
+            find("#deletePdfWarning span").hidden = !row.uploaded;
+            failure.hidden = true;
+            confirm.onclick = () => removePdf(row);
+            removal.showModal();
+        }
+        async function removePdf(row) {
+            if (confirm.disabled) return;
+            const label = confirm.textContent;
+            const controls = removal.querySelectorAll("button");
+            for (const button of controls) button.disabled = true;
+            removal.oncancel = event => event.preventDefault();
+            removal.setAttribute("aria-busy", "true");
+            confirm.textContent = "Deleting…";
+            failure.hidden = true;
+            let result;
+            try {
+                const response = await fetch(row.delete, {
+                    method:"DELETE", headers:{"Content-Type":"application/json", Accept:"application/json"},
+                    body:JSON.stringify({confirmed:true, revision:row.revision}),
+                });
+                result = await response.json();
+                if (!response.ok || !result.ok) throw new Error();
+            } catch {
+                failure.textContent = result?.error || "Couldn’t delete this PDF. Refresh the library and try again.";
+                failure.hidden = false;
+                return;
+            } finally {
+                removal.removeAttribute("aria-busy");
+                removal.oncancel = null;
+                for (const button of controls) button.disabled = false;
+                confirm.textContent = label;
+                if (!failure.hidden) cancel.focus();
+            }
+            removal.close();
+            previews.forget(row.node?.querySelector(".ml-cover"));
+            rows = rows.filter(item => item.id !== row.id);
+            render();
+            find(".ml-sub strong").textContent = "Deleted " + menuLabel(row) +
+                (result.shared ? ". The shared upload was kept." : "");
+            search.focus({preventScroll:true});
         }
         function render(restart = false) {
             if (!rows) return;

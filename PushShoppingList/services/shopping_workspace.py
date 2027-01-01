@@ -304,7 +304,7 @@ def current_rows(items, packages, item_state=None):
 
 
 def include_current_amounts(rows, *, document=None, editing=False, only=None, inputs=None, projection=None,
-                            recipe_servings=None, recipe_scales=None):
+                            recipe_servings=None, recipe_scales=None, recipe_audit=None):
     """Assign each raw contribution once, even when distinct forms share a buy-as label."""
     from .shopping_estimates import project, quantity_key
     from .shopping_projection_cache import summaries
@@ -328,6 +328,8 @@ def include_current_amounts(rows, *, document=None, editing=False, only=None, in
         return
     quantities = {}
     options = {"projection": projection} if projection is not None else {}
+    if recipe_audit is not None:
+        options["recipe_audit"] = recipe_audit
     if recipe_servings is not None or recipe_scales is not None:
         options["recipe_scales"] = {} if recipe_scales is None else recipe_scales
     if document is None:
@@ -438,7 +440,14 @@ def hydrate_cart(data, inputs=None):
         inputs = {}
     rows = data["rows"]
     data["recipe_servings"] = {}
-    include_current_amounts(rows, inputs=inputs, recipe_servings=data["recipe_servings"])
+    audit, scales = {}, {}
+    include_current_amounts(rows, inputs=inputs, recipe_servings=data["recipe_servings"],
+                            recipe_scales=scales, recipe_audit=audit)
+    if audit.get("originals"):
+        from .shopping_recipe_integrity import current_checks
+        warnings = current_checks(inputs, audit["originals"], audit["selections"], scales)
+        if warnings:
+            data["recipe_checks"] = warnings
     if any(r.get("extra_number") for r in rows):
         data["purchases"] = shopping_totals.purchase_groups(rows, inputs, products.load_item_state())
 
@@ -470,7 +479,11 @@ def workspace(body=None, *, include_amounts=False, review_list=None, selection_i
         if body is not None:
             if body.get("revision") != revision():
                 raise Changed("Your shopping list or offers changed. Review the latest quantities and retry.")
-            if body.get("action") == "preferences":
+            if body.get("action") == "create_list":
+                created = plans.append_named_list(doc, body.get("name"))
+                active = created["id"]
+                lists[active] = created
+            elif body.get("action") == "preferences":
                 active = body.get("list", active)
                 method = body.get("method", method)
                 location = body.get("location", location)

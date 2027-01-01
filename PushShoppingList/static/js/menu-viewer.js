@@ -356,7 +356,7 @@ window.createMenuViewer = function createMenuViewer(panel, scope, lifetime, cove
         let start, gap;
         const distance = ([a,b]) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
         sheet.onpointerdown = event => {
-            if (event.button !== 0 || event.target.closest("button") || !sheet.querySelector("img")) return;
+            if (event.button !== 0 || event.target.closest("button,.mm-clickable") || !sheet.querySelector("img")) return;
             sheet.setPointerCapture(event.pointerId);
             pointers.set(event.pointerId, event);
             start = pointers.size === 1 && zoom === 1 ? event : null;
@@ -409,6 +409,7 @@ window.createMenuViewer = function createMenuViewer(panel, scope, lifetime, cove
         if (panel.open) expand(document.fullscreenElement === shell);
     }, {signal:lifetime});
     panel.onkeydown = event => {
+        if (shell.classList.contains("mm-previewing")) return;
         if (event.ctrlKey || event.metaKey || event.altKey || event.target.matches("input,select")) return;
         const shortcuts = {
             ArrowLeft:() => go(page - 1), ArrowRight:() => go(page + 1),

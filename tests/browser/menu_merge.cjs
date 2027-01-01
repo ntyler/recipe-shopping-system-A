@@ -1,0 +1,128 @@
+const {chromium} = require(process.argv[1]);
+const assert = require("node:assert/strict");
+const origin = process.argv[2], cookie = JSON.parse(require("node:fs").readFileSync(0,"utf8"));
+(async () => {
+    const browser = await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
+    const page = await browser.newPage({viewport:{width:1440,height:960},reducedMotion:"reduce"});
+    const errors = [];
+    page.setDefaultTimeout(45000);
+    page.on("pageerror",e => errors.push(e.message));
+    page.on("console",m => { if (["warning","error"].includes(m.type())) errors.push(m.text()+" "+m.location().url); });
+    await page.context().addCookies([{...cookie,url:origin}]);
+    await page.route("**/*",route => {
+        const {origin:site,pathname} = new URL(route.request().url());
+        if (site !== origin || pathname === "/static/js/firebase-auth.js")
+            return route.fulfill({contentType:"text/javascript",body:""});
+        if (pathname === "/api/device-status") return route.fulfill({json:{ok:true}});
+        return route.continue();
+    });
+    const dialog = page.locator(".ml-page-dialog[open]");
+    const button = name => dialog.getByRole("button",{name,exact:true});
+    const get = key => dialog.locator("[data-mm-"+key+"]");
+    const check = kind => dialog.locator(".mm-choice").filter({has:page.locator('[data-kind="'+kind+'"]')}).locator("input").first();
+    const shot = async name => {
+        if (process.env.RECIPE_SCREENSHOTS) await page.screenshot({path:process.env.RECIPE_SCREENSHOTS+"/merge-"+name+".png"});
+    };
+    async function start(root) {
+        await page.locator(root+" .ml-card").filter({hasText:"Winter Edition"}).locator(".ml-preview").click({timeout:120000});
+        await button("Compare").click();
+        if (root.includes("linked")) {
+            const main = dialog.locator(".mv-pane").first().locator("select");
+            const other = dialog.locator(".mv-pane").last().locator("select");
+            await dialog.locator(".mv-counts button").first().waitFor({timeout:120000});
+            const first = await main.locator("option").filter({hasText:"Original"}).getAttribute("value");
+            const second = await main.locator("option").filter({hasText:"Winter Edition"}).getAttribute("value");
+            if (await main.inputValue() !== first) await main.selectOption(first);
+            if (await other.inputValue() !== second) await other.selectOption(second);
+        }
+        await dialog.locator(".mv-counts [data-kind=increase]").waitFor({timeout:120000});
+        await button("Select changes").click();
+        await check("increase").waitFor();
+        assert.equal(await get("source").inputValue(),"right");
+    }
+    try {
+        await page.goto(origin+"/menus",{timeout:90000});
+        assert.ok(page.url().endsWith("/menus") && (await page.title()).includes("Menus"));
+        await page.evaluate(() => window.aiPantryTheme.setPreference("dark"));
+        await start("[data-menus]");
+        await get("bulk").selectOption("prices");
+        assert.equal(await dialog.locator(".mm-choice input:checked").count(),2);
+        await get("undo").click();
+        assert.ok(await get("apply").isDisabled());
+        await get("redo").click();
+        await get("source").selectOption("left");
+        assert.match(await check("decrease").getAttribute("aria-label"),/Sea bass/);
+        await get("source").selectOption("right");
+        await get("bulk").selectOption("section:Starters");
+        await get("clear").click();
+        await dialog.locator(".mv-mark[data-kind=decrease]").first().click();
+        assert.ok(await check("decrease").isChecked());
+        await check("description").check();
+        await check("increase").check();
+        await dialog.locator(".mv-strip button img").last().waitFor();
+        await shot("select");
+        await get("preview").click();
+        const pages = dialog.locator(".mm-paper .mp-page");
+        await pages.first().waitFor();
+        assert.ok((await pages.count()) > 1);
+        assert.match(await pages.first().innerText(),/Yellow peppers/);
+        await get("next").click();
+        assert.match(await pages.nth(1).innerText(),/\$35/);
+        await get("zoom").click();
+        assert.equal(await get("zoom").innerText(),"Fit page");
+        await get("zoom").click();
+        await check("added").check();
+        await dialog.locator(".mm-paper").getByText("Mushroom pie",{exact:true}).waitFor({state:"attached"});
+        await get("prev").click();
+        await get("apply").click();
+        await get("name").fill("Spring menu");
+        await shot("review");
+        await get("action").selectOption("update");
+        assert.ok(await get("save").isDisabled());
+        await get("action").selectOption("copy");
+        await get("save").click();
+        await get("done").waitFor();
+        await get("done").click();
+        await page.locator("[data-menus] .ml-card").filter({hasText:"Spring menu"}).first().waitFor();
+        await page.goto(origin+"/cookbooks#cookbooksCard/supper/linked",{timeout:90000});
+        assert.ok((await page.title()).includes("Cookbooks"));
+        await start("[data-linked-library]");
+        await dialog.locator(".mv-pane").first().locator("select option").first().waitFor({state:"attached"});
+        await page.setViewportSize({width:960,height:720});
+        await get("bulk").selectOption("prices");
+        await dialog.locator(".mv-strip button img").last().waitFor();
+        await shot("linked");
+        assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+        await get("apply").click();
+        await get("action").selectOption("studio");
+        await get("name").fill("Studio merge");
+        await get("save").click();
+        await page.locator("#msEditor").waitFor({timeout:90000});
+        assert.ok(page.url().includes("/cookbooks/supper/menu-builder"));
+        await page.locator("#msSave").click();
+        await page.waitForURL(/menu-builder\?menu=/);
+        await page.goto(origin+"/cookbooks#cookbooksCard/supper/linked",{timeout:90000});
+        await start("[data-linked-library]");
+        await check("removed").check();
+        await get("apply").click();
+        await get("action").selectOption("update");
+        assert.ok(await get("save").isDisabled());
+        await get("update").check();
+        assert.ok(await get("save").isDisabled());
+        await get("removals").check();
+        await get("save").click();
+        await get("backup").waitFor();
+        assert.match(await get("backup").getAttribute("href"),/menu-builder\?menu=/);
+        await shot("updated");
+        await get("done").click();
+        await page.setViewportSize({width:390,height:844});
+        await page.locator("[data-linked-library] .ml-card").filter({hasText:"Winter Edition"}).locator(".ml-preview").click();
+        await button("Compare").waitFor({state:"hidden"});
+        await button("Close preview").click();
+        assert.equal(await page.locator("vite-error-overlay,nextjs-portal").count(),0);
+        console.log(JSON.stringify({errors}));
+    } catch(e) {
+        await shot("failure");
+        throw Error(e.stack + JSON.stringify(errors));
+    } finally { await browser.close(); }
+})();

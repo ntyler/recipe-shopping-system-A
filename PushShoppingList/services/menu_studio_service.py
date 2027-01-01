@@ -396,39 +396,48 @@ def save(book, recipes, data):
     mid = clean(data.get("id"))
     with workspace_write_lock("restaurant-sources"), store.MENU_STORE_LOCK:
         payload = store.load_menu_store()
-        now = store.utc_now_iso()
-        if mid:
-            menu = store.find_menu(payload, mid)
-            if not menu or not menu.get("studio") or menu.get("cookbook_id") != book["id"]:
-                raise ValueError("This menu is unavailable for this cookbook.")
-            if data.get("revision") != menu.get("revision"):
-                raise ValueError("This menu changed in another tab. Save a copy to keep your edits.")
-        else:
-            menu = dict(id=store.new_id("menu"), created_at=now, cookbook_id=book["id"],
-                        created_from_cookbook_id=book["id"], is_public=False, source_type="cookbook_generated_menu")
-            payload["menus"].append(menu)
-        restaurant = store.upsert_restaurant(payload, {"restaurant_name": draft["restaurant"]})
-        dishes = draft.pop("dishes")
-        menu.update(studio=draft, restaurant_id=restaurant["id"], cookbook_name=book["name"],
-                    menu_title=" · ".join(filter(None, [draft["restaurant"], draft["title"]])),
-                    menu_subtitle=draft["title"], menu_theme=draft["theme"], menu_style=draft["font"],
-                    updated_at=now, revision=store.new_id("rev"), generated_by_model=draft["model"],
-                    source_input_type="studio_" + draft["mode"])
-        sections = []
-        for dish in dishes:
-            if not sections or sections[-1]["section_name"] != dish["section"]:
-                sections.append(dict(section_name=dish["section"], items=[]))
-            row = recipes.get(dish["recipe"], {})
-            url = row.get("url", "")
-            sections[-1]["items"].append(dict(
-                item_name=dish["name"], menu_description=dish["description"], menu_price=dish["price"],
-                recipe_url=url, recipe_id=recipe_key(url), source_type="cookbook_recipe" if url else "imported",
-                source_menu_section=row.get("section"), studio_origin=dish["origin"], studio_check=dish["check"],
-                studio_code=dish["code"], studio_spicy=dish["spicy"], studio_break_before=dish["breakBefore"],
-            ))
-        store.replace_menu_sections_and_items(payload, menu, sections)
+        result = write_draft(payload, book, recipes, draft, mid, data.get("revision"))
         store.save_menu_store(payload)
-        return dict(id=menu["id"], revision=menu["revision"], name=menu["menu_title"])
+        return result
+
+
+def write_draft(payload, book, recipes, draft, mid="", revision=None, *, restaurant_id=""):
+    """Stage a validated draft. The caller owns the store lock and commits once."""
+    now = store.utc_now_iso()
+    if mid:
+        menu = store.find_menu(payload, mid)
+        if not menu or not menu.get("studio") or menu.get("cookbook_id") != book["id"]:
+            raise ValueError("This menu is unavailable for this cookbook.")
+        if revision != menu.get("revision"):
+            raise ValueError("This menu changed in another tab. Save a copy to keep your edits.")
+    else:
+        menu = dict(id=store.new_id("menu"), created_at=now, cookbook_id=book["id"],
+                    created_from_cookbook_id=book["id"], is_public=False, source_type="cookbook_generated_menu")
+        payload["menus"].append(menu)
+    restaurant = store.restaurant_for(payload, restaurant_id) if restaurant_id else None
+    if not restaurant:
+        restaurant = store.upsert_restaurant(payload, {"restaurant_name": draft["restaurant"]})
+    draft = dict(draft)
+    dishes = draft.pop("dishes")
+    menu.update(studio=draft, restaurant_id=restaurant["id"], cookbook_name=book["name"],
+                menu_title=" · ".join(filter(None, [draft["restaurant"], draft["title"]])),
+                menu_subtitle=draft["title"], menu_theme=draft["theme"], menu_style=draft["font"],
+                updated_at=now, revision=store.new_id("rev"), generated_by_model=draft["model"],
+                source_input_type="studio_" + draft["mode"])
+    sections = []
+    for dish in dishes:
+        if not sections or sections[-1]["section_name"] != dish["section"]:
+            sections.append(dict(section_name=dish["section"], items=[]))
+        row = recipes.get(dish["recipe"], {})
+        url = row.get("url", "")
+        sections[-1]["items"].append(dict(
+            item_name=dish["name"], menu_description=dish["description"], menu_price=dish["price"],
+            recipe_url=url, recipe_id=recipe_key(url), source_type="cookbook_recipe" if url else "imported",
+            source_menu_section=row.get("section"), studio_origin=dish["origin"], studio_check=dish["check"],
+            studio_code=dish["code"], studio_spicy=dish["spicy"], studio_break_before=dish["breakBefore"],
+        ))
+    store.replace_menu_sections_and_items(payload, menu, sections)
+    return dict(id=menu["id"], revision=menu["revision"], name=menu["menu_title"])
 
 
 def saved_draft(detail):

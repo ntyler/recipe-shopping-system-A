@@ -68,8 +68,15 @@ def choose(c, mode):
     return act(c, "settings", mode=mode, days=0)
 
 
-def upload(c, data=TEXT):
-    return c.post(UPLOAD, headers=HEADERS, data={"receipt_file": (BytesIO(data.encode()), "personal.txt")}).get_json()
+def upload(c, data=TEXT, token=""):
+    return c.post(UPLOAD, headers=HEADERS, data={
+        "receipt_file": (BytesIO(data.encode()), "personal.txt"), "review_confirmation": token}).get_json()
+
+
+def review_repeat(c, data=TEXT):
+    preview = upload(c, data)
+    assert not preview["ok"] and "receipt_id" not in preview
+    return upload(c, data, preview["duplicate"]["confirmation"])
 
 
 def confirm(c, rid, action="all"):
@@ -78,6 +85,59 @@ def confirm(c, rid, action="all"):
 
 def file(rid):
     return f"/pantry/receipts/{rid}/file"
+
+
+@pytest.mark.parametrize("mode", ["local", "cloud", "history"])
+def test_duplicate_comparison_survives_browser_loss_without_an_import(rules_app, inventory, bucket, mode):
+    from test_pantry_workspace import VIEW
+    from PushShoppingList.services import purchase_spending
+
+    choose(inventory, mode)
+    keeper = upload(inventory)["receipt_id"]
+    assert confirm(inventory, keeper).status_code == 200
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        history = pantry.load_receipt_history()
+        stock = pantry.load_pantry_inventory()
+        trips = purchase_history.for_display(spending_only=True)
+        local = set(Path(pantry.PANTRY_RECEIPT_UPLOAD_DIR).iterdir())
+    saved = dict(bucket.data)
+    for _ in range(2):
+        # A new tab or browser session, with no cancel or unload request.
+        other = rules_app.test_client()
+        with other.session_transaction() as auth:
+            auth["user_id"] = "user-a"
+        response = other.post(UPLOAD, headers=HEADERS, data={"receipt_file": (BytesIO(TEXT.encode()), "again.txt")})
+        assert response.status_code == 409 and "no-store" in response.headers["Cache-Control"]
+        preview = response.get_json()
+        assert "receipt_id" not in preview and preview["duplicate"]["kind"] == "exact"
+        assert preview["duplicate"]["saved"]["items"] == preview["duplicate"]["incoming"]["items"]
+        assert "digest" not in response.text and "stored_path" not in response.text
+        assert confirm(other, keeper).status_code == 400
+        with rules_app.test_request_context("/"):
+            session["user_id"] = "user-a"
+            assert pantry.load_receipt_history() == history
+            assert set(Path(pantry.PANTRY_RECEIPT_UPLOAD_DIR).iterdir()) == local
+    assert bucket.data == saved and len(bucket.puts) == len(saved)
+
+    # Opening the repeat editor is still not consent to add any stock.
+    token = preview["duplicate"]["confirmation"]
+    review = upload(inventory, token=token)
+    rid = review["receipt_id"]
+    assert review["reviewing_repeat"] and upload(inventory, token=token)["receipt_id"] == rid
+    assert rid.encode() not in inventory.get(VIEW + "receipts").data
+    assert inventory.post(COMMIT, headers=HEADERS, data=dict(receipt_id=rid, action="all",
+                          confirm_repeat="yes", duplicate_confirmation=token)).status_code == 409
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert [row["receipt_id"] for row in pantry.receipt_history_for_view()] == [keeper]
+        assert purchase_history.for_display(spending_only=True) == trips
+        assert len(purchase_spending.records(trips)["rows"]) == 1
+        store.cleanup_due(pantry.load_receipt_history(), datetime.now(timezone.utc) + timedelta(hours=25))
+        assert [row["receipt_id"] for row in pantry.receipt_history_for_view()] == [keeper]
+        assert pantry.load_pantry_inventory() == stock
+        assert set(Path(pantry.PANTRY_RECEIPT_UPLOAD_DIR).iterdir()) == local
+    assert bucket.data == saved and not bucket.deletes
 
 
 def test_private_pdf_duplicate_reuses_legacy_object_after_stock_removed(rules_app, inventory, bucket):
@@ -93,8 +153,9 @@ def test_private_pdf_duplicate_reuses_legacy_object_after_stock_removed(rules_ap
     doc.save()
     pdf = stream.getvalue()
 
-    def send(name):
-        return c.post(UPLOAD, headers=HEADERS, data={"receipt_file": (BytesIO(pdf), name)}).get_json()
+    def send(name, token=""):
+        return c.post(UPLOAD, headers=HEADERS, data={
+            "receipt_file": (BytesIO(pdf), name), "review_confirmation": token}).get_json()
 
     keeper = send("original.pdf")["receipt_id"]
     assert confirm(c, keeper).status_code == 200
@@ -109,6 +170,13 @@ def test_private_pdf_duplicate_reuses_legacy_object_after_stock_removed(rules_ap
         before = pantry.load_pantry_inventory()
 
     result = send("renamed.pdf")
+    assert "receipt_id" not in result and result["duplicate"]["original_id"] == keeper
+    assert len(state(c)["records"]) == 1 and bucket.data == saved
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert len(pantry.load_receipt_history()["receipts"]) == 1
+        assert not list(Path(pantry.PANTRY_RECEIPT_UPLOAD_DIR).glob("*"))
+    result = send("renamed.pdf", result["duplicate"]["confirmation"])
     rid = result["receipt_id"]
     assert rid != keeper and result["duplicate"]["kind"] == "exact"
     assert c.get(file(rid)).data == pdf
@@ -133,7 +201,7 @@ def test_cloud_abandoned_reviews_expire_without_browser_or_retention(rules_app, 
     keeper = upload(c)["receipt_id"]
     confirm(c, keeper)
     other = upload(c, TEXT.replace("WHOLE MILK", "BANANAS").replace("5.29", "8.43"))["receipt_id"]
-    duplicate = upload(c)["receipt_id"]
+    duplicate = review_repeat(c)["receipt_id"]
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"
         history = pantry.load_receipt_history()
@@ -272,7 +340,7 @@ def test_expiring_multiphoto_and_partial_credit_preserves_checkout(rules_app, in
 def test_expiring_local_file_retries_locked_file_without_expiring_completed(rules_app, inventory, monkeypatch):
     done = upload(inventory)["receipt_id"]
     assert confirm(inventory, done).status_code == 200
-    pending = upload(inventory)["receipt_id"]
+    pending = review_repeat(inventory)["receipt_id"]
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"
         h = pantry.load_receipt_history()
@@ -374,10 +442,10 @@ def test_cloud_shared_owner_move_and_last_reference_deletion(rules_app, inventor
     choose(c, "cloud")
     first = upload(c)["receipt_id"]
     assert confirm(c, first).status_code == 200
-    repeat = upload(c)
+    repeat = review_repeat(c)
     second = repeat["receipt_id"]
     result = c.post(COMMIT, headers=HEADERS, data=dict(receipt_id=second, action="all",
-                    duplicate_confirmation=repeat["duplicate"]["confirmation"]))
+                    duplicate_confirmation=repeat["duplicate"]["confirmation"], confirm_repeat="yes"))
     assert result.status_code == 200 and len(bucket.puts) == 1
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"
@@ -403,13 +471,13 @@ def test_cloud_second_tab_finishes_first(rules_app, inventory, bucket):
     with other.session_transaction() as auth:
         auth["user_id"] = "user-a"
     second = upload(other)["receipt_id"]
-    assert first != second and len(bucket.puts) == 1
+    assert first == second and len(bucket.puts) == 1
     assert confirm(other, second).status_code == 200
-    assert confirm(inventory, first).status_code == 409
+    assert confirm(inventory, first).status_code == 400
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"
         store.cleanup_due(pantry.load_receipt_history(), datetime.now(timezone.utc)+timedelta(days=2))
-        assert pantry.receipt_history_record(first)["status"] == "cancelled"
+        assert len(pantry.load_receipt_history()["receipts"]) == 1
         assert pantry.receipt_history_record(second)["status"] == "added"
     assert inventory.get(file(second)).data == TEXT.encode() and not bucket.deletes
 
@@ -419,7 +487,7 @@ def test_cloud_duplicate_expiration_retries_unique_file_only(rules_app, inventor
     keeper = upload(inventory)["receipt_id"]
     assert confirm(inventory, keeper).status_code == 200
     saved = dict(bucket.data)
-    different_file = upload(inventory, TEXT.replace("\n", "\r\n"))
+    different_file = review_repeat(inventory, TEXT.replace("\n", "\r\n"))
     assert different_file["duplicate"] and len(bucket.data) == 2
     bucket.offline = True
     with rules_app.test_request_context("/"):
@@ -470,7 +538,8 @@ def test_cloud_same_text_different_bytes_never_alias(inventory, bucket):
     first = upload(c)["receipt_id"]
     assert confirm(c, first).status_code == 200
     other = TEXT.replace("\n", "\r\n")
-    second = upload(c, other)["receipt_id"]
+    assert upload(c, other)["duplicate"]["kind"] == "exact" and len(bucket.puts) == 1
+    second = review_repeat(c, other)["receipt_id"]
     assert len(bucket.puts) == 2 and c.get(file(second)).data == other.encode()
     assert confirm(c, second, "cancel").status_code == 200
     assert len(bucket.data) == 1 and c.get(file(first)).data == TEXT.encode()
@@ -533,8 +602,7 @@ def test_delete_and_history_only_keep_purchase_and_match(rules_app, inventory):
         assert pantry.delete_pantry_items([added["id"]])["ok"]
     again = upload(c)
     assert again["duplicate"]["kind"] == "exact"
-    assert confirm(c, again["receipt_id"]).status_code == 409
-    confirm(c, again["receipt_id"], "cancel")
+    assert "receipt_id" not in again and not again["duplicate"]["original_id"]
     choose(c, "history")
     other = TEXT.replace("WHOLE MILK", "GREEN BEANS").replace("5.29", "6.35")
     reply = c.post(UPLOAD, headers=HEADERS, data={"receipt_text": other}).get_json()

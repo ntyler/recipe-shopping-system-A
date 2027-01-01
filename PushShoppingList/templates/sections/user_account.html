@@ -898,6 +898,26 @@
                             </select>
                         </label>
                     </fieldset>
+                    <div class="summary-email-phone">
+                        <div>
+                            <label>
+                                <input type="checkbox" data-notification-preference="summary_email_failure_push"
+                                       aria-describedby="summaryEmailPhoneHelp"
+                                       {% if current_user.notification_preferences.summary_email_failure_push %}checked{% endif %}>
+                                <span>Notify my phone if the alert email fails</span>
+                            </label>
+                            <p id="summaryEmailPhoneHelp">Show the summary name and reason after the final attempt, even when AI Pantry is closed.
+                                <span data-email-phone-hint role="status" hidden></span>
+                            </p>
+                        </div>
+                        <button type="button" class="secondary" data-email-phone-setup aria-controls="phonePushSetup">
+                            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                 stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                                <rect x="5" y="2" width="14" height="20" rx="3"/><path d="M11 18h2"/>
+                            </svg>
+                            Set up phone
+                        </button>
+                    </div>
                     <div class="summary-email-result" hidden>
                         <p data-summary-test-status role="status"></p>
                         <details hidden>
@@ -1057,7 +1077,7 @@
                     <p class="phone-disabled">Enable push above to connect your phone.</p>
                 </div>
                 <div class="notification-options">
-                    {% for preference in current_user.notification_preference_options if preference.key not in ("all_notifications", "pantry_keep_history", "budget_alerts", "summary_failure_email") and not preference.key.endswith("_spending") %}
+                    {% for preference in current_user.notification_preference_options if preference.key not in ("all_notifications", "pantry_keep_history", "budget_alerts", "summary_failure_email", "summary_email_failure_push") and not preference.key.endswith("_spending") %}
                         <label>
                             <input type="checkbox" data-notification-preference="{{ preference.key }}"
                                    {% if preference.enabled %}checked{% endif %}>

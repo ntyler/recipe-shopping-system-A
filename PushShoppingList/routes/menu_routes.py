@@ -33,7 +33,7 @@ from PushShoppingList.services.menu_import_service import extract_menu_facts_fro
 from PushShoppingList.services.menu_pdf_service import export_upload_menu_pdf
 from PushShoppingList.services.menu_pdf_service import generate_menu_pdf
 from PushShoppingList.services.menu_pdf_service import upload_menu_pdf
-from PushShoppingList.services.menu_export_service import exported_pdfs, find_export
+from PushShoppingList.services.menu_export_service import delete_export, exported_pdfs, find_export
 from PushShoppingList.services import cloudflare_r2_storage as r2
 from PushShoppingList.services.menu_library_service import (
     cookbook_menu_detail, delete_saved_menu, external_url, item_projection, library_projection, menu_recipe_links,
@@ -533,6 +533,29 @@ def menu_exports():
     return private_menu_response(jsonify(exports=exported_pdfs()))
 
 
+@menu_bp.delete("/api/menu-exports/<export_id>")
+def delete_exported_pdf(export_id):
+    auth = require_account_for_import(wants_json=True)
+    if auth:
+        return auth
+    viewer = active_user_id()
+    if not viewer or request.args.getlist("viewer_user_id") != [viewer]:
+        abort(403)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or data.get("confirmed") is not True or not isinstance(data.get("revision"), str):
+        return jsonify(error="Confirm the PDF you want to delete."), 400
+    try:
+        shared = delete_export(export_id, data["revision"])
+    except LookupError as exc:
+        return jsonify(error=str(exc)), 404
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 409
+    except Exception:
+        current_app.logger.exception("Could not delete a menu PDF")
+        return jsonify(error="Couldn’t delete the PDF. Close any open copies and try again."), 503
+    return private_menu_response(jsonify(ok=True, shared=shared))
+
+
 @menu_bp.get("/menus/exported-pdfs/<export_id>")
 def exported_pdf(export_id):
     auth = require_account_for_import(wants_json=False)
@@ -621,7 +644,37 @@ def menu_comparison(menu_id):
     except Exception:
         current_app.logger.exception("Could not compare menu versions")
         return private_menu_response((jsonify(error="Could not compare these menus."), 503))
+    result["merge"] = url_for("menu_bp.menu_merge", menu_id=menu_id, viewer_user_id=active_user_id())
     return private_menu_response(jsonify(result))
+
+
+@menu_bp.post("/api/menus/<menu_id>/merge")
+def menu_merge(menu_id):
+    from PushShoppingList.services.menu_merge_service import StaleComparison, merge
+
+    auth = require_account_for_import(wants_json=True)
+    if auth:
+        return auth
+    if request.args.getlist("viewer_user_id") != [active_user_id()] or request.headers.get("X-Requested-With") != "fetch":
+        abort(403)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get("other"), str):
+        abort(400)
+    try:
+        result = merge(menu_id, data)
+        book = result.pop("cookbook")
+        result["studio"] = url_for("menu_bp.cookbook_menu_builder_route", cookbook_id=book, menu=result.get("id"))
+        if result.get("backup"):
+            result["backupUrl"] = url_for("menu_bp.cookbook_menu_builder_route",
+                                          cookbook_id=book, menu=result["backup"])
+        return private_menu_response(jsonify(result))
+    except (StaleComparison, LookupError) as exc:
+        return private_menu_response((jsonify(error=str(exc)), 409))
+    except ValueError as exc:
+        return private_menu_response((jsonify(error=str(exc)), 400))
+    except Exception:
+        current_app.logger.exception("Could not merge menu versions")
+        return private_menu_response((jsonify(error="Could not finish the merge. Check the library before retrying."), 500))
 
 
 @menu_bp.patch("/api/menus/<menu_id>/version-name")

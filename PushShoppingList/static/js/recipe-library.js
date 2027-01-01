@@ -48,7 +48,7 @@ window.recipeLibrary = (() => {
     // There are two independent costs: building a card's menus/forms and fetching
     // its cover. Keep both moving without waiting for a scroll or an intersection.
     const pendingCards = new Set(), pendingCovers = new Set(), fetching = new Set();
-    let grid, cardTemplate, topButton, frame, first = 0, last = 0, rangeDirty = false;
+    let grid, cardTemplate, createCard, topButton, frame, first = 0, last = 0, rangeDirty = false;
     let backgroundReady = !window.recipeHeaderReady;
     window.recipeHeaderReady?.then(() => {
         backgroundReady = true;
@@ -74,14 +74,15 @@ window.recipeLibrary = (() => {
     function updateRange() {
         const bounds = scroller.getBoundingClientRect();
         const items = grid.children;
-        let lo = 0, hi = items.length;
+        // The trailing Create Recipe button has no corresponding recipe index.
+        let lo = 0, hi = visible.length;
         while (lo < hi) {
             const mid = (lo + hi) >>> 1;
             if (items[mid].getBoundingClientRect().bottom <= bounds.top) lo = mid + 1;
             else hi = mid;
         }
         first = last = lo;
-        while (last < items.length && items[last].getBoundingClientRect().top < bounds.bottom) last++;
+        while (last < visible.length && items[last].getBoundingClientRect().top < bounds.bottom) last++;
         rangeDirty = false;
         topButton.hidden = scroller.scrollTop < Math.max(400, scroller.clientHeight);
     }
@@ -343,6 +344,7 @@ window.recipeLibrary = (() => {
         root = section;
         layoutSelectionActions();
         cardTemplate = get("[data-library-card]").content.firstElementChild;
+        createCard = get(".rl-create-card");
         topButton = get(".rl-top");
         const index = get("[data-library-index]");
         ++cartRevision;
@@ -665,6 +667,7 @@ window.recipeLibrary = (() => {
             slot.setAttribute("aria-hidden", "true");
             return slot;
         }));
+        if (!entries.length && start + visible.length === rows.length) grid.append(createCard);
         bindRecipeQuantityInputs(grid);
         for (const i of pendingCovers) {
             if (fetching.size >= screenCount()) break;
@@ -1253,6 +1256,7 @@ window.recipeLibrary = (() => {
             return;
         }
         switch (d.action) {
+            case "create": return get(".app-recipes-add-action").click();
             case "filters": {
                 const panel = get("#recipeBrowseFilters");
                 panel.hidden = !panel.hidden;

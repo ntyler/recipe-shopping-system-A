@@ -296,6 +296,12 @@ function recipePreviewTotalsHtml(recipe, ingredientRow, choices) {
 
 // The editor manages every option. The cooking checklist has just one active
 // list, with separate buttons for the remaining options in authored order.
+function recipePreviewDisclosure(option) {
+    if (!option || typeof recipeChoiceDisclosure !== 'function') return '';
+    const note = recipeChoiceDisclosure(option.label, option.items);
+    return note ? `<small class="recipe-choice-disclosure" data-screen-only>${recipePreviewEscapeHtml(note)}</small>` : '';
+}
+
 function recipePreviewSwaps(group, alternatives, ingredientRow) {
     const esc = recipePreviewEscapeHtml;
     return alternatives.map(option => {
@@ -310,7 +316,7 @@ function recipePreviewSwaps(group, alternatives, ingredientRow) {
         return `<div class="recipe-preview-choice-option${compact ? ' recipe-swap-compact' : ''}" data-selected="false">
             <button type="button" class="recipe-swap-label" data-preview-swap value="${recipePreviewEscapeAttribute(option.id)}"
                 aria-label="${recipePreviewEscapeAttribute(description)}">Use ${esc(name)}</button>
-            <ul>${rows}</ul></div>`;
+            ${recipePreviewDisclosure(option)}<ul>${rows}</ul></div>`;
     }).join('');
 }
 
@@ -355,7 +361,10 @@ function recipePreviewIngredientsHtml(model, url, expandedChoices = new Set(), c
     if (combined && recipe.combined_ingredients) return recipePreviewTotalsHtml(recipe, ingredientRow, choices);
     return (recipe.ingredient_groups || []).map(group => {
         const alternatives = group.is_choice ? group.options.filter(o => o.id !== group.selected_option_id) : [];
-        if (!alternatives.length) return group.items.map((item,index) => ingredientRow(item,index)).join('');
+        if (!alternatives.length) {
+            const warning = recipePreviewDisclosure(group.options?.find(o=>o.id===group.selected_option_id));
+            return (warning?`<li data-screen-only>${warning}</li>`:'') + group.items.map((item,index) => ingredientRow(item,index)).join('');
+        }
         const single = group.items.length === 1;
         const chosen = group.options.find(option => option.id === group.selected_option_id);
         const selection = recipePreviewOptionHeading(chosen);
@@ -370,7 +379,7 @@ function recipePreviewIngredientsHtml(model, url, expandedChoices = new Set(), c
                 <label class="recipe-preview-option-heading" title="Choose this ${kind} as the recipe default">
                     <input type="radio" name="preview-choice-${recipePreviewEscapeAttribute(group.requirement_id)}" value="${recipePreviewEscapeAttribute(option.id)}" data-preview-choice-option data-preview-requirement="${recipePreviewEscapeAttribute(group.requirement_id)}" ${selected ? 'checked' : ''}>
                     <span class="recipe-choice-label">${recipePreviewEscapeHtml(label)}</span>${option.is_default ? '<small class="recipe-preview-option-selected">Default</small>' : ''}
-                </label><ul>${rows}</ul></div>`;
+                </label>${recipePreviewDisclosure(option)}<ul>${rows}</ul></div>`;
         }).join('') : recipePreviewSwaps(group, alternatives, ingredientRow);
         // The radio group describes the requirement. Swap always identifies the current selection.
         const groupLabel = editing ? 'Choose one ' + kind + ' for ' + recipePreviewChoiceName(group) : 'Alternatives to ' + selection;
@@ -382,7 +391,7 @@ function recipePreviewIngredientsHtml(model, url, expandedChoices = new Set(), c
                 <span class="recipe-swap">Swap ${recipePreviewIcon('chevronUp')}</span>
             </summary>
             <div class="recipe-preview-choice-options" role="${editing ? 'radiogroup' : 'group'}" aria-label="${recipePreviewEscapeAttribute(groupLabel)}">${options}</div></details>
-            ${editing ? '' : `<ul>${active}</ul>`}
+            ${editing ? '' : `${recipePreviewDisclosure(chosen)}<ul>${active}</ul>`}
             ${single ? '' : recipePreviewSubstitutes(group, 'Alternatively, use ')}</li>`;
     }).join('') || '<li>No ingredients specified.</li>';
 }

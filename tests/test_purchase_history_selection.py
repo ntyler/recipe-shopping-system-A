@@ -314,10 +314,13 @@ def test_purchase_insights_browser(shop):
 
     receipt("2026-06-28", "Meijer", [("Whole Milk", 2, "6.50", ""), ("Green Onions", 1, "0.89", ""),
                                      ("Green Onions", 1, "0.79", ""), ("Baked Beans", 3, "5.25", "each")])
+    records[-1]["pasted_text"] = ("Meijer\nJune 28, 2026\n\nGroceries\nWhole Milk  6.50\n"
+                                  "Green Onions  0.89\nGreen Onions  0.79\nBaked Beans  5.25")
     receipt("2026-06-18", "Kroger", [("Whole Milk", 1, "3.75", ""), ("Green Onions", 1, None, ""),
                                      ("Honey Ham", 1, None, ""), ("Vanilla", 1, "2.50", ""),
                                      ("Vanilla", 1, "3.00", "")])
-    records[-1]["pasted_text"] = "Groceries\nWhole Milk  3.75\nGreen Onions\nHoney Ham\nVanilla  2.50\nVanilla  3.00"
+    records[-1]["pasted_text"] = ("Kroger\nJune 18, 2026\n\nGroceries\nWhole Milk  3.75\nGreen Onions\n"
+                                  "Honey Ham\nVanilla  2.50\nVanilla  3.00\n\nThank you for shopping")
     receipt("2026-05-30", "Meijer", [("whole   milk", 1, "3.50", ""), ("Baked Beans", 2, "3.00", "each")])
     receipt("2026-05-22", "ALDI", [("Whole Milk", 2, "4.00", "liter"), ("Honey Ham", 2, None, "")])
     receipt("2026-05-10", "Market", [("Whole Milk", 1, "5.20", "")], currency="CAD")

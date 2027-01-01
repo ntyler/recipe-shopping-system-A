@@ -38,8 +38,9 @@ def mock_ocr(monkeypatch, pages=PAGES):
     monkeypatch.setattr(receipts, "image_text", parse)
 
 
-def upload(client, *numbers):
+def upload(client, *numbers, token=""):
     return client.post(UPLOAD, headers=HEADERS, data={
+        "review_confirmation": token,
         "receipt_file": [(BytesIO(image(i)), "same_name.png") for i in numbers]})
 
 
@@ -93,7 +94,10 @@ def test_three_photos_one_receipt_with_repeated_line(rules_app, inventory, monke
     for numbers in ((1, 2, 3), (2,), (2, 3)):
         again = upload(inventory, *numbers).get_json()
         assert again["duplicate"]["kind"] == ("exact" if len(numbers) == 3 else "photo")
-        assert commit(inventory, again["receipt_id"]).status_code == 409
+        assert "receipt_id" not in again
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert len(pantry.load_receipt_history()["receipts"]) == 1
     assert len(inventory.get(VIEW + "items").get_json()["items"]) == 3
 
 
@@ -120,7 +124,8 @@ def test_uncertain_join_needs_explicit_review_and_guards_stale_tabs(rules_app, i
     # Show the existing purchase even while the new copy still needs overlap review.
     again = upload(inventory, 1, 2).get_json()
     assert again["duplicate"]["kind"] == "exact"
-    copy_id = again["receipt_id"]
+    assert "receipt_id" not in again
+    copy_id = upload(inventory, 1, 2, token=again["duplicate"]["confirmation"]).get_json()["receipt_id"]
     assert b"View existing purchase" in inventory.get(VIEW + "receipts&id=" + copy_id).data
     assert commit(inventory, copy_id, "resolve_photos", omit_line="2").status_code == 200
     with rules_app.test_request_context("/"):

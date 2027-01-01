@@ -166,10 +166,16 @@ const base = process.argv[2];
         await history.getByText("No emails match these filters.").waitFor();
         await phone.locator("[data-mail-toggle]").click();
         await history.waitFor({state:"hidden"});
+        assert.equal(await option(phone, "summary_email_failure_push").isChecked(), false);
+        await option(phone, "summary_email_failure_push").check();
+        await phone.locator("[data-email-phone-hint]").filter({hasText:"Turn on email alerts"}).waitFor();
         await option(phone, "summary_failure_email").check();
+        await phone.locator("[data-email-phone-hint]").waitFor({state:"hidden"});
         await phone.locator("[data-summary-email-status]").filter({hasText:"Saved."}).waitFor();
         await refresh(desktop);
         await desktop.locator('[data-notification-preference="summary_failure_email"]:checked').waitFor();
+        await desktop.locator('[data-notification-preference="summary_email_failure_push"]:checked').waitFor();
+        assert.ok(await phone.locator(".summary-email-phone").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
         const retryCount = page => page.locator("[data-email-retry-count]");
         const retryMinutes = page => page.locator("[data-email-retry-minutes]");
         assert.equal(await retryCount(phone).inputValue(), "3");
@@ -193,7 +199,7 @@ const base = process.argv[2];
         assert.equal(await desktop.locator(".alerts-on").isVisible(), true);
         assert.equal(await desktop.locator(".alerts-off").isVisible(), false);
         for (const page of [desktop, phone]) {
-            await page.locator('[data-phone-setup] summary').click();
+            await page.locator(page === phone ? "[data-email-phone-setup]" : "[data-open-phone-setup]").click();
             await page.locator('[data-phone-code]').waitFor();
             assert.ok(await page.locator('[data-phone-code]').evaluate(img => img.naturalWidth > 0));
             assert.ok(await page.locator('.budget-push').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
@@ -222,6 +228,9 @@ const base = process.argv[2];
         await desktop.locator("[data-push-notifications-disable]").click();
         await saved(desktop);
         await refresh(phone);
+        await phone.locator("[data-email-phone-hint]").filter({hasText:"Enable push"}).waitFor();
+        await phone.locator("[data-email-phone-setup]").click();
+        assert.ok(await phone.locator("[data-push-notifications-enable]").evaluate(el => el === document.activeElement));
         await phone.locator("[data-push-notifications-enable]").click();
         await saved(phone);
         await refresh(desktop);
@@ -271,7 +280,8 @@ const base = process.argv[2];
             {weekly_spending_schedule:{weekday:2,hour:18,timezone:"America/New_York"}},
             {weekly_spending_schedule:{weekday:2,hour:9,timezone:"America/New_York"}},
             {weekly_spending_schedule:{weekday:2,hour:9,timezone:"America/Chicago"}},
-            {preferences: {budget_alerts: true}}, {preferences: {summary_failure_email: true}},
+            {preferences: {budget_alerts: true}}, {preferences: {summary_email_failure_push: true}},
+            {preferences: {summary_failure_email: true}},
             {summary_failure_email_retry:{count:0,minutes:"increasing"}},
             {summary_failure_email_retry:{count:2,minutes:"increasing"}},
             {summary_failure_email_retry:{count:2,minutes:30}},

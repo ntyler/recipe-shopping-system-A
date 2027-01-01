@@ -182,6 +182,7 @@ NOTIFICATION_PREFERENCE_OPTIONS = (
     ("pantry_expiration_reminders", "Pantry Expiration Reminders"),
     ("budget_alerts", "Budget Alerts"),
     ("summary_failure_email", "Email me when a custom summary fails"),
+    ("summary_email_failure_push", "Notify my phone if the alert email fails"),
     ("custom_spending", "Custom spending summary"),
     ("daily_spending", "Daily spending summary"),
     ("weekly_spending", "Weekly spending summary"),
@@ -204,7 +205,8 @@ DEFAULT_RECIPE_PDF_PREFERENCES = {
 }
 
 DEFAULT_NOTIFICATION_PREFERENCES = {
-    key: key not in {"budget_alerts", "pantry_keep_history", "summary_failure_email"} and not key.endswith("_spending")
+    key: key not in {"budget_alerts", "pantry_keep_history", "summary_failure_email", "summary_email_failure_push"}
+    and not key.endswith("_spending")
     for key, _label in NOTIFICATION_PREFERENCE_OPTIONS
 }
 SUPPORTED_NOTIFICATION_DEVICES = (
@@ -649,6 +651,11 @@ def summary_failure_email_enabled(user):
     # Email is independent of the push subscription and inbox topic.
     return (can_receive_summary_email(user) and alerts_allowed(user)
             and (user.get("notification_preferences") or {}).get("summary_failure_email") is True)
+
+
+def summary_email_failure_push_enabled(user):
+    return (summary_failure_email_enabled(user) and bool(notification_topic(user))
+            and notification_preference_enabled(user, "summary_email_failure_push"))
 
 
 def notification_preference_enabled(user, preference_key=""):
@@ -2534,8 +2541,11 @@ def update_notification_settings(
 
     user["updated_at"] = now_iso()
     save_users(payload)
-    if preferences and (preferences.get("summary_failure_email") is False
-                        or preferences.get("all_notifications") is False):
+    changes = preferences or {}
+    stop_email = changes.get("summary_failure_email") is False or changes.get("all_notifications") is False
+    if stop_email or enabled is False or changes.get("summary_email_failure_push") is False:
+        custom_push_history.cancel_email_failure_pushes(user_id)
+    if stop_email:
         custom_push_history.clear_failure_email(user_id)
     elif summary_failure_email_retry is not None and previous_retry != summary_failure_email_retry:
         custom_push_history.reschedule_failure_emails(
@@ -2625,6 +2635,29 @@ def _publish_push(topic, title, message, tags="", priority=""):
         timeout=5,
     )
     response.raise_for_status()
+
+
+def send_email_failure_push(user_id, item):
+    """Use the existing phone subscription without starting another summary/email cycle."""
+    user = find_user_by_id(user_id)
+    if (not summary_email_failure_push_enabled(user) or user["email"].strip() != item["recipient"]
+            or not custom_schedules.lookup(user, item["summary_id"])):
+        return {"skipped": True}
+
+    attempts = item["retry_limit"] + 1
+    count = "1 attempt" if attempts == 1 else f"{attempts} attempts"
+    action = "to resend" if item["has_body"] else "for details"
+    message = (f'Email for “{item["summary_name"]}” failed after {count}. {item["reason"]}\n'
+               f"Open Settings → Notifications → Email history {action}.")
+    try:
+        _publish_push(notification_topic(user), "AI Pantry | Summary email failed", message, tags="warning")
+    except requests.HTTPError as exc:
+        code = exc.response.status_code if exc.response is not None else None
+        return {"retryable": code == 429 or (code is not None and 500 <= code < 600)}
+    except (requests.RequestException, TimeoutError, ConnectionError) as exc:
+        return {"retryable": custom_push_history.could_not_connect(exc)}
+    record_notification_sent(user_id)
+    return {"ok": True}
 
 
 def send_user_notification(

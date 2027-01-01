@@ -271,6 +271,7 @@ def append(history, record):
 
 def finalize(history, record, *, credited=False):
     record.pop("duplicate_review", None)
+    record.pop("repeat_review", None)
     discard_after_review = record.pop("discard_after_review", False)
     if record["status"] == "cancelled" or discard_after_review:
         if location(record):

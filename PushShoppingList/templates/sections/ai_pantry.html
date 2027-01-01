@@ -789,6 +789,15 @@
                   method="POST"
                   action="{{ url_for('pantry_bp.upload_receipt_route') }}"
                   enctype="multipart/form-data">
+                {% if session.get("receipt_match") %}
+                    {% set match = session["receipt_match"] %}
+                    <div role="alert">
+                        <strong>{{ match.warning }}</strong>
+                        <a href="/purchase-history?purchase={{ match.purchase }}">View existing purchase</a>
+                        <p>Nothing was added. To compare the items, select the same receipt again.</p>
+                        <label><input type="checkbox" name="review_confirmation" value="{{ match.confirmation }}"> Review anyway</label>
+                    </div>
+                {% endif %}
                 <label class="ai-pantry-form-field">
                     <span>Photos of one receipt in top-to-bottom order, or one PDF, TXT or CSV</span>
                     <input type="file" name="receipt_file" accept="image/*,.pdf,.txt,.csv" multiple>
@@ -833,7 +842,9 @@
                 {% if pantry_receipt_review.review_expires_at %}
                     <p class="pr-expiry">
                         <receipt-review-countdown datetime="{{ pantry_receipt_review.review_expires_at }}"></receipt-review-countdown>
-                        <span>Unfinished imports expire {{ pantry_receipt_review.pending_hours }} {{ 'hour' if pantry_receipt_review.pending_hours == 1 else 'hours' }} after upload. Resume from Receipt History.</span>
+                        <span>Unfinished imports expire {{ pantry_receipt_review.pending_hours }} {{ 'hour' if pantry_receipt_review.pending_hours == 1 else 'hours' }} after upload.
+                            {% if duplicate %}Upload the same receipt again to reopen this comparison.{% else %}Resume from Receipt History.{% endif %}
+                        </span>
                     </p>
                 {% endif %}
                 {% set photo_review = pantry_receipt_review.photo_review %}
@@ -865,7 +876,8 @@
                         {% endif %}
                         <p>Check the original before adding items to Pantry.</p>
                         <a href="/purchase-history?purchase={{ duplicate.purchase }}" target="_blank" rel="noopener">View existing purchase</a>
-                        <label><input type="checkbox" name="duplicate_confirmation" value="{{ duplicate.confirmation }}"> Import anyway</label>
+                        <input type="hidden" name="duplicate_confirmation" value="{{ duplicate.confirmation }}">
+                        <label><input type="checkbox" name="confirm_repeat" value="yes"> Import anyway. I understand this will increase Pantry quantities again.</label>
                     </div>
                     {% endif %}
                     {% if pantry_tool == "receipts" %}

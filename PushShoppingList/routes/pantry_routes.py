@@ -103,6 +103,8 @@ def pantry_message(category, text):
 @pantry_bp.after_request
 def pantry_workspace_result(response):
     """Keep standard form redirects, but let the workspace update in place."""
+    if request.endpoint in ("pantry_bp.upload_receipt_route", "pantry_bp.add_receipt_candidates_route"):
+        response.headers["Cache-Control"] = "private, no-store"
     if (request.method == "POST" and request.headers.get("X-Pantry-Workspace") == "1"
             and response.status_code == 302 and session.get("pantry_messages")):
         message = session.pop("pantry_messages")[-1]
@@ -400,24 +402,44 @@ def upload_receipt_route():
         return receipt_error("Choose receipt photos totaling up to 40 MB.")
     uploads = [file for file in request.files.getlist("receipt_file") if file.filename]
     pasted = request.form.get("receipt_text", "")
+    token = request.form.get("review_confirmation", "")
+    workspace = request.headers.get("X-Pantry-Workspace") == "1"
+    resumed = False
     try:
         if len(uploads) > 1:
             if pasted.strip():
                 return receipt_error("Remove the pasted text to process multiple photos.")
-            result = receipt_photos.save(uploads)
+            result = receipt_photos.save(uploads, review_token=token)
         else:
-            result = save_receipt_upload(uploads[0] if uploads else None, pasted)
+            result = save_receipt_upload(uploads[0] if uploads else None, pasted, review_token=token)
+    except purchase_receipts.UploadMatch as match:
+        if not match.review_id:
+            duplicate = match.duplicate
+            if workspace:
+                return jsonify(ok=False, duplicate=duplicate, error=duplicate["warning"], message=duplicate["warning"]), 409
+            session["receipt_match"] = {k: duplicate[k] for k in ("purchase", "confirmation", "warning")}
+            return redirect(url_for("main_bp.index", _anchor="aiPantryUploadReceipt"))
+        record = receipt_history_record(match.review_id)
+        if not record or record.get("status") != "pending":
+            return receipt_error("This receipt has already been reviewed. Check Receipt History.")
+        result = dict(receipt_id=match.review_id, candidates=record.get("pending_candidates"), record=record)
+        resumed = True
     except ValueError as exc:
         return receipt_error(str(exc))
     if not result["candidates"]:
         return receipt_error("No purchases detected. Paste the receipt text or try a clearer image.")
     # Keep large reviews in the scoped receipt document rather than the session cookie.
-    session["pantry_receipt_review"] = {"receipt_id": result["receipt_id"]}
-    message = "Review the detected purchases before adding them to your pantry."
-    if request.headers.get("X-Pantry-Workspace") == "1":
+    session.pop("receipt_match", None)
+    # The workspace requests a repeat editor by explicit ID. Never carry a
+    # repeat decision into a later visit or a second tab via the session.
+    if not (workspace and result["record"].get("repeat_review")):
+        session["pantry_receipt_review"] = {"receipt_id": result["receipt_id"]}
+    message = ("Resuming your existing receipt review." if resumed else
+               "Review the detected purchases before adding them to your pantry.")
+    if workspace:
         duplicate = purchase_receipts.duplicate_import(result["record"])
-        return jsonify(ok=True, receipt_id=result["receipt_id"], duplicate=duplicate,
-                       message=duplicate["warning"] if duplicate else message)
+        return jsonify(ok=True, receipt_id=result["receipt_id"], duplicate=duplicate, resumed=resumed,
+                       reviewing_repeat=bool(token and duplicate), message=message)
     pantry_message("success", message)
     return redirect(url_for("main_bp.index", _anchor="aiPantryReceiptReview"))
 
@@ -465,9 +487,9 @@ def commit_receipt():
                 receipt_photos.resolve(review["receipt_id"], request.form.getlist("omit_line"))
             except ValueError as exc:
                 return receipt_error(str(exc))
-            session["pantry_receipt_review"] = {"receipt_id": review["receipt_id"]}
             if request.headers.get("X-Pantry-Workspace") == "1":
                 return jsonify(ok=True, receipt_id=review["receipt_id"], message="Review the combined items.")
+            session["pantry_receipt_review"] = {"receipt_id": review["receipt_id"]}
             return redirect(url_for("main_bp.index", _anchor="aiPantryReceiptReview"))
         if photos["checks"]:
             return receipt_error("Check the photo overlaps before adding items.")
@@ -490,7 +512,8 @@ def commit_receipt():
     inventory = load_pantry_inventory()
     duplicate = purchase_receipts.duplicate_import(
         receipt_history_record(review["receipt_id"]), inventory=inventory, corrections=metadata)
-    if duplicate and request.form.get("duplicate_confirmation") != duplicate["confirmation"]:
+    if duplicate and (request.form.get("duplicate_confirmation") != duplicate["confirmation"]
+                      or request.form.get("confirm_repeat") != "yes"):
         message = duplicate["warning"]
         if request.headers.get("X-Pantry-Workspace") == "1":
             return jsonify(ok=False, duplicate=duplicate, error=message), 409

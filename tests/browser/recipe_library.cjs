@@ -60,6 +60,8 @@ const cookie = JSON.parse(fs.readFileSync(0, "utf8"));
         // No scroll or user action should be necessary to finish the collection.
         assert.equal(await display.inputValue(),"all");
         await count(27);
+        const create = root.getByRole("button",{name:"Create Recipe",exact:true});
+        await create.waitFor();
         await page.waitForFunction(() => {
             const images = [...document.querySelectorAll("#recipesPage .rl-photo img")];
             return images.length === 12 && images.every(img => img.complete && img.naturalWidth);
@@ -72,6 +74,7 @@ const cookie = JSON.parse(fs.readFileSync(0, "utf8"));
         await count(27);
         await root.locator("[name=query]").fill("tarragon");
         await count(1);
+        assert.equal(await create.count(),0);
         assert.equal(await first.locator("h3").innerText(),"Recipe 26");
         await root.locator("[name=query]").fill("");
         await count(27);
@@ -79,6 +82,7 @@ const cookie = JSON.parse(fs.readFileSync(0, "utf8"));
         await count(27);
         assert.equal(requestedCovers.length,12, "Sorting and filtering should reuse loaded covers");
         await click(".rl-toolbar [data-action=select]");
+        assert.equal(await create.count(),0);
         await action("visible");
         const visible = await page.evaluate(() => selectedRecipeBatchUrls({}).length);
         assert.ok(visible > 0 && visible < 27);
@@ -91,7 +95,14 @@ const cookie = JSON.parse(fs.readFileSync(0, "utf8"));
         for (const size of ["48","96","24"]) {
             await display.selectOption(size);
             await count(Math.min(Number(size),27));
+            assert.equal(await create.count(),size === "24" ? 0 : 1);
         }
+        await action("next");
+        await count(3);
+        await create.waitFor();
+        await shot("create-recipe-desktop");
+        await action("previous");
+        await count(24);
         assert.equal(await page.locator("#recipeEditModal").count(),0);
         assert.equal(await root.locator(".rl-ingredients button").first().locator("span").innerText(),"27");
         assert.ok(await first.locator("img").evaluate(img => img.complete && img.naturalWidth > 0));
