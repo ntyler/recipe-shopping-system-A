@@ -145,6 +145,8 @@ def delete_saved_menu(menu_id, revision):
         key = "menu:" + menu_id
         selections = {key}
         selections.update("pdf:" + log["id"] for log in logs if log.get("id"))
+        from .menu_version_service import remove_menu
+        remove_menu(store, menu_id)
         retain_exports(store, logs)
         store["menus"].remove(menu)
         for field in ("sections", "items", "pdf_logs"):
@@ -268,6 +270,7 @@ def library_projection(cookbook_id=None, *, available=False):
             "revision": _delete_revision(menu, history) if mid else "",
             "preview": url_for("menu_bp.menu_thumbnail", menu_id=mid, v=version) if version else "",
             "compare": url_for("menu_bp.menu_comparison", menu_id=mid) if version else "",
+            "history": url_for("menu_bp.menu_versions", menu_id=mid, viewer_user_id=viewer) if mid else "",
             "href": href, "name": name, "restaurant": restaurant.get("restaurant_name") or "",
             "book": book.get("name") or menu.get("cookbook_name") or "",
             "source": "Cookbook" if imported_book else (menu.get("source_type") or "Menu").replace("_", " ").capitalize().replace("Ai ", "AI "),

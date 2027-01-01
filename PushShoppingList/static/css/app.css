@@ -31653,12 +31653,13 @@ html[data-app-resolved-theme="dark"] .app-global-search > :is(input, .app-global
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
+    scroll-padding-block: 6px;
+    scrollbar-width: thin;
     border: var(--shop-line, 1px solid var(--app-border-strong));
     border-radius: 12px;
     background: var(--shop-panel, var(--app-surface));
     color: var(--app-text);
-    box-shadow: 0 24px 56px rgba(4, 12, 22, 0.34), 0 6px 18px rgba(4, 12, 22, 0.2);
-    scrollbar-gutter: stable;
+    box-shadow: 0 16px 40px rgba(4, 12, 22, 0.22), 0 3px 10px rgba(4, 12, 22, 0.12);
 }
 
 .app-profile-menu-panel[hidden] {
@@ -31666,31 +31667,30 @@ html[data-app-resolved-theme="dark"] .app-global-search > :is(input, .app-global
 }
 
 #appProfileAdminLinks[hidden] { display: none; }
-#appProfileAdminLinks { padding-inline-start: 14px; }
+#appProfileAdminLinks {
+    margin: 4px 0 0 20px;
+    padding-inline-start: 8px;
+    border-inline-start: 1px solid var(--app-border);
+}
 [data-profile-admin][aria-expanded=true] .app-profile-menu-item-chevron { transform: rotate(90deg); }
 @media screen and (min-width: 768px) {
-    #appProfileMenu { width: min(354px, 90vw); scrollbar-gutter: auto; }
-    #appProfileMenu .app-profile-menu-identity-copy strong { font-size: 1.1rem; }
-    #appProfileMenu .app-profile-menu-identity-copy small { font-size: .875rem; }
-    #appProfileMenu .app-profile-menu-section-label { font-size: .75rem; }
-    #appProfileMenu .app-profile-menu-item { font-size: .94rem; gap: 12px; }
-    #appProfileMenu .app-profile-menu-item:not([data-profile-admin]) .app-profile-menu-item-chevron { display: none; }
-    #appProfileMenu .app-profile-menu-item-icon svg { width: 20px; height: 20px; }
+    #appProfileMenu { width: min(354px, 90vw); }
 }
 
 .app-profile-menu-identity {
     display: grid;
-    grid-template-columns: 46px minmax(0, 1fr);
+    grid-template-columns: 44px minmax(0, 1fr);
     gap: 12px;
     align-items: center;
-    padding: 16px;
-    background: color-mix(in srgb, var(--app-text) 4%, var(--shop-panel, var(--app-surface)));
+    padding: 14px 18px;
+    background: var(--nav-control, var(--app-surface-soft));
 }
 
 .app-profile-menu-identity .app-account-avatar {
-    width: 46px;
-    height: 46px;
-    flex-basis: 46px;
+    width: 44px;
+    height: 44px;
+    font-size: 1rem;
+    font-weight: 650;
 }
 
 .app-profile-menu-identity-copy {
@@ -31710,37 +31710,42 @@ html[data-app-resolved-theme="dark"] .app-global-search > :is(input, .app-global
 
 .app-profile-menu-identity-copy strong {
     color: var(--app-text-strong);
-    font-size: 15px;
-    font-weight: 850;
-    line-height: 1.2;
+    font-size: 1.05rem;
+    font-weight: 650;
+    line-height: 1.3;
 }
 
 .app-profile-menu-identity-copy span {
-    color: var(--app-text);
+    color: var(--nav-label, var(--app-text));
     font-size: .84rem;
-    font-weight: 600;
+    font-weight: 500;
     line-height: 1.2;
 }
 
 .app-profile-menu-identity-copy small {
-    margin-top: 2px;
     color: var(--app-muted);
-    font-size: 12px;
-    font-weight: 600;
-    line-height: 1.25;
+    font-size: .82rem;
+    font-weight: 400;
+    line-height: 1.3;
 }
 
-.app-profile-menu-section {
-    padding: 7px 8px;
+.app-profile-menu-section,
+.app-profile-menu-footer {
+    margin-inline: 8px;
+    padding-block: 6px;
+}
+
+.app-profile-menu-section:not(:empty) + .app-profile-menu-section,
+.app-profile-menu-footer {
     border-top: 1px solid var(--app-border);
 }
 
 .app-profile-menu-section-label {
-    padding: 5px 10px 6px;
+    padding: 5px 10px 4px;
     color: var(--app-muted);
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.08em;
+    font-size: .7rem;
+    font-weight: 650;
+    letter-spacing: 0.1em;
     line-height: 1.2;
     text-transform: uppercase;
     user-select: none;
@@ -31751,36 +31756,55 @@ html[data-app-resolved-theme="dark"] .app-global-search > :is(input, .app-global
     align-items: center;
     width: 100%;
     min-height: 44px;
-    gap: 10px;
+    gap: 12px;
     margin: 0;
     padding: 8px 10px;
     border: 0;
-    border-radius: 8px;
+    border-radius: 9px;
     background: transparent;
-    color: var(--app-text);
+    color: var(--nav-label, var(--app-text));
     font-family: inherit;
-    font-size: .9rem;
-    font-weight: 600;
-    line-height: 1.25;
+    font-size: .94rem;
+    font-weight: 500;
+    line-height: 1.3;
     text-align: left;
     text-decoration: none;
     cursor: pointer;
     box-shadow: none;
 }
 
-.app-profile-menu-panel .app-profile-menu-item:is(:hover, :focus-visible) {
-    background: color-mix(in srgb, var(--app-text) 9%, var(--shop-panel, var(--app-surface)));
+/* Match the sidebar density on desktop while retaining full-size touch targets. */
+@media (min-width: 768px) and (pointer: fine) {
+    .app-profile-menu-panel .app-profile-menu-item { min-height: 39px; }
+}
+
+@media (min-width: 768px) and (max-height: 800px) and (pointer: fine) {
+    .app-profile-menu-identity { padding-block: 12px; }
+    .app-profile-menu-section, .app-profile-menu-footer { padding-block: 3px; }
+    .app-profile-menu-section-label { padding-block: 4px 3px; }
+}
+
+.app-profile-menu-panel [data-profile-admin][aria-expanded=true] {
+    background: var(--nav-control, var(--app-surface-soft));
     color: var(--app-text-strong);
-    outline: none;
+    font-weight: 650;
+}
+
+.app-profile-menu-panel .app-profile-menu-item:is(:hover, :focus-visible) {
+    background: var(--nav-hover, var(--app-surface-soft));
+    color: var(--app-text-strong);
 }
 
 .app-profile-menu-panel .app-profile-menu-item:focus-visible {
-    box-shadow: inset 0 0 0 2px var(--app-focus);
+    outline: 2px solid var(--app-focus);
+    outline-offset: -2px;
 }
 
-.app-profile-menu-item[data-model-nav].is-active {
+.app-profile-menu-panel .app-profile-menu-item:is(.is-active, [aria-current=page]) {
     color: var(--app-primary-hover);
-    background: var(--app-primary-soft);
+    background: var(--nav-selected, var(--app-primary-soft));
+    font-weight: 650;
+    box-shadow: inset 3px 0 var(--app-primary);
 }
 
 .model-nav-badge:not([hidden]) {
@@ -31856,8 +31880,8 @@ html[data-app-resolved-theme="dark"] .app-global-search > :is(input, .app-global
 }
 
 .app-profile-menu-item-icon .app-icon-svg {
-    width: 18px;
-    height: 18px;
+    width: 20px;
+    height: 20px;
 }
 
 .app-profile-menu-item-label {
@@ -31871,19 +31895,18 @@ html[data-app-resolved-theme="dark"] .app-global-search > :is(input, .app-global
     height: 16px;
 }
 
+.app-profile-menu-item:not([data-profile-admin]) .app-profile-menu-item-chevron {
+    display: none;
+}
+
 .app-profile-menu-item-chevron .app-icon-svg {
     width: 14px;
     height: 14px;
 }
 
-.app-profile-menu-item:hover :is(.app-profile-menu-item-icon, .app-profile-menu-item-chevron),
-.app-profile-menu-item:focus-visible :is(.app-profile-menu-item-icon, .app-profile-menu-item-chevron) {
+.app-profile-menu-item:is(:hover, :focus-visible, .is-active, [aria-current=page], [aria-expanded=true])
+    :is(.app-profile-menu-item-icon, .app-profile-menu-item-chevron) {
     color: currentColor;
-}
-
-.app-profile-menu-footer {
-    padding: 8px;
-    border-top: 1px solid var(--app-border);
 }
 
 .app-profile-menu-sign-out-form {

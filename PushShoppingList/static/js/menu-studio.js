@@ -5,7 +5,34 @@
     if (!root?.dataset.base) return;
     const {base,sprig} = root.dataset;
     const fromLinked = new URLSearchParams(location.search).get("from") === "linked";
-    const {recipes,opened,reference} = JSON.parse($("Data").textContent);
+    const {recipes,opened,reference,viewer} = JSON.parse($("Data").textContent);
+    const timelineRoot = $("TimelineRoot");
+    if (timelineRoot) {
+        const covers = new WeakMap(), signal = new AbortController().signal;
+        const panel = timelineRoot.querySelector(".ml-page-dialog");
+        const view = createMenuViewer(panel,"studio:"+viewer+":",signal,covers,fromLinked);
+        createMenuTimeline(timelineRoot,view,covers,signal);
+        panel.querySelector("[data-close]").onclick = () => panel.close();
+        let refreshOnClose = false;
+        timelineRoot.addEventListener("menu-merged", ({detail}) => {
+            if (detail?.replaced || detail?.backup) refreshOnClose = true;
+        });
+        timelineRoot.querySelector(".mh-drawer").addEventListener("close", () => {
+            timelineRoot.hidden = true;
+            if (!refreshOnClose) return;
+            refreshOnClose = false;
+            if (dirty()) {
+                alertUser("The saved menu changed in version history. Your edits are still open. Save a copy to keep them, or reload to see the restored menu.");
+            } else {
+                location.reload();
+            }
+        });
+        $("History").onclick = () => {
+            timelineRoot.hidden = false;
+            const detail = "/api/menus/"+encodeURIComponent(id)+"/versions?viewer_user_id="+encodeURIComponent(viewer);
+            timelineRoot.dispatchEvent(new CustomEvent("menu-timeline",{detail}));
+        };
+    }
     const byId = new Map(recipes.map(row => [row.recipe,row]));
     const paper = window.MenuPaper;
     const designer = $("Design").querySelector("form");
@@ -14,7 +41,7 @@
     const requestText = $("Refine").querySelector("textarea");
     const back = [], forward = [];
     let draft, id="", revision="", saved="", page=0, pages=[], zoom=null, scale=1, timer, selected;
-    let look="", matchOnly=false, mergePlan;
+    let look="", matchOnly=false, mergePlan, refined=false;
     const dirty = () => draft && JSON.stringify(draft) !== saved;
 
     function alertUser(message) {
@@ -209,6 +236,7 @@
         if (!brief) return;
         run("Applying your changes…",async () => {
             const result=await post(base+"/studio/generate",{mode:"refine",draft,brief});
+            refined=true;
             change(doc => Object.assign(doc,result.draft));
             requestText.value="";
             toast("Menu updated. Use Undo to revert.");
@@ -448,6 +476,7 @@
         $("Redo").disabled=!forward.length;
         $("Model").textContent=draft.model ? "Model · "+draft.model : "";
         $("Library").hidden=!id;
+        $("History").hidden=!id;
         $("Library").href="/menus/"+encodeURIComponent(id);
         $("Save").textContent=dirty() ? "Save menu" : "Saved";
         $("Save").disabled=!dirty();
@@ -557,8 +586,9 @@
         if (!copy && !dirty()) return;
         const result=mergePlan
             ? await post(mergePlan.url,{...mergePlan.body,action:"studio-copy",draft})
-            : await post(base+"/studio/save",{id:copy ? "" : id,revision,draft});
+            : await post(base+"/studio/save",{id:copy ? "" : id,parent:copy ? id : "",revision,draft,refined});
         mergePlan=null;
+        refined=false;
         id=result.id;
         revision=result.revision;
         saved=JSON.stringify(draft);

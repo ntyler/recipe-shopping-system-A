@@ -8,6 +8,11 @@
     const tabs = page.querySelectorAll("[data-store-tab]");
     const views = page.querySelectorAll("[data-store-view]");
     const list = find(".stores-list");
+    const addButton = find('.app-page-actions [data-store-action="add"]');
+    const addCard = addButton.cloneNode(true);
+    addCard.className = "store-create-card";
+    addCard.hidden = false;
+    addCard.setAttribute("aria-haspopup", "dialog");
     const search = find("input[type=search]");
     const filter = find("[data-store-filter]");
     const sort = find("[data-store-sort]");
@@ -281,7 +286,12 @@
         const gap = parseFloat(style.rowGap) || 0;
         rowHeight = (parseFloat(style.getPropertyValue("--store-height")) || 84) + gap;
         extent = find(".store-details")?.offsetHeight || 0;
-        list.style.height = (rows.length ? Math.ceil(rows.length / columns) * rowHeight - gap + extent : 0) + "px";
+        // Only stores are virtualized. Let the action extend the grid when it needs its own row.
+        list.style.minHeight = (rows.length ? Math.ceil(rows.length / columns) * rowHeight - gap + extent : 0) + "px";
+        if (addCard.isConnected) {
+            addCard.style.gridColumn = String(rows.length % columns + 1);
+            addCard.style.marginTop = topAt(rows.length) + "px";
+        }
         paint();
     }
 
@@ -314,8 +324,12 @@
         find("[data-store-total]").textContent = count;
         find("[data-store-count]").textContent = count;
         page.querySelectorAll("[data-store-enabled]").forEach(el => el.textContent = enabled.size);
-        find('[data-store-action="add"]').hidden = !catalog.can_manage;
-        const defaults = !query && mode === "all" && statusFilter === "all" && sort.value === "saved";
+        addButton.hidden = !catalog.can_manage;
+        const unfiltered = !query && mode === "all" && statusFilter === "all";
+        if (catalog.can_manage && unfiltered && container.dataset.storeLayout === "grid") {
+            if (!addCard.isConnected) list.append(addCard);
+        } else addCard.remove();
+        const defaults = unfiltered && sort.value === "saved";
         find('[data-store-action="clear"]').hidden = defaults;
         status.classList.toggle("sr-only", count > 0 && defaults && container.dataset.storeLayout === "grid");
         status.textContent = !count ? "No stores configured yet." : !rows.length ? "No matching stores."

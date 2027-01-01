@@ -656,7 +656,8 @@ def prune_current_shopping_contributions(items):
         edits = record.get("shopping_source_edits", {})
         if edits:
             retained = {normalize_item_key(name) for name in items}
-            record["shopping_source_edits"] = {k: v for k, v in edits.items() if v["member"] in retained}
+            record["shopping_source_edits"] = {k: v for k, v in edits.items()
+                                                if v["member"] in retained or (items and v.get("optional_requirement"))}
         if "packages" in record:
             from PushShoppingList.services.shopping_workspace import package_line
             record["packages"] = {k: v for k, v in record["packages"].items() if package_line(v) in items}

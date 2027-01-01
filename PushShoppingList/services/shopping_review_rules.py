@@ -85,7 +85,7 @@ def guidance(row, list_id):
     if row.get("combined_quantity"):
         return dict(kind="combine", reason="All measurements are known. Check the forms and sizes before combining.")
     if row.get("combination") and not row.get("qualification") and any(
-            re.search(r"\b(?:cooked|uncooked)\b", line, re.I) for line in row["totals"]):
+            re.search(r"\b(?:cooked|uncooked|(?:before|after) cooking)\b", line, re.I) for line in row["totals"]):
         return dict(kind="separate", reason="Check cooked and dry amounts separately. Their yields can differ.")
     if row.get("qualification"):
         return count_hint(row)

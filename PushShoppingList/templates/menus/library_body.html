@@ -44,11 +44,13 @@
             <div class="ml-card-tools">
                 <span class="ml-pages" hidden></span>
                 <button class="ml-preview" type="button" aria-haspopup="dialog" hidden>{{ icons.svg_icon("eye") }}<span>Preview</span></button>
+                <button class="ml-timeline" type="button" aria-haspopup="dialog" hidden>{{ icons.svg_icon("clock") }}<span>History</span></button>
                 <button class="ml-more" type="button" aria-haspopup="dialog">{{ icons.svg_icon("more") }}</button>
             </div>
         </article>
     </template>
     {% include "menus/menu_viewer.html" %}
+    {% include "menus/version_timeline.html" %}
     <dialog data-dialog="version" aria-labelledby="{{ prefix }}Version">
         <div class="ml-line"><h3 id="{{ prefix }}Version">Version name</h3><button data-close aria-label="Close">{{ icons.svg_icon("x") }}</button></div>
         <form>

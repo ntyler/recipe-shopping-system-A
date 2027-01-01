@@ -86,6 +86,8 @@ def empty_store():
         "items": [],
         "pdf_logs": [],
         "pdf_exports": [],
+        "menu_history": [],
+        "menu_artwork": [],
     }
 
 
@@ -504,6 +506,9 @@ def upsert_menu_from_facts(facts, cookbook_id="", cookbook_name=""):
             "cookbook_id": clean_text(cookbook_id),
         }
         menu = None if menu_source_type == "ai_generated_menu" else find_existing_menu(payload, candidate, restaurant)
+        from .menu_version_service import capture
+        if menu:
+            capture(payload, menu["id"])
         if menu:
             menu["updated_at"] = now
         else:
@@ -534,6 +539,7 @@ def upsert_menu_from_facts(facts, cookbook_id="", cookbook_name=""):
             "updated_at": now,
         })
         replace_menu_sections_and_items(payload, menu, sections)
+        capture(payload, menu["id"], "import" if menu_source_type == "imported_menu" else "create")
         save_menu_store(payload)
         return get_menu(menu["id"], payload=payload)
 
@@ -602,6 +608,7 @@ def get_menu(menu_id, payload=None):
 
 
 def regroup_menu_sections(menu_id, section_payload):
+    from .menu_version_service import capture
     section_payload = section_payload if isinstance(section_payload, list) else []
     if not section_payload:
         return {}
@@ -613,6 +620,7 @@ def regroup_menu_sections(menu_id, section_payload):
             return {}
 
         menu_id = menu.get("id")
+        capture(payload, menu_id)
         now = utc_now_iso()
         restaurant_id = menu.get("restaurant_id")
         cookbook_id = menu.get("cookbook_id", "")
@@ -690,6 +698,7 @@ def regroup_menu_sections(menu_id, section_payload):
         menu["item_count"] = len(menu_items)
         menu["updated_at"] = now
 
+        capture(payload, menu_id, "edit")
         save_menu_store(payload)
         return get_menu(menu_id, payload=payload)
 
@@ -806,6 +815,12 @@ def record_menu_pdf_generated(menu_id, pdf_title, local_pdf_path, generated_by_m
             "created_at": now,
             "updated_at": now,
         }
+        from .menu_version_service import capture
+        from .storage_service import active_user_id
+        current = capture(payload, menu_id)
+        linked = current if not menu_revision or menu.get("revision") == menu_revision else next(
+            (r for r in reversed(payload["menu_history"]) if r["mid"] == menu_id and menu_revision in r["revisions"]), None)
+        log.update(history_key=linked and linked["key"], history_actor=active_user_id())
         payload["pdf_logs"].append(log)
         save_menu_store(payload)
         return log
@@ -910,6 +925,7 @@ def rename_menu_version(menu_id, name):
 
 
 def update_menu_fields(menu_id, menu_fields, restaurant_fields=None, section_payload=None):
+    from .menu_version_service import capture
     menu_fields = menu_fields if isinstance(menu_fields, dict) else {}
     restaurant_fields = restaurant_fields if isinstance(restaurant_fields, dict) else {}
     with MENU_STORE_LOCK:
@@ -918,6 +934,7 @@ def update_menu_fields(menu_id, menu_fields, restaurant_fields=None, section_pay
         if not menu:
             return {}
 
+        capture(payload, menu_id)
         for field in (
             "menu_title",
             "menu_subtitle",
@@ -938,5 +955,6 @@ def update_menu_fields(menu_id, menu_fields, restaurant_fields=None, section_pay
         if isinstance(section_payload, list):
             replace_menu_sections_and_items(payload, menu, section_payload)
 
+        capture(payload, menu_id, "edit")
         save_menu_store(payload)
         return get_menu(menu_id, payload=payload)

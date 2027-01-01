@@ -209,7 +209,7 @@ def first_page(detail):
     if not version:
         return None
     # One replaceable entry per menu, isolated by the active workspace. Serialize cold reads.
-    path = _cache_path(menu["id"])
+    path = _cache_path(detail.get("preview_cache_id") or menu["id"])
     with process_lock(path.with_suffix(".lock"), timeout_seconds=60):
         try:
             cached = json.loads(path.read_text(encoding="utf-8"))
@@ -234,7 +234,7 @@ def first_page(detail):
 
 def _proof(detail, version, document):
     """Called under this menu's file lock. Share one print across the thumbnail and viewer."""
-    path = _cache_path(detail["menu"]["id"])
+    path = _cache_path(detail.get("preview_cache_id") or detail["menu"]["id"])
     log = None
     if document:
         log = next((row for row in detail["pdf_logs"] if _export_id(row) == document), None)
@@ -262,7 +262,7 @@ def _proof(detail, version, document):
 def preview_document(detail, version, document):
     if not version or version != preview_version(detail["menu"], detail["pdf_logs"]):
         raise LookupError("Menu changed.")
-    path = _cache_path(detail["menu"]["id"])
+    path = _cache_path(detail.get("preview_cache_id") or detail["menu"]["id"])
     with process_lock(path.with_suffix(".lock"), timeout_seconds=60):
         content = _proof(detail, version, document)
         with _documents_lock:

@@ -470,8 +470,8 @@ def _project(before, selections, *, subset=None, offer_selection=False):
                 record.pop("shopping_preview_recipe", None)
             if key not in registered:
                 after["urls"].append(url)
-            excluded = {shopping_totals.identity(e["member"]) for e in plan.get("shopping_source_edits", {}).values()
-                        if e.get("recipe") == key and e.get("removed")}
+            from .recipe_shopping_sync import exclusions
+            excluded = {member for recipe_key, member in exclusions({key: record}, plan) if recipe_key == key}
             added.extend(n for n in names if not excluded or shopping_totals.identity(n) not in excluded)
         if direct:
             _sync_recipe_edits(plan, key, prior, record, action, old, added, standalone)

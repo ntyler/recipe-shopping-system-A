@@ -910,15 +910,46 @@
                                 <span data-email-phone-hint role="status" hidden></span>
                             </p>
                         </div>
-                        <button type="button" class="secondary" data-email-phone-setup aria-controls="phonePushSetup">
-                            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                 stroke-width="2" stroke-linecap="round" aria-hidden="true">
-                                <rect x="5" y="2" width="14" height="20" rx="3"/><path d="M11 18h2"/>
-                            </svg>
-                            Set up phone
-                        </button>
+                        <div class="summary-email-actions">
+                            <button type="button" class="secondary" data-email-phone-test aria-describedby="summaryEmailPhoneHelp"
+                                    {% if not current_user.notifications_enabled or not current_user.notification_topic %}disabled{% endif %}>
+                                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                     stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M22 2 7 17M22 2l-7 20-4-9-9-4Z"/>
+                                </svg>
+                                <span>Send test push</span>
+                            </button>
+                            <button type="button" class="secondary" data-mail-push-toggle
+                                    aria-expanded="false" aria-controls="summaryEmailPushHistory">
+                                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                     stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5M12 7v5l3 2"></path>
+                                </svg>
+                                Push history
+                            </button>
+                            <button type="button" class="secondary" data-email-phone-setup aria-controls="phonePushSetup">
+                                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                     stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                                    <rect x="5" y="2" width="14" height="20" rx="3"/><path d="M11 18h2"/>
+                                </svg>
+                                Set up phone
+                            </button>
+                        </div>
                     </div>
-                    <div class="summary-email-result" hidden>
+                    <div class="summary-email-result" data-phone-test-result hidden>
+                        <p role="status"></p>
+                        <details hidden>
+                            <summary>View sent push</summary>
+                            <div class="summary-email-copy">
+                                <strong data-push-test-title></strong>
+                                <p data-push-test-message></p>
+                            </div>
+                        </details>
+                    </div>
+                    {% with push_history=true %}
+                        {% include "sections/summary_email_history.html" %}
+                    {% endwith %}
+                    <div class="summary-email-result" data-email-test-result hidden>
                         <p data-summary-test-status role="status"></p>
                         <details hidden>
                             <summary>View sent email</summary>
@@ -928,7 +959,9 @@
                             </div>
                         </details>
                     </div>
-                    {% include "sections/summary_email_history.html" %}
+                    {% with push_history=false %}
+                        {% include "sections/summary_email_history.html" %}
+                    {% endwith %}
                 </div>
                 <div class="notification-inbox keep-reminder-timing">
                     <div>

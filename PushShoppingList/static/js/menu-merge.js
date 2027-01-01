@@ -50,7 +50,7 @@ window.createMenuMerge = function createMenuMerge(panel, panes, covers, ui) {
         direction.title = "From " + title(1-dest) + " to " + title(dest);
         get("name").value = (short(dest).slice(0,60) + " · Merged").slice(0,80);
         action.value = "copy";
-        action.querySelector('[value="update"]').disabled = !ui.result().editable[dest];
+        action.querySelector('[value="update"]').disabled = !ui.result().editable[dest] || ui.result().immutable?.[dest];
     }
     function sync(redraw) {
         repaint = redraw;
@@ -255,7 +255,9 @@ window.createMenuMerge = function createMenuMerge(panel, panes, covers, ui) {
         get("hint").textContent = update ? "A backup of the destination will appear in both libraries." :
             studio ? "Continue with an unsaved draft. Saving in Studio creates a new version." :
             "Both originals will stay in your library. The new version inherits the destination’s cookbook links.";
-        if (!ui.result().editable[destination()]) {
+        if (ui.result().immutable?.[destination()]) {
+            get("hint").textContent += " Historical snapshots are read-only.";
+        } else if (!ui.result().editable[destination()]) {
             get("hint").textContent += " This import has no Studio layout. The preview uses Classic and the PDF stays unchanged.";
         }
         confirmation("update",update,"Update " + short(destination()) + " and keep a backup.");
@@ -328,7 +330,7 @@ window.createMenuMerge = function createMenuMerge(panel, panes, covers, ui) {
         busy(true);
         try {
             const data = await post(body);
-            panel.dispatchEvent(new CustomEvent("menu-merged",{bubbles:true}));
+            panel.dispatchEvent(new CustomEvent("menu-merged",{bubbles:true,detail:data}));
             if (current !== request || !panel.open) return;
             saved = true;
             review.hidden = true;

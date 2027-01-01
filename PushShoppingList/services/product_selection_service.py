@@ -30,7 +30,7 @@ from PushShoppingList.services.food_rules_service import annotate_product_food_r
 from PushShoppingList.services.food_rules_service import shopping_rules as load_food_rules, term_matches
 from PushShoppingList.services.home_address_service import load_home_address
 from PushShoppingList.services.ingredient_option_service import ingredient_requirements
-from PushShoppingList.services.ingredient_option_service import resolve_prepared_requirements
+from PushShoppingList.services.ingredient_option_service import optional_shopping_line, resolve_prepared_requirements
 from PushShoppingList.services.item_state_service import load_item_state
 from PushShoppingList.services.item_state_service import save_item_store
 from PushShoppingList.services.job_runtime_context import model_value_for_env as job_model_value_for_env
@@ -452,6 +452,7 @@ def load_item_quantity_context(items=None, *, for_shopping=False, projection=Non
     def recipe_sources(recipe, meta, recipe_data, has_preview_snapshot, selections):
         quantity_sources = {}
         targets = []
+        optional = set()
         if has_preview_snapshot:
             resolved_ingredients = recipe_data.get("ingredients", [])
             requirements = []
@@ -469,6 +470,8 @@ def load_item_quantity_context(items=None, *, for_shopping=False, projection=Non
                 selected = resolution["selected_options"].get(requirement["id"])
                 option = next((o for o in requirement["options"] if o["id"] == selected), None)
                 if option:
+                    if optional_shopping_line(requirement, option):
+                        optional.add(len(targets))
                     targets.extend(dict(requirement=requirement["id"], option=selected, component=i)
                                    for i in range(len(option["items"])))
         has_choices = any(
@@ -488,7 +491,7 @@ def load_item_quantity_context(items=None, *, for_shopping=False, projection=Non
         if for_shopping:
             recipe_label = recipe_data.get("recipe_title") or meta.get("name") or recipe_label
 
-        recover = resolver(meta, requested, cart_names) if for_shopping else None
+        resolve_key = resolver(meta, requested, cart_names) if for_shopping else None
         for index, ingredient in enumerate(resolved_ingredients):
             if not isinstance(ingredient, dict):
                 continue
@@ -505,8 +508,7 @@ def load_item_quantity_context(items=None, *, for_shopping=False, projection=Non
             if not name:
                 continue
 
-            restored_key = recover(ingredient) if recover else None
-            item_key = restored_key or normalize_item_key(name)
+            item_key, recovered = resolve_key(ingredient) if resolve_key else (normalize_item_key(name), False)
             purchase_mapping = purchase_mapping_for_recipe_ingredient(ingredient, item_state=item_state)
             purchase_group_key = purchase_mapping["purchase_group_key"]
             if item_keys and item_key not in item_keys:
@@ -556,7 +558,7 @@ def load_item_quantity_context(items=None, *, for_shopping=False, projection=Non
                 quantity_sources[purchase_group_key][-1]["direct"] = True
             if for_shopping:
                 source = quantity_sources[purchase_group_key][-1]
-                if restored_key or recipe_data.get("_shopping_fallback"):
+                if recovered or recipe_data.get("_shopping_fallback"):
                     source["recovered"] = "Saved ingredient" if recipe_data.get("_shopping_fallback") else "Shopping name"
                 master_id = ingredient.get("ingredient_id") or ingredient.get("master_ingredient_id")
                 if master_id:
@@ -568,6 +570,8 @@ def load_item_quantity_context(items=None, *, for_shopping=False, projection=Non
                     source["ref"] = (normalize_recipe_url_key(source["url"]), index)
                     if index < len(targets):
                         source["editor"] = targets[index]
+                        if index in optional and not recipe_data.get("_shopping_fallback"):
+                            source["optional"] = True
                     elif has_preview_snapshot:
                         source["snapshot"] = True
                 if structured:

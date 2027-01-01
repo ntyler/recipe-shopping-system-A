@@ -220,7 +220,12 @@ def handle(viewer, body):
         return shopping_unit_cleanup.handle(viewer, body, rows)
     if body.get("action") == "review":
         # Restoring a dock never requests suggestions or modifies the active list.
-        return {"rows": [_public(row) for row in _rows(list_id, plans.load_shopping_plans()).values()]}
+        from .shopping_quantity_audit import grouped_rows
+        rows, _ = grouped_rows(list_id)
+        return {"rows": [_public(row) for row in rows.values()]}
+    if body.get("action") == "quick_review" or (body.get("action") == "deep_suggest" and body.get("verify") is True):
+        from .shopping_quantity_audit import check_batch
+        return check_batch(viewer, list_id, body)
     if body.get("action") in ("locate", "correct"):
         from .shopping_recipe_correction import handle_source
         rows = _rows(list_id, plans.load_shopping_plans(), only=str(body.get("id")))

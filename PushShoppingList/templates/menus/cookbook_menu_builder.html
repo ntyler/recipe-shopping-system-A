@@ -7,6 +7,7 @@
 {% set app_search_id = "cookbookMenuBuilderGlobalSearch" %}
 {% set app_content_class = "studio-workspace app-layout-wide-workspace" %}
 {% block app_styles %}
+    <link rel="stylesheet" href="{{ url_for('static',filename='css/menu-library.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/menu-studio.css', v=versions['css/menu-studio.css']) }}">
     <link id="msPaperStyle" rel="stylesheet" href="{{ url_for('static', filename='css/menu-paper.css', v=versions['css/menu-paper.css']) }}">
 {% endblock %}
@@ -101,6 +102,7 @@
             <span class="ms-divider"></span><strong id="msName"></strong>
             <button type="button" id="msDimensions" title="Change paper size" aria-label="Change paper size">8.5 × 11 in</button>
             <div class="ms-actions">
+                <button type="button" id="msHistory" hidden aria-label="Version history" title="Version history">History</button>
                 <button class="ms-plain" id="msUndo" title="Undo" aria-label="Undo">{{ icon('undo') }}</button>
                 <button class="ms-plain" id="msRedo" title="Redo" aria-label="Redo">{{ icon('redo') }}</button>
                 <span class="ms-divider"></span>
@@ -290,8 +292,19 @@
     <script id="msData" type="application/json">{{ studio_data|tojson }}</script>
     {% endif %}
 </div>
+{% if book %}
+    {% import "includes/app_shell_macros.html" as icons %}
+    {% set prefix = "msTimeline" %}
+    <div class="ml" id="msTimelineRoot" hidden>
+        {% include "menus/menu_viewer.html" %}
+        {% include "menus/version_timeline.html" %}
+    </div>
+{% endif %}
 {% endblock %}
 {% block app_scripts %}
+    {% for asset in ['js/menu-merge.js','js/menu-comparison.js','js/menu-viewer.js','js/menu-timeline.js'] %}
+    <script src="{{ url_for('static',filename=asset) }}"></script>
+    {% endfor %}
     {% for asset in ['js/menu-paper.js','js/menu-studio.js'] %}
     <script src="{{ url_for('static', filename=asset, v=versions[asset]) }}"></script>
     {% endfor %}

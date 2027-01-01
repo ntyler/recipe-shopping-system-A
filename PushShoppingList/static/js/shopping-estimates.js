@@ -22,7 +22,7 @@
     // Review every contribution, including unopened pages and pending rows.
     const reviewRow = r => ({
         name:r.display_name || r.name,hint:r.review_hint,combined:r.combined_quantity,master_ids:r.master_ids,recipe_images:r.recipe_images,id:r.quantity_id,
-        version:r.quantity_version,primary:r.primary,calculated:r.calculated,totals:r.totals,
+        version:r.quantity_version,group:r.quantity_group,primary:r.primary,calculated:r.calculated,totals:r.totals,
         combination:r.combination,missingDemand:r.missing_demand,sources:r.sources || []
     });
     const rowsOf = root => root.shoppingRows ? root.shoppingRows.filter(r=>r.quantity_version).map(reviewRow)
@@ -72,7 +72,7 @@
         remember();
         const {draft,opener,origin,list}=session;
         if (discard) {
-            draft.choices={};draft.proposals={};draft.reasons={};draft.scope='all';draft.lines={};draft.suggested=false;
+            draft.choices={};draft.proposals={};draft.reasons={};draft.checks={};delete draft.audit;draft.entire=false;draft.scope='all';draft.lines={};draft.suggested=false;
         }
         delete draft.target;
         delete cache.active;
@@ -334,11 +334,11 @@
                 </button>
                 <button type="button" class="st-issue ${warning?'st-attention':'st-info-text'}" aria-controls="${id}">
                     ${icon(warning?'alert':'info')}<span>${mode==='bulk' && !unresolved(row)?(recheckable(row)?'Saved · ':'')+esc(primary.display):sourceSummary(row,flagged)}</span></button>
-                <span class="st-selection" hidden></span>
+                <span class="st-result" hidden></span><span class="st-selection" hidden></span>
             </div>
             <div class="st-body" id="${id}" ${index===0?'':'hidden'}>
             ${mode==='bulk'?'<p class="st-list-scope">Changes here apply to this list only.</p>':''}
-            ${mode==='bulk'?'<p class="st-review-reason" hidden></p>'+cleanupOptions(row):''}
+            ${mode==='bulk'?'<p class="st-verdict" hidden></p><p class="st-review-reason" hidden></p>'+cleanupOptions(row):''}
             ${window.IngredientLinks?.markup(row.name,row,'link') || ''}
             ${breakdownList(row,groups,id)}
             ${mode==='bulk' && !row.totals.length?'':basis(row,groups)}
@@ -806,8 +806,12 @@
                 <button type="button" data-filter="needs">Needs attention</button>
                 <button type="button" data-filter="resolved">Resolved</button></div>
                 <select data-review-scope aria-label="Filter review results" hidden></select>
-                <div class="st-options st-review-actions">${trigger('suggest','AI suggestions')}${trigger('deep','Deep AI review','hidden')}</div>
-                <p data-deep-hint hidden>AI suggestions check recipe amounts, directions and servings, then review remaining items in batches. AI calls use your allowance and may retry once. Only selected totals are saved.</p>
+                <label class="st-entire"><input type="checkbox" data-entire> <span>Review entire shopping list</span></label>
+                <div class="st-options st-review-actions">${trigger('quick','Quick review')}${trigger('deep','Deep AI review')}</div>
+                <p data-deep-hint></p>
+                <details class="st-usage" hidden><summary></summary><div></div></details>
+                ${trigger('flag','Next discrepancy','hidden')}${trigger('another','New review','hidden')}
+                <div class="st-interpret" hidden>${trigger('suggest','AI suggestions','title="Interpret missing ingredient units and quantities with AI"')}<span>Interpret missing units with AI</span></div>
                 <div class="st-options" data-bulk-options hidden>${trigger('select-suggestions','Select suggestions')}
                 ${trigger('deselect','Deselect estimates')}</div>`:''}
             ${clear?'<p>Restore the calculated amount for this item.</p>':''}
@@ -823,6 +827,12 @@
         const {draft,mode}=s;
         draft.lines??={};
         draft.reasons??={};
+        draft.checks??={};
+        const changedChecks=Object.entries(draft.checks).some(([id,c])=>!rows.some(r=>r.id===id && r.version===c.version));
+        if (changedChecks) {
+            draft.checks={};
+            delete draft.audit;
+        }
         for (const [id,p] of Object.entries(draft.proposals)) {
             if (!p.primary?.confidence || p.expires<=Date.now()) {
                 delete draft.proposals[id];
@@ -835,7 +845,7 @@
         s.rows=rows;
         // A correction usually changes one group. Keep the other recipe links,
         // disclosures, input controls and the panel scroll container mounted.
-        const reuse=bulk && previous!==rows && rows.length && previous.length===rows.length &&
+        const reuse=bulk && !changedChecks && previous!==rows && rows.length && previous.length===rows.length &&
             rows.every((row,i)=>row.id===previous[i].id) &&
             dialog.querySelectorAll('section[data-edit-id]').length===rows.length;
         if (reuse) {
@@ -871,7 +881,10 @@
                 title.textContent='Unsaved changes';
                 title.hidden=false;
             }
-            if (bulk) showReason(el,row,draft);
+            if (bulk) {
+                showReason(el,row,draft);
+                drawCheck(s,row,el);
+            }
             if (bulk && draft.proposals[row.id]) {
                 el.querySelector('.st-offer').outerHTML=offer(proposal.primary);
                 if (proposal.primary.entry) el.querySelector('[data-unit-amount]').value=proposal.primary.entry;
@@ -897,7 +910,7 @@
             dialog.querySelector('button[type=submit]').hidden=true;
             dialog.querySelector('#st-title').textContent='Shopping quantity';
         }
-        if (bulk && draft.suggested && rows.some(unresolved) && !rows.some(r=>draft.proposals[r.id]||draft.reasons[r.id]) && draft.filter!=='resolved') {
+        if (bulk && !draft.audit && draft.suggested && rows.some(unresolved) && !rows.some(r=>draft.proposals[r.id]||draft.reasons[r.id]) && draft.filter!=='resolved') {
             dialog.querySelector('[role=status]').insertAdjacentHTML('afterend',trigger('retry','Retry suggestions'));
         }
         if (changed) message('Some quantities changed. Check those totals again before applying.');
@@ -907,9 +920,82 @@
             reviewTools(s);
         }
     }
-    function remaining(s,recheck=false) {
-        return s.rows.filter(r=>(recheck?recheckable(r):unresolved(r)) && !s.draft.proposals[r.id] && !s.draft.choices[r.id] && !s.draft.lines[r.id] &&
-            (!s.draft.reasons[r.id] || ['quick','interrupted','omitted','rejected','duplicate','skipped'].includes(s.draft.reasons[r.id].kind)));
+    const auditLabels={verified:'AI-verified',estimated:'AI-estimated',calculated:'Calculated',
+        manual:'Manual total',local_review:'Needs review',difference:'AI discrepancy',unsure:'AI uncertain'};
+    function purchaseRows(s) {
+        return s.rows.filter(r=>!r.group || r.group[0]===r.id);
+    }
+    function reviewQueue(s,paid) {
+        const d=s.draft;
+        const list=d.entire?purchaseRows(s):s.rows.filter(r=>
+            (d.filter==='resolved'?recheckable(r):unresolved(r)) && !d.choices[r.id] && !d.lines[r.id]);
+        return list.filter(r=>{
+            const result=d.checks?.[r.id];
+            if (d.newReview) return true;
+            if (!d.entire && !result && d.proposals[r.id]) return false;
+            return !result || (paid && !result.paid) || (d.entire && (!d.audit?.entire || result.run!==d.audit?.id));
+        });
+    }
+    function drawCheck(s,row,el) {
+        const check=s.draft.checks?.[row.id];
+        const tag=el.querySelector('.st-result');
+        const detail=el.querySelector('.st-verdict');
+        if (!tag) return;
+        tag.hidden=detail.hidden=!check;
+        if (!check) return;
+        tag.dataset.kind=check.kind;
+        tag.textContent=auditLabels[check.kind]+(check.combined?' · combined':'');
+        const line=check.combined?'Combined '+check.combined+' · '+check.target+' — ':'';
+        detail.textContent=line+check.reason+(row.primary.status==='manual'?' Manual total protected.':'');
+    }
+    function flags(s) {
+        return s.rows.filter(r=>{
+            const check=s.draft.checks?.[r.id];
+            return check?.run===s.draft.audit?.id && check?.kind==='difference' && check.members[0]===r.id;
+        });
+    }
+    function drawReceipt(s) {
+        const a=s.draft.audit;
+        const receipt=dialog.querySelector('.st-usage');
+        const next=dialog.querySelector('[data-edit=flag]');
+        next.hidden=true;
+        receipt.hidden=!a;
+        if (!a) return;
+        const counts={};
+        for (const [id,r] of Object.entries(s.draft.checks)) {
+            if (r.run===a.id && r.members[0]===id) counts[r.kind]=(counts[r.kind]||0)+1;
+        }
+        const done=Object.values(counts).reduce((n,x)=>n+x,0);
+        const title=(a.paid?'Deep AI':'Quick')+' · '+done+' of '+a.total+' checked';
+        const issues=counts.difference||0;
+        receipt.querySelector('summary').textContent=title+' · '+issues+' discrepanc'+(issues===1?'y':'ies');
+        const details=receipt.querySelector('div');
+        const cost=a.cost===null?'Price unavailable':'$'+a.cost.toFixed(4);
+        const labels=Object.entries(counts).map(([k,n])=>n+' '+auditLabels[k].toLowerCase()).join(' · ');
+        const usage=a.requests===a.records?a.tokens.toLocaleString()+' tokens · '+cost:
+            a.tokens.toLocaleString()+' recorded tokens · usage incomplete';
+        details.textContent=[labels,a.sent+' sent to AI · '+a.requests+' API request'+(a.requests===1?'':'s'),
+            a.paid?usage:'Free · 0 tokens',a.models.join(', '),a.interrupted?'A batch was interrupted. Usage may be incomplete.':'',
+            'Saved totals unchanged.'].filter(Boolean).join('\n');
+        next.hidden=!issues || !!s.busy;
+        next.textContent='Next discrepancy ('+issues+')';
+    }
+    function nextFlag(s) {
+        const found=flags(s);
+        if (!found.length) return;
+        remember();
+        const row=found[(found.findIndex(r=>r.id===s.draft.open)+1)%found.length];
+        s.draft.open=row.id;
+        s.draft.scope='all';
+        filterRows(s,unresolved(row)?'needs':'resolved',true);
+        reviewTools(s);
+        remember();
+    }
+    function mergeUsage(a,u) {
+        if (!u) return;
+        for (const k of ['sent','requests','tokens','records']) a[k]+=u[k];
+        a.cost=a.cost===null || u.cost===null?null:a.cost+u.cost;
+        a.models=[...new Set([...a.models,...u.models])];
     }
     function bulkEligible(draft,id) {
         const p=draft.proposals[id];
@@ -918,18 +1004,32 @@
     function reviewTools(s) {
         if (s.mode!=='bulk' || s.units || session!==s) return;
         const deep=dialog.querySelector('[data-edit=deep]');
+        const quick=dialog.querySelector('[data-edit=quick]');
+        const all=dialog.querySelector('[data-entire]');
         const recheck=s.draft.filter==='resolved';
-        const count=remaining(s,recheck).length;
-        deep.hidden=!s.deep && !count;
+        const entire=s.draft.entire===true;
+        const groups=purchaseRows(s);
+        all.checked=entire;
+        all.disabled=s.busy || !groups.length;
+        all.nextElementSibling.textContent='Review entire shopping list ('+groups.length+')';
+        const count=reviewQueue(s,true).length;
+        const free=reviewQueue(s,false).length;
         const suggest=dialog.querySelector('[data-edit=suggest]');
-        suggest.hidden=deep.hidden || s.deep || s.draft.suggested || recheck;
+        suggest.parentElement.hidden=entire || s.deep || s.draft.suggested || recheck || !count;
         suggest.disabled=s.busy;
+        deep.hidden=!!s.quick || (!s.deep && !count);
         deep.disabled=s.busy && !s.deep;
         deep.textContent=s.deep?'Stop AI review':'Deep AI review ('+count+')';
+        quick.hidden=!!s.deep || (!s.quick && !free) || (s.busy && !s.quick);
+        quick.disabled=s.busy && !s.quick;
+        quick.textContent=s.quick?'Stop quick review':'Quick review';
+        dialog.querySelector('[data-edit=another]').hidden=s.busy || !s.draft.audit || !deep.hidden || !quick.hidden ||
+            (!entire && !s.rows.some(recheck?recheckable:unresolved));
         const hint=dialog.querySelector('[data-deep-hint]');
-        hint.dataset.normal??=hint.textContent;
-        hint.textContent=recheck?'Recheck accepted estimates only. Manual totals stay unchanged. AI calls use your allowance.':hint.dataset.normal;
-        hint.hidden=deep.hidden || s.deep || (!recheck && s.draft.suggested);
+        const scope=entire?'Checks exact and manual totals by ingredient. Extra amounts are combined.':recheck?'Recheck accepted estimates only.':'Review unresolved amounts.';
+        hint.textContent=scope+' Quick is free. Deep uses AI allowance. Nothing saves automatically.';
+        hint.hidden=!!s.deep || !!s.quick || (deep.hidden && quick.hidden);
+        drawReceipt(s);
         dialog.querySelector('[data-review-scope]').disabled=s.busy;
         const proposals=s.rows.filter(r=>unresolved(r) && s.draft.proposals[r.id] && matchesReview(r,s.draft));
         const available=proposals.filter(r=>bulkEligible(s.draft,r.id) && !s.draft.choices[r.id] && !s.draft.lines[r.id]).length;
@@ -1031,86 +1131,102 @@
         return count?count+' suggested · '+(pending.length-count)+' without suggestions':
             'No reliable suggestions. Set any totals you know.';
     }
-    async function deepReview(s,requested=null) {
-        if (s.deep) return s.controller.abort();
+    async function runReview(s,paid,requested=null) {
+        if (s.deep || s.quick) return s.controller.abort();
         if (s.busy || s.saving || s.restoring) return;
         remember();
-        const recheck=!requested && s.draft.filter==='resolved';
-        const queue=remaining(s,recheck).filter(r=>!requested || requested.has(r.id));
+        const d=s.draft;
+        const entire=!!d.entire && !requested;
+        const recheck=!entire && !requested && d.filter==='resolved';
+        const queue=reviewQueue(s,paid).filter(r=>!requested || requested.has(r.id));
         if (!queue.length) return;
-        s.draft.scope='all';
-        if (recheck) s.draft.open=queue[0].id;
-        filterRows(s,recheck?'resolved':'needs',recheck);
-        const progress=()=>{
-            if (!recheck) return suggestionStatus(s);
-            const count=queue.filter(r=>s.draft.proposals[r.id]).length;
-            return count+' of '+queue.length+' suggestions ready · Saved totals unchanged';
-        };
+        const byId=new Map(s.rows.map(r=>[r.id,r]));
+        const group=r=>entire && r.group?r.group:[r.id];
+        const scope=entire?'entire':recheck?'resolved':'needs';
+        const retry=!d.newReview && d.audit?.pending && d.audit.paid===paid && d.audit.scope===scope;
+        if (!retry) d.audit={id:crypto.randomUUID?.() || String(Date.now()),paid,entire,scope,total:queue.length,
+            sent:0,requests:0,records:0,tokens:0,cost:0,models:[],pending:true};
+        d.newReview=false;
+        const a=d.audit;
         const controller=s.controller=new AbortController();
-        const current=()=>session===s && !s.units && s.controller===controller;
-        s.deep=s.busy=true;
+        const current=()=>session===s && s.controller===controller && !s.units;
+        s.deep=paid;
+        s.quick=!paid;
+        s.busy=true;
+        d.scope='all';
+        if (recheck) d.open=queue[0].id;
+        filterRows(s,d.filter,recheck);
         message('');
-        dialog.querySelector('[type=submit]').disabled=true;
+        status('Checking saved quantities…');
         reviewTools(s);
-        let checked=0;
         try {
-            while (checked<queue.length) {
-                status('AI review · '+checked+' of '+queue.length+' checked');
-                const batch=queue.slice(checked,checked+deepBatchSize);
-                const versions=Object.fromEntries(batch.map(r=>[r.id,r.version]));
-                const timer=setTimeout(()=>controller.abort('timeout'),90000);
+            for (let index=0;index<queue.length;index+=deepBatchSize) {
+                const batch=queue.slice(index,index+deepBatchSize);
+                const versions=Object.fromEntries(batch.flatMap(group).map(id=>[id,byId.get(id)?.version]));
+                const groups=entire?Object.fromEntries(batch.map(r=>[r.id,group(r)])):undefined;
+                const timer=setTimeout(()=>controller.abort('timeout'),120000);
                 let data;
                 try {
-                    data=await api({action:'deep_suggest',list:s.list,versions,...(recheck?{recheck:true}:{})},controller.signal);
+                    data=await api({action:paid?'deep_suggest':'quick_review',verify:paid,entire,groups,
+                        review_id:a.id,list:s.list,versions},controller.signal);
                 } finally {clearTimeout(timer);}
                 if (!current()) return;
+                mergeUsage(a,data.usage);
                 remember();
                 for (const row of batch) {
-                    const proposal=data.proposals?.[row.id];
-                    const el=sectionFor(row.id);
-                    // Don't overwrite a manual choice, a skip, or a recipe correction
-                    // made while the provider was working on this batch.
-                    if (!el || el.dataset.choice || s.draft.lines[row.id] ||
-                        !s.rows.some(r=>r.id===row.id && r.version===row.version)) continue;
-                    if (!proposal) {
-                        captureReason(s,row,data.reasons?.[row.id] || {kind:data.warning?'interrupted':'omitted',
-                            reason:data.warning||'AI returned no estimate. Check the item or enter a total.'});
-                        continue;
+                    const check=data.checks?.[row.id];
+                    if (!check) continue;
+                    for (const id of group(row)) {
+                        const r=byId.get(id);
+                        const el=sectionFor(id);
+                        if (!el || !r || r.version!==versions[id]) continue;
+                        d.checks[id]={...check,paid,run:a.id,version:r.version};
+                        drawCheck(s,r,el);
+                        // A flag is read-only. Never turn it into a selectable change.
+                        if (el.dataset.choice || d.lines[id] || d.choices[id]) continue;
+                        const proposal=data.proposals?.[id];
+                        delete d.reasons[id];
+                        delete d.proposals[id];
+                        el.querySelector('.st-review-reason').hidden=true;
+                        el.querySelector('.st-offer').outerHTML=offer(proposal?.primary);
+                        if (proposal) {
+                            d.proposals[id]=draftProposal(proposal,r);
+                            el.querySelector('[data-unit-amount]').value=proposal.primary.entry||'';
+                        } else if (data.reasons?.[id]) captureReason(s,r,data.reasons[id]);
+                        selection(el);
                     }
-                    delete s.draft.reasons[row.id];
-                    s.draft.proposals[row.id]=draftProposal(proposal,row);
-                    el.querySelector('.st-review-reason').hidden=true;
-                    el.querySelector('.st-offer').outerHTML=offer(proposal.primary);
-                    el.querySelector('[data-unit-amount]').value=proposal.primary.entry;
-                    selection(el);
                 }
-                if (!recheck) s.draft.suggested=true;
+                if (!recheck && !entire) d.suggested=true;
+                drawReceipt(s);
                 persist();
                 if (data.warning) {
                     message(data.warning);
                     break;
                 }
-                checked+=batch.length;
+                if (batch.some(r=>!data.checks?.[r.id])) throw Error('Incomplete review');
+                if (index+batch.length>=queue.length) a.pending=false;
             }
-            status(progress());
+            status(a.pending?'Review paused. Completed results kept.':entire || recheck?
+                'Saved totals unchanged.':suggestionStatus(s));
         } catch(error) {
             if (!current()) return;
-            status(progress());
-            if (!error.code && (!controller.signal.aborted || controller.signal.reason==='timeout')) {
-                for (const row of queue.slice(checked,checked+deepBatchSize)) {
-                    captureReason(s,row,{kind:'interrupted',reason:'This batch did not finish. Run Deep AI review to retry.'});
-                }
-            }
+            a.interrupted=true;
             if (controller.signal.aborted) {
-                message(controller.signal.reason==='timeout'?'AI review timed out. Retry the remaining items.':
-                    'Review stopped. Completed suggestions are still available.');
-            } else message(error.code?error.message:'AI review interrupted. Enter amounts or retry the remaining items.',error.code===409 && 'refresh');
+                message(controller.signal.reason==='timeout'?'Review timed out. Retry the remaining items.':
+                    'Review stopped. Completed results are still available.');
+            } else message(error.code?error.message:'Review interrupted. Retry the remaining items.',error.code===409 && 'refresh');
+            status('');
         } finally {
-            if (s.controller===controller) s.deep=s.busy=false;
+            if (s.controller===controller) s.deep=s.quick=s.busy=false;
             if (current()) {
-                filterRows(s,s.draft.filter);
-                remember();
+                filterRows(s,d.filter);
                 reviewTools(s);
+                remember();
+                if (!a.pending && !requested) {
+                    const receipt=dialog.querySelector('.st-usage');
+                    receipt.open=true;
+                    receipt.scrollIntoView({block:'nearest'});
+                }
             }
         }
     }
@@ -1201,7 +1317,7 @@
                 reviewTools(s);
             }
         }
-        if (followup && session===s && !s.units) await deepReview(s,followup);
+        if (followup && session===s && !s.units) await runReview(s,true,followup);
     }
     function mark(target,label) {
         dialog.querySelectorAll('[data-editing]').forEach(node=>node.removeAttribute('data-editing'));
@@ -1347,8 +1463,23 @@
     document.addEventListener('submit',event=>{
         if (event.target.matches('[data-firebase-sign-out-form]')) window.shoppingReview.reset();
     },true);
-    document.addEventListener('click',event=>{
+    document.addEventListener('click',async event=>{
         if (event.target.closest('[href*="/logout"],[data-sign-out]')) window.shoppingReview.reset();
+        const skip=event.target.closest('[data-st-list="current"] [data-skip-optional]');
+        if (skip) {
+            if (session) return resume();
+            skip.disabled=true;
+            try {
+                const saved=await api({...JSON.parse(skip.dataset.skipOptional),list:'current',action:'review_sources'},
+                    AbortSignal.timeout(60000));
+                await window.shoppingWorkspace.selectionSaved(saved);
+            } catch(error) {
+                window.shoppingWorkspace.selectionMessage(error.message);
+            } finally {
+                skip.disabled=false;
+            }
+            return;
+        }
         const opener=event.target.closest('[data-st-list] [data-estimate]');
         if (!opener) return;
         if (session) return resume();
@@ -1449,7 +1580,13 @@
         if (action==='suggest') return request(session,'suggest');
         if (action==='back'||action==='cancel'||action==='close') close(action!=='close',action==='cancel');
         else if (action==='units') openUnits(session);
-        else if (action==='deep') deepReview(session);
+        else if (action==='deep' || action==='quick') runReview(session,action==='deep');
+        else if (action==='flag') nextFlag(session);
+        else if (action==='another') {
+            session.draft.newReview=true;
+            reviewTools(session);
+            remember();
+        }
         else if (action==='select-suggestions'||action==='deselect') selectSuggestions(session,action==='select-suggestions');
         else if (action==='retry') request(session,'retry');
         else if (action==='refresh') reload(session,session.refreshSaved);
@@ -1470,6 +1607,12 @@
         }
     });
     dialog.addEventListener('change',event=>{
+        if (event.target.matches('[data-entire]') && session && !session.units) {
+            session.draft.entire=event.target.checked;
+            remember();
+            reviewTools(session);
+            return;
+        }
         if (!event.target.matches('[data-review-scope]') || !session || session.units) return;
         remember();
         session.draft.scope=event.target.value;
@@ -1479,7 +1622,7 @@
         remember();
     });
     dialog.addEventListener('input',event=>{
-        if (session?.units || event.target.matches('[data-review-scope],[data-replacement]')) return;
+        if (session?.units || event.target.matches('[data-entire],[data-review-scope],[data-replacement]')) return;
         event.target.removeAttribute('aria-invalid');
         const line=event.target.closest('[data-line]');
         if (line) return lineChanged(line);

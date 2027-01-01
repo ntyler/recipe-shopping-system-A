@@ -24,12 +24,27 @@
                 <option value="name">Name A–Z</option>
             </select>
         </div>
+        <div class="ml-export-selection" hidden>
+            <label><input type="checkbox" data-select-exports><span>Select all</span></label>
+            <span role="status" data-selected-count></span>
+            <button type="button" data-clear-selection hidden>Clear selection</button>
+            <div class="ml-export-actions">
+                <button type="button" class="ml-main" data-download-selected="{{ url_for('static', filename='js/menu-export-zip.js') }}" disabled>
+                    {{ icons.svg_icon("download") }} Download ZIP
+                </button>
+                <button type="button" data-delete-selected aria-haspopup="dialog" disabled>
+                    {{ icons.svg_icon("trash") }} Delete selected
+                </button>
+            </div>
+            <span role="status" data-zip-status></span>
+        </div>
     </div>
     <div class="ml-line ml-sub"><strong role="status"></strong><button hidden type="button" data-clear>Clear filters</button></div>
     <div class="ml-books menu-stream" aria-busy="true"></div>
     <div class="ml-message" role="status"><p>Loading exported PDFs…</p><button type="button" hidden>Try again</button></div>
     <template class="ml-template">
         <article class="ml-card">
+            <label class="ml-export-check" hidden><input type="checkbox" autocomplete="off"></label>
             <a class="ml-link" target="_blank" rel="noopener noreferrer">
                 <div class="ml-cover">{{ icons.svg_icon("document") }}</div>
                 <div class="ml-info">
@@ -56,12 +71,9 @@
             <h3 id="deletePdfTitle">Permanently delete this PDF?</h3>
             <button type="button" data-close aria-label="Close">{{ icons.svg_icon("x") }}</button>
         </div>
-        <div id="deletePdfTarget">
-            <strong></strong>
-            <span></span>
-            <small></small>
-        </div>
-        <p id="deletePdfWarning">This PDF and its history entries will be deleted. <span hidden>The uploaded copy will also be deleted unless it’s shared.</span> The menu, other exports and your downloaded copies will stay. This can’t be undone.</p>
+        <ul id="deletePdfTarget"></ul>
+        <p id="deletePdfWarning"></p>
+        <p role="status" data-delete-progress hidden></p>
         <p role="alert" hidden></p>
         <div class="ml-links">
             <button type="button" class="ml-danger">Delete PDF permanently</button>

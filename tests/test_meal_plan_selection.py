@@ -173,6 +173,14 @@ def test_inferred_badges_for_prep_outside_meal_week_and_undated_batches(planner,
     assert prep["unscheduled_prep_batches"][0]["ai_inferred"]
 
 
+def test_create_meal_plan_card(planner, rules_app):
+    cookie = planner.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).with_name("browser") / "planner_create.cjs"
+    result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})",
+                         {"name": cookie.key, "value": cookie.value}, timeout=300)
+    assert result["errors"] == []
+
+
 def test_browser(planner, rules_app):
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"

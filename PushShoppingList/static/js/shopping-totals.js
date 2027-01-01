@@ -100,7 +100,7 @@
         return `<a href="/recipe/edit?${esc(target)}#recipe-preview"${attrs}>${label}</a>`;
     }
     function sourceNotes(source) {
-        return [source.addition?.notes,source.size,source.package_size,source.preparation,source.variant,
+        return [source.optional && 'Optional',source.addition?.notes,source.size,source.package_size,source.preparation,source.variant,
             source.purchase && 'Buy as '+source.purchase].filter(Boolean).join(' · ');
     }
     function previousRecipes(refs) {
@@ -148,7 +148,7 @@
     function recipeEntry(row,source,index) {
         const target=source.url && source.kind!=='manual' && source.kind!=='recipe_extra' ?
             {id:row.quantity_id,version:row.quantity_version,source:index,origin:source.editor || null,
-                ingredient:source.ingredient,snapshot:source.snapshot} : null;
+                ingredient:source.ingredient,snapshot:source.snapshot,...source.native_target} : null;
         return {source,name:row.display_name || row.name,key:row.pantry?.key,target};
     }
     function recipeControl(source, name, group, target) {
@@ -195,10 +195,19 @@
         const missing=list==='current' && row.sources?.some(unlinked) && !related;
         const quantity=matches ? (matches===1?'1 recipe match':matches+' recipe matches') :
             pantry?.buy ? (pantry.amount==='0'?'Enough in pantry':'Buy '+pantry.buy)+', need '+pantry.need : display;
-        const label = [row.display_name || row.name,state,quantity,'quantity details'].filter(Boolean).join(', ');
+        const rice=row.primary?.rice_purchase;
+        // Pantry returns a buy label even when nothing was deducted. Never
+        // present the full dry equivalent as the remaining amount to buy.
+        const fullRice=rice && (!pantry?.buy || (pantry.amount && pantry.amount===pantry.required));
+        const optional=row.sources?.some(s=>s.optional);
+        const hint=optional ? (row.sources.every(s=>s.optional)?'Optional':'Includes optional') :
+            fullRice ? '≈ '+rice.dry+' dry' : '';
+        const label = [row.display_name || row.name,state,quantity,rice && 'cooked',hint,'quantity details'].filter(Boolean).join(', ');
         const indicator=pantry?.amount==='0'?'✓ Enough':pantry?.buy;
+        const shown=fullRice ? rice.cooked+' cooked' :
+            rice && indicator && pantry.amount!=='0' ? indicator+' cooked' : indicator||display;
         const amounts = related ? `<span class="st-lines"><b>${quantity}</b></span>` :
-            `${pantry?.buy && pantry.amount!=='0'?'<small class="pb-buy">Buy</small>':''}<span class="st-lines">${status==='review'?warning:''}<b>${esc(missing && status==='review'?'Review source':indicator||display)}</b>${status==='partial'?warning:''}</span>`;
+            `${pantry?.buy && pantry.amount!=='0'?'<small class="pb-buy">Buy</small>':''}<span class="st-lines">${status==='review'?warning:''}<b>${esc(missing && status==='review'?'Review source':shown)}${hint?`<small class="st-buy-hint">${esc(hint)}</small>`:''}</b>${status==='partial'?warning:''}</span>`;
         const caption=related ? '' : window.PantryShopping?.caption(pantry)||'';
         if (!row.sources?.length && !totals.length && !explanation) return {amount:amounts, details:caption};
         const approved = status==='accepted' || status==='manual';
@@ -237,7 +246,8 @@
         const historyReview = earlier ? `<div class="st-unlinked">${earlier}
             <button type="button" class="st-recipe-amount" data-shop="repair-links"
                 data-group="${esc(row.pantry?.key)}" aria-label="Review source for ${esc(row.name)}">Review source</button></div>` : '';
-        const actions = section+tools;
+        const riceNote=rice ? `<div class="st-basis">${esc(rice.explanation)}${references(rice)}</div>` : '';
+        const actions = section+tools+riceNote;
         const details = caption+`<div class="st-sources" ${open?'':'hidden'}>${related?'':actions}${subtotals}${reason}${calculated}<ul>${entries.map(({source,name,key,target})=>{
             if (unlinked(source)) {
                 const member=source.ingredient || name;
@@ -270,7 +280,10 @@
                     aria-label="Move ${esc(source.ingredient || name)} from ${esc(source.label)} to another recipe">Move</button>
                 <button type="button" class="st-unlink" data-shop="unlink-recipe"
                     aria-label="Unlink ${esc(source.ingredient || name)} from ${esc(source.label)}">Unlink</button></span>` : '';
-            return `<li data-pick-ref="${esc(sourceKey)}"><span>${link}${source.recovered?'<small>Recipe link restored</small>':''}${editAddition}${original?`<small>${esc(source.ingredient)}</small>`:''}${unlink}</span>
+            const skip = source.optional && !related && list==='current' && target?.id && target.version ?
+                `<button type="button" class="st-recipe-amount" data-skip-optional="${esc(JSON.stringify({id:target.id,version:target.version,skip_optional:target.source}))}"
+                    aria-label="Skip optional ${esc(source.ingredient)} from ${esc(source.label)} on this list">Skip on this list</button>` : '';
+            return `<li data-pick-ref="${esc(sourceKey)}"><span>${link}${source.recovered?'<small>Recipe link restored</small>':''}${editAddition}${original?`<small>${esc(source.ingredient)}</small>`:''}${skip}${unlink}</span>
                 <span>${recipeControl(source,name,key,target)}${notes?`<small>${esc(notes)}</small>`:''}${source.note?`<em>${esc(source.note)}</em>`:''}</span></li>`;
         }).join('')}</ul>${total}${historyReview}${related?`<div class="st-related-actions">${actions}</div>`:''}${window.PantryShopping?.details(related || missing ? {...pantry,reason:''} : pantry)||''}</div>`;
         return {amount, details};

@@ -318,9 +318,10 @@ def test_purchase_insights_browser(shop):
                                   "Green Onions  0.89\nGreen Onions  0.79\nBaked Beans  5.25")
     receipt("2026-06-18", "Kroger", [("Whole Milk", 1, "3.75", ""), ("Green Onions", 1, None, ""),
                                      ("Honey Ham", 1, None, ""), ("Vanilla", 1, "2.50", ""),
-                                     ("Vanilla", 1, "3.00", "")])
+                                     ("Vanilla", 1, "3.00", ""), ("Zucchini", 1, None, ""),
+                                     ("Zucchini", 1, None, "")])
     records[-1]["pasted_text"] = ("Kroger\nJune 18, 2026\n\nGroceries\nWhole Milk  3.75\nGreen Onions\n"
-                                  "Honey Ham\nVanilla  2.50\nVanilla  3.00\n\nThank you for shopping")
+                                  "Honey Ham\nVanilla  2.50\nVanilla  3.00\nZucchini\nZucchini\n\nThank you for shopping")
     receipt("2026-05-30", "Meijer", [("whole   milk", 1, "3.50", ""), ("Baked Beans", 2, "3.00", "each")])
     receipt("2026-05-22", "ALDI", [("Whole Milk", 2, "4.00", "liter"), ("Honey Ham", 2, None, "")])
     receipt("2026-05-10", "Market", [("Whole Milk", 1, "5.20", "")], currency="CAD")
@@ -397,11 +398,13 @@ def test_receipt_file_highlights(shop, tmp_path, monkeypatch):
     doc = canvas.Canvas(str(pdf), pagesize=(310, 640))
     doc.drawString(20, 600, "Grocery receipt, page 1")
     doc.drawString(26, 360, "10678  BLACK TEA           4.25 F")
+    beans = "76483  GREEN BEANS         1.39 F"
+    doc.drawString(26, 330, beans)
     doc.showPage()
     doc.setFont("Courier", 11)
-    rows = ["65321  WHOLE MILK          5.29 F", "76483  GREEN BEANS         1.39 F",
+    rows = ["65321  WHOLE MILK          5.29 F", beans,
             "28456  RED GRAPES          2.99 F", "84203  FRESH LEMONS        3.49 F",
-            "31659  GROUND COFFEE"]
+            "31659  GROUND COFFEE", beans]
     for index, row in enumerate(rows):
         doc.drawString(26, 360 - 16*index, row)
     doc.save()
@@ -422,7 +425,12 @@ def test_receipt_file_highlights(shop, tmp_path, monkeypatch):
         items.append(dict(id=kind, ingredient_name=name, quantity=1, store_section="PRODUCE",
                           source="receipt", source_receipt_id=kind, source_receipt_line=rows[index],
                           currency="USD", store="Market", purchase_price=price))
-    records[0].update(added_count=4, receipt_total="19.02")
+    records[0].update(added_count=7, receipt_total="23.19")
+    # One purchase has three identical lines across two pages. The text receipt has one.
+    for index in range(3):
+        items.append(dict(id=f"beans{index}", ingredient_name="Green beans", quantity=1, store_section="PRODUCE",
+                          source="receipt", source_receipt_id="pdf", source_receipt_line=beans,
+                          currency="USD", store="Market", purchase_price="1.39"))
     items.append(dict(id="tea", ingredient_name="Black tea", quantity=1, store_section="BEVERAGES",
                       source="receipt", source_receipt_id="pdf", source_receipt_line="10678  BLACK TEA           4.25 F",
                       currency="USD", store="Market", purchase_price="4.25"))

@@ -2288,11 +2288,26 @@
                 <button type="button" class="shop-primary" data-person="scan-rules" aria-haspopup="dialog" aria-describedby="shopScanNotice">
                     ${icon('camera')}Use camera to verify rules
                 </button>
-                <small id="shopScanNotice">Rotate one package at a time and pause. The camera stays open and can read results aloud. AI checks up to 6 photos per product. Each read uses your allowance. Photos are cached privately for up to 7 days.</small>
+                <small id="shopScanNotice">Rotate one package at a time and pause. The camera stays open. Voice prompts guide you and read results aloud. AI checks up to 6 photos per product. Each read uses your allowance. Photos are cached privately for up to 7 days.</small>
+                <label class="shop-scan-commands">
+                    <input type="checkbox" data-scan-commands aria-label="Voice commands" aria-describedby="shopCommandNotice">
+                    <span>Voice commands <small id="shopCommandNotice">Use the mic to control scans and add products to your list or pantry. Your browser may process audio online.</small></span>
+                </label>
             </div>
             <small>Or choose a recipe to check packages against its ingredients.</small>
             <div class="shop-scan-list"><p>Loading recipes…</p></div>`, 'camera');
         const list=modal.querySelector('.shop-scan-list');
+        const commands=modal.querySelector('[data-scan-commands]');
+        const commandKey='food-rule-scan-commands:'+viewer;
+        if (window.SpeechRecognition || window.webkitSpeechRecognition) {
+            try { commands.checked=localStorage.getItem(commandKey)==='1'; } catch { /* Private browsing */ }
+            commands.onchange=()=>{
+                try { localStorage.setItem(commandKey,commands.checked?'1':'0'); } catch { /* Session only */ }
+            };
+        } else {
+            commands.disabled=true;
+            modal.querySelector('#shopCommandNotice').textContent='Voice commands are unavailable in this browser.';
+        }
         let recipes;
         try {
             ({recipes}=await api('recipes'));
@@ -2314,7 +2329,7 @@
             </div>`);
         const rows=list.querySelectorAll('[data-scan-recipe]');
         const status=modal.querySelector('[role=status]');
-        modal.querySelector('input').oninput=e=>{
+        modal.querySelector('input[type=search]').oninput=e=>{
             const query=e.target.value.trim().toLowerCase();
             let matches=0;
             for (const row of rows) {
@@ -2480,6 +2495,15 @@
     }
     window.shoppingWorkspace={close,toggle,follow,refresh,
         selectionMessage:message,
+        async addScannedProduct(name,barcode) {
+            if (!state) await refresh();
+            if (editor || busy || !state) throw Error('Shopping list unavailable.');
+            // Use the active list and the same revision checks as Add item.
+            // Keep existing recipe quantities independent of this package.
+            const addition={name,amount:'1',mode:'separate',notes:barcode?'Barcode '+barcode:''};
+            if (!await write({action:'edit',additions:[addition]})) throw Error('Shopping list save failed.');
+            refreshFullList();
+        },
         async recipeLinksForIngredient(name) {
             const key = name.trim().toLowerCase().replace(/\s+/g,' ');
             const {recipes} = await api('recipes');

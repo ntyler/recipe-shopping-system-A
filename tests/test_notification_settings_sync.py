@@ -102,8 +102,12 @@ def test_notification_sync_between_browsers(rules_app, monkeypatch, firebase_web
 
     # Exercise the real custom-test route and history without contacting ntfy.
     attempts = []
+    phone_samples = []
 
     def publish(*args):
+        if args[3] == "warning":
+            phone_samples.append(args)
+            return
         attempts.append(args)
         if len(attempts) == 3:
             raise RuntimeError("Simulated rejection")
@@ -117,5 +121,8 @@ def test_notification_sync_between_browsers(rules_app, monkeypatch, firebase_web
     })
     assert report["errors"] == []
     assert len(attempts) == 4 and attempts[2] == attempts[3]
+    (topic, title, message, tags), = phone_samples
+    assert topic == "shopping-user-sample-only-notifications-qa"
+    assert report["pushSample"] == {"title": title, "message": message}
     email, = emails
     assert report["sample"] == {"subject": str(email["Subject"]), "body": email.get_content()}

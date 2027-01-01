@@ -1,6 +1,6 @@
 const {chromium} = require(process.argv[1]);
 const assert = require("node:assert/strict");
-const {cookie, badges} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const {cookie, badges, add_store} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
 const base = process.argv[2];
 
 (async () => {
@@ -30,8 +30,59 @@ const base = process.argv[2];
         const disabled = stores.locator("[data-store-tab=disabled]");
         const first = stores.locator("[data-store-row=s0]");
         const last = stores.locator("[data-store-row=s999]");
-        if (badges === "settings") await page.setViewportSize({width: 1440, height: 900});
+        if (badges === "settings" || add_store) await page.setViewportSize({width: 1440, height: 900});
         await page.goto(base + (badges === "settings" ? "/#settingsWorkspaceSection" : "/stores"));
+        const addCard = list.getByRole("button", {name:"Add Store", exact:true});
+        if (add_store) {
+            const dialog = stores.getByRole("dialog", {name:"Add Store"});
+            const capture = async name => {
+                if (process.env.RECIPE_SCREENSHOTS) await page.screenshot({
+                    path: process.env.RECIPE_SCREENSHOTS + "/stores-add-" + name + ".png", animations:"disabled",
+                });
+            };
+            const checkLayout = async () => {
+                await page.waitForFunction(() => {
+                    const card = document.querySelector(".store-create-card");
+                    const last = card?.previousElementSibling;
+                    if (!last) return false;
+                    const a = card.getBoundingClientRect(), b = last.getBoundingClientRect();
+                    return Math.abs(a.width-b.width)<1 && a.height===b.height &&
+                        (a.top>=b.bottom || (a.top===b.top && a.left>=b.right)) &&
+                        a.bottom<=card.parentElement.getBoundingClientRect().bottom+1;
+                });
+            };
+            await addCard.waitFor();
+            await page.evaluate(() => window.aiPantryTheme.setPreference("dark"));
+            await checkLayout();
+            assert.equal(await list.getAttribute("data-ready"), "3");
+            await addCard.click();
+            await dialog.getByRole("button", {name:"Cancel"}).click();
+            await stores.locator("[data-store-select]").click();
+            assert.equal(await addCard.count(), 0);
+            await stores.locator("[data-store-select]").click();
+            await search.fill("aldi");
+            assert.equal(await addCard.count(), 0);
+            await search.fill("");
+            await listView.click();
+            assert.equal(await addCard.count(), 0);
+            await gridView.click();
+            await addCard.click();
+            await dialog.locator("[name=store_label]").fill("Corner Market");
+            await dialog.getByRole("button", {name:"Save",exact:true}).click();
+            await list.locator("[data-store-row]").filter({hasText:"Corner Market"}).waitFor();
+            assert.equal(await stores.locator("[data-store-count]").textContent(), "4");
+            await checkLayout();
+            await capture("desktop");
+            await page.setViewportSize({width:390,height:844});
+            await checkLayout();
+            await addCard.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
+            await capture("mobile");
+            await addCard.tap();
+            assert.equal(await dialog.locator("[name=store_label]").inputValue(), "");
+            await dialog.getByRole("button", {name:"Cancel"}).tap();
+            console.log(JSON.stringify({errors}));
+            return;
+        }
         if (badges) {
             const toggle = page.locator("#settingsDisplayPanel [data-recipe-badge-toggle]");
             const links = page.locator("#shopProduct .shop-used a");
@@ -211,6 +262,7 @@ const base = process.argv[2];
         assert.equal(await stores.locator("[data-store-count]").textContent(), "1000");
         assert.equal(await stores.locator("[data-store-enabled]").textContent(), "500");
         assert.equal(await stores.locator("[data-store-action=add]").isVisible(), false);
+        assert.equal(await addCard.count(), 0);
         assert.equal(calls.some(path => path.startsWith("/api/stores/locations/")), false);
         assert.equal(calls.includes("/api/stores/catalog"), false);
         await list.evaluate(el => el.scrollIntoView({block: "end"}));

@@ -149,7 +149,7 @@ const {cookie,previewFiles}=JSON.parse(fs.readFileSync(0,'utf8'));
             await detail.getByRole('button',{name:'Next receipt page'}).click();
             await detail.getByRole('button',{name:/Show Red grapes in Purchased items/}).click();
             assert.equal(await search.inputValue(),'');
-            assert.equal(await rows.count(),4);
+            assert.equal(await rows.count(),7);
             await receiptMark.waitFor();
             assert.match(await highlighted.innerText(),/Red grapes/);
             assert.ok(await highlighted.evaluate(inView));
@@ -179,13 +179,49 @@ const {cookie,previewFiles}=JSON.parse(fs.readFileSync(0,'utf8'));
             await checkSynced(pdf,tea);
             // A price history visit can target a different page in an already-open PDF.
             await mode('prices');
+            await historyPage.locator('[data-product]').filter({hasText:'Ground coffee'}).press('Enter');
+            await pdf.viewer.getByRole('button',{name:/Show Ground coffee/}).locator('mark').waitFor();
+            assert.match(await detail.innerText(),/No item price was saved/);
+            assert.match(await pdf.viewer.locator('.ph-paper img').getAttribute('src'),/page=2$/);
+            assert.ok(await pdf.viewer.locator('.ph-paper').evaluate(el=>el.scrollTop>0));
             await historyPage.locator('[data-product]').filter({hasText:'Red grapes'}).click();
+            await pdf.viewer.getByRole('button',{name:/Show Red grapes/}).locator('mark').waitFor();
+            await pdf.viewer.getByRole('button',{name:'Previous receipt page'}).click();
+            await pdf.viewer.locator('[data-receipt-page="1"]').first().waitFor();
             await detail.locator('.ph-visit').press('Enter');
             await checkSynced(pdf,grapes);
             assert.match(await pdf.viewer.locator('.ph-paper img').getAttribute('src'),/page=2$/);
             assert.ok(await pdf.viewer.locator('.ph-paper').evaluate(el=>el.scrollTop>0));
             assert.equal(context.pages().length,2);
             if (output) await pdf.tab.screenshot({path:path.join(output,engine+'-prices-to-pdf.png')});
+            // A grouped selection jumps to the first match and survives page changes.
+            await mode('frequent');
+            await historyPage.locator('.ph-repeat').filter({hasText:'Green beans'}).click();
+            const checkBeans=async (number,count)=>{
+                const marks=pdf.viewer.locator('[data-receipt-page="'+number+'"] mark');
+                await marks.first().waitFor({timeout:10000});
+                assert.equal(await pdf.viewer.locator('mark').count(),count);
+                assert.equal(await pdf.viewer.getByRole('button',{name:/Show Green beans/}).locator('mark').count(),count);
+                assert.ok((await pdf.viewer.locator('.ph-original-hint').innerText()).includes('3 matches ('+count+' on this page)'));
+                const link=await pdf.viewer.getByRole('link',{name:'View trip'}).getAttribute('href');
+                assert.equal(new URL(link,base).searchParams.get('line'),
+                    await marks.first().evaluate(el=>el.parentElement.dataset.receiptItem));
+            };
+            await checkBeans(1,1);
+            await pdf.viewer.getByRole('button',{name:'Next receipt page'}).click();
+            await checkBeans(2,2);
+            if (output) await pdf.tab.screenshot({path:path.join(output,engine+'-frequent-all-pdf.png')});
+            // Recorded prices should jump back to the first occurrence and retain the whole group.
+            await mode('prices');
+            await historyPage.locator('[data-product]').filter({hasText:'Green beans'}).click();
+            await checkBeans(1,1);
+            assert.match(await pdf.viewer.locator('.ph-original-hint').innerText(),/Price history/);
+            await pdf.viewer.getByRole('button',{name:'Next receipt page'}).click();
+            await checkBeans(2,2);
+            if (output) await pdf.tab.screenshot({path:path.join(output,engine+'-recorded-prices-pdf.png')});
+            await pdf.viewer.getByRole('button',{name:'Previous receipt page'}).click();
+            await checkBeans(1,1);
+            await mode('trips');
             await tea.click();
             await checkSynced(pdf,tea);
             let textReceipt;
@@ -247,7 +283,8 @@ const {cookie,previewFiles}=JSON.parse(fs.readFileSync(0,'utf8'));
             assert.equal(await view.locator('.sp-categories [aria-current]').count(),0);
             assert.match(await pdf.viewer.locator('.ph-original-hint').innerText(),/Purchase highlighted under By store/);
             for (const [name,format] of [['Red grapes','pdf'],['Lemons','png'],['Green beans','txt']]) {
-                await category('Produce').getByRole('button',{name:new RegExp(name,'i')}).click();
+                const entry=category('Produce').getByRole('button',{name:new RegExp(name,'i')});
+                await (format==='txt'?entry.filter({hasText:'Jun 3, 2026'}):entry).click();
                 await receiptMark.waitFor();
                 assert.ok(await receiptMark.evaluate(receiptInView));
                 assert.ok(await highlighted.evaluate(inView));

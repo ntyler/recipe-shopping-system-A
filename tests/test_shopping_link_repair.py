@@ -156,6 +156,40 @@ def test_explicit_buy_as_name_is_recovered_only_once(shop):
         assert project(["whole red snapper"])[0]["sources"][0]["missing"]
 
 
+def test_synced_purchase_form_is_a_saved_link_after_reload(shop):
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        fish = dict(ingredient="red snapper", purchasable_item="whole red snapper",
+                    quantity="2", unit="each", recipe_ingredient_id="fish", ingredient_id="71")
+        recipe = dict(recipe_title="Fish dinner", ingredients=[fish], servings="4")
+        record = dict(name="Fish dinner", url=URL, shopping_active=True,
+                      ingredients=["whole red snapper"], shopping_preview_recipe=recipe,
+                      shopping_source=provenance.capture(recipe, [fish]))
+        ingredients.save_recipe_ingredients({URL:record})
+        for _ in range(2):
+            records = ingredients.load_recipe_ingredients()
+            rows = list(workspace.current_rows(["whole red snapper"], []))
+            workspace.include_current_amounts(rows, projection=dict(records=records, urls=[URL]))
+            source, = rows[0]["sources"]
+            assert source["url"] == URL and source["ingredient"] == "red snapper"
+            assert not source.get("recovered")
+            assert rows[0]["primary"]["display"] == "2"
+
+
+def test_saved_link_requires_one_matching_selected_row():
+    milk = dict(ingredient="milk", purchasable_item="whole milk", ingredient_id="1",
+                recipe_ingredient_id="milk-row", option_id="a", quantity="1")
+    def resolve(*saved):
+        meta = dict(ingredients=["whole milk"], shopping_source=provenance.capture({}, saved))
+        names = {"milk", "whole milk"}
+        return provenance.resolver(meta, names, names)(milk)
+    assert resolve(dict(milk, quantity="3")) == ("whole milk", False)
+    for stale in (dict(milk, option_id="b"), dict(milk, ingredient_id="2"),
+                  dict(milk, purchasable_item="skim milk"), dict(milk, ingredient="cream")):
+        assert resolve(stale) == ("whole milk", True)
+    assert resolve(milk, milk) == ("whole milk", True)
+
+
 def test_shared_ingredient_with_a_different_purchase_form_is_counted_once(shop):
     with shop.app.test_request_context("/"):
         session["user_id"] = "user-a"

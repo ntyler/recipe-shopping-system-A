@@ -1,10 +1,8 @@
-import math
 import os
 import smtplib
 import socket
 import ssl
 import sys
-import time
 from datetime import datetime, timezone
 from email.headerregistry import Address
 from email.message import EmailMessage
@@ -366,41 +364,20 @@ def send_admin_support_access_email(user, admin_user, audit_entry):
     return {"ok": True, "configured": True}
 
 
-def _reserve_summary_email_test(user):
-    from .file_lock_service import process_lock, WorkspaceLockTimeout
-    from .storage_service import user_data_root
-
-    # Keep test requests separate from the automatic queue and push history.
-    # An account can request one email per minute, even across tabs or workers.
-    try:
-        folder = user_data_root(user["user_id"]) / ".locks"
-        stamp = folder / "summary-email-test.last"
-        with process_lock(folder / "summary-email-test.guard", timeout_seconds=0):
-            if stamp.exists():
-                remaining = math.ceil(stamp.stat().st_mtime + 60 - time.time())
-                if remaining > 0:
-                    return {"ok": False, "throttled": True, "retry_after": min(remaining, 60)}
-            stamp.touch()
-    except WorkspaceLockTimeout:
-        return {"ok": False, "throttled": True, "retry_after": 60}
-    except OSError:
-        return {"ok": False, "unavailable": True}
-
-
 def send_summary_failure_test(user):
     """Send a single example, independent of saved schedules and automatic alerts."""
-    from .custom_push_history import failure_reason
+    from .custom_push_history import SUMMARY_TEST_WAIT, failure_reason, reserve_summary_test
 
     if not password_reset_email_configured():
         return {"ok": False, "configured": False}
-    limited = _reserve_summary_email_test(user)
+    limited = reserve_summary_test(user["user_id"])
     if limited:
         return limited
     result = send_summary_failure_email(
         user, name="Evening check-in", failed_at=datetime.now(timezone.utc).strftime("%b %d, %Y at %I:%M %p %Z"),
         retries=3, reason=failure_reason(503), summary_id=None, attempt_id=None, test=True,
     )
-    return {**result, "retry_after": 60}
+    return {**result, "retry_after": SUMMARY_TEST_WAIT}
 
 
 def _email_failure(exc):
@@ -511,7 +488,7 @@ def resend_summary_failure_email(uid, email_id):
         if not password_reset_email_configured():
             return {"ok": False, "status": 503, "error": "Email delivery isn’t configured on this server."}
         if not source["push_id"]:
-            limit = _reserve_summary_email_test(user)
+            limit = history.reserve_summary_test(uid)
             if limit:
                 if limit.get("throttled"):
                     return {**limit, "status": 429, "error": "Please wait before resending a test email."}

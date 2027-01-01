@@ -314,6 +314,18 @@
     }
     & .pw-group[aria-expanded=true]::after { transform: rotate(45deg); margin-bottom: 4px; }
     & .pw-card { position: relative; }
+    & button.pw-create-card {
+        flex-direction: column; gap: 12px; padding-inline: 6px; min-height: 200px;
+        border: 2px dashed var(--app-border-strong); border-radius: 11px; background: var(--panel);
+        color: var(--app-text); font-size: 17px; font-weight: 650; text-wrap: balance;
+        transition: background-color .15s, border-color .15s;
+        & svg {
+            width: 36px; height: 36px; padding: 12px; box-sizing: content-box;
+            background: var(--soft); color: var(--muted); border-radius: 50%;
+        }
+        &:is(:hover,:focus-visible) { border-color: var(--app-primary); background: var(--soft); }
+    }
+    & .pw-selecting .pw-create-card { display: none; }
     & .pw-open {
         display: flex; flex-direction: column; align-items: stretch; justify-content: start;
         padding: 0; width: 100%; height: 100%; gap: 0; border: var(--line);
@@ -327,7 +339,7 @@
         & .pw-selecting :is(.pw-open, .pw-group) { scroll-margin-top: 108px; }
     }
     @media (max-width: 1099px) {
-        & .pw-open { scroll-margin-bottom: calc(78px + env(safe-area-inset-bottom)); }
+        & :is(.pw-open,.pw-create-card) { scroll-margin-bottom: calc(78px + env(safe-area-inset-bottom)); }
     }
     & .pw-photo {
         display: grid; position: relative; place-items: center; width: 100%; aspect-ratio: 2.1;
@@ -541,6 +553,7 @@
         & .pw-locations button { flex: 1 0 auto; max-width: 100%; padding: 4px 6px; font-size: 13px; gap: 4px; min-height: 40px; }
         & .pw-locations span { font-size: 11px; }
         & .pw-items { margin-top: 8px; column-gap: 10px; }
+        & button.pw-create-card { font-size: 15px; min-height: 176px; }
         & .pw-info { margin: 10px 10px 8px; gap: 4px; }
         & .pw-info strong { font-size: 15px; }
         & .pw-date { margin: auto 10px 10px; font-size: 12px; max-width: calc(100% - 20px); }

@@ -124,6 +124,26 @@ const base = process.argv[2];
         const box = await popover.boundingBox();
         assert.ok(box.x >= 0 && box.x+box.width <= 390 && box.y+box.height <= 844);
         await snap(page,"mobile");
+        await page.setViewportSize({width:320,height:640});
+        const unread = popover.getByRole("button", {name:"Unread", exact:true});
+        await unread.click();
+        assert.equal(await unread.getAttribute("aria-pressed"), "true");
+        assert.ok(await popover.evaluate(el => {
+            const title = el.querySelector(".notice-heading strong").getBoundingClientRect();
+            const close = el.querySelector("[data-shop=close]").getBoundingClientRect();
+            return close.left >= title.right && close.top < title.bottom && title.top < close.bottom
+                && el.scrollWidth <= el.clientWidth + 1;
+        }), "The close button stays beside the title on a narrow phone");
+        assert.ok(await popover.getByRole("button").evaluateAll(buttons =>
+            buttons.every(button => button.getBoundingClientRect().height >= 44)
+        ), "Notification actions retain full-height touch targets");
+        await popover.getByRole("button", {name:"All", exact:true}).click();
+        await page.setViewportSize({width:844,height:390});
+        assert.ok(await popover.evaluate(el => {
+            const list = el.querySelector("[data-notice-list]");
+            const footer = el.querySelector(".notice-footer");
+            return list.lastElementChild.getBoundingClientRect().bottom <= footer.getBoundingClientRect().top + 1;
+        }), "Landscape notifications do not overlap the footer");
         await page.setViewportSize({width:1440,height:960});
         await popover.getByText("View all notifications").click();
         await center.locator(".notice-row").first().waitFor();
@@ -308,6 +328,8 @@ const base = process.argv[2];
         console.error(err, errors, page?.url());
         process.exitCode = 1;
     } finally {
+        // A background refresh can still be fetching the simulated history.
+        await page?.unrouteAll({behavior:"wait"});
         await browser.close();
     }
 })();

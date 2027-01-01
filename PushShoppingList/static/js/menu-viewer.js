@@ -182,7 +182,7 @@ window.createMenuViewer = function createMenuViewer(panel, scope, lifetime, cove
             button.disabled = ["first","prev"].includes(button.dataset.go) ? page === 1 : page === pages();
         }
         const row = main.row, cover = covers.get(row);
-        safeStorageSet(sessionStorage, positionKey(row), String(Math.min(cover.pages,page)));
+        if (typeof safeStorageSet === "function") safeStorageSet(sessionStorage, positionKey(row), String(Math.min(cover.pages,page)));
         find(".mv-heading h3").textContent = row.name;
         find(".mv-heading small").textContent = comparing() && fromChange && page !== rightPage ?
             "Left page " + page + " · Right page " + rightPage : ["Page " + page + " of " + pages(),
@@ -215,6 +215,7 @@ window.createMenuViewer = function createMenuViewer(panel, scope, lifetime, cove
     };
 
     function options() {
+        find("[data-timeline]").hidden = !main.row.history;
         compare.hidden = versions.length < 2 || !desktop.matches;
         compare.setAttribute("aria-pressed", String(comparing()));
         const duplicates = new Map();
@@ -229,6 +230,7 @@ window.createMenuViewer = function createMenuViewer(panel, scope, lifetime, cove
             const edit = new URL(pane.row.download || pane.row.edit, location.origin);
             if (linked && edit.searchParams.has("menu")) edit.searchParams.set("from","linked");
             pane.edit.href = edit;
+            pane.edit.hidden = !!pane.row.historical;
             pane.edit.title = (pane.row.download ? "Download " : "Edit ") + pane.row.name;
             if (pane.row.download) pane.element.querySelector(".mv-open-pdf").href = pane.row.href;
             pane.select.disabled = versions.length === 1;
@@ -242,6 +244,11 @@ window.createMenuViewer = function createMenuViewer(panel, scope, lifetime, cove
             pane.select.title = pane.select.selectedOptions[0].text;
         }
     }
+    find("[data-timeline]").onclick = () => {
+        const url = main.row.history;
+        panel.close();
+        panel.dispatchEvent(new CustomEvent("menu-timeline",{bubbles:true, detail:url}));
+    };
     function comparePair() {
         options();
         buildStrip();
@@ -441,16 +448,20 @@ window.createMenuViewer = function createMenuViewer(panel, scope, lifetime, cove
     }
     panel.onclose = () => { if (!panel.open) close(); };
     lifetime.addEventListener("abort", close, {once:true});
-    return (row, choices) => {
+    return (row, choices, pair = null, selecting = false) => {
         session = new AbortController();
         main.row = row;
         versions = choices;
-        other.element.hidden = true;
+        other.row = pair;
+        other.element.hidden = !pair;
         zoom = 1;
         options();
         panel.showModal();
         for (const pane of panes) resize.observe(pane.sheet);
         buildStrip();
-        go(Number(safeStorageGet(sessionStorage, positionKey(row))) || 1);
+        go(typeof safeStorageGet === "function" && Number(safeStorageGet(sessionStorage, positionKey(row))) || 1);
+        if (pair) differences.load().then(() => {
+            if (selecting && panel.open && main.row === row && other.row === pair) find("[data-merge-mode]").click();
+        });
     };
 };

@@ -1,0 +1,28 @@
+<dialog class="mh-drawer" aria-label="Version history" data-dialog="timeline"
+        data-paper="{{ url_for('static',filename='css/menu-paper.css') }}"
+        data-sprig="{{ url_for('static',filename='images/studio/sprig.webp') }}">
+    <div class="mh-head">
+        <div><h2>Version history</h2><span data-mh-title></span></div>
+        <button data-mh-close aria-label="Close history">{{ icons.svg_icon("x") }}</button>
+    </div>
+    <div class="mh-toolbar">
+        <input type="search" placeholder="Search versions, notes, dishes…" aria-label="Search version history" data-mh-search>
+        <select data-mh-filter aria-label="Filter history">
+            <option value="all">All activity</option><option value="branch">This menu</option>
+            <option value="merge">Merges</option><option value="changes">Edits and designs</option>
+            <option value="restore">Restores</option><option value="pdf">PDF exports</option>
+            <option value="pinned">Pinned</option><option value="archived">Archived</option>
+        </select>
+    </div>
+    <div class="mh-shortcuts">
+        <button data-mh-pair>{{ icons.svg_icon("list") }} Compare two</button>
+        <button data-mh-price>Price history</button>
+        <span data-mh-count></span>
+    </div>
+    <div data-mh-message role="status" hidden></div>
+    <div class="mh-scroll" data-mh-scroll></div>
+    <div class="mh-sub" data-mh-sub hidden>
+        <button data-mh-back>‹ Back to history</button>
+        <div data-mh-detail></div>
+    </div>
+</dialog>

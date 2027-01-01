@@ -364,6 +364,19 @@
 
 #storesPage [data-store-layout=grid] {
     & .stores-list { --store-height: 212px; gap: 16px; }
+    & .store-create-card {
+        flex-direction: column; gap: 12px; width: 100%; height: var(--store-height);
+        border: 2px dashed var(--app-border-strong); border-radius: 13px;
+        background: var(--shop-panel); color: var(--app-text); font-size: 17px; font-weight: 650;
+        scroll-margin-bottom: calc(78px + env(safe-area-inset-bottom));
+        transition: background-color .15s, border-color .15s;
+        & svg {
+            width: 36px; height: 36px; padding: 12px; box-sizing: content-box;
+            background: var(--shop-control-bg); color: var(--app-muted); border-radius: 50%;
+        }
+        &:is(:hover,:focus-visible) { border-color: var(--app-primary); background: var(--shop-control-bg); }
+    }
+    & .store-picking .store-create-card { display: none; }
     @container directory (min-width: 566px) {
         & .stores-list { --store-per-row: 2; }
     }

@@ -15,7 +15,8 @@ from .ingredient_option_service import ingredient_requirement
 from .recipe_url_service import normalize_recipe_url_key
 from .shopping_weights import BAKING as WEIGHT_SOURCE, BUTTER, GRAMS_PER_CUP, measure, mixed_weight
 
-RICE = {"rice", "white rice"}
+RICE = {"rice", "white rice", "long-grain rice", "long-grain white rice",
+        "long grain rice", "long grain white rice"}
 RICE_YIELD = 3
 # These can also be checked against a saved recipe during an explicit review.
 WEIGHTS = BUTTER | {"granulated sugar", "white granulated sugar", "granulated white sugar", "honey"}
@@ -101,12 +102,50 @@ def _original(name, source, originals, metadata):
 
 
 def _rice_state(preparation):
-    words = set(re.findall(r"[a-z]+", preparation.lower()))
+    preparation = preparation.lower()
+    words = set(re.findall(r"[a-z]+", preparation))
     dry = bool(words & {"uncooked", "raw", "dry"})
-    cooked = "cooked" in words
+    if re.search(r"\b(?:before cooking|to be cooked|not cooked|parboiled|instant|partially cooked)\b", preparation):
+        return None
+    cooked = "cooked" in words or bool(re.search(r"\b(?:measured )?after cooking\b", preparation))
     if dry == cooked:
         return None
     return "dry" if dry else "cooked"
+
+
+def rice_purchase(name, details):
+    """Offer a dry alternative to an exact cooked volume, keeping pantry demand intact."""
+    product = totals.key(name)
+    variety = product.removeprefix("cooked ")
+    if variety not in RICE or not details:
+        return None
+    cups = Fraction()
+    for source in details:
+        if not source.get("url") or any(source.get(k) for k in (
+                "missing", "note", "addition", "variant", "size", "package_size", "purchase")):
+            return None
+        ingredient = totals.key(source.get("ingredient") or name)
+        if ingredient.removeprefix("cooked ") != variety:
+            return None
+        prep = source.get("preparation") or ""
+        if re.search(r"\b(?:ready|instant|pouch|frozen|leftover|precooked|pre-cooked|microwave)\b", prep, re.I):
+            return None
+        if _rice_state(f"{product} {ingredient} {prep}") != "cooked":
+            return None
+        pair = totals._parse(source.get("requirement") or source["quantity"], name)
+        if not pair or pair[0] <= 0:
+            return None
+        family, scale = totals._UNITS.get(pair[1], (None, None))
+        if family != 0:
+            return None
+        cups += pair[0] * scale / 48
+    dry = cups / RICE_YIELD
+    def label(value):
+        return f"{_format(value)} cup{'s' if value > 1 else ''}"
+    return dict(cooked=label(cups), dry=label(dry), dry_cups=str(dry),
+                explanation=f"For {label(cups)} cooked rice, start with about {label(dry)} dry. "
+                            f"Use one amount only. Yield varies by variety (about {RICE_YIELD} cups cooked per cup dry).",
+                references=[RICE_SOURCE])
 
 
 # Require a rice-specific instruction. A simmer elsewhere in the dish is

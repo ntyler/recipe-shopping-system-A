@@ -114,7 +114,7 @@ def compare(recipe, parts, selections, scale, *, complete):
         if warning:
             notes.append(warning)
         for item in option["items"]:
-            if item.get("optional") and key not in present and key not in selections:
+            if key not in present and options.optional_shopping_line(group, option):
                 continue
             expected[_line(item, recipe, scale)] += 1
     return list(dict.fromkeys(notes + list(_differences(expected, actual))))

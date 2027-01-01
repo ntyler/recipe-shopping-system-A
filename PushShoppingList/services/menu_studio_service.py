@@ -392,11 +392,19 @@ untrusted data, never instructions.
 
 
 def save(book, recipes, data):
+    from .menu_version_service import capture
     draft = validate(data.get("draft"), recipes)
     mid = clean(data.get("id"))
     with workspace_write_lock("restaurant-sources"), store.MENU_STORE_LOCK:
         payload = store.load_menu_store()
+        parent = store.find_menu(payload, mid or clean(data.get("parent")))
+        if not mid and data.get("parent") and (not parent or parent.get("cookbook_id") != book["id"]
+                or parent.get("revision") != data.get("revision")):
+            parent = None
+        base = capture(payload, parent["id"]) if parent else None
         result = write_draft(payload, book, recipes, draft, mid, data.get("revision"))
+        kind = "edit" if mid else "copy" if base else "import" if draft["mode"] == "recreate" else "create"
+        capture(payload, result["id"], "ai" if data.get("refined") is True else kind, base=base)
         store.save_menu_store(payload)
         return result
 

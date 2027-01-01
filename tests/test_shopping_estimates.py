@@ -197,6 +197,47 @@ def test_mocked_provider_uses_shared_accounting(monkeypatch):
     assert usage==[dict(model="test-model",metadata={"row_count":1})]
 
 
+
+def test_entire_quantity_review_browser(shop, staged, monkeypatch):
+    """Verify exact amounts and protect manual decisions in both review modes."""
+    from PushShoppingList.services import product_selection_service as products
+    monkeypatch.setattr(products, "recipe_url_rows", lambda: [])
+    names = ["Salt", "Milk", "Butter"]
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        shopping.save_items(names)
+        items = [dict(id=n, name=n, quantity=q) for n, q in zip(names, ["1 tsp", "2 cups", "4 oz"])]
+        source = dict(id="meal:1", recipe_name="Private recipe", recipe_url="https://example.org/sample",
+                      servings=1, items=items)
+        doc = dict(lists=[dict(id="current", name="Current", contributions=[source], checked={})])
+        plans._save(doc)
+        rows = estimates._rows("current", plans.load_shopping_plans())
+        milk = next(r for r in rows.values() if r["name"] == "Milk")
+        doc["quantity_decisions"] = {"current": {milk["quantity_id"]:
+            estimates.decision(milk, estimates._manual(milk, "3 cups"))}}
+        plans._save(doc)
+        before = plans.load_shopping_plans()
+    calls = []
+    def respond(batch, *, meter, **kw):
+        calls.append(batch)
+        meter.start(batch, "mock")
+        meter.record(dict(totalTokens=321, billableCostUsd=0.005))
+        return [dict(id=p["id"], verdict="difference" if p["ingredient"]=="Milk" else "match",
+                     reason="Manual total exceeds two cups." if p["ingredient"]=="Milk" else "Matches the recipe.")
+                for p in batch]
+    monkeypatch.setattr(ai, "_request", respond)
+    cookie = shop.client.get_cookie(shop.app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).parent / "browser" / "shopping_workspace.cjs"
+    result = run_browser(shop.app, f"require({json.dumps(str(script.resolve()))})",
+                         dict(cookie=dict(name=cookie.key, value=cookie.value), estimates="entire"))
+    assert result == {"errors": []}
+    assert len(calls) == 1 and len(calls[0]) == 3
+    assert not staged
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert plans.load_shopping_plans() == before
+
+
 def test_automatic_ingredient_weights_browser(shop):
     name = "unsalted butter"
     with shop.app.test_request_context("/"):
@@ -217,6 +258,8 @@ def test_shopping_estimates_browser(shop, staged, monkeypatch):
     quick = ai._request
     def respond(batch, **options):
         if options.get("action") == deep.ACTION:
+            if options.get("system") != deep.SYSTEM:
+                return [dict(id=part["id"], verdict="unsure", reason="Check the amounts.") for part in batch]
             return [dict(id=part["id"], skip="ambiguous") for part in batch]
         return quick(batch)
     monkeypatch.setattr(ai, "_request", respond)
@@ -1114,6 +1157,8 @@ def test_review_confidence_browser(shop, staged, monkeypatch):
         doc["lists"][-1]["contributions"]=doc["lists"][-1]["contributions"][:2]
         plans._save(doc)
     def reply(batch,**kwargs):
+        if kwargs.get("system") != deep.SYSTEM:
+            return [dict(id=p["id"], verdict="match", reason="The shopping total is consistent.") for p in batch]
         assert {r["ingredient"] for r in batch} == {"Lemon","Flour"}
         return [deep_reply(r, ["1.1"] if r["ingredient"]=="Flour" else ["2"]) for r in batch]
     monkeypatch.setattr(ai,"_request",reply)

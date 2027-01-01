@@ -89,6 +89,9 @@
         const warning = find("dialog [role=alert]");
         const search = find(".pw-search input");
         const items = find(".pw-items");
+        const addCard = btn("Add Pantry Item", () => edit(), "pw-create-card");
+        addCard.setAttribute("aria-haspopup", "dialog");
+        addCard.prepend(find(".pw-head [data-pw=add] svg").cloneNode(true));
         const bulk = find(".pw-bulk");
         const selectButton = find(".pw-tools [data-pw=select]");
         const checkAll = find("[data-visible]");
@@ -1262,15 +1265,17 @@
                 });
                 return fragment;
             } : null;
-            collection.render(rows,!keepPage && !keepAnchor,false,null,groupPage,entry=>collapsed.has(entry.group));
+            const filtered = Boolean(loc || search.value || Object.keys(filters).length);
+            addCard.remove();
+            const pageRows = collection.render(rows,!keepPage && !keepAnchor,false,null,groupPage,entry=>collapsed.has(entry.group));
+            if (tab === "all" && !list && !filtered && pageRows.at(-1) === rows.at(-1)) items.append(addCard);
             rememberView();
             const ids = new Set(visible.map(item => item.id));
             for (const id of selected) if (!ids.has(id)) selected.delete(id);
             updateBulk();
             find("[data-results]").textContent = results.length + " matching items";
             const empty = find(".pw-empty");
-            empty.hidden = !!results.length;
-            const filtered = Boolean(loc || search.value || Object.keys(filters).length);
+            empty.hidden = !!results.length || addCard.isConnected;
             const first = !data.items.length && tab === "all";
             empty.querySelector("h3").textContent = first ? "Your pantry is empty." : filtered ?
                 "No pantry items match your search." : keptOnly ? "No expired items marked Keep." :

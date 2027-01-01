@@ -33,6 +33,11 @@ const base = process.argv[2];
                 return route.fulfill({json:{success:true}});
             }
             if (pathname === "/account/notifications/summary-failure-email/history" && req.method() === "GET") return route.continue();
+            if (pathname === "/account/notifications/summary-failure-email/push-history" && req.method() === "GET") return route.continue();
+            if (pathname === "/account/notifications/summary-failure-email/test-push" && req.method() === "POST") {
+                assert.deepEqual(req.postDataJSON(), {});
+                return route.continue();
+            }
             if (pathname === "/account/notifications/summary-failure-email/test" && req.method() === "POST") {
                 assert.deepEqual(req.postDataJSON(), {});
                 return route.continue();
@@ -143,6 +148,31 @@ const base = process.argv[2];
         await refresh(phone);
         await phone.locator('[data-notification-preference="budget_alerts"]:checked').waitFor();
         assert.equal(await option(phone, "summary_failure_email").isChecked(), false);
+        const pushHistory = phone.locator("#summaryEmailPushHistory");
+        const pushToggle = phone.getByRole("button", {name:"Push history", exact:true});
+        await pushToggle.click();
+        await pushHistory.getByText(/No pushes recorded/).waitFor();
+        const phoneTest = phone.getByRole("button", {name:"Send test push", exact:true});
+        await phoneTest.evaluate(button => { button.click(); button.click(); });
+        const sent = phone.locator("[data-phone-test-result]");
+        await sent.getByText(/accepted the test/).waitFor();
+        const pushSample = {
+            title:await sent.locator("[data-push-test-title]").innerText(),
+            message:await sent.locator("[data-push-test-message]").textContent()
+        };
+        assert.match(pushSample.title, /^\[Test\]/);
+        assert.equal(await phone.locator("[data-email-phone-test]").isDisabled(), true);
+        assert.equal(await option(phone, "summary_email_failure_push").isChecked(), false);
+        await sent.locator("summary").click();
+        await pushHistory.locator("[data-mail-result]").filter({hasText:"Accepted"}).waitFor();
+        await pushHistory.locator(".mail-history-entry summary").click();
+        assert.equal(await pushHistory.locator("[data-mail-subject]").textContent(), pushSample.title);
+        assert.equal(await pushHistory.locator("[data-mail-body]").textContent(), pushSample.message);
+        assert.equal(await pushHistory.locator("[data-mail-resend]").count(), 0);
+        await pushHistory.locator("[data-mail-status]").selectOption("failed");
+        await pushHistory.getByText("No pushes match these filters.").waitFor();
+        await pushToggle.click();
+        await pushHistory.waitFor({state:"hidden"});
         const history = phone.locator("#summaryEmailHistory");
         await phone.getByRole("button", {name:"Email history", exact:true}).click();
         await history.getByText(/No emails recorded/).waitFor();
@@ -229,6 +259,7 @@ const base = process.argv[2];
         await saved(desktop);
         await refresh(phone);
         await phone.locator("[data-email-phone-hint]").filter({hasText:"Enable push"}).waitFor();
+        assert.equal(await phone.locator("[data-email-phone-test]").isDisabled(), true);
         await phone.locator("[data-email-phone-setup]").click();
         assert.ok(await phone.locator("[data-push-notifications-enable]").evaluate(el => el === document.activeElement));
         await phone.locator("[data-push-notifications-enable]").click();
@@ -416,7 +447,7 @@ const base = process.argv[2];
         assert.equal(await option(phone,"daily_spending").isChecked(),true);
         assert.deepEqual(writes.slice(before).map(write => write.custom_summary.action),
             ["create","create","pause","resume","update","delete"]);
-        console.log(JSON.stringify({errors, sample}));
+        console.log(JSON.stringify({errors, sample, pushSample}));
     } finally {
         await browser.close();
     }

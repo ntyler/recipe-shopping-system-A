@@ -5,34 +5,45 @@ const sentTime = new Intl.DateTimeFormat(undefined, {
 const outcomes = {accepted:"Accepted", failed:"Failed", unknown:"Unconfirmed"};
 
 export function bindSummaryEmailHistory(panel, request) {
-    const toggle = panel.querySelector("[data-mail-toggle]");
-    const history = panel.querySelector("#summaryEmailHistory");
+    bindAlertHistory(panel, request, "email");
+    bindAlertHistory(panel, request, "push");
+}
+
+function bindAlertHistory(panel, request, channel) {
+    const push = channel === "push";
+    const toggle = panel.querySelector(push ? "[data-mail-push-toggle]" : "[data-mail-toggle]");
+    const history = panel.querySelector(push ? "#summaryEmailPushHistory" : "#summaryEmailHistory");
     if (!toggle || !history) return;
 
     const get = key => history.querySelector("[data-mail-" + key + "]");
     const list = get("list"), notice = get("notice"), older = get("older"), refresh = get("refresh");
     const source = get("source"), status = get("status"), group = source.querySelector("optgroup");
     const feedback = get("feedback");
-    let pending, before, sending = false;
+    const resendButton = push ? "[data-push-resend]" : "[data-mail-resend]";
+    let pending, before, sending = false, linkedEmail = null;
 
     async function resend(item, button) {
         if (sending) return;
         sending = true;
         feedback.textContent = "";
-        for (const action of list.querySelectorAll("[data-mail-resend]")) action.disabled = true;
+        for (const action of list.querySelectorAll(resendButton)) action.disabled = true;
         button.querySelector("span").textContent = "Sending…";
         try {
-            const result = await request("/summary-failure-email/resend", {
-                method:"POST", body:JSON.stringify({email_id:item.id}), cache:"no-store",
-                headers:{Accept:"application/json"}, signal:AbortSignal.timeout(45000)
+            const path = push ? "/summary-failure-email/push-history/resend" : "/summary-failure-email/resend";
+            const payload = push ? {attempt_id:item.id} : {email_id:item.id};
+            const result = await request(path, {
+                method:"POST", body:JSON.stringify(payload), cache:"no-store",
+                headers:{Accept:"application/json"}, signal:AbortSignal.timeout(push ? 15000 : 45000)
             });
             if (!result.success) throw new TypeError();
             feedback.classList.remove("error");
-            feedback.textContent = "Mail server accepted the resend to " + item.recipient + ".";
+            feedback.textContent = push
+                ? "Push service accepted the resend for “" + item.summary_name + "”. Check your phone."
+                : "Mail server accepted the resend to " + item.recipient + ".";
         } catch (error) {
             feedback.classList.add("error");
             feedback.textContent = error instanceof TypeError || error.name === "TimeoutError"
-                ? "Couldn’t confirm the resend. Check your inbox and refresh history before trying again."
+                ? "Couldn’t confirm the resend. Check your " + (push ? "phone" : "inbox") + " and refresh history."
                 : error.message + (error.retryAfter ? " Try again in " + error.retryAfter + "s." : "");
         } finally {
             sending = false;
@@ -52,7 +63,10 @@ export function bindSummaryEmailHistory(panel, request) {
         field("name").textContent = item.summary_name;
         field("result").textContent = outcomes[item.status];
         if (item.resend_of) {
-            field("kind").textContent = item.summary_id ? "Manual resend" : "Test email resend";
+            field("kind").textContent = item.summary_id ? "Manual resend" : "Test " + channel + " resend";
+        } else if (push) {
+            field("kind").textContent = !item.summary_id ? "Test push" :
+                item.retry_number ? "Push retry " + item.retry_number : "Automatic push";
         } else {
             field("kind").textContent = !item.summary_id ? "Test email" :
                 item.retry_number ? "Email retry " + item.retry_number : "Automatic alert";
@@ -67,25 +81,29 @@ export function bindSummaryEmailHistory(panel, request) {
         }
         if (item.next_retry_at) {
             field("next").hidden = false;
-            field("next").textContent = "Next email retry due " + sentTime.format(new Date(item.next_retry_at)) + ".";
+            field("next").textContent = "Next " + channel + " retry due " + sentTime.format(new Date(item.next_retry_at)) + ".";
         }
         if (item.status === "failed") {
             if (item.resend_status) {
                 field("followup").textContent = " · Resend " + outcomes[item.resend_status].toLowerCase();
             } else if (item.superseded) {
                 field("followup").textContent = " · Newer attempt available";
+            } else if (item.email_outdated) {
+                field("followup").textContent = " · Email alert is out of date";
             } else if (item.recipient_changed) {
                 field("followup").textContent = " · Account email has changed";
-            } else if (item.body) {
-                const button = field("resend");
+            } else if (push && (panel.dataset.notificationsEnabled !== "1" || !panel.dataset.notificationTopic)) {
+                field("followup").textContent = " · Enable push to resend";
+            } else if (push || item.body) {
+                const button = row.querySelector(resendButton);
                 button.hidden = false;
                 button.disabled = sending;
                 button.addEventListener("click", () => resend(item, button));
             }
         }
-        field("to").textContent = item.recipient;
-        field("subject").textContent = item.subject;
-        field("body").textContent = item.body || "No message body was recorded.";
+        if (!push) field("to").textContent = item.recipient;
+        field("subject").textContent = push ? item.title : item.subject;
+        field("body").textContent = push ? item.message : item.body || "No message body was recorded.";
         row.addEventListener("toggle", () => {
             if (row.open) row.scrollIntoView({block:"nearest"});
         });
@@ -109,15 +127,16 @@ export function bindSummaryEmailHistory(panel, request) {
             older.hidden = true;
             list.replaceChildren();
         }
-        notice.textContent = "Loading email history…";
+        notice.textContent = "Loading " + channel + " history…";
         notice.classList.remove("error");
         refresh.disabled = older.disabled = true;
         try {
-            const data = await request("/summary-failure-email/history", {
+            const url = push ? "/summary-failure-email/push-history" : "/summary-failure-email/history";
+            const data = await request(url, {
                 cache:"no-store", signal:controller.signal, headers:{Accept:"application/json"}
             }, query);
             if (controller.signal.aborted) return;
-            if (!data.success) throw new Error("Reload Settings to view email history.");
+            if (!data.success) throw new Error("Reload Settings to view " + channel + " history.");
             group.replaceChildren(...Object.entries(data.summaries).map(([id, name]) => new Option(name, id)));
             group.hidden = !group.childElementCount;
             source.value = query.source;
@@ -135,16 +154,20 @@ export function bindSummaryEmailHistory(panel, request) {
             if (append) rows[0]?.querySelector("summary").focus();
             before = data.next_before;
             older.hidden = !before;
-            notice.textContent = list.childElementCount ? "" :
-                source.value === "all" && status.value === "all"
-                    ? "No emails recorded yet. New failure alerts and test emails will appear here."
-                    : "No emails match these filters.";
+            notice.textContent = "";
+            if (!list.childElementCount) {
+                const filtered = source.value !== "all" || status.value !== "all";
+                if (push) notice.textContent = filtered ? "No pushes match these filters."
+                    : "No pushes recorded yet. New email failure alerts and test pushes will appear here.";
+                else notice.textContent = filtered ? "No emails match these filters."
+                    : "No emails recorded yet. New failure alerts and test emails will appear here.";
+            }
         } catch (error) {
             if (controller.signal.aborted) return;
             list.replaceChildren();
             older.hidden = true;
             notice.classList.add("error");
-            notice.textContent = error instanceof TypeError ? "Couldn’t load email history. Try Refresh." : error.message;
+            notice.textContent = error instanceof TypeError ? "Couldn’t load " + channel + " history. Try Refresh." : error.message;
         } finally {
             if (!controller.signal.aborted) refresh.disabled = older.disabled = false;
         }
@@ -168,17 +191,21 @@ export function bindSummaryEmailHistory(panel, request) {
         load();
     };
     older.onclick = () => load(true);
-    for (const event of ["summary-email:tested", "notifications:saved"]) {
-        panel.addEventListener(event, () => load());
-    }
+    panel.addEventListener("notifications:saved", () => load());
     document.addEventListener("summary-email:resent", () => load());
+    if (push) {
+        panel.addEventListener("notifications:show", () => load());
+        panel.addEventListener("summary-email:push-test-failed", () => load());
+        return;
+    }
+    panel.addEventListener("summary-email:tested", () => load());
 
     const params = new URL(location.href).searchParams;
     const summaryId = params.get("summary_history");
     const attemptId = Number(params.get("summary_email"));
     // Settings can activate again during startup. Retain the requested attempt
     // until an explicit refresh, filter change, close or resend replaces it.
-    let linkedEmail = summaryId && Number.isSafeInteger(attemptId) && attemptId > 0 ? {summaryId, attemptId} : null;
+    linkedEmail = summaryId && Number.isSafeInteger(attemptId) && attemptId > 0 ? {summaryId, attemptId} : null;
     function showHistory() {
         if (!linkedEmail) return load();
         history.hidden = false;

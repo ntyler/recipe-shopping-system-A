@@ -169,7 +169,19 @@
 }
 .pp-barcode .fl-auto strong span { flex:none; color:var(--barcode-accent); font-variant-numeric:tabular-nums; }
 .pp-barcode .fl-auto small { color:var(--app-muted); font-size:13px; margin-top:-5px; }
+.pp-barcode .pp-mic {
+    display:flex; align-items:center; gap:10px; border-block:var(--barcode-line); padding-block:8px;
+}
+.pp-barcode .pp-mic small { margin:0; line-height:1.35; }
+.pp-barcode .fl-auto:not(.fl-next) .pp-save-commands { display:none; }
+.pp-barcode .fl-next .pp-save-commands { margin:0; color:var(--app-text); line-height:1.35; }
+.pp-barcode .pp-scan-receipt { display:block; margin:6px 0; color:var(--app-text-strong); font-size:14px; }
+.pp-barcode .pp-mic button { min-height:40px; flex:none; padding:6px 10px; font-size:13px; gap:5px; }
+.pp-barcode .pp-mic button[aria-pressed=true] { color:var(--barcode-accent); }
+.pp-barcode .pp-mic svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; }
 .pp-barcode .fl-auto video { height:clamp(144px,calc(90dvh - 356px),380px); object-fit:contain; }
+.pp-barcode .fl-auto:has(.pp-mic) video { height:clamp(128px,calc(90dvh - 430px),330px); }
+.pp-barcode .fl-next:has(.pp-mic) video { height:clamp(120px,calc(90dvh - 492px),300px); }
 .pp-barcode .fl-guidance { color:var(--barcode-accent); font-weight:600; text-align:center; font-size:13px; }
 .pp-barcode .fl-views { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:6px; }
 .pp-barcode .fl-views span {

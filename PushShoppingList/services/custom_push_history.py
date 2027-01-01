@@ -2,19 +2,40 @@
 from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 import logging
+import math
 import re
 import socket
 import sqlite3
+import time
 
 import requests
 from urllib3.exceptions import NewConnectionError
 
 from . import custom_schedules
-from .file_lock_service import process_lock
+from .file_lock_service import WorkspaceLockTimeout, process_lock
 from .storage_service import user_data_root
 
 log = logging.getLogger(__name__)
 PAGE_SIZE = 10
+SUMMARY_TEST_WAIT = 60
+
+
+def reserve_summary_test(user_id, *, push=False):
+    """Limit sample sends across tabs and workers without blocking the other channel."""
+    key = "summary-email-push-test" if push else "summary-email-test"
+    try:
+        folder = user_data_root(user_id) / ".locks"
+        stamp = folder / f"{key}.last"
+        with process_lock(folder / f"{key}.guard", timeout_seconds=0):
+            if stamp.exists():
+                remaining = math.ceil(stamp.stat().st_mtime + SUMMARY_TEST_WAIT - time.time())
+                if remaining > 0:
+                    return {"ok": False, "throttled": True, "retry_after": min(remaining, SUMMARY_TEST_WAIT)}
+            stamp.touch()
+    except WorkspaceLockTimeout:
+        return {"ok": False, "throttled": True, "retry_after": SUMMARY_TEST_WAIT}
+    except OSError:
+        return {"ok": False, "unavailable": True}
 
 
 def draft_scope(key):
@@ -35,7 +56,7 @@ def _store(user_id):
             message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'unknown', http_code INTEGER
         )""")
         db.execute("CREATE INDEX IF NOT EXISTS by_summary ON attempts(summary_id, id)")
-        if db.execute("PRAGMA user_version").fetchone()[0] < 7:
+        if db.execute("PRAGMA user_version").fetchone()[0] < 9:
             # Both the scheduler and a settings request can open an existing log on upgrade.
             with db:
                 db.execute("BEGIN IMMEDIATE")
@@ -83,7 +104,25 @@ def _store(user_id):
                         email_id INTEGER PRIMARY KEY REFERENCES email_attempts(id) ON DELETE CASCADE,
                         due TEXT, tries INTEGER NOT NULL DEFAULT 0
                     )""")
-                    db.execute("PRAGMA user_version = 7")
+                if version < 8:
+                    # Keep actual payloads independent of the disposable retry queue.
+                    # Older queue rows do not tell us what was sent or whether ntfy accepted it.
+                    db.execute("""CREATE TABLE IF NOT EXISTS email_push_attempts (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        email_id INTEGER REFERENCES email_attempts(id) ON DELETE CASCADE,
+                        summary_name TEXT NOT NULL, retry_number INTEGER NOT NULL,
+                        title TEXT NOT NULL, message TEXT NOT NULL,
+                        attempted_at TEXT NOT NULL, completed_at TEXT,
+                        status TEXT NOT NULL DEFAULT 'unknown', reason TEXT NOT NULL DEFAULT ''
+                    )""")
+                    db.execute("CREATE INDEX IF NOT EXISTS pushes_by_email ON email_push_attempts(email_id)")
+                if version < 9:
+                    columns = {row["name"] for row in db.execute("PRAGMA table_info(email_push_attempts)")}
+                    if "resend_of" not in columns:
+                        db.execute("ALTER TABLE email_push_attempts ADD COLUMN resend_of INTEGER")
+                    db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS one_email_push_resend
+                                  ON email_push_attempts(resend_of) WHERE resend_of IS NOT NULL""")
+                    db.execute("PRAGMA user_version = 9")
         yield db
 
 
@@ -320,6 +359,47 @@ def finish_email(user_id, row_id, status, reason="", *, phone_due=None):
         log.warning("Could not record the email delivery result.")
 
 
+@contextmanager
+def email_push_attempt(user_id, name, title, message, *, item=None):
+    """Record only actual publish attempts. Interrupted calls remain unconfirmed."""
+    row_id = _write(user_id, """
+        INSERT INTO email_push_attempts(email_id, summary_name, retry_number, title, message, attempted_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+    """, (item["email_id"] if item else None, name, item["tries"] if item else 0,
+          title, message, datetime.now(timezone.utc).isoformat()))
+    with email_push_outcome(user_id, row_id):
+        yield
+
+
+@contextmanager
+def email_push_outcome(user_id, row_id, *, resend=None):
+    status, reason = "unknown", "The push service didn’t confirm whether it accepted this notification."
+    try:
+        yield
+        status, reason = "accepted", ""
+    except requests.HTTPError as exc:
+        code = exc.response.status_code if exc.response is not None else None
+        status, reason = "failed", failure_reason(code if type(code) is int else None)
+        raise
+    except (requests.RequestException, TimeoutError, ConnectionError) as exc:
+        if could_not_connect(exc):
+            status, reason = "failed", failure_reason(None, "connection")
+        raise
+    finally:
+        if row_id:
+            _write(user_id, """
+                UPDATE email_push_attempts SET status = ?, reason = ?, completed_at = ? WHERE id = ?
+            """, (status, reason, datetime.now(timezone.utc).isoformat(), row_id))
+            if resend and status == "failed" and resend["next_retry_at"]:
+                # Restore the existing deadline only on a definite failure. A settings
+                # change may have deleted the queue row while the network call ran.
+                _write(user_id, """
+                    UPDATE email_failure_pushes SET due = ?
+                    WHERE email_id = (SELECT email_id FROM email_push_attempts WHERE id = ?)
+                      AND due IS NULL AND tries = ?
+                """, (resend["next_retry_at"], row_id, resend["retry_number"] + 1))
+
+
 def cancel_email_failure_pushes(user_id):
     if (user_data_root(user_id) / "custom-push-history.sqlite3").is_file():
         _write(user_id, "DELETE FROM email_failure_pushes", ())
@@ -420,20 +500,72 @@ def resend_source(user_id, email_id):
     return row
 
 
-def email_page(user_id, source="all", status="all", before=None):
-    """Read a page of email attempts, including test messages with no associated push."""
-    sql = _EMAILS
-    values = []
+_EMAIL_PUSHES = """
+    SELECT e.id, p.summary_id, e.summary_name, e.retry_number, e.title, e.message,
+           e.attempted_at, e.completed_at, e.status, e.reason, q.due AS next_retry_at,
+           e.resend_of, child.status AS resend_status,
+           (COALESCE(original.recipient != ?, 0) OR EXISTS (
+               SELECT 1 FROM email_attempts newer
+               WHERE newer.push_id = original.push_id AND newer.id > original.id
+           )) AS email_outdated,
+           EXISTS (SELECT 1 FROM email_push_attempts newer
+                   WHERE newer.email_id = e.email_id AND newer.id > e.id) AS superseded
+    FROM email_push_attempts e
+    LEFT JOIN email_push_attempts child ON child.resend_of = e.id
+    LEFT JOIN email_attempts original ON original.id = e.email_id
+    LEFT JOIN attempts p ON p.id = original.push_id
+    LEFT JOIN email_failure_pushes q ON q.email_id = e.email_id AND q.tries = e.retry_number + 1
+    WHERE 1=1
+"""
+
+
+def email_push_resend_source(user_id, attempt_id, recipient):
+    """Read the original payload under failure_email_lock, without exposing a topic or email."""
+    with _store(user_id) as db:
+        row = db.execute(_EMAIL_PUSHES + " AND e.id = ?", (recipient, attempt_id)).fetchone()
+    if not row:
+        return None
+    if row["status"] != "failed":
+        raise AlreadyHandled("Only failed pushes can be resent.")
+    if row["resend_status"] or row["superseded"]:
+        raise AlreadyHandled("This push has a newer attempt. Check the latest result.")
+    if row["email_outdated"]:
+        raise AlreadyHandled("This email alert is out of date. Check email history.")
+    return row
+
+
+def claim_email_push_resend(user_id, source):
+    """Commit a single child and suspend its queued retry before contacting ntfy."""
+    with _store(user_id) as db:
+        result = db.execute("""
+            INSERT OR IGNORE INTO email_push_attempts
+                (email_id, summary_name, retry_number, title, message, attempted_at, resend_of)
+            SELECT email_id, summary_name, retry_number, title, message, ?, id
+            FROM email_push_attempts WHERE id = ? AND status = 'failed'
+        """, (datetime.now(timezone.utc).isoformat(), source["id"]))
+        if not result.rowcount:
+            raise AlreadyHandled("This push was already handled. Refresh history.")
+        db.execute("""
+            UPDATE email_failure_pushes SET due = NULL
+            WHERE email_id = (SELECT email_id FROM email_push_attempts WHERE id = ?)
+        """, (source["id"],))
+        return result.lastrowid
+
+
+def email_page(user_id, source="all", status="all", before=None, *, push=False, recipient=None):
+    """Page through either alert emails or their phone notifications, including tests."""
+    sql = _EMAIL_PUSHES if push else _EMAILS
+    values = [recipient] if push else []
     if source == "test":
-        sql += " AND e.push_id IS NULL"
+        sql += " AND p.summary_id IS NULL"
     elif source == "automatic":
-        sql += " AND e.push_id IS NOT NULL"
+        sql += " AND p.summary_id IS NOT NULL"
     elif source != "all":
         sql += " AND p.summary_id = ?"
         values.append(source)
     if status != "all":
         if status not in ("accepted", "failed", "unknown"):
-            raise ValueError("Choose a valid email status.")
+            raise ValueError("Choose a valid delivery status.")
         sql += " AND e.status = ?"
         values.append(status)
     if before is not None:
@@ -445,7 +577,8 @@ def email_page(user_id, source="all", status="all", before=None):
         rows = db.execute(sql + " ORDER BY e.id DESC LIMIT ?", [*values, PAGE_SIZE + 1]).fetchall()
     items = [dict(row) for row in rows[:PAGE_SIZE]]
     for item in items:
-        if item["superseded"] or item["status"] == "accepted" or not item["completed_at"]:
+        if (item["superseded"] or item.get("email_outdated") or item.get("resend_status")
+                or item["status"] == "accepted" or not item["completed_at"]):
             item["next_retry_at"] = None
     return {"items": items, "next_before": items[-1]["id"] if len(rows) > PAGE_SIZE else None}
 

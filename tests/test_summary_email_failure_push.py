@@ -150,3 +150,92 @@ def test_recheck_pending_alert_before_retry(client, rules_app, monkeypatch, outb
         assert len(calls) == 3 and calls[1] == calls[2]
     else:
         assert len(calls) == 2
+
+
+TEST_PHONE = "/account/notifications/summary-failure-email/test-push?viewer_user_id=user-a"
+
+
+def test_sample_push_uses_the_real_template_and_only_updates_last_test(client, rules_app, monkeypatch, outbox):
+    configure(client, 2, 10)
+    calls = provider(monkeypatch)
+    before = client.get(URL).json["user"]
+    assert not before["notification_preferences"][KEY]
+    assert not before["notification_preferences"]["summary_failure_email"]
+    response = client.post(TEST_PHONE, json={})
+    assert response.status_code == 200 and response.cache_control.no_store
+    (url, posted), = calls
+    assert url == "https://ntfy.sh/" + before["notification_topic"]
+    preview = response.json["preview"]
+    assert posted["headers"] == {"Title": preview["title"], "Tags": "warning"}
+    assert posted["data"].decode() == preview["message"]
+    assert preview["title"].startswith("[Test] ") and "3 attempts" in preview["message"]
+    assert "SMTP 554" in preview["message"] and "Evening check-in" in preview["message"]
+    assert before["notification_topic"] not in str(response.json) and "user-a@" not in str(response.json)
+    after = client.get(URL).json["user"]
+    assert after["last_test_notification_label"] == response.json["last_test_notification_label"]
+    assert before["notification_preferences"] == after["notification_preferences"]
+    assert before["custom_spending_summaries"] == after["custom_spending_summaries"]
+    assert not page(client)["items"] and not alerts(client) and not outbox
+
+    # A real failure still sends during the sample cooldown, with the same body and tags.
+    enable(client)
+    opt_in(client)
+    change(client, scheduled("Evening check-in", 0))
+    actual = provider(monkeypatch, rejected())
+    monkeypatch.setattr(mail, "_send_smtp", reject)
+    for minute in (0, 10, 20):
+        monitor.run_due(rules_app, FIRST + timedelta(minutes=minute))
+    assert len(actual) == 2 and actual[1][0] == url
+    real = actual[1][1]
+    assert posted["data"] == real["data"] and posted["headers"]["Tags"] == real["headers"]["Tags"]
+    assert preview["title"] == "[Test] " + real["headers"]["Title"]
+
+
+def test_sample_push_cannot_override_account_topic_or_message(client, rules_app, monkeypatch):
+    calls = provider(monkeypatch)
+    assert client.get(TEST_PHONE).status_code == 405
+    assert client.post(TEST_PHONE.split("?")[0], json={}).status_code == 403
+    assert signed_in(rules_app, "user-b").post(TEST_PHONE, json={}).status_code == 403
+    assert client.post(TEST_PHONE, json={}, headers={"Origin": "https://other.example.test"}).status_code == 403
+    guest = rules_app.test_client()
+    assert guest.post(TEST_PHONE, json={}, headers={"Accept": "application/json"}).status_code in (401, 403)
+    for body in ({"topic": "other"}, {"title": "custom"}, {"message": "custom"}, {"user_id": "user-b"}, []):
+        assert client.post(TEST_PHONE, json=body).status_code == 400
+    assert client.post(TEST_PHONE, data="{}").status_code == 400
+    accounts.update_notification_settings("user-a", enabled=False)
+    assert client.post(TEST_PHONE, json={}).status_code == 409
+    accounts.update_notification_settings("user-a", enabled=True)
+    monkeypatch.setattr(accounts, "notification_topic", lambda user: "")
+    assert client.post(TEST_PHONE, json={}).status_code == 409
+    assert not calls
+
+
+def test_sample_push_has_an_independent_account_cooldown(client, rules_app, monkeypatch, outbox):
+    configure(client, 0, 5)
+    calls = provider(monkeypatch)
+    result = client.post(TEST_PHONE, json={})
+    assert result.status_code == 200 and "1 attempt." in result.json["preview"]["message"]
+    limited = signed_in(rules_app).post(TEST_PHONE, json={})
+    assert limited.status_code == 429 and 0 < limited.json["retry_after"] <= 60
+    assert int(limited.headers["Retry-After"]) == limited.json["retry_after"]
+    assert client.post(TEST_EMAIL, json={}).status_code == 200
+    assert len(outbox) == len(calls) == 1
+    accounts.update_notification_settings("user-b", enabled=True)
+    other = signed_in(rules_app, "user-b")
+    assert other.post(TEST_PHONE.replace("user-a", "user-b"), json={}).status_code == 200
+    assert len(calls) == 2 and calls[0][0] != calls[1][0]
+
+
+@pytest.mark.parametrize("failure,word", [(rejected(), "rejected"), (requests.ReadTimeout("private"), "confirm")])
+def test_test_push_failure_is_safe_and_never_retried(client, rules_app, monkeypatch, outbox, failure, word):
+    enable(client)
+    opt_in(client)
+    change(client, scheduled("Future shopping", 0))
+    calls = provider(monkeypatch, failure)
+    response = client.post(TEST_PHONE, json={})
+    assert response.status_code == 502 and response.cache_control.no_store
+    assert word in response.json["errors"][0] and "private" not in str(response.json)
+    assert "preview" not in response.json and response.json["retry_after"] == 60
+    assert client.post(TEST_PHONE, json={}).status_code == 429
+    monitor.run_due(rules_app, FIRST - timedelta(minutes=1))
+    assert len(calls) == 1 and not outbox and not alerts(client) and not page(client)["items"]

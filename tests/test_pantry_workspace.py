@@ -142,6 +142,15 @@ def test_pantry_bulk_selection(rules_app, inventory):
     assert {i["id"] for i in items if i["storage_location"] == "counter"} == {"3", "4"}
 
 
+def test_add_first_pantry_item_from_grid(rules_app, inventory):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        pantry.save_pantry_inventory({"items": []})
+    run_pantry_browser(rules_app, inventory, "add")
+    items = inventory.get(VIEW + "items").get_json()["items"]
+    assert [(item["ingredient_name"], item["quantity"]) for item in items] == [("Pears", 4)]
+
+
 def test_pantry_navigation_and_editing(rules_app, inventory):
     run_pantry_browser(rules_app, inventory, "navigation")
     lime = inventory.get(VIEW + "item&id=lime").get_json()["item"]

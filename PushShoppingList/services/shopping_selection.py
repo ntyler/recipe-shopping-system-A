@@ -26,6 +26,12 @@ def _excluded_item(recipe_key, member):
     return shop.key("recipe-item", recipe_key, totals.identity(member))
 
 
+def optional_key(recipe, member, requirement):
+    # A row position can change on the next recipe edit. Do not hide a
+    # required use of this ingredient elsewhere in the same recipe.
+    return shop.key("optional-ingredient", recipe, totals.identity(member), requirement)
+
+
 def apply_source_edits(row, sources, edits):
     """Direct recipe demand is regenerated. Keep list-only corrections off the recipe."""
     from .recipe_url_service import normalize_recipe_url_key
@@ -34,6 +40,9 @@ def apply_source_edits(row, sources, edits):
         if source.get("url") and not source.get("meal_plan_source_id"):
             recipe = normalize_recipe_url_key(source["url"])
             if _excluded_item(recipe, source.get("item_key") or row["name"]) in edits:
+                continue
+            if source.get("optional") and optional_key(
+                    recipe, source.get("item_key") or row["name"], source["editor"]["requirement"]) in edits:
                 continue
         edit = None if source.get("meal_plan_source_id") else edits.get(_direct_key(row, source))
         if edit:

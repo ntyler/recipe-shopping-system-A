@@ -92,6 +92,7 @@
         const owners = new WeakMap();
         const covers = new WeakMap();
         const viewer = createMenuViewer(dialog("page"), scope, signal, covers, root.hasAttribute("data-linked-library"));
+        if (dialog("timeline")) createMenuTimeline(root, viewer, covers, signal);
         let timer, active = 0;
         const queue = new Set();
         function hide() {
@@ -296,6 +297,11 @@
                 get(".ml-preview").setAttribute("aria-label", "Preview " + cardLabel(row));
                 previews.watch(get(".ml-cover"), row);
             }
+            const history = get(".ml-timeline");
+            history.hidden = !row.history;
+            history.title = "Version history";
+            history.setAttribute("aria-label","Version history for " + cardLabel(row));
+            history.onclick = () => root.dispatchEvent(new CustomEvent("menu-timeline",{detail:row.history}));
             const more = get(".ml-more");
             more.setAttribute("aria-label", "Actions for " + cardLabel(row));
             more.onclick = () => {
@@ -334,8 +340,8 @@
                 }
                 if (row.delete) {
                     removal("delete", "Delete permanently",
-                        "Delete this menu and its PDF history from Menus and all linked cookbooks? " +
-                        "Your PDFs will stay in Menus → Exported PDFs. Recipes and other versions will stay. This can’t be undone.",
+                        "Delete this menu and all its saved revisions from Menus and every linked cookbook? " +
+                        "PDFs stay in Menus → Exported PDFs. Recipes and separate menu copies stay. This can’t be undone.",
                         "Delete menu permanently");
                 }
                 panel.showModal();
@@ -816,6 +822,78 @@
         const removal = dialog("delete-pdf");
         const confirm = removal?.querySelector(".ml-danger"), cancel = removal?.querySelector("[data-cancel]");
         const failure = removal?.querySelector("[role=alert]");
+        const progress = find("[data-delete-progress]");
+        const selection = find(".ml-export-selection"), all = find("[data-select-exports]");
+        const clearSelection = find("[data-clear-selection]"), deleteSelected = find("[data-delete-selected]");
+        const downloadSelected = find("[data-download-selected]"), zipStatus = find("[data-zip-status]");
+        const selected = new Set();
+        let preparingZip = false;
+        let matches = new Set();
+        const pdfCount = n => n + (n === 1 ? " PDF" : " PDFs");
+        function updateSelection() {
+            if (!selection) return;
+            const visible = [...selected].filter(row => matches.has(row)).length;
+            const hidden = selected.size - visible;
+            selection.hidden = !rows.some(row => row.download);
+            all.disabled = matches.size === 0;
+            all.checked = visible > 0 && visible === matches.size;
+            all.indeterminate = visible > 0 && visible < matches.size;
+            all.nextElementSibling.textContent = clear.hidden ? "Select all" : "Select all results";
+            find("[data-selected-count]").textContent = selected.size ?
+                selected.size + " selected" + (hidden ? " · " + hidden + " hidden by filters" : "") : "";
+            clearSelection.hidden = !selected.size;
+            deleteSelected.disabled = preparingZip || !selected.size || [...selected].some(row => !row.delete);
+            if (downloadSelected) downloadSelected.disabled = preparingZip || !selected.size;
+        }
+        function selectRows(targets, checked) {
+            if (!preparingZip && zipStatus) zipStatus.textContent = "";
+            for (const row of targets) {
+                if (checked) selected.add(row);
+                else selected.delete(row);
+                const box = row.node?.querySelector(".ml-export-check input");
+                if (box) box.checked = checked;
+            }
+            updateSelection();
+        }
+        if (selection) {
+            all.onchange = () => selectRows(matches, all.checked);
+            clearSelection.onclick = () => {
+                selectRows([...selected], false);
+                if (all.disabled) search.focus();
+                else all.focus();
+            };
+            deleteSelected.onclick = () => confirmRemoval([...selected]);
+            if (downloadSelected) downloadSelected.onclick = downloadSelection;
+        }
+        async function downloadSelection() {
+            if (preparingZip || !selected.size) return;
+            const targets = [...selected];
+            preparingZip = true;
+            updateSelection();
+            zipStatus.classList.remove("ml-zip-error");
+            zipStatus.textContent = "Preparing ZIP…";
+            try {
+                const [{downloadExports}, data] = await Promise.all([
+                    import(downloadSelected.dataset.downloadSelected), request(root)
+                ]);
+                const current = new Map(data.exports.map(row => [row.id, row.revision]));
+                if (targets.some(row => current.get(row.id) !== row.revision)) {
+                    zipStatus.classList.add("ml-zip-error");
+                    zipStatus.textContent = "A selected PDF changed or is unavailable. Refresh the library and select again.";
+                    return;
+                }
+                await downloadExports(targets, index => {
+                    zipStatus.textContent = "Preparing ZIP · " + index + " of " + pdfCount(targets.length);
+                });
+                zipStatus.textContent = "ZIP download started for " + pdfCount(targets.length) + ".";
+            } catch (error) {
+                zipStatus.classList.add("ml-zip-error");
+                zipStatus.textContent = error.userMessage || "Couldn’t prepare the ZIP. Check your connection and try again.";
+            } finally {
+                preparingZip = false;
+                updateSelection();
+            }
+        }
         if (cancel) cancel.onclick = () => removal.close();
         const previews = menuPreviews(root, dialog, signal, () => rows);
         const collection = cookbookCollection(grid, key, card, () => { reset(); render(); });
@@ -846,58 +924,114 @@
             get(".ml-download").href = row.download;
             get(".ml-download").setAttribute("aria-label", "Download " + label);
             get(".ml-preview").setAttribute("aria-label", "Preview " + label);
+            if (row.download) {
+                const box = get(".ml-export-check input");
+                if (box) {
+                    box.parentElement.hidden = false;
+                    box.setAttribute("aria-label", "Select " + label + " · " + row.filename);
+                    box.checked = selected.has(row);
+                    box.onchange = () => selectRows([row], box.checked);
+                }
+            }
             if (row.delete && removal) {
                 const remove = get(".ml-delete-pdf");
                 remove.hidden = false;
                 remove.setAttribute("aria-label", "Delete PDF · " + label);
-                remove.onclick = () => confirmRemoval(row);
+                remove.onclick = () => confirmRemoval([row]);
             }
             previews.watch(get(".ml-cover"), row);
             return item;
         }
-        function confirmRemoval(row) {
-            find("#deletePdfTarget strong").textContent = menuLabel(row);
-            find("#deletePdfTarget span").textContent = row.created ? date.format(row.created) : "";
-            find("#deletePdfTarget small").textContent = row.filename;
-            find("#deletePdfWarning span").hidden = !row.uploaded;
-            failure.hidden = true;
-            confirm.onclick = () => removePdf(row);
-            removal.showModal();
+        function confirmRemoval(targets, errors = new Map()) {
+            if (!targets.length) return;
+            const single = targets.length === 1;
+            const name = single ? "this PDF" : pdfCount(targets.length);
+            const list = find("#deletePdfTarget");
+            find("#deletePdfTitle").textContent = "Permanently delete " + name + "?";
+            list.replaceChildren(...targets.map(row => {
+                const entry = node("li");
+                entry.append(node("strong", menuLabel(row)));
+                if (row.created) entry.append(node("span", date.format(row.created)));
+                entry.append(node("small", row.filename));
+                if (errors.has(row)) entry.append(node("span", errors.get(row), "ml-delete-error"));
+                return entry;
+            }));
+            list.scrollTop = 0;
+            list.tabIndex = single ? -1 : 0;
+            const hidden = targets.filter(row => !matches.has(row)).length;
+            find("#deletePdfWarning").textContent =
+                (hidden ? hidden + (hidden === 1 ? " selection is" : " selections are") + " hidden by filters. " : "") +
+                (single ? "This PDF and its history entries" : "These PDFs and their history entries") +
+                " will be deleted. " + (targets.some(row => row.uploaded) ?
+                    "Uploaded copies will also be deleted unless they’re shared. " : "") +
+                "Your menus, other exports and downloaded copies will stay. This can’t be undone.";
+            failure.hidden = !errors.size;
+            progress.hidden = true;
+            confirm.textContent = "Delete " + (single ? "PDF" : pdfCount(targets.length)) + " permanently";
+            confirm.onclick = () => removePdfs(targets);
+            if (!removal.open) removal.showModal();
         }
-        async function removePdf(row) {
+        async function removePdfs(targets) {
             if (confirm.disabled) return;
-            const label = confirm.textContent;
             const controls = removal.querySelectorAll("button");
             for (const button of controls) button.disabled = true;
             removal.oncancel = event => event.preventDefault();
             removal.setAttribute("aria-busy", "true");
             confirm.textContent = "Deleting…";
             failure.hidden = true;
-            let result;
+            const deleted = new Set(), errors = new Map();
+            let shared = false;
             try {
-                const response = await fetch(row.delete, {
-                    method:"DELETE", headers:{"Content-Type":"application/json", Accept:"application/json"},
-                    body:JSON.stringify({confirmed:true, revision:row.revision}),
-                });
-                result = await response.json();
-                if (!response.ok || !result.ok) throw new Error();
-            } catch {
-                failure.textContent = result?.error || "Couldn’t delete this PDF. Refresh the library and try again.";
-                failure.hidden = false;
-                return;
+                // The server locks the workspace per deletion. Keep one request in flight
+                // and submit only the exact revisions reviewed in this dialog.
+                for (const [index, row] of targets.entries()) {
+                    progress.hidden = targets.length === 1;
+                    progress.textContent = "Deleting PDF " + (index + 1) + " of " + targets.length + "…";
+                    try {
+                        const response = await fetch(row.delete, {
+                            method:"DELETE", headers:{"Content-Type":"application/json", Accept:"application/json"},
+                            body:JSON.stringify({confirmed:true, revision:row.revision}),
+                        });
+                        if (response.status === 401 || response.status === 403 || response.redirected) {
+                            errors.set(row, "Refresh the library to check your account before continuing.");
+                            break;
+                        }
+                        const result = await response.json();
+                        if (!response.ok || !result.ok) {
+                            errors.set(row, result.error || "Couldn’t delete this PDF. Try again.");
+                            continue;
+                        }
+                        deleted.add(row);
+                        shared ||= result.shared;
+                    } catch {
+                        errors.set(row, "Couldn’t verify deletion. Refresh the library and check this PDF.");
+                        break;
+                    }
+                }
             } finally {
                 removal.removeAttribute("aria-busy");
                 removal.oncancel = null;
                 for (const button of controls) button.disabled = false;
-                confirm.textContent = label;
-                if (!failure.hidden) cancel.focus();
+                progress.hidden = true;
+            }
+            for (const row of deleted) {
+                previews.forget(row.node?.querySelector(".ml-cover"));
+                selected.delete(row);
+            }
+            rows = rows.filter(row => !deleted.has(row));
+            if (zipStatus && !preparingZip) zipStatus.textContent = "";
+            render();
+            const summary = "Deleted " + (errors.size ? deleted.size + " of " + pdfCount(targets.length) :
+                targets.length === 1 ? menuLabel(targets[0]) : pdfCount(deleted.size)) +
+                (shared ? ". Shared uploads were kept." : "");
+            find(".ml-sub strong").textContent = summary;
+            if (errors.size) {
+                failure.textContent = summary + ". Review the remaining files before trying again.";
+                confirmRemoval(targets.filter(row => !deleted.has(row)), errors);
+                cancel.focus();
+                return;
             }
             removal.close();
-            previews.forget(row.node?.querySelector(".ml-cover"));
-            rows = rows.filter(item => item.id !== row.id);
-            render();
-            find(".ml-sub strong").textContent = "Deleted " + menuLabel(row) +
-                (result.shared ? ". The shared upload was kept." : "");
             search.focus({preventScroll:true});
         }
         function render(restart = false) {
@@ -909,6 +1043,8 @@
             if (order.value === "oldest") shown.reverse();
             if (order.value === "name") shown.sort((a, b) => collator.compare(a.name, b.name));
             clear.hidden = !text && !status.value;
+            matches = new Set(shown.filter(row => row.download));
+            updateSelection();
             find(".ml-count").textContent = rows.length;
             find(".ml-count").hidden = false;
             find(".ml-sub strong").textContent = clear.hidden ? "All exports" : shown.length + " of " + rows.length + " PDFs";
@@ -924,6 +1060,8 @@
             try {
                 const data = await request(root);
                 for (const row of rows || []) previews.forget(row.node?.querySelector(".ml-cover"));
+                selected.clear();
+                if (removal?.open) removal.close();
                 rows = data.exports;
                 for (const row of rows) row.search = normalize([row.name, row.versionName, row.restaurant, row.book].join(" "));
                 render();

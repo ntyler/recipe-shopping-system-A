@@ -14,8 +14,10 @@ window.PurchaseReceipt = (() => {
         ? new BroadcastChannel('ai-pantry-receipt:'+user) : null;
 
     // Only live viewers receive item clicks. Never open a tab or persist the selection.
-    function syncViewer(trip,id,view='Trips') {
-        channel?.postMessage({purchase:trip.group.group,receipt:attachment(trip).group,id,view});
+    function syncViewer(trip,selection,view='Trips') {
+        const ids=Array.isArray(selection)?selection:undefined;
+        const id=ids?ids[0]:selection;
+        channel?.postMessage({purchase:trip.group.group,receipt:attachment(trip).group,id,view,ids});
     }
 
     function attachment({group,linked}) {
@@ -91,13 +93,9 @@ window.PurchaseReceipt = (() => {
             // If two different descriptions resolve to the same line, don't guess.
             for (const hit of locate(item) || []) owners.set(hit,owners.has(hit)?null:item);
         }
-        const targets=new Map();
-        for (const [row,item] of owners) {
-            if (!item) continue;
-            row.item=item;
-            if (!targets.has(item.uid)) targets.set(item.uid,row);
-        }
-        return targets;
+        for (const [row,item] of owners) if (item) row.item=item;
+        // The first match should follow the printed receipt, regardless of inventory order.
+        return rows.filter(row=>row.item);
     }
 
     function lineButton(row) {
@@ -132,14 +130,19 @@ window.PurchaseReceipt = (() => {
         return page;
     }
 
-    function highlight(paper,row) {
+    function markLine(paper,row) {
         const page=row.page?'[data-receipt-page="'+row.page+'"]':'';
         const button=paper.querySelector('[data-receipt-item="'+CSS.escape(row.item.uid)+'"]'+page);
         const mark=document.createElement('mark');
         if (row.page) mark.setAttribute('aria-label',row.text);
         else mark.textContent=row.text;
         button.replaceChildren(mark);
-        const box=mark.getBoundingClientRect(), view=paper.getBoundingClientRect();
+        return mark;
+    }
+
+    function highlight(paper,rows) {
+        const [first]=rows.map(row=>markLine(paper,row));
+        const box=first.getBoundingClientRect(), view=paper.getBoundingClientRect();
         paper.scrollTop+=box.top-view.top-(view.height-box.height)/2;
     }
 
@@ -165,21 +168,20 @@ window.PurchaseReceipt = (() => {
         };
     }
 
-    function bind(proof,source,items) {
+    function bind(proof,source,items,onGroupMatch) {
         const paper=proof.querySelector('.ph-paper');
         const url=fileUrl(source);
         const status=proof.querySelector('[role=status]');
         const viewerLink=proof.querySelector('[data-receipt-viewer]');
         const pdf=source.file_type==='pdf';
         const textOnly=!paper.querySelector('iframe,img');
-        let targets,pages,updatePager,activeId,page=0,version=0;
+        let targets,pages,updatePager,activeSelection,page=0,version=0;
 
-        async function show(uid,number) {
+        async function show(selection,number) {
             const request=++version;
             const current=()=>paper.isConnected && request===version;
-            activeId=uid;
-            const previous=paper.querySelector('mark');
-            if (previous) previous.replaceWith(previous.textContent);
+            activeSelection=selection;
+            for (const mark of paper.querySelectorAll('mark')) mark.replaceWith(mark.textContent);
             status.textContent='';
             try {
                 if (!targets) {
@@ -197,18 +199,22 @@ window.PurchaseReceipt = (() => {
                     } else {
                         pages=data.pages.map((lines,i)=>lines.map(line=>({...line,page:i+1})));
                         targets=connect(pages.flat(),items,source.photo_count>1);
-                        if (!pdf && targets.size) {
+                        if (!pdf && targets.length) {
                             const photos=[...paper.querySelectorAll('img')];
                             paper.replaceChildren(...photos.map((img,i)=>renderPage(img.closest('a') || img,pages[i] || [])));
                         }
                     }
                     const hint=proof.querySelector('.ph-original-hint span');
-                    if (hint) hint.textContent=targets.size ?
+                    if (hint && !Array.isArray(selection)) hint.textContent=targets.length ?
                         'Select a receipt item to find it in Purchase history.' : 'No items could be matched to this receipt.';
                 }
                 if (!Number.isInteger(number) || number<1 || !pages?.[number-1]) number=0;
-                const row=number && !pdf ? pages[number-1].find(line=>line.item?.uid===uid) : targets.get(uid);
-                if (pdf && targets.size) {
+                // Product rows select a group. Individual purchases target one exact line.
+                const group=Array.isArray(selection)?new Set(selection):null;
+                const matches=group?targets.filter(row=>group.has(row.item.uid)):
+                    targets.filter(row=>row.item.uid===selection && (!number || pdf || row.page===number)).slice(0,1);
+                const row=matches[0];
+                if (pdf && targets.length) {
                     const requested=number || row?.page || page || 1;
                     if (page!==requested) {
                         const img=new Image();
@@ -217,7 +223,7 @@ window.PurchaseReceipt = (() => {
                         await img.decode();
                         if (!current()) return;
                         if (pages.length>1 && !updatePager)
-                            updatePager=pager(paper,pages.length,n=>show(activeId,n));
+                            updatePager=pager(paper,pages.length,n=>show(activeSelection,n));
                         page=requested;
                         updatePager?.(page);
                         paper.replaceChildren(renderPage(img,pages[page-1]));
@@ -226,18 +232,24 @@ window.PurchaseReceipt = (() => {
                 }
                 if (viewerLink) {
                     const link=new URL(viewerLink.href);
-                    if (row && (!pdf || row.page===page)) link.searchParams.set('line',uid);
+                    if (row && (!pdf || row.page===page)) link.searchParams.set('line',row.item.uid);
                     else link.searchParams.delete('line');
                     if (page || row?.page) link.searchParams.set('page',page || row.page);
                     viewerLink.href=link.href;
                 }
-                if (pdf && row && row.page!==page) return;
-                if (!uid && number && !pdf) {
+                if (!selection && number && !pdf) {
                     const photo=paper.querySelectorAll('img')[number-1];
                     photo?.scrollIntoView({block:'start'});
                 }
-                if (uid && !row) status.textContent=' · Line not found';
+                if (selection && !row) status.textContent=' · Line not found';
                 if (!row) return;
+                const visible=pdf?matches.filter(match=>match.page===page):matches;
+                if (group && matches.length>1) {
+                    status.textContent=' · '+matches.length+' matches';
+                    if (pdf && visible.length!==matches.length) status.textContent+=' ('+visible.length+' on this page)';
+                }
+                if (!visible.length) return;
+                if (group) onGroupMatch?.(visible[0].item.uid,visible[0].page);
                 if (!textOnly && !pdf) {
                     // Earlier photos contribute to the scroll offset of this line.
                     const images=[...paper.querySelectorAll('img')].slice(0,row.page);
@@ -247,7 +259,7 @@ window.PurchaseReceipt = (() => {
                     }));
                     if (!current()) return;
                 }
-                highlight(paper,row);
+                highlight(paper,visible);
             } catch {
                 // Keep the original-file link and regular preview available on failure.
                 layouts.delete(source);
@@ -281,13 +293,16 @@ window.PurchaseReceipt = (() => {
         if (!isNaN(date)) viewer.querySelector('header p').textContent=date.toLocaleDateString(undefined,{dateStyle:'full'});
         hint.textContent='Matching receipt items…';
         viewer.querySelector('.ph-original-content').insertAdjacentHTML('beforeend',body(source,null,'↗','Open file'));
-        const show=bind(viewer,source,trip.lines);
+        const show=bind(viewer,source,trip.lines,updateTripLink);
         const link=viewer.querySelector('header a');
-        function selectLine(id,page) {
+        function updateTripLink(id,page) {
             const query=new URLSearchParams({purchase:trip.group});
             if (id) query.set('line',id);
             if (page) query.set('page',page);
             link.href='/purchase-history?'+query;
+        }
+        function selectLine(id,page) {
+            updateTripLink(id,page);
             show(id,page);
         }
         const line=trip.lines.find(item=>item.uid===params.get('line'));
@@ -317,8 +332,14 @@ window.PurchaseReceipt = (() => {
             if (message?.purchase!==trip.group || message.receipt!==source.group) return;
             const item=trip.lines.find(line=>line.uid===message.id);
             if (!item) return;
-            selectLine(item.uid);
-            hint.textContent=item.name+(message.view==='Frequently purchased'?' highlighted from Frequently purchased.':' selected in Trips.');
+            if (message.view==='Frequently purchased' || message.view==='Price history') {
+                hint.textContent=message.view+' · '+item.name;
+                updateTripLink(item.uid);
+                show(Array.isArray(message.ids)?message.ids:[item.uid]);
+            } else {
+                hint.textContent=item.name+' selected in Trips.';
+                selectLine(item.uid);
+            }
         };
     }
 

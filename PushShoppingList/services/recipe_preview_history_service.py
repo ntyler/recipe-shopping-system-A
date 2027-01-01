@@ -123,8 +123,8 @@ def _dependencies(records, key, items, *, document=None):
     # Never delete lines another recipe, meal plan or manual quantity still needs.
     from .shopping_totals import identity
     current = next((r for r in (document or {}).get("lists", []) if r["id"] == "current"), {})
-    excluded = {(edit["recipe"], identity(edit["member"])) for edit in current.get("shopping_source_edits", {}).values()
-                if edit.get("recipe") and edit.get("removed")}
+    from .recipe_shopping_sync import exclusions
+    excluded = exclusions(records, current)
     needed = _item_keys(name for other, record in records.items() if other != key and record.get("shopping_active", True)
                         for name in record.get("ingredients", []) if not excluded or (other, identity(name)) not in excluded)
     state = load_item_state()

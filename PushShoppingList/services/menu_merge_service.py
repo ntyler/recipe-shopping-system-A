@@ -157,12 +157,15 @@ def _backup(payload, destination):
     return mid
 
 
-def _publish(payload, catalog, book, recipes, destination, draft, action, name):
+def _publish(payload, catalog, book, recipes, destination, draft, action, name, *, base, source, decisions):
+    from .menu_version_service import capture
     menu = destination["menu"]
-    mid = menu["id"]
+    mid = menu.get("history_owner") or menu["id"]
     is_update = action == "update"
     restaurant = menu.get("restaurant_id", "")
     if is_update:
+        if menu.get("history_owner"):
+            raise ValueError("A historical snapshot cannot be overwritten. Save a new version instead.")
         if not menu.get("studio"):
             raise ValueError("Imported menus can only be saved as a new Studio version.")
         backup = _backup(payload, destination)
@@ -171,6 +174,9 @@ def _publish(payload, catalog, book, recipes, destination, draft, action, name):
                                 menu.get("revision"), restaurant_id=restaurant)
     created = backup if is_update else result["id"]
     store.find_menu(payload, created)["version_name"] = name
+    if is_update:
+        capture(payload, created, "backup", base=base)
+    capture(payload, result["id"], "merge", base=base, source=source, decisions=decisions)
     changed = _inherit_links(catalog, mid, created)
     if changed != catalog:
         books.save_cookbooks(changed)
@@ -194,7 +200,8 @@ def merge(left_id, data):
         raise ValueError("Select one or more changes.")
     with workspace_write_lock("restaurant-sources"), store.MENU_STORE_LOCK, books.COOKBOOKS_LOCK:
         payload = store.load_menu_store()
-        details = [store.get_menu(mid, payload) for mid in (left_id, data.get("other"))]
+        from . import menu_version_service as versions
+        details = [versions.resolve(payload, mid) for mid in (left_id, data.get("other"))]
         if not all(details):
             raise LookupError("One of these menus is no longer available.")
         left, right = (d["menu"] for d in details)
@@ -233,4 +240,17 @@ def merge(left_id, data):
         if action == "studio-copy":
             draft = studio.validate(data.get("draft"), recipes)
         name = studio.clean(data.get("name"), 80) or "Merged menu"
-        return _publish(payload, catalog, book, recipes, destination, draft, action, name)
+        base = versions.reference(payload, menu["id"])
+        origin = versions.reference(payload, details[source]["menu"]["id"])
+        decisions = []
+        accepted = set(ids)
+        for change in changes:
+            before, after, kind = change["before"], change["after"], change["kind"]
+            if source == 0:
+                before, after = after, before
+                kind = {"added":"removed", "removed":"added", "increase":"decrease",
+                        "decrease":"increase"}.get(kind,kind)
+            decisions.append(dict(name=change["name"], before=before, after=after, kind=kind,
+                                  applied=change["id"] in accepted))
+        return _publish(payload, catalog, book, recipes, destination, draft, action, name,
+                        base=base, source=origin, decisions=decisions)

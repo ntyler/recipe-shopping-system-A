@@ -121,13 +121,20 @@ def test_pantry_scan_browser(grocery):
                        dict(READING, name="Spring Water", barcode="009876543210", ingredients="Water."), stamp]
     cookie = k.client.get_cookie(k.app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).with_name("browser") / "pantry_label.cjs"
-    result = run_browser(k.app, script.read_text(encoding="utf-8"), {
+    result = run_browser(k.app, f"require({json.dumps(str(script.resolve()))})", {
         "cookie": dict(name=cookie.key, value=cookie.value),
         "image": base64.b64encode(picture()).decode("ascii"),
         "labelPhoto": base64.b64encode(picture("lightblue")).decode("ascii"),
         "stampPhoto": base64.b64encode(picture("yellow")).decode("ascii")}, timeout=240)
     assert result["errors"] == []
     assert k.events == ["read"] * 7 and not k.next_readings
+    cart = k.client.get("/api/shopping/workspace?viewer_user_id=user-a&view=cart").get_json()
+    names = [row["name"] for row in cart["rows"]]
+    assert names.count("Sample Stock Mix") == names.count("Spring Water") == 1
+    water = [i for i in inventory(k) if i.get("barcode") == "009876543210"]
+    assert len(water) == 1 and water[0]["quantity"] == 1
+    assert water[0]["product_name"] == "Spring Water" and water[0]["ingredients"] == "Water."
+    assert not water[0].get("expiration_date")
     rows = [i for i in inventory(k) if i.get("barcode") == READING["barcode"]]
     assert sorted(row["quantity"] for row in rows) == [1, 3]
     assert {i["expiration_date"] for i in rows} == {"2032-02-27", "2032-02-29"}

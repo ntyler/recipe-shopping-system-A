@@ -464,6 +464,11 @@
             {% endif %}
         </div>
         <aside class="app-page-rail" aria-label="Meal plan overview">
+            <button type="button" class="planner-create-card" aria-haspopup="dialog"
+                    onclick="return openMealPlannerDialog('{{ meal_plan.week_start if meal_plan.week_start != meal_plan.today_week else '' }}')"
+                    {% if not has_recipes %}disabled aria-disabled="true" title="Add a recipe before planning meals"{% endif %}>
+                {{ shell.svg_icon("plus") }}<span>Create Meal Plan</span>
+            </button>
             <article class="app-page-rail-card">
                 <h3>Meal Plan Overview</h3>
                 <dl class="planner-counts">

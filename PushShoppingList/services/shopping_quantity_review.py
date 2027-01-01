@@ -30,7 +30,18 @@ def _stage(row, raw, record, body, doc, after, rows, inputs):
     if len(lines) != len(row["sources"]) or not lines:
         raise workspace.Changed(estimates.STALE)
     edits = body.get("edits")
-    if body.get("remove") is True:
+    skip = None
+    if "skip_optional" in body:
+        index = body["skip_optional"]
+        if record["id"] != "current" or type(index) is not int or not 0 <= index < len(lines):
+            raise ValueError("Choose an optional recipe ingredient.")
+        native, _, source = lines[index]
+        if (not source.get("optional") or not source.get("url") or not source.get("editor")
+                or source.get("meal_plan_source_id") or raw[native].get("parts")):
+            raise workspace.Changed(estimates.STALE)
+        skip = source
+        edits = [dict(index=index, exclude=True)]
+    elif body.get("remove") is True:
         edits = [dict(index=i, exclude=True) for i in range(len(lines))]
     if not isinstance(edits, list) or not edits or len(edits) > len(lines):
         raise ValueError("Choose an amount to change.")
@@ -81,6 +92,15 @@ def _stage(row, raw, record, body, doc, after, rows, inputs):
                 targets[part["id"]] = member
         selection._apply(dict(operation="remove", ids=removed), dict(groups=groups),
                          targets, {}, record, doc, after)
+        if skip:
+            from .recipe_url_service import normalize_recipe_url_key
+            recipe = normalize_recipe_url_key(skip["url"])
+            requirement = skip["editor"]["requirement"]
+            member = totals.key(skip.get("item_key") or row["name"])
+            exclusions = record.setdefault("shopping_source_edits", {})
+            exclusions.pop(removed[0], None)
+            exclusions[selection.optional_key(recipe, member, requirement)] = dict(
+                recipe=recipe, member=member, name=row["name"], optional_requirement=requirement, removed=True)
     doc.get("quantity_decisions", {}).get(record["id"], {}).pop(row["quantity_id"], None)
     return any(v is None for updates in changes.values() for v in updates.values())
 
@@ -134,6 +154,8 @@ def save(list_id, body):
         label = "Remove from list" if body.get("remove") is True else "Exclude contribution" if removed else "Edit shopping quantities"
         if rename:
             label = "Correct shopping item"
+        elif "skip_optional" in body:
+            label = "Skip optional ingredient"
         g.shopping_selection_label = f'{label} · {row["name"]}'
         history._save_shopping(before, after)
         return dict(message=g.shopping_selection_label)

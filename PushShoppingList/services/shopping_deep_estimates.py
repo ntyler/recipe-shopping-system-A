@@ -281,8 +281,8 @@ SKIPS = {
 }
 
 
-def suggest(pending, *, reasons=None, review=None):
-    reasons = {} if reasons is None else reasons
+def prepare(pending, reasons, review=None):
+    """Calculate local offers and isolate the gaps that would require a model."""
     review = review or shopping_recipe_analysis.Review(pending)
     candidates, proposals = {}, dict(review.offers)
     for i, (item, row) in enumerate(pending.items()):
@@ -320,10 +320,20 @@ def suggest(pending, *, reasons=None, review=None):
             reasons[item] = dict(kind="manual", reason="Confirm which unit or product form to buy.")
         else:
             candidates[item] = c
+    return proposals, candidates
+
+
+def suggest(pending, *, reasons=None, review=None):
+    reasons = {} if reasons is None else reasons
+    proposals, candidates = prepare(pending, reasons, review)
+    return estimate(candidates, proposals, reasons)
+
+
+def estimate(candidates, proposals, reasons, **options):
     if not candidates:
         return proposals, ""
     try:
-        results = ai._request([c[0] for c in candidates.values()], system=SYSTEM, action=ACTION)
+        results = ai._request([c[0] for c in candidates.values()], system=SYSTEM, action=ACTION, **options)
     except ai.access.PlanError:
         warning = "AI access or usage limit reached. You can still set quantities manually."
     except Exception as error:
@@ -343,7 +353,7 @@ def suggest(pending, *, reasons=None, review=None):
                        expected_additions=len(candidate[0]["gaps"]))
                   for item, candidate in rejected.items()]
         try:
-            corrected = ai._request(repair, system=REPAIR_SYSTEM, action=ACTION)
+            corrected = ai._request(repair, system=REPAIR_SYSTEM, action=ACTION, **options)
         except ai.access.PlanError:
             failure = "AI allowance unavailable for the retry."
         except Exception as error:

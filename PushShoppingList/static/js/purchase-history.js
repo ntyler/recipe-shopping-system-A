@@ -434,17 +434,17 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         anchor=null;
         sync();
     }
-    function syncFrequentReceipts(id) {
-        const product=productList.find(p=>p.latest.uid===id);
+    function syncProductReceipts(product,view) {
         if (!product) return;
-        // Each receipt has its own line IDs. Send just the first occurrence per trip.
+        // Send each receipt its matching lines together so they share one scroll target.
         const byTrip=new Map();
         for (const {line} of product.rows) {
-            if (!byTrip.has(line.group)) byTrip.set(line.group,line.uid);
+            if (!byTrip.has(line.group)) byTrip.set(line.group,[]);
+            byTrip.get(line.group).push(line.uid);
         }
         for (const trip of buckets) {
-            const uid=byTrip.get(trip.group);
-            if (uid && attachment(trip)) window.PurchaseReceipt.syncViewer(trip,uid,'Frequently purchased');
+            const ids=byTrip.get(trip.group);
+            if (ids && attachment(trip)) window.PurchaseReceipt.syncViewer(trip,ids,view);
         }
     }
     function activateItem(row,event) {
@@ -453,12 +453,20 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
             window.PurchaseReceipt.syncViewer(current,row.dataset.purchase);
         } else {
             toggle(row,event);
-            if (mode==='frequent' && !event?.shiftKey) syncFrequentReceipts(row.dataset.purchase);
+            if (mode==='frequent' && !event?.shiftKey) {
+                syncProductReceipts(productList.find(p=>p.latest.uid===row.dataset.purchase),'Frequently purchased');
+            }
         }
     }
     trips.onclick=e=>{
         const item=e.target.closest('[data-product]');
-        if (item) return showProduct(productList.find(p=>p.latest.uid===item.dataset.product),true);
+        if (item) {
+            const product=productList.find(p=>p.latest.uid===item.dataset.product);
+            showProduct(product,true);
+            // Both price sections use the receipt line IDs from the selected product.
+            syncProductReceipts(product,'Price history');
+            return;
+        }
         const trip=e.target.closest('[data-trip]');
         if (trip) activate(buckets.find(b=>b.group.group===trip.dataset.trip),true);
     };

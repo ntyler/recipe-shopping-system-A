@@ -258,6 +258,13 @@ const { screens } = JSON.parse(fs.readFileSync(0, "utf8"));
             await menu.locator("[data-profile-admin]").tap();
             await menu.evaluate(el => { el.scrollTop = el.scrollHeight; });
             assert.ok(await menu.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+            assert.ok(await menu.getByRole("menuitem").evaluateAll(items =>
+                items.every(el => el.getBoundingClientRect().height >= 44)
+            ), "Profile menu touch targets at " + width);
+            assert.ok(await menu.getByRole("menuitem", {name:"Sign Out"}).evaluate(el => {
+                const {left, top, width, height} = el.getBoundingClientRect();
+                return el.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+            }), "Sign Out reachable below Administration at " + width);
             await item.tap();
             await confirmPanel();
         }

@@ -58,6 +58,30 @@ def prepare_import(record, prior, metadata):
         prepare(record, prior, recipe, resolved["items"], resolved["selected_options"])
 
 
+def _optional_lines(record):
+    parts = (record.get("shopping_source") or {}).get("ingredients", [])
+    return [(identity(shopping_item_name(i)), i.get("recipe_ingredient_id")) for i in parts if i.get("optional")]
+
+
+def exclusions(records, current):
+    """A skipped garnish cannot suppress another use or a newly required ingredient."""
+    excluded, skipped = set(), {}
+    for edit in current.get("shopping_source_edits", {}).values():
+        if not edit.get("removed") or not edit.get("recipe") or not edit.get("member"):
+            continue
+        pair = edit["recipe"], identity(edit["member"])
+        if edit.get("optional_requirement"):
+            skipped.setdefault(pair, set()).add(edit["optional_requirement"])
+        else:
+            excluded.add(pair)
+    for (recipe, member), ids in skipped.items():
+        parts = (records.get(recipe, {}).get("shopping_source") or {}).get("ingredients", [])
+        matching = [p for p in parts if identity(shopping_item_name(p)) == member]
+        if matching and all(p.get("optional") and p.get("recipe_ingredient_id") in ids for p in matching):
+            excluded.add((recipe, member))
+    return excluded
+
+
 def reconcile(items, records, previous, current, state, *, retired=(), incoming=()):
     """Apply one delta across the entire batch so shared ingredients survive."""
     present = {ingredients.ingredient_key(n) for n in items if not shopping.is_section_header(n)}
@@ -65,8 +89,8 @@ def reconcile(items, records, previous, current, state, *, retired=(), incoming=
     dependencies = _keys(n for prior in {**records, **previous}.values() if _active(prior)
                          for n in prior.get("ingredients", []))
     standalone = present - dependencies
-    excluded = {(e["recipe"], identity(e["member"])) for e in current.get("shopping_source_edits", {}).values()
-                if e.get("removed") and e.get("recipe") and e.get("member")}
+    excluded = exclusions(records, current)
+    restored = exclusions(previous, current) - excluded
     for key, prior in previous.items():
         record = records[key]
         if not _active(prior) or not _active(record):
@@ -82,7 +106,8 @@ def reconcile(items, records, previous, current, state, *, retired=(), incoming=
             record["shopping_keep"] = sorted(keep)
         removed.update(old)
         for name in ingredients.unique_ingredients(record.get("ingredients", [])):
-            if ingredients.ingredient_key(name) not in old and (key, identity(name)) not in excluded:
+            pair = key, identity(name)
+            if (ingredients.ingredient_key(name) not in old or pair in restored) and pair not in excluded:
                 additions.append(name)
 
     protected = _keys(i["name"] for source in current.get("contributions", []) for i in source["items"])
@@ -127,7 +152,8 @@ def publish(records, changes, save_index):
     if not any(_active(prior) for prior in previous.values()):
         save_index(updated)
         return
-    if all(prior.get("ingredients") == changes[k]["ingredients"] for k, prior in previous.items()):
+    if all(prior.get("ingredients") == changes[k]["ingredients"]
+           and _optional_lines(prior) == _optional_lines(changes[k]) for k, prior in previous.items()):
         save_index(updated)
         notify()
         return

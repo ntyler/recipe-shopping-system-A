@@ -72,37 +72,60 @@ const {cookie}=JSON.parse(fs.readFileSync(0,'utf8'));
         assert.match(await bar.innerText(),/4 items selected/);
         await click('all');
         await items.first().click();
-        const checkReceipt=async (tab,line)=>{
-            const mark=line.locator('mark');
+        const checkReceipt=async (tab,lines,count=1,view='Frequently purchased')=>{
+            const line=lines.first(), mark=line.locator('mark');
             await mark.waitFor({timeout:10000});
-            assert.equal(await tab.locator('.ph-paper mark').count(),1);
+            assert.equal(await lines.locator('mark').count(),count);
+            assert.equal(await tab.locator('.ph-paper mark').count(),count);
             assert.ok(await mark.evaluate(el=>{
                 const box=el.closest('.ph-paper').getBoundingClientRect(), row=el.getBoundingClientRect();
                 return row.top>=box.top && row.bottom<=box.bottom;
             }));
             const link=await tab.getByRole('link',{name:'View trip'}).getAttribute('href');
             assert.equal(new URL(link,base).searchParams.get('line'),await line.getAttribute('data-receipt-item'));
-            assert.match(await tab.locator('.ph-original-hint').innerText(),/Frequently purchased/);
+            assert.ok((await tab.locator('.ph-original-hint').innerText()).startsWith(view));
         };
         // One grouped row can match several open receipts, each with a different line ID.
         await checkReceipt(original,receipt('Whole Milk'));
         await checkReceipt(latest,latest.getByRole('button',{name:/Show Whole Milk/}));
         const onions=items.filter({hasText:'Green Onions'});
+        await latest.setViewportSize({width:430,height:380});
         await onions.press('Enter');
         await checkReceipt(original,receipt('Green Onions'));
-        const firstOnion=latest.getByRole('button',{name:/Show Green Onions/}).first();
-        await checkReceipt(latest,firstOnion);
+        const onionLines=latest.getByRole('button',{name:/Show Green Onions/});
+        await checkReceipt(latest,onionLines,2);
+        assert.deepEqual(await onionLines.locator('mark').allTextContents(),['Green Onions  0.89','Green Onions  0.79']);
+        if (output) await latest.screenshot({path:path.join(output,engine+'-frequent-all-matches.png')});
         assert.match(await bar.innerText(),/2 items selected/);
+        // Clicking one printed line returns to a single match. The grouped row restores both.
+        await onionLines.last().click();
+        assert.equal(await latest.locator('.ph-paper mark').count(),1);
+        assert.ok(await onionLines.last().locator('mark').isVisible());
         await onions.click();
+        await checkReceipt(latest,onionLines,2);
         const ham=items.filter({hasText:'Honey Ham'});
         await original.locator('.ph-paper').evaluate(el=>{el.scrollTop=0;});
         await ham.tap();
         await checkReceipt(original,receipt('Honey Ham'));
         assert.ok(await original.locator('.ph-paper').evaluate(el=>el.scrollTop>0));
-        await checkReceipt(latest,firstOnion);
+        await checkReceipt(latest,onionLines,2);
         assert.equal(page.context().pages().length,3);
         if (output) await original.screenshot({path:path.join(output,engine+'-frequent-to-receipt.png')});
         await ham.tap();
+        await items.first().tap();
+        await checkReceipt(latest,latest.getByRole('button',{name:/Show Whole Milk/}));
+        await items.first().tap();
+        // Selecting a recorded product updates both receipts without opening a transaction.
+        await mode('prices');
+        await products.filter({hasText:'Green Onions'}).press('Enter');
+        await checkReceipt(latest,onionLines,2,'Price history');
+        await checkReceipt(original,receipt('Green Onions'),1,'Price history');
+        assert.equal(await list.locator('h2').innerText(),'Green Onions');
+        await switchItem('Honey Ham');
+        await checkReceipt(original,receipt('Honey Ham'),1,'Price history');
+        await checkReceipt(latest,onionLines,2,'Price history');
+        assert.equal(page.context().pages().length,3);
+        await mode('frequent');
         await latest.close();
         assert.match(await bar.innerText(),/1 item selected/);
         await click('cart');
@@ -222,14 +245,33 @@ const {cookie}=JSON.parse(fs.readFileSync(0,'utf8'));
             el.getBoundingClientRect().height<=parseFloat(getComputedStyle(el).lineHeight)+1
         ),'The price and unit should fit on one line for the milk fixture');
         await mode('prices');
+        // A single-trip product also qualifies under Recorded prices.
+        const paper=original.locator('.ph-paper');
+        await paper.evaluate(el=>{el.scrollTop=0;});
+        await products.filter({hasText:'Vanilla'}).tap();
+        await checkReceipt(original,receipt('Vanilla'),2,'Price history');
+        assert.ok(await paper.evaluate(el=>el.scrollTop>0));
+        assert.equal(await historyPage.locator('button[data-mode=prices]').getAttribute('aria-pressed'),'true');
+        if (output) await original.screenshot({path:path.join(output,engine+'-recorded-prices-all.png')});
+        await click('trips');
+        // Two identical unpriced lines replace the previous highlights and scroll into view.
+        await paper.evaluate(el=>{el.scrollTop=0;});
+        await products.filter({hasText:'Zucchini'}).tap();
+        assert.match(await list.innerText(),/No item price was saved/);
+        await checkReceipt(original,receipt('Zucchini'),2,'Price history');
+        assert.ok(await paper.evaluate(el=>el.scrollTop>0));
+        assert.equal(await historyPage.locator('button[data-mode=prices]').getAttribute('aria-pressed'),'true');
+        assert.equal(page.context().pages().length,2);
+        if (output) await original.screenshot({path:path.join(output,engine+'-unpriced-all.png')});
+        await click('trips');
         // Open from the mobile product list, then switch between lines on the same visit.
         await receipt('Vanilla').last().tap();
         await checkVisit(receipt('Vanilla').last(),'Vanilla',/3\.00/);
+        assert.equal(await paper.locator('mark').count(),1);
         await receipt('Vanilla').first().tap();
         await checkVisit(receipt('Vanilla').first(),'Vanilla',/2\.50/);
         // Selecting the other purchase on the same day must move the open receipt to that line.
         await original.setViewportSize({width:430,height:360});
-        const paper=original.locator('.ph-paper');
         await paper.evaluate(el=>{el.scrollTop=0;});
         const second=receipt('Vanilla').last();
         assert.ok(await second.evaluate(el=>el.getBoundingClientRect().bottom>el.closest('.ph-paper').getBoundingClientRect().bottom));
@@ -255,8 +297,10 @@ const {cookie}=JSON.parse(fs.readFileSync(0,'utf8'));
         await click('trips');
         await switchItem('Honey Ham');
         assert.match(await list.innerText(),/No item price was saved/);
+        assert.equal(page.context().pages().length,1);
         await click('trips');
         await switchItem('Whole Milk');
+        assert.equal(page.context().pages().length,1);
         for (const width of [320,390,768,1440]) await fit(width,'prices');
         await historyPage.locator('[data-ph=visit]').nth(1).click();
         assert.match(await list.locator('h2').innerText(),/Kroger/);

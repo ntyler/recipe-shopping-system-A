@@ -117,6 +117,14 @@ def test_store_scrolling_and_navigation(viewer, rules_app, tmp_path, monkeypatch
     run_stores_browser(viewer, rules_app)
 
 
+def test_add_store_from_grid(viewer, rules_app, monkeypatch):
+    monkeypatch.setattr("PushShoppingList.services.user_account_service.ADMIN_EMAIL", "user-a@example.com")
+    monkeypatch.setattr("PushShoppingList.services.store_logo_service.discover", lambda site: b"")
+    run_stores_browser(viewer, rules_app, add_store=True)
+    rows = viewer.get("/api/stores/catalog").get_json()["rows"]
+    assert [row["label"] for row in rows].count("Corner Market") == 1
+
+
 @pytest.fixture
 def badge_recipes(rules_app):
     with rules_app.test_request_context("/"):

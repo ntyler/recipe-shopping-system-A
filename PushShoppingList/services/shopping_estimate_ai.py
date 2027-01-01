@@ -109,7 +109,7 @@ def _candidate(row):
                 supported_yields=[list(k) for k in profile.measures] if profile else []), requirements
 
 
-def _request(batch, *, system=SYSTEM, action=ACTION):
+def _request(batch, *, system=SYSTEM, action=ACTION, meter=None):
     access.enforce(access.current_policy(), ai=True)
     if access.ai_exhausted(openai_usage_dashboard_for_user({"user_id": active_user_id()})):
         raise access.PlanError("AI allowance exhausted.", 429)
@@ -119,8 +119,13 @@ def _request(batch, *, system=SYSTEM, action=ACTION):
                         {"role": "user", "content": json.dumps(batch)}],
         response_format={"type": "json_object"}, temperature=0)
     client = get_openai_client().with_options(timeout=25, max_retries=0)
+    metadata = {"row_count": len(batch)}
+    if meter is not None:
+        metadata.update(meter.start(batch, resolved))
     response = throttled_chat_completion(client, payload, action_name=action, model=resolved)
-    record_openai_usage(response, action, model=resolved, metadata={"row_count": len(batch)})
+    record = record_openai_usage(response, action, model=resolved, metadata=metadata)
+    if meter is not None:
+        meter.record(record)
     result = json.loads(response.choices[0].message.content)
     if not isinstance(result, dict) or not isinstance(result.get("rows"), list):
         raise ValueError("Invalid response")

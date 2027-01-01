@@ -464,6 +464,8 @@ window.foodQuestions = (() => {
         const synth = window.speechSynthesis;
         const language = {code:'en',tag:'en-US',name:'English'};
         const key = 'food-rule-scan-muted:'+viewerId;
+        const playback = new EventTarget();
+        let lastHint = '', verdict = false;
         let muted = false, failed = false, active, timer, latest = '', voice;
         try { muted = localStorage.getItem(key)==='1'; } catch { /* Storage is optional. */ }
         function update() {
@@ -479,16 +481,36 @@ window.foodQuestions = (() => {
             if (!active) return;
             active = stopCurrentReading = null;
             try { synth.cancel(); } catch { /* The browser may already have stopped. */ }
+            playback.dispatchEvent(new Event('change'));
         }
         function clear() {
-            latest = '';
+            latest = lastHint = '';
+            verdict = false;
             stop();
         }
-        function speak(text) {
+        function speak(text,isVerdict=false) {
             if (signal.aborted || document.hidden) return;
             stop();
             latest = text;
-            if (!text || !voice || muted || failed) return;
+            lastHint = '';
+            verdict = isVerdict;
+            play(text);
+        }
+        // Camera hints are transient. Never queue one behind a verdict or
+        // replace the result that Retry voice should read.
+        function guide(text) {
+            if (active || stopCurrentReading) return false;
+            if (!play(text)) return false;
+            lastHint = text;
+            return true;
+        }
+        function repeat() {
+            // Keep the checked product available even after a move-away cue.
+            const text = verdict ? latest : lastHint || latest;
+            if (text && !active) play(text);
+        }
+        function play(text) {
+            if (!text || !voice || muted || failed || signal.aborted || document.hidden) return false;
             stopCurrentReading?.();
             function fail() {
                 stop();
@@ -501,6 +523,7 @@ window.foodQuestions = (() => {
                 utterance.lang = voice.lang;
                 active = utterance;
                 stopCurrentReading = stop;
+                playback.dispatchEvent(new Event('change'));
                 utterance.onstart = utterance.onboundary = () => {
                     if (active === utterance) clearTimeout(timer);
                 };
@@ -508,11 +531,13 @@ window.foodQuestions = (() => {
                     if (active !== utterance) return;
                     clearTimeout(timer);
                     active = stopCurrentReading = null;
+                    playback.dispatchEvent(new Event('change'));
                 };
                 utterance.onerror = () => { if (active === utterance) fail(); };
                 timer = setTimeout(fail,8000);
                 if (synth.paused) synth.resume();
                 synth.speak(utterance);
+                return true;
             } catch { fail(); }
         }
         function loadVoice() {
@@ -520,7 +545,7 @@ window.foodQuestions = (() => {
             const wasMissing = !voice;
             voice = available?.localService === true ? available : null;
             update();
-            if (wasMissing && voice && latest) speak(latest);
+            if (wasMissing && voice && latest) speak(latest,verdict);
         }
         button.onclick = () => {
             muted = !muted && !failed;
@@ -528,14 +553,14 @@ window.foodQuestions = (() => {
             try { localStorage.setItem(key,muted ? '1' : '0'); } catch { /* Session only. */ }
             update();
             if (muted) stop();
-            else speak(latest || 'Voice alerts on.');
+            else speak(latest || 'Voice alerts on.',verdict);
         };
         synth?.addEventListener?.('voiceschanged',loadVoice,{signal});
         signal.addEventListener('abort',clear,{once:true});
         document.addEventListener('visibilitychange',()=>{ if (document.hidden) clear(); },{signal});
         window.addEventListener('pagehide',clear,{signal});
         loadVoice();
-        return {speak,clear};
+        return {speak,guide,clear,repeat,playback,get speaking() { return !!active; }};
     }
 
     function addQuestionReader(box, controls, text, language, speechOptions, options) {

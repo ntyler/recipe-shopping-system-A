@@ -160,7 +160,7 @@ def render_cookbook_menu_builder(cookbook_id="", error="", status_code=200):
         **menu_template_context(
             error=error, book=book, cookbooks=books, recent=recent, display_name=studio.book_name(book),
             originals=sum(row["original"] for row in recipes.values()),
-            studio_data=dict(recipes=studio.editor_catalog(recipes), opened=opened,
+            studio_data=dict(recipes=studio.editor_catalog(recipes), opened=opened, viewer=active_user_id(),
                              reference=menu_brand_service.suggested_url(book)),
             versions={name: static_asset_version(name) for name in assets},
         )), status_code))
@@ -625,13 +625,14 @@ def menu_preview_response(detail):
 @menu_bp.get("/api/menus/<menu_id>/compare")
 def menu_comparison(menu_id):
     from PushShoppingList.services.menu_comparison_service import compare
+    from PushShoppingList.services.menu_version_service import resolve
 
     auth = require_account_for_import(wants_json=True)
     if auth:
         return auth
     store = load_menu_store()
-    left = get_menu(menu_id, store)
-    right = get_menu(request.args.get("other", ""), store)
+    left = resolve(store, menu_id)
+    right = resolve(store, request.args.get("other", ""))
     if not left or not right:
         abort(404)
     if left["menu"]["id"] == right["menu"]["id"]:
@@ -644,8 +645,55 @@ def menu_comparison(menu_id):
     except Exception:
         current_app.logger.exception("Could not compare menu versions")
         return private_menu_response((jsonify(error="Could not compare these menus."), 503))
+    result["immutable"] = [bool(d["menu"].get("history_owner")) for d in (left, right)]
     result["merge"] = url_for("menu_bp.menu_merge", menu_id=menu_id, viewer_user_id=active_user_id())
     return private_menu_response(jsonify(result))
+
+
+@menu_bp.get("/api/menus/<menu_id>/versions/<key>/preview")
+def revision_preview(menu_id, key):
+    from PushShoppingList.services.menu_version_service import resolve
+
+    auth = require_account_for_import(wants_json=True)
+    if auth:
+        return auth
+    detail = resolve(load_menu_store(), key, menu_id)
+    if not detail or detail["menu"].get("history_owner") != menu_id:
+        abort(404)
+    if request.args.get("draft") == "1":
+        draft = studio.saved_draft(detail) if detail["menu"].get("studio") else None
+        return private_menu_response(jsonify(draft=draft))
+    return menu_preview_response(detail)
+
+
+@menu_bp.route("/api/menus/<menu_id>/versions", methods=["GET", "POST"])
+def menu_versions(menu_id):
+    from PushShoppingList.services import menu_version_service as versions
+
+    auth = require_account_for_import(wants_json=True)
+    if auth:
+        return auth
+    if request.args.getlist("viewer_user_id") != [active_user_id()]:
+        abort(403)
+    try:
+        if request.method == "POST":
+            if request.headers.get("X-Requested-With") != "fetch":
+                abort(403)
+            data = request.get_json(silent=True)
+            if not isinstance(data, dict) or not isinstance(data.get("key"), str):
+                abort(400)
+            result = versions.update(menu_id, data)
+        elif request.args.get("key"):
+            result = versions.dishes(menu_id, request.args["key"], request.args.get("dish", type=int))
+        else:
+            result = versions.timeline(menu_id)
+        return private_menu_response(jsonify(result))
+    except versions.Changed as exc:
+        return private_menu_response((jsonify(error=str(exc)), 409))
+    except LookupError:
+        return private_menu_response((jsonify(error="This menu or revision is unavailable."), 404))
+    except ValueError as exc:
+        return private_menu_response((jsonify(error=str(exc)), 400))
 
 
 @menu_bp.post("/api/menus/<menu_id>/merge")

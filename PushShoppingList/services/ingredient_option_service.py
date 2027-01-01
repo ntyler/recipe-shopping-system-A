@@ -567,6 +567,14 @@ def normalize_selection_map(value):
     }
 
 
+def optional_shopping_line(requirement, option):
+    """Only a standalone original may be skipped. Legacy alternatives also carry optional flags."""
+    if option["id"] != "original:" + requirement["id"] or len(option["items"]) != 1:
+        return False
+    item = option["items"][0]
+    return truthy(item.get("optional")) or clean_text(item.get("section")).casefold() == "optional"
+
+
 def _hidden_component_warning(option, items):
     """Catch a single-food label left behind when another food joined a bundle."""
     if len(items) < 2:

@@ -12,7 +12,7 @@ const base = process.argv[2];
     page.setDefaultTimeout(12000);
     page.on("pageerror", error => errors.push(error.message));
     page.on("console", message => {
-        if (["error", "warning"].includes(message.type())) errors.push(message.text());
+        if (["error", "warning"].includes(message.type())) errors.push(message.text() + " " + message.location().url);
     });
     await page.context().addCookies([{...cookie, url: base}]);
     await page.route("**/*", route => {
@@ -25,12 +25,26 @@ const base = process.argv[2];
 
     const root = page.locator("#aiPantrySection.pw");
     const cards = root.locator(".pw-card");
+    const addCard = root.getByRole("button", {name:"Add Pantry Item", exact:true});
     const panel = root.locator("dialog");
     const nav = page.locator(".app-mobile-bottom-nav");
     const tap = selector => root.locator(selector).first().tap();
     const command = key => tap("[data-pw=" + key + "]");
     try {
-        await page.goto(base + (["batch","stream"].includes(scenario) ? "/pantry" : "/#aiPantrySection"));
+        await page.goto(base + (["batch","stream","add"].includes(scenario) ? "/pantry" : "/#aiPantrySection"));
+        if (scenario === "add") {
+            await addCard.waitFor();
+            assert.equal(await cards.count(), 0);
+            await addCard.tap();
+            await panel.locator("[name=ingredient_name]").fill("Pears");
+            await panel.locator("[name=quantity]").fill("4");
+            await panel.getByRole("button", {name:"Save item"}).tap();
+            await cards.filter({hasText:"Pears"}).waitFor();
+            assert.equal(await root.locator("[data-total]").innerText(), "1");
+            assert.equal(await addCard.count(), 1);
+            console.log(JSON.stringify({errors}));
+            return;
+        }
         await cards.first().waitFor();
         if (["selection", "cleanup", "stream", "badges", "batch"].includes(scenario)) {
             await require("./pantry_" + scenario + ".cjs")({page, root, panel});
@@ -45,12 +59,26 @@ const base = process.argv[2];
             assert.ok(menu.x >= open.x && menu.x + menu.width <= open.x + open.width + 1,
                 "The actions button should stay inside its item");
         };
+        if (process.env.RULES_QA) {
+            await page.evaluate(() => window.aiPantryTheme.setPreference("dark"));
+            await page.evaluate(async () => {
+                await document.fonts.ready;
+                await Promise.allSettled(document.getAnimations().filter(a=>a instanceof CSSTransition).map(a=>a.finished));
+            });
+            for (const [width,height] of [[1440,900],[390,844]]) {
+                await page.setViewportSize({width,height});
+                await addCard.evaluate(el => el.scrollIntoView({block:"nearest", behavior:"instant"}));
+                await page.screenshot({path:process.env.RULES_QA + "/pantry-add-" + width + ".png"});
+            }
+        }
         for (const width of [320, 390, 768, 1440, 390]) {
             await page.setViewportSize({width, height: 700});
             assert.ok(await root.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
             await verifyCard();
+            assert.ok(await addCard.evaluate(el => !el.nextElementSibling && el.scrollWidth <= el.clientWidth + 1));
             await command("view");
             await root.locator(".pw-list").waitFor();
+            assert.equal(await addCard.count(), 0);
             await verifyCard();
             await command("view");
         }
@@ -62,10 +90,12 @@ const base = process.argv[2];
         await panel.waitFor({state:"hidden"});
         assert.equal(await cards.count(), 3);
         await tap("[data-tab=expired]");
+        assert.equal(await addCard.count(), 0);
         assert.equal(await cards.count(), 1);
         assert.match(await cards.first().innerText(), /Milk/);
         await tap("[data-tab=all]");
         await command("select");
+        assert.equal(await addCard.count(), 0);
         await root.locator("[data-visible]").check();
         const search = root.locator(".pw-search input");
         await search.fill("Lime");

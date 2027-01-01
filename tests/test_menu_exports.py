@@ -1,6 +1,7 @@
 """An export is a private file, independent of its source menu and log."""
 import os
 from pathlib import Path
+from zipfile import ZipFile
 
 from flask import session
 from PIL import Image
@@ -252,3 +253,41 @@ def test_export_library_in_browser(menu_client, rules_app):
     if result["diagnostics"]:
         print("Browser diagnostics", result["diagnostics"])
     assert result["errors"] == []
+
+
+def test_bulk_export_actions_in_browser(menu_client, rules_app, tmp_path):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        store = menus.load_menu_store()
+        store["menus"].append(dict(id="supper", menu_title="Winter Supper"))
+        menus.save_menu_store(store)
+        folder = pdf.menu_pdf_storage_dir()
+        for mid, title, filename in [
+            ("lunch", "Summer Lunch", "Summer_Lunch_menu.pdf"),
+            ("lunch", "Evening Specials", "Evening_menu.pdf"),
+            ("supper", "Winter Supper", "Winter_Supper_menu.pdf"),
+        ]:
+            menus.record_menu_pdf_generated(mid, title, write_pdf(folder / filename))
+        write_pdf(folder / "Garden_Brunch_menu.pdf")
+        expected = {name: (folder / name).read_bytes() for name in
+                    ("Evening_menu.pdf", "Winter_Supper_menu.pdf", "Garden_Brunch_menu.pdf")}
+        before = menus.load_menu_store()
+    cookie = menu_client.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).with_name("browser") / "menu_exports_bulk.cjs"
+    archive = tmp_path / "exports.zip"
+    result = run_browser(rules_app, script.read_text(encoding="utf-8"), {
+        "name": cookie.key, "value": cookie.value, "screens": os.environ.get("EXPORT_PDF_QA"),
+        "archive": str(archive),
+    })
+    assert result["errors"] == []
+    with ZipFile(archive) as bundle:
+        assert bundle.namelist() == list(expected)
+        for name, content in expected.items():
+            assert bundle.read(name) == content
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        after = menus.load_menu_store()
+        assert after == dict(before, pdf_logs=[log for log in before["pdf_logs"] if log["id"] == "l1"])
+        assert not list(folder.glob("*.pdf"))
+    assert menu_client.get("/api/menu-history?menu_id=lunch").status_code == 200
+    assert menu_client.get("/api/menu-history?menu_id=supper").status_code == 200

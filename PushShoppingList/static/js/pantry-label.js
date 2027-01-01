@@ -54,8 +54,170 @@ window.pantryLabel = (() => {
         </div>
         ${readingPanel}`;
 
+    async function savePantryItem(payload) {
+        const response = await fetch('/pantry/items/add',{method:'POST',body:payload,
+            headers:{'X-Pantry-Workspace':'1','X-Requested-With':'fetch'}});
+        const saved = await response.json().catch(() => null);
+        if (!response.ok || !saved?.ok) throw Error(saved?.error || saved?.message ||
+            'Couldn’t confirm the save. Check your pantry before retrying.');
+        window.dispatchEvent(new Event('pantry-updated'));
+        if (window.pantryWorkspace?.active()) window.pantryWorkspace.refresh();
+    }
+
+    function listenForCommands(option,voice,{camera,signal,currentProduct,nextProduct,stopCamera}) {
+        const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!option?.checked || !Speech) return;
+        const panel = document.createElement('div');
+        panel.className = 'pp-mic';
+        panel.innerHTML = `<button type="button" aria-label="Voice commands" aria-describedby="ppCommands">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/>
+            <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3"/></svg><span></span></button>
+            <small id="ppCommands"></small>`;
+        camera.prepend(panel);
+        const toggle = panel.querySelector('button'), state = panel.querySelector('span');
+        const note = panel.querySelector('small');
+        const help = 'Say “repeat that”, “next product” or “stop scanning”.';
+        const saveHelp = 'Say “add to my shopping list” or “add to my pantry”.';
+        let listener, restart, quickEnds = 0;
+        function status(text,message=help) {
+            toggle.setAttribute('aria-pressed',String(option.checked));
+            state.textContent = text;
+            note.textContent = message;
+        }
+        function disconnect() {
+            clearTimeout(restart);
+            const old = listener;
+            listener = null;
+            try { old?.abort(); } catch { /* Already stopped. */ }
+        }
+        function setEnabled(value) {
+            option.checked = value;
+            option.dispatchEvent(new Event('change'));
+        }
+        function unavailable(reason) {
+            disconnect();
+            setEnabled(false);
+            status('Mic off',reason==='not-allowed' || reason==='service-not-allowed' ?
+                'Allow microphone access in your browser, then tap Mic off to retry.' :
+                'Voice commands unavailable. Tap Mic off to retry.');
+        }
+        async function addProduct(destination,heardFor) {
+            const product = currentProduct();
+            if (!product || (heardFor!==undefined && product!==heardFor)) {
+                voice.guide('Wait for the product result, then ask me to add it.');
+                return;
+            }
+            const results = camera.parentElement.querySelector('[role=status]');
+            function report(message) {
+                if (signal.aborted || product!==currentProduct()) return;
+                let receipt = results.querySelector('.pp-scan-receipt');
+                if (!receipt) {
+                    receipt = document.createElement('small');
+                    receipt.className = 'pp-scan-receipt';
+                    results.append(receipt);
+                }
+                receipt.textContent = message;
+                voice.guide(message);
+            }
+            if (!product.name || /^\d+$/.test(product.name))
+                return report('No product name found. Scan again starting with the front of the package.');
+            if (product.saved.has(destination))
+                return report(product.name+' was already added to your '+destination+' for this scan.');
+            if (product.pending.has(destination)) return;
+            product.pending.add(destination);
+            try {
+                if (destination==='pantry') {
+                    const payload = new FormData();
+                    for (const [key,value] of Object.entries({
+                        from_label:'1',analyzed:'1',viewer:product.viewer,quantity:'1',
+                        product_name:product.name,ingredient_name:product.ingredient,
+                        barcode:product.barcode,ingredients:product.ingredients
+                    })) payload.set(key,value);
+                    await savePantryItem(payload);
+                } else {
+                    await window.shoppingWorkspace.addScannedProduct(product.name,product.barcode);
+                }
+                product.saved.add(destination);
+                report('Added '+product.name+' to your '+destination+'.');
+            } catch {
+                report('Couldn’t confirm the save. Check your '+destination+' before trying again.');
+            } finally {
+                product.pending.delete(destination);
+            }
+        }
+        function listen() {
+            if (signal.aborted || document.hidden || !option.checked || voice.speaking || listener) return;
+            try {
+                const current = listener = new Speech();
+                const started = performance.now();
+                current.lang = 'en-US';
+                current.continuous = true;
+                current.interimResults = false;
+                current.onstart = () => { if (listener===current) status('Listening'); };
+                // Don't let delayed recognition save the following product.
+                let heardFor;
+                current.onspeechstart = () => { heardFor=currentProduct() || null; };
+                current.onresult = event => {
+                    if (listener!==current || signal.aborted || document.hidden || voice.speaking) return;
+                    const result = event.results[event.results.length-1];
+                    if (!result?.isFinal) return;
+                    const command = result[0].transcript.trim().toLowerCase().replace(/[.!?,]+$/,'').replace(/\s+/g,' ');
+                    const add = /^add (?:it |this )?to (?:my )?(shopping list|pantry)$/.exec(command);
+                    if (add) addProduct(add[1],heardFor);
+                    else if (command==='repeat that') voice.repeat();
+                    else if (command==='next product') {
+                        nextProduct();
+                        voice.speak('Show the next label.');
+                    }
+                    else if (command==='stop scanning') {
+                        stopCamera();
+                        voice.speak('Scanning stopped.');
+                    }
+                };
+                current.onerror = event => {
+                    if (listener===current && event.error!=='no-speech') unavailable(event.error);
+                };
+                current.onend = () => {
+                    if (listener!==current) return;
+                    listener = null;
+                    // Resume after normal silence, but don't loop on a broken mic.
+                    quickEnds = performance.now()-started<1000 ? quickEnds+1 : 0;
+                    if (quickEnds>=3) return unavailable();
+                    status('Starting…');
+                    restart = setTimeout(listen,450);
+                };
+                status('Starting…');
+                current.start();
+            } catch { unavailable(); }
+        }
+        function playbackChanged() {
+            if (signal.aborted || !option.checked) return;
+            // Stop accepting audio before synthesis starts. A fresh recognizer
+            // after the echo dies away also isolates delayed results.
+            disconnect();
+            status('Mic paused');
+            if (!voice.speaking) restart = setTimeout(listen,350);
+        }
+        toggle.onclick = () => {
+            disconnect();
+            quickEnds = 0;
+            setEnabled(!option.checked);
+            if (!option.checked) status('Mic off','Tap to enable voice commands for scans on this device.');
+            else if (voice.speaking) playbackChanged();
+            else listen();
+        };
+        signal.addEventListener('abort',disconnect,{once:true});
+        voice.playback.addEventListener('change',playbackChanged,{signal});
+        const instructions = document.createElement('small');
+        instructions.className = 'pp-save-commands';
+        instructions.textContent = saveHelp;
+        panel.after(instructions);
+        if (voice.speaking) playbackChanged();
+        else listen();
+    }
+
     // Share camera, AI upload and correction handling. Each caller owns its form and save action.
-    function connectPhotos({dialog,form,root,viewport,viewer,show,changed,clearResults,checkRules}) {
+    function connectPhotos({dialog,form,root,viewport,viewer,show,changed,clearResults,checkRules,commands}) {
         const scanner = window.foodLabelScanner;
         const controller = new AbortController(), {signal} = controller;
         const fields = form.elements, find = selector => form.querySelector(selector);
@@ -69,6 +231,9 @@ window.pantryLabel = (() => {
         let analyzed = false, partial = false, reviewedPhotos = false, lastReading = '';
         const voice = checkRules && window.foodQuestions.scanReader(find('.pp-voice'),find('#ppVoiceNote'),viewer,signal);
         const camera = scanner.createCapture({root,viewport,show,addFiles,autoPhotos:checkRules ? photos : null,
+            speakHint:voice?.guide,
+            onLive:session => listenForCommands(commands,voice,session),
+            resetProduct,
             onCamera:cameraSignal => {
                 // Start playback inside the opening tap for browsers that require user activation.
                 if (!voice) return;
@@ -132,10 +297,12 @@ window.pantryLabel = (() => {
         const read = find('[data-read]');
         read.onclick = () => readAndCheck(false);
         function resetProduct() {
+            for (const photo of photos.splice(0)) URL.revokeObjectURL(photo.url);
             code.value = name.value = label.value = note.textContent = '';
             scannedBarcode = skippedBarcode = lastReading = '';
             analyzed = partial = reviewedPhotos = false;
             clearResults();
+            drawPhotos();
             updateDatePrompt();
             viewport.scrollTop = 0;
         }
@@ -148,7 +315,11 @@ window.pantryLabel = (() => {
                 voice?.speak('Couldn’t check your rules. Check the screen.');
                 return;
             }
-            return {barcode:code.value,reset:resetProduct};
+            // Keep each command tied to the completed label even if the shopper
+            // moves on while the save is in flight. Dates still require review.
+            const productName = name.value.trim();
+            return {name:productName,ingredient:checked.ingredient_name || productName,viewer,
+                barcode:code.value,ingredients:label.value, pending:new Set(),saved:new Set()};
         }
         if (checkRules) {
             read.textContent = 'Read photos & check rules';
@@ -385,7 +556,7 @@ window.pantryLabel = (() => {
         });
     }
 
-    function mount({dialog,viewer,run,check,rulesOnly=false}) {
+    function mount({dialog,viewer,run,check,rulesOnly=false,commands}) {
         const form = dialog.querySelector('form'), fields = form.elements;
         const find = selector => form.querySelector(selector);
         const root = find('.pp-body'), footer = find('footer'), submit = find('[type=submit]');
@@ -432,19 +603,21 @@ window.pantryLabel = (() => {
             root.scrollTop = 0;
         }
         async function checkLabel(cameraSignal) {
-            lookup = await check(scan.partial);
+            const result = await check(scan.partial,cameraSignal);
+            if (cameraSignal?.aborted) return;
+            lookup = result;
             if (!name.value && lookup.ingredient_name) name.value = lookup.name;
             if (rulesOnly) {
                 find('#ppTitle').lastChild.textContent = 'Food rule results';
                 submit.textContent = 'Recheck rules';
                 root.scrollTop = 0;
-                if (!cameraSignal?.aborted) scan.voice?.speak(lookup.announcement);
+                scan.voice?.speak(lookup.announcement,true);
             }
         }
-        const scan = connectPhotos({dialog,form,root,viewport:root,viewer,show,clearResults,changed:()=>{},
+        const scan = connectPhotos({dialog,form,root,viewport:root,viewer,show,clearResults,commands,changed:()=>{},
             checkRules:rulesOnly ? async cameraSignal => {
                 await run(() => checkLabel(cameraSignal));
-                return Boolean(lookup);
+                return lookup;
             } : null});
         if (rulesOnly) {
             find('.fl-page').before(results);
@@ -466,11 +639,7 @@ window.pantryLabel = (() => {
             payload.set('product_name',name.value.trim());
             payload.set('ingredient_name',lookup?.ingredient_name || name.value.trim());
             payload.set('quantity','1');
-            const response = await fetch('/pantry/items/add',{method:'POST',body:payload,
-                headers:{'X-Pantry-Workspace':'1','X-Requested-With':'fetch'}});
-            const saved = await response.json().catch(() => null);
-            if (!response.ok || !saved?.ok) throw Error(saved?.error || saved?.message ||
-                'Couldn’t confirm the save. Check your pantry before retrying.');
+            await savePantryItem(payload);
             scan.dispose();
             const success = document.createElement('p');
             success.setAttribute('role','status');
@@ -479,8 +648,6 @@ window.pantryLabel = (() => {
             root.replaceChildren(success);
             footer.remove();
             find('#ppTitle').lastChild.textContent = 'Item added';
-            window.dispatchEvent(new Event('pantry-updated'));
-            if (window.pantryWorkspace?.active()) window.pantryWorkspace.refresh();
         }
         return {back,submit:submitLabel};
     }

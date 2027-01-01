@@ -429,9 +429,19 @@ def full_list_rows(items, item_state):
 
 def current_item_count(items, item_state):
     # Avoid opening planner storage on ordinary shell requests.
-    if any(" (extra" in item for item in items):
+    if any(" (extra" in item or shopping_totals.count_alias(item) for item in items):
         return len(full_list_groups(items, item_state))
     return len(shopping_totals.current_groups(items, item_state))
+
+
+def mark_review_groups(rows, purchases):
+    """Check a top-up with its base. Distinct recipe labels still get individual comparisons."""
+    for purchase in purchases:
+        group = [rows[p] for p in purchase["positions"]]
+        if any(r.get("extra_number") for r in group) and all(r.get("quantity_id") for r in group):
+            ids = [r["quantity_id"] for r in group]
+            for row in group:
+                row["quantity_group"] = ids
 
 
 def hydrate_cart(data, inputs=None):
@@ -448,8 +458,9 @@ def hydrate_cart(data, inputs=None):
         warnings = current_checks(inputs, audit["originals"], audit["selections"], scales)
         if warnings:
             data["recipe_checks"] = warnings
-    if any(r.get("extra_number") for r in rows):
+    if any(r.get("extra_number") or shopping_totals.count_alias(r["name"]) for r in rows):
         data["purchases"] = shopping_totals.purchase_groups(rows, inputs, products.load_item_state())
+        mark_review_groups(rows, data["purchases"])
 
 
 def workspace(body=None, *, include_amounts=False, review_list=None, selection_inputs=None, comparison=None):
@@ -543,6 +554,8 @@ def workspace(body=None, *, include_amounts=False, review_list=None, selection_i
                 shopping_totals.format_additions(rows)
         shopping_sections.decorate(rows, record)
         purchases = [] if active == "current" and include_amounts else shopping_totals.purchase_groups(rows, inputs, state)
+        if include_amounts and purchases:
+            mark_review_groups(rows, purchases)
         for row in rows:
             if not row.get("id"):
                 match = shopping_totals.identity(row["name"])

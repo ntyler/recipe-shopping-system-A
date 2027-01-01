@@ -1,6 +1,7 @@
-<section class="summary-mail-history" id="summaryEmailHistory" aria-labelledby="summaryEmailHistoryTitle" hidden>
+{% set history_id = "summaryEmailPushHistory" if push_history else "summaryEmailHistory" %}
+<section class="summary-mail-history" id="{{ history_id }}" aria-labelledby="{{ history_id }}Title" hidden>
     <div class="mail-history-tools">
-        <h4 id="summaryEmailHistoryTitle">Email history</h4>
+        <h4 id="{{ history_id }}Title">{{ "Push history" if push_history else "Email history" }}</h4>
         <button type="button" class="secondary" data-mail-refresh>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                  stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -9,15 +10,19 @@
             Refresh
         </button>
     </div>
+    {% if push_history %}
+    <p>Each alert, retry and test appears separately. Accepted means ntfy received the push. Delivery to your phone isn’t confirmed.</p>
+    {% else %}
     <p>Accepted means the mail server took the message. Delivery to your inbox isn’t confirmed.</p>
+    {% endif %}
     <div class="mail-history-filters">
-        <select data-mail-source aria-label="Filter by email type or summary">
-            <option value="all">All emails</option>
+        <select data-mail-source aria-label="Filter by {{ 'push' if push_history else 'email' }} type or summary">
+            <option value="all">{{ "All pushes" if push_history else "All emails" }}</option>
             <option value="automatic">Automatic alerts</option>
-            <option value="test">Test emails</option>
+            <option value="test">{{ "Test pushes" if push_history else "Test emails" }}</option>
             <optgroup label="Spending summaries" hidden></optgroup>
         </select>
-        <select data-mail-status aria-label="Filter by email status">
+        <select data-mail-status aria-label="Filter by {{ 'push' if push_history else 'email' }} status">
             <option value="all">All statuses</option>
             <option value="accepted">Accepted</option>
             <option value="failed">Failed</option>
@@ -27,7 +32,7 @@
     <p data-mail-feedback role="status" tabindex="-1"></p>
     <div data-mail-list></div>
     <p role="status" data-mail-notice></p>
-    <button type="button" class="secondary" data-mail-older hidden>Load older emails</button>
+    <button type="button" class="secondary" data-mail-older hidden>{{ "Load older pushes" if push_history else "Load older emails" }}</button>
     <template data-mail-template>
         <details class="mail-history-entry">
             <summary>
@@ -42,6 +47,7 @@
             <p data-mail-reason hidden></p>
             <p data-mail-next hidden></p>
             <div class="summary-email-copy">
+                {% if not push_history %}
                 <div class="mail-history-recipient">
                     <p>To <span data-mail-to></span></p>
                     <button type="button" class="secondary" data-mail-resend hidden>
@@ -52,8 +58,18 @@
                         <span>Resend email</span>
                     </button>
                 </div>
+                {% endif %}
                 <strong data-mail-subject></strong>
                 <p data-mail-body></p>
+                {% if push_history %}
+                <button type="button" class="secondary" data-push-resend hidden>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                         stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M22 2 7 17M22 2l-7 20-4-9-9-4Z"/>
+                    </svg>
+                    <span>Resend push</span>
+                </button>
+                {% endif %}
             </div>
         </details>
     </template>

@@ -3,7 +3,7 @@ from collections import defaultdict
 from functools import lru_cache
 import re
 
-from .ingredient_option_service import shopping_item_name
+from .ingredient_option_service import requirement_id, shopping_item_name, truthy
 from .purchase_mapping_service import normalize_item_key as key
 from .recipe_extract_service import normalize_ingredient_for_shopping_list
 from .shopping_totals import identity
@@ -39,10 +39,23 @@ def capture(recipe, components):
               "requirement_id", "option_id", "alternative_id", "quantity", "unit",
               "base_quantity", "base_unit", "size", "preparation", "package_size",
               "purchasable_item", "buy_as")
+    # A substitute may carry a legacy optional flag even when the original
+    # ingredient is required. Only retain optional status on the original row.
+    optional = {(r.get("recipe_ingredient_id"), key(r.get("ingredient"))): requirement_id(r, i)
+                for i, r in enumerate(recipe.get("ingredients") or []) if isinstance(r, dict)
+                and (truthy(r.get("optional")) or key(r.get("section")) == "optional")}
+
+    def snapshot(item):
+        part = {k: item[k] for k in fields if k in item}
+        original = optional.get((item.get("recipe_ingredient_id"), key(item.get("ingredient"))))
+        if original and not item.get("alternative_id") and (truthy(item.get("optional")) or key(item.get("section")) == "optional"):
+            part.update(optional=True, recipe_ingredient_id=original)
+        return part
+
     return dict(recipe_id=recipe.get("recipe_id") or recipe.get("recipe_uuid"),
                 recipe_title=recipe.get("recipe_title"), servings=recipe.get("servings"),
                 scaling=recipe.get("scaling") or {},
-                ingredients=[{k: item[k] for k in fields if k in item}
+                ingredients=[snapshot(item)
                              for item in components if isinstance(item, dict) and item.get("ingredient")])
 
 
@@ -78,17 +91,30 @@ def fallback(meta):
 
 
 def resolver(meta, requested, cart_names=()):
-    """Return a single native list key, preserving the measured ingredient on the source."""
+    """Resolve a native list key and report whether it required recovery."""
     declared = {key(n) for n in meta.get("ingredients", []) if isinstance(n, str)}
     declared_ids = {identity(n) for n in declared}
-    previous = defaultdict(set)
+    previous = defaultdict(list)
     for part in (meta.get("shopping_source") or {}).get("ingredients", []):
         if part.get("recipe_ingredient_id"):
-            previous[_row_id(part)].add(shopping_item_name(part))
+            previous[_row_id(part)].append(part)
 
     def resolve(part):
         name = part["ingredient"]
         shopping = shopping_item_name(part)
+        saved = previous.get(_row_id(part), ()) if part.get("recipe_ingredient_id") else ()
+        # A synced cart persists the selected row and its explicit buy-as name.
+        # Use that binding directly while both sides still agree. A standalone
+        # exact-name line retains the same precedence as on legacy carts.
+        if (len(saved) == 1 and identity(shopping) != identity(name)
+                and key(shopping) in declared and identity(shopping) in requested
+                and (identity(name) not in requested or identity(name) in cart_names)
+                and _binding(saved[0]) == _binding(part)):
+            return key(shopping), False
+        restored = recover(name, shopping, part, saved)
+        return (restored, True) if restored else (key(name), False)
+
+    def recover(name, shopping, part, saved):
         if identity(name) in requested:
             # Milk and whole milk can both be required on one list. When
             # both are selected shopping names, send this amount only to
@@ -100,9 +126,9 @@ def resolver(meta, requested, cart_names=()):
         # Re-run the same normalization used at insertion. Never use an
         # inferred buy-as mapping (e.g. juice -> lemons) as link evidence.
         candidates = [shopping, shopping_key(shopping)]
-        if part.get("recipe_ingredient_id"):
-            for old in previous.get(_row_id(part), ()):
-                candidates.extend((old, shopping_key(old)))
+        for row in saved:
+            old = shopping_item_name(row)
+            candidates.extend((old, shopping_key(old)))
         matches = {key(n) for n in candidates if identity(n) in declared_ids and identity(n) in requested}
         if not matches and key(shopping) in declared and identity(shopping_key(shopping)) in requested:
             return shopping_key(shopping)
@@ -116,6 +142,11 @@ def resolver(meta, requested, cart_names=()):
         return None
 
     return resolve
+
+
+def _binding(part):
+    master = part.get("ingredient_id") or part.get("master_ingredient_id")
+    return str(master or ""), key(part.get("ingredient")), key(shopping_item_name(part))
 
 
 def _row_id(part):

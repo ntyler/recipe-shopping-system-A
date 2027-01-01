@@ -154,6 +154,15 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         await page.goto(base+'/cookbooks');
         await page.evaluate(()=>{
             delete window.BarcodeDetector;
+            window.listeners=[];
+            window.SpeechRecognition=class {
+                start() { listeners.push(this); this.onstart(); }
+                abort() { this.aborted=true; this.onend(); }
+                say(transcript,isFinal=true) {
+                    this.onspeechstart?.();
+                    this.onresult({resultIndex:0,results:[Object.assign([{transcript}],{isFinal})]});
+                }
+            };
             const speech = Object.assign(new EventTarget(),{
                 spoken:[],current:null,
                 getVoices:()=>[{lang:'en-US',localService:false,default:true},{lang:'en-US',localService:true}],
@@ -161,6 +170,11 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
                     this.current=utterance;
                     this.spoken.push(utterance);
                     utterance.onstart();
+                },
+                finish() {
+                    const previous=this.current;
+                    this.current=null;
+                    previous.onend();
                 },
                 cancel() {
                     const previous=this.current;
@@ -175,14 +189,29 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         await page.locator('[data-app-mobile-nav-drawer] [data-shop=scan]').tap();
         const mobilePicker = page.locator('.shop-scan-picker[open]');
         await mobilePicker.getByRole('searchbox').waitFor();
+        const commands=mobilePicker.getByRole('checkbox',{name:'Voice commands'});
+        assert(!await commands.isChecked());
+        await commands.check();
+        assert.equal(await page.evaluate(()=>listeners.length),0);
         await shot('rules-mobile');
         const rules = page.locator('.pp-dialog[open]');
         const voice = rules.getByRole('button',{name:'Spoken results'});
         const spoken = ()=>page.evaluate(()=>speechSynthesis.spoken.map(u=>u.text));
         const speaking = ()=>page.evaluate(()=>speechSynthesis.current?.text || '');
+        const finishSpeech = ()=>page.evaluate(()=>speechSynthesis.finish());
+        const listening = ()=>rules.getByText('Listening',{exact:true}).waitFor();
+        const say = async text=>{
+            await listening();
+            await page.evaluate(text=>listeners.at(-1).say(text),text);
+        };
+        const hear = text=>page.waitForFunction(text=>speechSynthesis.current?.text.includes(text),text);
         const uploads = [];
         const checks = [];
+        const additions = [];
         page.on('request',req=>{
+            if (req.method()==='POST' && (req.url().endsWith('/pantry/items/add') ||
+                (req.url().includes('/api/shopping/workspace?') && req.postDataJSON().action==='edit')))
+                additions.push(req);
             if (req.url().endsWith('/api/food_rules/questions') && req.headers()['content-type']?.startsWith('multipart/'))
                 uploads.push(req);
             if (req.url().includes('/api/personal-profiles?') && req.method()==='POST' && req.postDataJSON().action==='label')
@@ -238,6 +267,16 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         await rulesButton(mobilePicker).tap();
         await rules.getByText(/Move closer or adjust the focus/).waitFor();
         assert.equal(await voice.getAttribute('aria-pressed'),'true');
+        assert.equal(await page.evaluate(()=>listeners.length),0);
+        await finishSpeech();
+        await hear('Move the package closer');
+        await finishSpeech();
+        await page.waitForTimeout(1200);
+        assert.equal((await spoken()).filter(t=>t.includes('Move the package closer')).length,1);
+        await say('Add to my pantry');
+        await hear('Wait for the product result');
+        await finishSpeech();
+        assert.equal(additions.length,0);
         assert.deepEqual(await page.evaluate(()=>[rulesConstraints.audio,rulesConstraints.video.facingMode.ideal]),[false,'environment']);
         const views = rules.locator('.fl-views img');
         assert.equal(await views.count(),0);
@@ -250,6 +289,10 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         assert.equal(uploads.length,1);
         assert.equal(await page.evaluate(()=>rulesStream.active),true);
         await rules.getByText(/Turn to another side/).waitFor();
+        assert(!(await spoken()).some(t=>t.includes('Rotate the package')));
+        await finishSpeech();
+        await hear('Rotate the package');
+        await finishSpeech();
         assert.equal(await views.count(),1);
         await page.evaluate(()=>turnPackage('warnings'));
         await views.nth(1).waitFor();
@@ -260,6 +303,10 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         const next = rules.getByRole('button',{name:'Next product'});
         await next.waitFor();
         assert.match(await speaking(),/Sample Stock Mix.*Rule conflict.*No Gluten/);
+        assert(await page.evaluate(()=>listeners.every(listener=>listener.aborted)));
+        // The scanner's own spoken words and delayed recognition must do nothing.
+        await page.evaluate(()=>listeners.at(-1).say('next product'));
+        assert(await next.isVisible());
         assert(!(await speaking()).includes('No conflicts'));
         assert.equal(await page.evaluate(()=>rulesStream.active),true);
         assert.equal(uploads.length,2);
@@ -276,6 +323,13 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         await page.waitForTimeout(2000);
         await page.evaluate(()=>turnPackage('blank'));
         await readyForNext.waitFor();
+        // The rule warning gets to finish. The obsolete move-away prompt
+        // must not play once the package has already left the frame.
+        assert.match(await speaking(),/No Gluten/);
+        await finishSpeech();
+        await hear('Ready for the next product');
+        await finishSpeech();
+        assert(!(await spoken()).some(t=>t.includes('Move this package out of view')));
         await page.evaluate(()=>turnPackage('ingredients'));
         await readyForNext.waitFor({state:'hidden'});
         assert(await next.isVisible());
@@ -283,6 +337,28 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         assert.equal(uploads.length,2);
         await page.evaluate(()=>turnPackage('blank'));
         await readyForNext.waitFor();
+        assert.equal((await spoken()).filter(t=>t.includes('Ready for the next product')).length,1);
+        await listening();
+        await shot('rules-listening');
+        await page.evaluate(()=>{
+            const mic=listeners.at(-1);
+            mic.say('stop scanning',false);
+            mic.say('do not stop scanning');
+            mic.onend();
+        });
+        await say('Repeat that.');
+        assert.match(await speaking(),/Sample Stock Mix.*No Gluten/);
+        assert.equal(uploads.length,2);
+        assert.equal(checks.length,1);
+        await finishSpeech();
+        await say('Add to my shopping list.');
+        await hear('Added Sample Stock Mix to your shopping list');
+        await finishSpeech();
+        await say('Add to my shopping list');
+        await hear('already added');
+        await finishSpeech();
+        assert.equal(additions.length,1);
+        assert.equal(additions[0].postDataJSON().additions[0].name,'Sample Stock Mix');
         await page.evaluate(()=>turnPackage('water'));
         await views.first().waitFor();
         assert.equal(await speaking(),'');
@@ -299,6 +375,29 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         assert(await page.evaluate(()=>rulesStream.active && document.querySelector('.fl-camera-view video').srcObject===rulesStream));
         assert.equal(await rules.locator('[data-check=avoid]').count(),0);
         await shot('rules-next');
+        await finishSpeech();
+        await hear('Move this package out of view');
+        await finishSpeech();
+        await listening();
+        await page.evaluate(()=>{
+            const mic=listeners.at(-1);
+            mic.say('Do not add to my pantry.');
+            mic.say('Add to my pantry',false);
+        });
+        assert.equal(additions.length,1);
+        await say('Add to my pantry.');
+        await hear('Added Spring Water to your pantry');
+        await shot('rules-pantry');
+        await finishSpeech();
+        await say('Add to my pantry');
+        await hear('already added');
+        await finishSpeech();
+        await say('Add to my shopping list');
+        await hear('Added Spring Water to your shopping list');
+        assert.equal(additions.length,3);
+        assert.equal(uploads.length,3);
+        assert.equal(checks.length,2);
+        assert(await page.evaluate(()=>rulesStream.active));
         await rules.getByRole('button',{name:'Done',exact:true}).tap();
         assert.equal(await speaking(),'');
         assert.equal(await page.evaluate(()=>rulesStream.active),false);
@@ -312,9 +411,29 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         const beforeMute=await spoken();
         assert.equal(uploads.length,3);
         await rules.getByRole('button',{name:'Back',exact:true}).tap();
+        await page.evaluate(()=>turnPackage('blank'));
+        assert(await commands.isChecked());
         await rulesButton(mobilePicker).tap();
+        await listening();
+        await page.evaluate(()=>turnPackage('water'));
         await views.first().waitFor();
+        await say('Next product!');
+        assert.equal(await views.count(),0);
+        assert(await page.evaluate(()=>rulesStream.active));
+        await say('Stop scanning');
+        assert(await page.evaluate(()=>!rulesStream.active && listeners.at(-1).aborted));
+        await rules.getByRole('button',{name:'Back',exact:true}).tap();
+        await page.evaluate(()=>turnPackage('blank'));
+        await rulesButton(mobilePicker).tap();
+        await listening();
+        await page.evaluate(()=>listeners.at(-1).onerror({error:'not-allowed'}));
+        await rules.getByText(/Allow microphone access/).waitFor();
         assert.equal(await voice.getAttribute('aria-pressed'),'false');
+        await rules.getByText(/Move closer or adjust the focus/).waitFor();
+        await page.waitForTimeout(1400);
+        assert.deepEqual(await spoken(),beforeMute);
+        await page.evaluate(()=>turnPackage('water'));
+        await views.first().waitFor();
         await rules.getByRole('button',{name:'Review manually'}).tap();
         await addPhoto(rules,'Upload photo',labelPhoto);
         await rules.getByLabel('Remove photo 2').waitFor();

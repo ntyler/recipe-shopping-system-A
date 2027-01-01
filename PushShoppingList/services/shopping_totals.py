@@ -398,6 +398,8 @@ def summarize(name, sources, *, buckets=None):
             raw = f"{source.get('value') or ''} {source.get('unit') or ''}".strip()
         detail = dict(label=source.get("label") or "Unknown source", quantity=raw,
                       ingredient=source.get("ingredient") or name, url=source.get("url") or "")
+        if source.get("optional"):
+            detail["optional"] = True
         if source.get("missing"):
             detail["missing"] = True
         if source.get("recovered"):
@@ -489,7 +491,7 @@ def summarize(name, sources, *, buckets=None):
         # within one unit family, and never hide an unknown remainder.
         families = {family for _, family, _ in totals}
         if not partial and len(families) == 1 and not any(
-                re.search(r"\b(?:cooked|uncooked)\b", s, re.I) for s in lines):
+                re.search(r"\b(?:cooked|uncooked|(?:before|after) cooking)\b", s, re.I) for s in lines):
             family = next(iter(families))
             amount = sum(n for n, _ in totals.values())
             units = [unit for _, group in totals.values() for unit in group]
@@ -517,6 +519,11 @@ def summarize(name, sources, *, buckets=None):
         result["amount"] = lines[0]
     if partial or not lines:
         result["qualification"] = "Plus an unspecified amount" if lines else "Amount unspecified"
+    if product.endswith("rice") and result["primary"]["status"] == "exact":
+        from .shopping_estimate_evidence import rice_purchase
+        hint = rice_purchase(name, details)
+        if hint:
+            result["primary"]["rice_purchase"] = hint
     return result
 
 
@@ -615,6 +622,55 @@ def format_additions(rows):
                 detail["display_quantity"] = f"{amount} {unit}".strip()
 
 
+_COUNT_ALIASES = {
+    "green onion": ("green onions", "stalk"), "scallion": ("green onions", "stalk"),
+    "scallions": ("green onions", "stalk"), "ripe plantain": ("ripe plantains", "each"),
+    "ripe plantains": ("ripe plantains", "each"),
+}
+
+
+def count_alias(name):
+    return _COUNT_ALIASES.get(identity(name))
+
+
+def _alias_amount(row, alias):
+    """Require whole produce counts. Never convert bunches, packages or cut volumes."""
+    _, unit = alias
+    amount = Fraction()
+    for src in row.get("sources", []):
+        if any(src.get(k) for k in ("size", "package_size", "variant", "note", "purchase", "optional")):
+            return None
+        ingredient = key(src.get("ingredient") or row["name"])
+        prep = key(src.get("preparation"))
+        if unit == "each":
+            if ingredient not in ("plantain", "plantains", "ripe plantain", "ripe plantains"):
+                return None
+            if _shopping_form("ripe plantain", "each", prep) not in ("", "ripe"):
+                return None
+        elif count_alias(ingredient) != alias or _shopping_form("green onion", "each", prep):
+            return None
+        pair = _parse(src.get("requirement") or src.get("quantity") or "", ingredient)
+        if not pair or pair[0] <= 0 or pair[1] not in ("", "each", unit):
+            return None
+        amount += pair[0]
+    return amount or None
+
+
+def _alias_totals(combined, entries, alias):
+    _, unit = alias
+    amount = sum(_alias_amount(r, alias) for _, r, _ in entries)
+    shown = _compact(_format(unit, amount, [unit]))
+    combined.update(amount=shown, totals=[shown], sources=[],
+                    primary=dict(status="exact", display=shown, measurement=dict(amount=str(amount), unit=unit),
+                                 explanation="Combined matching produce counts. Each recipe is counted once per ingredient."))
+    for _, row, _ in entries:
+        for i, source in enumerate(row["sources"]):
+            detail = dict(source)
+            if row.get("quantity_id"):
+                detail["native_target"] = dict(id=row["quantity_id"], version=row["quantity_version"], source=i)
+            combined["sources"].append(detail)
+
+
 def purchase_groups(rows, inputs=None, state=None):
     """Sparse read-only summaries. Positions refer to the untouched editor rows.
 
@@ -622,7 +678,9 @@ def purchase_groups(rows, inputs=None, state=None):
     On hydration use the same exact conversion buckets as ordinary totals.
     """
     targets = {identity(r["display_name"]) for r in rows if r.get("extra_number")}
-    if not targets:
+    aliases = [count_alias(r["name"]) for r in rows]
+    repeated = {a for a in set(aliases) if a and aliases.count(a) > 1}
+    if not targets and not repeated:
         return []
     candidates = {}
     state = state or {}
@@ -631,7 +689,8 @@ def purchase_groups(rows, inputs=None, state=None):
             continue
         name = row.get("display_name") or row["name"]
         product = identity(name)
-        if product not in targets:
+        alias = aliases[i] if aliases[i] in repeated and product not in targets else None
+        if product not in targets and not alias:
             continue
         native = state.get(key(row["name"])) or {}
         mapping = purchase_mapping_for_item(name, {key(name): native})
@@ -639,22 +698,28 @@ def purchase_groups(rows, inputs=None, state=None):
         # Never pool a different store, product, package, or explicit shopping variant.
         choices = tuple(key(native.get(k) or row.get(k)) for k in
                         ("store", "brand", "variant", "size", "package_size", "sku"))
+        if alias and (count_alias(purchase) != alias or row.get("manual_added") or row.get("extra_number")):
+            continue
         sources, buckets = [], []
         if inputs is not None:
             # Keep incomplete, estimated and approved rows on their native
             # correction controls. A read-only sum has no editable quantity ID.
             if row.get("primary", {}).get("status") != "exact":
                 continue
-            sources = list(_purchase_sources(row, inputs[id(row)]))
-            summarize(name, sources, buckets=buckets)
-            if len(buckets) != 1:
+            if alias and not _alias_amount(row, alias):
                 continue
-        group = (product, purchase, choices, tuple(buckets))
+            sources = list(_purchase_sources(row, inputs[id(row)]))
+            if not alias:
+                summarize(name, sources, buckets=buckets)
+                if len(buckets) != 1:
+                    continue
+        group = (alias, choices) if alias else (None, product, purchase, choices, tuple(buckets))
         candidates.setdefault(group, []).append((i, row, sources))
 
     result = []
-    for entries in candidates.values():
-        if len(entries) < 2 or not any(row.get("extra_number") for _, row, _ in entries):
+    for group, entries in candidates.items():
+        alias = group[0]
+        if len(entries) < 2 or not (alias or any(row.get("extra_number") for _, row, _ in entries)):
             continue
         # Prefer the linked ingredient's spelling, section and product link.
         entries.sort(key=lambda e: bool(e[1].get("extra_number")))
@@ -665,7 +730,9 @@ def purchase_groups(rows, inputs=None, state=None):
         if len(entries) < 2:
             continue
         name = base.get("display_name") or base["name"]
-        combined = dict(name=name, manual_added=True, positions=[i for i, _, _ in entries])
+        combined = dict(name=alias[0] if alias else name, positions=[i for i, _, _ in entries])
+        if not alias:
+            combined["manual_added"] = True
         if base.get("preferred_store_label"):
             combined.update(store=base["store"], preferred_store_label=base["preferred_store_label"])
         if any(not r.get("manual_added") for _, r, _ in entries):
@@ -683,17 +750,20 @@ def purchase_groups(rows, inputs=None, state=None):
             combined["manual_members"] = [n for _, r, _ in entries if r.get("manual_added")
                                           for n in r.get("manual_members", [r["name"]])]
         if inputs is not None:
-            sources = [s for _, _, src in entries for s in src]
-            combined.update(summarize(name, sources))
+            if alias:
+                _alias_totals(combined, entries, alias)
+            else:
+                sources = [s for _, _, src in entries for s in src]
+                combined.update(summarize(name, sources))
             # Display-only purchase groups bypass the normal approval projection.
             combined.pop("quantity_requirements", None)
             if base.get("ids"):
                 for detail in combined["sources"]:
                     detail.setdefault("kind", "meal_plan")
-            if base.get("master_ids"):
-                combined["master_ids"] = base["master_ids"]
-            if base.get("recipe_images"):
-                combined["recipe_images"] = base["recipe_images"]
+            for field in ("master_ids", "recipe_images"):
+                values = list(dict.fromkeys(v for _, r, _ in entries for v in r.get(field, [])))
+                if values:
+                    combined[field] = values
         result.append(combined)
     format_additions(result)
     return result

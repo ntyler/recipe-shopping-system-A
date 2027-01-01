@@ -2637,6 +2637,87 @@ def _publish_push(topic, title, message, tags="", priority=""):
     response.raise_for_status()
 
 
+def _email_failure_push(name, retries, reason, *, has_body=True, test=False):
+    title = ("[Test] " if test else "") + "AI Pantry | Summary email failed"
+    attempts = retries + 1
+    count = "1 attempt" if attempts == 1 else f"{attempts} attempts"
+    action = "to resend" if has_body else "for details"
+    message = (f"Email for “{name}” failed after {count}. {reason}\n"
+               f"Open Settings → Notifications → Email history {action}.")
+    return title, message, "warning"
+
+
+def send_test_email_failure_push(user_id):
+    """Send a sample directly to this account, without creating a failure or scheduling retries."""
+    user = find_user_by_id(user_id)
+    if not account_can_sign_in(user):
+        return {"ok": False, "status": 403, "error": "Sign in again before testing push notifications."}
+    topic = notification_topic(user)
+    if not notifications_enabled(user) or not topic:
+        return {"ok": False, "status": 409, "error": "Enable push and connect your phone before sending a test."}
+
+    limited = custom_push_history.reserve_summary_test(user_id, push=True)
+    if limited:
+        if limited.get("throttled"):
+            return {**limited, "status": 429, "error": "A test push was just requested. Please wait before trying again."}
+        return {"ok": False, "status": 503, "error": "Test push is temporarily unavailable. Try again later."}
+
+    name = "Evening check-in"
+    title, message, tags = _email_failure_push(
+        name, custom_schedules.email_retry(user)["count"],
+        "The mail server rejected the request (SMTP 554).", test=True)
+    wait = custom_push_history.SUMMARY_TEST_WAIT
+    try:
+        with custom_push_history.email_push_attempt(user_id, name, title, message):
+            _publish_push(topic, title, message, tags)
+    except requests.HTTPError:
+        return {"ok": False, "status": 502, "retry_after": wait,
+                "error": "The push service rejected the test. Check your phone setup and try again."}
+    except Exception:
+        return {"ok": False, "status": 502, "retry_after": wait,
+                "error": "Couldn’t confirm the test push. Check your phone before trying again."}
+    recorded = record_notification_sent(user_id, test=True)
+    return {"ok": True, "preview": {"title": title, "message": message}, "retry_after": wait,
+            "last_test_notification_label": (recorded or {}).get("last_test_notification_label")}
+
+
+def resend_email_failure_push(user_id, attempt_id):
+    """Replay just the failed phone alert. Do not resend the email or change the summary."""
+    with custom_push_history.failure_email_lock(user_id):
+        user = find_user_by_id(user_id)
+        if not account_can_sign_in(user):
+            return {"ok": False, "status": 401, "error": "Sign in again before resending."}
+        topic = notification_topic(user)
+        if not notifications_enabled(user) or not topic:
+            return {"ok": False, "status": 409, "error": "Enable push and connect your phone before resending."}
+
+        source = custom_push_history.email_push_resend_source(
+            user_id, attempt_id, str(user.get("email") or "").strip())
+        if not source or (source["summary_id"] and not custom_schedules.lookup(user, source["summary_id"])):
+            return {"ok": False, "status": 404, "error": "This push is no longer available."}
+        test = source["summary_id"] is None
+        if test:
+            limited = custom_push_history.reserve_summary_test(user_id, push=True)
+            if limited:
+                if limited.get("throttled"):
+                    return {**limited, "status": 429, "error": "A test push was just requested."}
+                return {"ok": False, "status": 503, "error": "Test push is temporarily unavailable."}
+
+        row_id = custom_push_history.claim_email_push_resend(user_id, source)
+        try:
+            with custom_push_history.email_push_outcome(user_id, row_id, resend=source):
+                _publish_push(topic, source["title"], source["message"], "warning")
+        except requests.HTTPError:
+            return {"ok": False, "status": 502, "error": "The push service rejected the resend. Check the latest attempt."}
+        except Exception as exc:
+            if custom_push_history.could_not_connect(exc):
+                return {"ok": False, "status": 502, "error": "Couldn’t connect to the push service. Check the latest attempt."}
+            return {"ok": False, "status": 502, "error": "Resend unconfirmed. Check your phone before trying again."}
+
+        record_notification_sent(user_id, test=test)
+        return {"ok": True, "attempt_id": row_id}
+
+
 def send_email_failure_push(user_id, item):
     """Use the existing phone subscription without starting another summary/email cycle."""
     user = find_user_by_id(user_id)
@@ -2644,13 +2725,11 @@ def send_email_failure_push(user_id, item):
             or not custom_schedules.lookup(user, item["summary_id"])):
         return {"skipped": True}
 
-    attempts = item["retry_limit"] + 1
-    count = "1 attempt" if attempts == 1 else f"{attempts} attempts"
-    action = "to resend" if item["has_body"] else "for details"
-    message = (f'Email for “{item["summary_name"]}” failed after {count}. {item["reason"]}\n'
-               f"Open Settings → Notifications → Email history {action}.")
+    name = item["summary_name"]
+    title, message, tags = _email_failure_push(name, item["retry_limit"], item["reason"], has_body=item["has_body"])
     try:
-        _publish_push(notification_topic(user), "AI Pantry | Summary email failed", message, tags="warning")
+        with custom_push_history.email_push_attempt(user_id, name, title, message, item=item):
+            _publish_push(notification_topic(user), title, message, tags)
     except requests.HTTPError as exc:
         code = exc.response.status_code if exc.response is not None else None
         return {"retryable": code == 429 or (code is not None and 500 <= code < 600)}
