@@ -281,7 +281,7 @@ def message():
     return jsonify(chat=chat, navigate=reply.get("page") if reply.get("navigate") else "")
 
 
-def _confirm(key, profile, today):
+def _confirm(key, profile, today, selected=None):
     with closing(_db()) as db:
         with db:
             claimed = db.execute("""UPDATE turns SET state='working' WHERE id=? AND profile=?
@@ -289,16 +289,23 @@ def _confirm(key, profile, today):
             if not claimed.rowcount:
                 return jsonify(error="This preview is no longer available. Reopen the assistant."), 409
             row = db.execute("SELECT * FROM turns WHERE id=?", (key,)).fetchone()
+            action = json.loads(row["proposal"])
+            approved = row["preview"]
+            if action["type"] == "trash_expired":
+                # Invalid selections roll back the claim so the user can correct them.
+                approved = json.dumps(workspace.selected_trash_preview(json.loads(approved), selected))
+                action["selected"] = sorted(selected)
         state, outcome = "failed", "Could not verify this change. Check your workspace before trying again."
         try:
-            outcome = workspace.change(json.loads(row["proposal"]), today, key, expected=row["revision"])
+            outcome = workspace.change(action, today, key, expected=row["revision"])
             state = "applied"
         except (ValueError, ShoppingPlanError, workspace.pantry.InventoryConflict) as exc:
             outcome = str(exc)[:450]
         finally:
             with db:
-                db.execute("UPDATE turns SET state=?,outcome=?,proposal=NULL,receipt=? WHERE id=?",
-                           (state, outcome, json.dumps(getattr(g, "history_change", None)), key))
+                db.execute("UPDATE turns SET state=?,outcome=?,proposal=NULL,preview=?,receipt=? WHERE id=?",
+                           (state, outcome, approved if state == "applied" else row["preview"],
+                            json.dumps(getattr(g, "history_change", None)), key))
     return jsonify(chat=row["chat"], applied=state == "applied")
 
 
@@ -309,7 +316,7 @@ def decision():
         raise ValueError("Choose a preview.")
     _, profile = workspace.profile()
     if body.get("decision") == "confirm":
-        return _confirm(body["id"], profile, _today(body))
+        return _confirm(body["id"], profile, _today(body), body.get("selected"))
     if body.get("decision") != "cancel":
         raise ValueError("Choose Confirm or Cancel.")
     with closing(_db()) as db, db:

@@ -28,6 +28,7 @@ import requests
 from flask import g
 from flask import has_request_context
 
+from PushShoppingList.services import beverage_images
 from PushShoppingList.services import cloudflare_r2_storage
 from PushShoppingList.services import recipe_source_edits
 from PushShoppingList.services import durable_document_runtime_service as durable_runtime
@@ -346,7 +347,7 @@ def comfyui_purpose_env_name(base_name, image_purpose="recipe title image"):
         purpose_prefix = "COMFYUI_EQUIPMENT"
     elif purpose == "recipe instruction step image":
         purpose_prefix = "COMFYUI_STEP"
-    elif purpose == "recipe title image":
+    elif purpose in ("recipe title image", beverage_images.PURPOSE):
         purpose_prefix = "COMFYUI_TITLE"
 
     if not purpose_prefix or not str(base_name or "").startswith("COMFYUI_"):
@@ -518,7 +519,13 @@ def title_image_recipe_context(recipe_data, recipe_title):
 
 def build_ollama_recipe_image_prompt_request(recipe_data, recipe_title, base_prompt, image_purpose="recipe title image"):
     purpose = title_image_clean_text(image_purpose) or "recipe image"
-    if purpose == "recipe equipment item image":
+    if purpose == "recipe title image" and beverage_images.is_beverage(recipe_data, recipe_title):
+        prompt_domain = "beverage photography"
+        context_label = "Drink context"
+        context = title_image_recipe_context(recipe_data, recipe_title)
+        purpose_rules = "- Keep one drink as the subject. Preserve its liquid, vessel, temperature and garnish."
+        style_rules = "- Use an eye-level product photograph. Exclude meals, plates, branding and text."
+    elif purpose == "recipe equipment item image":
         context = {
             "image_subject": "equipment item named in the base prompt",
         }
@@ -927,13 +934,15 @@ def comfyui_negative_prompt_for_purpose(image_purpose="recipe title image"):
             return equipment_negative
 
     configured_negative = title_image_clean_text(os.getenv("COMFYUI_NEGATIVE_PROMPT"))
-    if configured_negative:
-        return configured_negative
-
     base_negative = (
         "text, labels, captions, logos, watermarks, branded packaging, extra fingers, "
         "low quality, blurry, overexposed"
     )
+
+    if purpose == beverage_images.PURPOSE:
+        return f"{beverage_images.NEGATIVE}, {configured_negative or base_negative}"
+    if configured_negative:
+        return configured_negative
 
     if purpose == "recipe equipment item image":
         return (
@@ -956,7 +965,7 @@ def comfyui_workflow_path(image_purpose="recipe title image"):
         env_names.append(COMFYUI_EQUIPMENT_WORKFLOW_PATH_ENV_VAR)
     elif purpose == "recipe instruction step image":
         env_names.append(COMFYUI_STEP_WORKFLOW_PATH_ENV_VAR)
-    elif purpose == "recipe title image":
+    elif purpose in ("recipe title image", beverage_images.PURPOSE):
         env_names.append(COMFYUI_TITLE_WORKFLOW_PATH_ENV_VAR)
 
     env_names.append(COMFYUI_WORKFLOW_PATH_ENV_VAR)
@@ -8943,6 +8952,14 @@ def generate_recipe_cover_image_bytes_for_provider(provider, recipe_data, recipe
 
     if provider == TITLE_IMAGE_PROVIDER_COMFYUI:
         ensure_comfyui_available()
+        if beverage_images.is_beverage(recipe_data, recipe_title):
+            return (
+                request_comfyui_image_bytes(base_prompt, image_purpose=beverage_images.PURPOSE),
+                TITLE_IMAGE_PROVIDER_COMFYUI,
+                "local_comfyui_image",
+                False,
+                base_prompt,
+            )
         enhanced_prompt = enhance_recipe_title_image_prompt_with_ollama(
             recipe_data,
             recipe_title,
@@ -10859,6 +10876,8 @@ Visual requirements:
 
 def build_recipe_cover_image_prompt(recipe_data, recipe_title):
     recipe_data = recipe_data if isinstance(recipe_data, dict) else {}
+    if beverage_images.is_beverage(recipe_data, recipe_title):
+        return beverage_images.cover_prompt(recipe_title, recipe_data)
     servings = str(recipe_data.get("servings") or "").strip()
     cuisine = ", ".join(normalize_text_rows(recipe_data.get("cuisine_tags") or recipe_data.get("cuisine")))
     description = str(

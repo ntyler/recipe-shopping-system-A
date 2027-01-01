@@ -238,6 +238,20 @@ def _plan(action, today, seed):
     return before, draft, cart, after, lines
 
 
+def _trash_title(count):
+    return f"Move {count} expired item{'s' if count != 1 else ''} to Trash"
+
+
+def selected_trash_preview(preview, selected):
+    """Only accept positions in the saved preview, never client-supplied lots or quantities."""
+    lines = preview["lines"]
+    if (not isinstance(selected, list) or not 0 < len(selected) <= len(lines)
+            or any(type(i) is not int or not 0 <= i < len(lines) for i in selected)
+            or len(set(selected)) != len(selected)):
+        raise ValueError("Select at least one item from this preview. Refresh if the list has changed.")
+    return dict(preview, title=_trash_title(len(selected)), lines=[lines[i] for i in sorted(selected)])
+
+
 def change(action, today, seed, *, expected=None):
     """Recompute previews under the same locks used for saved changes. Never accept a client patch."""
     kind = action.get("type")
@@ -302,8 +316,7 @@ def _change(kind, action, today, seed, expected):
             raise ValueError("There are no expired items in your Pantry to move to Trash.")
         # Bind confirmation to this exact inventory, local day and set of lots.
         source = [before.revision, today.isoformat(), [row["id"] for row in removal]]
-        count = len(removal)
-        title = f"Move {count} expired item{'s' if count != 1 else ''} to Trash"
+        title = _trash_title(len(removal))
         lines = []
         for row in removal:
             name = row["ingredient_name"] or row.get("product_name") or "Unnamed item"
@@ -355,6 +368,11 @@ def _change(kind, action, today, seed, expected):
         return preview, digest
     if expected != digest:
         raise ValueError("Your data or profile changed. Ask for an updated preview.")
+    if kind == "trash_expired":
+        # The digest above covers the entire ordered list, including unchecked lots.
+        removal = [removal[i] for i in action["selected"]]
+        count = len(removal)
+        title = _trash_title(count)
     if kind == "ticket":
         from . import feedback_service
         from .user_account_service import current_public_user

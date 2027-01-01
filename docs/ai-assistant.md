@@ -45,7 +45,7 @@ The assistant uses the same **Expired** and **Use Soon** categories as the Pantr
 
 Ask to see one category to open its Pantry tab directly. Questions like “What's expiring soon?” keep the current page open and include an **Open Use Soon** button. You can also follow up with “Show me those items.” Reports covering both categories or a specific date range link to Pantry without selecting a tab.
 
-Ask “Move all expired items to Trash” or follow an Expired report with “Move them all to Trash.” The assistant lists every batch on the **Expired** tab, including batches outside your current filters. Review the quantities, storage locations and dates, then choose **Move to Trash** or **Cancel**. This always requires confirmation. If the inventory or local date changes, request a new preview.
+Ask “Move all expired items to Trash” or follow an Expired report with “Move them all to Trash.” The assistant starts with every batch on the **Expired** tab checked, including batches outside your current filters. Expand **more items** to review the full list. Uncheck anything you want to keep, or use **Select all** to change the whole list. Review the selected count, quantities, locations and dates before choosing **Move to Trash** or **Cancel**. Only checked batches move. The selection stays in the current browser tab through a refresh. If the inventory or local date changes, request a new preview.
 
 The move leaves **Use Soon** items and food-waste totals unchanged. Use **Open Pantry Trash** to restore items within the period shown in the preview. You can also undo the batch from the conversation when **Undo** is available.
 

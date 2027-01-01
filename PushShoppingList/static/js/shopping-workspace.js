@@ -1066,7 +1066,7 @@
             const step=focused.dataset.delta;
             const button=step && row?.querySelector(`[data-delta="${step}"]:enabled`);
             (button || row?.querySelector('input'))?.focus({preventScroll:true});
-            if (recipeReview?.filter==='changes') row?.scrollIntoView({block:'nearest'});
+            if (recipeReview) row?.scrollIntoView({block:'nearest'});
         }
     }
     function recipePortion(recipe) {
@@ -1765,7 +1765,7 @@
     });
     cart.addEventListener('keydown',e=>{
         if (!e.target.matches('.shop-recipe-servings input')) return;
-        if (e.key==='Enter' && recipeReview?.filter==='changes') {
+        if (e.key==='Enter' && recipeReview) {
             e.preventDefault();
             return changeServings(e.target.closest('.shop-recipe-servings'));
         }
@@ -2096,8 +2096,8 @@
         window.PurchaseHistory({
             root:historyPage, esc:escape, recipeLabel, price,
             async load() {
-                const [{history}] = await Promise.all([api('history'), initialRefresh]);
-                return {groups:history, offers:state?.offers || []};
+                const [{history,budgets}] = await Promise.all([api('history'), initialRefresh]);
+                return {groups:history, budgets, offers:state?.offers || []};
             },
             saved(data, mode) {
                 if (mode==='cart') return window.shoppingWorkspace.selectionSaved(data);

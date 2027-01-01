@@ -1,5 +1,4 @@
 #pantryPage #aiPantrySection.pw {
-    & .pw-tabs { flex-wrap: wrap; row-gap: 0; }
     & .pw-selection, & .pw-bulk-actions { flex-wrap: wrap; }
     & .pw-bulk-actions button { padding-inline: 10px; }
     & #pantryInsights .pw-bin button.pw-drop, & button.pw-floating {
@@ -111,10 +110,6 @@
         & .pw-undo { bottom: calc(85px + env(safe-area-inset-bottom)); }
     }
     @media (max-width: 600px) {
-        & .pw-tabs { justify-content: space-between; gap: 4px; flex-wrap: nowrap; }
-        & .pw-tabs button { flex-direction: column; gap: 2px; padding-block: 5px; min-height: 54px; }
-        & .pw-tabs button[data-tab=ai] { max-width: 60px; }
-        & .pw-tabs button .pw-number { display: inline-flex; }
         & .pw-bulk-actions { gap: 5px; }
         & .pw-bulk-actions button { font-size: 13px; padding: 6px 4px; min-width: 0; }
         & .pw-bulk-actions button[data-pw=delete] { flex-grow: 1.3; }

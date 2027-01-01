@@ -8,6 +8,14 @@
     const archive = $("[data-archive]"), error = $("[data-error]"), working = $("[data-working]");
     const triggers = document.querySelectorAll("[data-open-assistant]");
     const mobile = matchMedia("(max-width: 900px)");
+    // Keep the confirmation visible on resize unless the user scrolled up to review items.
+    let atBottom = true;
+    conversation.addEventListener("scroll", () => {
+        atBottom = conversation.scrollHeight - conversation.clientHeight - conversation.scrollTop <= 2;
+    });
+    new ResizeObserver(() => {
+        if (atBottom && log.querySelector(".aa-select-all")) conversation.scrollTop = conversation.scrollHeight;
+    }).observe(conversation);
     const toolbar = document.querySelector("[data-app-header]");
     if (toolbar) new ResizeObserver(() => {
         panel.style.setProperty("--aa-top", toolbar.getBoundingClientRect().bottom + "px");
@@ -282,7 +290,8 @@
         working.textContent = label;
         working.hidden = false;
         panel.setAttribute("aria-busy", "true");
-        for (const el of panel.querySelectorAll("button:not([data-close]),textarea,input")) el.disabled = true;
+        const controls = panel.querySelectorAll("button:not([data-close]):enabled,textarea:enabled,input:enabled");
+        for (const el of controls) el.disabled = true;
         conversation.scrollTop = conversation.scrollHeight;
         try { await action(); }
         catch (err) {
@@ -293,7 +302,7 @@
             busy = false;
             working.hidden = true;
             panel.removeAttribute("aria-busy");
-            for (const el of panel.querySelectorAll("button:not([data-close]),textarea,input")) el.disabled = false;
+            for (const el of controls) el.disabled = false;
             ready();
         }
     }
@@ -389,27 +398,79 @@
             container.append(row);
         }
     }
+    function trashChoices(box, rows, confirm, key) {
+        // Only store positions for this pending turn, never pantry data.
+        let saved;
+        try {
+            const indexes = JSON.parse(sessionStorage.getItem(key));
+            if (Array.isArray(indexes)) saved = new Set(indexes);
+        } catch { /* Selections still work without browser storage. */ }
+        const header = element("label","","aa-select-all");
+        const all = element("input"), count = element("small");
+        all.type = "checkbox";
+        all.setAttribute("aria-label","Select all expired items");
+        count.setAttribute("aria-live","polite");
+        header.append(all, "Select all", count);
+        box.append(header);
+        const checks = rows.map((row, index) => {
+            const label = element("label","","aa-trash-choice");
+            const check = element("input");
+            check.type = "checkbox";
+            check.checked = !saved || saved.has(index);
+            label.append(check, element("span",row.textContent));
+            row.replaceChildren(label);
+            check.onchange = () => update(true);
+            return check;
+        });
+        const selected = () => checks.flatMap((check, i) => check.checked ? [i] : []);
+        function update(persist) {
+            const indexes = selected();
+            all.checked = indexes.length === checks.length;
+            all.indeterminate = indexes.length > 0 && !all.checked;
+            count.textContent = indexes.length + " of " + checks.length + " selected";
+            confirm.disabled = !indexes.length;
+            if (persist) {
+                try { sessionStorage.setItem(key, JSON.stringify(indexes)); } catch { /* Optional. */ }
+            }
+        }
+        all.onchange = () => {
+            for (const check of checks) check.checked = all.checked;
+            update(true);
+        };
+        update(false);
+        return selected;
+    }
     function preview(turn, answer) {
         const box = element("div","","aa-preview");
-        box.append(element("strong",turn.preview.title),element("small","Shopping for " + turn.preview.profile));
-        const lines = turn.preview.lines;
+        const choosing = turn.state === "pending" && turn.page === "pantry_trash";
+        const title = choosing ? "Move expired items to Trash" : turn.preview.title;
+        box.append(element("strong",title),element("small","Shopping for " + turn.preview.profile));
+        const rows = turn.preview.lines.map(line => element("li",line));
+        const confirm = button(turn.preview.confirm || (turn.page === "support" ? "Send ticket" : "Confirm"), null,"aa-primary");
+        const key = prefix + "trash." + turn.id;
+        const selected = choosing ? trashChoices(box, rows, confirm, key) : null;
         const list = entries => {
             const ul = element("ul");
-            for (const line of entries) ul.append(element("li",line));
+            for (const entry of entries) ul.append(entry);
             return ul;
         };
-        if (turn.page === "pantry_trash" && lines.length > 4) {
-            const remaining = lines.length - 4;
+        if (turn.page === "pantry_trash" && rows.length > 4) {
+            const remaining = rows.length - 4;
             const more = element("details","","aa-removals");
-            more.append(element("summary", remaining+" more item"+(remaining===1 ? "" : "s")), list(lines.slice(4)));
-            box.append(list(lines.slice(0,4)), more);
+            more.append(element("summary", remaining+" more item"+(remaining===1 ? "" : "s")), list(rows.slice(4)));
+            box.append(list(rows.slice(0,4)), more);
         } else {
-            box.append(list(lines));
+            box.append(list(rows));
         }
         if (turn.state === "pending" && turn.preview.notice) box.append(element("small",turn.preview.notice));
         if (turn.state === "pending") {
             const decide = decision => run(decision === "confirm" ? "Applying changes…" : "Cancelling…", async () => {
-                const result = await request("/decision",{id:turn.id, decision, today:today()});
+                const data = {id:turn.id, decision, today:today()};
+                if (selected && decision === "confirm") data.selected = selected();
+                const result = await request("/decision",data);
+                if (selected) {
+                    try { sessionStorage.removeItem(key); } catch { /* Optional. */ }
+                }
                 await load(state.chat);
                 if (result.applied) {
                     const receipt = state.turns.find(t => t.id === turn.id)?.receipt;
@@ -418,8 +479,8 @@
                 }
             });
             const actions = element("div","","aa-options");
-            actions.append(button(turn.preview.confirm || (turn.page === "support" ? "Send ticket" : "Confirm"), () => decide("confirm"),"aa-primary"),
-                           button("Cancel", () => decide("cancel")));
+            confirm.onclick = () => decide("confirm");
+            actions.append(confirm, button("Cancel", () => decide("cancel")));
             box.append(actions);
         } else {
             const labels = {working:"Check your workspace for the result.",expired:"Preview expired. Ask again for an update.",

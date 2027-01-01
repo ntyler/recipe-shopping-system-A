@@ -37,10 +37,29 @@ const base = process.argv[2];
             console.log(JSON.stringify({errors}));
             return;
         }
+        const verifyCard = async () => {
+            const tile = cards.first();
+            const [open, menu] = await Promise.all([
+                tile.locator(".pw-open").boundingBox(), tile.locator(".pw-actions").boundingBox(),
+            ]);
+            assert.ok(menu.x >= open.x && menu.x + menu.width <= open.x + open.width + 1,
+                "The actions button should stay inside its item");
+        };
         for (const width of [320, 390, 768, 1440, 390]) {
             await page.setViewportSize({width, height: 700});
             assert.ok(await root.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+            await verifyCard();
+            await command("view");
+            await root.locator(".pw-list").waitFor();
+            await verifyCard();
+            await command("view");
         }
+        await cards.first().locator(".pw-actions").tap();
+        await panel.getByRole("button", {name:"Edit item or quantity"}).waitFor();
+        await command("close");
+        await command("sort");
+        await panel.getByRole("button", {name:"Inventory order", pressed:true}).tap();
+        await panel.waitFor({state:"hidden"});
         assert.equal(await cards.count(), 3);
         await tap("[data-tab=expired]");
         assert.equal(await cards.count(), 1);

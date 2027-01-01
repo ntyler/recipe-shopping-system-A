@@ -379,6 +379,7 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         try {
             const data=await load();
             offers=data.offers;
+            spending.init(data.budgets);
             indexGroups(data.groups);
             for (const control of [search,store,month,...views]) control.disabled=false;
             filter();

@@ -67,8 +67,10 @@ def send(client, text, chat="", **fields):
     return read(client, response.json["chat"])
 
 
-def decide(client, turn, decision="confirm"):
-    return client.post(BASE+"/decision", headers=HEADERS, json=dict(id=turn["id"], decision=decision))
+def decide(client, turn, decision="confirm", **fields):
+    if decision == "confirm" and turn["page"] == "pantry_trash":
+        fields.setdefault("selected", list(range(len(turn["preview"]["lines"]))))
+    return client.post(BASE+"/decision", headers=HEADERS, json=dict(id=turn["id"], decision=decision, **fields))
 
 
 def test_drafts_are_private_versioned_and_scoped_to_chat_and_profile(chat, monkeypatch):
@@ -565,6 +567,51 @@ def test_trash_expired_requires_review_and_supports_undo(chat, monkeypatch):
     assert not calls
 
 
+def test_trash_expired_moves_only_checked_batches_and_records_selection(chat):
+    client, calls = chat
+    seed_pantry(client, date(2026, 5, 4), [
+        dict(ingredient_name="Milk", quantity=2, expiration_date="2026-04-30"),
+        dict(ingredient_name="Milk", quantity=3, expiration_date="2026-04-30"),
+        dict(ingredient_name="Eggs", expiration_date="2026-05-03"),
+        dict(ingredient_name="Bread", expiration_date="2026-05-05"),
+    ])
+    state = send(client, "Move all expired items to Trash")
+    turn = state["turns"][-1]
+    assert len(turn["preview"]["lines"]) == 3
+    assert decide(client, turn, selected=[1]).json["applied"]
+    data = client.get("/sections/pantry?view=items").get_json()
+    assert {item["id"] for item in data["items"]} == {"0", "2", "3"}
+    assert [(row["ingredient_name"], row["quantity"]) for row in data["trash"]] == [("Milk",3)]
+    saved = read(client, state["chat"])["turns"][-1]
+    assert saved["preview"]["lines"] == [turn["preview"]["lines"][1]]
+    assert saved["preview"]["title"] == "Move 1 expired item to Trash"
+    assert saved["outcome"] == "Moved 1 expired item to Pantry Trash."
+    assert decide(client, turn, selected=[0,2]).status_code == 409
+    area, record, uid = saved["receipt"]
+    assert client.post("/api/edit-history?area="+area, headers=HEADERS,
+                       json=dict(direction="undo", record=record, id=uid)).status_code == 200
+    restored = client.get("/sections/pantry?view=items").get_json()
+    assert {item["id"] for item in restored["items"]} == {"0", "1", "2", "3"}
+    assert not restored["trash"] and not calls
+
+
+def test_trash_expired_rejects_invalid_selection_without_consuming_preview(chat):
+    client, _ = chat
+    seed_pantry(client, date(2026, 5, 4), [
+        dict(ingredient_name=name, expiration_date="2026-04-30") for name in ("Milk", "Eggs", "Beans")])
+    state = send(client, "Trash all expired items")
+    turn = state["turns"][-1]
+    assert client.post(BASE+"/decision", headers=HEADERS,
+                       json=dict(id=turn["id"], decision="confirm")).status_code == 400
+    for bad in [None, [], "all", [0, 0], [-1], [0, 3], [False], [1.0], ["0"], [{}]]:
+        assert decide(client, turn, selected=bad).status_code == 400
+    assert read(client, state["chat"])["turns"][-1]["state"] == "pending"
+    assert not client.get("/sections/pantry?view=items").get_json()["trash"]
+    assert decide(client, turn, selected=[2,0]).json["applied"]
+    lines = turn["preview"]["lines"]
+    assert read(client, state["chat"])["turns"][-1]["preview"]["lines"] == [lines[0], lines[2]]
+
+
 def test_trash_expired_rechecks_snapshot_and_day(chat):
     client, calls = chat
     today = date(2026, 5, 4)
@@ -578,10 +625,10 @@ def test_trash_expired_rechecks_snapshot_and_day(chat):
     preview = send(client, command)["turns"][-1]
     items.append(dict(ingredient_name="C", expiration_date="2026-05-01"))
     seed_pantry(client, today, items)
-    assert not decide(client, preview).json["applied"]
+    assert not decide(client, preview, selected=[0]).json["applied"]
     preview = send(client, command)["turns"][-1]
     client.set_cookie("ai_pantry_local_date", "2026-05-05")
-    assert not decide(client, preview).json["applied"]
+    assert not decide(client, preview, selected=[0]).json["applied"]
     data = client.get("/sections/pantry?view=items").get_json()
     assert len(data["items"]) == 3 and not data["trash"] and not calls
 

@@ -1,0 +1,105 @@
+const {chromium,webkit}=require(process.argv[1]);
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const base=process.argv[2];
+const {cookie}=JSON.parse(fs.readFileSync(0,'utf8'));
+(async()=>{
+    const engine=process.env.AI_PANTRY_BROWSER_CHANNEL||'chrome';
+    const browser=engine==='webkit'?await webkit.launch():await chromium.launch({channel:engine});
+    const page=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce',isMobile:true,hasTouch:true});
+    const errors=[], output=process.env.RECIPE_SCREENSHOTS;
+    const paint=()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+    const snap=async name=>{
+        await paint();
+        if(output) await page.screenshot({path:path.join(output,engine+'-'+name+'.png')});
+    };
+    const historyPage=page.locator('#purchaseHistoryPage');
+    page.setDefaultTimeout(14000);
+    await page.context().addCookies([{...cookie,url:base}]);
+    page.on('pageerror',err=>errors.push(err.message));
+    await page.route('**/*',r=>{
+        const u=new URL(r.request().url());
+        if(u.origin!==base || u.pathname.endsWith('/firebase-auth.js')) return r.fulfill({contentType:'text/javascript',body:''});
+        if(u.pathname==='/api/device-status') return r.fulfill({json:{ok:true}});
+        return r.continue();
+    });
+    try {
+        const spend=historyPage.locator('.ph-spending');
+        const dialog=historyPage.locator('.spb-dialog');
+        const edit=spend.locator('[data-edit-budget]');
+        const month=spend.locator('[data-sp=month]');
+        const load=async()=>{
+            await page.goto(base+'/purchase-history');
+            await historyPage.locator('button[data-mode=spending]:enabled').click();
+            await month.selectOption('2026-06');
+        };
+        const field=name=>dialog.locator('[data-limit="'+name+'"]');
+        const balance=name=>spend.locator('[data-budget-name="'+name+'"] b').innerText();
+        const save=async()=>{
+            await dialog.locator('[type=submit]').click();
+            await dialog.waitFor({state:'hidden'});
+        };
+        await load();
+        await edit.click();
+        await field('').fill('-10');
+        await dialog.locator('[type=submit]').click();
+        assert.match(await dialog.locator('[role=alert]').innerText(),/nonnegative/);
+        await field('').fill('20');
+        await field('Produce').fill('3.50');
+        await field('Dairy & Eggs').fill('6.50');
+        await dialog.locator('summary').click();
+        await field('Beverages').fill('5');
+        await save();
+        assert.equal(await balance('All groceries'),'$9.45 left');
+        assert.equal(await balance('Produce'),'$0.55 over');
+        assert.equal(await balance('Dairy & Eggs'),'$0.00 left');
+        assert.equal(await balance('Beverages'),'$5.00 left');
+        await spend.locator('[data-sp=store]').selectOption('meijer');
+        assert.equal(await spend.locator('[data-sp-total]').innerText(),'$6.50');
+        assert.equal(await balance('All groceries'),'$9.45 left');
+        await spend.locator('[data-sp=currency]').selectOption('CAD');
+        assert.equal(await spend.locator('.spb-panel').count(),0);
+        await load();
+        assert.equal(await balance('Produce'),'$0.55 over');
+        await edit.click();
+        await field('').fill('0');
+        await dialog.getByRole('button',{name:'Cancel'}).click();
+        assert.equal(await balance('All groceries'),'$9.45 left');
+        await page.setViewportSize({width:320,height:844});
+        await spend.locator('.spb-jump').click();
+        assert.match(await spend.locator('.spb-jump').innerText(),/9\.45 left across all stores/);
+        await edit.click();
+        await field('').fill('0');
+        await field('Produce').fill('');
+        await save();
+        assert.equal(await balance('All groceries'),'$10.55 over');
+        assert.equal(await spend.locator('[data-budget-name="Produce"]').count(),0);
+        const nextMonth=await month.locator('option').evaluateAll(items=>
+            items.map(item=>item.value).filter(value=>value>'2026-06').sort()[0]);
+        await month.selectOption(nextMonth);
+        await edit.click();
+        await dialog.locator('[data-copy]').click();
+        assert.equal(await field('Dairy & Eggs').inputValue(),'6.50');
+        await field('').fill('100');
+        await save();
+        assert.equal(await balance('All groceries'),'$100.00 left');
+        assert.equal(await balance('Dairy & Eggs'),'$6.50 left');
+        await month.selectOption('2026-06');
+        assert.equal(await balance('All groceries'),'$10.55 over');
+        await edit.click();
+        for(const name of ['','Dairy & Eggs','Beverages'])await field(name).fill('');
+        assert.equal(await dialog.locator('[type=submit]').innerText(),'Remove budget');
+        await save();
+        assert.equal(await spend.locator('.spb-panel').count(),0);
+        await load();
+        assert.equal(await spend.locator('.spb-panel').count(),0);
+        await month.selectOption(nextMonth);
+        assert.equal(await balance('All groceries'),'$100.00 left');
+        console.log(JSON.stringify({errors}));
+    } catch(e) {
+        await snap('budget-test-error');
+        console.error(errors,e.message,(await historyPage.innerText({timeout:800}).catch(()=>'' )).slice(-450));
+        throw e;
+    } finally {await browser.close();}
+})();

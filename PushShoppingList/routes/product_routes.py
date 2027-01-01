@@ -72,9 +72,14 @@ def shopping_workspace():
                 if not isinstance(body.get("id"), str) or not addresses.use_saved_home_address(body["id"]):
                     return jsonify(ok=False, error="This saved address is unavailable."), 404
             data = dict(home_address=addresses.load_home_address(), home_address_history=addresses.load_home_address_history())
-        elif view == "history":
-            from PushShoppingList.services import purchase_history
-            data = dict(history=purchase_history.for_display())
+        elif view == "history" or body and body.get("action") == "purchase_budget":
+            from PushShoppingList.services import grocery_budgets, purchase_history
+            from PushShoppingList.routes.pantry_routes import pantry_local_day
+            today = pantry_local_day()
+            if body:
+                data = dict(budgets=grocery_budgets.save(body, today))
+            else:
+                data = dict(history=purchase_history.for_display(), budgets=grocery_budgets.snapshot(today))
         elif body and body.get("action") == "purchase_receipt_link":
             from PushShoppingList.services import purchase_history
             data = purchase_history.set_receipt_link(body)

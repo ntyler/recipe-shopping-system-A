@@ -205,11 +205,16 @@
             warning.hidden = true;
             find("#pwTitle").textContent = title;
             dialog.classList.toggle("pw-wide", wide);
+            body.classList.remove("pw-menu");
             body.replaceChildren();
             if (!dialog.open) dialog.showModal();
             dialog.scrollTop = 0;
             find("dialog [data-pw=close]").focus({preventScroll:true});
             return modalVersion;
+        }
+        function menu(title) {
+            panel(title);
+            body.classList.add("pw-menu");
         }
         dialog.oncancel = event => { event.preventDefault(); close(); };
         dialog.oninput = event => { if (event.target.closest("form")) dirty = true; };
@@ -416,6 +421,9 @@
             const actions = get(".pw-actions");
             actions.setAttribute("aria-label", "Actions for " + name(item));
             actions.onclick = () => itemActions(item);
+            const photo = get(".pw-photo");
+            if (/^produce/i.test(item.store_section)) photo.replaceChildren(clone("pwProduce"));
+            else if (/^dairy/i.test(item.store_section)) photo.replaceChildren(clone("pwDairy"));
             if (item.image_display_url) {
                 const img = new Image();
                 img.draggable = false;
@@ -425,7 +433,7 @@
 
                 img.sizes = list ? "84px" : "(max-width: 600px) 46vw, 260px";
                 if (item.image_srcset) img.dataset.cbSet = item.image_srcset;
-                get(".pw-photo").append(img);
+                photo.append(img);
             }
             cleanup.draggable(main, item);
             cards.set(item.id, el);
@@ -959,7 +967,7 @@
             body.append(form);
         }
         function sort() {
-            panel("Sort pantry");
+            menu("Sort pantry");
             for (const [key,label] of Object.entries(sorts)) {
                 const control = btn(label, () => { order = key; remember("sort",key); close(); renderItems(); });
                 control.setAttribute("aria-pressed", String(order === key));
@@ -1057,7 +1065,7 @@
         }
 
         function itemActions(item) {
-            panel(name(item));
+            menu(name(item));
             if (window.IngredientLinks && item.ingredient_name) {
                 body.insertAdjacentHTML('afterbegin',window.IngredientLinks.markup(
                     'Open master ingredient',{...item,name:item.ingredient_name},'action'));
@@ -1067,25 +1075,26 @@
                 values.set("action", action);
                 submit(itemPath(item,"lifecycle"),values);
             };
-            body.append(btn("Edit item or quantity", () => edit(item)), btn("Move to location", () => move([item.id])),
+            body.append(btn("Edit item or quantity", () => edit(item), "pw-next"), btn("Move to location", () => move([item.id]), "pw-next"),
                 btn("Add to shopping list", () => {
                     const values = new FormData();
                     values.append("missing_items",name(item));
                     submit("/pantry/add_missing", values);
                 }));
             if (item.status !== "used") {
+                body.append(node("hr"));
                 if (item.status !== "frozen") body.append(btn("Mark opened today", () => lifecycle("mark_opened")),
                     btn("Mark frozen", () => lifecycle("mark_frozen")));
-                body.append(btn("Mark as Used Up", () => cleanup.review([item.id],"used")),
-                    btn("Throw Away", () => cleanup.review([item.id],"waste"), "pw-danger"),
+                body.append(btn("Mark as Used Up", () => cleanup.review([item.id],"used"), "pw-next"),
+                    btn("Throw Away", () => cleanup.review([item.id],"waste"), "pw-danger pw-next"),
                     btn("Dismiss reminders today", () => lifecycle("dismiss_today")));
             }
-            body.append(btn("Item photo", () => { panel(name(item)); body.append(showImage(item)); }));
+            body.append(node("hr"), btn("Item photo", () => { panel(name(item)); body.append(showImage(item)); }, "pw-next"));
             if (item.source === "receipt") body.append(btn("View receipt details", async () => {
                 await edit(item);
                 if (find(".pw-form details")) find(".pw-form details").open = true;
-            }));
-            body.append(btn("Remove Entry", () => cleanup.review([item.id],"correction")));
+            }, "pw-next"));
+            body.append(btn("Remove Entry", () => cleanup.review([item.id],"correction"), "pw-next"));
         }
 
         function submitItems(action, ids, location) {
@@ -1258,9 +1267,9 @@
             scroller.scrollTop = 0;
         }
         function more() {
-            panel("Pantry tools");
-            body.append(btn("Manage Locations", locations),btn("Receipts & Images", () => receipts("history")),
-                btn("Move Bought Items to Pantry",bought),btn("Cook with AI",() => { close(); navigate("ai"); }));
+            menu("Pantry tools");
+            body.append(btn("Manage Locations", locations, "pw-next"), btn("Receipts & Images", () => receipts("history"), "pw-next"),
+                btn("Move Bought Items to Pantry", bought, "pw-next"), btn("Cook with AI", () => { close(); navigate("ai"); }, "pw-next"));
         }
         const commands = {
             add: () => edit(), receipts: () => receipts(), history: () => receipts("history"), locations, bought,

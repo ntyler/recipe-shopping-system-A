@@ -7,18 +7,17 @@
     & .pw-head { margin-bottom: 6px; }
     & .pw-head .pw-icon { border-color: transparent; color: var(--muted); }
     & .pw-body { grid-template-rows: auto minmax(0,1fr); min-height: 0; gap: 0; }
-    & .pr-tabs { display: flex; border-bottom: var(--line); gap: 12px; }
+    & .pr-tabs { display: flex; border: var(--line); border-radius: 9px; overflow: hidden; }
     & [role=tab] {
         background: transparent;
         border: 0;
-        border-bottom: 3px solid transparent;
+        flex: 1;
         border-radius: 0;
         padding: 10px 12px;
         color: var(--muted);
     }
-    & [role=tab]:hover, & [role=tab][aria-selected=true] {
-        color: var(--accent); border-bottom-color: currentColor;
-    }
+    & [role=tab]:hover { background: var(--shop-control-hover); }
+    & [role=tab][aria-selected=true] { color: var(--accent); background: var(--shop-selected); }
     & [role=tabpanel] { overflow: auto; overscroll-behavior: contain; padding: 18px 2px 0; }
     & :is(.pr-buttons, .pr-sort, #pr-dates, .pr-image-detail) {
         display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
@@ -38,7 +37,7 @@
     & .pr-drop.dragging { background: var(--app-primary-soft); }
     & .pr-drop :is(p,strong) { text-align: center; }
     & .pr-upload-icon {
-        background: var(--app-primary-soft); color: var(--accent); border-radius: 50%;
+        background: var(--shop-selected); color: var(--accent); border-radius: 50%;
         width: 56px; height: 56px; display: grid; place-items: center; margin-bottom: 6px;
     }
     & .pr-upload-icon svg { width: 28px; height: 28px; }
@@ -117,8 +116,7 @@
         padding: 12px 16px;
         & :is(.pr-filters,.pr-gallery-controls,.pr-metadata,.ai-pantry-review-dates) { grid-template-columns: repeat(2,minmax(0,1fr)); }
         & .pr-search, & [data-dates] { grid-column: 1/-1; }
-        & .pr-tabs { gap: 0; }
-        & [role=tab] { flex: 1; padding: 8px 3px; }
+        & [role=tab] { padding: 8px 3px; }
         & .pr-facts, & .pr-card .pr-buttons, & .pr-card details[open] { grid-column: 1/-1; }
         & .pr-card details { grid-column: 1/-1; justify-self: stretch; }
         & .pr-card summary { padding: 6px 0; }

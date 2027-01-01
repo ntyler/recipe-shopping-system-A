@@ -94,27 +94,51 @@ window.PurchaseSpending = function PurchaseSpending({root,esc,icon,storeMark,loc
     let data, currency, month, store, end, format;
     const money=amount=>esc(format.format(amount/100));
     const option=(value,text,selected)=>`<option value="${esc(value)}"${selected===value?' selected':''}>${esc(text)}</option>`;
+    let budgets;
+    const editor=window.PurchaseBudgets({root,esc,money,cents,label,currencyName,onSaved(snapshot) {
+        budgets=snapshot;
+        draw('[data-edit-budget]');
+    }});
     function controls() {
-        const currencies=[...groupBy(data.rows,'currency').keys()];
+        const recorded=[...groupBy(data.rows,'currency').keys()];
+        const currencies=[...new Set([...recorded,...budgets.plans.map(p=>p.currency),
+            ...(!recorded.length?budgets.currencies:[])])];
         if (!currencies.includes(currency)) currency=currencies[0];
         const rows=data.rows.filter(r=>r.currency===currency);
         const stores=groupBy(rows,'storeKey');
         if (!stores.has(store)) store='';
-        const months=[...groupBy(rows,'month').keys()].sort().reverse();
-        const latest=months[0];
-        if (month!=='' && !months.includes(month)) month=latest;
-        if (!end || end>latest || !month) end=latest;
-        if (month && (month>end || month<offset(end,-5))) end=month>=offset(latest,-5)?latest:month;
+        const plans=budgets.plans.filter(p=>p.currency===currency);
+        const current=budgets.current;
+        const saved=plans.map(p=>p.month);
+        const months=[...new Set([...groupBy(rows,'month').keys(),...saved])].sort().reverse();
+        const latest=months[0]||current;
+        // Offer planning months even if the shopper has never uploaded a receipt.
+        const upcoming=[current,offset(current,1)];
+        const extra=Array.from({length:24},(_,i)=>offset(current,12-i))
+            .filter(m=>!months.includes(m) && !upcoming.includes(m));
+        if (month!=='' && !months.includes(month) && !upcoming.includes(month) && !extra.includes(month)) {
+            month=saved.includes(current)?current:months.find(m=>m<=current)||current;
+        }
+        if (!end || !month) end=latest;
+        if (month && (month>end || month<offset(end,-5))) end=month>=offset(latest,-5) && month<=latest?latest:month;
         const settings=currency?{style:'currency',currency}:{minimumFractionDigits:2,maximumFractionDigits:2};
         format=new Intl.NumberFormat(window.interfaceFormats?.numberLocale,settings);
         const storeOptions=[...stores].sort(([a],[b])=>a.localeCompare(b))
             .map(([k,rows])=>option(k,rows[0].store,store)).join('');
+        const monthOptions=values=>values.map(m=>option(m,label(m),month)).join('');
+        const action=month?(saved.includes(month)?'Edit budget':'Set budget'):`Budget for ${esc(label(current))}`;
         return `<div class="sp-header">
             <h2>Spending overview</h2>
             <div class="sp-filters">
                 ${currencies.length>1?`<select aria-label="Spending currency" data-sp="currency">${currencies.map(c=>option(c,currencyName(c),currency)).join('')}</select>`:''}
-                <select aria-label="Spending store" data-sp="store">${option('','All stores',store)}${storeOptions}</select>
-                <select aria-label="Spending month" data-sp="month">${option('','All months',month)}${months.map(m=>option(m,label(m),month)).join('')}</select>
+                ${stores.size?`<select aria-label="Spending store" data-sp="store">${option('','All stores',store)}${storeOptions}</select>`:''}
+                <select aria-label="Spending month" data-sp="month">${option('','All months',month)}${monthOptions(upcoming)}${monthOptions(months.filter(m=>!upcoming.includes(m)))}
+                    ${extra.length?`<optgroup label="Other months">${monthOptions(extra)}</optgroup>`:''}
+                </select>
+                <button type="button" data-edit-budget>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 8H5a2 2 0 0 1 0-4h13v4M3 6v12a2 2 0 0 0 2 2h15V8M21 12h-5a2 2 0 0 0 0 4h5z"/></svg>
+                    ${action}
+                </button>
             </div>
         </div>`;
     }
@@ -161,6 +185,7 @@ window.PurchaseSpending = function PurchaseSpending({root,esc,icon,storeMark,loc
                 ${change}
                 ${partial?'<small class="sp-partial">Some prices are missing</small>':''}
                 ${rows.length?`<div>${count(rows.length)}<span>${money(amount/rows.length)} per purchase</span></div>`:''}
+                ${month?editor.shortcut():''}
             </div>
             ${timeline(months)}
         </section>`;
@@ -242,18 +267,19 @@ window.PurchaseSpending = function PurchaseSpending({root,esc,icon,storeMark,loc
         const partial=rows.filter(r=>r.partial).length;
         const missing=data.missing.filter(r=>(!month || r.month===month) && (!store || r.storeKey===store) &&
             (!r.currency || r.currency===currency)).length;
-        root.innerHTML=header+summary(rows,months,partial || missing)+(rows.length?
+        const allStores=data.rows.filter(r=>r.currency===currency && r.month===month);
+        const incomplete=allStores.some(r=>r.partial) || data.missing.some(r=>r.month===month && (!r.currency || r.currency===currency));
+        const budget=month?editor.panel(budgets,month,currency,allStores,incomplete):'';
+        const empty=data.rows.length?'No spending recorded for this store and month.':
+            'No dated purchases with prices yet. Save a receipt with a purchase date and a total or item prices to start tracking spending.';
+        root.innerHTML=header+(selected.length?summary(rows,months,partial || missing):'')+budget+(rows.length?
             `<div class="sp-breakdown">${byStore(rows)}${byCategory(rows)}</div>`:
-            `<p class="sp-empty">No spending recorded for this store and month. Choose another month or store.</p>`)+coverage(rows,missing,partial);
+            `<p class="sp-empty">${empty}</p>`)+coverage(rows,missing,partial);
         if (focus) root.querySelector(focus)?.focus({preventScroll:true});
     }
     function open(buckets,storeFilter,monthFilter) {
         data=records(buckets);
         root.scrollTop=0;
-        if (!data.rows.length) {
-            root.innerHTML=`<h2>Spending overview</h2><p class="sp-empty">No dated purchases with prices yet. Save a receipt with a purchase date and a total or item prices to start tracking spending.</p>`;
-            return;
-        }
         if (storeFilter || store==null) store=storeFilter;
         if (monthFilter) month=monthFilter;
         draw();
@@ -270,11 +296,20 @@ window.PurchaseSpending = function PurchaseSpending({root,esc,icon,storeMark,loc
         draw(`[data-sp="${field}"]`);
     };
     root.onclick=e=>{
+        if (e.target.closest('.spb-jump')) {
+            root.querySelector('.spb-panel').scrollIntoView({block:'start'});
+            return;
+        }
+        if (e.target.closest('[data-edit-budget]')) {
+            if (!month) { month=budgets.current; draw(); }
+            editor.edit();
+            return;
+        }
         const bar=e.target.closest('[data-sp-month],[data-window]');
         if (!bar || bar.disabled) return;
         if (bar.dataset.window) end=month=bar.dataset.window;
         else month=bar.dataset.spMonth;
         draw(`[data-sp-month="${month}"]`);
     };
-    return {open};
+    return {open,init(snapshot) { budgets=snapshot; }};
 };

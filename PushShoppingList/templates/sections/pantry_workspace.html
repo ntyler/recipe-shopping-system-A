@@ -16,24 +16,29 @@
         <div class="pw-main">
             <nav class="pw-tabs" aria-label="Pantry views">
                 {% for key, name in [('all','Inventory'), ('soon','Use Soon'), ('expired','Expired'), ('trash','Trash'), ('ai','Cook with AI')] %}
-                <button type="button" data-tab="{{ key }}">{{ name }}{% if key != 'ai' %}<span class="pw-number"></span>{% endif %}</button>
+                <button type="button" data-tab="{{ key }}">
+                    {% if key == 'ai' %}{{ shell.svg_icon('sparkles') }}{% endif %}
+                    {{ name }}{% if key != 'ai' %}<span class="pw-number"></span>{% endif %}
+                </button>
                 {% endfor %}
             </nav>
             <div class="pw-error" role="alert" hidden></div>
             <div class="pw-inventory">
-                <div class="pw-tools">
-                    <label class="pw-search">{{ shell.svg_icon('search') }}
-                        <input type="search" autocomplete="off" aria-label="Search pantry items" placeholder="Search pantry items">
-                    </label>
-                    <div class="pw-display"></div>
-                    {{ action('filter','filter','Filter') }}
-                    {{ action('sort','sort','Sort') }}
-                    {{ action('view','list','List view','pw-icon') }}
-                    {{ action('select','check','Select') }}
-                    {{ action('more','more','Pantry tools','pw-icon') }}
+                <div class="pw-controls">
+                    <div class="pw-tools">
+                        <label class="pw-search">{{ shell.svg_icon('search') }}
+                            <input type="search" autocomplete="off" aria-label="Search pantry items" placeholder="Search pantry items">
+                        </label>
+                        <div class="pw-display"></div>
+                        {{ action('filter','filter','Filter') }}
+                        {{ action('sort','sort','Sort') }}
+                        {{ action('view','list','List view','pw-icon') }}
+                        {{ action('select','check','Select') }}
+                        {{ action('more','more','Pantry tools') }}
+                    </div>
+                    <div class="pw-locations" role="group" aria-label="Storage locations"></div>
+                    <div class="pw-filters"></div>
                 </div>
-                <div class="pw-locations" role="group" aria-label="Storage locations"></div>
-                <div class="pw-filters"></div>
                 <div class="pw-bulk" role="group" aria-label="Pantry selection" hidden>
                     <div class="pw-selection">
                         <label title="Select all matching items in expanded groups">
@@ -150,6 +155,8 @@
     </template>
     <template id="pwGrid">{{ shell.svg_icon('grid') }}</template>
     <template id="pwList">{{ shell.svg_icon('list') }}</template>
+    <template id="pwProduce">{{ shell.svg_icon('leaf') }}</template>
+    <template id="pwDairy">{{ shell.svg_icon('milk') }}</template>
     <dialog id="pwDialog" aria-labelledby="pwTitle">
         <div class="pw-head"><h3 id="pwTitle"></h3>{{ action('close','x','Close','pw-icon') }}</div>
         <div class="pw-body"></div>
