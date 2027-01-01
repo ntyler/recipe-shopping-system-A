@@ -219,6 +219,8 @@ def timeline(mid):
     payload = store.load_menu_store()
     live, heads, entries = _family(payload,mid)
     current = heads[mid]
+    from .active_menu_service import timeline as activation_history
+    marks, events = activation_history(payload, entries)
     rows = []
     for key,r in entries.items():
         m = r["data"]["menu"]
@@ -229,6 +231,7 @@ def timeline(mid):
         row = {k:r[k] for k in ("key","mid","kind","at","actor","base","source","name","tags","note",
                                 "pinned","archived","protected","changes","decisions")}
         row.update(title=title, restaurant=m.get("menu_title") or "", count=m.get("item_count") or 0,
+                   activations=[a for a in marks.get("menu:"+owner,[]) if a["key"]==key],
                    dishNames=[item.get("item_name","") for section in r["data"]["sections"] for item in section["items"]],
                    current=r is current, latest=latest, imported=not bool(m.get("studio")),
                    id="menu:"+key, versionName=title, preview=url_for("menu_bp.revision_preview",menu_id=owner,key=key),
@@ -241,7 +244,7 @@ def timeline(mid):
                   preview=url_for("menu_bp.menu_thumbnail",menu_id=mid),
                   compare=url_for("menu_bp.menu_comparison",menu_id=mid),
                   editable=bool(live[mid].get("studio")))
-    return dict(entries=rows, exports=_export_rows(payload,entries,heads), target=target,
+    return dict(entries=rows, exports=_export_rows(payload,entries,heads), events=events, target=target,
                 current=current["key"], viewer=active_user_id())
 
 

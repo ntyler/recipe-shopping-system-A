@@ -188,6 +188,7 @@ _OBJECT_FIELDS = {
     "account_verification",
     "browser_push_subscription",
     "notification_preferences",
+    "summary_email_failure_push_retry",
     "summary_failure_email_retry",
     "custom_spending_schedule",
     "daily_spending_schedule",
@@ -223,6 +224,7 @@ PROFILE_FIELDS = frozenset({
     "last_test_notification",
     "notification_devices",
     "notification_preferences",
+    "summary_email_failure_push_retry",
     "summary_failure_email_retry",
     "pantry_keep_reminder_hours",
     "custom_spending_summaries",
@@ -580,10 +582,11 @@ def _validate_account_record(record: object) -> Mapping[str, object]:
     if "pantry_keep_reminder_hours" in record and not user_account_service.valid_keep_reminder_hours(
             record["pantry_keep_reminder_hours"]):
         raise _AccountShapeError("invalid_pantry_keep_reminder_hours")
-    if "summary_failure_email_retry" in record:
-        from PushShoppingList.services import custom_schedules
-        if not custom_schedules.valid_email_retry(record["summary_failure_email_retry"]):
-            raise _AccountShapeError("invalid_summary_failure_email_retry")
+    for key in ("summary_failure_email_retry", "summary_email_failure_push_retry"):
+        if key in record:
+            from PushShoppingList.services import custom_schedules
+            if not custom_schedules.valid_email_retry(record[key]):
+                raise _AccountShapeError("invalid_" + key)
     if "custom_spending_summaries" in record:
         from PushShoppingList.services import custom_schedules
         if custom_schedules.LEGACY in record or not custom_schedules.valid_collection(record[custom_schedules.FIELD]):

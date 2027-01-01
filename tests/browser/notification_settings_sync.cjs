@@ -226,6 +226,27 @@ const base = process.argv[2];
         assert.equal(await retryCount(phone).inputValue(), "2");
         assert.match(await phone.locator("#emailRetryPreview").innerText(), /30 minutes before each retry/);
         assert.ok(await phone.locator(".email-retries").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+        const pushCount = page => page.locator("[data-email-push-retry-count]");
+        const pushMinutes = page => page.locator("[data-email-push-retry-minutes]");
+        assert.equal(await pushCount(phone).inputValue(), "2");
+        assert.equal(await pushMinutes(phone).inputValue(), "increasing");
+        assert.match(await phone.locator("#emailPushRetryPreview").innerText(), /5 min, then 15 min/);
+        await pushCount(phone).selectOption("0");
+        await saved(phone);
+        assert.equal(await pushMinutes(phone).isDisabled(), true);
+        await phone.locator("[data-push-retry-status]").filter({hasText:"Saved."}).waitFor();
+        await refresh(desktop);
+        await desktop.waitForFunction(() => document.querySelector("[data-email-push-retry-count]").value === "0");
+        await pushCount(desktop).selectOption("4");
+        await saved(desktop);
+        await pushMinutes(desktop).selectOption("15");
+        await saved(desktop);
+        await refresh(phone);
+        await phone.waitForFunction(() => document.querySelector("[data-email-push-retry-minutes]").value === "15");
+        assert.equal(await pushCount(phone).inputValue(), "4");
+        assert.match(await phone.locator("#emailPushRetryPreview").innerText(), /15 minutes before each retry/);
+        assert.equal(await retryMinutes(phone).inputValue(), "30");
+        assert.ok(await phone.locator(".email-push-retries").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
         assert.equal(await desktop.locator(".alerts-on").isVisible(), true);
         assert.equal(await desktop.locator(".alerts-off").isVisible(), false);
         for (const page of [desktop, phone]) {
@@ -316,6 +337,9 @@ const base = process.argv[2];
             {summary_failure_email_retry:{count:0,minutes:"increasing"}},
             {summary_failure_email_retry:{count:2,minutes:"increasing"}},
             {summary_failure_email_retry:{count:2,minutes:30}},
+            {summary_email_failure_push_retry:{count:0,minutes:"increasing"}},
+            {summary_email_failure_push_retry:{count:4,minutes:"increasing"}},
+            {summary_email_failure_push_retry:{count:4,minutes:15}},
             {preferences: {recipe_import_complete: false}}, {preferences: {shopping_list_updated: false}},
             {enabled: false}, {enabled: true},
         ]);

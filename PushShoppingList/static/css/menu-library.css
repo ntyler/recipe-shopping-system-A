@@ -118,6 +118,107 @@
     .ml .mv-shell [data-timeline] span { display:none; }
 }
 .ml .mv-shell.mm-selecting [data-timeline] { display:none; }
+/* Active versions, scheduled changes and the Restaurant Menu selector. */
+.ml .ml-card.ma-active { border-color:var(--app-primary); box-shadow:inset 0 0 0 1px var(--app-primary); }
+.ml .ma-badges,.ml .ma-tools,.ml .ma-line,.ma-bar.ml {
+    display:flex; align-items:center; gap:7px; flex-wrap:wrap;
+}
+.ml .ma-badge,.ml .ma-update {
+    font-size:12px; font-weight:700; color:var(--menu-accent); line-height:1.4;
+}
+.ml .ma-badge {
+    background:var(--app-primary-soft); padding:3px 8px; border-radius:6px;
+    display:inline-flex; align-items:center; gap:6px;
+}
+.ml .ma-badge:before,.ma-bar .ma-info strong:before {
+    content:""; display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--app-primary);
+}
+.ml .ml-card-tools .ma-set,.ml .mv-options .ma-pane {
+    color:var(--menu-accent); font-size:13px; min-height:36px; padding:5px 7px; white-space:nowrap;
+}
+.ml .ml-card-tools .ma-set { margin-right:auto; }
+.ml .ml-card-tools .ma-set:not([hidden]) ~ .ml-preview { margin-left:0; }
+.ml .ma-active .ma-set { background:var(--app-primary-soft); }
+.ml .mm-selecting .ma-pane { display:none; }
+.ml .ml-card-tools:has(.ma-set:not([hidden])) { flex-wrap:wrap; gap:2px; padding:4px 7px; }
+@container (max-width:400px) {
+    .ml .ml-card-tools .ma-set:not([hidden]) ~ .ml-timeline span { display:none; }
+}
+@container (max-width:315px) {
+    .ml .ml-card-tools .ma-set:not([hidden]) ~ .ml-preview span { display:none; }
+    .ml .ml-card-tools .ma-set:not([hidden]) ~ :is(.ml-preview,.ml-timeline,.ml-more) {
+        min-width:32px; width:34px; padding-inline:3px;
+    }
+}
+@container (max-width:249px) {
+    .ml .ml-card-tools .ma-set:not([hidden]) ~ .ml-pages { padding-inline:2px; text-align:center; }
+    .ml .ml-card-tools .ma-set { padding-inline:3px; }
+    .ml .ml-card-tools .ma-set:not([hidden]) ~ button { width:31px; min-width:30px; }
+}
+@container (max-width:221px) {
+    .ml .ml-card-tools .ma-set { flex:1 0 50%; min-height:32px; }
+    .ml .ml-card-tools .ma-set:not([hidden]) ~ .ml-pages { flex:1 0 40%; }
+    .ml .ml-card-tools .ma-set:not([hidden]) ~ button { flex:1; }
+}
+.ml.ma-stack { margin:0; padding:0; width:0; height:0; }
+.ml dialog.ma-dialog {
+    font:400 14px/1.4 "Segoe UI",Arial,sans-serif; width:min(480px,calc(100vw - 22px));
+    position:fixed; inset:0; margin:auto; border-radius:16px; border:1px solid var(--app-border);
+    max-height:calc(100dvh - 24px); padding:20px; box-sizing:border-box;
+    color:var(--app-text-strong); background:var(--app-surface); text-align:left; overflow:auto;
+}
+.ml dialog.ma-dialog::backdrop { background:rgba(4,14,23,.59); }
+.ml .ma-dialog .ma-line,.ml.ma-bar { justify-content:space-between; }
+.ml .ma-dialog .ma-line { margin:0; }
+.ml .ma-dialog :is(p,h2,small) { color:inherit; margin:0; text-align:left; }
+.ml .ma-dialog h2 { font-size:22px; font-weight:750; letter-spacing:-.5px; }
+.ml .ma-dialog button,.ml .ma-dialog select { min-height:38px; border-radius:8px; }
+.ml .ma-dialog button:disabled { cursor:default; opacity:.5; }
+.ml .ma-dialog .ma-close { min-width:36px; min-height:36px; padding:2px; font-size:21px; border:0; }
+.ml .ma-body { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; margin-top:12px; }
+.ml .ma-body:empty { display:none; }
+.ml .ma-body label { gap:4px; color:var(--app-text-strong); font-size:13px; }
+.ml .ma-body select,.ml .ma-body input[type=datetime-local] {
+    width:100%; min-width:0; box-sizing:border-box; text-overflow:ellipsis; font-weight:400; padding:8px;
+    color:var(--app-text-strong); background:var(--app-surface); border:1px solid var(--app-border-strong); border-radius:8px;
+}
+.ml .ma-dialog .ma-note,.ml .ma-notice,.ma-bar .ma-info small,.ml .ma-diffs span {
+    color:var(--app-muted); font-size:13px; line-height:1.45;
+}
+.ml .ma-dialog .ma-notice { margin-top:12px; }
+.ml .ma-dialog .ma-error { color:var(--app-danger,#dc4b44); }
+.ml .ma-current {
+    display:grid; gap:3px; padding:10px 12px; border-radius:9px; background:var(--app-primary-soft);
+}
+.ml .ma-current small,.ml .ma-current span { color:var(--menu-accent); font-weight:650; font-size:13px; }
+.ml .ma-current button { margin-top:8px; }
+.ml .ma-dialog .ma-modes { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+.ml .ma-dialog .ma-modes + p { margin-top:-6px; }
+.ml .ma-dialog .ma-later { display:flex; align-items:center; gap:8px; cursor:pointer; }
+.ml .ma-later input { width:17px; height:17px; padding:0; margin:0; accent-color:var(--app-primary); }
+.ml .ma-review summary { color:var(--menu-accent); font-weight:650; cursor:pointer; padding:3px 0; }
+.ml .ma-diffs { max-height:185px; overflow:auto; margin:5px 0; }
+.ml .ma-diffs div { display:flex; gap:15px; justify-content:space-between; padding:8px 2px; border-top:1px solid var(--app-border); }
+.ml .ma-diffs strong { flex:1; font-size:13px; }
+.ml .ma-diffs span { max-width:65%; text-align:right; }
+.ml .ma-dialog .ma-link { padding:0; color:var(--menu-accent); border:0; min-height:28px; justify-self:start; }
+.ml .ma-dialog .ml-main { min-height:44px; }
+.ml.ma-bar {
+    background:var(--app-surface); border:1px solid var(--app-border); border-radius:12px;
+    gap:12px; margin:12px 0; padding:12px 14px; text-align:left;
+}
+.ma-bar .ma-info { display:grid; gap:3px; min-width:0; }
+.ma-bar .ma-info strong { font-size:16px; color:var(--app-text-strong); }
+.ma-bar .ma-info strong:before { margin:0 8px 2px 0; }
+.ml.ma-bar .ma-tools :is(button,.ml-button) { font-size:13px; min-height:36px; padding:6px 11px; border-radius:8px; }
+.ml.ma-bar .ma-tools button:first-child { color:var(--menu-accent); background:var(--app-primary-soft); border-color:transparent; }
+@media(max-width:600px) {
+    .ml dialog.ma-dialog { padding:14px; }
+    .ml .ma-body { gap:10px; }
+    .ml .ma-dialog select { font-size:16px; }
+    .ml.ma-bar { padding:10px; }
+    .ml.ma-bar .ma-tools :is(button,.ml-button) { padding-inline:7px; }
+}
 .ml#msTimelineRoot { width:0; height:0; margin:0; padding:0; }
 .ml dialog.mh-drawer {
     position:fixed; inset:0 0 0 auto; margin:0; width:min(100vw,650px); max-width:100vw;
@@ -743,10 +844,10 @@
         & [data-selected-count] { margin-right: auto; }
         & [data-clear-selection] { background: none; border-color: transparent; padding-inline: 4px; }
         & .ml-export-actions { display: flex; gap: 8px; }
-        & [data-download-selected]:hover { color: var(--app-on-primary, var(--app-bg)); }
-        & [data-zip-status] { flex-basis: 100%; overflow-wrap: anywhere; }
-        & [data-zip-status]:empty { display: none; }
-        & [data-zip-status].ml-zip-error { color: var(--app-danger); }
+        & .ml-main:hover { color: var(--app-on-primary, var(--app-bg)); }
+        & [data-download-status] { flex-basis: 100%; overflow-wrap: anywhere; }
+        & :is([data-download-status], [data-merge-status]):empty { display: none; }
+        & .ml-download-error { color: var(--app-danger); }
         & [data-delete-selected]:enabled {
             color: var(--app-danger); border-color: var(--app-danger);
             &:hover { background: var(--app-danger-soft); }
@@ -759,12 +860,19 @@
             border-color: var(--app-primary); box-shadow: 0 0 0 1px var(--app-primary);
             & .ml-cover { background: var(--app-primary-soft); }
         }
-        @container menus (width < 655px) {
+        @container menus (width < 780px) {
             & .ml-export-selection { gap: 4px 8px; font-size: 13px; }
             & .ml-export-selection button { padding: 6px; font-size: 13px; }
             & .ml-export-actions { width: 100%; }
             & .ml-export-actions button { flex: 1; }
             & [data-clear-selection] { margin-left: auto; }
+        }
+        @container menus (width < 425px) {
+            & .ml-export-actions [data-delete-selected] { flex: 0 0 44px; }
+            & [data-delete-selected] span { display: none; }
+        }
+        @container menus (width < 315px) {
+            & :is([data-download-selected], [data-merge-selected]) svg { display: none; }
         }
         & .mv-options select { display: none; }
         & .mv-options .mv-open-pdf { order: -1; margin-right: auto; }
@@ -785,6 +893,31 @@
         & .ml-card-tools .ml-delete-pdf {
             flex: none; width: 44px; padding: 0; color: var(--app-danger);
             &:hover { color: var(--app-danger); background: var(--app-danger-soft); }
+        }
+        & [data-dialog="merge-pdfs"] {
+            width: min(560px, calc(100% - 24px)); box-sizing: border-box;
+            & h3 { font-size: 20px; }
+            & p { margin: 12px 0; font-size: 14px; line-height: 1.5; }
+            & ol {
+                counter-reset: pdf-order; list-style: none; padding: 0; margin: 16px 0;
+                max-height: 45dvh; overflow-y: auto; overscroll-behavior: contain;
+                border: var(--ml-line); border-radius: 10px; background: var(--ml-panel);
+            }
+            & li {
+                display: flex; align-items: center; gap: 8px; padding: 12px;
+                counter-increment: pdf-order;
+            }
+            & li + li { border-top: var(--ml-line); }
+            & li::before { content: counter(pdf-order); min-width: 1.4em; color: var(--app-muted); text-align: center; font-size: 14px; }
+            & li img { width: 38px; height: 50px; object-fit: contain; }
+            & .ml-merge-file { display: grid; gap: 4px; min-width: 0; flex: 1; font-size: 14px; }
+            & small { color: var(--app-muted); font-size: 12px; }
+            & li button { flex: 0 0 44px; padding: 0; }
+            & li button:disabled { opacity: .35; }
+            @container menus (width < 460px) {
+                & li { gap: 4px; padding: 10px 6px; }
+                & li img { display: none; }
+            }
         }
         & [data-dialog="delete-pdf"] {
             width: min(440px, calc(100% - 24px)); box-sizing: border-box;

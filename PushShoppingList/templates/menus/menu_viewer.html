@@ -47,6 +47,7 @@
                     <a class="ml-button" download aria-label="Download PDF">{{ icons.svg_icon("download") }}<span>Download</span></a>
                     <a class="ml-button mv-open-pdf" target="_blank" rel="noopener noreferrer" aria-label="Open PDF in new tab">{{ icons.svg_icon("document") }}<span>Open PDF</span></a>
                     {% else %}
+                    <button type="button" class="ma-pane" hidden title="Set as active menu">Set active</button>
                     <a class="ml-button" aria-label="Edit menu" title="Edit menu">{{ icons.svg_icon("edit") }}<span>Edit menu</span></a>
                     {% endif %}
                 </div>
@@ -105,6 +106,7 @@
                     </label>
                     <label>Version name<input data-mm-name maxlength="80" type="text" autocomplete="off"></label>
                     <p data-mm-hint></p>
+                    <label class="mm-confirm"><input type="checkbox" data-mm-activate><span>Set as active after merging</span></label>
                     <label class="mm-confirm"><input type="checkbox" data-mm-removals><span></span></label>
                     <label class="mm-confirm"><input type="checkbox" data-mm-matches><span></span></label>
                     <label class="mm-confirm"><input type="checkbox" data-mm-update><span></span></label>

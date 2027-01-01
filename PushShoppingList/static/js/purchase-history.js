@@ -170,7 +170,12 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         list.scrollTop=0;
         const {line}=row.dataset;
         showReceipt(line);
-        if (line && attachment(trip)) window.PurchaseReceipt.syncViewer(trip,line);
+        if (line && attachment(trip)) {
+            const {productKey}=window.PurchaseInsights;
+            const key=productKey(lines.get(line));
+            const ids=trip.keys.filter(id=>productKey(lines.get(id))===key);
+            window.PurchaseReceipt.syncViewer(trip,ids,'Spending',line);
+        }
     }
     function showProduct(product,open=false) {
         activeProduct=product;

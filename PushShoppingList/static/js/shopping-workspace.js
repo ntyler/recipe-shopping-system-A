@@ -2288,7 +2288,7 @@
                 <button type="button" class="shop-primary" data-person="scan-rules" aria-haspopup="dialog" aria-describedby="shopScanNotice">
                     ${icon('camera')}Use camera to verify rules
                 </button>
-                <small id="shopScanNotice">Rotate one package at a time and pause. The camera stays open. Voice prompts guide you and read results aloud. AI checks up to 6 photos per product. Each read uses your allowance. Photos are cached privately for up to 7 days.</small>
+                <small id="shopScanNotice">Rotate one package at a time and pause. The camera stays open and reads results aloud. AI checks up to 6 label photos and can take up to 3 extra date photos for pantry adds. Each read uses your allowance. Photos are cached privately for up to 7 days.</small>
                 <label class="shop-scan-commands">
                     <input type="checkbox" data-scan-commands aria-label="Voice commands" aria-describedby="shopCommandNotice">
                     <span>Voice commands <small id="shopCommandNotice">Use the mic to control scans and add products to your list or pantry. Your browser may process audio online.</small></span>

@@ -14,6 +14,7 @@ const {cookie}=JSON.parse(fs.readFileSync(0,'utf8'));
         if(output) await page.screenshot({path:path.join(output,engine+'-'+name+'.png')});
     };
     const root=page.locator('#priceComparisonPage');
+    const addProduct=root.getByRole('button',{name:'Add Product',exact:true});
     const modal=page.locator('.pc-dialog');
     const rows=root.locator('[data-price-key]');
     const bar=page.locator('.pc-bar');
@@ -23,7 +24,7 @@ const {cookie}=JSON.parse(fs.readFileSync(0,'utf8'));
         for (const width of [320,360,390,430,768,1024,1440,1920]) {
             await page.setViewportSize({width,height:844});
             await snap(name+'-'+width);
-            assert(await page.evaluate(()=>[...document.querySelectorAll('[data-price-root],.pc-main,.pc-tools,.pc-columns,.pc-row,.pc-bar,.pc-dialog,.pc-dialog .pick-body')]
+            assert(await page.evaluate(()=>[...document.querySelectorAll('#priceComparisonPage .app-page-actions,[data-price-root],.pc-main,.pc-tools,.pc-columns,.pc-row,.pc-bar,.pc-dialog,.pc-dialog .pick-body')]
                 .every(el=>el.scrollWidth<=el.clientWidth+1)),name+' overflow '+width);
             assert.notEqual(await root.locator('aside').isVisible(),await root.locator('[data-pc=summary]').isVisible(),
                 'one comparison summary at '+width);
@@ -47,6 +48,12 @@ const {cookie}=JSON.parse(fs.readFileSync(0,'utf8'));
         const theme=engine==='chrome'?'dark':'light';
         await page.evaluate(t=>window.aiPantryTheme.setPreference(t),theme);
         await page.waitForFunction(t=>document.documentElement.dataset.publicAuthTheme===t,theme);
+        for (const width of [1440,320,390]) {
+            await page.setViewportSize({width,height:844});
+            assert(await addProduct.locator('svg').isVisible());
+            assert(await addProduct.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+            await snap('add-product-'+width);
+        }
         const rice=rows.filter({has:page.getByText('Rice',{exact:true})}),pasta=rows.filter({has:page.getByText('Pasta',{exact:true})});
         assert(await bar.isHidden());
         assert.equal(await rice.locator('.pc-cost').innerText(),'$5.50');
@@ -129,6 +136,15 @@ const {cookie}=JSON.parse(fs.readFileSync(0,'utf8'));
         await click('save');
         await modal.waitFor({state:'hidden'});
         await rice.filter({hasText:'Pinned'}).waitFor();
+        await addProduct.tap();
+        const cart=page.locator('#shopCart');
+        await cart.locator('[name=name]').fill('Apples');
+        await cart.locator('[name=amount]').fill('3');
+        await cart.locator('[data-le=insert]').click();
+        await cart.locator('[data-shop=close]').first().click();
+        await rows.filter({has:page.getByText('Apples',{exact:true})}).waitFor();
+        assert.equal(await rows.count(),14);
+        assert.match(await rice.innerText(),/Pinned/);
         console.log(JSON.stringify({errors}));
     } catch(e) {
         await snap('problem');

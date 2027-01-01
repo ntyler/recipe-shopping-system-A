@@ -1036,7 +1036,7 @@ html:not([data-budget-alerts-muted]) .budget-push-muted { display: none; }
 .summary-schedule { margin-top: 12px; }
 #accountPushNotificationsPanel .summary-schedule select,
 #accountPushNotificationsPanel .history-controls select,
-#accountPushNotificationsPanel .email-retries select,
+#accountPushNotificationsPanel .alert-retries select,
 #accountPushNotificationsPanel [data-keep-reminder-hours] {
     margin: 0;
     width: auto;
@@ -1052,7 +1052,7 @@ html:not([data-budget-alerts-muted]) .budget-push-muted { display: none; }
 }
 #accountPushNotificationsPanel .keep-reminder-timing label { margin-bottom: 0; }
 #accountPushNotificationsPanel .summary-failure-email p { overflow-wrap: anywhere; }
-#accountPushNotificationsPanel .email-retries {
+#accountPushNotificationsPanel .alert-retries {
     flex: 0 0 100%;
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(116px, auto) minmax(142px, auto);
@@ -1065,22 +1065,23 @@ html:not([data-budget-alerts-muted]) .budget-push-muted { display: none; }
     border-radius: var(--app-radius-md);
     background: var(--app-surface);
 }
-#accountPushNotificationsPanel .email-retries label {
+#accountPushNotificationsPanel [data-push-retry-status] { font-size: 14px; }
+#accountPushNotificationsPanel .alert-retries label {
     display: grid;
     gap: 5px;
     margin: 0;
     font-size: 13px;
     color: var(--app-muted);
 }
-#accountPushNotificationsPanel .email-retries select { width: 100%; }
-#accountPushNotificationsPanel .email-retries select:disabled { opacity: .6; }
+#accountPushNotificationsPanel .alert-retries select { width: 100%; }
+#accountPushNotificationsPanel .alert-retries select:disabled { opacity: .6; }
 @container (max-width: 625px) {
-    #accountPushNotificationsPanel .email-retries { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 10px; }
-    #accountPushNotificationsPanel .email-retries > div { grid-column: 1 / -1; }
-    #accountPushNotificationsPanel .email-retries select { padding-inline: 7px; font-size: 14px; }
+    #accountPushNotificationsPanel .alert-retries { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 10px; }
+    #accountPushNotificationsPanel .alert-retries > div { grid-column: 1 / -1; }
+    #accountPushNotificationsPanel .alert-retries select { padding-inline: 7px; font-size: 14px; }
 }
-@container (max-width: 355px) {
-    #accountPushNotificationsPanel .email-retries { grid-template-columns: minmax(0, 1fr); }
+@container (max-width: 320px) {
+    #accountPushNotificationsPanel .alert-retries { grid-template-columns: minmax(0, 1fr); }
 }
 #accountPushNotificationsPanel .summary-failure-email label span { text-wrap: balance; }
 #accountPushNotificationsPanel :is([data-summary-email-test], [data-email-phone-test]) {
@@ -1138,8 +1139,8 @@ html:not([data-budget-alerts-muted]) .budget-push-muted { display: none; }
     white-space: pre-wrap;
 }
 #accountPushNotificationsPanel .email-unavailable { display: block; color: var(--app-warning); }
-#accountPushNotificationsPanel :is([data-keep-timing-status], [data-summary-email-status]) { color: var(--app-primary-hover); font-weight: 650; }
-#accountPushNotificationsPanel :is([data-keep-timing-status], [data-summary-email-status]).error { color: var(--app-danger); }
+#accountPushNotificationsPanel :is([data-keep-timing-status], [data-summary-email-status], [data-push-retry-status]) { color: var(--app-primary-hover); font-weight: 650; }
+#accountPushNotificationsPanel :is([data-keep-timing-status], [data-summary-email-status], [data-push-retry-status]).error { color: var(--app-danger); }
 @container (max-width: 500px) {
     #accountPushNotificationsPanel [data-keep-reminder-hours] { width: 100%; }
 }

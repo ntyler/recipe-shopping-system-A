@@ -509,6 +509,12 @@ window.foodQuestions = (() => {
             const text = verdict ? latest : lastHint || latest;
             if (text && !active) play(text);
         }
+        function feedback(text) {
+            // A save confirmation can supersede a camera cue without replacing
+            // the food-rule result available through “repeat that”.
+            stop();
+            play(text);
+        }
         function play(text) {
             if (!text || !voice || muted || failed || signal.aborted || document.hidden) return false;
             stopCurrentReading?.();
@@ -560,7 +566,7 @@ window.foodQuestions = (() => {
         document.addEventListener('visibilitychange',()=>{ if (document.hidden) clear(); },{signal});
         window.addEventListener('pagehide',clear,{signal});
         loadVoice();
-        return {speak,guide,clear,repeat,playback,get speaking() { return !!active; }};
+        return {speak,guide,clear,repeat,feedback,playback,get speaking() { return !!active; }};
     }
 
     function addQuestionReader(box, controls, text, language, speechOptions, options) {

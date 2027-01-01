@@ -734,6 +734,7 @@ def public_user(user):
         "notifications_enabled": notifications_enabled(user),
         "notification_preferences": notification_preferences,
         "summary_failure_email_retry": custom_schedules.email_retry(user),
+        "summary_email_failure_push_retry": custom_schedules.email_push_retry(user),
         "summary_email_retry_minutes": custom_schedules.RETRY_MINUTES,
         "summary_email_retry_steps": custom_schedules.EMAIL_RETRY_STEPS,
         "pantry_keep_reminder_hours": keep_reminder_hours(user),
@@ -2430,6 +2431,7 @@ def update_notification_settings(
     custom_summary=None,
     pantry_keep_reminder_hours=None,
     summary_failure_email_retry=None,
+    summary_email_failure_push_retry=None,
 ):
     payload = load_users()
     user = find_user_by_id_in_payload(payload, user_id)
@@ -2456,6 +2458,11 @@ def update_notification_settings(
             return {"ok": False, "errors": ["Choose a valid number of email retries and wait time."]}
         previous_retry = custom_schedules.email_retry(user)
         user["summary_failure_email_retry"] = summary_failure_email_retry.copy()
+    if summary_email_failure_push_retry is not None:
+        if not custom_schedules.valid_email_retry(summary_email_failure_push_retry):
+            return {"ok": False, "errors": ["Choose a valid number of push retries and wait time."]}
+        previous_push_retry = custom_schedules.email_push_retry(user)
+        user["summary_email_failure_push_retry"] = summary_email_failure_push_retry.copy()
     if pantry_keep_reminder_hours is not None:
         if not valid_keep_reminder_hours(pantry_keep_reminder_hours):
             return {"ok": False, "errors": ["Choose a valid Pantry reminder time."]}
@@ -2545,10 +2552,14 @@ def update_notification_settings(
     stop_email = changes.get("summary_failure_email") is False or changes.get("all_notifications") is False
     if stop_email or enabled is False or changes.get("summary_email_failure_push") is False:
         custom_push_history.cancel_email_failure_pushes(user_id)
+    elif summary_email_failure_push_retry is not None and previous_push_retry != summary_email_failure_push_retry:
+        custom_push_history.reschedule_alert_retries(
+            user_id, custom_schedules.email_retry_delays(previous_push_retry),
+            custom_schedules.email_retry_delays(summary_email_failure_push_retry), push=True)
     if stop_email:
         custom_push_history.clear_failure_email(user_id)
     elif summary_failure_email_retry is not None and previous_retry != summary_failure_email_retry:
-        custom_push_history.reschedule_failure_emails(
+        custom_push_history.reschedule_alert_retries(
             user_id, custom_schedules.email_retry_delays(previous_retry),
             custom_schedules.email_retry_delays(summary_failure_email_retry))
     if draft_scope:
@@ -2718,10 +2729,25 @@ def resend_email_failure_push(user_id, attempt_id):
         return {"ok": True, "attempt_id": row_id}
 
 
+@_users_registry_write_lock()
+def schedule_email_failure_push_retry(user_id, item, now):
+    """Use the latest settings, even when the user edited them during the ntfy request."""
+    user = find_user_by_id(user_id)
+    if not summary_email_failure_push_enabled(user):
+        return False
+    delays = custom_schedules.email_retry_delays(custom_schedules.email_push_retry(user))
+    index = item["tries"]
+    if index >= len(delays):
+        return False
+    custom_push_history.retry_email_failure_push(user_id, item, now + timedelta(minutes=delays[index]))
+    return True
+
+
 def send_email_failure_push(user_id, item):
     """Use the existing phone subscription without starting another summary/email cycle."""
     user = find_user_by_id(user_id)
     if (not summary_email_failure_push_enabled(user) or user["email"].strip() != item["recipient"]
+            or item["tries"] > custom_schedules.email_push_retry(user)["count"]
             or not custom_schedules.lookup(user, item["summary_id"])):
         return {"skipped": True}
 

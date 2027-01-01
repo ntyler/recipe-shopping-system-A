@@ -114,7 +114,7 @@ def test_optional_skip_is_specific_to_a_requirement_and_reversible_on_recipe_cha
     assert set(sync.reconcile(["salt"], after, records, current, {})) == {"salt", "parsley"}
 
 
-def seed_recipe(shop):
+def seed_recipe(shop, *, with_dry_rice=False):
     from test_shopping_workspace import URL, editor, ingredients
     from PushShoppingList.services import recipe_url_service
     with shop.app.test_request_context("/"):
@@ -127,6 +127,9 @@ def seed_recipe(shop):
             dict(ingredient="green onions", unit="stalk", quantity="24", recipe_ingredient_id="green"),
             dict(ingredient="scallions", unit="each", quantity="6", recipe_ingredient_id="green2"),
         ]
+        if with_dry_rice:
+            parts.append(dict(ingredient="white rice", unit="cup", quantity="1",
+                              preparation="uncooked", recipe_ingredient_id="dry-grain"))
         names = [part["ingredient"] for part in parts]
         editor.save_recipe_output(URL, dict(recipe, ingredients=parts))
         recipe_url_service.save_recipe_urls([URL])
@@ -163,7 +166,7 @@ def test_skip_uses_versioned_shopping_history_and_never_edits_recipe(shop):
 
 def test_purchase_guidance_browser(shop):
     from test_shopping_workspace import URL, run_browser
-    seed_recipe(shop)
+    seed_recipe(shop, with_dry_rice=True)
     cookie = shop.client.get_cookie(shop.app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).parent / "browser" / "shopping_purchase_guidance.cjs"
     result = run_browser(shop.app, f"require({json.dumps(str(script.resolve()))})",

@@ -29,14 +29,17 @@
             <span role="status" data-selected-count></span>
             <button type="button" data-clear-selection hidden>Clear selection</button>
             <div class="ml-export-actions">
-                <button type="button" class="ml-main" data-download-selected="{{ url_for('static', filename='js/menu-export-zip.js') }}" disabled>
+                <button type="button" class="ml-main" data-download-selected="{{ url_for('static', filename='js/menu-export-downloads.js') }}" disabled>
                     {{ icons.svg_icon("download") }} Download ZIP
                 </button>
-                <button type="button" data-delete-selected aria-haspopup="dialog" disabled>
-                    {{ icons.svg_icon("trash") }} Delete selected
+                <button type="button" data-merge-selected="{{ url_for('static', filename='js/menu-export-merge.js') }}" aria-haspopup="dialog" disabled>
+                    {{ icons.svg_icon("document") }} Merge PDFs
+                </button>
+                <button type="button" data-delete-selected aria-label="Delete selected" title="Delete selected" aria-haspopup="dialog" disabled>
+                    {{ icons.svg_icon("trash") }} <span>Delete selected</span>
                 </button>
             </div>
-            <span role="status" data-zip-status></span>
+            <span role="status" data-download-status></span>
         </div>
     </div>
     <div class="ml-line ml-sub"><strong role="status"></strong><button hidden type="button" data-clear>Clear filters</button></div>
@@ -66,6 +69,29 @@
             </div>
         </article>
     </template>
+    <dialog data-dialog="merge-pdfs" aria-labelledby="mergePdfsTitle" aria-describedby="mergePdfsNote">
+        <div class="ml-line">
+            <h3 id="mergePdfsTitle">Merge PDFs</h3>
+            <button type="button" data-close aria-label="Close">{{ icons.svg_icon("x") }}</button>
+        </div>
+        <p id="mergePdfsNote">All pages will be combined in the order below. The original PDFs will stay in your library.</p>
+        <ol data-merge-order aria-label="PDF order"></ol>
+        <template data-merge-row>
+            <li>
+                <div class="ml-merge-file">
+                    <strong></strong>
+                    <small></small>
+                </div>
+                <button type="button" data-move="-1" title="Move up">{{ icons.svg_icon("chevron-up") }}</button>
+                <button type="button" data-move="1" title="Move down">{{ icons.svg_icon("chevron-down") }}</button>
+            </li>
+        </template>
+        <p role="status" data-merge-status></p>
+        <div class="ml-links">
+            <button type="button" class="ml-main" data-merge-download>{{ icons.svg_icon("download") }} Merge and download</button>
+            <button type="button" data-close>Cancel</button>
+        </div>
+    </dialog>
     <dialog data-dialog="delete-pdf" aria-labelledby="deletePdfTitle" aria-describedby="deletePdfTarget deletePdfWarning">
         <div class="ml-line">
             <h3 id="deletePdfTitle">Permanently delete this PDF?</h3>

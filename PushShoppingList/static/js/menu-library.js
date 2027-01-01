@@ -26,9 +26,9 @@
         try { return JSON.parse(safeStorageGet(sessionStorage, key)) || {}; }
         catch { return {}; }
     }
-    async function request(root, initial) {
+    async function request(root, initial, signal) {
         const response = await initial || await fetch(root.dataset.source, {
-            cache:"no-store", headers:{Accept:"application/json"}
+            cache:"no-store", headers:{Accept:"application/json"}, signal
         });
         if (!response.ok || response.redirected) throw new Error("Menu request failed");
         return response.json();
@@ -190,6 +190,13 @@
     function library(root, cookbook) {
         const lifetime = new AbortController();
         const {signal} = lifetime;
+        if (cookbook) root.dataset.activeBook = cookbook.id;
+        const states = row => (row.activations || []).filter(a=>!cookbook || a.book===cookbook.id);
+        const active = row => states(row).some(a=>a.kind==="active");
+        const matchesStatus = row => !state.activity || (state.activity==="inactive" ? !active(row) :
+            states(row).some(a=>state.activity==="newer" ? a.kind==="active" && a.newer : a.kind===state.activity));
+        let stopTimer;
+        signal.addEventListener("abort",()=>stopTimer?.(),{once:true});
         const key = scope + (cookbook ? "linked:" + cookbook.id : "library");
         const {find, state, save, reset, restore, search, dialog} = controls(root, key, signal);
         const grid = find(".ml-books");
@@ -207,6 +214,7 @@
         const collator = new Intl.Collator(undefined, {numeric:true, sensitivity:"base"});
         const orders = {
             original:["Collection order", null],
+            active:["Active first",(a,b)=>Number(active(b))-Number(active(a))],
             asc:["Name A–Z", (a,b) => collator.compare(a.name, b.name)],
             desc:["Name Z–A", (a,b) => collator.compare(b.name, a.name)],
             most:["Most menu items", (a,b) => b.count - a.count],
@@ -275,6 +283,23 @@
                 primary.setAttribute("aria-label", "Edit menu · " + cardLabel(row));
             } else primary.href = row.href;
             get("h3").textContent = row.name;
+            const set = get(".ma-set");
+            set.hidden = !row.history;
+            set.textContent = active(row) ? "Active" : "Set active";
+            set.title = active(row) ? "Manage active menu" : "Set as active menu";
+            set.setAttribute("aria-label",set.title+" · "+cardLabel(row));
+            set.onclick = () => ActiveMenus.fromRow(root,row);
+            const badges = get(".ma-badges");
+            item.classList.toggle("ma-active",active(row));
+            for (const a of states(row)) {
+                const badge=node("small", (a.kind==="active" ? "Active" : "Scheduled")+
+                    (cookbook ? "" : " · "+a.name), "ma-badge");
+                badge.title = a.title+" · "+(a.mode==="fixed"?"Fixed version":"Auto-sync")+
+                    (a.at ? " · "+new Date(a.at).toLocaleString() : "");
+                badges.append(badge);
+                if(a.newer && a.kind==="active") badges.append(node("small","Newer version available","ma-update"));
+            }
+            badges.hidden=!badges.childElementCount;
             get(".ml-version").textContent = versionLabel(row);
             const stamp = row.updated || row.created;
             if (stamp) {
@@ -311,6 +336,16 @@
                 const links = panel.querySelector(".ml-links");
                 links.replaceChildren(link("Open menu", row.href),
                     link(row.fromBook ? "Build menu from cookbook" : "Edit menu", edit));
+                if (row.history) {
+                    const manage=node("button",set.title);
+                    manage.onclick=()=>{ panel.close(); set.click(); };
+                    links.append(manage);
+                    if (matchMedia("(min-width:840px)").matches && rows.some(active)) {
+                        const compare=node("button","Compare with active");
+                        compare.onclick=()=>{panel.close(); ActiveMenus.fromRow(root,row,true);};
+                        links.append(compare);
+                    }
+                }
                 if (!row.fromBook) links.append(link("Menu PDF Log", row.href + "#pdf-history"));
                 if (row.rename) {
                     const label = node("button", row.versionName ? "Edit version name" : "Name this version");
@@ -379,7 +414,7 @@
             if (!loaded) return;
             if (restart) reset();
             const text = normalize(search.value);
-            const shown = rows.filter(row => (!text || row.index.includes(text)) &&
+            const shown = rows.filter(row => matchesStatus(row) && (!text || row.index.includes(text)) &&
                 (!state.pdfs || (row.pdfs > 0) === (state.pdfs === "yes")) &&
                 (!state.book || row.books.includes(state.book)) &&
                 ["restaurant","source"].every(k => !state[k] || state[k] === row[k]));
@@ -388,7 +423,7 @@
             for (const btn of sort.querySelectorAll("[data-sort]")) {
                 btn.setAttribute("aria-pressed", String(btn.dataset.sort === order));
             }
-            const filtered = !!(state.pdfs || state.book || state.source || state.restaurant);
+            const filtered = !!(state.activity || state.pdfs || state.book || state.source || state.restaurant);
             find("[data-open=filter]").classList.toggle("ml-active", filtered);
             find("[data-clear]").hidden = !filtered && !text;
             if (cookbook) cookbook.updateCount(rows.length);
@@ -417,7 +452,7 @@
             render(true);
         };
         function clearFilters() {
-            for (const field of ["book","restaurant","source","pdfs","query"]) delete state[field];
+            for (const field of ["book","restaurant","source","pdfs","query","activity"]) delete state[field];
             search.value = "";
         }
         find("[data-clear]").onclick = () => {
@@ -449,6 +484,9 @@
                     return row;
                 });
                 for (const row of prior.values()) previews.forget(row.node?.querySelector(".ml-cover"));
+                stopTimer?.();
+                const nextDate=rows.flatMap(states).map(a=>a.at).filter(Boolean).sort()[0];
+                stopTimer=ActiveMenus.timer(nextDate,()=>open(false));
                 const first = !loaded;
                 loaded = true;
                 options();
@@ -467,6 +505,9 @@
             return pending;
         }
         find(".ml-message button").onclick = open;
+        window.addEventListener(ActiveMenus.events, () => {
+            if (!root.closest("[hidden]")) open(false);
+        }, {signal});
         root.addEventListener("menu-merged", () => {
             if (pending) pending.then(() => open(false));
             else open(false);
@@ -825,9 +866,12 @@
         const progress = find("[data-delete-progress]");
         const selection = find(".ml-export-selection"), all = find("[data-select-exports]");
         const clearSelection = find("[data-clear-selection]"), deleteSelected = find("[data-delete-selected]");
-        const downloadSelected = find("[data-download-selected]"), zipStatus = find("[data-zip-status]");
+        const downloadSelected = find("[data-download-selected]"), downloadStatus = find("[data-download-status]");
+        const mergeSelected = find("[data-merge-selected]"), mergeDialog = dialog("merge-pdfs");
+        const mergeList = find("[data-merge-order]"), mergeDownload = find("[data-merge-download]");
+        const mergeStatus = find("[data-merge-status]");
         const selected = new Set();
-        let preparingZip = false;
+        let preparing = null, mergeRows = [];
         let matches = new Set();
         const pdfCount = n => n + (n === 1 ? " PDF" : " PDFs");
         function updateSelection() {
@@ -842,11 +886,12 @@
             find("[data-selected-count]").textContent = selected.size ?
                 selected.size + " selected" + (hidden ? " · " + hidden + " hidden by filters" : "") : "";
             clearSelection.hidden = !selected.size;
-            deleteSelected.disabled = preparingZip || !selected.size || [...selected].some(row => !row.delete);
-            if (downloadSelected) downloadSelected.disabled = preparingZip || !selected.size;
+            deleteSelected.disabled = !!preparing || !selected.size || [...selected].some(row => !row.delete);
+            downloadSelected.disabled = !!preparing || !selected.size;
+            mergeSelected.disabled = !!preparing || selected.size < 2;
         }
         function selectRows(targets, checked) {
-            if (!preparingZip && zipStatus) zipStatus.textContent = "";
+            if (!preparing) downloadStatus.textContent = "";
             for (const row of targets) {
                 if (checked) selected.add(row);
                 else selected.delete(row);
@@ -863,35 +908,87 @@
                 else all.focus();
             };
             deleteSelected.onclick = () => confirmRemoval([...selected]);
-            if (downloadSelected) downloadSelected.onclick = downloadSelection;
+            downloadSelected.onclick = () => downloadSelection([...selected]);
+            mergeSelected.onclick = () => {
+                mergeRows = [...selected];
+                const hidden = mergeRows.filter(row => !matches.has(row)).length;
+                find("#mergePdfsTitle").textContent = "Merge " + pdfCount(mergeRows.length);
+                mergeStatus.classList.remove("ml-download-error");
+                mergeStatus.textContent = hidden ? "Includes " + pdfCount(hidden) + " hidden by filters." : "";
+                renderMergeOrder();
+                mergeDialog.showModal();
+                mergeList.scrollTop = 0;
+            };
+            mergeDownload.onclick = () => downloadSelection(mergeRows, true);
+            mergeDialog.onclose = () => {
+                preparing?.abort();
+                mergeRows = [];
+                mergeList.replaceChildren();
+            };
         }
-        async function downloadSelection() {
-            if (preparingZip || !selected.size) return;
-            const targets = [...selected];
-            preparingZip = true;
+        function renderMergeOrder() {
+            const template = find("[data-merge-row]").content.firstElementChild;
+            mergeList.replaceChildren(...mergeRows.map((row, index) => {
+                const item = template.cloneNode(true);
+                const image = row.node?.querySelector(".ml-cover img");
+                const pages = row.node?.querySelector(".ml-pages")?.textContent;
+                if (image) item.prepend(image.cloneNode());
+                item.querySelector("strong").textContent = menuLabel(row);
+                item.querySelector("small").textContent = [pages, row.filename].filter(Boolean).join(" · ");
+                for (const button of item.querySelectorAll("[data-move]")) {
+                    const next = index + Number(button.dataset.move);
+                    button.disabled = next < 0 || next >= mergeRows.length;
+                    button.setAttribute("aria-label", button.title + " · " + menuLabel(row));
+                    button.onclick = () => {
+                        [mergeRows[index], mergeRows[next]] = [mergeRows[next], row];
+                        renderMergeOrder();
+                        const moved = mergeList.children[next];
+                        const same = moved.querySelector('[data-move="' + button.dataset.move + '"]');
+                        (same.disabled ? moved.querySelector("button:enabled") : same).focus();
+                        mergeStatus.classList.remove("ml-download-error");
+                        mergeStatus.textContent = menuLabel(row) + " moved to position " + (next + 1) + ".";
+                    };
+                }
+                return item;
+            }));
+        }
+        async function downloadSelection(targets, merging = false) {
+            if (preparing || targets.length < (merging ? 2 : 1)) return;
+            const controller = new AbortController();
+            preparing = controller;
+            const feedback = merging ? mergeStatus : downloadStatus;
+            const controls = merging ? [mergeDownload, ...mergeList.querySelectorAll("button:enabled")] : [];
+            for (const button of controls) button.disabled = true;
             updateSelection();
-            zipStatus.classList.remove("ml-zip-error");
-            zipStatus.textContent = "Preparing ZIP…";
+            feedback.classList.remove("ml-download-error");
+            feedback.textContent = "Checking the selected PDFs…";
             try {
                 const [{downloadExports}, data] = await Promise.all([
-                    import(downloadSelected.dataset.downloadSelected), request(root)
+                    import(downloadSelected.dataset.downloadSelected), request(root, null, controller.signal)
                 ]);
+                if (controller.signal.aborted) return;
                 const current = new Map(data.exports.map(row => [row.id, row.revision]));
                 if (targets.some(row => current.get(row.id) !== row.revision)) {
-                    zipStatus.classList.add("ml-zip-error");
-                    zipStatus.textContent = "A selected PDF changed or is unavailable. Refresh the library and select again.";
+                    feedback.classList.add("ml-download-error");
+                    feedback.textContent = "A selected PDF changed or is unavailable. Refresh the library and select again.";
                     return;
                 }
-                await downloadExports(targets, index => {
-                    zipStatus.textContent = "Preparing ZIP · " + index + " of " + pdfCount(targets.length);
-                });
-                zipStatus.textContent = "ZIP download started for " + pdfCount(targets.length) + ".";
+                const pages = await downloadExports(targets, text => { feedback.textContent = text; },
+                    controller.signal, merging ? mergeSelected.dataset.mergeSelected : null);
+                if (merging) mergeDialog.close();
+                downloadStatus.classList.remove("ml-download-error");
+                downloadStatus.textContent = merging ?
+                    "Merged PDF download started · " + pages + " pages." :
+                    "ZIP download started for " + pdfCount(targets.length) + ".";
             } catch (error) {
-                zipStatus.classList.add("ml-zip-error");
-                zipStatus.textContent = error.userMessage || "Couldn’t prepare the ZIP. Check your connection and try again.";
+                if (controller.signal.aborted) return;
+                feedback.classList.add("ml-download-error");
+                feedback.textContent = error.userMessage || "Couldn’t prepare the download. Check your connection and try again.";
             } finally {
-                preparingZip = false;
+                preparing = null;
+                for (const button of controls) button.disabled = false;
                 updateSelection();
+                if (merging && !mergeDialog.open) mergeSelected.focus({preventScroll:true});
             }
         }
         if (cancel) cancel.onclick = () => removal.close();
@@ -1019,7 +1116,7 @@
                 selected.delete(row);
             }
             rows = rows.filter(row => !deleted.has(row));
-            if (zipStatus && !preparingZip) zipStatus.textContent = "";
+            if (!preparing) downloadStatus.textContent = "";
             render();
             const summary = "Deleted " + (errors.size ? deleted.size + " of " + pdfCount(targets.length) :
                 targets.length === 1 ? menuLabel(targets[0]) : pdfCount(deleted.size)) +
@@ -1062,6 +1159,7 @@
                 for (const row of rows || []) previews.forget(row.node?.querySelector(".ml-cover"));
                 selected.clear();
                 if (removal?.open) removal.close();
+                if (mergeDialog?.open) mergeDialog.close();
                 rows = data.exports;
                 for (const row of rows) row.search = normalize([row.name, row.versionName, row.restaurant, row.book].join(" "));
                 render();

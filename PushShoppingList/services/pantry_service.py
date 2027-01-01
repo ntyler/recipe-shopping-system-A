@@ -2743,7 +2743,7 @@ def receipt_review(reference, *, check_duplicate=True):
     })
 
 
-def save_receipt_upload(upload=None, pasted_text="", *, review_token=""):
+def save_receipt_upload(upload=None, pasted_text="", *, review_token="", photo_choice=""):
     receipt_id = uuid.uuid4().hex
     timestamp = now_iso()
     filename = ""
@@ -2777,7 +2777,9 @@ def save_receipt_upload(upload=None, pasted_text="", *, review_token=""):
             "pending_candidates": candidates,
             **pantry_receipts.metadata(receipt_text, receipt_purchase_date(lines)),
         }
-        append_receipt_history(record, review_token=review_token)
+        if filename and Path(filename).suffix.lower() in pantry_receipts.IMAGE_FORMATS:
+            record["checkout"]["photo_digests"] = [record["checkout"]["file_digest"]]
+        append_receipt_history(record, review_token=review_token, photo_choice=photo_choice)
     return {"receipt_id": receipt_id, "receipt_text": receipt_text, "candidates": candidates, "record": record}
 
 
@@ -2841,13 +2843,14 @@ def load_receipt_history():
     }
 
 
-def append_receipt_history(record, *, review_token=None):
+def append_receipt_history(record, *, review_token=None, photo_choice=""):
     with pantry_receipts.HISTORY_LOCK, workspace_write_lock("receipt-history", timeout_seconds=8):
         payload = load_receipt_history()
         from . import purchase_receipts, receipt_storage
+        join = None
         if review_token is not None:
-            purchase_receipts.check_upload(payload, record, review_token)
-        receipt_storage.append(payload, record)
+            join = purchase_receipts.check_upload(payload, record, review_token, photo_choice)
+        receipt_storage.append(payload, record, join=join)
     return record
 
 

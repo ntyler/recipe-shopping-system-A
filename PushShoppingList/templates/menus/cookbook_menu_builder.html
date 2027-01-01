@@ -295,14 +295,14 @@
 {% if book %}
     {% import "includes/app_shell_macros.html" as icons %}
     {% set prefix = "msTimeline" %}
-    <div class="ml" id="msTimelineRoot" hidden>
+    <div class="ml" id="msTimelineRoot" data-active-book="{{ book.id }}" data-active-user="{{ studio_data.viewer }}" hidden>
         {% include "menus/menu_viewer.html" %}
         {% include "menus/version_timeline.html" %}
     </div>
 {% endif %}
 {% endblock %}
 {% block app_scripts %}
-    {% for asset in ['js/menu-merge.js','js/menu-comparison.js','js/menu-viewer.js','js/menu-timeline.js'] %}
+    {% for asset in ['js/menu-merge.js','js/menu-comparison.js','js/menu-viewer.js','js/menu-active.js','js/menu-timeline.js'] %}
     <script src="{{ url_for('static',filename=asset) }}"></script>
     {% endfor %}
     {% for asset in ['js/menu-paper.js','js/menu-studio.js'] %}

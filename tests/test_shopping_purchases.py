@@ -39,7 +39,10 @@ def test_native_edit_and_removal(shop):
     assert "quantity_requirements" not in combined
     assert combined["sources"][0]["url"] == URL
     assert combined["sources"][1]["ingredient"] == NAME
-    assert original == initial["rows"][0]
+    # The two native rows share review targets only while the top-up exists.
+    targets = [initial["rows"][0]["quantity_id"], extra["quantity_id"]]
+    assert original == dict(initial["rows"][0], quantity_group=targets)
+    assert extra["quantity_group"] == targets
     assert c.get(CART).json["revision"] == state["revision"]
     with shop.app.test_request_context("/"):
         session["user_id"] = "user-a"

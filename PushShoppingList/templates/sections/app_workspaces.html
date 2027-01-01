@@ -754,6 +754,10 @@
             <p>Compare package costs for the items on your shopping list.</p>
         </div>
         <div class="app-page-actions">
+            <button type="button" class="pc-create-card" data-shop="quick-add"
+                    title="Add a product to the active shopping list">
+                {{ shell.svg_icon("plus") }}<span>Add Product</span>
+            </button>
             <button type="button" class="app-page-secondary-action" data-shop="browse">
                 {{ shell.svg_icon("shopping-cart") }} Browse saved products
             </button>
@@ -1044,7 +1048,10 @@
                     <select aria-label="Notification category" hidden>
                         <option value="">All categories</option>
                     </select>
-                    <input type="search" placeholder="Search notifications" aria-label="Search notifications">
+                    <label class="notice-search">
+                        {{ shell.svg_icon("search") }}
+                        <input type="search" placeholder="Search notifications" aria-label="Search notifications">
+                    </label>
                 </div>
                 <div data-notice-error role="alert" hidden></div>
                 <div data-notice-list>Loading notifications…</div>

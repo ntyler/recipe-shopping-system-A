@@ -403,15 +403,19 @@ def upload_receipt_route():
     uploads = [file for file in request.files.getlist("receipt_file") if file.filename]
     pasted = request.form.get("receipt_text", "")
     token = request.form.get("review_confirmation", "")
+    photo_choice = request.form.get("photo_choice", "")
     workspace = request.headers.get("X-Pantry-Workspace") == "1"
     resumed = False
     try:
+        if photo_choice and len(uploads) != 1:
+            raise ValueError("Choose one photo to continue this receipt.")
         if len(uploads) > 1:
             if pasted.strip():
                 return receipt_error("Remove the pasted text to process multiple photos.")
             result = receipt_photos.save(uploads, review_token=token)
         else:
-            result = save_receipt_upload(uploads[0] if uploads else None, pasted, review_token=token)
+            result = save_receipt_upload(uploads[0] if uploads else None, pasted, review_token=token,
+                                         photo_choice=photo_choice)
     except purchase_receipts.UploadMatch as match:
         if not match.review_id:
             duplicate = match.duplicate

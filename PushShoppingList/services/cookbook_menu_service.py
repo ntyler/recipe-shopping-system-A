@@ -78,9 +78,17 @@ class MenuCatalog:
         if kind == "pdf":
             return [{"name": self.choices[key]["name"], "url": menu_pdf_url(source)}], []
         if kind == "menu":
-            links.append({"name": self.choices[key]["name"],
-                          "url": url_for("menu_bp.menu_view_route", menu_id=source_id)})
-            sections = menus.get_menu(source_id, payload=self.store).get("sections", [])
+            from .active_menu_service import selection, _entry
+            from . import menu_version_service as history
+            active = selection(book)
+            entry = _entry(self.store, active)
+            sections = entry["data"]["sections"]
+            if active["mode"] != "fixed" or entry is history.capture(self.store,source_id):
+                links.append({"name": self.choices[key]["name"],
+                              "url": url_for("menu_bp.menu_view_route", menu_id=source_id)})
+            for pdf in history._export_rows(self.store, {entry["key"]:entry}, {source_id:entry}):
+                if pdf["base"] == entry["key"] and pdf["href"]:
+                    links.append(dict(name=pdf["title"]+" (PDF)", url=pdf["href"]))
         else:
             snapshot = snapshots.load_menu_mega_json_snapshot(source_id) or {}
             sections = (snapshot.get("menu_mega_json") or {}).get("menu", {}).get("sections", [])
@@ -102,10 +110,15 @@ class MenuCatalog:
                 if url not in members:
                     url = by_item.get(item.get("menu_item_id") or item.get("id"), "")
                 order = menus.clean_text(item.get("menu_order_url") or item.get("deep_link_url"))
+                photo = menus.clean_text(item.get("image_url"))
+                extra = dict(spicy=bool(item.get("studio_spicy") or item.get("is_spicy")),
+                             dietary=menus.clean_text_list(item.get("dietary_tags")))
+                if re.match(r"^(?:https?://|/static/)", photo, re.I):
+                    extra.update(image=photo,srcset="")
                 dishes.append(dict(name=name, url=url, section=section.get("section_name") or section.get("name") or "Menu",
                                    description=item.get("menu_description") or item.get("description") or "",
                                    price=item.get("menu_price") or item.get("price_text") or item.get("price") or "",
-                                   orderUrl=order if re.match(r"^https?://", order, re.I) else ""))
+                                   orderUrl=order if re.match(r"^https?://", order, re.I) else "", **extra))
         return links, dishes
 
 
@@ -127,9 +140,11 @@ def menu_selection(cookbook_id, *, change=None):
         key = change["menu_id"]
         if key and key not in catalog.choices:
             raise ValueError("This menu is unavailable. Choose another saved menu.")
-        if key is None:
-            book.pop("menu_link", None)
-        else:
-            book["menu_link"] = key
+        from .active_menu_service import picker_change
+        if not picker_change(book,key,catalog.store):
+            if key is None:
+                book.pop("menu_link", None)
+            else:
+                book["menu_link"] = key
         books.save_cookbooks(payload)
         return catalog.summary(book)

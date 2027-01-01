@@ -594,6 +594,7 @@
         saved=JSON.stringify(draft);
         history.replaceState(null,"",base+"?menu="+encodeURIComponent(id)+(fromLinked ? "&from=linked" : ""));
         render();
+        ActiveMenus.notify(result.activated || "",result.activated ? "activation" : "save");
     }
     $("Save").onclick=() => run("Saving menu…",async () => { await save(); toast("Menu saved"); });
     $("Copy").onclick=() => run("Saving a copy…",async () => { await save(true); toast("Copy saved"); });

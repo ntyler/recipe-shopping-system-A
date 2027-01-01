@@ -126,10 +126,12 @@ def planned_rows(source):
 
 def reading(row):
     primary = row.get("primary", {})
-    if (primary.get("status") == "accepted" and primary.get("entry")
-            and row.get("calculated", {}).get("method") == "ingredient_weight"):
-        # Saved estimates have an approximate label and a separate numeric entry.
-        return totals._parse(primary.get("entry", ""), row["name"])
+    if primary.get("status") in ("accepted", "manual") and primary.get("entry"):
+        # The shopper confirmed the entry. Its label can contain ≈ or a form
+        # qualifier and is not necessarily a parseable number and unit.
+        entry = totals._parse(primary["entry"], row["name"])
+        if entry:
+            return entry
     if primary.get("status") not in ("exact", "manual", "accepted") and not (
             primary.get("status") == "estimated" and primary.get("method") == "ingredient_weight"):
         return None
@@ -230,6 +232,9 @@ class Balance:
         if self.master.get(name):
             ids.add(self.master[name])
         candidates = self.by_name[identity(name)].copy()
+        if row.get("positions"):
+            for member in row.get("members", ()):
+                candidates.update(self.by_name[identity(member)])
         for mid in ids:
             candidates.update(self.by_master[str(mid)])
         # Keep individual cloves visible for review against whole garlic.
@@ -334,8 +339,14 @@ class Balance:
                     extras += updated
         need = max(Fraction(), need)
         capacities = {}
+        expired = []
         for uid in matched:
             lot = self.lots[uid]
+            if lot["expired"] and not cooking:
+                # Leave the lot visible for correction. It supplies no usable
+                # stock and must not prevent a deduction from a valid batch.
+                expired.append(uid)
+                continue
             if self.uncertain(row, uid) or not dim or lot["dimension"] != dim:
                 review = True
                 continue
@@ -393,7 +404,7 @@ class Balance:
             if len(matched) == 1:
                 lot = self.lots[matched[0]]
                 have = (lot["amount"]+" "+lot["unit"]).strip()
-            if any(self.lots[uid]["expired"] for uid in matched):
+            if cooking and any(self.lots[uid]["expired"] for uid in matched):
                 explanation = "Check the date on the pantry batch. Past-date stock is excluded."
             elif confirmed_full:
                 explanation = "Using your confirmed amount without deducting unmatched pantry stock."
@@ -403,6 +414,17 @@ class Balance:
                 explanation = "The units differ. Check what you have and enter a compatible amount."
             else:
                 explanation = "Verify the ingredient and package before counting it toward this list."
+        separate = (not cooking and not pair and primary.get("status") == "manual"
+                    and primary.get("mode") == "separate" and row.get("totals")
+                    and primary.get("display") == " + ".join(row["totals"])
+                    and not refs and not manual and not row.get("qualification")
+                    and len(matched) == len(expired))
+        if separate:
+            # A multi-unit shopping decision is complete. Do not invent a
+            # numeric amount for pricing, automatic stock writes or checkout.
+            categories = [v for v in categories if v != "check"] + ["buy", "missing"]
+            have = "0"
+            explanation = "Buy the listed quantities separately. Enter the actual purchase at checkout."
         result = dict(key=token, name=name, filters=categories, unit=unit, reason=explanation,
                     purchased=bool(self.ledger.get("purchased", {}).get(token)),
                     packages=math.ceil(buy/package[0]) if package and not review else None,
@@ -417,6 +439,10 @@ class Balance:
                     buy=demand_label(buy) if not review else "", lots=matched, usable=usable,
                     override=override, intentions=intentions, extra=label(extras, unit) if extras else "",
                     paid=label(min(paid, protected), unit) if paid and protected else "")
+        if separate:
+            result.update(buy=primary["display"], separate=True)
+        if expired:
+            result["excluded"] = "Past-date pantry stock excluded."
         if weighted and not review:
             # Retain exact amount/required for pricing. Prefill a practical gram
             # value when the shopper confirms what they actually bought or used.
@@ -441,4 +467,7 @@ def reconcile(rows, list_id, *, inventory=None, sources=None, cooking=False):
     balance = Balance(inventory, sources, rows)
     for row in rows:
         row["pantry"] = balance.project(row, list_id, cooking=cooking)
+    if list_id == "current" and not cooking:
+        from .shopping_guidance import annotate
+        annotate(rows)
     return balance

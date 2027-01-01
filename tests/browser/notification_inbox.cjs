@@ -193,6 +193,11 @@ const base = process.argv[2];
         await header(page,"cleared");
         await page.setViewportSize({width:320,height:768});
         assert.ok(await center.evaluate(el => el.scrollWidth <= el.clientWidth+1));
+        const controls = center.locator(".notice-controls");
+        assert.ok(await controls.evaluate(el => [...el.querySelectorAll("button,select,input")]
+            .filter(control => control.offsetWidth)
+            .every(control => control.offsetHeight >= 44 && control.getBoundingClientRect().right <= el.getBoundingClientRect().right + 1)
+        ), "Inbox filters fit a narrow phone and keep their touch targets");
         await page.setViewportSize({width:1440,height:960});
         await support("FB-1001","New update");
         await support("FB-1002","Another update");
@@ -238,6 +243,10 @@ const base = process.argv[2];
         assert.ok(await dialog.getByRole("switch",{name:"Budget alerts"}).isVisible());
         assert.ok(await dialog.getByRole("switch",{name:"Recipe PDFs"}).isVisible());
         assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth+1));
+        await page.setViewportSize({width:844,height:390});
+        await dialog.getByRole("button", {name:"Save Changes"}).scrollIntoViewIfNeeded();
+        assert.ok(await dialog.locator("footer").evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+        await page.setViewportSize({width:390,height:844});
         await replySwitch.click();
         await snap(page,"preferences-mobile");
         await dialog.getByText("Cancel").click();

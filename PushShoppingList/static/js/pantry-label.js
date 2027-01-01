@@ -64,7 +64,32 @@ window.pantryLabel = (() => {
         if (window.pantryWorkspace?.active()) window.pantryWorkspace.refresh();
     }
 
-    function listenForCommands(option,voice,{camera,signal,currentProduct,nextProduct,stopCamera}) {
+    const stampLabels = {use_by:'Use by',best_by:'Best by',expires:'Expires'};
+    function stampFrom(result) {
+        // Only the server's unambiguous calendar date is suitable for storage.
+        // The verbatim printed_date may be partial or have two interpretations.
+        const {expiration_date:date,expiration_date_type:kind} = result;
+        return date && stampLabels[kind] ? {date,kind} : null;
+    }
+    async function readStamp(product,file,signal,progress) {
+        const scanner = window.foodLabelScanner;
+        const error = scanner.photoError([file],[]);
+        if (error) throw Error(error);
+        const job = await scanner.uploadPhotos({action:'pantry_label',viewer:product.viewer,
+            consent:true,photos:[{rotation:0}]},[{file}],signal);
+        const {result} = await window.foodQuestions.waitForResult(job,{
+            signal,box:progress.closest('dialog'),cancelHost:progress,
+            show:message=>{ if (!signal.aborted) progress.textContent=message; }
+        });
+        const hasCodes = result.barcode && product.barcode;
+        const mismatch = hasCodes ? !scanner.sameBarcode(result.barcode,product.barcode) :
+            result.name && result.name.trim().toLowerCase()!==product.name.toLowerCase();
+        if (result.quality==='mixed' || mismatch)
+            return {message:'That may be a different product. Use the same package.'};
+        return stampFrom(result) || {message:'The date isn’t clear.'};
+    }
+
+    function listenForCommands(option,voice,{camera,signal,currentProduct,nextProduct,stopCamera,requestDate,dateCommand}) {
         const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
         if (!option?.checked || !Speech) return;
         const panel = document.createElement('div');
@@ -117,7 +142,7 @@ window.pantryLabel = (() => {
                     results.append(receipt);
                 }
                 receipt.textContent = message;
-                voice.guide(message);
+                voice.feedback(message);
             }
             if (!product.name || /^\d+$/.test(product.name))
                 return report('No product name found. Scan again starting with the front of the package.');
@@ -127,18 +152,34 @@ window.pantryLabel = (() => {
             product.pending.add(destination);
             try {
                 if (destination==='pantry') {
+                    if (!product.stamp) {
+                        const stamp = await requestDate((file,requestSignal,progress)=>
+                            readStamp(product,file,requestSignal,progress),voice.feedback);
+                        if (!stamp || signal.aborted || product!==currentProduct()) return;
+                        if (stamp.date) product.stamp = stamp;
+                    }
                     const payload = new FormData();
                     for (const [key,value] of Object.entries({
                         from_label:'1',analyzed:'1',viewer:product.viewer,quantity:'1',
                         product_name:product.name,ingredient_name:product.ingredient,
                         barcode:product.barcode,ingredients:product.ingredients
                     })) payload.set(key,value);
+                    if (product.stamp) {
+                        payload.set('expiration_date',product.stamp.date);
+                        payload.set('expiration_date_type',product.stamp.kind);
+                    }
                     await savePantryItem(payload);
                 } else {
                     await window.shoppingWorkspace.addScannedProduct(product.name,product.barcode);
                 }
                 product.saved.add(destination);
-                report('Added '+product.name+' to your '+destination+'.');
+                let message = 'Added '+product.name+' to your '+destination+'.';
+                if (destination==='pantry') {
+                    const stamp = product.stamp;
+                    message += stamp ? ' '+stampLabels[stamp.kind]+' '+new Date(stamp.date+'T00:00:00Z')
+                        .toLocaleDateString('en-US',{dateStyle:'long',timeZone:'UTC'})+'.' : ' No date saved.';
+                }
+                report(message);
             } catch {
                 report('Couldn’t confirm the save. Check your '+destination+' before trying again.');
             } finally {
@@ -162,6 +203,7 @@ window.pantryLabel = (() => {
                     const result = event.results[event.results.length-1];
                     if (!result?.isFinal) return;
                     const command = result[0].transcript.trim().toLowerCase().replace(/[.!?,]+$/,'').replace(/\s+/g,' ');
+                    if (dateCommand(command)) return;
                     const add = /^add (?:it |this )?to (?:my )?(shopping list|pantry)$/.exec(command);
                     if (add) addProduct(add[1],heardFor);
                     else if (command==='repeat that') voice.repeat();
@@ -212,6 +254,10 @@ window.pantryLabel = (() => {
         instructions.className = 'pp-save-commands';
         instructions.textContent = saveHelp;
         panel.after(instructions);
+        const stampHelp = document.createElement('small');
+        stampHelp.className = 'pp-stamp-commands';
+        stampHelp.textContent = 'Say “capture date” to take a photo now or “cancel add” to cancel.';
+        instructions.after(stampHelp);
         if (voice.speaking) playbackChanged();
         else listen();
     }
@@ -307,7 +353,8 @@ window.pantryLabel = (() => {
             viewport.scrollTop = 0;
         }
         async function readAndCheck(automatic,live) {
-            if (!await readPhotos(automatic,live) || signal.aborted || !dialog.open) return;
+            const result = await readPhotos(automatic,live);
+            if (!result || signal.aborted || !dialog.open) return;
             const checked = await checkRules(live?.signal);
             if (!live || live.signal.aborted) return;
             if (!checked) {
@@ -315,10 +362,9 @@ window.pantryLabel = (() => {
                 voice?.speak('Couldn’t check your rules. Check the screen.');
                 return;
             }
-            // Keep each command tied to the completed label even if the shopper
-            // moves on while the save is in flight. Dates still require review.
+            // Keep the stamp attached to the same completed label as the rules.
             const productName = name.value.trim();
-            return {name:productName,ingredient:checked.ingredient_name || productName,viewer,
+            return {name:productName,ingredient:checked.ingredient_name || productName,viewer,stamp:stampFrom(result),
                 barcode:code.value,ingredients:label.value, pending:new Set(),saved:new Set()};
         }
         if (checkRules) {
@@ -482,7 +528,7 @@ window.pantryLabel = (() => {
                         'Partial label. Remove a photo and take a closer view of the missing text.' :
                         'Partial label. Add a closer view of the missing text and read the photos again.') :
                         'Compare the text with the package. If needed, edit it and recheck your rules.';
-                    return true;
+                    return result;
                 }
                 const message = [];
                 if (day.value && result.expiration_date === day.value) {

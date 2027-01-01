@@ -34,6 +34,7 @@
             <a class="ml-link">
                 <div class="ml-cover">{{ icons.svg_icon("menus") }}</div>
                 <div class="ml-info">
+                    <div class="ma-badges" hidden></div>
                     <h3></h3>
                     <span class="ml-version"></span>
                     <time hidden></time>
@@ -42,6 +43,7 @@
                 <div class="ml-meta"><span class="ml-source"></span><span class="ml-items"></span><span class="ml-pdfs"></span></div>
             </a>
             <div class="ml-card-tools">
+                <button class="ma-set" type="button" aria-haspopup="dialog" title="Set as active menu" hidden>Set active</button>
                 <span class="ml-pages" hidden></span>
                 <button class="ml-preview" type="button" aria-haspopup="dialog" hidden>{{ icons.svg_icon("eye") }}<span>Preview</span></button>
                 <button class="ml-timeline" type="button" aria-haspopup="dialog" hidden>{{ icons.svg_icon("clock") }}<span>History</span></button>
@@ -85,6 +87,7 @@
             <label>Restaurant<select name="restaurant"></select></label>
             <label>Cookbook<select name="book"></select></label>
             <label>Source<select name="source"></select></label>
+            <label>Menu status<select name="activity"><option value="">All menus</option><option value="active">Active</option><option value="scheduled">Scheduled</option><option value="newer">Newer version available</option><option value="inactive">Inactive</option></select></label>
             <label>PDFs<select name="pdfs"><option value="">All menus</option><option value="yes">With PDFs</option><option value="no">Without PDFs</option></select></label>
             <button type="submit" class="ml-main">Apply filters</button>
         </form>

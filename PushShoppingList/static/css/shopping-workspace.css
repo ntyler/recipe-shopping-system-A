@@ -15,7 +15,8 @@
         --shop-warning:#ffbf46;
     }
     /* Use the same panel tones across the desktop and mobile navigation. */
-    :is(.app-topbar,.app-header-search,.app-sidebar,.app-mobile-nav-drawer,.app-mobile-bottom-nav,.notice-popover) {
+    :is(.app-topbar,.app-header-search,.app-sidebar,.app-mobile-nav-drawer,.app-mobile-bottom-nav,
+        .notice-popover,.app-page-workspace-notifications,:where(#noticePreferences)) {
         --nav-control:color-mix(in srgb,var(--app-text) 5%,var(--shop-panel));
         --nav-hover:color-mix(in srgb,var(--app-text) 10%,var(--shop-panel));
         --nav-selected:color-mix(in srgb,var(--app-primary) 13%,var(--shop-panel));
@@ -173,8 +174,8 @@
         display:flex; justify-content:space-between; align-items:center; padding:16px 20px; gap:8px; font-size:1.34rem;
     }
     .shop-drawer [data-shop=close] svg { width:20px; height:20px; }
-    /* The bell drawer uses the navigation palette independently of the full inbox. */
-    #notificationPopover { --notice-target:44px; }
+    /* The bell drawer and full inbox share status, type and interaction styles. */
+    #notificationPopover, #notificationCenter { --notice-target:44px; }
     #notificationPopover .notice-heading {
         flex:none; flex-wrap:nowrap; gap:6px; padding:8px 10px 8px 18px;
         background:var(--nav-control); border:0;
@@ -192,7 +193,7 @@
         flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:4px;
         padding:7px 10px; border-bottom:var(--shop-line);
     }
-    #notificationPopover :is(button,.notice-footer) {
+    :is(#notificationPopover,#notificationCenter) :is(button,.notice-footer) {
         min-height:var(--notice-target); margin:0; padding:6px 10px; border-radius:9px;
         color:var(--nav-label); font-size:.875rem; font-weight:500;
     }
@@ -216,20 +217,20 @@
     #notificationPopover .notice-open { flex:1 0 100%; }
     #notificationPopover .is-unread .notice-open { padding-bottom:4px; }
     #notificationPopover .notice-dot { flex:none; }
-    #notificationPopover .notice-symbol { flex-basis:24px; height:24px; border-radius:7px; }
-    #notificationPopover .notice-symbol svg { width:20px; height:20px; }
-    #notificationPopover :is(.notice-row:not([data-kind=budget],[data-kind$=failure]),summary) .notice-symbol {
+    :is(#notificationPopover,#notificationCenter) .notice-symbol { flex-basis:24px; height:24px; border-radius:7px; }
+    :is(#notificationPopover,#notificationCenter) .notice-symbol svg { width:20px; height:20px; }
+    :is(#notificationPopover,#notificationCenter) :is(.notice-row:not([data-kind=budget],[data-kind$=failure]),summary) .notice-symbol {
         color:var(--app-muted); background:none;
     }
-    #notificationPopover .notice-row[data-kind=scan] .notice-symbol { color:var(--shop-warning); }
-    #notificationPopover .notice-copy strong { font-size:.96rem; font-weight:500; color:var(--nav-label); }
-    #notificationPopover .is-unread .notice-copy strong { font-weight:650; color:var(--app-text-strong); }
-    #notificationPopover :is(.notice-meta,summary time,summary .notice-copy span) {
+    :is(#notificationPopover,#notificationCenter) .notice-row[data-kind=scan] .notice-symbol { color:var(--shop-warning); }
+    :is(#notificationPopover,#notificationCenter) .notice-copy strong { font-size:.96rem; font-weight:500; color:var(--nav-label); }
+    :is(#notificationPopover,#notificationCenter) .is-unread .notice-copy strong { font-weight:650; color:var(--app-text-strong); }
+    :is(#notificationPopover,#notificationCenter) :is(.notice-meta,summary time,summary .notice-copy span) {
         font-size:.82rem; color:var(--app-muted);
     }
-    #notificationPopover [data-notice-source] { font-weight:550; }
-    #notificationPopover .notice-subject { font-size:.88rem; white-space:normal; }
-    #notificationPopover .notice-history-link { color:var(--nav-label); font-weight:500; }
+    :is(#notificationPopover,#notificationCenter) [data-notice-source] { font-weight:550; }
+    :is(#notificationPopover,#notificationCenter) .notice-subject { font-size:.88rem; white-space:normal; }
+    :is(#notificationPopover,#notificationCenter) .notice-history-link { color:var(--nav-label); font-weight:500; }
     #notificationPopover .notice-meals summary::after {
         content:""; width:6px; height:6px; margin:0 4px; flex:none; color:var(--app-muted);
         border:solid currentColor; border-width:0 1px 1px 0; transform:rotate(45deg);
@@ -238,7 +239,7 @@
     #notificationPopover .notice-meals[open] summary::after { transform:rotate(225deg); }
     #notificationPopover .notice-meals .notice-row { margin:0 0 0 20px; padding-left:6px; border-left:var(--shop-line); }
     #notificationPopover .ia-actions { padding:0 8px 6px; margin-right:auto; gap:6px; }
-    #notificationPopover :is(.ia-actions button,[data-notice-resend]) { background:var(--nav-control); border:var(--shop-line); }
+    :is(#notificationPopover,#notificationCenter) :is(.ia-actions button,[data-notice-resend]) { background:var(--nav-control); border:var(--shop-line); }
     #notificationPopover .notice-footer {
         flex:none; min-height:44px; gap:9px; font-size:.94rem; margin-inline:12px; border:0;
     }
@@ -246,15 +247,16 @@
     #notificationPopover .notice-footer:last-child {
         margin-block:4px max(12px,env(safe-area-inset-bottom)); background:var(--nav-control); border:var(--shop-line);
     }
-    #notificationPopover :is(button:enabled,.notice-footer,.notice-open,summary):is(:hover,:focus-visible) {
+    :is(#notificationPopover,#notificationCenter) :is(button:enabled,.notice-footer,.notice-open,summary):is(:hover,:focus-visible) {
         color:var(--app-text-strong); background:var(--nav-hover);
     }
-    #notificationPopover .shop-filters [data-filter][aria-pressed=true] {
+    #notificationPopover .shop-filters [data-filter][aria-pressed=true],
+    #notificationCenter .notice-controls [data-notice-state][aria-pressed=true] {
         background:var(--nav-selected); color:var(--app-primary-hover); font-weight:650;
     }
-    #notificationPopover :is(a,button,summary):focus-visible { outline:2px solid var(--app-focus); outline-offset:-2px; }
+    :is(#notificationPopover,#notificationCenter) :is(a,button,summary):focus-visible { outline:2px solid var(--app-focus); outline-offset:-2px; }
     @media (min-width:768px) and (pointer:fine) {
-        #notificationPopover { --notice-target:36px; }
+        #notificationPopover, #notificationCenter { --notice-target:36px; }
     }
     .shop-ui, .shop-ui * { box-sizing:border-box; }
     .shop-ui { color:var(--app-text); font:1rem/1.4 var(--app-font-family); overflow-wrap:anywhere; }
@@ -1083,6 +1085,15 @@
     .st-recipe-checks summary { cursor:pointer; font-weight:650; }
     .st-recipe-checks p, .st-recipe-checks ul { margin:6px 0; }
     .st-recipe-checks ul { padding-left:1.2em; }
+    .st-purchase-guide {
+        grid-column:1 / -1; min-width:0; margin:3px 0; border-radius:6px;
+        background:var(--app-primary-soft); font-size:.9rem; line-height:1.45; overflow-wrap:anywhere;
+    }
+    .st-purchase-guide summary { padding:6px 8px; cursor:pointer; font-weight:650; }
+    .st-guide-content { max-height:30vh; overflow:auto; overscroll-behavior:contain; padding:6px 10px; }
+    .st-guide-content p, .st-guide-content ul { margin:4px 0 8px; }
+    .st-guide-content ul { padding-left:1.2em; }
+    .st-guide-content li + li { margin-top:4px; }
     /* Review quantities shares the existing shopping drawer at every width. */
     #shoppingReview p.st-list-scope { margin:0 0 8px; font-size:.85rem; }
     #shoppingReview .st-filters {

@@ -21,6 +21,25 @@
         detailed: '<path d="M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1"/>'
     };
     const toolsKey = list => key(list)+':tools';
+    function purchaseGuidance(rows) {
+        const guide=rows.find(row=>row.shopping_guidance)?.shopping_guidance;
+        if (!guide) return '';
+        const {rice,overlaps=[]}=guide;
+        const total=rice ? '≈ '+rice.dry+' dry rice' : '';
+        const review=overlaps.length ? overlaps.length+' possible overlap'+(overlaps.length===1?'':'s') : '';
+        return `<details class="st-purchase-guide">
+            <summary>${esc([total,review].filter(Boolean).join(' · '))}</summary>
+            <div class="st-guide-content">
+            ${rice?`<strong>Dry rice for the whole list</strong>
+                <p>Use about ${esc(rice.dry)} dry in place of these ${rice.lines.length} amounts after pantry deductions.
+                One cup dry makes about ${esc(rice.yield_ratio)} cups cooked. Unmarked rice is counted as dry.</p>
+                <ul>${rice.lines.map(r=>`<li>${esc(r.name)} (${esc(r.basis)}) · ${esc(r.dry)} dry</li>`).join('')}</ul>
+                ${references(rice)}`:''}
+            ${overlaps.length?`<strong>Check extra servings</strong>
+                <p>Each recipe is counted separately. If a side supplies another dish, review the servings before buying both.</p>
+                <ul>${overlaps.map(r=>`<li><b>${esc(r.recipe)}</b> · ${esc(r.reason)}<br>${esc(r.dishes.join(', '))}</li>`).join('')}</ul>`:''}
+            </div></details>`;
+    }
     function switcher(list, rows, drawer=false) {
         const count = rows.filter(row=>['partial','review'].includes(row.primary?.status)).length;
         const sparkle = document.querySelector('#shopIcons')?.content.querySelector('[data-icon=sparkles]')?.innerHTML || '';
@@ -52,7 +71,7 @@
                 </summary>
                 ${pantry}${pantry?'<strong class="shop-quantity-label">Quantity tools</strong>':''}
                 ${quantities}
-            </details></div>`;
+            </details>${purchaseGuidance(rows)}</div>`;
         const open=sessionStorage.getItem(toolsKey(list))==='open';
         const panel='st-tools-'+esc(list);
         return `<div class="st-actions">${modes}
@@ -63,6 +82,7 @@
                 <svg class="app-icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>
                 Finish shopping</button>`:''}
             <div class="st-tool-panel" id="${panel}" ${open?'':'hidden'}>${pantry}${quantities}</div>
+            ${purchaseGuidance(rows)}
         </div>`;
     }
     document.addEventListener('click',event=>{

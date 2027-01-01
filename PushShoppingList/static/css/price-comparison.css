@@ -17,7 +17,9 @@
         text-align: left;
     }
     & .app-page-heading-row p { margin: 5px 0 0; color: var(--app-muted); font-size: 14px; font-weight: 450; }
-    & .app-page-actions { width: auto; flex: none; gap: 8px; }
+    & .app-page-actions {
+        display: grid; grid-template-columns: 176px auto; gap: 8px 12px; width: auto; flex: none;
+    }
     & svg { width: 17px; height: 17px; flex: none; color: var(--app-muted); }
     & :is(a,button,select,input) {
         box-sizing: border-box;
@@ -46,6 +48,17 @@
     & select { cursor: pointer; }
     & select option { background: var(--shop-panel); color: var(--app-text-strong); }
     & :is(a,button:enabled,select):hover { background-color: var(--shop-control-hover); }
+    & .app-page-actions button.pc-create-card {
+        grid-row: span 2; align-self: stretch; flex-direction: column; gap: 6px;
+        border: 2px dashed var(--app-border-strong); border-radius: 12px;
+        background: var(--shop-panel); color: var(--app-text); font-size: 15px; font-weight: 650;
+        transition: background-color .15s, border-color .15s;
+        & svg {
+            display: block; width: 24px; height: 24px; padding: 8px; box-sizing: content-box;
+            background: var(--shop-control-bg); border-radius: 50%;
+        }
+        &:is(:hover,:focus-visible) { border-color: var(--app-primary); background: var(--shop-control-bg); }
+    }
     & button:disabled { opacity: .55; cursor: default; }
     & :focus-visible { outline: 2px solid var(--app-focus); outline-offset: -2px; }
     & [data-price-root] {
@@ -262,7 +275,7 @@
 @container prices (max-width: 775px) {
     #priceComparisonPage .app-page-heading-row { flex-direction: column; align-items: stretch; }
     #priceComparisonPage .app-page-heading-row p { display: none; }
-    #priceComparisonPage .app-page-heading-row .app-page-actions { display: grid; grid-template-columns: 1.1fr 1fr; width: 100%; }
+    #priceComparisonPage .app-page-heading-row .app-page-actions { grid-template-columns: 1fr 1.3fr; width: 100%; }
     #priceComparisonPage .pc-main { --pc-pad: 12px; }
     #priceComparisonPage .pc-tools { grid-template-columns: minmax(0,1fr) auto; padding-block: 10px 2px; }
     #priceComparisonPage .pc-filters { grid-column: 1 / -1; grid-row: 2; }

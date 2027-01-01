@@ -223,7 +223,27 @@ def move(history, record, target):
     finish_cleanup(history, record)
 
 
-def append(history, record):
+def _attach_photos(draft, record, combined, prepend):
+    """Transfer references, keeping the old originals and only storing the new part."""
+    first, second = (record, draft) if prepend else (draft, record)
+    photos = []
+    for source in (first, second):
+        if source.get("photos"):
+            photos.extend(source["photos"])
+        else:
+            part = {"filename": filename(source, 1)}
+            if source.get("stored_path"):
+                part["stored_path"] = source["stored_path"]
+            photos.append(part)
+    if record.get("cloud_id"):
+        combined.update(cloud_parts=cloud.parts(first) + cloud.parts(second),
+                        original_bytes=size(draft) + size(record))
+    else:
+        combined["stored_path"] = photos[0]["stored_path"]
+    record.update(combined, photos=photos)
+
+
+def append(history, record, *, join=None):
     """Run inside the existing receipt write lock, after parsing but before acknowledging an upload."""
     mode = preferences(history)["mode"]
     record.pop("text_excerpt", None)
@@ -255,6 +275,12 @@ def append(history, record):
             raise
         history["receipts"].pop()
         record["remove_copies"] = old
+    if join:
+        draft, combined, prepend = join
+        _attach_photos(draft, record, combined, prepend)
+        # Publish the new ID and retire the old one in one save. A stale editor
+        # cannot commit the original rows, even after the user closes the browser.
+        history["receipts"].remove(draft)
     history["receipts"].append(record)
     try:
         pantry.save_receipt_history(history)

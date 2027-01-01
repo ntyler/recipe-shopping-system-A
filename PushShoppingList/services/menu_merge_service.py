@@ -157,7 +157,7 @@ def _backup(payload, destination):
     return mid
 
 
-def _publish(payload, catalog, book, recipes, destination, draft, action, name, *, base, source, decisions):
+def _publish(payload, catalog, book, recipes, destination, draft, action, name, *, base, source, decisions, activation):
     from .menu_version_service import capture
     menu = destination["menu"]
     mid = menu.get("history_owner") or menu["id"]
@@ -176,8 +176,13 @@ def _publish(payload, catalog, book, recipes, destination, draft, action, name, 
     store.find_menu(payload, created)["version_name"] = name
     if is_update:
         capture(payload, created, "backup", base=base)
-    capture(payload, result["id"], "merge", base=base, source=source, decisions=decisions)
+    entry = capture(payload, result["id"], "merge", base=base, source=source, decisions=decisions)
     changed = _inherit_links(catalog, mid, created)
+    if activation:
+        from .active_menu_service import activate_merge
+        changed = deepcopy(changed)
+        activate_merge(changed,activation,entry)
+        result["activated"] = activation["book"]
     if changed != catalog:
         books.save_cookbooks(changed)
     try:
@@ -229,8 +234,16 @@ def merge(left_id, data):
         recipes = studio.catalog(book)
         draft, removals, reviews = apply_changes(details, source, selected)
         draft = studio.validate(draft, recipes)
+        from .active_menu_service import merge_choice
+        target = books.find_cookbook(catalog, data.get("activationBook")) if data.get("activationBook") else book
         if action == "preview":
-            return dict(draft=draft, removals=removals, reviews=reviews, cookbook=book["id"])
+            return dict(draft=draft, removals=removals, reviews=reviews, cookbook=book["id"],
+                        activation=merge_choice(payload,target))
+        activation = None
+        if data.get("activationToken"):
+            activation = merge_choice(payload,target)
+            if not activation or data["activationToken"] != activation["token"]:
+                raise StaleComparison("The active menu changed. Review the merge again before activating it.")
         if removals and data.get("confirmRemovals") is not True:
             raise ValueError("Confirm the dishes to remove.")
         if reviews and data.get("confirmMatches") is not True:
@@ -253,4 +266,4 @@ def merge(left_id, data):
             decisions.append(dict(name=change["name"], before=before, after=after, kind=kind,
                                   applied=change["id"] in accepted))
         return _publish(payload, catalog, book, recipes, destination, draft, action, name,
-                        base=base, source=origin, decisions=decisions)
+                        base=base, source=origin, decisions=decisions,activation=activation)

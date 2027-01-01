@@ -231,6 +231,17 @@ window.createMenuViewer = function createMenuViewer(panel, scope, lifetime, cove
             if (linked && edit.searchParams.has("menu")) edit.searchParams.set("from","linked");
             pane.edit.href = edit;
             pane.edit.hidden = !!pane.row.historical;
+            const activate = pane.element.querySelector(".ma-pane");
+            if (activate) {
+                activate.hidden = !(pane.row.history || pane.row.mid || pane.row.historical);
+                const book=panel.closest("[data-active-book]")?.dataset.activeBook;
+                const active=pane.row.activations?.some(a=>a.kind==="active" && (!book || a.book===book) && (pane.row.key || !a.newer));
+                activate.textContent=active?"Active":"Set active";
+                activate.title=active?"Manage active menu":"Set as active menu";
+                activate.setAttribute("aria-label",activate.title+" · "+(pane.row.versionName || pane.row.name));
+                activate.classList.toggle("ml-active",!!active);
+                activate.onclick = ()=>ActiveMenus.fromRow(panel,pane.row);
+            }
             pane.edit.title = (pane.row.download ? "Download " : "Edit ") + pane.row.name;
             if (pane.row.download) pane.element.querySelector(".mv-open-pdf").href = pane.row.href;
             pane.select.disabled = versions.length === 1;

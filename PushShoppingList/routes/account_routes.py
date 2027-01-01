@@ -1067,7 +1067,7 @@ def update_notification_settings_route():
                                            "Cross-Origin-Resource-Policy": "same-origin"}
         fields = (
             "user_id", "notifications_enabled", "notification_preferences", "notification_devices",
-            "pantry_keep_reminder_hours", "summary_failure_email_retry",
+            "pantry_keep_reminder_hours", "summary_failure_email_retry", "summary_email_failure_push_retry",
             "browser_push_connected", "notification_topic", "ntfy_url", "ntfy_deep_link",
             "last_test_notification_label", "custom_spending_schedule", "custom_spending_summaries",
             "daily_spending_schedule", "weekly_spending_schedule",
@@ -1083,6 +1083,8 @@ def update_notification_settings_route():
         return jsonify(success=False, errors=["Invalid notification settings."]), 400
     if "custom_summary" in payload and not isinstance(payload["custom_summary"], dict):
         return jsonify(success=False, errors=["Invalid custom summary."]), 400
+    if "summary_email_failure_push_retry" in payload and payload["summary_email_failure_push_retry"] is None:
+        return jsonify(success=False, errors=["Choose a valid push retry schedule."]), 400
     if "summary_failure_email_retry" in payload and payload["summary_failure_email_retry"] is None:
         return jsonify(success=False, errors=["Choose a valid email retry schedule."]), 400
     if "pantry_keep_reminder_hours" in payload and payload["pantry_keep_reminder_hours"] is None:
@@ -1091,6 +1093,7 @@ def update_notification_settings_route():
         session.get("user_id"),
         pantry_keep_reminder_hours=payload.get("pantry_keep_reminder_hours"),
         summary_failure_email_retry=payload.get("summary_failure_email_retry"),
+        summary_email_failure_push_retry=payload.get("summary_email_failure_push_retry"),
         custom_summary=payload.get("custom_summary"),
         enabled=payload.get("enabled"),
         preferences=payload.get("preferences"),

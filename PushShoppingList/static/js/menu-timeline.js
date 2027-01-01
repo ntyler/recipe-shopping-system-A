@@ -7,7 +7,8 @@ window.createMenuTimeline = function createMenuTimeline(root, view, covers, life
     const search = get("search"), filter = get("filter");
     const wide = matchMedia("(min-width:840px)");
     const names = {existing:"Existing version",create:"Created",edit:"Edited",copy:"Copy",import:"Imported",
-        design:"Redesigned",merge:"Merged",backup:"Backup",restore:"Restored",ai:"AI refinement",pdf:"PDF exported"};
+        design:"Redesigned",merge:"Merged",backup:"Backup",restore:"Restored",ai:"AI refinement",pdf:"PDF exported",
+        activated:"Activated",deactivated:"Deactivated",scheduled:"Scheduled",cancelled:"Schedule cancelled"};
     const kinds = {added:"Added",removed:"Removed",increase:"Price up",decrease:"Price down",price:"Price",
         renamed:"Renamed",category:"Category",code:"Item code",spicy:"Spicy label",description:"Description",
         details:"Details",design:"Design",review:"Check match",estimate:"Estimate"};
@@ -318,6 +319,7 @@ window.createMenuTimeline = function createMenuTimeline(root, view, covers, life
         const body = node("div","mh-body"), line = node("div","mh-meta");
         const badge = text => line.append(node("span","mh-badge",text));
         if (row.current) badge("Current");
+        for(const a of row.activations || []) badge((a.kind==="active"?"Active":"Scheduled")+" · "+a.name);
         if (row.pinned) badge("Pinned");
         if (row.protected) badge("Protected");
         if (row.archived) badge("Archived");
@@ -325,7 +327,13 @@ window.createMenuTimeline = function createMenuTimeline(root, view, covers, life
         line.append(node("small","",[names[row.kind],time(row),actor].filter(Boolean).join(" · ")));
         body.append(line,node("h4","",row.title));
         const actions = node("div","mh-actions");
-        if (row.kind==="pdf") {
+        if (row.book) {
+            event.append(node("span","mh-file",row.kind==="activated"?"✓":"•"));
+            body.append(node("p","mh-caption",[row.book,row.mode==="fixed"?"Fixed version":"Auto-sync",
+                row.due && new Date(row.due).toLocaleString()].filter(Boolean).join(" · ")));
+            const r=byKey.get(row.base);
+            if (r) actions.append(button("View revision",()=>lineage(r)));
+        } else if (row.kind==="pdf") {
             const pdf = node("span","mh-file","PDF");
             event.append(pdf);
             if (row.href) {
@@ -351,6 +359,8 @@ window.createMenuTimeline = function createMenuTimeline(root, view, covers, life
             actions.append(button("Details",()=>lineage(row)));
             if (rows.length>1 && wide.matches) actions.append(button("Compare",()=>compare(row)));
             actions.append(button("Restore",()=>restore(row)),button("Manage",()=>organize(row)));
+            const active=row.activations?.some(a=>a.kind==="active" && (!root.dataset.activeBook || a.book===root.dataset.activeBook));
+            actions.append(button(active?"Manage active":"Set active",()=>ActiveMenus.fromRow(root,row)));
         }
         body.append(actions);
         event.append(body);
@@ -361,13 +371,14 @@ window.createMenuTimeline = function createMenuTimeline(root, view, covers, life
         if (!data) return;
         observer.disconnect();
         const term = search.value.toLocaleLowerCase().trim(), f = filter.value;
-        const shown = [...rows,...data.exports].filter(r => {
+        const shown = [...rows,...data.exports,...(data.events || [])].filter(r => {
+            if (f==="activation" && !r.book) return false;
             if (f === "archived" ? !r.archived : r.archived && !r.current && f!=="pinned") return false;
             if (f==="pinned" && !r.pinned || f==="branch" && r.mid!==current.mid ||
                 f==="changes" && !["edit","design","ai"].includes(r.kind) ||
                 ["restore","pdf","merge"].includes(f) && r.kind!==f) return false;
             if (!term) return true;
-            return [r.title,r.restaurant,r.note,r.tags,r.dishNames,names[r.kind],r.origin,day(r),byKey.get(r.source)?.title,
+            return [r.title,r.restaurant,r.book,r.note,r.tags,r.dishNames,names[r.kind],r.origin,day(r),byKey.get(r.source)?.title,
                 ...(r.changes || []).map(c=>[c.name,c.before,c.after])].join(" ").toLocaleLowerCase().includes(term);
         }).sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned) || newest(a,b));
         get("count").textContent = shown.length+(shown.length===1 ? " event" : " events");
@@ -425,7 +436,7 @@ window.createMenuTimeline = function createMenuTimeline(root, view, covers, life
         list.replaceChildren();
         detail.replaceChildren();
     }
-    function show(url) {
+    function show(url,options) {
         if (dialog.open) return;
         session = new AbortController();
         endpoint = url;
@@ -442,7 +453,11 @@ window.createMenuTimeline = function createMenuTimeline(root, view, covers, life
         filter.value = "all";
         back();
         dialog.showModal();
-        load().catch(problem);
+        load().then(()=>{
+            if (!options.compare || !dialog.open || !current) return;
+            if (rows.length>1 && wide.matches) compare(byKey.get(options.key) || current);
+            else message("Save another version to compare.");
+        }).catch(problem);
     }
     get("close").onclick = () => { if (!pending) dialog.close(); };
     dialog.oncancel = e => { if (pending) e.preventDefault(); else if (!sub.hidden) { e.preventDefault(); back(); } };
@@ -452,7 +467,10 @@ window.createMenuTimeline = function createMenuTimeline(root, view, covers, life
     get("pair").onclick = () => { if (current && rows.length>1) compare(current); };
     search.oninput = filter.onchange = render;
     wide.addEventListener("change",()=>{if (dialog.open && sub.hidden) render();},{signal:lifetime});
-    root.addEventListener("menu-timeline",e => show(e.detail),{signal:lifetime});
+    root.addEventListener("menu-timeline",e => show(e.detail.url || e.detail,e.detail),{signal:lifetime});
+    window.addEventListener(ActiveMenus.events,e=>{
+        if (e.detail.source==="activation" && dialog.open) load().catch(problem);
+    },{signal:lifetime});
     root.addEventListener("menu-merged",e => {
         if (dialog.open && e.target!==root) load().catch(problem);
     },{signal:lifetime});

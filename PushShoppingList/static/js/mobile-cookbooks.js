@@ -899,6 +899,42 @@
     const menu = find(".cb-menu");
     const linked = find(".cb-linked");
     let linkedLibrary;
+    let cancelSwitch, checkAfterDialog = false;
+    function updateRestaurantMenu() {
+        if (page.querySelector("dialog[open]") || document.querySelector(".ma-stack dialog[open]")) {
+            checkAfterDialog = true;
+            return;
+        }
+        checkAfterDialog = false;
+        invalidate();
+    }
+    document.addEventListener("close",()=>{ if (checkAfterDialog) updateRestaurantMenu(); },true);
+    let checkingMenu=false;
+    function publicationKey(saved) {
+        const {active,scheduled,previous}=saved;
+        return JSON.stringify([active?.id,active?.key,active?.latest,active?.title,active?.mode,
+            scheduled?.target?.key,scheduled?.at,previous?.id,previous?.key]);
+    }
+    async function recheckMenu() {
+        const saved=data?.book?.publication;
+        if (!viewer || !saved || checkingMenu || document.hidden || page.hidden || detail.hidden ||
+                (linked.hidden && menu.hidden)) return;
+        checkingMenu=true;
+        try {
+            const fresh=await ActiveMenus.watch(saved.book);
+            if (saved===data?.book?.publication && publicationKey(fresh)!==publicationKey(saved)) updateRestaurantMenu();
+        } catch { /* Keep the current selection visible while offline. */ }
+        finally { checkingMenu=false; }
+    }
+    document.addEventListener("visibilitychange",recheckMenu);
+    window.setInterval(recheckMenu,60000);
+    window.addEventListener("active-menu-change",({detail:event})=>{
+        if (event.book && current && current.id!==event.book) {
+            books=libraryRequest=insightBooks=null;
+            return;
+        }
+        updateRestaurantMenu();
+    });
     const banner = find(".cb-banner");
     let recommendations;
 
@@ -918,6 +954,8 @@
         const price = item.querySelector(".cb-dish-price");
         if (row.inferred) price.before(element("small", "AI inferred", "cb-inferred"));
         if (row.aiImage) price.before(element("small", "AI image", "cb-inferred"));
+        if (row.spicy) price.before(element("small","Spicy","cb-inferred"));
+        for (const tag of row.dietary || []) price.before(element("small",tag,"cb-inferred"));
         if (row.description) price.before(element("p", row.description));
         if (row.price) price.append(element("strong", row.price));
         if (row.orderUrl) price.append(externalLink("Order online ↗", row.orderUrl));
@@ -1010,6 +1048,7 @@
 
         menu.append(find("#cbMenu").content.cloneNode(true));
         const links = menu.querySelector(".cb-menu-links");
+        if (data.book.publication && viewer) links.before(ActiveMenus.bar(data.book.publication,data.book.menuName));
         if (data.menuRows && !data.links.length) links.append(element("strong", data.book.menuName));
         for (const link of data.links) links.append(externalLink(link.name, link.url));
         links.append(externalLink("AI Restaurant Menu Studio", "/cookbooks/" + encodeURIComponent(current.id) + "/menu-builder"));
@@ -1182,7 +1221,8 @@
         find(".cb-recipes").hidden = view !== "recipes";
         menu.hidden = !showMenu;
         linked.hidden = !showLinked;
-        find(".cb-tabs").hidden = !current.menu && !showLinked;
+        const managed = current.publication?.previous || current.publication?.scheduled;
+        find(".cb-tabs").hidden = !current.menu && !showLinked && !(canLink && managed && current.linkedMenuCount);
         find('[data-cb="menu"]').hidden = !current.menu;
         find('[data-cb="linked"]').hidden = !canLink;
         find(".cb-select").hidden = showLinked;
@@ -1245,6 +1285,8 @@
         // The detail response owns menu availability, including after a picker change.
         Object.assign(current, data.book);
         current.menu = !current.system && data.book.menu === true;
+        cancelSwitch?.();
+        cancelSwitch = ActiveMenus.timer(data.book.publication?.scheduled?.at,updateRestaurantMenu);
         renderDetailHeader();
         browser.setCards(data.cards, !!data.complete);
         if (!data.complete) {

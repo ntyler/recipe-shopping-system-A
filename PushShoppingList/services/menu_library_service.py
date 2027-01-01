@@ -118,6 +118,9 @@ def set_menu_link(cookbook_id, key, linked):
         sources = _library_sources(load_menu_store(), books)
         if key not in sources:
             raise ValueError("This menu is unavailable. Refresh and choose another menu.")
+        if not linked:
+            from .active_menu_service import guard
+            guard(book, {key})
         overrides = book.setdefault("linked_menu_overrides", {})
         if overrides.get(key) is not linked:
             overrides[key] = linked
@@ -154,8 +157,10 @@ def delete_saved_menu(menu_id, revision):
 
         catalog = cookbooks.load_cookbooks()
         updated = []
+        from .active_menu_service import guard
         for book in catalog["cookbooks"]:
             changes = dict(book)
+            guard(book, selections)
             if book.get("menu_link") in selections:
                 changes.pop("menu_link")
             links = dict(book.get("linked_menu_overrides", {}))
@@ -190,6 +195,8 @@ def library_projection(cookbook_id=None, *, available=False):
         _linkable_book(books, cookbook_id)
     sources = _library_sources(store, books)
     associations = _associations(sources, books)
+    from .active_menu_service import card_states
+    states = {} if available else card_states(books.values(),store)
     restaurants = {r["id"]: r for r in store["restaurants"] if r.get("id")}
     logs = defaultdict(list)
     for log in store["pdf_logs"]:
@@ -262,6 +269,7 @@ def library_projection(cookbook_id=None, *, available=False):
             edit = url_for("menu_bp.menu_edit_route", menu_id=mid)
         cards.append({
             "id": key, "books": list(members.values()),
+            "activations": states.get(key, []),
             "restaurantId": menu.get("restaurant_id") or "",
             "cookbookId": menu.get("cookbook_id") or "",
             "versionName": version_name, "design": design,

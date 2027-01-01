@@ -1958,6 +1958,9 @@ def normalize_cookbooks_payload(payload, *, choices_only=False, card_only=False)
                          if isinstance(key, str) and key.startswith(("menu:", "cookbook:")) and isinstance(value, bool)}
                 if links:
                     normalized_cookbook["linked_menu_overrides"] = links
+            if isinstance(cookbook.get("menu_activation"), dict):
+                from .active_menu_service import normalize as normalize_activation
+                normalize_activation(normalized_cookbook, cookbook["menu_activation"])
             if isinstance(cookbook.get("restaurant_id"), str) and cookbook["restaurant_id"].strip():
                 normalized_cookbook["restaurant_id"] = cookbook["restaurant_id"].strip()
             # Existing linked cookbooks inherit by default. Keep an opt-out across link changes.

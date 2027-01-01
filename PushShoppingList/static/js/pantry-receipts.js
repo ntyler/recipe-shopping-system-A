@@ -70,11 +70,23 @@
         const title = node("h3", match.warning);
         title.id = "pr-duplicate-title";
         title.tabIndex = -1;
+        const continuation = match.kind === "continuation";
         const count = match.added_count;
         const message = count ? count + (count === 1 ? " item was previously added" : " items were previously added")
             + " to your Pantry." : "This purchase is already in your history.";
-        panel.append(title, node("p", message + " Nothing has been added again."));
-        if (match.kind === "photo") {
+        panel.append(title);
+        if (continuation) {
+            const where = match.prepend ? "before" : "after";
+            panel.append(node("p", match.matching_lines + " product lines overlap. This photo appears to come " +
+                where + " your earlier photos. Combine them to review one receipt and check the repeated lines."),
+                node("p", "Nothing has been added to Pantry. The original review deadline stays the same."));
+        } else {
+            panel.append(node("p", message + " Nothing has been added again."));
+        }
+        if (match.kind === "fragment") {
+            panel.append(node("p", match.matching_lines + " product lines match in order by price and name or barcode. " +
+                "This photo may show only part of the same receipt."));
+        } else if (match.kind === "photo") {
             panel.append(node("p", "At least one photo belongs to this earlier purchase."));
         } else if (match.kind === "possible") {
             panel.append(node("p", "The store, date and total match. " +
@@ -103,14 +115,21 @@
             }
             comparison.append(card);
         }
-        details("Saved receipt", match.saved);
+        details(continuation ? "Unfinished receipt" : "Saved receipt", match.saved);
         if (match.kind !== "exact") details("New upload", match.incoming);
         const actions = node("div", "", "pr-buttons");
-        actions.append(link("View existing purchase", "/purchase-history?purchase=" + encodeURIComponent(match.purchase)));
-        if (match.original_id) actions.append(link("View saved receipt", "/pantry/receipts/" +
-            encodeURIComponent(match.original_id) + "/file"));
-        actions.append(btn("Cancel", cancel, "pw-primary"), btn("Import anyway", proceed));
-        panel.append(comparison, node("p", "You can review the items first. Confirming them will increase Pantry quantities again."), actions);
+        panel.append(comparison);
+        if (continuation) {
+            actions.append(btn("Cancel", cancel), btn("Keep separate", () => proceed("separate")),
+                btn("Combine photos", () => proceed("combine"), "pw-primary"));
+        } else {
+            actions.append(link("View existing purchase", "/purchase-history?purchase=" + encodeURIComponent(match.purchase)));
+            if (match.original_id) actions.append(link("View saved receipt", "/pantry/receipts/" +
+                encodeURIComponent(match.original_id) + "/file"));
+            actions.append(btn("Cancel", cancel, "pw-primary"), btn("Import anyway", proceed));
+            panel.append(node("p", "You can review the items first. Confirming them will increase Pantry quantities again."));
+        }
+        panel.append(actions);
         requestAnimationFrame(() => {
             panel.closest('[role="tabpanel"]')?.scrollTo(0, 0);
             title.focus({preventScroll:true});
@@ -274,8 +293,13 @@
                 form.hidden = true;
                 markDirty(false);
                 body.querySelector("#pr-upload .pr-duplicate")?.remove();
-                form.after(duplicatePanel(ctx, match, ctx.close, () => {
-                    values.set("review_confirmation", match.confirmation);
+                form.after(duplicatePanel(ctx, match, ctx.close, choice => {
+                    if (match.kind === "continuation") {
+                        values.set("photo_choice", choice + "-" + match.confirmation);
+                        values.delete("review_confirmation");
+                    } else {
+                        values.set("review_confirmation", match.confirmation);
+                    }
                     submit(form.getAttribute("action"), values, processed, compare);
                 }));
             };

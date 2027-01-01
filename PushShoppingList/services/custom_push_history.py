@@ -263,29 +263,35 @@ def exhausted_deliveries(user_id, *, email_before=None):
         return db.execute(sql).fetchall()
 
 
-def reschedule_failure_emails(user_id, previous, delays):
-    """Move pending retries relative to the last send. Never requeue a finished alert."""
+def reschedule_alert_retries(user_id, previous, delays, *, push=False):
+    """Move pending retries relative to the last automatic send. Never requeue a finished alert."""
     if not (user_data_root(user_id) / "custom-push-history.sqlite3").is_file():
         return
     try:
         with _store(user_id) as db:
             db.execute("BEGIN IMMEDIATE")
-            pending = db.execute("""
-                SELECT id, email_tries, email_due FROM attempts
-                WHERE email_due IS NOT NULL AND email_tries > 0
-            """).fetchall()
-            for row in pending:
-                index = row["email_tries"] - 1
+            if push:
+                pending = db.execute("""
+                    SELECT email_id, tries, due FROM email_failure_pushes WHERE due IS NOT NULL AND tries > 0
+                """).fetchall()
+                update = "UPDATE email_failure_pushes SET due = ? WHERE email_id = ?"
+            else:
+                pending = db.execute("""
+                    SELECT id, email_tries, email_due FROM attempts WHERE email_due IS NOT NULL AND email_tries > 0
+                """).fetchall()
+                update = "UPDATE attempts SET email_due = ? WHERE id = ?"
+            for row_id, tries, deadline in pending:
+                index = tries - 1
                 due = None
                 if index < len(delays):
                     # The stored deadline already includes the old interval.
-                    old_due = datetime.fromisoformat(row["email_due"])
+                    old_due = datetime.fromisoformat(deadline)
                     offset = delays[index] - previous[index] if index < len(previous) else 0
                     due = (old_due + timedelta(minutes=offset)).isoformat()
-                db.execute("UPDATE attempts SET email_due = ? WHERE id = ?", (due, row["id"]))
+                db.execute(update, (due, row_id))
     except (OSError, sqlite3.Error):
         # The worker also checks the current limit before claiming a queued send.
-        log.warning("Could not adjust pending email retries.")
+        log.warning("Could not adjust pending %s retries.", "push" if push else "email")
 
 
 def claim_failure_email(user_id, failure, now, delays):
@@ -390,14 +396,11 @@ def email_push_outcome(user_id, row_id, *, resend=None):
             _write(user_id, """
                 UPDATE email_push_attempts SET status = ?, reason = ?, completed_at = ? WHERE id = ?
             """, (status, reason, datetime.now(timezone.utc).isoformat(), row_id))
-            if resend and status == "failed" and resend["next_retry_at"]:
-                # Restore the existing deadline only on a definite failure. A settings
-                # change may have deleted the queue row while the network call ran.
+            if resend and status != "failed":
                 _write(user_id, """
-                    UPDATE email_failure_pushes SET due = ?
+                    UPDATE email_failure_pushes SET due = NULL
                     WHERE email_id = (SELECT email_id FROM email_push_attempts WHERE id = ?)
-                      AND due IS NULL AND tries = ?
-                """, (resend["next_retry_at"], row_id, resend["retry_number"] + 1))
+                """, (row_id,))
 
 
 def cancel_email_failure_pushes(user_id):
@@ -417,6 +420,8 @@ def due_email_failure_pushes(user_id, now):
             JOIN attempts p ON p.id = e.push_id
             WHERE q.due <= ? AND e.status = 'failed'
               AND NOT EXISTS (SELECT 1 FROM email_attempts newer WHERE newer.push_id = e.push_id AND newer.id > e.id)
+              AND NOT EXISTS (SELECT 1 FROM email_push_attempts manual WHERE manual.email_id = q.email_id
+                              AND manual.resend_of IS NOT NULL AND manual.status != 'failed')
         """, (now.astimezone(timezone.utc).isoformat(),)).fetchall()
 
 
@@ -545,10 +550,8 @@ def claim_email_push_resend(user_id, source):
         """, (datetime.now(timezone.utc).isoformat(), source["id"]))
         if not result.rowcount:
             raise AlreadyHandled("This push was already handled. Refresh history.")
-        db.execute("""
-            UPDATE email_failure_pushes SET due = NULL
-            WHERE email_id = (SELECT email_id FROM email_push_attempts WHERE id = ?)
-        """, (source["id"],))
+        # The unconfirmed child blocks automatic delivery, including after a crash.
+        # Keep its deadline editable so a rejected resend respects concurrent policy changes.
         return result.lastrowid
 
 

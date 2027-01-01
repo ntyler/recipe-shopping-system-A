@@ -59,11 +59,11 @@ const {cookie,previewFiles}=JSON.parse(fs.readFileSync(0,'utf8'));
             if (output) await tab.screenshot({path:path.join(output,engine+'-original-'+name+'.png')});
             return {tab,viewer};
         };
-        const checkSynced=async ({viewer},row)=>{
+        const checkSynced=async ({viewer},row,count=1)=>{
             const id=await row.getAttribute('data-purchase');
             const mark=viewer.locator('[data-receipt-item="'+id+'"] mark');
             await mark.waitFor({timeout:10000});
-            assert.equal(await viewer.locator('.ph-paper mark').count(),1);
+            assert.equal(await viewer.locator('.ph-paper mark').count(),count);
             assert.ok(await mark.evaluate(el=>{
                 const box=el.closest('.ph-paper').getBoundingClientRect(), rect=el.getBoundingClientRect();
                 return rect.top>=Math.max(0,box.top) && rect.bottom<=Math.min(innerHeight,box.bottom);
@@ -197,7 +197,7 @@ const {cookie,previewFiles}=JSON.parse(fs.readFileSync(0,'utf8'));
             // A grouped selection jumps to the first match and survives page changes.
             await mode('frequent');
             await historyPage.locator('.ph-repeat').filter({hasText:'Green beans'}).click();
-            const checkBeans=async (number,count)=>{
+            const checkBeans=async (number,count,focusIndex=0)=>{
                 const marks=pdf.viewer.locator('[data-receipt-page="'+number+'"] mark');
                 await marks.first().waitFor({timeout:10000});
                 assert.equal(await pdf.viewer.locator('mark').count(),count);
@@ -205,7 +205,7 @@ const {cookie,previewFiles}=JSON.parse(fs.readFileSync(0,'utf8'));
                 assert.ok((await pdf.viewer.locator('.ph-original-hint').innerText()).includes('3 matches ('+count+' on this page)'));
                 const link=await pdf.viewer.getByRole('link',{name:'View trip'}).getAttribute('href');
                 assert.equal(new URL(link,base).searchParams.get('line'),
-                    await marks.first().evaluate(el=>el.parentElement.dataset.receiptItem));
+                    await marks.nth(focusIndex).evaluate(el=>el.parentElement.dataset.receiptItem));
             };
             await checkBeans(1,1);
             await pdf.viewer.getByRole('button',{name:'Next receipt page'}).click();
@@ -252,6 +252,22 @@ const {cookie,previewFiles}=JSON.parse(fs.readFileSync(0,'utf8'));
             await beansLine.click();
             await checkBreakdown(beansLine,'Produce');
             assert.match(await storeMatch.innerText(),/Jun 3, 2026/);
+            // The last bean on June 1 is on page two. Keep the June 3 receipt untouched.
+            const beans=category('Produce').getByRole('button',{name:/Green beans/}).filter({hasText:'Jun 1, 2026'});
+            assert.equal(await beans.count(),3);
+            const selectedBean=await beans.last().getAttribute('data-line');
+            await beans.last().press('Enter');
+            await receiptMark.waitFor();
+            assert.equal(await highlighted.getAttribute('data-purchase'),selectedBean);
+            assert.equal(await receiptMark.count(),1);
+            await checkBeans(2,2,1);
+            assert.equal(await pdf.viewer.locator('mark').last().evaluate(el=>el.parentElement.dataset.receiptItem),selectedBean);
+            assert.match(await pdf.viewer.locator('.ph-original-hint').innerText(),/Spending/);
+            assert.match(await textReceipt.viewer.locator('.ph-original-hint').innerText(),/highlighted in Spending/);
+            if (output) await pdf.tab.screenshot({path:path.join(output,engine+'-category-all-pdf.png')});
+            await pdf.viewer.getByRole('button',{name:'Previous receipt page'}).click();
+            await checkBeans(1,1);
+            await mode('spending');
             await textReceipt.tab.close();
             assert.match(await pdf.viewer.locator('.ph-paper img').getAttribute('src'),/page=1$/);
             const grapeEntry=category('Produce').getByRole('button',{name:/Red grapes/});
@@ -460,9 +476,10 @@ const {cookie,previewFiles}=JSON.parse(fs.readFileSync(0,'utf8'));
         assert.equal(await field('currency').inputValue(),'USD');
         assert.equal(await field('store').inputValue(),'');
         await tuna.last().click();
-        await checkSynced(canned,rows.last());
+        await checkSynced(canned,rows.last(),12);
         assert.ok(await canned.viewer.locator('.ph-paper').evaluate(el=>el.scrollTop>0));
-        await canned.tab.close();
+        assert.match(await canned.viewer.locator('.ph-original-hint').innerText(),/Spending.*12 matches/);
+        if (output) await canned.tab.screenshot({path:path.join(output,engine+'-category-all-text.png')});
         assert.equal(await highlighted.count(),1);
         assert.equal(await highlighted.getAttribute('data-purchase'),await rows.last().getAttribute('data-purchase'));
         assert.ok(await highlighted.evaluate(inView));
@@ -471,6 +488,9 @@ const {cookie,previewFiles}=JSON.parse(fs.readFileSync(0,'utf8'));
         assert.ok(await receiptMark.evaluate(receiptInView));
         await snap('category-repeat');
         await rows.nth(9).click();
+        await cans.last().locator('mark').waitFor({state:'hidden'});
+        await checkSynced(canned,rows.nth(9));
+        await canned.tab.close();
         assert.equal(await occurrence(),9);
         assert.ok(await receiptMark.evaluate(receiptInView));
         assert.ok(await highlighted.evaluate(inView));

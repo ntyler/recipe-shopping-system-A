@@ -871,15 +871,20 @@
                             Email history
                         </button>
                     </div>
-                    {% set retry = current_user.summary_failure_email_retry %}
-                    <fieldset class="email-retries" aria-labelledby="emailRetryHeading"
-                              aria-describedby="emailRetryPreview" data-email-retry-steps="{{ current_user.summary_email_retry_steps | join(',') }}">
+                    {% macro alert_retry_controls(setting, push=false) %}
+                    {% set retry = current_user[setting] %}
+                    {% set prefix = "email-push" if push else "email" %}
+                    {% set control_id = "emailPushRetry" if push else "emailRetry" %}
+                    <fieldset class="alert-retries {{ prefix }}-retries" data-retry-setting="{{ setting }}"
+                              aria-labelledby="{{ control_id }}Heading" aria-describedby="{{ control_id }}Preview"
+                              data-retry-steps="{{ current_user.summary_email_retry_steps | join(',') }}">
                         <div>
-                            <h4 id="emailRetryHeading">Automatic email retries</h4>
-                            <p id="emailRetryPreview" aria-live="polite"></p>
+                            <h4 id="{{ control_id }}Heading">Automatic {{ "push" if push else "email" }} retries</h4>
+                            <p id="{{ control_id }}Preview" aria-live="polite"></p>
+                            {% if push %}<span data-push-retry-status role="status" hidden></span>{% endif %}
                         </div>
                         <label>Retries
-                            <select data-email-retry-count data-saved="{{ retry.count }}">
+                            <select data-{{ prefix }}-retry-count data-saved="{{ retry.count }}">
                                 {% for count in range((current_user.summary_email_retry_steps | length) + 1) %}
                                 <option value="{{ count }}" {% if retry.count == count %}selected{% endif %}>
                                     {% if not count %}Off{% elif count == 1 %}1 retry{% else %}{{ count }} retries{% endif %}
@@ -888,7 +893,7 @@
                             </select>
                         </label>
                         <label>Wait time
-                            <select data-email-retry-minutes data-saved="{{ retry.minutes }}" {% if not retry.count %}disabled{% endif %}>
+                            <select data-{{ prefix }}-retry-minutes data-saved="{{ retry.minutes }}" {% if not retry.count %}disabled{% endif %}>
                                 <option value="increasing" {% if retry.minutes == "increasing" %}selected{% endif %}>Increasing</option>
                                 {% for minutes in current_user.summary_email_retry_minutes %}
                                 <option value="{{ minutes }}" {% if retry.minutes == minutes %}selected{% endif %}>
@@ -898,6 +903,8 @@
                             </select>
                         </label>
                     </fieldset>
+                    {% endmacro %}
+                    {{ alert_retry_controls("summary_failure_email_retry") }}
                     <div class="summary-email-phone">
                         <div>
                             <label>
@@ -936,6 +943,7 @@
                             </button>
                         </div>
                     </div>
+                    {{ alert_retry_controls("summary_email_failure_push_retry", push=true) }}
                     <div class="summary-email-result" data-phone-test-result hidden>
                         <p role="status"></p>
                         <details hidden>

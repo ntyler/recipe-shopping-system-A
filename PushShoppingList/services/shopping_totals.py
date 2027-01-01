@@ -629,12 +629,28 @@ _COUNT_ALIASES = {
 }
 
 
-def count_alias(name):
-    return _COUNT_ALIASES.get(identity(name))
+# A generic recipe line can share a purchase with the more specific product.
+# Only apply these choices to the shopping projection, never to recipe identity.
+_PURCHASE_FORMS = {
+    ("large egg", "each"): (("egg", "eggs", "large egg", "large eggs"),
+                            {"large", "beaten", "hard boiled", "hard boiled and quartered",
+                             "hard boiled and peeled", "hard boiled and halved"}),
+    ("black olives", "each"): (("olive", "olives", "black olive", "black olives"),
+                               {"pitted", "pitted and halved", "halved", "sliced"}),
+    ("corn kernels", "cup"): (("corn", "corn kernel", "corn kernels"), {"fresh"}),
+    ("granulated sugar", "cup"): (("sugar", "granulated sugar"), {"granulated", "divided"}),
+    ("whole milk", "cup"): (("milk", "whole milk"), {"whole", "divided", "divided whole", "whole divided"}),
+    ("ground cumin", "tablespoon"): (("cumin", "ground cumin"), {"ground"}),
+}
+_PURCHASE_ALIASES = {name: alias for alias, (names, _) in _PURCHASE_FORMS.items() for name in names}
+
+
+def purchase_alias(name):
+    return _PURCHASE_ALIASES.get(key(name)) or _COUNT_ALIASES.get(identity(name))
 
 
 def _alias_amount(row, alias):
-    """Require whole produce counts. Never convert bunches, packages or cut volumes."""
+    """Validate every contribution before allowing a shared shopping product."""
     _, unit = alias
     amount = Fraction()
     for src in row.get("sources", []):
@@ -642,15 +658,36 @@ def _alias_amount(row, alias):
             return None
         ingredient = key(src.get("ingredient") or row["name"])
         prep = key(src.get("preparation"))
+        pair = _parse(src.get("requirement") or src.get("quantity") or "", ingredient)
+        if not pair or pair[0] <= 0:
+            return None
+        if alias in _PURCHASE_FORMS:
+            # A plan's live demand is keyed by its original product. Never
+            # change that key, or reinterpret an explicit manual addition.
+            if (not src.get("url") or src.get("plan_ref") or src.get("addition") or
+                    purchase_alias(ingredient) != alias or src.get("missing")):
+                return None
+            form = " ".join(re.findall(r"[^\W_]+", prep.replace("-", " ")))
+            if form and form not in _PURCHASE_FORMS[alias][1]:
+                return None
+            if unit != "each":
+                family, scale = _UNITS.get(pair[1], (None, None))
+                if family != 0:
+                    return None
+                amount += pair[0] * scale / _UNITS[unit][1]
+                continue
+            if pair[1] not in ("", "each") or pair[0].denominator != 1:
+                return None
+            amount += pair[0]
+            continue
         if unit == "each":
             if ingredient not in ("plantain", "plantains", "ripe plantain", "ripe plantains"):
                 return None
             if _shopping_form("ripe plantain", "each", prep) not in ("", "ripe"):
                 return None
-        elif count_alias(ingredient) != alias or _shopping_form("green onion", "each", prep):
+        elif purchase_alias(ingredient) != alias or _shopping_form("green onion", "each", prep):
             return None
-        pair = _parse(src.get("requirement") or src.get("quantity") or "", ingredient)
-        if not pair or pair[0] <= 0 or pair[1] not in ("", "each", unit):
+        if pair[1] not in ("", "each", unit):
             return None
         amount += pair[0]
     return amount or None
@@ -660,9 +697,13 @@ def _alias_totals(combined, entries, alias):
     _, unit = alias
     amount = sum(_alias_amount(r, alias) for _, r, _ in entries)
     shown = _compact(_format(unit, amount, [unit]))
+    explanation = "Combined matching produce counts. Each recipe is counted once per ingredient."
+    if alias in _PURCHASE_FORMS:
+        labels = " + ".join(f"{r['primary']['display']} {r['name']}" for _, r, _ in entries)
+        explanation = f"{labels}. Assumes {alias[0]} can cover both uses. Original recipe amounts are unchanged."
     combined.update(amount=shown, totals=[shown], sources=[],
                     primary=dict(status="exact", display=shown, measurement=dict(amount=str(amount), unit=unit),
-                                 explanation="Combined matching produce counts. Each recipe is counted once per ingredient."))
+                                 explanation=explanation))
     for _, row, _ in entries:
         for i, source in enumerate(row["sources"]):
             detail = dict(source)
@@ -678,7 +719,7 @@ def purchase_groups(rows, inputs=None, state=None):
     On hydration use the same exact conversion buckets as ordinary totals.
     """
     targets = {identity(r["display_name"]) for r in rows if r.get("extra_number")}
-    aliases = [count_alias(r["name"]) for r in rows]
+    aliases = [purchase_alias(r["name"]) for r in rows]
     repeated = {a for a in set(aliases) if a and aliases.count(a) > 1}
     if not targets and not repeated:
         return []
@@ -698,7 +739,9 @@ def purchase_groups(rows, inputs=None, state=None):
         # Never pool a different store, product, package, or explicit shopping variant.
         choices = tuple(key(native.get(k) or row.get(k)) for k in
                         ("store", "brand", "variant", "size", "package_size", "sku"))
-        if alias and (count_alias(purchase) != alias or row.get("manual_added") or row.get("extra_number")):
+        if alias and (purchase_alias(purchase) != alias or row.get("manual_added") or row.get("extra_number")):
+            continue
+        if alias in _PURCHASE_FORMS and (row.get("ids") or any(choices[1:])):
             continue
         sources, buckets = [], []
         if inputs is not None:

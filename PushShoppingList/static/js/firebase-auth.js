@@ -442,7 +442,8 @@ function setPushNotificationsStatus(message, type = "success", inline = false) {
     const general = document.querySelector("[data-push-notifications-status]");
     const reminder = document.querySelector("[data-keep-timing-status]");
     const email = document.querySelector("[data-summary-email-status]");
-    const status = inline === "email" ? email : inline ? reminder : general;
+    const pushRetry = document.querySelector("[data-push-retry-status]");
+    const status = inline === "push-retry" ? pushRetry : inline === "email" ? email : inline ? reminder : general;
 
     if (!status) {
         return;
@@ -451,6 +452,7 @@ function setPushNotificationsStatus(message, type = "success", inline = false) {
     if (general) general.hidden = true;
     if (reminder) reminder.hidden = true;
     if (email) email.hidden = true;
+    if (pushRetry) pushRetry.hidden = true;
     status.textContent = message || "";
     status.classList.toggle("success", type === "success");
     status.classList.toggle("error", type === "error");
@@ -477,7 +479,9 @@ function setPushNotificationsBusy(panel, busy, allowPreferenceChanges = false) {
     });
     panel.querySelector(".notification-preferences").disabled = busy && !allowPreferenceChanges;
     panel.querySelector("[data-keep-reminder-hours]").disabled = busy && !allowPreferenceChanges;
-    panel.querySelector(".email-retries").disabled = busy && !allowPreferenceChanges;
+    for (const group of panel.querySelectorAll(".alert-retries")) {
+        group.disabled = busy && !allowPreferenceChanges;
+    }
     for (const input of panel.querySelectorAll(".notification-account [data-notification-preference]")) {
         input.disabled = busy && !allowPreferenceChanges;
     }
@@ -569,25 +573,26 @@ async function checkLocalSubscription(panel) {
     updateBrowserPermission(panel);
 }
 
-function emailRetrySettings(panel, saved) {
-    const group = panel.querySelector(".email-retries");
-    const count = group.querySelector("[data-email-retry-count]");
-    const interval = group.querySelector("[data-email-retry-minutes]");
+function alertRetrySettings(group, saved) {
+    const push = group.dataset.retrySetting === "summary_email_failure_push_retry";
+    const [count, interval] = group.querySelectorAll("select");
     if (saved) {
         count.value = count.dataset.saved = String(saved.count);
         interval.value = interval.dataset.saved = String(saved.minutes);
     }
     const retries = Number(count.value);
     interval.disabled = retries === 0;
-    const preview = group.querySelector("#emailRetryPreview");
+    const preview = group.querySelector("p");
+    const condition = push ? "For temporary push failures, " : "If the alert email fails, ";
     if (!retries) {
-        preview.textContent = "Send each alert email once. You can still resend it from Email history.";
+        preview.textContent = push ? "Send each phone alert once. You can still resend it from Push history."
+            : "Send each alert email once. You can still resend it from Email history.";
     } else if (interval.value === "increasing") {
-        const waits = group.dataset.emailRetrySteps.split(",").slice(0, retries)
+        const waits = group.dataset.retrySteps.split(",").slice(0, retries)
             .map(minutes => minutes < 60 ? minutes + " min" : minutes / 60 + " hr");
-        preview.textContent = "If the alert email fails, retry after " + waits.join(", then ") + ".";
+        preview.textContent = condition + "retry after " + waits.join(", then ") + ".";
     } else {
-        preview.textContent = "If the alert email fails, wait " + interval.selectedOptions[0].textContent.trim()
+        preview.textContent = condition + "wait " + interval.selectedOptions[0].textContent.trim()
             + " before " + (retries === 1 ? "retrying once." : "each retry.");
     }
     if (count.value !== count.dataset.saved || interval.value !== interval.dataset.saved) {
@@ -608,7 +613,9 @@ function applyNotificationSettingsUser(panel, user) {
     updatePushNotificationDevices(panel, user.notification_devices || []);
 
     const preferences = user.notification_preferences || {};
-    emailRetrySettings(panel, user.summary_failure_email_retry);
+    for (const group of panel.querySelectorAll(".alert-retries")) {
+        alertRetrySettings(group, user[group.dataset.retrySetting]);
+    }
     const timing = panel.querySelector("[data-keep-reminder-hours]");
     if (user.pantry_keep_reminder_hours != null) {
         timing.value = timing.dataset.saved = String(user.pantry_keep_reminder_hours);
@@ -828,7 +835,9 @@ async function saveNotificationSettings(panel, enabled = null, options = {}) {
     const body = {};
     const timing = panel.querySelector("[data-keep-reminder-hours]");
     if (timing.value !== timing.dataset.saved) body.pantry_keep_reminder_hours = Number(timing.value);
-    body.summary_failure_email_retry = emailRetrySettings(panel);
+    for (const group of panel.querySelectorAll(".alert-retries")) {
+        body[group.dataset.retrySetting] = alertRetrySettings(group);
+    }
     if (options.custom) body.custom_summary = options.custom;
     if (Object.keys(preferences).length) body.preferences = preferences;
     for (const summary of spendingSummaries) body[summary.key] = summary.changes();
@@ -852,7 +861,8 @@ async function saveNotificationSettings(panel, enabled = null, options = {}) {
     setPushNotificationsBusy(panel, true);
     const emailChanged = preferences.summary_failure_email !== undefined
         || preferences.summary_email_failure_push !== undefined || body.summary_failure_email_retry;
-    const inline = emailChanged ? "email" : body.pantry_keep_reminder_hours !== undefined;
+    const inline = body.summary_email_failure_push_retry ? "push-retry" :
+        emailChanged ? "email" : body.pantry_keep_reminder_hours !== undefined;
     if (inline) setPushNotificationsStatus("Saving…", "pending", inline);
     else setPushNotificationsStatus(options.statusMessage || "Saving notification settings...", "pending");
 
@@ -871,8 +881,10 @@ async function saveNotificationSettings(panel, enabled = null, options = {}) {
         return result;
     } catch (error) {
         timing.value = timing.dataset.saved;
-        for (const input of panel.querySelectorAll(".email-retries select")) input.value = input.dataset.saved;
-        emailRetrySettings(panel);
+        for (const group of panel.querySelectorAll(".alert-retries")) {
+            for (const input of group.querySelectorAll("select")) input.value = input.dataset.saved;
+            alertRetrySettings(group);
+        }
         panel.querySelectorAll("[data-notification-preference]").forEach(input => {
             input.checked = input.defaultChecked;
         });
@@ -1195,7 +1207,7 @@ function bindPushNotificationsPanel() {
     spendingSummaries = Array.from(panel.querySelectorAll("[data-spending-cadence]"), bindSpendingSummary);
     customSpending = bindCustomSpending(panel, notificationAccountRequest, saveNotificationSettings);
     bindPhoneSetup(panel);
-    emailRetrySettings(panel);
+    for (const group of panel.querySelectorAll(".alert-retries")) alertRetrySettings(group);
     bindSummaryAlertTest(panel, "email");
     bindSummaryAlertTest(panel, "push");
     bindSummaryEmailHistory(panel, notificationAccountRequest);
@@ -1296,9 +1308,10 @@ function bindPushNotificationsPanel() {
     document.addEventListener("visibilitychange", () => {
         if (document.hidden) flushPreferences();
     });
-    panel.querySelectorAll("[data-notification-preference], [data-keep-reminder-hours], .summary-schedule select, .email-retries select").forEach(input => {
+    panel.querySelectorAll("[data-notification-preference], [data-keep-reminder-hours], .summary-schedule select, .alert-retries select").forEach(input => {
         input.addEventListener("change", () => {
-            if (input.closest(".email-retries")) emailRetrySettings(panel);
+            const group = input.closest(".alert-retries");
+            if (group) alertRetrySettings(group);
             window.clearTimeout(preferenceSaveTimer);
             setPushNotificationsBusy(panel, true, true);
             preferenceSaveTimer = window.setTimeout(flushPreferences, 250);

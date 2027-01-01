@@ -291,9 +291,11 @@ def test_expired_and_shared_stock(stocked):
                         items=[dict(name="egg",quantity="5 each")]) for i in range(2)]
         rows=[next(balance.planned_rows(s)) for s in sources]+[group("egg","4 each"),group("oil","1 cup")]
         balance.reconcile(rows,"current",inventory=dict(items=lots),sources=sources)
-        assert [r["pantry"]["amount"] for r in rows]==["0","0","2",""]
-        assert rows[-1]["pantry"]["filters"]==["all","in","check"]
-        assert "Past-date" in rows[-1]["pantry"]["reason"]
+        assert [r["pantry"]["amount"] for r in rows]==["0","0","2","1"]
+        assert rows[-1]["pantry"]["filters"]==["all","in","buy","missing"]
+        assert rows[-1]["pantry"]["buy"]=="1 cup"
+        assert not rows[-1]["pantry"]["usable"]
+        assert "Past-date" in rows[-1]["pantry"]["excluded"]
 
 
 def test_confirm_before_using_reserved_stock(stocked):

@@ -179,18 +179,17 @@ def _checkout_group(info, facts):
                 transaction_id=facts.get("transaction_id"), lines=facts.get("items", []))
 
 
+def priced_product(row):
+    name = _name(row).replace(" ", "")
+    # Only fold digits embedded in words, preserving product and size numbers.
+    name = re.sub(r"(?<=[a-z])0(?=[a-z])", "o", name)
+    name = re.sub(r"(?<=[a-z])1(?=[a-z])", "i", name)
+    price = _cents(row.get("purchase_price"))
+    return (name, price) if name and price else None
+
+
 def _priced_products(rows):
-    """OCR can split words, confuse letters with digits or miss a quantity."""
-    products = Counter()
-    for row in rows:
-        name = _name(row).replace(" ", "")
-        # Only fold digits embedded in words, preserving product and size numbers.
-        name = re.sub(r"(?<=[a-z])0(?=[a-z])", "o", name)
-        name = re.sub(r"(?<=[a-z])1(?=[a-z])", "i", name)
-        price = _cents(row.get("purchase_price"))
-        if name and price:
-            products[name, price] += 1
-    return products
+    return Counter(product for row in rows if (product := priced_product(row)))
 
 
 def _possible_overlap(left, right):
@@ -319,6 +318,7 @@ def _comparison(record):
 
 def duplicate_import(record, *, records=None, inventory=None, corrections=None, preview=False):
     """Check this workspace's completed imports, independent of the remaining stock."""
+    from . import receipt_fragments as fragments
     from .shopping_workspace import key
 
     rid = record.get("receipt_id")
@@ -348,12 +348,18 @@ def duplicate_import(record, *, records=None, inventory=None, corrections=None, 
         if not count and not (completed and other.get("added_count") is None):
             continue
         prior = pantry.receipt_summary(other)
-        match = _match_import(info, facts, prior, _import_evidence(other), corrections)
+        previous = _import_evidence(other)
+        match = _match_import(info, facts, prior, previous, corrections)
+        if not match and (fragments.is_photo(record) or fragments.is_photo(other)):
+            # A crop may contain neither the merchant nor the date or total.
+            partial = fragments.overlap(prior, previous, info, facts)
+            if partial:
+                match = "fragment", partial[0]
         if not match:
             continue
         # Prefer a confirmed match, then the closest basket and its visible original.
         kind, overlap = match
-        priority = (("exact", "checkout", "photo", "possible").index(kind), -overlap,
+        priority = (("exact", "checkout", "photo", "possible", "fragment").index(kind), -overlap,
                     not completed, bool(other.get("linked_purchase_group")))
         matches.append((priority, group, prior, count, kind, overlap))
     if not matches:
@@ -386,18 +392,17 @@ class UploadMatch(Exception):
         self.duplicate = duplicate
 
 
-def check_upload(history, record, review_token):
+def check_upload(history, record, review_token, photo_choice=""):
     """Run under the account receipt lock before storing any new original or draft."""
-    from . import receipt_storage as storage
+    from . import receipt_storage as storage, receipt_fragments, receipt_photos
 
     records = history["receipts"]
     hours = storage.preferences(history)["pending_hours"]
     facts = record.get("checkout") or {}
-    match = duplicate_import(record, records=records, preview=True)
+    inventory = pantry.load_pantry_inventory()
+    match = duplicate_import(record, records=records, inventory=inventory, preview=True)
     if match and review_token != match["confirmation"]:
         raise UploadMatch(duplicate=match)
-    if review_token and not match:
-        raise ValueError("The previous match changed. Upload the receipt again to check it.")
     for draft in reversed(records):
         if (draft.get("status") != "pending" or not draft.get("pending_candidates")
                 or storage.review_expired(draft, hours) or bool(draft.get("repeat_review")) != bool(match)):
@@ -405,14 +410,37 @@ def check_upload(history, record, review_token):
         previous = draft.get("checkout") or {}
         identical = any(facts.get(field) and facts[field] == previous.get(field)
                         for field in ("file_digest", "text_digest"))
-        if identical:
+        already_in_review = (not record.get("photos") and facts.get("file_digest")
+                             and facts["file_digest"] in previous.get("photo_digests", []))
+        if identical or already_in_review:
             # Preserve the first deadline and any edits, including photo order.
             if draft.get("cloud_id"):
                 for number in range(1, len(draft.get("photos") or [draft]) + 1):
                     storage.read_original(draft, number)
             raise UploadMatch(review_id=draft["receipt_id"], duplicate=match)
+    join = None
+    offer = None if match else receipt_fragments.continuation(history, record, inventory, hours)
+    if offer:
+        count, prepend, draft, token = offer
+        if photo_choice == "combine-" + token:
+            combined = receipt_photos.combine_review(history, draft, record, prepend)
+            # The joined photos may identify a checkout that neither fragment did alone.
+            match = duplicate_import(combined, records=records, inventory=inventory, preview=True)
+            if match and review_token != match["confirmation"]:
+                raise UploadMatch(duplicate=match)
+            join = draft, combined, prepend
+        elif photo_choice != "separate-" + token:
+            raise UploadMatch(duplicate=dict(
+                kind="continuation", warning="Part of an unfinished receipt?", matching_lines=count,
+                saved=_comparison(draft), incoming=_comparison(record), confirmation=token,
+                prepend=prepend, purchase="", review_id=draft["receipt_id"]))
+    elif photo_choice and not match:
+        raise ValueError("The earlier receipt changed or expired. Upload the photo again to check it.")
+    if review_token and not match:
+        raise ValueError("The previous match changed. Upload the receipt again to check it.")
     if match:
         record["repeat_review"] = True
+    return join
 
 
 def _match_day(groups):

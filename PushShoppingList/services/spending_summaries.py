@@ -223,15 +223,13 @@ def _send_failure_emails(app, uid, now):
 
 def _send_email_failure_pushes(app, uid, now):
     # The push provider may still be unavailable. Only retry definite, temporary failures.
-    delays = (5, 15)
     for item in custom_push_history.due_email_failure_pushes(uid, now):
         if not custom_push_history.claim_email_failure_push(uid, item):
             continue
         result = accounts.send_email_failure_push(uid, item)
-        if result.get("retryable") and item["tries"] < len(delays):
-            next_due = now + timedelta(minutes=delays[item["tries"]])
-            custom_push_history.retry_email_failure_push(uid, item, next_due)
-        elif not (result.get("ok") or result.get("skipped")):
+        if result.get("retryable") and accounts.schedule_email_failure_push_retry(uid, item, now):
+            continue
+        if not (result.get("ok") or result.get("skipped")):
             app.logger.warning("Could not send the phone alert for a failed summary email.")
 
 

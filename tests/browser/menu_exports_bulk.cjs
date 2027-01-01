@@ -1,6 +1,6 @@
 const {chromium} = require(process.argv[1]);
 const assert = require("node:assert/strict");
-const {screens, archive, ...cookie} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const {screens, archive, merged, ...cookie} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
 const base = process.argv[2];
 
 (async () => {
@@ -10,7 +10,8 @@ const base = process.argv[2];
         page.setDefaultTimeout(30000);
         await page.context().addCookies([{...cookie, url:base}]);
         const errors = [], requests = [];
-        let rejectNext = false, unreadable = 0, downloads = 0;
+        let rejectNext = false, unreadable = 0, downloads = 0, corrupt = false;
+        let holdCheck, stale = false;
         page.on("download", () => downloads++);
         page.on("pageerror", error => errors.push(error.message));
         page.on("console", msg => {
@@ -21,9 +22,13 @@ const base = process.argv[2];
             if (url.origin !== base || url.pathname === "/static/js/firebase-auth.js")
                 return route.fulfill({contentType:"text/javascript",body:""});
             if (url.pathname === "/api/device-status") return route.fulfill({json:{ok:true}});
+            if (url.pathname === "/api/menu-exports") {
+                if (holdCheck) return holdCheck(route);
+                if (stale) return route.fulfill({json:{exports:[]}});
+            }
             if (unreadable && url.pathname.startsWith("/menus/exported-pdfs/") &&
                     url.searchParams.has("download") && --unreadable === 0) {
-                return route.fulfill({contentType:"application/pdf", body:"Invalid PDF"});
+                return route.fulfill({contentType:"application/pdf", body:corrupt ? "%PDF-1.7\n" : "Invalid PDF"});
             }
             if (request.method() === "DELETE") {
                 assert.ok(url.pathname.startsWith("/api/menu-exports/"));
@@ -45,6 +50,7 @@ const base = process.argv[2];
         const check = title => card(title).getByRole("checkbox");
         const all = root.locator("[data-select-exports]"), remove = root.getByRole("button", {name:"Delete selected"});
         const zip = root.getByRole("button", {name:"Download ZIP"});
+        const merge = root.getByRole("button", {name:"Merge PDFs", exact:true});
         const dialog = root.getByRole("dialog"), cancel = dialog.getByRole("button", {name:"Cancel"});
         const confirm = dialog.getByRole("button", {name:"Delete 2 PDFs permanently"});
         const search = root.getByRole("searchbox");
@@ -53,6 +59,7 @@ const base = process.argv[2];
         assert.equal(page.url(), base + "/menus/exported-pdfs");
         assert.match(await page.title(), /Exported PDFs/);
         assert.ok(await zip.isDisabled());
+        assert.ok(await merge.isDisabled());
         assert.ok(await remove.isDisabled());
         assert.equal(await cards.count(), 4);
         await search.fill("Test Cafe");
@@ -65,7 +72,9 @@ const base = process.argv[2];
         await root.getByRole("button", {name:"Clear selection"}).click();
         assert.ok(await remove.isDisabled());
         await check("Evening Specials").check();
+        assert.ok(await merge.isDisabled());
         await check("Winter Supper").check();
+        assert.ok(await merge.isEnabled());
         await root.locator("[data-order]").selectOption("name");
         await root.getByText("2 selected", {exact:true}).waitFor();
         await cards.locator(".ml-preview:visible").nth(3).waitFor();
@@ -98,6 +107,55 @@ const base = process.argv[2];
         await zip.hover();
         assert.ok(await zip.evaluate(el => getComputedStyle(el).color !== getComputedStyle(el).backgroundColor));
         await shot("zip");
+        // The review order follows the selection, even if the library is sorted or filtered.
+        const mergeDownload = dialog.getByRole("button", {name:"Merge and download"});
+        const order = dialog.locator("li strong");
+        await search.fill("Evening");
+        await merge.click();
+        await dialog.getByText("Includes 2 PDFs hidden by filters.").waitFor();
+        assert.deepEqual(await order.allTextContents(), ["Evening Specials", "Winter Supper", "Garden Brunch"]);
+        stale = true;
+        await mergeDownload.click();
+        await dialog.getByText(/A selected PDF changed/).waitFor();
+        stale = false;
+        const pending = new Promise(resolve => { holdCheck = resolve; });
+        await mergeDownload.click();
+        const held = await pending;
+        assert.ok(await mergeDownload.isDisabled());
+        await cancel.click();
+        holdCheck = null;
+        await held.abort();
+        assert.equal(downloads, 1);
+        await search.fill("");
+        await merge.click();
+        assert.ok(await dialog.locator("[data-move='-1']").first().isDisabled());
+        assert.ok(await dialog.locator("[data-move='1']").last().isDisabled());
+        await dialog.getByRole("button", {name:/Move up.*Winter Supper/}).click();
+        assert.deepEqual(await order.allTextContents(), ["Winter Supper", "Evening Specials", "Garden Brunch"]);
+        await shot("merge-order");
+        for (const width of [320, 390]) {
+            await page.setViewportSize({width, height:844});
+            assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+            assert.ok(await mergeDownload.isVisible());
+        }
+        await shot("merge-mobile");
+        // A bad source must never result in a partial download.
+        unreadable = 2;
+        corrupt = true;
+        await mergeDownload.click();
+        await dialog.getByText(/Couldn’t merge.*Evening_menu.pdf/).waitFor();
+        assert.equal(downloads, 1);
+        const [pdf] = await Promise.all([page.waitForEvent("download"), mergeDownload.click()]);
+        assert.equal(pdf.suggestedFilename(), "AI-Pantry-Merged.pdf");
+        await pdf.saveAs(merged);
+        await dialog.waitFor({state:"hidden"});
+        await root.getByText("Merged PDF download started · 6 pages.").waitFor();
+        assert.equal(downloads, 2);
+        assert.equal(requests.length, 0);
+        assert.equal(await root.locator(".ml-export-check input:checked").count(), 3);
+        assert.equal(await cards.count(), 4);
+        await page.setViewportSize({width:1366, height:850});
+        await shot("merge-complete");
         await check("Garden Brunch").uncheck();
         await search.fill("Evening");
         await root.getByText("2 selected · 1 hidden by filters").waitFor();
@@ -117,6 +175,8 @@ const base = process.argv[2];
             assert.equal(lines, 1, "Selection count should fit on one line");
             assert.ok(await check("Winter Supper").isChecked());
             assert.ok(await zip.isEnabled());
+            assert.ok(await merge.isEnabled());
+            assert.ok(await merge.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
             assert.ok(await zip.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
         }
         await shot("mobile");

@@ -53,7 +53,7 @@
     function caption(p) {
         if (!p) return '';
         const check=p.filters.includes('check');
-        const text=check?'Check amount'+(p.lots.length?' · Pantry match':''):
+        const text=p.separate?'Buy each listed amount':check?'Check amount'+(p.lots.length?' · Pantry match':''):
             `Have ${p.have} · Need ${p.need}${p.reserved?' · '+p.reserved+' reserved':''}${p.packages!=null?' · Buy '+p.packages+' pkg':''}`;
         return `<div class="pb-caption${check?'':' pb-comparison'}">${action('adjust',text,`data-key="${esc(p.key)}" aria-label="${esc(p.name+' · '+text+' · Review pantry')}"`,
             check?'pb-check':p.amount==='0'?'pb-good':'')}</div>`;
@@ -61,7 +61,7 @@
     function details(p) {
         if (!p) return '';
         const field=(name,value)=>value?`<div><span>${name}</span><b>${esc(value)}</b></div>`:'';
-        return `<div class="pb-break">${p.buy?field('Available',p.available)+field('From pantry',p.allocated)+
+        return `<div class="pb-break">${p.excluded?esc(p.excluded):''}${p.separate?esc(p.reason):p.buy?field('Available',p.available)+field('From pantry',p.allocated)+
             field('Manual extra',p.extra)+field('Already bought',p.paid)+field('To purchase',p.buy):esc(p.reason)}
             ${action('adjust','Review pantry',`data-key="${esc(p.key)}"`)}</div>`;
     }
@@ -162,7 +162,7 @@
         state.row=p;
         const batches=p.lots.map(id=>state.data.lots[id]);
         frame(p.name,`<div class="pb-meta">${esc(p.reserved?'Reserved for other meals · '+p.reserved:'')}
-            ${p.buy?`<strong>${esc(p.override?'Buy full amount':p.amount==='0'?'Enough in pantry':'Buy '+p.buy)}</strong>`:
+            ${p.excluded?esc(p.excluded):''}${p.buy?`<strong>${esc(p.override?'Buy full amount':p.amount==='0'?'Enough in pantry':'Buy '+p.buy)}</strong>`:
             esc(p.reason)}${p.extra?`<small>${esc(p.extra)} requested as extra</small>`:''}</div>
             ${batches.length?`<label>Pantry batch<select name="batch">${batches.map((lot,i)=>option(lot.id,batchTitle(lot),!i)).join('')}</select></label>`:''}
             <div data-batch-editor></div>${datalist}

@@ -62,7 +62,7 @@ const base = process.argv[2];
         await source.locator(".ml-pdfs", {hasText:"2 PDFs"}).waitFor();
         await menus.locator(".ml-card", {hasText:"Summer Lunch"}).locator(".ml-more").click();
         await menus.getByRole("button", {name:"Delete permanently"}).click();
-        await menus.getByText(/PDFs will stay in Menus/).waitFor();
+        await menus.getByText("PDFs stay in Menus → Exported PDFs").waitFor();
         await menus.getByRole("button", {name:"Delete menu permanently"}).click();
         await menus.locator(".ml-card", {hasText:"Summer Lunch"}).waitFor({state:"detached"});
         await screenshot("menus");

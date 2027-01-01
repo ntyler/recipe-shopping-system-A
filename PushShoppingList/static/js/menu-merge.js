@@ -145,6 +145,7 @@ window.createMenuMerge = function createMenuMerge(panel, panes, covers, ui) {
     start.onclick = () => { edit(!editing); ui.render(); };
     function plan() {
         return {other:panes[1].row.id.slice(5), snapshot:ui.result().snapshot,
+            activationBook:panel.closest("[data-active-book]")?.dataset.activeBook,
             versions:panes.map(p => covers.get(p.row).version), selected:[...chosen], source:source.value};
     }
     async function post(body, signal) {
@@ -266,6 +267,10 @@ window.createMenuMerge = function createMenuMerge(panel, panes, covers, ui) {
     action.onchange = options;
     for (const key of ["update","matches","removals"]) get(key).onchange = readyToSave;
     function openReview() {
+        get("activate").checked = false;
+        get("activate").parentElement.hidden=!preview.activation;
+        if (preview.activation) get("activate").nextElementSibling.textContent =
+            "Set as active in "+preview.activation.name+" after merging (fixed version)";
         shell.classList.add("mm-reviewing");
         review.hidden = false;
         start.disabled = true;
@@ -309,6 +314,7 @@ window.createMenuMerge = function createMenuMerge(panel, panes, covers, ui) {
     get("save").onclick = async () => {
         if (saving || !preview || get("save").disabled) return;
         const body = {...plan(),action:action.value,name:get("name").value.trim(),
+            activationToken:get("activate").checked ? preview.activation?.token : undefined,
             confirmRemovals:get("removals").checked,confirmMatches:get("matches").checked,
             confirmUpdate:get("update").checked};
         showError("");
@@ -343,6 +349,7 @@ window.createMenuMerge = function createMenuMerge(panel, panes, covers, ui) {
             get("backup").hidden = !data.backup;
             if (data.backup) get("backup").href = studioUrl(data.backupUrl);
             get("done").focus();
+            if (data.activated) resultBox.querySelector("p").textContent+=" Active in "+preview.activation.name+".";
         } catch (err) {
             if (current === request) showError(err.message);
         } finally { busy(false); }

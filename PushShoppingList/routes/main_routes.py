@@ -7740,6 +7740,23 @@ def require_cookbook_viewer():
         abort(403)
 
 
+@main_bp.route("/api/active-menus", methods=["GET","POST"])
+def active_menus_route():
+    from PushShoppingList.services.active_menu_service import manage
+    require_cookbook_viewer()
+    write = request.method == "POST"
+    if write and request.headers.get("X-Requested-With") != "fetch":
+        abort(403)
+    try:
+        data = request.get_json(silent=True) if write else request.args.to_dict()
+        result = manage(data,write=write)
+    except LookupError as exc:
+        return jsonify(error=str(exc)), 404
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 409
+    return jsonify(result), 200, {"Cache-Control":"private, no-store"}
+
+
 @main_bp.route("/api/cookbooks/<cookbook_id>/linked-menus", methods=["GET", "PUT", "DELETE"])
 def cookbook_linked_menus_route(cookbook_id):
     require_cookbook_viewer()
@@ -8030,6 +8047,9 @@ def mobile_cookbook_detail(book, catalog_data, *, stream=False):
     snapshots = menu_mega_json_service.load_snapshot_index()
     catalog = MenuCatalog(store, snapshots)
     selection = catalog.summary(book)
+    if not is_unclassified_cookbook(book):
+        from PushShoppingList.services.active_menu_service import restaurant
+        selection["publication"] = restaurant(book,store)
     selection["linkedMenuCount"] = linked_menu_count(book, store, catalog_data)
     links, sections, menu_rows = [], [], None
     if selection["menu"]:

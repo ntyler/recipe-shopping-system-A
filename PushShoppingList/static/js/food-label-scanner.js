@@ -102,7 +102,7 @@ window.foodLabelScanner = (() => {
         canvas.height = 15*tileSize;
         const ctx = canvas.getContext('2d',{willReadFrequently:true});
         let previous, steady = 0, next = 0, pendingRead, reading;
-        let waiting, empty = 0, removed = false;
+        let waiting, dateScan, empty = 0, removed = false;
         // Sample the current condition instead of queuing speech. If a result
         // is still playing, only the hint that still applies can follow it.
         const announced = new Set();
@@ -122,6 +122,7 @@ window.foodLabelScanner = (() => {
             announced.clear();
         }
         function startNext(delay=0) {
+            finishDate();
             clearTimeout(pendingRead);
             pendingRead = null;
             reading?.abort();
@@ -139,11 +140,11 @@ window.foodLabelScanner = (() => {
             next = performance.now()+delay;
             render();
         }
+        const ready = 'Ready for the next product.';
         function guideNext() {
             const message = removed ? 'Ready for the next product. Hold the label steady.' :
                 'Move this package out of view briefly, then show the next label.';
             if (hint.textContent!==message) hint.textContent = message;
-            const ready = 'Ready for the next product.';
             if (!announced.has(ready)) {
                 if (removed) suggest(ready,0);
                 else suggest('Move this package out of view.');
@@ -175,7 +176,7 @@ window.foodLabelScanner = (() => {
                     codes = matches.filter(m => /^[0-9]{6,18}$/.test(m.rawValue));
                 } catch { current.detector = null; }
                 finally { current.detecting = false; }
-                if (waiting!==current || signal.aborted || document.hidden ||
+                if (waiting!==current || dateScan || signal.aborted || document.hidden ||
                     steady<3 || viewDifference(tiles,previous)>=10) return;
                 if (codes?.length) {
                     if (codes.length===1 && !sameBarcode(codes[0].rawValue,current.product.barcode))
@@ -188,7 +189,87 @@ window.foodLabelScanner = (() => {
             if (current.panels.some(panel=>viewDifference(tiles,panel)<18)) removed = false;
             else startNext();
         }
-        snap.onclick = () => waiting ? startNext() : capture(previous);
+        // A date close-up belongs to the checked item. Keep it separate from
+        // the ingredient photos and suspend product switching until it settles.
+        const closeCamera = done.onclick;
+        const maxAutoDates = 3;
+        function requestDate(read,announce) {
+            if (!waiting || dateScan || signal.aborted) return;
+            return new Promise(resolve=>{
+                dateScan = {read,announce,resolve,controller:new AbortController(),attempts:0};
+                camera.classList.add('fl-date');
+                done.textContent = 'Skip date';
+                done.onclick = () => finishDate({skipped:true});
+                snap.textContent = 'Capture date';
+                steady = 0;
+                next = performance.now()+1000;
+                datePrompt('Show the expiration date on this package and hold it steady. Say “skip date” to save without one.');
+            });
+        }
+        function datePrompt(message) {
+            dateScan.message = hint.textContent = message;
+            dateScan.announce(message);
+        }
+        function finishDate(result) {
+            if (!dateScan) return;
+            const scan = dateScan;
+            dateScan = null;
+            scan.controller.abort();
+            camera.classList.remove('fl-date');
+            done.onclick = closeCamera;
+            done.textContent = 'Done';
+            snap.textContent = 'Next product';
+            snap.disabled = false;
+            steady = empty = 0;
+            removed = false;
+            next = performance.now()+1200;
+            // It's still the same package. Don't repeat the move-away cue
+            // over the next voice command, but allow a fresh removal cue.
+            candidate = null;
+            announced.delete(ready);
+            scan.resolve(result);
+        }
+        async function captureDate() {
+            const scan = dateScan;
+            if (!scan || snap.disabled || signal.aborted || video.readyState<2) return;
+            snap.disabled = true;
+            hint.textContent = 'Reading the printed date…';
+            if (previous) waiting.panels.push(previous);
+            scan.attempts++;
+            try {
+                const file = await cameraPhoto(video);
+                if (scan!==dateScan) return;
+                const result = await scan.read(file,scan.controller.signal,hint);
+                if (scan!==dateScan) return;
+                if (result.date) return finishDate(result);
+                const retry = scan.attempts>=maxAutoDates ? ' Say “capture date” to retry, or “skip date”.' :
+                    ' Show a closer view of the full date.';
+                datePrompt(result.message+retry);
+            } catch {
+                if (scan!==dateScan) return;
+                scan.attempts = maxAutoDates;
+                datePrompt('Couldn’t read the date. Say “capture date” to retry, or “skip date”.');
+            } finally {
+                if (scan===dateScan) {
+                    snap.disabled = false;
+                    steady = 0;
+                    next = performance.now()+1500;
+                }
+            }
+        }
+        function dateCommand(command) {
+            if (!dateScan) return false;
+            if (command==='skip date') finishDate({skipped:true});
+            else if (command==='capture date') captureDate();
+            else if (command==='repeat that') dateScan.announce(dateScan.message);
+            else if (command==='cancel add') {
+                dateScan.announce('Pantry addition canceled.');
+                finishDate();
+            }
+            else return false;
+            return true;
+        }
+        snap.onclick = () => dateScan ? captureDate() : waiting ? startNext() : capture(previous);
         // Allow a continuous turn to collect several views in one AI read. Hold
         // capture during the read so its result always describes the whole batch.
         async function readAfterPause() {
@@ -242,6 +323,13 @@ window.foodLabelScanner = (() => {
             // movement and require a larger change from every saved angle.
             steady = view.detail && previous && viewDifference(view.tiles,previous)<10 ? steady+1 : 0;
             previous = view.tiles;
+            if (dateScan) {
+                // Never keep uploading a stationary panel. Further attempts
+                // after three new views require an explicit capture command.
+                if (dateScan.attempts<maxAutoDates && steady>=3 && view.exposure>=25 && performance.now()>=next &&
+                    !waiting.panels.some(panel=>viewDifference(view.tiles,panel)<18)) captureDate();
+                return;
+            }
             if (waiting) {
                 guideNext();
                 if (!empty && steady>=3 && performance.now()>=next) checkNext(view.tiles);
@@ -274,12 +362,14 @@ window.foodLabelScanner = (() => {
             }
         },160);
         signal.addEventListener('abort',()=>{
+            finishDate();
             clearInterval(timer);
             clearTimeout(pendingRead);
             reading?.abort();
         },{once:true});
         return {
             currentProduct:()=>waiting?.product,
+            requestDate,dateCommand,
             nextProduct:()=>startNext(1500),
             added() {
                 render();
@@ -291,6 +381,16 @@ window.foodLabelScanner = (() => {
                 if (autoRead) pendingRead = setTimeout(readAfterPause,photos.length>=maxPhotos ? 0 : 2500);
             }
         };
+    }
+
+    async function cameraPhoto(video) {
+        const canvas = document.createElement('canvas');
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        canvas.getContext('2d').drawImage(video,0,0);
+        const blob = await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',0.94));
+        if (!blob) throw Error('Could not capture the photo. Try uploading an image.');
+        return new File([blob],'label.jpg',{type:'image/jpeg'});
     }
 
     // One camera lifecycle for recipe evidence and pantry intake. A late permission
@@ -346,21 +446,13 @@ window.foodLabelScanner = (() => {
             let guide, productIndex = 0;
             const snap = action('Capture photo',()=>capture(),'fq-primary-btn');
             const done = action('Cancel camera',stopCamera);
-            function capture(tiles) {
+            async function capture(tiles) {
                 if (snap.disabled || signal.aborted) return;
                 const index = productIndex;
-                const canvas = el('canvas');
-                canvas.width = video.videoWidth;
-                canvas.height = video.videoHeight;
-                canvas.getContext('2d').drawImage(video,0,0);
                 snap.disabled = true;
-                canvas.toBlob(blob => {
+                try {
+                    const file = await cameraPhoto(video);
                     if (signal.aborted || index!==productIndex) return;
-                    if (!blob) {
-                        stopCamera();
-                        return show('Could not capture the photo. Try uploading an image.',true);
-                    }
-                    const file = new File([blob],'label.jpg',{type:'image/jpeg'});
                     if (!guide) {
                         stopCamera();
                         return addFiles([file],replace);
@@ -375,7 +467,11 @@ window.foodLabelScanner = (() => {
                     if (!autoRead && autoPhotos.length >= maxPhotos) return stopCamera();
                     guide.added();
                     snap.disabled = false;
-                },'image/jpeg',0.94);
+                } catch (error) {
+                    if (signal.aborted || index!==productIndex) return;
+                    stopCamera();
+                    show(error.message,true);
+                }
             }
             snap.disabled = true;
             video.onloadeddata = () => { snap.disabled = false; };
@@ -406,7 +502,8 @@ window.foodLabelScanner = (() => {
                 await video.play();
                 if (signal.aborted) return;
                 snap.focus({preventScroll:true});
-                if (guide) onLive?.({camera,signal,stopCamera,currentProduct:guide.currentProduct,nextProduct(){
+                if (guide) onLive?.({camera,signal,stopCamera,currentProduct:guide.currentProduct,
+                    requestDate:guide.requestDate,dateCommand:guide.dateCommand,nextProduct(){
                     productIndex++;
                     guide.nextProduct();
                 }});

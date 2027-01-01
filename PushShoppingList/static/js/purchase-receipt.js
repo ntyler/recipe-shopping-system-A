@@ -14,10 +14,10 @@ window.PurchaseReceipt = (() => {
         ? new BroadcastChannel('ai-pantry-receipt:'+user) : null;
 
     // Only live viewers receive item clicks. Never open a tab or persist the selection.
-    function syncViewer(trip,selection,view='Trips') {
+    function syncViewer(trip,selection,view='Trips',focusId) {
         const ids=Array.isArray(selection)?selection:undefined;
-        const id=ids?ids[0]:selection;
-        channel?.postMessage({purchase:trip.group.group,receipt:attachment(trip).group,id,view,ids});
+        const id=focusId || (ids?ids[0]:selection);
+        channel?.postMessage({purchase:trip.group.group,receipt:attachment(trip).group,id,view,ids,focusId});
     }
 
     function attachment({group,linked}) {
@@ -140,9 +140,10 @@ window.PurchaseReceipt = (() => {
         return mark;
     }
 
-    function highlight(paper,rows) {
-        const [first]=rows.map(row=>markLine(paper,row));
-        const box=first.getBoundingClientRect(), view=paper.getBoundingClientRect();
+    function highlight(paper,rows,target) {
+        const selected=markLine(paper,target);
+        for (const row of rows) if (row!==target) markLine(paper,row);
+        const box=selected.getBoundingClientRect(), view=paper.getBoundingClientRect();
         paper.scrollTop+=box.top-view.top-(view.height-box.height)/2;
     }
 
@@ -180,6 +181,7 @@ window.PurchaseReceipt = (() => {
         async function show(selection,number) {
             const request=++version;
             const current=()=>paper.isConnected && request===version;
+            const group=selection?.ids;
             activeSelection=selection;
             for (const mark of paper.querySelectorAll('mark')) mark.replaceWith(mark.textContent);
             status.textContent='';
@@ -205,15 +207,14 @@ window.PurchaseReceipt = (() => {
                         }
                     }
                     const hint=proof.querySelector('.ph-original-hint span');
-                    if (hint && !Array.isArray(selection)) hint.textContent=targets.length ?
+                    if (hint && !group) hint.textContent=targets.length ?
                         'Select a receipt item to find it in Purchase history.' : 'No items could be matched to this receipt.';
                 }
                 if (!Number.isInteger(number) || number<1 || !pages?.[number-1]) number=0;
-                // Product rows select a group. Individual purchases target one exact line.
-                const group=Array.isArray(selection)?new Set(selection):null;
                 const matches=group?targets.filter(row=>group.has(row.item.uid)):
                     targets.filter(row=>row.item.uid===selection && (!number || pdf || row.page===number)).slice(0,1);
-                const row=matches[0];
+                // Spending identifies a specific occurrence within the group of printed lines.
+                const row=matches.find(match=>match.item.uid===selection?.focusId) || matches[0];
                 if (pdf && targets.length) {
                     const requested=number || row?.page || page || 1;
                     if (page!==requested) {
@@ -249,7 +250,8 @@ window.PurchaseReceipt = (() => {
                     if (pdf && visible.length!==matches.length) status.textContent+=' ('+visible.length+' on this page)';
                 }
                 if (!visible.length) return;
-                if (group) onGroupMatch?.(visible[0].item.uid,visible[0].page);
+                const target=visible.includes(row)?row:visible[0];
+                if (group) onGroupMatch?.(target.item.uid,target.page);
                 if (!textOnly && !pdf) {
                     // Earlier photos contribute to the scroll offset of this line.
                     const images=[...paper.querySelectorAll('img')].slice(0,row.page);
@@ -259,7 +261,7 @@ window.PurchaseReceipt = (() => {
                     }));
                     if (!current()) return;
                 }
-                highlight(paper,visible);
+                highlight(paper,visible,target);
             } catch {
                 // Keep the original-file link and regular preview available on failure.
                 layouts.delete(source);
@@ -332,10 +334,10 @@ window.PurchaseReceipt = (() => {
             if (message?.purchase!==trip.group || message.receipt!==source.group) return;
             const item=trip.lines.find(line=>line.uid===message.id);
             if (!item) return;
-            if (message.view==='Frequently purchased' || message.view==='Price history') {
+            if (Array.isArray(message.ids)) {
                 hint.textContent=message.view+' · '+item.name;
                 updateTripLink(item.uid);
-                show(Array.isArray(message.ids)?message.ids:[item.uid]);
+                show({ids:new Set(message.ids),focusId:message.focusId});
             } else {
                 hint.textContent=item.name+' selected in Trips.';
                 selectLine(item.uid);

@@ -1,5 +1,6 @@
 """An export is a private file, independent of its source menu and log."""
 import os
+from contextlib import closing
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -256,18 +257,28 @@ def test_export_library_in_browser(menu_client, rules_app):
 
 
 def test_bulk_export_actions_in_browser(menu_client, rules_app, tmp_path):
+    import pypdfium2 as pdfium
+
+    def pages(content):
+        with closing(pdfium.PdfDocument(content)) as document:
+            result = []
+            for page in document:
+                with closing(page), closing(page.render()) as bitmap:
+                    result.append((page.get_size(), bitmap.to_pil().tobytes()))
+            return result
+
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"
         store = menus.load_menu_store()
         store["menus"].append(dict(id="supper", menu_title="Winter Supper"))
         menus.save_menu_store(store)
         folder = pdf.menu_pdf_storage_dir()
-        for mid, title, filename in [
-            ("lunch", "Summer Lunch", "Summer_Lunch_menu.pdf"),
-            ("lunch", "Evening Specials", "Evening_menu.pdf"),
-            ("supper", "Winter Supper", "Winter_Supper_menu.pdf"),
+        for mid, title, filename, color in [
+            ("lunch", "Summer Lunch", "Summer_Lunch_menu.pdf", "yellow"),
+            ("lunch", "Evening Specials", "Evening_menu.pdf", "red"),
+            ("supper", "Winter Supper", "Winter_Supper_menu.pdf", "blue"),
         ]:
-            menus.record_menu_pdf_generated(mid, title, write_pdf(folder / filename))
+            menus.record_menu_pdf_generated(mid, title, write_pdf(folder / filename, color))
         write_pdf(folder / "Garden_Brunch_menu.pdf")
         expected = {name: (folder / name).read_bytes() for name in
                     ("Evening_menu.pdf", "Winter_Supper_menu.pdf", "Garden_Brunch_menu.pdf")}
@@ -275,15 +286,18 @@ def test_bulk_export_actions_in_browser(menu_client, rules_app, tmp_path):
     cookie = menu_client.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).with_name("browser") / "menu_exports_bulk.cjs"
     archive = tmp_path / "exports.zip"
+    merged = tmp_path / "merged.pdf"
     result = run_browser(rules_app, script.read_text(encoding="utf-8"), {
         "name": cookie.key, "value": cookie.value, "screens": os.environ.get("EXPORT_PDF_QA"),
-        "archive": str(archive),
-    })
+        "archive": str(archive), "merged": str(merged),
+    }, timeout=300)
     assert result["errors"] == []
     with ZipFile(archive) as bundle:
         assert bundle.namelist() == list(expected)
         for name, content in expected.items():
             assert bundle.read(name) == content
+    order = ["Winter_Supper_menu.pdf", "Evening_menu.pdf", "Garden_Brunch_menu.pdf"]
+    assert pages(merged.read_bytes()) == [page for name in order for page in pages(expected[name])]
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"
         after = menus.load_menu_store()

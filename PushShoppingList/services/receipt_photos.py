@@ -130,6 +130,65 @@ def _combine(rid, photos, texts, digests, created_at):
     return record
 
 
+def combine_review(history, draft, incoming, prepend):
+    """Plan a replacement review using the saved OCR. No originals are written here."""
+    from . import receipt_storage as storage
+
+    mode = storage.preferences(history)["mode"]
+    location = storage.location(draft)
+    if (not location or (mode == "cloud") != (location == "cloud")
+            or bool(draft.get("discard_after_review")) != (mode == "history")):
+        raise ValueError("Receipt storage changed. Cancel the old review and upload the photos together.")
+    storage.finish_cleanup(history, draft)
+    count = len(draft.get("photos") or [draft])
+    if count >= receipts.PHOTO_LIMIT or storage.size(draft) + storage.size(incoming) > receipts.BATCH_LIMIT:
+        raise ValueError(f"Choose up to {receipts.PHOTO_LIMIT} photos totaling up to 40 MB.")
+    existing = draft["checkout"]
+    digests = list(existing.get("photo_digests") or [existing.get("file_digest")])
+    if len(digests) != count or not all(digests):
+        raise ValueError("The earlier photos could not be verified. Upload them together.")
+    try:
+        for n, digest in enumerate(digests, 1):
+            if hashlib.sha256(storage.read_original(draft, n)).hexdigest() != digest:
+                raise ValueError("The earlier photo changed. Upload the photos together.")
+    except OSError:
+        raise ValueError("The earlier photo is unavailable. Upload the photos together.") from None
+    extra = incoming["checkout"]
+    digests.insert(0 if prepend else count, extra["file_digest"])
+    checkout = {**existing, **extra}
+    checkout.pop("text_digest", None)
+    checkout["photo_digests"] = digests
+    checkout["file_digest"] = hashlib.sha256("".join(sorted(digests)).encode()).hexdigest()
+    combined = dict(receipt_id=incoming["receipt_id"], created_at=draft["created_at"], status="pending",
+                    original_filename=f"{count+1} receipt photos", checkout=checkout)
+    for field in ("store_id", "store_name", "purchase_date", "currency_code", "receipt_total"):
+        combined[field] = draft.get(field) or incoming.get(field) or ""
+
+    # Preserve manual decisions at every earlier join. Only compare the two adjacent pages.
+    offset = int(prepend)
+
+    def items(record):
+        return [row for i, row in enumerate(record["pending_candidates"])
+                if i >= 10 or not _ADDRESS.fullmatch(row["raw_line"])]
+
+    old = [dict(row, photo_number=row.get("photo_number", 1)+offset)
+           for row in draft.get("photo_rows") or items(draft)]
+    new = [dict(row, photo_number=1 if prepend else count+1) for row in items(incoming)]
+    rows = new + old if prepend else old + new
+    split = 1 if prepend else count
+    left = [r for r in rows if r["photo_number"] == split]
+    right = [r for r in rows if r["photo_number"] == split+1]
+    skips, reason = boundary(left, right)
+    checks = {str(int(n)+offset): note for n, note in draft.get("photo_checks", {}).items()}
+    if reason:
+        checks[str(split+1)] = reason
+    omitted = {i + (len(new) if prepend else 0) for i in draft.get("photo_skips", [])}
+    omitted.update(i + (len(new) if prepend else len(old)) for i in skips)
+    combined.update(photo_rows=rows, photo_checks=checks)
+    _assemble(combined, omitted)
+    return combined
+
+
 def save(uploads, *, review_token=""):
     if not 2 <= len(uploads) <= receipts.PHOTO_LIMIT:
         raise ValueError(f"Choose up to {receipts.PHOTO_LIMIT} photos of one receipt.")
