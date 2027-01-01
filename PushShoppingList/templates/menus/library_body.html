@@ -44,13 +44,7 @@
             </div>
         </article>
     </template>
-    <dialog class="ml-page-dialog" data-dialog="page" aria-labelledby="{{ prefix }}Page">
-        <div class="ml-line">
-            <div><h3 id="{{ prefix }}Page"></h3><small></small></div>
-            <button data-close aria-label="Close preview">{{ icons.svg_icon("x") }}</button>
-        </div>
-        <img alt="First page of the menu">
-    </dialog>
+    {% include "menus/menu_viewer.html" %}
     <dialog data-dialog="version" aria-labelledby="{{ prefix }}Version">
         <div class="ml-line"><h3 id="{{ prefix }}Version">Version name</h3><button data-close aria-label="Close">{{ icons.svg_icon("x") }}</button></div>
         <form>

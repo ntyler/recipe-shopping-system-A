@@ -13,13 +13,12 @@ from . import recipe_quantity_service as recipes
 from . import shopping_totals as totals
 from .ingredient_option_service import ingredient_requirement
 from .recipe_url_service import normalize_recipe_url_key
+from .shopping_weights import BAKING as WEIGHT_SOURCE, BUTTER, GRAMS_PER_CUP, measure, mixed_weight
 
 RICE = {"rice", "white rice"}
-BUTTER = {"butter", "unsalted butter", "salted butter"}
-# Reference weights are rounded. Keep arithmetic rational until final display.
-BUTTER_G_PER_CUP = 2 * 113
 RICE_YIELD = 3
-BUTTER_SOURCE = dict(label="King Arthur Baking", url="https://www.kingarthurbaking.com/learn/ingredient-weight-chart")
+# These can also be checked against a saved recipe during an explicit review.
+WEIGHTS = BUTTER | {"granulated sugar", "white granulated sugar", "granulated white sugar", "honey"}
 RICE_SOURCE = dict(label="Nebraska Extension",
                    url="https://food.unl.edu/article/nutrition-education-program-nep/all-about-cooking-rice/")
 
@@ -216,7 +215,40 @@ def _peppers(parts):
                       f"{_format(count)} counted peppers. Pepper sizes vary.")
 
 
-def _suggest(row, originals, metadata):
+def _weight_offer(name, parts, checks, recovered, rough):
+    """Combine only compatible measurements for an identified ingredient."""
+    amounts = mixed_weight(name, parts)
+    if not amounts:
+        return None
+    cups, grams = amounts
+    rate = GRAMS_PER_CUP[name]
+    total = grams + cups * rate
+    verified = bool(checks) and all(c.measured for c in checks)
+    option = any(c.option for c in checks)
+    if rough:
+        confidence, why = "low", "A substitution uses an assumed amount. Confirm it before buying."
+    elif recovered or not verified:
+        confidence, why = "medium", "Some amounts could not be verified against the active recipe choices."
+    elif name not in BUTTER:
+        confidence, why = "medium", "The recipe amounts match. Cup weights can vary with measuring technique."
+    else:
+        confidence, why = "high", ("All amounts match the active recipes" +
+                                  (", including the selected substitution" if option else "") +
+                                  ". The conversion uses the standard butter weight.")
+    volume = f"{_format(cups)} cup{'s' if cups != 1 else ''}"
+    calculation = f"{volume} × {rate} g per cup + {_format(grams)} g."
+    offer = _offer(total, "gram", "recipe", " ".join([*recovered, calculation]), [WEIGHT_SOURCE])
+    if offer:
+        offer.update(confidence=confidence, confidence_reason=why,
+                     requirement=f"{volume} + {_format(grams)} g")
+        if name in BUTTER:
+            # Size packages by labeled weight, not the rounded kitchen cup conversion.
+            sticks = ceil(total / (4 * measure("ounce")[1]))
+            offer["purchase"] = f"{sticks} × 4 oz stick{'s' if sticks != 1 else ''} ({4 * sticks} oz)"
+    return offer
+
+
+def _suggest(row, originals, metadata, checks):
     name = totals.identity(row["name"])
     if not row.get("sources") or row.get("missing_demand"):
         return None
@@ -253,25 +285,10 @@ def _suggest(row, originals, metadata):
         return _rice(name, parts, originals)
     if name.endswith(" pepper"):
         return _peppers(parts)
-    if name in BUTTER:
-        grams = cups = Fraction()
-        for source, amount, unit in parts:
-            if (source.get("preparation") or "").lower() not in ("", "softened", "melted", "unsalted", "cold"):
-                return None
-            family, scale = totals._UNITS.get(unit, (None, None))
-            if family == 0:
-                cups += amount * scale / 48
-            elif family == 1:
-                grams += amount * scale * Fraction(113, 4)
-            elif family == 2:
-                grams += amount * scale
-            else:
-                return None
-        if grams and cups:
-            recovered.append(f"{_format(cups)} cup{'s' if cups > 1 else ''} × {BUTTER_G_PER_CUP} g per cup + "
-                             f"{_format(grams)} g.")
-            return _offer(grams + cups * BUTTER_G_PER_CUP, "gram", "recipe", " ".join(recovered),
-                          [BUTTER_SOURCE], rough=rough)
+    if name in WEIGHTS:
+        offer = _weight_offer(name, parts, checks, recovered, rough)
+        if offer or not recovered:
+            return offer
     if recovered:
         # Non-butter recovery requires compatible units and preparation.
         unit = parts[0][2]
@@ -286,7 +303,7 @@ def _suggest(row, originals, metadata):
     return None
 
 
-def proposals(pending, *, originals=None, metadata=None):
+def proposals(pending, *, originals=None, metadata=None, checks=None):
     """Batch local lookups. Never send raw recipe text, labels, or URLs to AI."""
     selected, keys = {}, set()
     for item, row in pending.items():
@@ -294,7 +311,7 @@ def proposals(pending, *, originals=None, metadata=None):
         if (row.get("review_hint") or {}).get("kind") in {"cleanup", "combine", "count"}:
             continue
         missing = any(s.get("note") == "Amount unspecified" and _key(s) for s in row["sources"])
-        if not missing and name not in RICE and name not in BUTTER and not name.endswith(" pepper"):
+        if not missing and name not in RICE and name not in WEIGHTS and not name.endswith(" pepper"):
             continue
         selected[item] = row
         keys.update(_key(s) for s in row["sources"] if s.get("note") == "Amount unspecified"
@@ -307,7 +324,7 @@ def proposals(pending, *, originals=None, metadata=None):
             metadata = recipes.load_recipe_ingredients()
     result = {}
     for item, row in selected.items():
-        offer = _suggest(row, originals, metadata)
+        offer = _suggest(row, originals, metadata, (checks or {}).get(item, ()))
         if offer:
             result[item] = offer
     return result

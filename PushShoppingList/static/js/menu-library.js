@@ -87,8 +87,11 @@
     }
 
     // Load only the pages near the viewport. The same image feeds all three sizes.
-    function menuPreviews(root, dialog, signal) {
+    function menuPreviews(root, dialog, signal, rows) {
         const large = root.querySelector(".ml-hover-page");
+        const owners = new WeakMap();
+        const covers = new WeakMap();
+        const viewer = createMenuViewer(dialog("page"), scope, signal, covers, root.hasAttribute("data-linked-library"));
         let timer, active = 0;
         const queue = new Set();
         function hide() {
@@ -130,9 +133,8 @@
             badge.textContent = preview.pages + (preview.pages === 1 ? " page" : " pages");
             badge.hidden = false;
             const open = item.querySelector(".ml-preview");
-            const name = [item.querySelector("h3").textContent, item.querySelector(".ml-version").textContent]
-                .filter(Boolean).join(" · ");
-            const modified = item.querySelector("time").textContent;
+            const row = owners.get(cover);
+            covers.set(row, preview);
             open.hidden = false;
             cover.onpointerenter = event => {
                 if (!large.showPopover || event.pointerType !== "mouse" || !matchMedia("(hover:hover)").matches) return;
@@ -142,12 +144,14 @@
             cover.onpointerleave = hide;
             open.onclick = () => {
                 hide();
-                const panel = dialog("page");
-                panel.querySelector("h3").textContent = name;
-                panel.querySelector("small").textContent = "Page 1 of " + preview.pages +
-                    (preview.source === "pdf" ? " · PDF" : "") + (modified ? " · " + modified : "");
-                panel.querySelector("img").src = image.src;
-                panel.showModal();
+                const versions = rows().filter(other => {
+                    if (!other.preview) return false;
+                    if (other.id === row.id) return true;
+                    if (row.restaurantId && other.restaurantId) return row.restaurantId === other.restaurantId;
+                    if (row.restaurant && other.restaurant) return normalize(row.restaurant) === normalize(other.restaurant);
+                    return row.cookbookId && row.cookbookId === other.cookbookId;
+                });
+                viewer(row, versions);
             };
         }
         function drain() {
@@ -172,9 +176,10 @@
             drain();
         }, {root:root.closest("[data-app-content]"), rootMargin:"240px"});
         signal.addEventListener("abort", () => { hide(); observer.disconnect(); queue.clear(); });
-        return {watch(cover, url) {
+        return {watch(cover, row) {
             cover.setAttribute("aria-busy", "true");
-            cover.dataset.preview = url;
+            owners.set(cover, row);
+            cover.dataset.preview = row.preview;
             observer.observe(cover);
         }, forget(cover) {
             if (cover) { observer.unobserve(cover); queue.delete(cover); }
@@ -192,7 +197,7 @@
         const layout = find("[data-layout]");
         const message = find(".ml-message");
         const sort = dialog("sort");
-        const previews = menuPreviews(root, dialog, signal);
+        const previews = menuPreviews(root, dialog, signal, () => rows);
         const collator = new Intl.Collator(undefined, {numeric:true, sensitivity:"base"});
         const orders = {
             original:["Collection order", null],
@@ -203,7 +208,7 @@
             created:["Recently added", (a,b) => b.created - a.created],
             updated:["Recently updated", (a,b) => b.updated - a.updated],
         };
-        let rows = [], pending, snapshot, loaded = false;
+        let rows = [], pending, snapshot, createCard, loaded = false;
         const collection = cookbookCollection(grid, key, card, () => {reset(); render();});
         collection.display(sort, () => sort.close());
         function setLayout(list) {
@@ -251,7 +256,18 @@
             const item = template.content.firstElementChild.cloneNode(true);
             const get = s => item.querySelector(s);
             item.dataset.row = row.href;
-            get("a").href = row.href;
+            const primary = get(".ml-link");
+            let edit = row.edit;
+            if (cookbook && !row.fromBook) {
+                const url = new URL(edit, location.origin);
+                if (url.searchParams.has("menu")) {
+                    url.searchParams.set("from", "linked");
+                    edit = url.pathname + url.search;
+                }
+                primary.href = edit;
+                primary.title = "Edit menu";
+                primary.setAttribute("aria-label", "Edit menu · " + cardLabel(row));
+            } else primary.href = row.href;
             get("h3").textContent = row.name;
             get(".ml-version").textContent = versionLabel(row);
             const stamp = row.updated || row.created;
@@ -273,33 +289,49 @@
             if (photo) get(".ml-cover").append(photo);
             if (row.preview) {
                 get(".ml-preview").setAttribute("aria-label", "Preview " + cardLabel(row));
-                previews.watch(get(".ml-cover"), row.preview);
+                previews.watch(get(".ml-cover"), row);
             }
             const more = get(".ml-more");
             more.setAttribute("aria-label", "Actions for " + cardLabel(row));
             more.onclick = () => {
                 const panel = dialog("actions");
+                panel.querySelector("[role=alert]")?.remove();
                 panel.querySelector("h3").textContent = cardLabel(row);
                 const links = panel.querySelector(".ml-links");
-                links.replaceChildren(link("Open menu", row.href), link(row.fromBook ? "Build menu from cookbook" : "Edit menu", row.edit));
+                links.replaceChildren(link("Open menu", row.href),
+                    link(row.fromBook ? "Build menu from cookbook" : "Edit menu", edit));
                 if (!row.fromBook) links.append(link("Menu PDF Log", row.href + "#pdf-history"));
                 if (row.rename) {
                     const label = node("button", row.versionName ? "Edit version name" : "Name this version");
                     label.onclick = () => { panel.close(); rename(row); };
                     links.append(label);
                 }
-                if (cookbook) {
-                    const unlink = node("button", "Unlink from cookbook");
-                    unlink.onclick = () => {
-                        const confirm = node("button", "Unlink menu", "ml-main");
-                        confirm.onclick = () => changeLink(row, false, panel);
+                function removal(action, label, question, confirmation) {
+                    const danger = action === "delete";
+                    const button = node("button", label, danger ? "ml-danger" : "");
+                    button.onclick = () => {
+                        const confirm = node("button", confirmation, danger ? "ml-danger" : "ml-main");
+                        confirm.onclick = () => changeMenu(row, action, panel);
                         const cancel = node("button", "Cancel");
                         cancel.onclick = () => panel.close();
-                        links.replaceChildren(node("p", "Remove this link from " + cookbook.name +
-                            "? The menu will stay in Menus and in other cookbooks."), confirm, cancel);
+                        const warning = node("p", question);
+                        warning.id = panel.getAttribute("aria-labelledby") + "Warning";
+                        cancel.setAttribute("aria-describedby", warning.id);
+                        confirm.setAttribute("aria-describedby", warning.id);
+                        links.replaceChildren(warning, confirm, cancel);
                         cancel.focus();
                     };
-                    links.append(unlink);
+                    links.append(button);
+                }
+                if (cookbook) {
+                    removal("unlink", "Unlink from cookbook", "Remove this link from " + cookbook.name +
+                        "? The menu will stay in Menus and in other cookbooks.", "Unlink menu");
+                }
+                if (row.delete) {
+                    removal("delete", "Delete permanently",
+                        "Delete this menu and its PDF history from Menus and all linked cookbooks? " +
+                        "Recipes, other versions and exported PDFs will stay. This can’t be undone.",
+                        "Delete menu permanently");
                 }
                 panel.showModal();
             };
@@ -360,7 +392,10 @@
             find(".ml-message p").textContent = rows.length ? "No matching menus." : cookbook ?
                 "No menus linked yet. Create a menu or associate an existing one." :
                 "No menus yet. Import a menu or build one from a cookbook.";
-            collection.render(shown, restart, false, returning ? restore : null);
+            // Keep the shortcut outside the menu count and paging calculations.
+            createCard?.remove();
+            const pageRows = collection.render(shown, restart, false, returning ? restore : null);
+            if (createCard && !text && !filtered && pageRows.at(-1) === shown.at(-1)) grid.append(createCard);
             save();
         }
         search.oninput = () => {state.query = search.value; render(true);};
@@ -426,7 +461,11 @@
             if (!document.hidden && !root.closest("[hidden]")) open(false);
         }, {signal});
         if (cookbook) {
-            find("[data-create]").href = cookbook.builder;
+            const create = find("[data-create]");
+            create.href = cookbook.builder;
+            createCard = create.cloneNode(true);
+            createCard.removeAttribute("data-create");
+            createCard.className = "ml-create-card";
             for (const item of dialog("import").querySelectorAll("a")) {
                 if (!item.hash) item.href = cookbook.builder;
                 else item.onclick = event => {
@@ -439,35 +478,58 @@
         }
         return {open, destroy() {
             lifetime.abort();
+            createCard?.remove();
             collection.destroy();
             for (const panel of root.querySelectorAll("dialog[open]")) panel.close();
         }};
 
-        async function changeLink(row, linked, panel) {
+        async function changeMenu(row, action, panel) {
             if (panel.hasAttribute("aria-busy")) return;
+            const deleting = action === "delete";
+            const linked = action === "link";
+            const submit = panel.querySelector(".ml-danger");
+            const label = submit?.textContent;
+            const failure = deleting ? "Couldn’t delete this menu. Try again." : "Couldn’t update this link. Try again.";
             panel.setAttribute("aria-busy", "true");
             panel.querySelector("[role=alert]")?.remove();
+            if (deleting) {
+                panel.oncancel = event => event.preventDefault();
+                for (const button of panel.querySelectorAll("button")) button.disabled = true;
+                submit.textContent = "Deleting…";
+            }
             try {
-                const response = await fetch(root.dataset.source, {
+                const response = await fetch(deleting ? row.delete : root.dataset.source, {
                     method:linked ? "PUT" : "DELETE", headers:{"Content-Type":"application/json", Accept:"application/json"},
-                    body:JSON.stringify({menu_id:row.id}),
+                    body:JSON.stringify(deleting ? {confirmed:true, revision:row.revision} : {menu_id:row.id}),
                 });
                 const result = await response.json();
-                if (!response.ok || !result.ok) throw new Error(result.error || "Couldn’t update this link.");
+                if (!response.ok || !result.ok) throw new Error(result.error || failure);
                 panel.close();
-                await pending;
-                if (signal.aborted) return;
-                if (linked) clearFilters();
-                snapshot = null;
-                await open(false);
-                if (snapshot) find(".ml-sub strong").textContent = (linked ? "Linked " : "Unlinked ") + row.name;
             } catch (error) {
-                const notice = node("p", error instanceof SyntaxError ? "Couldn’t update this link. Try again." : error.message);
+                const notice = node("p", error instanceof SyntaxError || error instanceof TypeError ? failure : error.message);
                 notice.setAttribute("role", "alert");
                 panel.prepend(notice);
+                return;
             } finally {
+                if (deleting) {
+                    panel.oncancel = null;
+                    for (const button of panel.querySelectorAll("button")) button.disabled = false;
+                    submit.textContent = label;
+                    if (panel.open) submit.nextElementSibling.focus();
+                }
                 panel.removeAttribute("aria-busy");
             }
+            if (deleting && cookbook) {
+                showRecipeQuantityUpdatedMessage("", "", "", "Deleted " + menuLabel(row));
+                return cookbook.invalidate();
+            }
+            await pending;
+            if (signal.aborted) return;
+            if (linked) clearFilters();
+            snapshot = null;
+            await open(false);
+            const verb = {link:"Linked", unlink:"Unlinked", delete:"Deleted"}[action];
+            if (snapshot) find(".ml-sub strong").textContent = verb + " " + menuLabel(row);
         }
 
         async function associate() {
@@ -498,7 +560,7 @@
                         const date = Date.parse(row.created);
                         choice.append(node("small", [row.restaurant, row.book, count(row.count),
                             date && dateTime.format(date)].filter(Boolean).join(" · ")));
-                        choice.onclick = () => changeLink(row, true, panel);
+                        choice.onclick = () => changeMenu(row, "link", panel);
                         return choice;
                     }));
                 };

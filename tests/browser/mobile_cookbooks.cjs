@@ -56,9 +56,17 @@ const base = process.argv[2];
         await page.goto(base + "/#cookbooksCard");
         await cards.first().waitFor();
         assert.deepEqual(requests, ["library"]);
-        for (const width of [320, 768, 1024, 1440, 390]) {
+        for (const width of [320, 600, 768, 1024, 1440, 390]) {
             await page.setViewportSize({width, height: 844});
             assert.ok(await region.evaluate(el => el.scrollWidth <= el.clientWidth));
+            if (width <= 600) {
+                assert.ok(await search.evaluate(el =>
+                    el.getBoundingClientRect().width >= el.closest(".cb-tools").getBoundingClientRect().width - 1
+                ), "Search uses the full toolbar width at " + width);
+            }
+            assert.ok(await library.locator(".cb-tools button").evaluateAll(buttons =>
+                buttons.every(el => el.offsetHeight >= 44 && el.offsetWidth >= 44)
+            ), "Cookbook toolbar touch targets at " + width);
             const [a, b] = await cards.evaluateAll(els => els.slice(0, 2).map(el => el.getBoundingClientRect()));
             assert.equal(a.top, b.top);
             assert.ok(b.left > a.left);
@@ -73,6 +81,14 @@ const base = process.argv[2];
         await display.selectOption("50");
         await library.locator("[data-cb=manage]").tap();
         await library.locator(".cb-manager-tools").waitFor();
+        await page.setViewportSize({width:320, height:844});
+        assert.ok(await library.locator(".cb-heading").evaluate(heading => {
+            const count = heading.querySelector(".cb-count");
+            const create = heading.querySelector("[data-cb=new]");
+            return count.scrollHeight <= parseFloat(getComputedStyle(count).lineHeight) + 5 &&
+                create.scrollWidth <= create.clientWidth + 1;
+        }), "The management count and New Cookbook button fit on a narrow phone");
+        await page.setViewportSize({width:390, height:844});
         await library.locator("[data-cb=sort]").tap();
         assert.equal(await display.inputValue(), "all");
         await display.selectOption("100");

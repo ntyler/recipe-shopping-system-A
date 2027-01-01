@@ -337,7 +337,7 @@ def edit_list(doc, record, items, offers, body):
             decisions.pop(uid, None)
         elif action == "total":
             primary = estimates._manual(row, change.get("entry"))
-            decisions[uid] = dict(primary=primary, basis=row["_basis"])
+            decisions[uid] = estimates.decision(row, primary)
         elif action == "remove_additions":
             sources = change.get("sources")
             attached = {s["addition"]["source"] for s in row["sources"] if s.get("addition")}

@@ -1,0 +1,47 @@
+<dialog class="ml-page-dialog" data-dialog="page" aria-labelledby="{{ prefix }}Page">
+    <div class="mv-shell">
+        <div class="mv-bar">
+            <div class="mv-heading"><h3 id="{{ prefix }}Page"></h3><small></small></div>
+            <button data-compare aria-pressed="false" hidden>
+                <svg class="app-icon-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/></svg>
+                Compare
+            </button>
+            <button data-full aria-label="Fullscreen" title="Fullscreen">
+                <svg class="app-icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg>
+            </button>
+            <button data-close aria-label="Close preview" title="Close preview" autofocus>{{ icons.svg_icon("x") }}</button>
+        </div>
+        <div class="mv-stage">
+            {% for side in ["primary","secondary"] %}
+            <section class="mv-pane" {% if side == "secondary" %}hidden{% endif %}>
+                <div class="mv-options">
+                    <select aria-label="{{ 'Menu version' if side == 'primary' else 'Compare with version' }}"></select>
+                    <a class="ml-button" aria-label="Edit menu" title="Edit menu">{{ icons.svg_icon("edit") }}<span>Edit menu</span></a>
+                </div>
+                <div class="mv-sheet">
+                    <div class="mv-message" role="status" hidden><span></span><button hidden>Retry</button></div>
+                </div>
+            </section>
+            {% endfor %}
+        </div>
+        <div class="mv-strip" role="group" aria-label="Page thumbnails"></div>
+        <div class="mv-controls">
+            <div class="mv-nav" role="group" aria-label="Page navigation">
+                <button data-go="first" aria-label="First page" title="First page (Home)">
+                    <svg class="app-icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14M18 5l-7 7 7 7"/></svg>
+                </button>
+                <button data-go="prev" aria-label="Previous page" title="Previous page (←)">{{ icons.svg_icon("chevron-right") }}</button>
+                <label>Page <input aria-label="Page number" inputmode="numeric" type="number" min="1" step="1"> of <span></span></label>
+                <button data-go="next" aria-label="Next page" title="Next page (→)">{{ icons.svg_icon("chevron-right") }}</button>
+                <button data-go="last" aria-label="Last page" title="Last page (End)">
+                    <svg class="app-icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 5v14M6 5l7 7-7 7"/></svg>
+                </button>
+            </div>
+            <div class="mv-zoom" role="group" aria-label="Zoom">
+                <button data-out aria-label="Zoom out" title="Zoom out (−)">{{ icons.svg_icon("minus") }}</button>
+                <button data-fit aria-label="Fit page" title="Fit page (0)">100%</button>
+                <button data-in aria-label="Zoom in" title="Zoom in (+)">{{ icons.svg_icon("plus") }}</button>
+            </div>
+        </div>
+    </div>
+</dialog>

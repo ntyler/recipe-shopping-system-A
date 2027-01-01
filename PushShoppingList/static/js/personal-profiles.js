@@ -9,7 +9,7 @@
     document.body.append(dialog);
     const find=q=>dialog.querySelector(q);
     const button=(action,text,id="",primary=false)=>`<button type="button" data-person="${action}" data-id="${esc(id)}" class="${primary?"pp-primary":""}">${esc(text)}</button>`;
-    let data, pending=false, back, revision, editing;
+    let data, header, pending=false, back, revision, editing;
     const person=id=>data.people.find(p=>p.id===id);
     const name=id=>person(id)?.name || "Unavailable member";
     const names=ids=>ids.map(name).join(", ");
@@ -20,6 +20,7 @@
     const selected=()=>find("[name=all]")?.checked?["*"]:checked("people");
     const hasDraft=()=>document.querySelector("#rulesCard .fd-draft:not([hidden]), #rulesCard .fr-edit, #rulesCard dialog[open]");
     function heading(d) {
+        header=d;
         const label=d.selected.includes("*")?"Entire Household":d.selected.map(id=>d.people.find(p=>p.id===id)?.name||"Unavailable").join(", ");
         const trigger=document.querySelector(".pp-trigger");
         if (!trigger) return;
@@ -335,15 +336,23 @@
         select.onchange();
     }
 
-    function barcode() {
+    function barcode(scanPicker) {
         let scan;
-        back=()=>{ if (scan.back()===false) choose(); };
+        const rulesOnly=Boolean(scanPicker);
+        back=()=>{
+            if (scan.back()!==false) return;
+            if (!scanPicker) return choose();
+            dialog.close();
+            scanPicker.showModal();
+            scanPicker.querySelector('[data-person="scan-rules"]').focus({preventScroll:true});
+        };
+        scanPicker?.close();
         page("Check product label",`<p class="pp-shopping-for">Shopping for <strong>${esc(summary(data.selected))}</strong></p>
             ${window.pantryLabel.markup}`,"Check rules",()=>scan.submit());
         find("form").classList.add("pp-barcode");
-        const icon=document.querySelector('template[data-global-search-icon-template="barcode"]');
-        if (icon) find("#ppTitle").prepend(icon.content.cloneNode(true));
-        scan=window.pantryLabel.mount({dialog,viewer,run,check:async partial=>{
+        const icon=rulesOnly ? scanPicker.querySelector("h2 svg") : document.querySelector('template[data-global-search-icon-template="barcode"]')?.content;
+        if (icon) find("#ppTitle").prepend(icon.cloneNode(true));
+        scan=window.pantryLabel.mount({dialog,viewer,run,rulesOnly,check:async partial=>{
             const result=await request({action:"label",barcode:find("[name=barcode]").value.trim(),label:find("[name=label]").value.trim()});
             const results=find("[role=status]");
             results.innerHTML=`<strong>${esc(result.name || "Label check")}</strong>
@@ -351,7 +360,7 @@
                 ${result.checks.map(c=>`<div class="pp-record"><strong>${esc(name(c.person))}</strong>
                     ${[["Avoid",c.blocked_by,"avoid"],["Missing requirement",c.missing_required,"missing"],["Review",c.review,"review"],["Unknown",c.insufficient,"unknown"],["Preferred",c.preferred,"preferred"]]
                     .filter(([,list])=>list.length).map(([key,list,kind])=>`<div data-check="${kind}"><b>${key}</b> · ${esc(list.join(", "))}</div>`).join("")}
-                    ${partial?"Partial label. Check the full package.":result.has_label&&!c.needs_review?"No restriction found in the supplied text.":""}</div>`).join("")}
+                    ${!c.checks.length?"No active food rules for this profile.":partial?"Partial label. Check the full package.":result.has_label&&!c.needs_review?"No restriction found in the supplied text.":""}</div>`).join("")}
                 ${result.ingredient_name && window.shoppingWorkspace?.recipeLinksForIngredient
                     ? `<details class="pp-recipes"><summary>Recipes using ${esc(result.ingredient_name)}</summary><div></div></details>` : ""}`;
             results.scrollIntoView({block:"nearest"});
@@ -407,9 +416,16 @@
         run(async()=>{
             if (!dialog.open) {
                 if (hasDraft()) throw Error("Finish or discard your rule edits first. Your draft is still here.");
-                data=await request();
+                // Keep phone camera capture in the tap event. The label request still
+                // validates this displayed profile's revision against the current rules.
+                data=action==="scan-rules" && header ? header : await request();
                 if (document.querySelector("#rulesCard .pp-ready") && data.revision!==revision)
                     throw Error("The selection or rules changed. Reload this page first.");
+            }
+            if (action==="scan-rules") {
+                const picker=trigger.closest("dialog[open]");
+                if (picker) barcode(picker);
+                return;
             }
             if (["remove","override"].includes(action))
                 return preview({action,owner,rules:[id],people:[data.single]});

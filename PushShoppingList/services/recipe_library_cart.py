@@ -348,7 +348,7 @@ def _confirm_quantities(before, after, rows, edits):
         if len(after["selected"]) == 1:
             primary["cart_recipe"] = next(iter(after["selected"]))
         row["primary"] = primary
-        changes[item] = dict(basis=row["_basis"], primary=primary)
+        changes[item] = shopping_estimates.decision(row, primary)
     before.setdefault("quantity_decisions", {}).update(_decisions(changes))
     after.setdefault("quantity_decisions", {}).update(changes)
     pantry_balance.reconcile(after["purchases"], "current")

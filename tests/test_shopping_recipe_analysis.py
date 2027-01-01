@@ -105,7 +105,10 @@ def mock_cart(monkeypatch, *rows):
 def test_automatic_review_context_is_private_and_rechecked_on_apply(recipes, monkeypatch):
     herb = row("Parsley", dict(quantity=""))
     baking = row("All-purpose flour", dict(quantity="2 cups"), dict(quantity="120 g"))
-    versions, doc = mock_cart(monkeypatch, herb, baking)
+    cans = row("Sweetened condensed milk", dict(quantity="3/4 cup"), dict(quantity="1 can", preparation="14 oz"))
+    versions, doc = mock_cart(monkeypatch, herb, baking, cans)
+    assert baking["primary"]["status"] == "estimated" and baking["primary"]["entry"] == "360 gram"
+    versions.pop(baking["quantity_id"])  # Already calculated, so the UI leaves it out of the review.
     calls = []
 
     def provider(batch, **options):
@@ -119,7 +122,8 @@ def test_automatic_review_context_is_private_and_rechecked_on_apply(recipes, mon
     first = send("suggest", versions=versions)
     key = herb["quantity_id"]
     assert first["followup"] == [key] and calls == [] and not doc
-    assert first["proposals"][baking["quantity_id"]]["primary"]["entry"] == "360 gram"
+    assert baking["quantity_id"] not in first["proposals"]
+    assert first["proposals"][cans["quantity_id"]]["primary"]["entry"] == "2 can"
     second = send("deep_suggest", versions={key: versions[key]})
     assert len(calls) == 1 and not doc
     result = second["proposals"][key]

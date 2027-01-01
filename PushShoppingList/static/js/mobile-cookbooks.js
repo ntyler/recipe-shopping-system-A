@@ -1157,6 +1157,7 @@
             linked.replaceChildren(panel);
             linkedLibrary = window.createMenuLibrary(panel, {
                 id:book.id, name:book.name, builder:"/cookbooks/" + id + "/menu-builder?from=linked",
+                invalidate,
                 importMenu:target => importRecipes(book, target),
                 updateCount(total) {
                     book.linkedMenuCount = total;

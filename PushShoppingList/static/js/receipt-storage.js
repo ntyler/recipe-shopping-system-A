@@ -97,6 +97,7 @@
     }
     function dirty() {
         find("[data-save]").disabled = form.elements.mode.value === state.settings.mode &&
+            Number(form.elements.pending_hours.value) === state.settings.pending_hours &&
             Number(form.elements.days.value) === state.settings.days;
     }
     function render() {
@@ -112,6 +113,7 @@
         find("[data-pending]").textContent = "Cleanup pending for " + count(pending.length) + ". Check storage access and retry.";
         form.elements.mode.value = settings.mode;
         form.elements.days.value = settings.days;
+        form.elements.pending_hours.value = settings.pending_hours;
         find('[value="cloud"]').disabled = !cloudReady;
         find("[data-cloud-note]").textContent = cloudReady ?
             "Encrypt originals before saving them in Cloudflare R2. Identical files use one copy in your account." :
@@ -141,8 +143,14 @@
             const status = ({cancelled:"Canceled",failed:"Failed",pending:"Pending review"})[row.status];
             label.append(make("strong", [row.store,date].filter(Boolean).join(" · ")),
                 make("span", [labels[row.location],row.photos ? row.photos+" photos" : "",bytes(row.bytes),
-                    row.shared ? "File used by multiple entries" : "", row.duplicate_review ? "Duplicate review · expires after 24 hours" : status,
+                    row.shared ? "File used by multiple entries" : "", status,
                     row.date && row.created ? "Uploaded "+row.created.slice(0,10) : ""].filter(Boolean).join(" · ")));
+            if (row.review_expires_at) {
+                const timer = make("receipt-review-countdown", "");
+                timer.setAttribute("datetime", row.review_expires_at);
+                timer.addEventListener("expired", () => actions.replaceChildren());
+                label.append(timer);
+            }
             const url = "/pantry/receipts/"+encodeURIComponent(row.id)+"/file";
             const view = make("a","View"), download = make("a",row.photos ? "Download ZIP" : "Download");
             view.href = url;
@@ -162,14 +170,23 @@
     form.onsubmit = async event => {
         event.preventDefault();
         const mode = form.elements.mode.value, days = Number(form.elements.days.value);
+        const pending_hours = Number(form.elements.pending_hours.value);
+        const reviews = state.records.filter(r => r.review_expires_at);
+        if (pending_hours < state.settings.pending_hours && reviews.length) {
+            const due = reviews.filter(r => Date.parse(r.created) + pending_hours * 3600000 <= Date.now());
+            const warning = due.length ? count(due.length) + " will expire immediately." : "Time is measured from upload.";
+            if (!await ask("Shorten the review period?", warning +
+                " Unfinished reviews and their files will be removed at the deadline. Completed purchases stay intact.",
+                "Apply shorter limit", true)) return;
+        }
         if (days && days !== state.settings.days) {
-            const due = state.records.filter(r => r.location && Date.parse(r.created) <= Date.now() - days * 86400000);
+            const due = state.records.filter(r => r.location && r.status !== "pending" && Date.parse(r.created) <= Date.now() - days * 86400000);
             if (!await ask("Delete originals after " + days + " days?",
-                "This applies to all saved and future originals. " + count(due.length) +
+                "This applies to completed receipts. " + count(due.length) +
                 (due.length === 1 ? " already meets" : " already meet") + " the cutoff. Deletion is permanent. Pantry and purchase history are preserved.",
                 "Apply retention", true)) return;
         }
-        run([{action:"settings",mode,days,confirm:"retention"}], "Preferences saved.");
+        run([{action:"settings",mode,days,pending_hours,confirm:"retention"}], "Preferences saved.");
     };
     find("[data-retry]").onclick = () => run([{action:"retry"}],"Cleanup check complete.");
     const refresh = () => run([null]);

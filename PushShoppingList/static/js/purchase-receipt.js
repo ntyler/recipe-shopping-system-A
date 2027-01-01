@@ -9,6 +9,14 @@ window.PurchaseReceipt = (() => {
     const price=line=>line.purchase_price==null?'':Number(line.purchase_price).toFixed(2);
     const layouts=new WeakMap();
     const fileUrl=source=>source.receipt?'/pantry/receipts/'+encodeURIComponent(source.receipt)+'/file':'';
+    const user=document.body.dataset.viewerUserId;
+    const channel=user && typeof BroadcastChannel==='function'
+        ? new BroadcastChannel('ai-pantry-receipt:'+user) : null;
+
+    // Only live viewers receive item clicks. Never open a tab or persist the selection.
+    function syncViewer(trip,id) {
+        channel?.postMessage({purchase:trip.group.group,receipt:attachment(trip).group,id});
+    }
 
     function attachment({group,linked}) {
         if (group.receipt) return group;
@@ -255,7 +263,6 @@ window.PurchaseReceipt = (() => {
 
     async function openViewer(viewer) {
         const params=new URLSearchParams(location.search);
-        const user=document.body.dataset.viewerUserId;
         const hint=viewer.querySelector('.ph-original-hint span');
         const query=new URLSearchParams({view:'history',viewer_user_id:user});
         const data=await read('/api/shopping/workspace?'+query,'json');
@@ -276,30 +283,29 @@ window.PurchaseReceipt = (() => {
         viewer.querySelector('.ph-original-content').insertAdjacentHTML('beforeend',body(source,null,'↗','Open file'));
         const show=bind(viewer,source,trip.lines);
         const link=viewer.querySelector('header a');
-        function destination(id,page) {
+        function selectLine(id,page) {
             const query=new URLSearchParams({purchase:trip.group});
             if (id) query.set('line',id);
             if (page) query.set('page',page);
             link.href='/purchase-history?'+query;
+            show(id,page);
         }
         const line=trip.lines.find(item=>item.uid===params.get('line'));
-        const page=Number(params.get('page'));
-        destination(line?.uid,page);
-        show(line?.uid,page);
+        selectLine(line?.uid,Number(params.get('page')));
         viewer.addEventListener('click',event=>{
             const button=event.target.closest('[data-receipt-item]');
             if (!button) return;
             const id=button.dataset.receiptItem, number=Number(button.dataset.receiptPage);
-            destination(id,number);
-            show(id,number);
+            selectLine(id,number);
             // Only the same user's original history tab may receive this navigation.
             const parent=window.opener;
             try {
-                if (parent && !parent.closed && parent.location.origin===location.origin &&
-                    parent.document.body.dataset.viewerUserId===document.body.dataset.viewerUserId &&
-                    parent.PurchaseReceipt?.visit?.(trip.group,source.group,id,number)) {
-                    hint.textContent=trip.lines.find(item=>item.uid===id).name+' highlighted in Trips.';
-                    parent.focus();
+                const sameUser=parent && !parent.closed && parent.location.origin===location.origin &&
+                    parent.document.body.dataset.viewerUserId===document.body.dataset.viewerUserId;
+                const result=sameUser && parent.PurchaseReceipt?.visit?.(trip.group,source.group,id,number);
+                if (result) {
+                    hint.textContent=result.message || trip.lines.find(item=>item.uid===id).name+' highlighted in '+result.view+'.';
+                    if (result.view) parent.focus();
                     return;
                 }
             } catch {
@@ -307,11 +313,25 @@ window.PurchaseReceipt = (() => {
             }
             location.assign(link.href);
         });
+        return message=>{
+            if (message?.purchase!==trip.group || message.receipt!==source.group) return;
+            const item=trip.lines.find(line=>line.uid===message.id);
+            if (!item) return;
+            selectLine(item.uid);
+            hint.textContent=item.name+' selected in Trips.';
+        };
     }
 
     const viewer=document.querySelector('main.ph-original');
-    if (viewer) openViewer(viewer).catch(()=>{
-        viewer.querySelector('.ph-original-hint span').textContent='Unable to load this receipt. Refresh the page to try again.';
-    });
-    return {bind,attachment,body};
+    if (viewer) {
+        const ready=openViewer(viewer).catch(()=>{
+            viewer.querySelector('.ph-original-hint span').textContent='Unable to load this receipt. Refresh the page to try again.';
+        });
+        // A click may arrive before this tab has finished loading the purchase.
+        if (channel) channel.onmessage=async event=>{
+            const select=await ready;
+            select?.(event.data);
+        };
+    }
+    return {bind,attachment,body,syncViewer};
 })();

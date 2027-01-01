@@ -843,8 +843,7 @@
                             <span>Email me when a custom summary fails</span>
                         </label>
                         <p id="summaryFailureEmailHelp">
-                            If a scheduled push fails after all retries, email <strong>{{ current_user.email }}</strong> with the reason and how to resend.
-                            With retries off, the first failure triggers an email.
+                            If a scheduled push fails on its last attempt, email <strong>{{ current_user.email }}</strong> with the reason and how to resend.
                             {% if not password_reset_email_configured %}
                             <span class="email-unavailable">Email delivery isn’t configured on this server.</span>
                             {% elif not current_user.email_verified or not current_user.email %}
@@ -853,15 +852,52 @@
                             <span data-summary-email-status role="status" hidden></span>
                         </p>
                     </div>
-                    <button type="button" class="secondary" data-summary-email-test aria-describedby="summaryFailureEmailHelp"
-                            {% if not password_reset_email_configured or not current_user.email_verified or not current_user.email %}disabled{% endif %}>
-                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <rect x="2.5" y="4.5" width="19" height="15" rx="2.5"></rect>
-                            <path d="m3 6 9 7 9-7"></path>
-                        </svg>
-                        <span>Send test email</span>
-                    </button>
+                    <div class="summary-email-actions">
+                        <button type="button" class="secondary" data-summary-email-test aria-describedby="summaryFailureEmailHelp"
+                                {% if not password_reset_email_configured or not current_user.email_verified or not current_user.email %}disabled{% endif %}>
+                            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                 stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <rect x="2.5" y="4.5" width="19" height="15" rx="2.5"></rect>
+                                <path d="m3 6 9 7 9-7"></path>
+                            </svg>
+                            <span>Send test email</span>
+                        </button>
+                        <button type="button" class="secondary" data-mail-toggle
+                                aria-expanded="false" aria-controls="summaryEmailHistory">
+                            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                 stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5M12 7v5l3 2"></path>
+                            </svg>
+                            Email history
+                        </button>
+                    </div>
+                    {% set retry = current_user.summary_failure_email_retry %}
+                    <fieldset class="email-retries" aria-labelledby="emailRetryHeading"
+                              aria-describedby="emailRetryPreview" data-email-retry-steps="{{ current_user.summary_email_retry_steps | join(',') }}">
+                        <div>
+                            <h4 id="emailRetryHeading">Automatic email retries</h4>
+                            <p id="emailRetryPreview" aria-live="polite"></p>
+                        </div>
+                        <label>Retries
+                            <select data-email-retry-count data-saved="{{ retry.count }}">
+                                {% for count in range((current_user.summary_email_retry_steps | length) + 1) %}
+                                <option value="{{ count }}" {% if retry.count == count %}selected{% endif %}>
+                                    {% if not count %}Off{% elif count == 1 %}1 retry{% else %}{{ count }} retries{% endif %}
+                                </option>
+                                {% endfor %}
+                            </select>
+                        </label>
+                        <label>Wait time
+                            <select data-email-retry-minutes data-saved="{{ retry.minutes }}" {% if not retry.count %}disabled{% endif %}>
+                                <option value="increasing" {% if retry.minutes == "increasing" %}selected{% endif %}>Increasing</option>
+                                {% for minutes in current_user.summary_email_retry_minutes %}
+                                <option value="{{ minutes }}" {% if retry.minutes == minutes %}selected{% endif %}>
+                                    {% if minutes < 60 %}{{ minutes }} minutes{% elif minutes == 60 %}1 hour{% else %}{{ minutes // 60 }} hours{% endif %}
+                                </option>
+                                {% endfor %}
+                            </select>
+                        </label>
+                    </fieldset>
                     <div class="summary-email-result" hidden>
                         <p data-summary-test-status role="status"></p>
                         <details hidden>
@@ -872,6 +908,7 @@
                             </div>
                         </details>
                     </div>
+                    {% include "sections/summary_email_history.html" %}
                 </div>
                 <div class="notification-inbox keep-reminder-timing">
                     <div>

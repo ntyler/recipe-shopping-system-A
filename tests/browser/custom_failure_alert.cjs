@@ -35,6 +35,20 @@ const base = process.argv[2];
         const attempt = page.locator(".history-entry[open]").first();
         await attempt.getByText("Retry 1/1").waitFor();
         await attempt.getByText("Automatic retry limit reached.").waitFor();
+        // Email resends leave the failed push available for a separate, explicit resend.
+        await page.getByRole("button", {name:"Email history", exact:true}).click();
+        const mail = page.locator("#summaryEmailHistory");
+        await mail.locator(".mail-history-entry summary").click();
+        await mail.getByRole("button", {name:"Resend email"}).evaluate(button => {
+            button.click();
+            button.click();
+        });
+        await mail.getByText(/Mail server accepted the resend/).waitFor();
+        const latest = mail.locator(".mail-history-entry").first();
+        await latest.getByText("Manual resend").waitFor();
+        assert.equal(await latest.locator("[data-mail-result]").innerText(), "Accepted");
+        await mail.getByText(/Resend accepted/).waitFor();
+        assert.equal(await mail.locator("[data-mail-resend]:not([hidden])").count(), 0);
         await page.locator("#notificationBell").click();
         const drawer = page.locator('#notificationPopover [data-kind="summary-failure"]');
         await drawer.getByRole("button",{name:"Resend Evening check-in"}).evaluate(button => {

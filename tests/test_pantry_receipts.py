@@ -1,5 +1,6 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
 from threading import Barrier
@@ -71,7 +72,7 @@ def test_file_types_validation_and_cancel(rules_app, inventory, monkeypatch):
     Image.new("RGB", (20, 20), "white").save(image, "PNG")
     monkeypatch.setattr(receipts, "image_text", lambda path: "")
     assert send(image.getvalue(), "blank.png").status_code == 400
-    assert b'"status": "failed"' in inventory.get(VIEW + "receipts").data
+    assert b'"status": "failed"' not in inventory.get(VIEW + "receipts").data
     monkeypatch.setattr(receipts, "image_text", lambda path: TEXT)
     for content, name in [(TEXT.encode(), "order.txt"), (image.getvalue(), "groceries.png")]:
         result = send(content, name).get_json()
@@ -82,7 +83,75 @@ def test_file_types_validation_and_cancel(rules_app, inventory, monkeypatch):
         response.close()
         assert inventory.post(COMMIT, headers=HEADERS, data={"action": "cancel", "receipt_id": key}).get_json()["ok"]
         assert inventory.get(VIEW + "receipts&id=" + key).status_code == 404
+        assert key.encode() not in inventory.get(VIEW + "receipts").data
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert pantry.receipt_history_for_view() == []
+        assert [r["status"] for r in pantry.load_receipt_history()["receipts"]] == ["failed", "cancelled", "cancelled"]
     assert len(inventory.get(VIEW + "items").get_json()["items"]) == 3
+
+
+def test_history_filters_before_limiting_and_keeps_pending_reviews(rules_app, inventory):
+    now = datetime.now(timezone.utc)
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        saved = dict(receipt_id="saved", status="added", created_at=(now - timedelta(days=3)).isoformat(),
+                     added_count=15, original_removed=True)
+        active = dict(receipt_id="active", status="pending", created_at=(now - timedelta(hours=1)).isoformat(),
+                      pending_candidates=[{"product_name": "Apples"}])
+        hidden = [dict(receipt_id=f"hidden-{i}", created_at=now.isoformat(), status=status, added_count=0)
+                  for i, status in enumerate(["cancelled", "failed", "expired", "canceled"] * 3)]
+        history = {"receipts": [saved, active, *hidden]}
+        pantry.save_receipt_history(history)
+        assert [r["receipt_id"] for r in pantry.receipt_history_for_view(limit=2)] == ["active", "saved"]
+        assert pantry.load_receipt_history() == history
+    html = inventory.get(VIEW + "receipts").data
+    assert b"hidden-" not in html and b'"can_resume": true' in html and b'"added_count": 15' in html
+
+
+@pytest.mark.parametrize("saved", [False, True], ids=["missing", "expired"])
+def test_old_session_cannot_restore_closed_review(rules_app, inventory, saved):
+    rid = "abandoned-review"
+    with inventory.session_transaction() as auth:
+        auth["pantry_receipt_review"] = {"receipt_id": rid, "candidates": pantry.parse_receipt_text(TEXT)}
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        before = pantry.load_pantry_inventory()
+        if saved:
+            pantry.save_receipt_history({"receipts": [dict(
+                receipt_id=rid, status="pending", candidate_count=1,
+                created_at=(datetime.now(timezone.utc) - timedelta(hours=25)).isoformat(),
+            )]})
+    assert rid.encode() not in inventory.get(VIEW + "receipts").data
+    assert inventory.get(VIEW + "receipts&id=" + rid).status_code == 404
+    assert inventory.post(COMMIT, headers=HEADERS, data={"receipt_id": rid, "action": "all"}).status_code == 400
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert pantry.load_pantry_inventory() == before
+
+
+def test_history_preserves_credited_imports_after_stock_removal(rules_app, inventory):
+    from PushShoppingList.services.shopping_workspace import key
+
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        history = {"receipts": [
+            dict(receipt_id="partial", status="cancelled", added_count=1),
+            dict(receipt_id="snapshot", status="failed", purchase_lines=[{"id": "item-a"}]),
+            dict(receipt_id="archived", status="cancelled", added_count=0, review_expired=True),
+            dict(receipt_id="linked", status="cancelled", added_count=0, candidate_count=2),
+            dict(receipt_id="abandoned", status="cancelled", candidate_count=2, added_count=0),
+        ]}
+        pantry.save_receipt_history(history)
+        pantry.save_pantry_inventory({"items": [], "reconciliation": {
+            "receipts": {key("linked", 1): "shopping-operation"},
+            "receipt_lines": {"line": dict(source_receipt_id="archived", id="item-b")},
+        }})
+        visible = pantry.receipt_history_for_view(limit=None)
+        assert {r["receipt_id"]: r["added_count"] for r in visible} == {
+            "partial": 1, "snapshot": 1, "archived": 1, "linked": 1,
+        }
+        assert pantry.load_receipt_history() == history
 
 
 def test_pdf_receipt(inventory):
@@ -324,7 +393,9 @@ def test_receipt_browser(rules_app, inventory):
         session["user_id"] = "user-a"
         pantry.save_receipt_history({"receipts": [
             dict(receipt_id="legacy", created_at="2026-07-05T02:35:11Z", status="cancelled",
-                 candidate_count=4, total_item_count=6, added_count=0),
+                 candidate_count=4, total_item_count=6, added_count=1),
+            dict(receipt_id="empty", created_at="2026-07-06T02:35:11Z", status="cancelled",
+                 store_name="Hidden Store", candidate_count=4, added_count=0),
             dict(receipt_id="older", created_at="2026-06-28T18:00:00Z", purchase_date="2026-06-27",
                  store_name="ALDI", store_id="aldi", receipt_total="27.55", currency_code="USD",
                  status="added", candidate_count=3, total_item_count=5, added_count=3,

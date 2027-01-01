@@ -197,6 +197,22 @@ def test_mocked_provider_uses_shared_accounting(monkeypatch):
     assert usage==[dict(model="test-model",metadata={"row_count":1})]
 
 
+def test_automatic_ingredient_weights_browser(shop):
+    name = "unsalted butter"
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        shopping.save_items([name])
+        contributions = [dict(id=f"meal:{i}", recipe_name=f"Recipe {i}", recipe_url=f"https://example.com/dish{i}",
+                              servings=4, items=[dict(id=name, name=name, quantity=q)])
+                         for i, q in enumerate(("2 cups", "175 g"))]
+        plans._save(dict(lists=[dict(id="current", name="Current", contributions=contributions, checked={})]))
+    cookie = shop.client.get_cookie(shop.app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).parent / "browser" / "shopping_workspace.cjs"
+    result = run_browser(shop.app, f"require({json.dumps(str(script.resolve()))})",
+                         dict(cookie=dict(name=cookie.key, value=cookie.value), estimates="weights"))
+    assert result == {"errors": []}
+
+
 def test_shopping_estimates_browser(shop, staged, monkeypatch):
     quick = ai._request
     def respond(batch, **options):

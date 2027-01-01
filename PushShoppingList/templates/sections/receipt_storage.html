@@ -34,9 +34,22 @@
                     <span><strong>Purchase history only</strong>Remove the original after you confirm the import. Keep items, totals and duplicate checks.</span>
                 </label>
             </fieldset>
-            <p>Canceling a review leaves earlier receipts intact. Unfinished duplicate reviews in private cloud expire 24 hours after upload. Changing the default leaves existing files in place.</p>
+            <p>Changing the storage location affects new uploads. Canceling a review leaves earlier receipts intact.</p>
             <div class="rs-retention">
-                <label for="rs-days">Automatically delete saved originals</label>
+                <label for="rs-pending-hours">Delete unfinished imports</label>
+                <select id="rs-pending-hours" name="pending_hours" aria-describedby="rs-pending-help">
+                    <option value="1">After 1 hour</option>
+                    <option value="6">After 6 hours</option>
+                    <option value="12">After 12 hours</option>
+                    <option value="24" selected>After 24 hours</option>
+                    <option value="48">After 48 hours</option>
+                    <option value="72">After 72 hours</option>
+                    <option value="168">After 7 days</option>
+                </select>
+            </div>
+            <p id="rs-pending-help">Time starts at upload for all unfinished reviews, including local files and pasted text. Resume them from Receipt History before they expire.</p>
+            <div class="rs-retention">
+                <label for="rs-days">Delete completed receipt originals</label>
                 <select id="rs-days" name="days">
                     <option value="0">Never</option>
                     <option value="30">After 30 days</option>
@@ -45,7 +58,7 @@
                 </select>
                 <button type="submit" data-save>Save preferences</button>
             </div>
-            <p>Retention runs from the upload date and applies to existing and new originals, including pending reviews.</p>
+            <p>Both limits apply to existing and new uploads. Deleting originals leaves Pantry items and purchase history intact.</p>
         </form>
         <section class="rs-library">
             <div class="rs-heading">

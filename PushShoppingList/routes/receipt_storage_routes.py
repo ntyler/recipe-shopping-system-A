@@ -98,7 +98,8 @@ def view(receipt_id):
     record = next((r for r in history["receipts"] if r["receipt_id"] == receipt_id), None)
     if not record or not receipt_storage.location(record):
         abort(404)
-    if receipt_storage.expired(record, receipt_storage.preferences(history)["days"], datetime.now(timezone.utc)):
+    settings = receipt_storage.preferences(history)
+    if receipt_storage.expired(record, settings["days"], datetime.now(timezone.utc), settings["pending_hours"]):
         abort(404)
     try:
         if request.args.get("preview") in ("lines", "page"):

@@ -64,6 +64,17 @@ def test_studio_first_page_and_cache(menu_client, rules_app, monkeypatch):
         rendered.save(Path(os.environ["RECIPE_SCREENSHOTS"]) / "menu-render.png")
     monkeypatch.setattr(thumbs, "_studio_page", lambda detail: pytest.fail("cache miss"))
     assert client.get(row["preview"]).json["preview"] == result
+    second = row["preview"] + "&page=2"
+    page = client.get(second)
+    assert page.status_code == 200 and page.cache_control.private and page.cache_control.no_store
+    assert page.json["page"] == 2 and page.json["pages"] == result["pages"]
+    assert page.json["images"][0] != result["image"]
+    monkeypatch.setattr(thumbs, "_studio_proof", lambda detail: pytest.fail("proof cache miss"))
+    strip = client.get(row["preview"] + "&page=1&strip=1").json
+    assert len(strip["images"]) == result["pages"] and strip["images"][0] != strip["images"][1]
+    assert client.get(row["preview"] + "&page=9999").status_code == 404
+    assert client.get(row["preview"] + "&page=0").status_code == 400
+    assert client.get(row["preview"] + "&page=invalid").status_code == 400
     assert client.patch(row["rename"], json={"name": "  Winter  Edition "}).status_code == 200
     assert card(client, mid)["versionName"] == "Winter Edition"
     assert card(client, mid)["name"] == row["name"]
@@ -71,6 +82,7 @@ def test_studio_first_page_and_cache(menu_client, rules_app, monkeypatch):
     assert not card(client, mid)["pdfs"]
     save_design(client, "wine", **saved)
     updated = card(client, mid)
+    assert client.get(second).status_code == 409
     assert updated["preview"] != row["preview"] and updated["versionName"] == "Winter Edition"
     monkeypatch.setattr(thumbs, "_studio_page", lambda detail: ("updated", 9))
     assert client.get(updated["preview"]).json["preview"]["pages"] == 9
@@ -80,6 +92,7 @@ def test_studio_first_page_and_cache(menu_client, rules_app, monkeypatch):
     with other.session_transaction() as current:
         current["user_id"] = "user-b"
     assert other.get(row["preview"]).status_code == 404
+    assert other.get(second).status_code == 404
 
 
 def test_pdf_only_preview_uses_latest_readable_page(menu_client, rules_app, tmp_path, monkeypatch):
@@ -100,6 +113,11 @@ def test_pdf_only_preview_uses_latest_readable_page(menu_client, rules_app, tmp_
     assert data["source"] == "pdf" and data["pages"] == 2
     image = preview_image(data)
     assert image.width > image.height and image.getpixel((50, 50))[2] > 245
+    second = row["preview"] + "&page=2&document=" + data["document"]
+    page = client.get(second)
+    assert page.status_code == 200 and page.json["pages"] == 2
+    assert preview_image({"image": page.json["images"][0]}).getpixel((50, 50))[2] < 5
+    assert client.get(second + "unknown").status_code == 409
     assert not card(client, "brunch", "/api/menu-library")["preview"]
 
 
@@ -124,7 +142,29 @@ def test_temporary_render_failure_uses_cloud_pdf_then_recovers(tmp_path, monkeyp
     assert thumbs.first_page(detail)["source"] == "studio"
 
 
-def test_menu_previews_in_browser(menu_client, rules_app):
+def test_existing_revision_export_and_fourteen_page_strip(menu_client, rules_app, tmp_path, monkeypatch):
+    monkeypatch.setattr(pdf, "MENU_PDF_DIR", tmp_path)
+    saved = save_design(menu_client)
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        detail = menus.get_menu(saved["id"])
+        path = tmp_path / pdf.menu_pdf_filename(detail)
+        sheets = [Image.new("RGB", (96, 128), (i * 15, 0, 0)) for i in range(1, 15)]
+        sheets[0].save(path, "PDF", save_all=True, append_images=sheets[1:])
+        menus.record_menu_pdf_generated(saved["id"], "Dinner", path)
+    url = card(menu_client, saved["id"])["preview"]
+    assert menu_client.get(url).json["preview"]["pages"] == 14
+    assert len(menu_client.get(url + "&page=1&strip=1").json["images"]) == 8
+    remaining = menu_client.get(url + "&page=9&strip=1").json["images"]
+    assert len(remaining) == 6
+    last = menu_client.get(url + "&page=14").json
+    assert last["pages"] == last["page"] == 14
+    assert preview_image({"image": last["images"][0]}).getpixel((10, 10))[0] > 200
+    assert card(menu_client, saved["id"])["pdfs"] == 1
+
+
+@pytest.mark.parametrize("scenario", ["menu_thumbnails", "menu_viewer"])
+def test_menu_previews_in_browser(menu_client, rules_app, scenario):
     records = [save_design(menu_client, theme) for theme in ("midnight", "parchment")]
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"
@@ -132,7 +172,7 @@ def test_menu_previews_in_browser(menu_client, rules_app):
         store["menus"] = [m for m in store["menus"] if m["id"] in {r["id"] for r in records}]
         menus.save_menu_store(store)
     cookie = menu_client.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
-    script = Path(__file__).with_name("browser") / "menu_thumbnails.cjs"
+    script = Path(__file__).with_name("browser") / (scenario + ".cjs")
     result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {
         "name": cookie.key, "value": cookie.value,
     }, timeout=300)

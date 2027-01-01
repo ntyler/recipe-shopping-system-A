@@ -125,9 +125,11 @@ html[data-public-auth-theme="dark"] .ph-root { --ph-rule:#284253; }
     font:inherit; text-align:inherit; white-space:inherit; overflow-wrap:anywhere;
 }
 .ph-root pre .ph-receipt-line { display:inline-block; vertical-align:top; }
-.ph-root .ph-receipt-line:hover,.ph-root .ph-receipt-line:focus-visible {
-    background:color-mix(in srgb,var(--ph-green) 16%,transparent);
-    box-shadow:inset 3px 0 var(--ph-green); color:inherit;
+/* A previous tap can retain :hover after a different line is selected in another tab. */
+.ph-root .ph-receipt-line:hover { background:none; color:inherit; }
+@media (hover:hover) {
+    .ph-root .ph-receipt-line:hover { background:var(--ph-subtle); }
+    .ph-root .ph-paper-page .ph-receipt-line:hover { background:rgb(30 75 120 / 12%); }
 }
 .ph-paper pre mark {
     color:var(--ph-ink); background:color-mix(in srgb,var(--ph-green) 27%,transparent);
@@ -136,7 +138,6 @@ html[data-public-auth-theme="dark"] .ph-root { --ph-rule:#284253; }
 .ph-paper-page { position:relative; }
 .ph-root .ph-paper-page>a { display:block; }
 .ph-paper-page .ph-receipt-line { position:absolute; inset-inline:0; }
-.ph-root .ph-paper-page .ph-receipt-line:hover { background:rgb(255 206 0 / 22%); box-shadow:inset 3px 0 #ce8000; }
 .ph-paper-page mark {
     position:absolute; inset:0; pointer-events:none;
     background:rgb(255 206 0 / 35%); outline:2px solid #ce8000; outline-offset:1px;

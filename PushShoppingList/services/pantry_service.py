@@ -5,7 +5,7 @@ import mimetypes
 import os
 import re
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from datetime import date
 from datetime import timedelta
 from pathlib import Path
@@ -2430,12 +2430,14 @@ def receipt_purchase_date_from_history(receipt_id):
     return ""
 
 
-def receipt_history_record(receipt_id):
+def receipt_history_record(receipt_id, *, history=None):
     receipt_id = str(receipt_id or "").strip()
     if not receipt_id:
         return {}
 
-    for receipt in load_receipt_history().get("receipts", []):
+    if history is None:
+        history = load_receipt_history()
+    for receipt in history.get("receipts", []):
         if receipt.get("receipt_id") == receipt_id:
             return dict(receipt)
 
@@ -2721,14 +2723,18 @@ def receipt_review(reference, *, check_duplicate=True):
 
     if not isinstance(reference, dict) or not reference.get("receipt_id"):
         return {}
-    record = receipt_history_record(reference["receipt_id"])
-    if record.get("status") not in (None, "pending") or receipt_storage.duplicate_review_expired(record):
+    history = load_receipt_history()
+    record = receipt_history_record(reference["receipt_id"], history=history)
+    hours = receipt_storage.preferences(history)["pending_hours"]
+    if not record or record.get("status") not in (None, "pending") or receipt_storage.review_expired(record, hours):
         return {}
     candidates = record.get("pending_candidates") or reference.get("candidates")
     if not candidates:
         return {}
+    deadline = receipt_storage.review_deadline(record, hours)
     return hydrate_receipt_review_dates({
-        "duplicate_review": bool(record.get("duplicate_review")),
+        "review_expires_at": deadline.isoformat() if deadline else None,
+        "pending_hours": hours,
         "photo_review": receipt_photos.review(record),
         "duplicate": purchase_receipts.duplicate_import(record) if check_duplicate and record else None,
         **reference, "candidates": candidates,
@@ -2747,12 +2753,10 @@ def save_receipt_upload(upload=None, pasted_text=""):
         raise ValueError("Choose a receipt or paste its text.")
     if len(receipt_text) > pantry_receipts.TEXT_LIMIT:
         raise ValueError("Receipt text exceeds 100,000 characters.")
-    if upload and upload.filename:
-        filename, data = pantry_receipts.clean_upload(upload)
-        PANTRY_RECEIPT_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-        path = PANTRY_RECEIPT_UPLOAD_DIR / f"{receipt_id}_{filename}"
-        path.write_bytes(data)
-    try:
+    with pantry_receipts.stage_upload(PANTRY_RECEIPT_UPLOAD_DIR, receipt_id) as stage:
+        if upload and upload.filename:
+            filename, data = pantry_receipts.clean_upload(upload)
+            path = stage(filename, data)
         if path and not receipt_text:
             receipt_text = extract_receipt_text_from_file(path)
         if len(receipt_text) > pantry_receipts.TEXT_LIMIT:
@@ -2774,10 +2778,6 @@ def save_receipt_upload(upload=None, pasted_text=""):
             **pantry_receipts.metadata(receipt_text, receipt_purchase_date(lines)),
         }
         append_receipt_history(record)
-    except Exception:
-        if path:
-            path.unlink(missing_ok=True)
-        raise
     return {"receipt_id": receipt_id, "receipt_text": receipt_text, "candidates": candidates, "record": record}
 
 
@@ -2887,9 +2887,47 @@ def save_receipt_history(payload):
     return result
 
 
-def receipt_history_for_view(limit=8):
-    receipts = load_receipt_history()["receipts"]
-    return sorted(receipts, key=lambda receipt: str(receipt.get("created_at") or ""), reverse=True)[:limit]
+def receipt_history_for_view(limit=8, *, inventory=None):
+    """Show active reviews and recorded purchases without changing internal history."""
+    from . import purchase_history, purchase_receipts, receipt_storage
+
+    history = load_receipt_history()
+    hours = receipt_storage.preferences(history)["pending_hours"]
+    now = datetime.now(timezone.utc)
+    lines = None
+    receipts = []
+    for source in history["receipts"]:
+        record = dict(source)
+        if record.get("status") == "canceled":
+            record["status"] = "cancelled"
+        deadline = receipt_storage.review_deadline(record, hours)
+        if record.get("status") == "expired" or record.get("review_expired") or (deadline and deadline <= now):
+            # Reflect expiry even before the next storage cleanup pass.
+            record.update(status="cancelled", review_expired=True)
+            for field in ("cloud_id", "stored_path", "pasted_text", "pending_candidates", "photos", "original_filename"):
+                record.pop(field, None)
+        elif deadline:
+            record["review_expires_at"] = deadline.isoformat()
+
+        closed = record.get("status") in ("cancelled", "failed")
+        if (closed or deadline) and not int(record.get("added_count") or 0):
+            # Shopping may credit an item before the review closes. Look beyond
+            # current stock so using or removing it later doesn't erase history.
+            if lines is None:
+                if inventory is None:
+                    inventory = load_pantry_inventory()
+                lines = purchase_history.receipt_lines(inventory)
+                credits = inventory.get("reconciliation", {}).get("receipts", {})
+            count = max(len(record.get("purchase_lines") or []),
+                        len(lines.get(record["receipt_id"], {})),
+                        len(purchase_receipts.credited_operations(record, credits)))
+            if count:
+                record["added_count"] = count
+            elif closed:
+                continue
+        receipts.append(record)
+    receipts.sort(key=lambda receipt: str(receipt.get("created_at") or ""), reverse=True)
+    return receipts[:limit]
 
 
 def _comparable_amount(item):

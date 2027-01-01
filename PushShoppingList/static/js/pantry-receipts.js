@@ -1,6 +1,31 @@
 (() => {
     "use strict";
 
+    // The server enforces this deadline even if the tab sleeps or closes.
+    if (!customElements.get("receipt-review-countdown")) {
+        customElements.define("receipt-review-countdown", class extends HTMLElement {
+            connectedCallback() {
+                const until = Date.parse(this.getAttribute("datetime"));
+                if (!Number.isFinite(until)) return;
+                this.title = "Expires " + new Date(until).toLocaleString();
+                const tick = () => {
+                    const remaining = until - Date.now();
+                    if (remaining <= 0) {
+                        this.textContent = "Review expired";
+                        this.dispatchEvent(new Event("expired"));
+                        return;
+                    }
+                    const minutes = Math.ceil(remaining / 60000);
+                    const hours = Math.floor(minutes / 60);
+                    this.textContent = (hours ? hours + "h " : "") + (minutes % 60) + "m left to review";
+                    this.timer = setTimeout(tick, Math.min(remaining, 30000));
+                };
+                tick();
+            }
+            disconnectedCallback() { clearTimeout(this.timer); }
+        });
+    }
+
     function calendarDate(value) {
         if (!/^\d{4}-\d\d-\d\d$/.test(value)) return null;
         const day = new Date(value + "T12:00:00");
@@ -198,6 +223,17 @@
             bindPantryReceiptConfidenceToggle(review);
             bindPantryReceiptDateWarnings(review);
             const editor = review.querySelector("[data-receipt-items-editor]");
+            const timer = review.querySelector("receipt-review-countdown");
+            const expire = () => {
+                const notice = document.createElement("p");
+                notice.setAttribute("role", "status");
+                notice.textContent = "This review expired. Upload the receipt again to start a new review.";
+                review.replaceChildren(notice);
+            };
+            if (timer) {
+                timer.addEventListener("expired", expire, {signal:controller.signal});
+                if (Date.parse(timer.getAttribute("datetime")) <= Date.now()) queueMicrotask(expire);
+            }
             const combined = review.querySelector(".pr-combined");
             const header = review.querySelector(".ai-pantry-section-header");
             const required = combined?.hasAttribute("data-check-required");
@@ -335,7 +371,6 @@
         const list = find(".pr-cards");
         const linked = new Set(items.map(item => item.source_receipt_id).filter(Boolean));
         const badges = {added:"Added", cancelled:"Cancelled", failed:"Failed", pending:"Pending"};
-        populate(store, records.map(r => r.store), collator);
         const receiptItems = find("[data-receipt-items]");
         receiptItems.hidden = !items.some(item => item.source === "receipt");
         receiptItems.onclick = () => filter({source:"receipt"});
@@ -363,7 +398,7 @@
                 stamp.title = "Upload time in " + Intl.DateTimeFormat().resolvedOptions().timeZone;
             } else stamp.textContent = "Upload time unavailable";
             heading.append(title, stamp);
-            const badge = node("span", badges[record.status] || "Unknown", "pr-badge");
+            const badge = node("span", record.review_expired ? "Expired" : badges[record.status] || "Unknown", "pr-badge");
             badge.dataset.state = record.status;
             row.append(mark, heading, badge);
             const counts = [];
@@ -379,6 +414,11 @@
             }
             if (linked.has(id)) actions.append(btn("Show Items", () => filter({receipt:id})));
             if (record.can_resume) actions.append(btn("Resume Review", () => resume(id), "pw-primary"));
+            if (record.review_expires_at) {
+                const timer = document.createElement("receipt-review-countdown");
+                timer.setAttribute("datetime", record.review_expires_at);
+                heading.append(timer);
+            }
             const details = node("details");
             details.append(node("summary", "Details"), node("p", "Receipt ID  " + id),
                 node("p", record.filename || (record.has_text ? "Pasted receipt" : "No file available")),
@@ -419,7 +459,7 @@
             clear.hidden = !(query || store.value || status.value || from.value || to.value);
             find("[data-count]").textContent = count(matching.length,"receipt");
             list.replaceChildren(...matching.map(card));
-            if (!matching.length) list.append(node("p", !records.length ? "No receipts uploaded yet." :
+            if (!matching.length) list.append(node("p", !records.length ? "No saved receipts or pending reviews." :
                 from.value && to.value && from.value > to.value ? "The end date must follow the start date." :
                     "No matching receipts. Try changing the filters.", "pr-empty"));
         }
@@ -434,7 +474,32 @@
             render();
             search.focus();
         };
-        render();
+        // Track the earliest deadline even when filters hide that review's card.
+        let expiryTimer;
+        function refreshHistory() {
+            const now = Date.now();
+            let next = Infinity;
+            records = records.filter(record => {
+                const expires = Date.parse(record.review_expires_at);
+                if (!Number.isFinite(expires)) return true;
+                if (expires > now) {
+                    next = Math.min(next, expires);
+                    return true;
+                }
+                if (!(record.added_count > 0) && !linked.has(record.receipt_id)) return false;
+                Object.assign(record, {status:"cancelled", review_expired:true, review_expires_at:null,
+                    has_file:false, has_text:false, filename:"", can_resume:false});
+                return true;
+            });
+            const selected = store.value;
+            store.options.length = 1;
+            populate(store, records.map(r => r.store), collator);
+            store.value = records.some(r => r.store === selected) ? selected : "";
+            render();
+            if (Number.isFinite(next)) expiryTimer = setTimeout(refreshHistory, next - Date.now());
+        }
+        refreshHistory();
+        return () => clearTimeout(expiryTimer);
     }
 
     function bindImages(ctx, records) {
@@ -532,13 +597,14 @@
                 select(tabs[target]);
             };
         });
-        bindHistory({...ctx, resume: id => active && id === reviewId ? select(tabs[0]) : ctx.resume(id)}, records);
+        const disposeHistory = bindHistory({...ctx, resume: id => active && id === reviewId ? select(tabs[0]) : ctx.resume(id)}, records);
         bindImages(ctx, records);
         dialog.classList.add("pw-receipts");
         select(start === "history" ? tabs[1] : start === "images" ? tabs[2] : tabs[0]);
         if (start === "review" && !active) ctx.error("This review is no longer available. Check Receipt History.");
         return () => {
             dispose();
+            disposeHistory();
             dialog.classList.remove("pw-receipts");
         };
     };

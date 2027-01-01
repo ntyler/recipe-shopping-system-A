@@ -7,6 +7,9 @@ LEGACY = "custom_spending_schedule"
 DEFAULT_RETRY = {"count": 3, "minutes": 5}
 MAX_RETRIES = 5
 RETRY_MINUTES = (5, 10, 15, 30, 60, 120)
+# Preserve the original three email waits for accounts with no saved preference.
+DEFAULT_EMAIL_RETRY = {"count": 3, "minutes": "increasing"}
+EMAIL_RETRY_STEPS = (5, 15, 60, 120, 240)
 STALE = "This summary changed on another device. Reopen it before saving."
 STALE_TEST = "This summary changed on another device. Reopen it before sending a test."
 
@@ -38,6 +41,25 @@ def valid_retry(policy):
     return (isinstance(policy, dict) and set(policy) == {"count", "minutes"}
             and type(policy["count"]) is int and 0 <= policy["count"] <= MAX_RETRIES
             and type(policy["minutes"]) is int and policy["minutes"] in RETRY_MINUTES)
+
+
+def valid_email_retry(policy):
+    return valid_retry(policy) or (
+        isinstance(policy, dict) and set(policy) == {"count", "minutes"}
+        and type(policy["count"]) is int and 0 <= policy["count"] <= MAX_RETRIES
+        and policy["minutes"] == "increasing"
+    )
+
+
+def email_retry(user):
+    policy = user.get("summary_failure_email_retry")
+    return policy.copy() if valid_email_retry(policy) else DEFAULT_EMAIL_RETRY.copy()
+
+
+def email_retry_delays(policy):
+    if policy["minutes"] == "increasing":
+        return EMAIL_RETRY_STEPS[:policy["count"]]
+    return (policy["minutes"],) * policy["count"]
 
 
 def valid_collection(items):

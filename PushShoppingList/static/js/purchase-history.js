@@ -120,7 +120,9 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         get('.ph-return span').textContent='Back to spending';
         panes.classList.add('ph-open');
         list.scrollTop=0;
-        showReceipt(row.dataset.line);
+        const {line}=row.dataset;
+        showReceipt(line);
+        if (line && attachment(trip)) window.PurchaseReceipt.syncViewer(trip,line);
     }
     function showProduct(product,open=false) {
         activeProduct=product;
@@ -385,9 +387,10 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         sync();
     }
     function activateItem(row,event) {
-        if (row.dataset.purchase && mode==='trips' && attachment(current) && !event?.shiftKey)
+        if (row.dataset.purchase && mode==='trips' && attachment(current) && !event?.shiftKey) {
             showReceipt(row.dataset.purchase);
-        else toggle(row,event);
+            window.PurchaseReceipt.syncViewer(current,row.dataset.purchase);
+        } else toggle(row,event);
     }
     trips.onclick=e=>{
         const item=e.target.closest('[data-product]');
@@ -482,8 +485,15 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
             window.PurchaseReceipt.visit=(purchase,receipt,id,page)=>{
                 const trip=buckets.find(b=>b.group.group===purchase);
                 if (saving || panel.open || !trip || attachment(trip)?.group!==receipt || !trip.keys.includes(id)) return false;
+                if (mode==='spending') {
+                    if (get('.spb-dialog').open) return {message:'Close the budget editor to find this item in Spending.'};
+                    const match=spending.focusItem(purchase,id);
+                    if (!match) return {message:'This item isn’t listed in Spending. Use View trip to see it.'};
+                    if (match.purchaseOnly) return {view:'Spending',message:'Purchase highlighted under By store. This item has no separate amount in Spending.'};
+                    return {view:'Spending'};
+                }
                 revealItem(trip,id,page);
-                return true;
+                return {view:'Trips'};
             };
             if (requested) {
                 const source=buckets.find(b=>b.group.group===requested)?.group;

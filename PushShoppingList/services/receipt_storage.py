@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 from pathlib import Path
+import re
 from threading import Thread
 import time
 import uuid
@@ -16,8 +17,9 @@ from . import private_receipt_r2 as r2
 from .file_lock_service import workspace_write_lock
 from .private_receipt_r2 import StorageError
 
-DEFAULTS = {"mode": "local", "days": 0}
+DEFAULTS = {"mode": "local", "days": 0, "pending_hours": 24}
 DAYS = (0, 30, 90, 365)
+PENDING_HOURS = (1, 6, 12, 24, 48, 72, 168)
 MISSING = "The receipt original is unavailable. Refresh and try again."
 
 
@@ -101,7 +103,19 @@ def _copies(record):
     return {"paths": [part["stored_path"] for part in _parts(record) if part.get("stored_path")]}
 
 
+def _local_names(history):
+    return {Path(part["stored_path"]).name.casefold()
+            for row in history["receipts"] for part in _parts(row) if part.get("stored_path")}
+
+
 def _remove(history, rid, copies):
+    in_use = _local_names(history) if copies.get("paths") else set()
+    for name in copies.get("paths", []):
+        if Path(name).name.casefold() in in_use:
+            continue
+        file = pantry.receipt_file_for_record({"stored_path": name})
+        if file:
+            file.unlink(missing_ok=True)
     if copies.get("cloud_id"):
         # Recheck live references on every retry, including after a server restart.
         unused = cloud.unreferenced(history, rid, copies)
@@ -109,10 +123,6 @@ def _remove(history, rid, copies):
             vault = r2.Vault(_owner(), copies["cloud_id"])
             for key in unused:
                 vault.delete(*key)
-    for name in copies.get("paths", []):
-        file = pantry.receipt_file_for_record({"stored_path": name})
-        if file:
-            file.unlink(missing_ok=True)
 
 
 def finish_cleanup(history, record):
@@ -229,19 +239,21 @@ def append(history, record):
         old = _copies(record)
         parts, writes = _plan_cloud(history, record, vault)
         rollback = cloud.removal(vault.identity, writes)
-        if record.get("status") == "pending" and (
-                not writes or purchase_receipts.duplicate_import(record, records=history["receipts"])):
-            record["duplicate_review"] = True
+        # A process stop between PUT and saving the review must not orphan staged
+        # files or encrypted objects. Never include reused objects in rollback.
+        pending = dict(receipt_id=record["receipt_id"], status="failed", created_at=record["created_at"],
+                       remove_copies={**old, **rollback})
+        history["receipts"].append(pending)
+        pantry.save_receipt_history(history)
         try:
             _cloud_copy(record, vault, parts, writes)
         except Exception:
             try:
-                _remove(history, record["receipt_id"], rollback)
+                finish_cleanup(history, pending)
             except StorageError:
-                history["receipts"].append(dict(receipt_id=record["receipt_id"], status="failed",
-                                                created_at=pantry.now_iso(), remove_copies=rollback))
-                pantry.save_receipt_history(history)
+                pass  # The persisted cleanup job will retry.
             raise
+        history["receipts"].pop()
         record["remove_copies"] = old
     history["receipts"].append(record)
     try:
@@ -257,22 +269,14 @@ def append(history, record):
         pass  # Already committed. The monitor will retry without duplicating the purchase.
 
 
-def finalize(history, record):
+def finalize(history, record, *, credited=False):
     record.pop("duplicate_review", None)
     discard_after_review = record.pop("discard_after_review", False)
-    if record["status"] == "added" and record.get("cloud_id"):
-        # The second tab can finish first. An earlier, still-open review of the
-        # same files is now redundant even if it initially created the objects.
-        saved = cloud.references(record)
-        for other in history["receipts"]:
-            if (other.get("status") == "pending" and other.get("cloud_id") == record["cloud_id"]
-                    and cloud.references(other) == saved):
-                other["duplicate_review"] = True
     if record["status"] == "cancelled" or discard_after_review:
         if location(record):
             _preserve_evidence(record)
             _forget(record)
-        if record["status"] == "cancelled" and not record.get("added_count"):
+        if record["status"] == "cancelled" and not record.get("added_count") and not credited:
             record.pop("checkout", None)
     pantry.save_receipt_history(history)
     try:
@@ -281,41 +285,90 @@ def finalize(history, record):
         pass  # The inventory change is committed. Report queued cleanup in Settings.
 
 
-def _past_age(record, days, now):
+def _deadline(record, lifetime):
     try:
         created = datetime.fromisoformat(record["created_at"].replace("Z", "+00:00"))
         if created.tzinfo is None:
             created = created.replace(tzinfo=timezone.utc)
-        return created + timedelta(days=days) <= now
-    except (KeyError, TypeError, ValueError, AttributeError):
-        return False
+        return created.astimezone(timezone.utc) + lifetime
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+        return None
 
 
-def duplicate_review_expired(record, now=None):
-    return (record.get("status") == "pending" and not record.get("added_count") and bool(record.get("duplicate_review"))
-            and _past_age(record, 1, now or datetime.now(timezone.utc)))
+def review_deadline(record, hours=DEFAULTS["pending_hours"]):
+    if record.get("status") != "pending":
+        return None
+    return _deadline(record, timedelta(hours=hours))
 
 
-def expired(record, days, now):
-    return duplicate_review_expired(record, now) or bool(
-        days and location(record) and _past_age(record, days, now))
+def review_expired(record, hours=DEFAULTS["pending_hours"], now=None):
+    deadline = review_deadline(record, hours)
+    return deadline is not None and deadline <= (now or datetime.now(timezone.utc))
+
+
+def expired(record, days, now, pending_hours=DEFAULTS["pending_hours"]):
+    if record.get("status") == "pending":
+        return review_expired(record, pending_hours, now)
+    deadline = _deadline(record, timedelta(days=days)) if days and location(record) else None
+    return deadline is not None and deadline <= now
+
+
+def _expire_review(history, record, now, credited):
+    # Shopping reconciliation can already have credited a line before the
+    # receipt editor closed. Keep its evidence without creating another purchase.
+    if credited:
+        _preserve_evidence(record)
+    record.update(status="cancelled", review_expired=True, last_updated=now.isoformat())
+    record.setdefault("added_count", 0)
+    for field in ("pending_candidates", "photo_rows", "photo_checks", "photo_revision",
+                  "photo_skips", "review_photo_count"):
+        record.pop(field, None)
+    finalize(history, record, credited=credited)
+
+
+def _cleanup_staging(history, now, hours):
+    """Only sweep app-marked uploads interrupted before a history record was saved."""
+    root = Path(pantry.PANTRY_RECEIPT_UPLOAD_DIR)
+    if not root.is_dir() or root.is_symlink():
+        return
+    cutoff = (now - timedelta(hours=hours)).timestamp()
+    for marker in root.glob(".upload-*"):
+        match = re.fullmatch(r"\.upload-([0-9a-f]{32})", marker.name)
+        if not match or marker.is_symlink() or not marker.is_file():
+            continue
+        try:
+            if marker.stat().st_mtime > cutoff:
+                continue
+            rid = match[1]
+            if not any(r["receipt_id"] == rid for r in history["receipts"]):
+                in_use = _local_names(history)
+                for path in root.glob(rid + "_*"):
+                    if (path.name.casefold() not in in_use and not path.is_symlink()
+                            and path.is_file() and path.suffix.lower() in pantry_receipts.EXTENSIONS):
+                        path.unlink(missing_ok=True)
+            marker.unlink(missing_ok=True)
+        except OSError:
+            continue  # A locked file leaves its marker in place for the next sweep.
 
 
 def cleanup_due(history, now=None):
     now = now or datetime.now(timezone.utc)
-    days = preferences(history)["days"]
+    settings = preferences(history)
+    credits = None
     for record in history["receipts"]:
         try:
+            if review_expired(record, settings["pending_hours"], now):
+                if credits is None:
+                    credits = pantry.load_pantry_inventory().get("reconciliation", {}).get("receipts", {})
+                credited = bool(purchase_receipts.credited_operations(record, credits))
+                _expire_review(history, record, now, credited)
+                continue
             finish_cleanup(history, record)
-            if duplicate_review_expired(record, now):
-                record.update(status="cancelled", last_updated=now.isoformat(), added_count=0)
-                for field in ("pending_candidates", "photo_rows", "photo_checks", "photo_revision", "photo_skips"):
-                    record.pop(field, None)
-                finalize(history, record)
-            elif expired(record, days, now):
+            if expired(record, settings["days"], now, settings["pending_hours"]):
                 discard(history, record)
         except StorageError:
             continue
+    _cleanup_staging(history, now, settings["pending_hours"])
 
 
 def revision(history):
@@ -325,18 +378,20 @@ def revision(history):
 
 def overview(history):
     rows = []
+    settings = preferences(history)
     cloud_bytes, cloud_originals, shared = cloud.usage(history["receipts"])
     for rec in history["receipts"]:
         where = location(rec)
         if not where and not rec.get("remove_copies"):
             continue
         view = pantry.receipt_summary(rec)
+        deadline = review_deadline(rec, settings["pending_hours"])
         rows.append(dict(id=rec["receipt_id"], store=view.get("store_name") or "Receipt",
                          created=rec.get("created_at", ""), date=view.get("purchase_date"),
                          status=rec.get("status"), photos=view["photo_count"], location=where,
                          bytes=size(rec) if where else 0, cleanup=bool(rec.get("remove_copies")),
-                         shared=rec["receipt_id"] in shared, duplicate_review=bool(rec.get("duplicate_review"))))
-    return dict(settings=preferences(history), cloud_ready=bool(r2.config()), cloud_bytes=cloud_bytes,
+                         shared=rec["receipt_id"] in shared, review_expires_at=deadline.isoformat() if deadline else None))
+    return dict(settings=settings, cloud_ready=bool(r2.config()), cloud_bytes=cloud_bytes,
                 cloud_originals=cloud_originals, revision=revision(history),
                 records=sorted(rows, key=lambda r: r["created"], reverse=True))
 
@@ -347,13 +402,22 @@ def change(history, body):
     action = body.get("action")
     if action == "settings":
         mode, days = body.get("mode"), body.get("days")
+        previous = preferences(history)
+        hours = body.get("pending_hours", previous["pending_hours"])
+        if type(hours) is not int or hours not in PENDING_HOURS:
+            raise StorageError("Choose a valid time limit for unfinished imports.")
         if mode not in ("local", "cloud", "history") or type(days) is not int or days not in DAYS:
             raise StorageError("Choose a valid storage option and retention period.")
         if mode == "cloud" and not r2.config():
             raise StorageError(r2.ERROR)
-        if days and days != preferences(history)["days"] and body.get("confirm") != "retention":
+        shorter = hours < previous["pending_hours"] and any(
+            r.get("status") == "pending" for r in history["receipts"])
+        if (shorter or (days and days != previous["days"])) and body.get("confirm") != "retention":
             raise StorageError("Confirm the retention period for existing and new originals.")
-        history["receipt_storage"] = {"mode": mode, "days": days}
+        # A longer timeout must not bring an already expired review back to life.
+        if hours > previous["pending_hours"]:
+            cleanup_due(history)
+        history["receipt_storage"] = {"mode": mode, "days": days, "pending_hours": hours}
         pantry.save_receipt_history(history)
         cleanup_due(history)
         return
@@ -366,6 +430,8 @@ def change(history, body):
     if action == "delete":
         discard(history, record)
     elif action == "move":
+        if review_expired(record, preferences(history)["pending_hours"]):
+            raise StorageError("This review has expired. Refresh receipt storage.")
         move(history, record, body.get("target"))
     else:
         raise StorageError("Unknown receipt action.")
@@ -415,5 +481,5 @@ def start_monitor(app):
                 run_due(app)
             except Exception:
                 app.logger.warning("Receipt cleanup deferred.")
-            time.sleep(3600)
+            time.sleep(300)
     Thread(target=loop, name="receipt-retention", daemon=True).start()

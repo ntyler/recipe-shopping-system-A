@@ -7,9 +7,8 @@
 {% set app_search_id = "cookbookMenuBuilderGlobalSearch" %}
 {% set app_content_class = "studio-workspace app-layout-wide-workspace" %}
 {% block app_styles %}
-    {% for asset in ['css/menu-studio.css','css/menu-paper.css'] %}
-    <link rel="stylesheet" href="{{ url_for('static', filename=asset, v=versions[asset]) }}">
-    {% endfor %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/menu-studio.css', v=versions['css/menu-studio.css']) }}">
+    <link id="msPaperStyle" rel="stylesheet" href="{{ url_for('static', filename='css/menu-paper.css', v=versions['css/menu-paper.css']) }}">
 {% endblock %}
 {% macro icon(name) -%}
 <svg class="ms-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="{{ {
@@ -19,6 +18,7 @@
     'minus':'M5 12h14','plus':'M4 12h16M12 4v16','close':'M5 5l14 14M19 5 5 19',
     'undo':'M3 10h11a6 6 0 0 1 0 12M9 4l-6 6 6 6','redo':'M21 10H10a6 6 0 0 0 0 12M15 4l6 6-6 6',
     'pdf':'M5 2h9l5 5v15H5ZM14 2v6h5M9 12h6M9 16h4',
+    'html':'M7 7l-5 5 5 5m10-10 5 5-5 5M14 4l-4 16',
     'spark':'M9 5q1 8 8 9-7 1-8 8-1-7-8-8 7-1 8-9ZM18 1q.7 4.3 5 5-4.3.7-5 5-.7-4.3-5-5 4.3-.7 5-5Z'
 }[name] }}"></path></svg>
 {%- endmacro %}
@@ -105,7 +105,12 @@
                 <button class="ms-plain" id="msRedo" title="Redo" aria-label="Redo">{{ icon('redo') }}</button>
                 <span class="ms-divider"></span>
                 <button id="msSave">Save menu</button>
-                <button class="ms-primary" id="msExport">{{ icon('pdf') }} Export PDF</button>
+                <button type="button" id="msExportHtml" aria-label="Export HTML" title="Download a standalone HTML page">
+                    {{ icon('html') }} <span><span class="ms-export-prefix">Export </span>HTML</span>
+                </button>
+                <button type="button" class="ms-primary" id="msExport" aria-label="Export PDF" title="Export PDF">
+                    {{ icon('pdf') }} <span><span class="ms-export-prefix">Export </span>PDF</span>
+                </button>
             </div>
         </div>
         <div class="ms-desk">

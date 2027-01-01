@@ -51,6 +51,8 @@ def _cook(context, sources, inventory, state):
         pair = pb.reading(row)
         if pair:
             row["primary"]["display"] = pb.label(pair[0]*scale, pair[1] or "each", exact=True)
+            if row["primary"].get("measurement"):
+                row["primary"]["measurement"]["amount"] = str(pair[0] * scale)
     return rows, source, servings
 
 
@@ -118,8 +120,11 @@ def review(context, inventory):
                                and s["id"] not in balance.completed and not s.get("error")])
     else:
         from .purchase_receipts import shopping_receipts
+        from .receipt_storage import preferences
         receipts = []
-        for receipt in shopping_receipts(pantry.load_receipt_history()["receipts"], inventory):
+        history = pantry.load_receipt_history()
+        for receipt in shopping_receipts(history["receipts"], inventory,
+                                         pending_hours=preferences(history)["pending_hours"]):
             rid = receipt["receipt_id"]
             for index, candidate in enumerate(receipt["pending_candidates"]):
                 link = shop.key(rid, index)

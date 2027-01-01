@@ -17,8 +17,9 @@ window.foodLabelScanner = (() => {
         return button;
     };
 
+    const maxPhotos = 6;
     function photoError(files,kept) {
-        if (kept.length + files.length > 6) return 'Use up to six photos per product.';
+        if (kept.length + files.length > maxPhotos) return 'Use up to six photos per product.';
         if ([...files].some(f => !/\.(png|jpe?g|webp|heic|heif)$/i.test(f.name) || !f.size || f.size > 10485760))
             return 'Use JPEG, PNG, WebP or HEIC images up to 10 MB each.';
         if ([...files,...kept.map(p=>p.file).filter(Boolean)].reduce((n,f) => n+f.size,0) > 24*1048576)
@@ -35,10 +36,127 @@ window.foodLabelScanner = (() => {
         return data;
     }
 
+    // Compare small tiles in the middle of the preview. Use local contrast as well
+    // as tone so differently printed panels on the same background can be distinct.
+    const tileSize = 12;
+    function packageView(video, ctx) {
+        const {videoWidth:w,videoHeight:h} = video;
+        const {width,height} = ctx.canvas;
+        ctx.drawImage(video,w*.1,h*.1,w*.8,h*.8,0,0,width,height);
+        const pixels = ctx.getImageData(0,0,width,height).data;
+        const columns = width/tileSize, area = tileSize*tileSize;
+        const tiles = new Float32Array(columns * (height/tileSize) * 2);
+        let total = 0, edges = 0, sharp = 0;
+        for (let y=0; y<height; y++) {
+            for (let x=0; x<width; x++) {
+                const i = (y*width+x)*4;
+                const gray = (pixels[i]+2*pixels[i+1]+pixels[i+2]) / 4;
+                pixels[i] = gray;
+                const tile = (Math.floor(y/tileSize)*columns+Math.floor(x/tileSize))*2;
+                tiles[tile] += gray / area;
+                total += gray;
+                const contrast = Math.max(x ? Math.abs(gray-pixels[i-4]) : 0,
+                    y ? Math.abs(gray-pixels[i-4*width]) : 0);
+                if (contrast > 12) edges++;
+                if (contrast > 40) {
+                    sharp++;
+                    tiles[tile+1] += 255 / area;
+                }
+            }
+        }
+        const exposure = total/(width*height);
+        // Ignore global changes from the camera's automatic exposure.
+        for (let i=0; i<tiles.length; i+=2) tiles[i] -= exposure;
+        const detail = sharp > width*height*.008 && sharp > edges*.16;
+        return {tiles,detail,exposure};
+    }
+
+    function viewDifference(a,b) {
+        let sum = 0;
+        for (let i=0; i<a.length; i++) sum += Math.abs(a[i]-b[i]);
+        return sum * 2 / a.length;
+    }
+
+    function watchPackage({camera,video,heading,snap,done,photos,signatures,capture,signal}) {
+        camera.classList.add('fl-auto');
+        heading.textContent = 'Rotate the package slowly';
+        const count = document.createElement('span');
+        heading.append(count);
+        const instructions = document.createElement('small');
+        instructions.textContent = 'Start with the ingredients and allergen warnings. Keep the label centered.';
+        heading.after(instructions);
+        const hint = document.createElement('div');
+        hint.className = 'fl-guidance';
+        hint.setAttribute('aria-live','polite');
+        hint.textContent = 'Starting camera…';
+        const strip = document.createElement('div');
+        strip.className = 'fl-views';
+        video.after(hint,strip);
+        const canvas = document.createElement('canvas');
+        canvas.width = 20*tileSize;
+        canvas.height = 15*tileSize;
+        const ctx = canvas.getContext('2d',{willReadFrequently:true});
+        let previous, steady = 0, next = 0;
+        function render() {
+            count.textContent = photos.length+' of '+maxPhotos;
+            done.textContent = photos.length ? 'Review photos' : 'Back';
+            done.classList.toggle('pp-primary',Boolean(photos.length));
+            strip.replaceChildren();
+            for (let i=0; i<maxPhotos; i++) {
+                const slot = document.createElement('span');
+                if (photos[i]) {
+                    const img = document.createElement('img');
+                    img.alt = 'Captured view '+(i+1);
+                    img.src = photos[i].url;
+                    slot.append(img);
+                }
+                strip.append(slot);
+            }
+        }
+        render();
+        function sample() {
+            if (snap.disabled || video.readyState < 2 || !video.videoWidth || document.hidden) return;
+            const view = packageView(video,ctx);
+            // A slow turn is fine. Wait for three similar samples after a fast
+            // movement and require a larger change from every saved angle.
+            steady = view.detail && previous && viewDifference(view.tiles,previous)<10 ? steady+1 : 0;
+            previous = view.tiles;
+            if (performance.now() < next) return;
+            const seen = photos.some(p=>{
+                const saved = signatures.get(p.file);
+                return saved && viewDifference(view.tiles,saved)<18;
+            });
+            let message;
+            if (view.exposure<25) message = 'Move the label into better light.';
+            else if (!view.detail) message = 'Move closer or adjust the focus.';
+            else if (seen) message = 'Turn to the next side or review your photos.';
+            else if (steady<2) message = 'Hold steady for auto-capture…';
+            else return capture(view.tiles);
+            if (hint.textContent!==message) hint.textContent = message;
+        }
+        const timer = setInterval(()=>{
+            try { sample(); } catch {
+                clearInterval(timer);
+                hint.textContent = 'Auto-capture unavailable. Take photos manually.';
+            }
+        },160);
+        signal.addEventListener('abort',()=>clearInterval(timer),{once:true});
+        return {
+            current:()=>previous,
+            added() {
+                render();
+                steady = 0;
+                next = performance.now()+1400;
+                hint.textContent = 'Photo '+photos.length+' captured. Rotate to the next side.';
+            }
+        };
+    }
+
     // One camera lifecycle for recipe evidence and pantry intake. A late permission
     // response must never restart the camera after the user leaves the dialog.
-    function createCapture({root,viewport,show,addFiles}) {
-        let stream, camera, cameraTrigger, revision = 0;
+    function createCapture({root,viewport,show,addFiles,autoPhotos}) {
+        let stream, camera, cameraTrigger, session;
+        const signatures = new WeakMap();
         const el = tag => document.createElement(tag);
         const action = (text,handler,cls='') => {
             const button = el('button');
@@ -49,7 +167,7 @@ window.foodLabelScanner = (() => {
             return button;
         };
         function stopCamera() {
-            revision++;
+            session?.abort();
             stream?.getTracks().forEach(t => t.stop());
             stream = null;
             camera?.remove();
@@ -70,52 +188,80 @@ window.foodLabelScanner = (() => {
             file.click();
         }
         async function startCamera(replace=-1) {
-            if (matchMedia('(pointer: coarse)').matches || !navigator.mediaDevices?.getUserMedia)
+            if ((!autoPhotos && matchMedia('(pointer: coarse)').matches) || !navigator.mediaDevices?.getUserMedia)
                 return picker(true,replace);
             stopCamera();
-            const token = revision;
+            session = new AbortController();
+            const {signal} = session;
             const video = el('video');
             video.autoplay = video.muted = video.playsInline = true;
             video.setAttribute('aria-label','Live camera preview');
             camera = el('section');
             camera.className = 'fq-note fl-camera-view';
-            const snap = action('Capture photo',() => {
+            let guide;
+            const snap = action('Capture photo',()=>capture(guide?.current()),'fq-primary-btn');
+            const done = action('Cancel camera',stopCamera);
+            function capture(tiles) {
+                if (snap.disabled || signal.aborted) return;
                 const canvas = el('canvas');
                 canvas.width = video.videoWidth;
                 canvas.height = video.videoHeight;
                 canvas.getContext('2d').drawImage(video,0,0);
                 snap.disabled = true;
                 canvas.toBlob(blob => {
-                    if (token !== revision) return;
-                    stopCamera();
-                    if (!blob) return show('Could not capture the photo. Try Upload Image.',true);
-                    addFiles([new File([blob],'label.jpg',{type:'image/jpeg'})],replace);
+                    if (signal.aborted) return;
+                    if (!blob) {
+                        stopCamera();
+                        return show('Could not capture the photo. Try uploading an image.',true);
+                    }
+                    const file = new File([blob],'label.jpg',{type:'image/jpeg'});
+                    if (!guide) {
+                        stopCamera();
+                        return addFiles([file],replace);
+                    }
+                    const problem = photoError([file],autoPhotos);
+                    if (problem) {
+                        stopCamera();
+                        return show(problem,true);
+                    }
+                    if (tiles) signatures.set(file,tiles);
+                    addFiles([file]);
+                    if (autoPhotos.length >= maxPhotos) return stopCamera();
+                    guide.added();
+                    snap.disabled = false;
                 },'image/jpeg',0.94);
-            },'fq-primary-btn');
+            }
             snap.disabled = true;
             video.onloadeddata = () => { snap.disabled = false; };
             const heading = el('strong'), buttons = el('div');
             heading.textContent = 'Keep the label flat and fill the frame';
             buttons.className = 'fq-actions';
-            buttons.append(snap,action('Cancel camera',stopCamera));
+            buttons.append(snap,done);
             camera.append(heading, video, buttons);
+            if (autoPhotos) {
+                guide = watchPackage({camera,video,heading,snap,done,photos:autoPhotos,signatures,capture,signal});
+                document.addEventListener('visibilitychange',()=>{ if (document.hidden) stopCamera(); },{signal});
+                window.addEventListener('pagehide',stopCamera,{signal});
+            }
             cameraTrigger = document.activeElement;
             root.querySelector('.fl-page').hidden = true;
-            root.prepend(camera);
+            if (autoPhotos) root.querySelector('.fl-page').before(camera);
+            else root.prepend(camera);
             camera.querySelector('button:last-child').focus({preventScroll:true});
             viewport.scrollTop = 0;
             try {
                 const media = await navigator.mediaDevices.getUserMedia({audio:false,
                     video:{facingMode:{ideal:'environment'},width:{ideal:2200},height:{ideal:1600}}});
-                if (token !== revision) return media.getTracks().forEach(t => t.stop());
+                if (signal.aborted) return media.getTracks().forEach(t => t.stop());
                 stream = media;
+                for (const track of stream.getVideoTracks()) track.addEventListener('ended',stopCamera,{signal});
                 video.srcObject = media;
                 await video.play();
-                if (token === revision) snap.focus({preventScroll:true});
+                if (!signal.aborted) snap.focus({preventScroll:true});
             } catch {
-                if (token !== revision) return;
+                if (signal.aborted) return;
                 stopCamera();
-                show('Camera unavailable. Allow camera access or choose Upload Image.',true);
+                show('Camera unavailable. Allow camera access or upload a photo.',true);
             }
         }
         return {startCamera,stopCamera,picker,get active() { return Boolean(camera); }};
@@ -570,5 +716,5 @@ window.foodLabelScanner = (() => {
         if (record.scan) recheck();
         return {dispose,back:goBack};
     }
-    return {mount,cameraButton,createCapture,photoError,uploadPhotos};
+    return {mount,cameraButton,createCapture,photoError,uploadPhotos,maxPhotos};
 })();

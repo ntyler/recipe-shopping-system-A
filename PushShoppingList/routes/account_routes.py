@@ -1067,7 +1067,7 @@ def update_notification_settings_route():
                                            "Cross-Origin-Resource-Policy": "same-origin"}
         fields = (
             "user_id", "notifications_enabled", "notification_preferences", "notification_devices",
-            "pantry_keep_reminder_hours",
+            "pantry_keep_reminder_hours", "summary_failure_email_retry",
             "browser_push_connected", "notification_topic", "ntfy_url", "ntfy_deep_link",
             "last_test_notification_label", "custom_spending_schedule", "custom_spending_summaries",
             "daily_spending_schedule", "weekly_spending_schedule",
@@ -1083,11 +1083,14 @@ def update_notification_settings_route():
         return jsonify(success=False, errors=["Invalid notification settings."]), 400
     if "custom_summary" in payload and not isinstance(payload["custom_summary"], dict):
         return jsonify(success=False, errors=["Invalid custom summary."]), 400
+    if "summary_failure_email_retry" in payload and payload["summary_failure_email_retry"] is None:
+        return jsonify(success=False, errors=["Choose a valid email retry schedule."]), 400
     if "pantry_keep_reminder_hours" in payload and payload["pantry_keep_reminder_hours"] is None:
         return jsonify(success=False, errors=["Choose a valid Pantry reminder time."]), 400
     result = update_notification_settings(
         session.get("user_id"),
         pantry_keep_reminder_hours=payload.get("pantry_keep_reminder_hours"),
+        summary_failure_email_retry=payload.get("summary_failure_email_retry"),
         custom_summary=payload.get("custom_summary"),
         enabled=payload.get("enabled"),
         preferences=payload.get("preferences"),
@@ -1170,6 +1173,66 @@ def resend_custom_spending_history():
     if not result["ok"]:
         return jsonify(success=False, errors=[result["error"]]), result["status"], headers
     return jsonify(success=True, attempt_id=result["attempt_id"]), 200, headers
+
+
+@account_bp.route("/account/notifications/summary-failure-email/history", methods=["GET"])
+def summary_failure_email_history():
+    from PushShoppingList.services import custom_push_history, custom_schedules
+
+    error = notification_account_error()
+    if error:
+        return error
+    headers = {"Cache-Control": "private, no-store"}
+    if not request.args.get("viewer_user_id"):
+        return jsonify(success=False, errors=["Reload Settings to view email history."]), 403, headers
+    user = accounts.find_user_by_id(session["user_id"])
+    if not accounts.account_can_sign_in(user):
+        return jsonify(success=False, errors=["Sign in to view email history."]), 401, headers
+    summaries = {item["id"]: item["name"] for item in custom_schedules.entries(user)}
+    source = request.args.get("source", "all")
+    if source not in ("all", "automatic", "test") and source not in summaries:
+        return jsonify(success=False, errors=["This summary is no longer available."]), 404, headers
+    try:
+        page = custom_push_history.email_page(
+            user["user_id"], source, request.args.get("status", "all"), request.args.get("before"))
+    except ValueError as exc:
+        return jsonify(success=False, errors=[str(exc)]), 400, headers
+    except (OSError, sqlite3.Error):
+        return jsonify(success=False, errors=["Email history is temporarily unavailable. Try again."]), 503, headers
+    for item in page["items"]:
+        item["recipient_changed"] = item["recipient"] != user["email"].strip()
+    return jsonify(success=True, summaries=summaries, **page), 200, headers
+
+
+@account_bp.route("/account/notifications/summary-failure-email/resend", methods=["POST"])
+def resend_summary_failure_email():
+    from PushShoppingList.services import custom_push_history, email_service
+    from PushShoppingList.services.file_lock_service import WorkspaceLockTimeout
+
+    error = notification_account_error()
+    if error:
+        return error
+    headers = {"Cache-Control": "private, no-store"}
+    if not same_origin() or not request.args.get("viewer_user_id"):
+        return jsonify(success=False, errors=["Reload Settings before resending an email."]), 403, headers
+    payload = request.get_json(silent=True)
+    if (not isinstance(payload, dict) or set(payload) != {"email_id"}
+            or type(payload["email_id"]) is not int or not 0 < payload["email_id"] < 2**63):
+        return jsonify(success=False, errors=["Choose a failed email from history."]), 400, headers
+    try:
+        result = email_service.resend_summary_failure_email(session["user_id"], payload["email_id"])
+    except custom_push_history.AlreadyHandled as exc:
+        return jsonify(success=False, errors=[str(exc)]), 409, headers
+    except WorkspaceLockTimeout:
+        return jsonify(success=False, errors=["An email is already sending. Refresh history in a moment."]), 409, headers
+    except (OSError, sqlite3.Error):
+        return jsonify(success=False, errors=["Email history is temporarily unavailable. Try again."]), 503, headers
+    if not result["ok"]:
+        if result.get("retry_after"):
+            headers["Retry-After"] = str(result["retry_after"])
+        response = jsonify(success=False, errors=[result["error"]], retry_after=result.get("retry_after"))
+        return response, result["status"], headers
+    return jsonify(success=True, email_id=result["email_id"]), 200, headers
 
 
 @account_bp.route("/account/notifications/summary-failure-email/test", methods=["POST"])

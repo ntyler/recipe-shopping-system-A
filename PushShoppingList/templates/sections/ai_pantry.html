@@ -830,8 +830,11 @@
             {% set duplicate = pantry_receipt_review.duplicate %}
             <section id="aiPantryReceiptReview" class="ai-pantry-section ai-pantry-review-section"
                      {% if duplicate %}data-duplicate='{{ duplicate|tojson }}'{% endif %}>
-                {% if pantry_receipt_review.duplicate_review %}
-                    <p>This duplicate review expires 24 hours after upload. Canceling it keeps the earlier receipt.</p>
+                {% if pantry_receipt_review.review_expires_at %}
+                    <p class="pr-expiry">
+                        <receipt-review-countdown datetime="{{ pantry_receipt_review.review_expires_at }}"></receipt-review-countdown>
+                        <span>Unfinished imports expire {{ pantry_receipt_review.pending_hours }} {{ 'hour' if pantry_receipt_review.pending_hours == 1 else 'hours' }} after upload. Resume from Receipt History.</span>
+                    </p>
                 {% endif %}
                 {% set photo_review = pantry_receipt_review.photo_review %}
                 {% if photo_review %}{% include "sections/pantry_photo_review.html" %}{% endif %}

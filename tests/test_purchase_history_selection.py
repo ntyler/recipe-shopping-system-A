@@ -395,7 +395,7 @@ def test_receipt_file_highlights(shop, tmp_path, monkeypatch):
     doc.setFont("Courier", 11)
     rows = ["65321  WHOLE MILK          5.29 F", "76483  GREEN BEANS         1.39 F",
             "28456  RED GRAPES          2.99 F", "84203  FRESH LEMONS        3.49 F",
-            "31659  GROUND COFFEE       6.49 F"]
+            "31659  GROUND COFFEE"]
     for index, row in enumerate(rows):
         doc.drawString(26, 360 - 16*index, row)
     doc.save()
@@ -416,13 +416,17 @@ def test_receipt_file_highlights(shop, tmp_path, monkeypatch):
         items.append(dict(id=kind, ingredient_name=name, quantity=1, store_section="PRODUCE",
                           source="receipt", source_receipt_id=kind, source_receipt_line=rows[index],
                           currency="USD", store="Market", purchase_price=price))
-    records[0].update(added_count=3, receipt_total="12.53")
+    records[0].update(added_count=4, receipt_total="19.02")
     items.append(dict(id="tea", ingredient_name="Black tea", quantity=1, store_section="BEVERAGES",
                       source="receipt", source_receipt_id="pdf", source_receipt_line="10678  BLACK TEA           4.25 F",
                       currency="USD", store="Market", purchase_price="4.25"))
     # A renamed line with no original description cannot safely match WHOLE MILK by price alone.
     items.append(dict(id="milk", ingredient_name="Dairy milk", quantity=1, store_section="DAIRY",
                       source="receipt", source_receipt_id="pdf", currency="USD", store="Market", purchase_price="5.29"))
+    # The original line is known even though its individual price wasn't saved.
+    items.append(dict(id="coffee", ingredient_name="Ground coffee", quantity=1, store_section="BEVERAGES",
+                      source="receipt", source_receipt_id="pdf", source_receipt_line=rows[4],
+                      currency="USD", store="Market"))
     with shop.app.test_request_context("/"):
         session["user_id"] = "user-a"
         pantry.save_receipt_history({"receipts": records})

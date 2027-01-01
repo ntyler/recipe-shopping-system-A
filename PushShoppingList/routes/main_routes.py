@@ -897,7 +897,8 @@ def pantry_context():
         image_variants=("thumb",),
         include_detail_images=False,
     )
-    pantry_items = pantry_items_for_view(request_local_calendar_date())
+    inventory = load_pantry_inventory()
+    pantry_items = pantry_items_for_view(request_local_calendar_date(), inventory=inventory)
     for item in pantry_items:
         item["restriction_marker"] = shopping_item_food_rule_status(item, recipe_context["food_rules"])["marker"]
     pantry_storage_locations = pantry_storage_location_options_for_view()
@@ -920,7 +921,7 @@ def pantry_context():
             [item for item in pantry_items if item["lifecycle_status"]["urgency"] != "expired" and item["status"] != "used"],
         ),
         "pantry_receipt_review": pantry_receipt_review,
-        "pantry_receipt_history": receipt_history_for_view(),
+        "pantry_receipt_history": receipt_history_for_view(inventory=inventory),
         "pantry_messages": session.pop("pantry_messages", []),
     }
 

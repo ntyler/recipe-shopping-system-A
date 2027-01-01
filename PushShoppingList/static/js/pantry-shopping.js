@@ -214,7 +214,7 @@
     }
     function editor(r,cook) {
         const lots=state.data.lots;
-        const amount=cook?r.required:r.per_package||r.amount;
+        const amount=cook ? (r.entry_amount || r.required) : (r.per_package || r.entry_amount || r.amount);
         const receipts=!cook && [...r.lots.filter(id=>lots[id].receipt).map(id=>[id,'Already added · '+batchTitle(lots[id])]),
             ...state.data.receipts.map(rec=>[rec.key,rec.date+' · '+rec.name])];
         const html=cook?`<label>Use from<select name="id">${option('','Matched batches · earliest expiry first')}

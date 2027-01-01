@@ -262,12 +262,14 @@ def execute(body, snapshot, targets, offers, record, doc, before, after):
     # Keeping an item changes its origin only. Keep an approved total on the
     # group, never copy the entire total into each of its component rows.
     if preserve - changed:
+        from .shopping_estimates import decision
+        decisions = doc["quantity_decisions"]["current"]
         rows = list(shop.current_rows(after["items"], list(record.get("packages", {}).values()), after["state"]))
         shop.include_current_amounts(rows, document=doc, editing=True)
         for row in rows:
             qid = row.get("quantity_id")
             if qid in preserve - changed:
-                doc["quantity_decisions"]["current"][qid]["basis"] = row["_basis"]
+                decisions[qid] = decision(row, decisions[qid]["primary"])
     after["plans"] = history._project(doc)
     history._save_shopping(before, after)
     g.shopping_selection_label = f"Review recipe links · {len(choices)} item{'s' if len(choices) != 1 else ''}"

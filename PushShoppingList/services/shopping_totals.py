@@ -9,6 +9,7 @@ from .recipe_extract_service import singularize_shopping_ingredient
 from .recipe_ingredient_totals import _MEASURES, _UNITS
 from .recipe_quantity_service import format_fraction, parse_quantity_fraction
 from .shopping_list_service import is_section_header
+from . import shopping_weights
 from .shopping_yields import estimate, same_product
 
 
@@ -341,8 +342,8 @@ def _consolidated(product, totals, details):
                        "Combined recipe amounts. See the original requirements below.")
     elif set(amounts) in ({0, 3}, {1, 2}):
         # Use the same exact conversion as pantry allocation. Round only the label.
-        from .pantry_balance import BASE, label
-        amount = sum(n * BASE[f][1] for f, n in amounts.items())
+        from .pantry_balance import label
+        amount = sum(n * shopping_weights.BASE[f][1] for f, n in amounts.items())
         base, large = ("gram", "kilogram") if 2 in amounts else ("milliliter", "liter")
         display = label(amount / 1000, large) if amount >= 1000 else label(amount, base)
         explanation = "US and metric amounts converted before rounding the display."
@@ -352,12 +353,45 @@ def _consolidated(product, totals, details):
                 measurement=dict(amount=str(amount), unit=base))
 
 
+def _requirements_key(name, sources, product):
+    """Identify actual cart requirements independently of recipe row positions."""
+    from .recipe_url_service import normalize_recipe_url_key
+    from .shopping_workspace import key as fingerprint
+    from .shopping_yields import YIELDS
+
+    requirements = []
+    for _, _, source in source_lines(name, sources):
+        # Preserve plan, manual, and shopping-copy identities. For live recipes
+        # the positional ref locates an editor, not a different purchase.
+        part = {k: v for k, v in source.items() if k not in ("editor", "recovered")}
+        if part.get("url") and not any(part.get(k) for k in (
+                "meal_plan_source_id", "manual", "addition", "recipe_extra", "snapshot")):
+            url = normalize_recipe_url_key(part["url"])
+            ref = part.get("ref")
+            if (isinstance(ref, (tuple, list)) and len(ref) == 2 and ref[0] == url
+                    and isinstance(ref[1], int)):
+                part.pop("ref")
+            part.pop("label", None)
+            part["url"] = url
+            if "value" in part:
+                pair = _parse(part["value"], name, part.get("unit") or "")
+                if pair:
+                    # Compare the exact scaled amount, not a rounded display.
+                    part["value"], part["unit"] = str(pair[0]), pair[1]
+                    part.pop("quantity", None)
+        requirements.append(fingerprint(part))
+    # A multiset keeps duplicate requirements and their source URLs, ingredient
+    # choices, sizes, preparation, purchase forms and serving multipliers.
+    return fingerprint("requirements-v1", name, sorted(requirements), YIELDS.get(product))
+
+
 def summarize(name, sources, *, buckets=None):
     """Combine only compatible measurements and retain every contributing line."""
     details, parsed = [], []
     sources = list(sources)
     partial = any(s.get("amount_unspecified") for s in sources)
     product = identity(name)
+    weight_parts = [] if product in shopping_weights.GRAMS_PER_CUP else None
     for _, _, source in source_lines(name, sources):
         raw = str(source.get("quantity") or "").strip()
         if not raw and "value" in source:
@@ -411,6 +445,8 @@ def summarize(name, sources, *, buckets=None):
                 if portion:
                     unit = portion[1]
             parsed.append((amount, unit, attributes, prep, detail))
+            if weight_parts is not None:
+                weight_parts.append((source, amount, unit))
         partial |= "note" in detail
 
     totals = {}
@@ -445,6 +481,8 @@ def summarize(name, sources, *, buckets=None):
         lines.append(f"{value} · {variant}" if variant else value)
     primary = _primary(product, totals, partial)
     result = dict(totals=lines, sources=details, primary=primary)
+    if buckets is None and any(s.get("url") and not s.get("meal_plan_source_id") for s in sources):
+        result["quantity_requirements"] = _requirements_key(name, sources, product)
     if len(totals) > 1 and primary["status"] == "review":
         result["combination"] = _combination_reason(totals)
         # Different forms require consent. Only offer an exact conversion
@@ -468,6 +506,10 @@ def summarize(name, sources, *, buckets=None):
         result["quantity_basis"] = fingerprint(name, basis, lines, YIELDS.get(product))
         if not partial and len(totals) > 1:
             combined = _consolidated(product, totals, details)
+            if not combined and weight_parts:
+                # Use the scaled source values before any rounding. Keep the original
+                # subtotals and approval fingerprint independent of the estimate.
+                combined = shopping_weights.estimate(product, weight_parts)
             if combined:
                 result["primary"] = combined
                 result["amount"] = combined["display"]
@@ -643,6 +685,8 @@ def purchase_groups(rows, inputs=None, state=None):
         if inputs is not None:
             sources = [s for _, _, src in entries for s in src]
             combined.update(summarize(name, sources))
+            # Display-only purchase groups bypass the normal approval projection.
+            combined.pop("quantity_requirements", None)
             if base.get("ids"):
                 for detail in combined["sources"]:
                     detail.setdefault("kind", "meal_plan")

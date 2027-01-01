@@ -124,6 +124,8 @@
     & .pr-card .store-logo { width: 42px; height: 42px; margin: 0; }
     & .pr-heading h4 { font-size: 16px; }
     & .pr-heading time, & .pr-facts { color: var(--muted); font-size: 14px; }
+    & .pr-expiry { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; font-size: 14px; }
+    & receipt-review-countdown { display: block; font-size: 14px; font-weight: 650; color: var(--app-warning); }
     & .pr-badge {
         border-radius: 16px; padding: 4px 10px; font-size: 13px;
         font-weight: 650; background: var(--panel); color: var(--muted);

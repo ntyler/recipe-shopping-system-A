@@ -2279,22 +2279,35 @@
             <small class="shop-disclaimer">${icon('help')}For planning only. No order will be placed.</small>`, 'map-pin');
     }
     async function scanPicker() {
-        const {recipes}=await api('recipes');
-        const count=n=>n+(n===1?' recipe':' recipes');
         dialog('Scan products',`
-            <small>Choose a recipe to check packages against its ingredients.</small>
-            ${recipes.length?`<div class="shop-scan-tools">
+            <div class="shop-scan-rules">
+                <button type="button" class="shop-primary" data-person="scan-rules" aria-haspopup="dialog">
+                    ${icon('camera')}Use camera to verify rules
+                </button>
+                <small>Rotate one package slowly. The camera can capture up to 6 photos automatically.</small>
+            </div>
+            <small>Or choose a recipe to check packages against its ingredients.</small>
+            <div class="shop-scan-list"><p>Loading recipes…</p></div>`, 'camera');
+        const list=modal.querySelector('.shop-scan-list');
+        let recipes;
+        try {
+            ({recipes}=await api('recipes'));
+        } catch (error) {
+            list.querySelector('p').textContent=error.message;
+            return;
+        }
+        if (!list.isConnected) return;
+        list.innerHTML=recipes.map(r=>`<a href="${escape(recipeURL(r))}" data-scan-recipe="${escape(r.name)}">
+            <span>${recipeLabel(r)}</span>${icon('chevron-right')}</a>`).join('') ||
+            `<a href="${home}#recipesPage">Open a recipe to scan its ingredients${icon('chevron-right')}</a>`;
+        if (!recipes.length) return;
+        const count=n=>n+(n===1?' recipe':' recipes');
+        list.insertAdjacentHTML('beforeend','<p hidden>No matching recipes. Try another name.</p>');
+        list.insertAdjacentHTML('beforebegin',`
+            <div class="shop-scan-tools">
                 <label>${icon('search')}<input type="search" placeholder="Search recipes" aria-label="Search recipes"></label>
                 <small role="status">${count(recipes.length)}</small>
-            </div>`:''}
-            <div class="shop-scan-list">
-                ${recipes.map(r=>`<a href="${escape(recipeURL(r))}" data-scan-recipe="${escape(r.name)}">
-                    <span>${recipeLabel(r)}</span>${icon('chevron-right')}</a>`).join('')||
-                    `<a href="${home}#recipesPage">Open a recipe to scan its ingredients${icon('chevron-right')}</a>`}
-                <p hidden>No matching recipes. Try another name.</p>
-            </div>`, 'camera');
-        if (!recipes.length) return;
-        const list=modal.querySelector('.shop-scan-list');
+            </div>`);
         const rows=list.querySelectorAll('[data-scan-recipe]');
         const status=modal.querySelector('[role=status]');
         modal.querySelector('input').oninput=e=>{

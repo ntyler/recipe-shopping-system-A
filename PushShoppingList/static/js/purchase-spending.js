@@ -147,7 +147,7 @@ window.PurchaseSpending = function PurchaseSpending({root,esc,icon,storeMark,loc
         const stores=ranking(rows,'storeKey').map(({id,amount,values})=>{
             const name=values[0].store;
             const logo=storeMark({group:{store:name},keys:[],storeKey:id});
-            return `<details>
+            return `<details data-store-key="${esc(id)}">
                 <summary>${logo}
                     <span class="sp-merchant">${esc(name)}<i style="--share:${total?100*amount/total:0}%"></i></span>
                     <strong>${money(amount)}<small>${count(values.length)}</small></strong>${icon('next')}
@@ -225,6 +225,36 @@ window.PurchaseSpending = function PurchaseSpending({root,esc,icon,storeMark,loc
         if (monthFilter) month=monthFilter;
         draw();
     }
+    function focusItem(purchase,id) {
+        for (const previous of root.querySelectorAll('.sp-breakdown [aria-current]')) {
+            previous.removeAttribute('aria-current');
+        }
+        // A trip can span stores or currencies. Only fall back for an unambiguous purchase.
+        const entries=data.rows.filter(r=>r.group===purchase);
+        const row=entries.length===1?entries[0]:entries.find(r=>r.items.some(line=>line.uid===id));
+        if (!row) return false;
+        if (currency!==row.currency || (month && month!==row.month) || (store && store!==row.storeKey)) {
+            currency=row.currency;
+            if (month) month=row.month;
+            if (store) store=row.storeKey;
+            draw();
+        }
+        const group=`[data-id="${CSS.escape(purchase)}"]`;
+        const transaction=root.querySelector(`.sp-stores [data-store-key="${CSS.escape(row.storeKey)}"] ${group}`);
+        const item=root.querySelector(`.sp-categories ${group}[data-line="${CSS.escape(id)}"]`);
+        if (!transaction) return false;
+        for (const target of [transaction,item]) {
+            if (!target) continue;
+            target.closest('details').open=true;
+            target.setAttribute('aria-current','true');
+        }
+        // Each panel can scroll independently, including when stacked on narrow screens.
+        transaction.closest('.sp-breakdown').scrollIntoView({block:'center',inline:'nearest'});
+        item?.scrollIntoView({block:'nearest',inline:'nearest'});
+        transaction.scrollIntoView({block:'nearest',inline:'nearest'});
+        (item || transaction).focus({preventScroll:true});
+        return {purchaseOnly:!item};
+    }
     root.onchange=e=>{
         const field=e.target.dataset.sp;
         if (field==='month') month=e.target.value;
@@ -273,5 +303,5 @@ window.PurchaseSpending = function PurchaseSpending({root,esc,icon,storeMark,loc
             meter.scrollIntoView({block:'center'});
         }
     }
-    return {open,init,focusBudget,update(records) {data=records;}};
+    return {open,init,focusBudget,focusItem,update(records) {data=records;}};
 };

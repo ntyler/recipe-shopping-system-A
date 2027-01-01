@@ -242,16 +242,16 @@ def _match_import(info, facts, prior, previous, corrections=None):
     return None
 
 
-def shopping_receipts(records, inventory):
+def shopping_receipts(records, inventory, *, pending_hours=24):
     """Offer a single uncredited copy. Only receipt review can authorize a repeat."""
-    from .receipt_storage import duplicate_review_expired
+    from .receipt_storage import review_expired
 
     offered = []
     for record in records:
         if record.get("status") != "pending" or not record.get("pending_candidates"):
             continue
         # A multi-photo review can change row indices. Only commit it in receipt review.
-        if record.get("photos") or duplicate_review_expired(record):
+        if record.get("photos") or review_expired(record, pending_hours):
             continue
         if duplicate_import(record, records=records, inventory=inventory):
             continue
@@ -260,6 +260,15 @@ def shopping_receipts(records, inventory):
             continue
         offered.append((info, facts))
         yield record
+
+
+def credited_operations(record, credited):
+    from .shopping_workspace import key
+
+    if not credited:
+        return []
+    size = int(record.get("candidate_count") or len(record.get("pending_candidates") or []))
+    return [credited[k] for i in range(size) if (k := key(record["receipt_id"], i)) in credited]
 
 
 def duplicate_import(record, *, records=None, inventory=None, corrections=None):
@@ -286,9 +295,7 @@ def duplicate_import(record, *, records=None, inventory=None, corrections=None):
         completed = other.get("status") in ("added", "completed", "committed", "saved")
         group = key("receipt", oid)
         if not count and credited:
-            size = int(other.get("candidate_count") or len(other.get("pending_candidates") or []))
-            operations = [credited[k] for i in range(size)
-                          if (k := key(oid, i)) in credited]
+            operations = credited_operations(other, credited)
             count = len(operations)
             if operations and not completed and operations[0] != "imported":
                 group = key("purchase", operations[0])

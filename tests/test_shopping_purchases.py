@@ -36,6 +36,7 @@ def test_native_edit_and_removal(shop):
     combined, = state["purchases"]
     assert combined["primary"] == dict(display="12 tbsp", status="exact")
     assert combined["name"] == NAME and "quantity_id" not in combined
+    assert "quantity_requirements" not in combined
     assert combined["sources"][0]["url"] == URL
     assert combined["sources"][1]["ingredient"] == NAME
     assert original == initial["rows"][0]

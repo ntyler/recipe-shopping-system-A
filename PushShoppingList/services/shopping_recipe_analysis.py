@@ -12,6 +12,7 @@ from flask import has_request_context
 
 from . import shopping_estimate_evidence as evidence, shopping_totals as totals
 from .shopping_workspace import key as fingerprint
+from .shopping_estimate_sources import ActiveIngredients
 
 
 _ACTIONS = {
@@ -26,6 +27,7 @@ _ACTIONS = {
     "chopping": r"chop|dice|mince|grate",
 }
 ACTIONS = {k: re.compile(r"\b(?:" + v + r")\b") for k, v in _ACTIONS.items()}
+ONION = dict(label="National Onion Association", url="https://www.onions-usa.org/tips-onion-myths-faqs/faqs/")
 HERBS = dict(label="America’s Test Kitchen", url="https://www.americastestkitchen.com/articles/3362-our-handy-guide-to-herb-yields")
 GINGER = dict(label="Ginger yield", url="https://www.howmuchisin.com/produce_converters/ginger")
 MILK = dict(label="Eagle Brand", url="https://www.eaglebrand.com/product/sweetened-condensed-milk/")
@@ -68,24 +70,35 @@ class Review:
             self.saved = evidence.recipes.load_saved_recipe_outputs(keys)
             self.metadata = evidence.recipes.load_recipe_ingredients()
         self.context = {}
-        self.offers = evidence.proposals(pending, originals=self.saved, metadata=self.metadata)
-        for item, row in pending.items():
+        active = ActiveIngredients(self.saved, self.metadata)
+        checks = {item: [active.check(totals.identity(s.get("ingredient") or row["name"]), s, evidence._key(s))
+                         for s in row["sources"]] for item, row in pending.items()}
+        self.conflicts = {i for i, states in checks.items() if any(c.active is False for c in states)}
+        eligible = {i: r for i, r in pending.items() if i not in self.conflicts}
+        self.offers = evidence.proposals(eligible, originals=self.saved, metadata=self.metadata, checks=checks)
+        for item, row in eligible.items():
             if item in self.offers or (row.get("review_hint") or {}).get("kind") == "cleanup":
                 continue
             name = totals.identity(row["name"])
             uses = []
-            for source in row["sources"]:
+            for source, check in zip(row["sources"], checks[item]):
                 key = evidence._key(source)
                 recipe, record = self.saved.get(key), self.metadata.get(key)
                 if recipe and record and record.get("shopping_active") is not False:
-                    uses.append(_usage(name, source, recipe, record))
+                    usage = _usage(name, source, recipe, record)
+                    if check.active:
+                        usage["mentioned"] = True
+                    uses.append(usage)
                 else:
                     uses.append(None)
             if any(uses):
                 self.context[item] = [u for u in uses if u]
-            offer = _purchase(name, row, uses)
+            offer = _purchase(name, row, uses, checks[item])
             if offer:
                 self.offers[item] = offer
+        for item, offer in self.offers.items():
+            if offer.get("confidence_reason") and any(c.inferred for c in checks[item]):
+                offer["confidence_reason"] += " Some saved recipe amounts were originally inferred."
 
     def model_context(self, item):
         # Never imply that a truncated sample covers every missing recipe.
@@ -103,7 +116,41 @@ def _offer(amount, unit, reason, reference=None, confidence="medium"):
     return result
 
 
-def _purchase(name, row, uses):
+def _onions(row, units, checks):
+    # A chopped volume is a produce yield. Never convert powder, flakes or cooked onions.
+    if set(units) != {"each", 0}:
+        return None
+    for source in row["sources"]:
+        pair = totals._parse(source.get("requirement") or source["quantity"], "onion")
+        prep = totals.key(source.get("preparation"))
+        if not pair:
+            return None
+        if pair[1] in ("", "each"):
+            if prep not in {"", "whole", "medium", "chopped", "finely chopped", "diced",
+                            "finely diced", "quartered", "sliced", "halved", "minced"}:
+                return None
+        elif prep not in {"chopped", "finely chopped"}:
+            return None
+    count, cups = units["each"], units[0] / 48
+    need = count + cups
+    buy = ceil(need)
+    required = (f"{evidence._format(count)} onion{'s' if count != 1 else ''} + "
+                f"{evidence._format(cups)} cup{'s' if cups != 1 else ''} chopped")
+    selected = [s.get("label") for s, c in zip(row["sources"], checks) if c.option and s.get("label")]
+    detail = f"Includes the selected option in {selected[0]}. " if len(selected) == 1 else ""
+    detail += "Allow 1 medium onion per cup chopped."
+    if need != buy:
+        detail += f" Round {evidence._format(need)} up to {buy} whole onions."
+    verified = bool(checks) and all(c.measured for c in checks)
+    offer = _offer(buy, "each", detail, ONION, confidence="medium" if verified else "low")
+    if offer:
+        offer.update(display=f"≈ {buy} medium onion{'s' if buy != 1 else ''}", requirement=required,
+                     confidence_reason=("All amounts match. Onion size and chopped yield vary." if verified else
+                                        "Some amounts are unverified and onion size affects the yield."))
+    return offer
+
+
+def _purchase(name, row, uses, checks):
     sources = row["sources"]
     if not sources or row.get("missing_demand"):
         return None
@@ -147,12 +194,15 @@ def _purchase(name, row, uses):
     if absent or (not counted and any(u.get("mentioned") is not True for u in uses)):
         return None
     # US volume in teaspoons, metric mass in grams. Preserve package qualifiers.
+    if name == "onion":
+        return _onions(row, units, checks)
     if name == "all-purpose flour" and set(units) == {0, 2} and forms == {""}:
         cups = units[0] / 48
-        return _offer(cups * 120 + units[2], "gram",
-                      f"Allow 120 g per cup for {evidence._format(cups)} cups, plus "
+        rate = evidence.GRAMS_PER_CUP[name]
+        return _offer(cups * rate + units[2], "gram",
+                      f"Allow {rate} g per cup for {evidence._format(cups)} cups, plus "
                       f"{evidence._format(units[2])} g already weighed. Cup weights vary.",
-                      evidence.BUTTER_SOURCE)
+                      evidence.WEIGHT_SOURCE)
     if name == "sweetened condensed milk" and set(units) == {0, "can"}:
         if not labeled_cans:
             return None

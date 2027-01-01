@@ -28,25 +28,43 @@ def quantity_key(row, list_id):
     return workspace.key(list_id, row["name"], sorted(row.get("ids") or row.get("members") or [row["name"]]))
 
 
+def decision(row, primary):
+    """Keep the strict snapshot for old readers and a stable key for saved approvals."""
+    saved = dict(basis=row["_basis"], primary=primary)
+    if row.get("_requirements"):
+        saved["requirements"] = row["_requirements"]
+    return saved
+
+
 def project(rows, list_id, document, *, editing=False):
-    """Overlay only approvals for the exact source snapshot that was shown."""
+    """A saved approval can survive a reorder. A pending edit still needs the exact snapshot."""
     decisions = document.get("quantity_decisions", {}).get(list_id, {})
     for row in rows:
         if not row.get("primary"):
             continue
         item = quantity_key(row, list_id)
         row["quantity_id"] = item
+        requirements = row.pop("quantity_requirements", None)
+        if list_id != "current":
+            requirements = None
         basis = row.pop("quantity_basis", None)
         if not basis:
             # Exact totals can also have a shopper-selected purchase quantity.
             basis = workspace.key(row["name"], row.get("totals"), row["sources"])
+        saved = decisions.get(item)
+        if saved:
+            # Prefer the original inputs over a matching rounded display. Older
+            # approvals only carry the exact snapshot and must still match it.
+            matches = (saved["requirements"] == requirements if saved.get("requirements")
+                       else saved["basis"] == basis)
+            if not matches:
+                saved = None
         if editing:
             row["_basis"] = basis
+            row["_requirements"] = requirements
             row["_original"] = row["primary"]
-        saved = decisions.get(item)
-        if not saved or saved["basis"] != basis:
-            saved = None
-        row["quantity_version"] = workspace.key(item, basis, saved)
+        version_basis = (basis, requirements) if requirements else basis
+        row["quantity_version"] = workspace.key(item, version_basis, saved)
         if row["primary"]["status"] in UNRESOLVED:
             hint = rules.guidance(row, list_id)
             if hint:
@@ -151,7 +169,7 @@ def _apply(viewer, list_id, changes):
             if primary and "_usage" in primary:
                 context_versions[item] = primary.pop("_usage")
             if primary:
-                decisions[item] = dict(basis=row["_basis"], primary=primary)
+                decisions[item] = decision(row, primary)
             else:
                 decisions.pop(item, None)
         # Instructions and original ingredient amounts can change independently
@@ -168,6 +186,7 @@ def _apply(viewer, list_id, changes):
             row = rows[item]
             row["primary"] = row["_original"]
             row["quantity_basis"] = row["_basis"]
+            row["quantity_requirements"] = row.get("_requirements")
             project([row], list_id, document)
         return dict(rows=[_public(rows[item]) for item in modified])
 
@@ -207,20 +226,30 @@ def handle(viewer, body):
     if deep and (not isinstance(requested, dict) or not 1 <= len(requested) <= ai.BATCH):
         raise ValueError(f"Choose up to {ai.BATCH} items for AI review.")
     rows = _rows(list_id, plans.load_shopping_plans())
-    pending = {i: r for i, r in rows.items() if r["primary"]["status"] in UNRESOLVED
-               and (not deep or i in requested)}
+    if deep and body.get("recheck") is True:
+        # Only explicitly requested, previously accepted estimates. Keep the
+        # current version (including the saved decision) on the signed preview.
+        pending = {i: dict(r, primary=r["calculated"]) for i, r in rows.items()
+                   if i in requested and r["primary"]["status"] == "accepted"
+                   and (r.get("calculated", {}).get("status") in UNRESOLVED
+                        or r.get("calculated", {}).get("method") == "ingredient_weight")}
+    else:
+        pending = {i: r for i, r in rows.items() if r["primary"]["status"] in UNRESOLVED
+                   and (not deep or i in requested)}
     versions = {i: r["quantity_version"] for i, r in pending.items()}
     if versions != requested:
         raise workspace.Changed(STALE)
     # Network requests must never hold either the shopping or planner lock.
     from .shopping_recipe_analysis import Review
     review = Review(pending)
-    reasons = {}
+    reasons = {i: dict(kind="manual", reason="The selected recipe option changed. Refresh the list and check this ingredient.")
+               for i in review.conflicts}
     if deep:
         from . import shopping_deep_estimates
         suggestions, warning = shopping_deep_estimates.suggest(pending, reasons=reasons, review=review)
     else:
-        eligible = {i: r for i, r in pending.items() if not r.get("review_hint") and i not in review.offers}
+        eligible = {i: r for i, r in pending.items() if not r.get("review_hint") and i not in review.offers
+                    and i not in review.conflicts}
         suggestions, warning = ai.suggest(eligible, reasons=reasons) if eligible else ({}, "")
         suggestions.update(review.offers)
     if suggestions or reasons:

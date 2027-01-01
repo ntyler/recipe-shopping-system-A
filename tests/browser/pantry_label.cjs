@@ -117,8 +117,137 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         await click('Back');
         assert.equal(await dialog.locator('.pp-date-prompt').isVisible(),false);
         await click('Close');
+
+        // The recipe picker can open the rules reader directly and restore a filtered list.
+        await page.setViewportSize({width:1920,height:920});
+        await page.goto(base+'/cookbooks');
+        assert.match(await page.title(),/Cookbooks/i);
+        const picker = page.getByRole('dialog',{name:'Scan products',exact:true});
+        const rulesButton = scope => scope.getByRole('button',{name:'Use camera to verify rules'});
+        await page.locator('.app-sidebar [data-shop=scan]').click();
+        const search = picker.getByRole('searchbox');
+        await search.waitFor();
+        await shot('rules-picker');
+        await search.fill('unmatched recipe');
+        await picker.getByText(/No matching recipes/).waitFor();
+        await page.evaluate(()=>{
+            Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>{
+                throw new Error('Camera denied');
+            }});
+        });
+        await rulesButton(picker).click();
+        await dialog.getByText(/Camera unavailable/).waitFor();
+        assert(await dialog.getByRole('button',{name:'Upload photo'}).isVisible());
+        await click('Back');
+        assert.equal(await search.inputValue(),'unmatched recipe');
+        assert(await rulesButton(picker).evaluate(el=>document.activeElement===el));
+        await picker.getByRole('button',{name:'Close Scan products'}).click();
         await page.close();
         page = await openPage({viewport:{width:393,height:704},hasTouch:true,isMobile:true});
+        await page.goto(base+'/cookbooks');
+        await page.evaluate(()=>{delete window.BarcodeDetector;});
+        await page.locator('[data-app-mobile-nav-toggle]:visible').first().tap();
+        await page.locator('[data-app-mobile-nav-drawer] [data-shop=scan]').tap();
+        const mobilePicker = page.locator('.shop-scan-picker[open]');
+        await mobilePicker.getByRole('searchbox').waitFor();
+        await shot('rules-mobile');
+        const rules = page.locator('.pp-dialog[open]');
+        const uploads = [];
+        page.on('request',req=>{
+            if (req.url().endsWith('/api/food_rules/questions') && req.headers()['content-type']?.startsWith('multipart/'))
+                uploads.push(req);
+        });
+        // Feed a real video track to the mobile preview. A stationary panel, a
+        // blank frame and a return to an earlier side must not use extra slots.
+        await page.evaluate(async b64=>{
+            const panel = new Image();
+            panel.src = 'data:image/png;base64,' + b64;
+            await panel.decode();
+            const canvas = document.createElement('canvas');
+            canvas.width=900;
+            canvas.height=600;
+            const ctx = canvas.getContext('2d');
+            window.turnPackage = side=>{
+                ctx.fillStyle='#fff';
+                ctx.fillRect(0,0,900,600);
+                if (side==='ingredients') ctx.drawImage(panel,0,90);
+                if (side==='warnings') {
+                    ctx.fillStyle='#174832';
+                    ctx.fillRect(45,50,810,500);
+                    ctx.fillStyle='#fff';
+                    ctx.font='bold 62px sans-serif';
+                    ctx.fillText('ALLERGENS',110,205);
+                    ctx.font='44px sans-serif';
+                    ctx.fillText('May contain soy.',110,300);
+                    ctx.fillText('Contains wheat flour.',110,382);
+                }
+            };
+            window.turnPackage('blank');
+            Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:async constraints=>{
+                window.rulesConstraints=constraints;
+                window.rulesStream=canvas.captureStream(10);
+                const draw = () => {
+                    if (!window.rulesStream.active) return;
+                    ctx.drawImage(canvas,0,0);
+                    requestAnimationFrame(draw);
+                };
+                draw();
+                return window.rulesStream;
+            }});
+        },image);
+        await rulesButton(mobilePicker).tap();
+        await rules.getByText(/Move closer or adjust the focus/).waitFor();
+        assert.deepEqual(await page.evaluate(()=>[rulesConstraints.audio,rulesConstraints.video.facingMode.ideal]),[false,'environment']);
+        const views = rules.locator('.fl-views img');
+        assert.equal(await views.count(),0);
+        await page.evaluate(()=>turnPackage('ingredients'));
+        await views.first().waitFor();
+        await rules.getByText(/Turn to the next side or review/).waitFor();
+        assert.equal(await views.count(),1);
+        await page.evaluate(()=>turnPackage('warnings'));
+        await views.nth(1).waitFor();
+        await shot('rules-rotate');
+        await page.evaluate(()=>turnPackage('ingredients'));
+        await rules.getByText(/Turn to the next side or review/).waitFor();
+        assert.equal(await views.count(),2);
+        await rules.getByRole('button',{name:'Review photos'}).tap();
+        await rules.getByLabel('Remove photo 2').waitFor();
+        assert.equal(await page.evaluate(()=>rulesStream.active),false);
+        assert.equal(uploads.length,0);
+        assert.equal(await rules.getByRole('button',{name:'Add to pantry'}).count(),0);
+        assert.equal(await page.locator('dialog[open]').count(),1);
+        await shot('rules-photos');
+        await rules.getByLabel('Enlarge photo 2').tap();
+        const zoom = page.locator('#recipeImageLightbox[open]');
+        await zoom.getByRole('button',{name:'Zoom in'}).tap();
+        await zoom.getByRole('button',{name:'Close image'}).tap();
+        await rules.getByRole('button',{name:'Read photos & check rules'}).tap();
+        await rules.locator('[data-check=avoid]').filter({hasText:'No Gluten'}).waitFor();
+        await rules.getByText(/Partial label. Add a closer view/).waitFor();
+        assert.equal(await rules.getByText(/No restriction found/).count(),0);
+        assert.equal(uploads.length,1);
+        await addPhoto(rules,'Upload photo',labelPhoto);
+        await rules.getByLabel('Remove photo 3').waitFor();
+        await rules.getByRole('button',{name:'Read photos & check rules'}).tap();
+        await rules.locator('[data-check=avoid]').filter({hasText:'No Gluten'}).waitFor();
+        assert.equal(new URL(page.url()).pathname,'/cookbooks');
+        await shot('rules-results');
+        await rules.locator('textarea').fill('Water');
+        assert.equal(await rules.locator('[data-check=avoid]').count(),0);
+        await rules.getByRole('button',{name:'Check rules'}).tap();
+        await rules.locator('.pp-record').waitFor();
+        assert.equal(uploads.length,2);
+        await rules.getByRole('button',{name:'Scan with camera'}).tap();
+        await rules.getByRole('button',{name:'Capture photo'}).tap();
+        await views.first().waitFor();
+        await page.keyboard.press('Escape');
+        await rules.getByLabel('Remove photo 1').waitFor();
+        assert.equal(await page.evaluate(()=>rulesStream.active),false);
+        await rules.getByLabel('Remove photo 1').tap();
+        await page.evaluate(()=>Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:undefined}));
+        await addPhoto(rules,'Scan with camera',labelPhoto);
+        await rules.getByLabel('Remove photo 1').waitFor();
+        await rules.getByRole('button',{name:'Close',exact:true}).tap();
         await page.goto(base+'/pantry');
         assert.equal(new URL(page.url()).pathname,'/pantry');
         assert.match(await page.title(),/Pantry/);

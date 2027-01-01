@@ -166,11 +166,12 @@ def execute(body, user):
         if row.get("calculated"):
             # Ownership changed, but the approved shopping total did not.
             # Keep that decision on its row, never on an individual source.
-            from .shopping_estimates import _rows
+            from .shopping_estimates import _rows, decision
             qid = row["quantity_id"]
             updated = _rows(list_id, doc, only=qid).get(qid)
             if updated:
-                doc["quantity_decisions"][list_id][qid]["basis"] = updated["_basis"]
+                decisions = doc["quantity_decisions"][list_id]
+                decisions[qid] = decision(updated, decisions[qid]["primary"])
         after["plans"] = history._project(doc)
         history._save_shopping(before, after)
         warnings = []

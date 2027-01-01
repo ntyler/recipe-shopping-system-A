@@ -75,7 +75,7 @@ def _assemble(record, omitted):
     ]
 
 
-def _combine(rid, photos, texts, digests):
+def _combine(rid, photos, texts, digests, created_at):
     combined = "\n".join(texts)
     if len(combined) > receipts.TEXT_LIMIT:
         raise ValueError("The combined receipt exceeds 100,000 characters.")
@@ -122,7 +122,7 @@ def _combine(rid, photos, texts, digests):
         rows.extend(candidates)
     if not rows:
         raise ValueError("No purchases detected. Try clearer receipt photos.")
-    record = dict(receipt_id=rid, created_at=pantry.now_iso(), status="pending",
+    record = dict(receipt_id=rid, created_at=created_at, status="pending",
                   original_filename=f"{len(photos)} receipt photos", stored_path=photos[0]["stored_path"],
                   photos=photos, photo_rows=rows, photo_checks=checks, checkout=checkout,
                   **meta)
@@ -134,9 +134,10 @@ def save(uploads):
     if not 2 <= len(uploads) <= receipts.PHOTO_LIMIT:
         raise ValueError(f"Choose up to {receipts.PHOTO_LIMIT} photos of one receipt.")
     rid = uuid.uuid4().hex
+    created_at = pantry.now_iso()
     paths, photos, texts, digests = [], [], [], []
     total = 0
-    try:
+    with receipts.stage_upload(pantry.PANTRY_RECEIPT_UPLOAD_DIR, rid) as stage:
         for index, upload in enumerate(uploads, 1):
             filename, data = receipts.clean_upload(upload)
             suffix = Path(filename).suffix.lower()
@@ -145,10 +146,8 @@ def save(uploads):
             total += len(data)
             if total > receipts.BATCH_LIMIT:
                 raise ValueError("Choose receipt photos totaling up to 40 MB.")
-            pantry.PANTRY_RECEIPT_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-            path = pantry.PANTRY_RECEIPT_UPLOAD_DIR / f"{rid}_{index:02}{suffix}"
+            path = stage(f"{index:02}{suffix}", data)
             paths.append(path)
-            path.write_bytes(data)
             photos.append(dict(stored_path=f"pantry_receipts/{path.name}", filename=filename))
             digests.append(hashlib.sha256(data).hexdigest())
         for page, path in enumerate(paths, 1):
@@ -156,12 +155,8 @@ def save(uploads):
             if not text:
                 raise ValueError(f"Couldn’t read photo {page}. Replace it with a clearer photo and try again.")
             texts.append(text)
-        record = _combine(rid, photos, texts, digests)
+        record = _combine(rid, photos, texts, digests, created_at)
         pantry.append_receipt_history(record)
-    except Exception:
-        for path in paths:
-            path.unlink(missing_ok=True)
-        raise
     return dict(receipt_id=rid, record=record, candidates=record["pending_candidates"])
 
 

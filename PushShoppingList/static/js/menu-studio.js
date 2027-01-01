@@ -539,15 +539,52 @@
     }
     $("Save").onclick=() => run("Saving menu…",async () => { await save(); toast("Menu saved"); });
     $("Copy").onclick=() => run("Saving a copy…",async () => { await save(true); toast("Copy saved"); });
+    function download(url,extension) {
+        const a=document.createElement("a");
+        a.href=url;
+        a.download=[draft.restaurant,draft.title].filter(Boolean).join(" ")+extension;
+        document.body.append(a); a.click(); a.remove();
+    }
+    async function embeddedSprig() {
+        const response=await fetch(sprig);
+        if (!response.ok) throw Error("Could not load the menu ornament. Please retry.");
+        const image=await response.blob();
+        return new Promise((resolve,reject) => {
+            const reader=new FileReader();
+            reader.onload=() => resolve(reader.result);
+            reader.onerror=() => reject(reader.error);
+            reader.readAsDataURL(image);
+        });
+    }
+    $("ExportHtml").onclick=() => run("Preparing your HTML menu…",async () => {
+        await save();
+        const css=$("PaperStyle").sheet;
+        if (!css?.cssRules.length) throw Error("Could not load the menu styles. Refresh and try again.");
+        const art=draft.ornament ? await embeddedSprig() : "";
+        const doc=document.implementation.createHTMLDocument([draft.restaurant,draft.title].filter(Boolean).join(" · "));
+        doc.documentElement.lang=document.documentElement.lang || "en";
+        doc.head.insertAdjacentHTML("afterbegin", `<meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'">`);
+        const style=doc.createElement("style");
+        style.textContent=Array.from(css.cssRules,rule => rule.cssText).join("\n");
+        doc.head.append(style);
+        doc.body.id="top";
+        doc.body.style.margin="0";
+        doc.body.style.backgroundColor=paper.colors(draft)[0];
+        doc.body.append(paper.webMenu(draft,art));
+        const file=new Blob(["<!doctype html>\n",doc.documentElement.outerHTML],{type:"text/html;charset=utf-8"});
+        const url=URL.createObjectURL(file);
+        try { download(url,".html"); }
+        finally { setTimeout(() => URL.revokeObjectURL(url),60000); }
+        toast("HTML menu ready. The file opens offline.");
+    });
     $("Export").onclick=() => run("Preparing your print PDF…",async () => {
         await save();
         const path="/menus/"+encodeURIComponent(id);
         const result=await post(path+"/export-pdf",{});
         if (!result.pdf_log_id) throw Error("Unable to create a PDF. Please retry.");
-        const a=document.createElement("a");
-        a.href=path+"/pdf/"+encodeURIComponent(result.pdf_log_id);
-        a.download=[draft.restaurant,draft.title].filter(Boolean).join(" ")+".pdf";
-        document.body.append(a); a.click(); a.remove();
+        download(path+"/pdf/"+encodeURIComponent(result.pdf_log_id),".pdf");
         toast("PDF ready in your menu history");
     });
     if (opened) {

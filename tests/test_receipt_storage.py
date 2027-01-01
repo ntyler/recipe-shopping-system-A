@@ -127,7 +127,7 @@ def test_private_pdf_duplicate_reuses_legacy_object_after_stock_removed(rules_ap
         assert not list(Path(pantry.PANTRY_RECEIPT_UPLOAD_DIR).glob("*"))
 
 
-def test_cloud_abandoned_duplicate_expires_without_browser_or_retention(rules_app, inventory, bucket):
+def test_cloud_abandoned_reviews_expire_without_browser_or_retention(rules_app, inventory, bucket):
     c = inventory
     choose(c, "cloud")
     keeper = upload(c)["receipt_id"]
@@ -152,10 +152,221 @@ def test_cloud_abandoned_duplicate_expires_without_browser_or_retention(rules_ap
         canceled = pantry.receipt_history_record(duplicate)
         assert canceled["status"] == "cancelled" and "pending_candidates" not in canceled
         assert not store.location(canceled) and "checkout" not in canceled
-        assert pantry.receipt_history_record(other)["status"] == "pending"
+        assert pantry.receipt_history_record(other)["status"] == "cancelled"
+        assert pantry.receipt_history_record(other)["review_expired"]
     assert c.get(file(keeper)).data == TEXT.encode()
-    assert len(bucket.puts) == 2 and len(bucket.data) == 2 and not bucket.deletes
+    assert len(bucket.puts) == 2 and len(bucket.data) == 1 and bucket.deletes == bucket.puts[1:]
     assert upload(c)["duplicate"]["kind"] == "exact"
+
+
+@pytest.mark.parametrize("mode", ["local", "cloud", "history"])
+def test_unfinished_receipt_can_resume_until_deadline_then_expires(rules_app, inventory, bucket, mode):
+    from test_pantry_workspace import VIEW
+    from PushShoppingList.services.purchase_receipts import shopping_receipts
+
+    c = inventory
+    choose(c, mode)
+    result = upload(c)
+    rid = result["receipt_id"]
+    assert not result["duplicate"]
+    now = datetime.now(timezone.utc)
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        before = pantry.load_pantry_inventory()
+        h = pantry.load_receipt_history()
+        row = h["receipts"][0]
+        row["created_at"] = (now - timedelta(hours=23)).isoformat()
+        pantry.save_receipt_history(h)
+        assert store.review_deadline(row) == now + timedelta(hours=1)
+        assert not store.review_expired(row, now=now + timedelta(hours=1, microseconds=-1))
+        assert store.review_expired(row, now=now + timedelta(hours=1))
+        assert list(shopping_receipts([row], before))
+    assert c.get(file(rid)).data == TEXT.encode()
+    assert b"receipt-review-countdown" in c.get(VIEW+"receipts&id="+rid).data
+    assert state(c)["records"][0]["review_expires_at"]
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        row["created_at"] = (now - timedelta(hours=24)).isoformat()
+        pantry.save_receipt_history(h)
+        assert not list(shopping_receipts([row], before))
+        assert pantry.receipt_history_for_view() == []
+        assert pantry.receipt_history_record(rid)["status"] == "pending"
+    assert c.get(file(rid)+"?download=1").status_code == 404
+    assert c.get(VIEW+"receipts&id="+rid).status_code == 404
+    assert confirm(c, rid).status_code == 400
+    store.run_due(rules_app)
+    store.run_due(rules_app)
+    assert not state(c)["records"] and not bucket.data
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        row = pantry.receipt_history_record(rid)
+        assert row["review_expired"] and row["status"] == "cancelled"
+        assert pantry.receipt_history_for_view() == []
+        assert not {"pending_candidates", "stored_path", "cloud_id", "cloud_parts", "pasted_text", "checkout"} & row.keys()
+        assert not list(Path(pantry.PANTRY_RECEIPT_UPLOAD_DIR).glob("*"))
+        assert pantry.load_pantry_inventory() == before
+
+
+def test_pending_settings_are_scoped_confirmed_and_never_revive_reviews(rules_app, inventory):
+    c = inventory
+    for invalid in (True, "1", 0, -1, 999):
+        act(c, "settings", mode="local", days=0, pending_hours=invalid, code=409)
+    act(c, "settings", mode="local", days=0, pending_hours=48)
+    assert choose(c, "history")["settings"]["pending_hours"] == 48
+    other = rules_app.test_client()
+    with other.session_transaction() as auth:
+        auth["user_id"] = "user-b"
+    assert state(other)["settings"]["pending_hours"] == 24
+    rid = c.post(UPLOAD, headers=HEADERS, data={"receipt_text":TEXT}).get_json()["receipt_id"]
+    now = datetime.now(timezone.utc)
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        h = pantry.load_receipt_history()
+        h["receipts"][0]["created_at"] = (now - timedelta(hours=30)).isoformat()
+        pantry.save_receipt_history(h)
+    assert c.get(file(rid)).status_code == 200
+    assert state(c)["records"][0]["review_expires_at"] == (now + timedelta(hours=18)).isoformat()
+    act(c, "settings", mode="history", days=0, pending_hours=12, code=409)
+    assert c.get(file(rid)).status_code == 200
+    current = state(c)
+    reply = c.post(API, json=dict(action="settings", mode="history", days=0, pending_hours=12,
+                                  confirm="retention", revision=current["revision"]),
+                   headers={"X-CSRF-Token":current["csrf"]})
+    assert reply.status_code == 200 and not reply.get_json()["records"]
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert not pantry.receipt_history_record(rid).get("pasted_text")
+        h = pantry.load_receipt_history()
+        h["receipts"].append(dict(receipt_id="late", status="pending", pasted_text=TEXT,
+                                  created_at=(now-timedelta(hours=13)).isoformat()))
+        store.change(h, dict(action="settings", mode="local", days=0, pending_hours=72, revision=store.revision(h)))
+        assert not store.location(h["receipts"][-1]) and h["receipts"][-1]["review_expired"]
+
+
+def test_expiring_multiphoto_and_partial_credit_preserves_checkout(rules_app, inventory, bucket, monkeypatch):
+    from PushShoppingList.services import purchase_receipts
+    from PushShoppingList.services.shopping_workspace import key
+
+    choose(inventory, "cloud")
+    mock_ocr(monkeypatch)
+    photos_id = photos(inventory, 1, 2, 3).get_json()["receipt_id"]
+    rid = upload(inventory)["receipt_id"]
+    assert len(bucket.data) == 4
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        stock = pantry.load_pantry_inventory()
+        stock.setdefault("reconciliation", {})["receipts"] = {key(rid, 0): "operation"}
+        pantry.save_pantry_inventory(stock)
+        baseline = pantry.load_pantry_inventory()
+        history = pantry.load_receipt_history()
+        store.cleanup_due(history, datetime.now(timezone.utc) + timedelta(hours=25))
+        assert not bucket.data and pantry.load_pantry_inventory() == baseline
+        cleared = pantry.receipt_history_record(photos_id)
+        assert not {"photos", "photo_rows", "photo_skips", "photo_checks", "cloud_parts", "checkout"} & cleared.keys()
+        record = pantry.receipt_history_record(rid)
+        assert record["review_expired"] and record["checkout"]["file_digest"]
+        assert [(r["receipt_id"], r["added_count"]) for r in pantry.receipt_history_for_view()] == [(rid, 1)]
+        assert purchase_receipts.duplicate_import({**record, "receipt_id":"new"})["kind"] == "exact"
+
+
+def test_expiring_local_file_retries_locked_file_without_expiring_completed(rules_app, inventory, monkeypatch):
+    done = upload(inventory)["receipt_id"]
+    assert confirm(inventory, done).status_code == 200
+    pending = upload(inventory)["receipt_id"]
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        h = pantry.load_receipt_history()
+        original, review = h["receipts"]
+        keep = pantry.receipt_file_for_record(original)
+        remove = pantry.receipt_file_for_record(review)
+        unlink = Path.unlink
+
+        def locked(path, *args, **kwargs):
+            if path == remove:
+                raise PermissionError("in use")
+            return unlink(path, *args, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "unlink", locked)
+            store.cleanup_due(h, datetime.now(timezone.utc) + timedelta(hours=25))
+        assert review["remove_copies"] and not store.location(review) and remove.exists()
+        store.cleanup_due(pantry.load_receipt_history())
+        assert not remove.exists() and keep.read_bytes() == TEXT.encode()
+    assert inventory.get(file(pending)).status_code == 404
+    assert inventory.get(file(done)).status_code == 200
+
+
+def test_interrupted_file_staging_expires_only_marked_uploads(rules_app, inventory):
+    from PushShoppingList.services import pantry_receipts
+
+    keeper = upload(inventory)["receipt_id"]
+    assert confirm(inventory, keeper).status_code == 200
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        root = Path(pantry.PANTRY_RECEIPT_UPLOAD_DIR)
+        history = pantry.load_receipt_history()
+        original = pantry.receipt_file_for_record(history["receipts"][0])
+        (root / f".upload-{keeper}").touch()
+        unrelated = root / ("f"*32 + "_unrelated.pdf")
+        unrelated.write_bytes(b"other")
+        rid = "a"*32
+        with pytest.raises(SystemExit):
+            with pantry_receipts.stage_upload(root, rid) as stage:
+                staged = [stage("01.jpg", b"one"), stage("02.jpg", b"two")]
+                raise SystemExit  # process interrupted during recognition
+        now = datetime.now(timezone.utc)
+        store.cleanup_due(history, now + timedelta(hours=23))
+        assert all(path.is_file() for path in staged)
+        store.cleanup_due(history, now + timedelta(hours=25))
+        assert not any(path.exists() for path in staged)
+        assert not list(root.glob(".upload-*"))
+        assert original.read_bytes() == TEXT.encode() and unrelated.read_bytes() == b"other"
+
+
+def test_interrupted_cloud_upload_is_recoverable_before_review_saved(rules_app, inventory, bucket, monkeypatch):
+    choose(inventory, "cloud")
+    keeper = upload(inventory)["receipt_id"]
+    assert confirm(inventory, keeper).status_code == 200
+    saved = dict(bucket.data)
+    copy = store._cloud_copy
+
+    def interrupted(*args):
+        copy(*args)
+        raise SystemExit  # uploaded, but no review saved
+
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        record = dict(receipt_id="b"*32, created_at=pantry.now_iso(), status="pending",
+                      pasted_text=TEXT + " extra line")
+        monkeypatch.setattr(store, "_cloud_copy", interrupted)
+        with pytest.raises(SystemExit):
+            store.append(pantry.load_receipt_history(), record)
+        assert len(bucket.data) == len(saved) + 1
+        history = pantry.load_receipt_history()
+        assert history["receipts"][-1]["remove_copies"]
+        store.cleanup_due(history)
+        assert "remove_copies" not in pantry.load_receipt_history()["receipts"][-1]
+        assert bucket.data == saved
+
+
+def test_cleanup_monitor_sweeps_on_startup_and_waits_between_passes(monkeypatch):
+    events = []
+    app = object()
+
+    def sweep(current):
+        assert current is app and len(events) < 2
+        events.append("sweep")
+
+    def pause(seconds):
+        events.append(seconds)
+        raise SystemExit
+
+    monkeypatch.setattr(store, "run_due", sweep)
+    monkeypatch.setattr(store.Thread, "start", store.Thread.run)
+    monkeypatch.setattr(store.time, "sleep", pause)
+    with pytest.raises(SystemExit):
+        store.start_monitor(app)
+    assert events == ["sweep", 300]
 
 
 def test_cloud_shared_owner_move_and_last_reference_deletion(rules_app, inventory, bucket):
@@ -280,7 +491,7 @@ def test_storage_isolation_and_cancellation(rules_app, inventory, monkeypatch):
     c = inventory
     monkeypatch.setattr(r2, "config", lambda: None)
     first = state(c)
-    assert first["settings"] == {"mode": "local", "days": 0} and not first["cloud_ready"]
+    assert first["settings"] == {"mode": "local", "days": 0, "pending_hours": 24} and not first["cloud_ready"]
     assert c.post(API, json={"action":"delete"}).status_code == 403
     act(c, "settings", mode="cloud", days=0, code=409)
     rid = upload(c)["receipt_id"]

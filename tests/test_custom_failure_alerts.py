@@ -8,7 +8,7 @@ import pytest
 import requests
 
 from PushShoppingList.services import custom_push_history as history, spending_summaries as monitor
-from PushShoppingList.services import feedback_service, user_account_service as accounts
+from PushShoppingList.services import email_service, feedback_service, user_account_service as accounts
 from test_ingredient_image_lightbox import run_browser
 from test_custom_push_history import HISTORY
 from test_custom_push_resend import RESEND, rejected
@@ -112,10 +112,19 @@ def test_alert_settings_disabled_push_deletion_and_unavailable_storage(client, r
 
 def test_alert_opens_older_attempt_and_resends_once(client, rules_app, monkeypatch, firebase_web_config_stub):
     monkeypatch.setenv("OPENAI_API_KEY", "")
+    # Record a real failure while mail is offline, then restore a local capture for the resend.
+    emails = []
+    monkeypatch.setattr(email_service, "_send_smtp", lambda config, message: emails.append(message))
+    monkeypatch.setattr(email_service, "smtp_config", lambda: {"host": ""})
+    accounts.update_notification_settings("user-a", preferences={"summary_failure_email": True})
     row, = change(client, scheduled("Evening check-in", 1, 5))
     calls = provider(monkeypatch, rejected(), rejected())
     monitor.run_due(rules_app, FIRST)
     monitor.run_due(rules_app, FIRST + timedelta(minutes=5))
+    failed, = history.email_page("user-a")["items"]
+    assert failed["status"] == "failed" and not emails
+    monkeypatch.setattr(email_service, "smtp_config", lambda: dict(
+        host="smtp.invalid", username="", from_email="alerts@example.test", from_name="AI Pantry"))
     for _ in range(history.PAGE_SIZE + 1):
         with history.attempt("user-a", row["id"], "test", "Preview", "Newer test"):
             pass
@@ -125,5 +134,7 @@ def test_alert_opens_older_attempt_and_resends_once(client, rules_app, monkeypat
         "name": cookie.key, "value": cookie.value,
     })
     assert report["errors"] == []
+    email, = emails
+    assert str(email["Subject"]) == failed["subject"] and email.get_content() == failed["body"]
     assert len(calls) == 3 and calls[0] == calls[-1]
     assert not alerts(client)

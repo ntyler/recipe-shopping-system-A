@@ -77,6 +77,27 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
     await click('.shop-cart');
     await click('#shopCart [data-shop=view-shopping-list]');
     await click('#shopCart .le-tools summary');
+    if (estimates==='weights') {
+        const group=item(drawer,'unsalted butter');
+        const total=amount(drawer,'unsalted butter');
+        await button(drawer,0).waitFor();
+        assert.equal(await total.innerText(),'≈ 627 g');
+        await group.locator('.st-toggle').click();
+        assert.match(await group.innerText(),/2 US cups × 226 g per cup/);
+        assert.equal(await group.locator('.st-references a').innerText(),'King Arthur Baking');
+        assert.equal(await group.locator('.st-sources li').count(),2);
+        await action(group,'Set quantity');
+        await editor.locator('[data-unit-amount]').fill('650 g');
+        await save('Save total');
+        await total.filter({hasText:'650 g'}).waitFor();
+        const toggle=group.locator('.st-toggle');
+        if (await toggle.getAttribute('aria-expanded')!=='true') await toggle.click();
+        assert.match(await group.innerText(),/Calculated total · ≈ 627 g/);
+        await action(group,'Clear');
+        await save('Clear total');
+        await total.filter({hasText:'≈ 627 g'}).waitFor();
+        return;
+    }
     if (estimates==='review') {
         const calls=[];
         page.on('request',r=>{if (r.url().includes('/api/shopping/estimates')) calls.push(r.postDataJSON().action);});

@@ -1,5 +1,6 @@
-"""Private first-page previews. Previewing a design never exports or publishes a PDF."""
+"""Private menu covers and paginated proofs. Viewing a menu never records an export."""
 import base64
+from collections import OrderedDict
 from contextlib import closing
 from hashlib import sha256
 from io import BytesIO
@@ -7,11 +8,12 @@ import json
 import logging
 import math
 from pathlib import Path
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Lock, Thread
+from time import monotonic
 
 from . import cloudflare_r2_storage as r2, menu_pdf_service as pdf
 from .durable_document_runtime_service import atomic_write_json
-from .file_lock_service import process_lock
+from .file_lock_service import WorkspaceLockTimeout, process_lock
 from .pdf_rendering import PDFIUM_LOCK
 from .storage_service import scoped_extractor_data_path
 
@@ -21,6 +23,9 @@ MAX_PDF_BYTES = 64 * 1024 * 1024
 MAX_EDGE = 1500
 _browsers = BoundedSemaphore(2)
 _log = logging.getLogger(__name__)
+_documents = OrderedDict()
+_documents_lock = Lock()
+STRIP_SIZE = 8
 
 
 def renderer_stamp():
@@ -39,7 +44,7 @@ def preview_version(menu, logs, *, stamp=None):
     if menu.get("studio"):
         if stamp is None:
             stamp = renderer_stamp()
-        identity = ("studio", menu.get("revision") or menu.get("updated_at"), stamp)
+        identity = ("studio-print", menu.get("revision") or menu.get("updated_at"), stamp)
     else:
         identity = [(row.get("id"), row.get("updated_at"), row.get("generated_at"), row.get("file_size_bytes"))
                     for row in logs if row.get("local_pdf_path") or row.get("cloudflare_pdf_path")]
@@ -48,7 +53,20 @@ def preview_version(menu, logs, *, stamp=None):
     return sha256(json.dumps(identity).encode()).hexdigest()[:24]
 
 
-def _studio_page(detail):
+def _studio_proof(detail):
+    # Only an export with this exact Studio revision can stand in for a fresh print.
+    if detail["menu"].get("revision"):
+        filename = pdf.menu_pdf_filename(detail)
+        for log in detail["pdf_logs"]:
+            local = log.get("local_pdf_path")
+            if local and Path(local).name == filename and log.get("status") != "failed":
+                try:
+                    content = _pdf_bytes({"local_pdf_path": local})
+                    if content and content.startswith(b"%PDF-") and b"%%EOF" in content[-1024:]:
+                        return content
+                except OSError:
+                    pass
+
     from .recipe_extract_service import create_headless_chrome_driver
 
     html, options = pdf.studio_print_document(detail)
@@ -60,17 +78,17 @@ def _studio_page(detail):
             driver.set_script_timeout(20)
             driver.get("data:text/html;base64," + base64.b64encode(html.encode()).decode())
             options["prepare_document"](driver)
-            pages, width, height = driver.execute_script("""
-                const pages = document.querySelectorAll('.mp-page');
-                return [pages.length, pages[0].offsetWidth, pages[0].offsetHeight];
-            """)
-            shot = driver.execute_cdp_cmd("Page.captureScreenshot", {
-                "format": "webp", "quality": 91, "captureBeyondViewport": True,
-                "clip": dict(x=0, y=0, width=width, height=height, scale=MAX_EDGE / max(width, height)),
-            })
-            return shot["data"], pages
+            result = driver.execute_cdp_cmd("Page.printToPDF", options["print_options"])
+            return base64.b64decode(result["data"])
         finally:
             driver.quit()
+
+
+def _studio_page(detail):
+    version = preview_version(detail["menu"], detail["pdf_logs"])
+    content = _proof(detail, version, "")
+    images, pages = _pdf_images(content)
+    return images[0], pages
 
 
 def _pdf_bytes(log):
@@ -86,26 +104,37 @@ def _pdf_bytes(log):
     return None
 
 
-def _pdf_page(content):
+def _pdf_images(content, start=1, *, strip=False, edge=MAX_EDGE):
     import pypdfium2 as pdfium
 
     with PDFIUM_LOCK, closing(pdfium.PdfDocument(content)) as document:
-        with closing(document[0]) as page:
-            size = page.get_size()
-            if not all(math.isfinite(n) and n > 0 for n in size):
-                raise ValueError("Invalid page dimensions.")
-            with closing(page.render(scale=min(4, MAX_EDGE / max(size)))) as bitmap:
-                image = bitmap.to_pil().copy()
-            pages = len(document)
-    output = BytesIO()
-    image.save(output, "WEBP", quality=91)
-    return base64.b64encode(output.getvalue()).decode("ascii"), pages
+        pages = len(document)
+        if not 1 <= start <= pages:
+            raise IndexError("Page outside this menu.")
+        images = []
+        for idx in range(start - 1, min(pages, start - 1 + (STRIP_SIZE if strip else 1))):
+            with closing(document[idx]) as page:
+                size = page.get_size()
+                if not all(math.isfinite(n) and n > 0 for n in size):
+                    raise ValueError("Invalid page dimensions.")
+                with closing(page.render(scale=min(5, edge / max(size)))) as bitmap:
+                    images.append(bitmap.to_pil().copy())
+    result = []
+    for image in images:
+        output = BytesIO()
+        image.save(output, "WEBP", quality=78 if strip else 91)
+        result.append("data:image/webp;base64," + base64.b64encode(output.getvalue()).decode("ascii"))
+    return result, pages
+
+
+def _export_id(log):
+    return sha256(json.dumps(log, sort_keys=True).encode()).hexdigest()[:24]
 
 
 def _render(detail):
     if detail["menu"].get("studio"):
         try:
-            return (*_studio_page(detail), "studio")
+            return (*_studio_page(detail), "studio", "")
         except Exception as exc:
             _log.warning("Studio preview unavailable (%s)", type(exc).__name__)
     # get_menu orders the history newest first. Skip missing, corrupt or failed exports.
@@ -113,9 +142,10 @@ def _render(detail):
         if log.get("status") == "failed" and not log.get("page_count"):
             continue
         try:
-            content = _pdf_bytes(log)
+            content = _proof(detail, preview_version(detail["menu"], detail["pdf_logs"]), _export_id(log))
             if content:
-                return (*_pdf_page(content), "pdf")
+                images, pages = _pdf_images(content)
+                return images[0], pages, "pdf", _export_id(log)
         except Exception as exc:
             _log.warning("PDF preview unavailable (%s)", type(exc).__name__)
     return None
@@ -126,12 +156,27 @@ def _cache_path(menu_id):
 
 
 def discard_preview(menu_id):
+    # Resolve the workspace while the request is active. A renderer can still be
+    # producing pages after the user closes the preview and deletes the menu.
     path = _cache_path(menu_id)
+
+    def remove(timeout):
+        try:
+            with process_lock(path.with_suffix(".lock"), timeout_seconds=timeout):
+                path.unlink(missing_ok=True)
+                with _documents_lock:
+                    _documents.pop(path, None)
+        except WorkspaceLockTimeout:
+            if not timeout:
+                raise
+            _log.warning("Timed out removing an obsolete menu preview.")
+        except OSError:
+            _log.warning("Could not remove an obsolete menu preview.")
+
     try:
-        with process_lock(path.with_suffix(".lock"), timeout_seconds=60):
-            path.unlink(missing_ok=True)
-    except OSError:
-        _log.warning("Could not remove an obsolete menu preview.")
+        remove(0)
+    except WorkspaceLockTimeout:
+        Thread(target=remove, args=(60,), name="menu-preview-cleanup", daemon=True).start()
 
 
 def first_page(detail):
@@ -144,15 +189,16 @@ def first_page(detail):
     with process_lock(path.with_suffix(".lock"), timeout_seconds=60):
         try:
             cached = json.loads(path.read_text(encoding="utf-8"))
-            if cached.get("version") == version and cached.get("image") and cached.get("pages"):
+            if (cached.get("version") == version and cached.get("image") and cached.get("pages")
+                    and (cached.get("source") == "studio" or cached.get("document"))):
                 return cached
         except (OSError, ValueError, AttributeError):
             pass
         rendered = _render(detail)
         if not rendered:
             return None
-        data, pages, source = rendered
-        result = dict(version=version, source=source, pages=pages, image="data:image/webp;base64," + data)
+        image, pages, source, document = rendered
+        result = dict(version=version, source=source, pages=pages, image=image, document=document)
         # A transient Studio failure must not pin an older export over a newly saved design.
         if source == "studio" or not menu.get("studio"):
             try:
@@ -160,3 +206,40 @@ def first_page(detail):
             except OSError:
                 _log.warning("Could not cache the menu preview.")
         return result
+
+
+def _proof(detail, version, document):
+    """Called under this menu's file lock. Share one print across the thumbnail and viewer."""
+    path = _cache_path(detail["menu"]["id"])
+    log = None
+    if document:
+        log = next((row for row in detail["pdf_logs"] if _export_id(row) == document), None)
+        if not log:
+            raise LookupError("The selected export changed.")
+    elif not detail["menu"].get("studio"):
+        raise LookupError("Missing menu design.")
+
+    key = (version, document)
+    with _documents_lock:
+        previous = _documents.pop(path, None)
+        if previous and previous[0] == key and previous[1] > monotonic():
+            _documents[path] = previous
+            return previous[2]
+    content = _pdf_bytes(log) if log else _studio_proof(detail)
+    if not content:
+        raise LookupError("Menu unavailable.")
+    with _documents_lock:
+        _documents[path] = (key, monotonic() + 600, content)
+        while len(_documents) > 8 or sum(len(v[2]) for v in _documents.values()) > MAX_PDF_BYTES:
+            _documents.popitem(last=False)
+    return content
+
+
+def preview_pages(detail, version, document, page, *, strip=False):
+    if not version or version != preview_version(detail["menu"], detail["pdf_logs"]):
+        raise LookupError("Menu changed.")
+    path = _cache_path(detail["menu"]["id"])
+    with process_lock(path.with_suffix(".lock"), timeout_seconds=60):
+        content = _proof(detail, version, document)
+    images, pages = _pdf_images(content, page, strip=strip, edge=160 if strip else 2000)
+    return dict(page=page, pages=pages, images=images)

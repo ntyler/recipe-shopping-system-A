@@ -58,6 +58,43 @@ def test_save_replaces_indexed_names_and_refreshes_quantities(cart, monkeypatch)
     assert shopping.load_items() == ["onion", "salt", "soap", "garlic"]
 
 
+def test_recipe_save_keeps_manual_total_for_moved_ingredient_only(cart, monkeypatch):
+    from PushShoppingList.services import shopping_estimates as estimates
+    monkeypatch.setattr(products, "load_saved_recipe_outputs", lambda keys: {URL: cart})
+    monkeypatch.setattr(products, "shopping_ingredients_by_recipe", lambda keys: {})
+    monkeypatch.setattr(products, "recipe_url_rows", lambda: [dict(url=URL, quantity=2)])
+    monkeypatch.setattr(products, "load_recipe_ingredients", ingredients.load_recipe_ingredients)
+
+    def salt():
+        rows = estimates.handle("shopper", dict(list="current", action="review"))["rows"]
+        return next(row for row in rows if row["name"] == "salt")
+
+    cart["ingredients"][1].update(quantity="", unit="")
+    editor.update_recipe_ingredient_record(URL, 2, cart, sync_master=False)
+    before = salt()
+    assert before["primary"]["status"] in estimates.UNRESOLVED
+    change = dict(id=before["quantity_id"], version=before["quantity_version"],
+                  kind="manual", entry="5 tsp")
+    estimates.handle("shopper", dict(list="current", action="apply", changes=[change]))
+    approved = salt()
+    assert approved["primary"]["display"] == "5 tsp"
+    cart["ingredients"].pop(0)
+    editor.update_recipe_ingredient_record(URL, 2, cart, sync_master=False)
+    moved = salt()
+    assert moved["primary"] == approved["primary"]
+    assert moved["calculated"] == before["primary"]
+    assert moved["quantity_version"] != approved["quantity_version"]
+    with pytest.raises(workspace.Changed):
+        estimates.handle("shopper", dict(list="current", action="apply", changes=[
+            dict(change, version=approved["quantity_version"])]))
+
+    cart["ingredients"][0].update(quantity="2", unit="tsp")
+    editor.update_recipe_ingredient_record(URL, 2, cart, sync_master=False)
+    recalculated = salt()
+    assert recalculated["primary"]["display"] == "4 tsp"
+    assert "calculated" not in recalculated
+
+
 def test_batch_reimport_protects_manual_and_shared_rows_and_respects_exclusions(cart):
     manual = dict(id="m", added_by_user=True, recipe_name="Added by you", recipe_url="",
                   items=[dict(id="s", name="salt", quantity="3 tsp")])

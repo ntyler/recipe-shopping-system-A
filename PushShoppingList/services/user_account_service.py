@@ -726,6 +726,9 @@ def public_user(user):
         "ntfy_deep_link": ntfy_deep_link(ntfy_topic),
         "notifications_enabled": notifications_enabled(user),
         "notification_preferences": notification_preferences,
+        "summary_failure_email_retry": custom_schedules.email_retry(user),
+        "summary_email_retry_minutes": custom_schedules.RETRY_MINUTES,
+        "summary_email_retry_steps": custom_schedules.EMAIL_RETRY_STEPS,
         "pantry_keep_reminder_hours": keep_reminder_hours(user),
         "pantry_keep_reminder_options": list(KEEP_REMINDER_OPTIONS.items()),
         "custom_spending_summaries": custom_schedules.entries(user),
@@ -2419,6 +2422,7 @@ def update_notification_settings(
     custom_schedule=None,
     custom_summary=None,
     pantry_keep_reminder_hours=None,
+    summary_failure_email_retry=None,
 ):
     payload = load_users()
     user = find_user_by_id_in_payload(payload, user_id)
@@ -2440,6 +2444,11 @@ def update_notification_settings(
     was_on = {key: _push_configured(user, key) for key in choices}
     if enabled is not None and not isinstance(enabled, bool):
         return {"ok": False, "errors": ["Choose whether to enable notifications."]}
+    if summary_failure_email_retry is not None:
+        if not custom_schedules.valid_email_retry(summary_failure_email_retry):
+            return {"ok": False, "errors": ["Choose a valid number of email retries and wait time."]}
+        previous_retry = custom_schedules.email_retry(user)
+        user["summary_failure_email_retry"] = summary_failure_email_retry.copy()
     if pantry_keep_reminder_hours is not None:
         if not valid_keep_reminder_hours(pantry_keep_reminder_hours):
             return {"ok": False, "errors": ["Choose a valid Pantry reminder time."]}
@@ -2528,6 +2537,10 @@ def update_notification_settings(
     if preferences and (preferences.get("summary_failure_email") is False
                         or preferences.get("all_notifications") is False):
         custom_push_history.clear_failure_email(user_id)
+    elif summary_failure_email_retry is not None and previous_retry != summary_failure_email_retry:
+        custom_push_history.reschedule_failure_emails(
+            user_id, custom_schedules.email_retry_delays(previous_retry),
+            custom_schedules.email_retry_delays(summary_failure_email_retry))
     if draft_scope:
         custom_push_history.attach_draft(user_id, draft_scope, changed_id)
     elif custom_summary and custom_summary["action"] == "delete":
@@ -2664,6 +2677,23 @@ def send_user_notification(
             custom_revision=custom_entry["revision"] if custom_entry else None)
         return {"ok": True, "user": recorded}
     return {"ok": True, "user": record_notification_sent(user_id)}
+
+
+@_users_registry_write_lock()
+def reserve_summary_failure_email(user_id, failure, now):
+    """Serialize schedule changes with the queue claim, releasing the lock before SMTP."""
+    user = find_user_by_id(user_id)
+    if not summary_failure_email_enabled(user):
+        custom_push_history.clear_failure_email(user_id)
+        return None
+    entry = custom_schedules.lookup(user, failure["summary_id"])
+    if not entry:
+        custom_push_history.clear_failure_email(user_id, failure["failure_id"])
+        return None
+    delays = custom_schedules.email_retry_delays(custom_schedules.email_retry(user))
+    if custom_push_history.claim_failure_email(user_id, failure, now, delays):
+        return user, entry
+    return None
 
 
 def resend_custom_notification(user_id, summary_id, attempt_id):

@@ -176,3 +176,41 @@ def test_cart_follows_saved_edit_then_servings_then_removal(rules_app, library, 
     recipe = library.get("/api/recipe", query_string={"url": URL}).json["recipe"]
     assert recipe["ingredients"][0]["quantity"] == "3"
     assert recipe["servings"] == "4"
+
+
+def test_mixed_butter_recalculates_on_recipe_edit_servings_and_removal(rules_app, library, monkeypatch):
+    for callback in (load_recipe_ingredients, save_recipe_url_quantity, sync_saved_recipe_with_shopping_list,
+                     update_recipe_ingredient_record, update_recipe_quantity):
+        monkeypatch.setattr(edit, callback.__name__, callback)
+    name = "unsalted butter"
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        for url, amount, unit in [(URL, "1/2", "cup"), (OTHER, "175", "gram")]:
+            recipe = edit.load_recipe_output(url)
+            edit.save_recipe_output(url, dict(recipe, ingredients=[
+                dict(ingredient=name, quantity=amount, unit=unit, preparation="softened")]))
+    change(library, dict(url=URL, action="add"), dict(url=OTHER, action="add"))
+
+    def check(expected, count=2):
+        butter, = library.get(WORKSPACE).json["rows"]
+        assert butter["name"] == name and len(butter["sources"]) == count
+        assert butter["primary"]["display"] == expected
+        # The compact workspace returns the requirement. The full list also applies pantry stock.
+        from PushShoppingList.services.shopping_workspace import full_list_rows
+        with rules_app.test_request_context("/"):
+            session["user_id"] = "user-a"
+            full, = full_list_rows(shopping.load_items(), {})
+            assert full["pantry"]["buy"] == expected
+
+    check("≈ 288 g")
+    payload = editable_payload(URL, ingredients=[dict(ingredient=name, quantity="1", unit="cup")])
+    del payload["quantity"]
+    result = library.post("/api/recipe", json=dict(original_url=URL, recipe=payload))
+    assert result.status_code == 200 and result.json["ok"], result.json
+    check("≈ 401 g")
+    set_servings(library, URL, 8)
+    check("≈ 627 g")
+    removed = remove(library, URL, remove(library, URL).json["token"])
+    check("175 g", 1)
+    reverse(library, removed)
+    check("≈ 627 g")

@@ -308,6 +308,7 @@ def include_current_amounts(rows, *, document=None, editing=False, only=None, in
     """Assign each raw contribution once, even when distinct forms share a buy-as label."""
     from .shopping_estimates import project, quantity_key
     from .shopping_projection_cache import summaries
+    from .shopping_weights import GRAMS_PER_CUP
     from .ingredient_unit_service import unit_registry_payload
     from .shopping_yields import YIELDS
     names = [name for row in rows if not row.get("id") for name in row.get("members", [row["name"]])]
@@ -349,7 +350,7 @@ def include_current_amounts(rows, *, document=None, editing=False, only=None, in
             if index in targets:
                 quantities.setdefault(index, []).append(source)
     edits = record.get("shopping_source_edits")
-    scope = summaries.scope(unit_registry_payload(), repr(YIELDS))
+    scope = summaries.scope(unit_registry_payload(), repr(YIELDS), repr(GRAMS_PER_CUP))
     for index, row in enumerate(rows):
         if index not in targets:
             continue

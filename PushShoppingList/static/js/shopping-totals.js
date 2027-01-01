@@ -203,9 +203,10 @@
         if (!row.sources?.length && !totals.length && !explanation) return {amount:amounts, details:caption};
         const approved = status==='accepted' || status==='manual';
         const edit = !missing && !related && status==='review' && row.quantity_version;
-        const info = row.quantity_version && (approved || ['partial','review'].includes(status)) ? esc(JSON.stringify({name:row.display_name || row.name,id:row.quantity_id,
+        const converted = row.primary?.method==='ingredient_weight';
+        const info = row.quantity_version && (approved || converted || ['partial','review'].includes(status)) ? esc(JSON.stringify({name:row.display_name || row.name,id:row.quantity_id,
             master_ids:row.master_ids,recipe_images:row.recipe_images,version:row.quantity_version,
-            primary:row.primary,totals,combination:row.combination,hint:row.review_hint,combined:row.combined_quantity,
+            primary:row.primary,calculated:row.calculated,totals,combination:row.combination,hint:row.review_hint,combined:row.combined_quantity,
             missingDemand:row.missing_demand,sources:row.sources || []})) : '';
         const amount = `<span class="st-quantity" data-quantity-id="${esc(row.quantity_id)}" data-quantity-info="${info}">
             ${edit?`<button type="button" class="st-set" data-estimate="edit" aria-controls="shoppingReview" aria-label="Set quantity for ${esc(row.display_name || row.name)}">${amounts}</button>`:''}
@@ -224,8 +225,10 @@
             ${approved?'<button type="button" data-estimate="clear">Clear</button>':''}</div>` : '';
         const reason = missing && status==='review' ? '' : related ? `<div class="st-basis">Recipe amounts already counted under ${[...new Set(related.map(r=>esc(r.name)))].join(', ')}.</div>` :
             explanation ? `<div class="st-basis">${esc(explanation)}${references(row.primary)}</div>` : '';
+        const calculated = approved && row.calculated?.method==='ingredient_weight' && row.calculated.display!==display
+            ? `<div class="st-basis">Calculated total · <strong>${esc(row.calculated.display)}</strong><br>${esc(row.calculated.explanation)}${references(row.calculated)}</div>` : '';
         const hasManual = row.sources?.some(s=>s.addition);
-        const total = hasManual && row.sources.length>1 && status==='exact'
+        const total = hasManual && row.sources.length>1 && (status==='exact' || converted)
             ? `<div class="st-purchase-total"><strong>Total</strong><strong>${esc(display)}</strong></div>` : '';
         const section = row.quantity_id ? `<button type="button" class="ic-action" data-classify-item="${esc(row.quantity_id)}"
             data-classify-list="${esc(list)}">Store section</button>` : '';
@@ -235,7 +238,7 @@
             <button type="button" class="st-recipe-amount" data-shop="repair-links"
                 data-group="${esc(row.pantry?.key)}" aria-label="Review source for ${esc(row.name)}">Review source</button></div>` : '';
         const actions = section+tools;
-        const details = caption+`<div class="st-sources" ${open?'':'hidden'}>${related?'':actions}${subtotals}${reason}<ul>${entries.map(({source,name,key,target})=>{
+        const details = caption+`<div class="st-sources" ${open?'':'hidden'}>${related?'':actions}${subtotals}${reason}${calculated}<ul>${entries.map(({source,name,key,target})=>{
             if (unlinked(source)) {
                 const member=source.ingredient || name;
                 const connect = list==='current' && key ?

@@ -1,6 +1,8 @@
 """Shared menu library cards and cookbook-specific library membership."""
 from collections import defaultdict
 from datetime import datetime
+from hashlib import sha256
+import json
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -121,8 +123,11 @@ def set_menu_link(cookbook_id, key, linked):
             cookbooks.save_cookbooks(catalog)
 
 
-def _menu_revision(menu):
-    return menu.get("revision") or menu.get("updated_at") or ""
+def _delete_revision(menu, logs):
+    # Studio revisions do not change when a version is renamed or a PDF is added.
+    identity = [menu.get(field) for field in ("id", "revision", "updated_at", "menu_title", "version_name")]
+    identity.append(sorted(log.get("id") or "" for log in logs))
+    return sha256(json.dumps(identity).encode()).hexdigest()[:24]
 
 
 def delete_saved_menu(menu_id, revision):
@@ -132,13 +137,13 @@ def delete_saved_menu(menu_id, revision):
         menu = next((row for row in store["menus"] if row.get("id") == menu_id), None)
         if not menu:
             raise LookupError("This menu no longer exists. Refresh your menus.")
-        if revision != _menu_revision(menu):
+        logs = [log for log in store["pdf_logs"] if log.get("menu_id") == menu_id]
+        if revision != _delete_revision(menu, logs):
             raise ValueError("This menu has changed. Refresh and review it before deleting.")
 
         key = "menu:" + menu_id
         selections = {key}
-        selections.update("pdf:" + log["id"] for log in store["pdf_logs"]
-                          if log.get("menu_id") == menu_id and log.get("id"))
+        selections.update("pdf:" + log["id"] for log in logs if log.get("id"))
         store["menus"].remove(menu)
         for field in ("sections", "items", "pdf_logs"):
             store[field] = [row for row in store[field] if row.get("menu_id") != menu_id]
@@ -253,10 +258,12 @@ def library_projection(cookbook_id=None, *, available=False):
             edit = url_for("menu_bp.menu_edit_route", menu_id=mid)
         cards.append({
             "id": key, "books": list(members.values()),
+            "restaurantId": menu.get("restaurant_id") or "",
+            "cookbookId": menu.get("cookbook_id") or "",
             "versionName": version_name, "design": design,
             "rename": url_for("menu_bp.menu_version_name", menu_id=mid, viewer_user_id=viewer) if mid else "",
             "delete": url_for("menu_bp.delete_menu_route", menu_id=mid, viewer_user_id=viewer) if mid and viewer else "",
-            "revision": _menu_revision(menu),
+            "revision": _delete_revision(menu, history) if mid else "",
             "preview": url_for("menu_bp.menu_thumbnail", menu_id=mid, v=version) if version else "",
             "href": href, "name": name, "restaurant": restaurant.get("restaurant_name") or "",
             "book": book.get("name") or menu.get("cookbook_name") or "",

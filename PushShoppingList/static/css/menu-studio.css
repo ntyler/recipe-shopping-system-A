@@ -77,6 +77,7 @@
 .ms #msEditor .ms-bar { border-bottom:1px solid var(--line); padding:10px 20px; gap:20px; }
 .ms #msName { font-weight:500; font-size:18px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .ms-actions { margin-left:auto; gap:14px; flex:none; }
+.ms .ms-actions button { white-space:nowrap; }
 .ms .ms-actions .ms-icon,.ms #msBack { font-size:18px; }
 .ms .ms-actions button.ms-plain { min-width:32px; }
 .ms-desk { display:grid; grid-template-columns:minmax(0,1fr) clamp(340px,31.6%,454px); background:#0c1018; }
@@ -203,6 +204,7 @@
     .ms-actions { width:100%; justify-content:space-between; gap:4px; }
     .ms .ms-actions button:not(.ms-plain) { font-size:14px; padding:8px; }
     .ms-actions .ms-divider { display:none; }
+    .ms .ms-actions :is(#msExportHtml,#msExport) .ms-icon { display:none; }
     .ms .ms-controls { gap:6px; padding:12px 4px; }
     .ms .ms-controls button:not(.ms-plain) { width:32px; }
     .ms-controls .ms-divider { margin:0 4px; }
@@ -234,6 +236,9 @@
 @media(max-width:680px) {
     .ms #msName { flex:1; }
     .ms #msDimensions { padding:6px 8px; font-size:14px; }
+}
+@media(max-width:425px) {
+    .ms .ms-actions .ms-export-prefix { display:none; }
 }
 @media(prefers-reduced-motion:reduce) {
     .ms * { transition:none!important; animation:none!important; }

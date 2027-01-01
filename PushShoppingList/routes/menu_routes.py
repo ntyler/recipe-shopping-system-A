@@ -42,7 +42,7 @@ from PushShoppingList.services.menu_builder_service import prepared_cookbook_for
 from PushShoppingList.services.menu_store_service import menu_pdf_logs_for_cookbook
 from PushShoppingList.services.menu_store_service import selected_items_as_sections
 from PushShoppingList.services.menu_store_service import update_menu_fields
-from PushShoppingList.services.menu_thumbnail_service import first_page
+from PushShoppingList.services.menu_thumbnail_service import first_page, preview_pages
 from PushShoppingList.services.menu_store_service import rename_menu_version
 from PushShoppingList.services.storage_service import active_user_id
 from PushShoppingList.services.menu_store_service import upsert_menu_from_facts
@@ -518,6 +518,21 @@ def menu_thumbnail(menu_id):
     detail = get_menu(menu_id)
     if not detail:
         abort(404)
+    if "page" in request.args:
+        page = request.args.get("page", type=int)
+        if not page or page < 1:
+            abort(400)
+        try:
+            result = preview_pages(detail, request.args.get("v"), request.args.get("document", ""),
+                                   page, strip=request.args.get("strip") == "1")
+        except IndexError:
+            abort(404)
+        except LookupError:
+            return private_menu_response((jsonify(error="Menu changed. Reopen the preview."), 409))
+        except Exception:
+            current_app.logger.exception("Unable to prepare a menu page")
+            return private_menu_response((jsonify(error="Could not load this page."), 503))
+        return private_menu_response(jsonify(result))
     try:
         preview = first_page(detail)
     except OSError:

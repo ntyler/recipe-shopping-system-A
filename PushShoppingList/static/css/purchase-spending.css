@@ -1,6 +1,7 @@
 /* Spending shares the history shell and uses the pantry's light and dark themes. */
 .ph-root .ph-filters[hidden],.ph-root .ph-spending[hidden] { display:none; }
 .ph-spending {
+    container-type:size;
     --sp-panel:var(--ph-bg);
     --sp-gap:clamp(12px,1.35cqw,18px);
     --sp-pad:clamp(16px,1.7cqw,22px);
@@ -71,7 +72,16 @@
 .sp-column i { flex:none; width:52%; max-width:70px; border-radius:6px 6px 0 0; background:color-mix(in srgb,var(--ph-secondary) 65%,var(--sp-panel)); }
 .sp-bars :is([aria-pressed=true],button:enabled:hover) .sp-column i { background:var(--ph-green); }
 .sp-breakdown { grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr); }
+/* Scroll long breakdowns independently so the receipt can reveal both matches at once. */
+.sp-panel:has([aria-current=true]) {
+    max-height:calc(100cqh - var(--sp-gap)); overflow-y:auto; scrollbar-width:thin;
+    padding-top:0; scroll-padding-block:calc(var(--sp-pad) + 2.3rem) var(--sp-pad);
+}
 .ph-spending .sp-panel h3 { margin-bottom:12px; }
+.ph-spending .sp-panel:has([aria-current=true]) h3 {
+    position:sticky; top:0; z-index:1; background:var(--sp-panel);
+    margin:0; padding:var(--sp-pad) 0 12px;
+}
 .ph-spending summary { list-style:none; cursor:pointer; }
 .ph-spending summary::-webkit-details-marker { display:none; }
 .ph-spending summary:hover { background:var(--ph-subtle); }
@@ -97,6 +107,13 @@
 .sp-panel li button strong { margin-left:auto; }
 .sp-panel li button svg { width:16px; height:16px; color:var(--ph-green); }
 .ph-root .sp-panel li button:is(:hover,:focus-visible) { background:var(--ph-tint); color:var(--ph-green); }
+/* The pointer may still be over a different row when the receipt sends focus here. */
+.ph-root .sp-panel:has([aria-current=true]) li button:where(:hover,:focus-visible) {
+    background:var(--ph-subtle); color:var(--ph-ink);
+}
+.ph-root .sp-panel li button[aria-current=true] {
+    background:var(--ph-tint); color:var(--ph-green); box-shadow:inset 3px 0 var(--ph-green);
+}
 .sp-distribution { display:grid; grid-template-columns:minmax(0,30%) minmax(0,1fr); gap:var(--sp-gap); align-items:center; }
 .sp-ring,.sp-ring span { display:flex; align-items:center; justify-content:center; border-radius:50%; aspect-ratio:1; }
 .sp-ring { width:100%; max-width:215px; justify-self:center; }
@@ -120,6 +137,7 @@
 }
 @container (max-width:800px) {
     .sp-summary,.sp-breakdown { grid-template-columns:minmax(0,1fr); }
+    .sp-panel:has([aria-current=true]) { max-height:max(140px,calc(50cqh - var(--sp-gap))); }
     .sp-stats { border-right:0; padding:0; display:grid; grid-template-columns:1fr auto; gap:4px 12px; }
     .sp-stats>div { grid-area:1/2/5; text-align:right; margin:0; align-self:center; }
     .sp-stats strong { margin:0; }

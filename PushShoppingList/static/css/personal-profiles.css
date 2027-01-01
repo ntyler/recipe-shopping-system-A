@@ -145,13 +145,30 @@
 :is(.pp-barcode,.pw-form) .pp-photo-tools, .pp-barcode .pp-date-tools, :is(.pp-barcode,.pw-form) .fq-actions,
 :is(.pp-barcode,.pw-form) .pp-reading { display:flex; align-items:center; gap:10px; }
 :is(.pp-barcode,.pw-form) .pp-photo-tools button { flex:1; padding-inline:6px; }
-.pp-dialog .pp-barcode [data-camera], .pp-dialog .pp-barcode [data-read] {
+.pp-dialog .pp-barcode [data-camera], .pp-dialog .pp-barcode .pp-analysis [data-read] {
     background:color-mix(in srgb,var(--barcode-accent) 11%,var(--barcode-panel));
     color:var(--barcode-accent); border-color:color-mix(in srgb,var(--barcode-accent) 40%,transparent);
 }
 :is(.pp-barcode,.pw-form) .fl-camera { display:inline-flex; width:18px; height:18px; flex:none; }
 :is(.pp-barcode,.pw-form) .fl-camera-view { display:grid; gap:12px; }
 :is(.pp-barcode,.pw-form) .fl-camera-view video { width:100%; max-height:44dvh; border-radius:9px; background:#111; }
+.pp-barcode .fl-auto { grid-template-columns:minmax(0,1fr); gap:10px; margin-top:8px; }
+.pp-barcode .fl-auto strong {
+    display:flex; align-items:center; justify-content:space-between; gap:8px;
+    color:var(--app-text-strong); font-size:16px;
+}
+.pp-barcode .fl-auto strong span { flex:none; color:var(--barcode-accent); font-variant-numeric:tabular-nums; }
+.pp-barcode .fl-auto small { color:var(--app-muted); font-size:13px; margin-top:-5px; }
+.pp-barcode .fl-auto video { height:clamp(144px,calc(90dvh - 356px),380px); object-fit:contain; }
+.pp-barcode .fl-guidance { color:var(--barcode-accent); font-weight:600; text-align:center; font-size:13px; }
+.pp-barcode .fl-views { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:6px; }
+.pp-barcode .fl-views span {
+    height:clamp(32px,6dvh,52px); border:var(--barcode-line); border-radius:6px;
+    background:var(--barcode-control); overflow:hidden;
+}
+.pp-barcode .fl-views img { width:100%; height:100%; object-fit:cover; }
+.pp-barcode .fl-auto .fq-actions button { flex:1; padding-inline:5px; font-size:14px; }
+.pp-dialog .pp-barcode .fl-auto button.pp-primary { background:var(--shop-fill,#00ed99); color:#032018; border:0; }
 :is(.pp-barcode,.pw-form) .pp-analysis, .pp-barcode .pp-intake { display:grid; gap:12px; margin-bottom:16px; }
 :is(.pp-barcode,.pw-form) .pp-analysis, :is(.pp-barcode,.pw-form) .pp-scan-note:not(:empty) {
     padding:12px; background:var(--barcode-control); border-radius:9px;
@@ -160,6 +177,11 @@
 :is(.pp-barcode,.pw-form) .pp-photos { display:flex; flex-wrap:wrap; gap:8px; }
 :is(.pp-barcode,.pw-form) .pp-photos button { padding:3px 6px 3px 3px; font-size:18px; }
 :is(.pp-barcode,.pw-form) .pp-photos img { width:48px; height:48px; object-fit:cover; border-radius:6px; }
+.pp-barcode .pp-photos:has(.pp-view) { display:grid; grid-template-columns:repeat(auto-fit,minmax(96px,1fr)); }
+.pp-barcode .pp-view { display:flex; align-items:stretch; gap:3px; }
+.pp-barcode .pp-view button:first-child { padding:2px; flex:1; }
+.pp-barcode .pp-view button:last-child { padding:0; width:34px; }
+.pp-barcode .pp-view img { width:100%; height:66px; }
 :is(.pp-barcode,.pw-form) .pp-date-prompt {
     display:grid; gap:10px; padding:12px; margin:10px 0 14px; border-radius:10px;
     background:var(--barcode-control); font-size:14px; line-height:1.45; color:var(--app-text-strong);

@@ -113,8 +113,6 @@
     position:fixed; margin:0; inset:auto; padding:0; border:0; pointer-events:none;
     max-height:100dvh; object-fit:contain; background:transparent; box-shadow:0 8px 36px #0006;
 }
-.ml .ml-page-dialog { width:min(94vw,920px); padding:14px; max-height:96dvh; inset:0; margin:auto; border-radius:14px; }
-.ml .ml-page-dialog img { display:block; margin:auto; max-width:100%; max-height:calc(94dvh - 104px); object-fit:contain; }
 .ml [data-dialog=version] input {
     min-width:0; width:100%; padding:11px; color:var(--app-text-strong); font:inherit; font-size:16px;
     border:1px solid var(--app-border-strong); border-radius:9px; background:var(--app-surface);
@@ -147,6 +145,10 @@
 .ml dialog::backdrop { background: #0009; }
 .ml dialog .ml-line { margin-bottom: 15px; }
 .ml dialog :is(.ml-links, form, .ml-orders) { display: grid; gap: 8px; }
+.ml [data-dialog=actions] p { margin: 0 0 8px; line-height: 1.5; }
+.ml [data-dialog=actions] [role=alert], .ml .ml-links button.ml-danger { color: var(--app-danger); }
+.ml .ml-links button.ml-danger { border-color: var(--app-danger); }
+.ml .ml-links button.ml-danger:hover { background: var(--app-danger-soft); }
 .ml dialog > a.ml-button { width: 100%; margin-top: 7px; }
 .ml [data-dialog=associate] input { padding-inline: 12px; }
 .ml [data-dialog=associate] .ml-links { max-height: 52dvh; overflow-y: auto; }
@@ -154,7 +156,23 @@
 .ml [data-dialog=associate] small { color: var(--app-muted); font-weight: 500; }
 .ml[data-linked-library] .ml-controls { flex-wrap: wrap; }
 .ml[data-linked-library] [data-create] { white-space: nowrap; }
-@media (max-width: 1250px) {
+.ml .ml-create-card {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+    min-height: clamp(220px, 30vw, 360px); border-radius: 12px;
+    border: 2px dashed var(--app-border-strong);
+    background: var(--ml-panel);
+    color: var(--app-text); font-size: 17px; font-weight: 650; text-decoration: none;
+    transition: background-color .15s, border-color .15s;
+}
+.ml .ml-create-card svg {
+    width: 36px; height: 36px; padding: 12px; box-sizing: content-box;
+    background: var(--ml-quiet); color: var(--app-muted); border-radius: 50%;
+}
+.ml .ml-create-card:is(:hover,:focus-visible) {
+    border-color: var(--app-primary); background: var(--ml-quiet);
+}
+.ml.ml-list .ml-create-card { display: none; }
+@container menus (width < 1000px) {
     .ml[data-linked-library] .ml-tools { flex-wrap: wrap; }
     .ml[data-linked-library] .ml-search { flex-basis: 100%; }
     .ml[data-linked-library] .ml-controls { width: 100%; justify-content: flex-start; }
@@ -274,4 +292,207 @@
     .ml:not(.ml-list) .ml-preview span { display:none; }
     .ml:not(.ml-list) .ml-card-tools button { min-width:32px; }
     .ml:not(.ml-list) .ml-version { font-size:13px; }
+}
+
+/* Each library owns one viewer. The page canvas and filmstrip scroll independently. */
+.ml dialog.ml-page-dialog {
+    width:min(96vw, max(800px, 98dvh), 1180px); max-width:none; height:95dvh; max-height:none;
+    margin:auto; inset:0; padding:0; border-radius:16px; box-sizing:border-box; overflow:hidden;
+}
+.ml dialog.ml-page-dialog:has([data-compare][aria-pressed=true]) { width:min(97vw, 1550px); }
+.ml dialog.ml-page-dialog::backdrop { background:#020912c9; }
+.ml .mv-shell {
+    width:100%; height:100%; min-width:0; min-height:0; background:var(--app-surface);
+    display:flex; flex-direction:column; color:var(--app-text-strong); box-sizing:border-box;
+}
+.ml .mv-shell :is(button,.ml-button,select) { min-height:38px; border-radius:8px; padding:7px 10px; }
+.ml .mv-shell button:not([aria-pressed=true],[aria-current]):not(:hover) { background:transparent; border-color:transparent; }
+.ml .mv-shell :is(button,a) { flex:none; }
+.ml .mv-shell :is(button,.ml-button,select):hover { color:var(--menu-accent); }
+.ml .mv-bar, .ml .mv-options, .ml .mv-controls, .ml .mv-nav, .ml .mv-zoom {
+    display:flex; align-items:center; gap:6px; min-width:0;
+}
+.ml .mv-bar { padding:12px 16px 8px; }
+.ml .mv-heading { margin-right:auto; min-width:0; }
+.ml .mv-heading h3 { margin:0; font-size:18px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.ml .mv-heading small { color:var(--app-muted); font-size:12px; line-height:1.5; }
+.ml .mv-bar [data-close] { border-left:1px solid var(--app-border); }
+.ml .mv-stage { display:flex; flex:1; min-height:0; }
+.ml .mv-pane { display:flex; flex-direction:column; flex:1; min-width:0; padding:0; margin:0; }
+.ml .mv-pane + .mv-pane { border-left:1px solid var(--app-border-strong); }
+.ml .mv-options { padding:0 16px 12px; gap:10px; }
+.ml .mv-options select { flex:1; text-align:left; text-overflow:ellipsis; max-width:100%; }
+.ml .mv-options select:disabled { opacity:1; appearance:none; background-image:none; }
+.ml .mv-options .ml-button { color:var(--menu-accent); }
+.ml .mv-sheet {
+    flex:1; min-height:0; overflow:hidden; position:relative; user-select:none; touch-action:none;
+    background:color-mix(in srgb,var(--app-bg) 82%,var(--app-border)); border-block:1px solid var(--app-border);
+}
+.ml .mv-sheet img {
+    width:100%; height:100%; display:block; position:absolute; inset:0; object-fit:contain;
+    filter:drop-shadow(0 2px 5px #0003); pointer-events:none;
+}
+.ml .mv-sheet.mv-zoomed { cursor:grab; }
+.ml .mv-sheet.mv-zoomed:active { cursor:grabbing; }
+.ml .mv-message {
+    position:absolute; inset:0; display:grid; justify-items:center; align-content:center; text-align:center;
+    gap:12px; color:var(--app-muted); padding:10px;
+}
+.ml .mv-strip {
+    display:flex; gap:6px; overflow-x:auto; flex:none; padding:9px 10px 3px; scrollbar-width:thin;
+    overscroll-behavior-x:contain; touch-action:pan-x; scroll-padding-inline:10px;
+}
+.ml .mv-strip > div { display:flex; gap:6px; flex:none; }
+.ml .mv-strip > div:first-child { margin-left:auto; }
+.ml .mv-strip > div:last-child { margin-right:auto; }
+.ml dialog.ml-page-dialog .mv-strip button[data-page] {
+    position:relative; display:flex; align-items:flex-end; width:52px; height:72px; font-size:11px; padding:0 0 2px;
+    border:2px solid transparent; border-radius:6px; color:var(--app-muted); font-variant-numeric:tabular-nums;
+}
+.ml .mv-strip button img {
+    position:absolute; top:4px; left:4px; width:calc(100% - 8px); height:calc(100% - 22px); object-fit:contain;
+}
+.ml dialog.ml-page-dialog .mv-strip button[data-page]:is(:hover,[aria-current]) {
+    border-color:var(--app-primary); color:var(--menu-accent); background-color:var(--app-primary-soft);
+}
+.ml .mv-controls { padding:6px 14px 10px; justify-content:center; gap:24px; }
+.ml .mv-controls button { width:38px; padding:5px; }
+.ml dialog.ml-page-dialog .mv-controls [data-fit] { width:60px; white-space:nowrap; padding:2px; font-variant-numeric:tabular-nums; }
+.ml [data-go=prev] svg { transform:rotate(180deg); }
+.ml .mv-nav label { display:flex; align-items:center; gap:6px; font-size:14px; margin:0; white-space:nowrap; }
+.ml .mv-nav input {
+    background:var(--app-bg); color:var(--app-text-strong); border:1px solid var(--app-border-strong);
+    padding:5px 2px; width:48px; height:36px; border-radius:7px; font:inherit; font-size:16px;
+    text-align:center; appearance:textfield; box-sizing:border-box;
+}
+.ml .mv-nav input::-webkit-inner-spin-button, .ml .mv-nav input::-webkit-outer-spin-button { appearance:none; }
+.ml .mv-zoom { border-left:1px solid var(--app-border-strong); padding-left:24px; }
+.ml dialog.ml-page-dialog.mv-wide { width:100vw; height:100dvh; border:0; border-radius:0; }
+.ml .mv-shell:fullscreen { width:100%; height:100%; }
+.ml .mv-shell:fullscreen .mv-bar, .ml .mv-wide .mv-bar { padding-top:max(10px, env(safe-area-inset-top)); }
+@media (max-width:700px), (max-height:550px) {
+    .ml dialog.ml-page-dialog { width:100vw; height:100dvh; border-radius:0; border:0; }
+    .ml .mv-shell :is(button,.ml-button,select) { min-height:38px; padding:6px 8px; }
+    .ml .mv-bar { padding:8px 10px 6px; gap:2px; }
+    .ml .mv-heading h3 { font-size:16px; }
+    .ml .mv-heading small { font-size:11px; }
+    .ml .mv-options { padding:0 10px 8px; gap:6px; }
+    .ml .mv-options select { font-size:13px; }
+    .ml .mv-controls { padding:3px 6px max(5px, env(safe-area-inset-bottom)); gap:8px; }
+    .ml .mv-nav, .ml .mv-zoom { gap:2px; }
+    .ml .mv-zoom { padding-left:8px; }
+    .ml .mv-strip { padding-top:6px; }
+    .ml dialog.ml-page-dialog .mv-strip button[data-page] { height:62px; width:44px; }
+}
+@media (max-width:500px) {
+    .ml .mv-controls { flex-direction:column; gap:0; }
+    .ml .mv-nav { gap:5px; }
+    .ml .mv-zoom { padding:0; border:none; }
+    .ml .mv-options .ml-button span { display:none; }
+}
+@media (max-height:550px) and (min-width:501px) {
+    .ml .mv-shell { display:grid; grid-template-columns:minmax(0,1fr) 66px; grid-template-rows:auto minmax(0,1fr) auto; }
+    .ml .mv-bar, .ml .mv-controls { grid-column:1 / -1; padding-block:3px; }
+    .ml .mv-strip { flex-direction:column; overflow:auto; touch-action:pan-y; padding:4px; }
+    .ml .mv-strip > div { flex-direction:column; align-items:center; margin:0; }
+    .ml .mv-options { padding-bottom:4px; }
+}
+
+/* Share library surfaces and controls, including menus linked to a cookbook. */
+.ml:is([data-menus], [data-linked-library]) {
+    --ml-panel: var(--shop-panel, var(--app-surface));
+    --ml-line: var(--shop-line, 1px solid var(--app-border));
+    --ml-quiet: color-mix(in srgb, var(--app-text) 5%, var(--ml-panel));
+    --ml-hover: color-mix(in srgb, var(--app-text) 10%, var(--ml-panel));
+    container: menus / inline-size;
+
+    & .ml-heading h2 {
+        flex: none; gap: 7px; font-size: clamp(1.55rem, 2.2vw, 2rem);
+        font-weight: 780; letter-spacing: -.035em; line-height: 1.2;
+    }
+    & .ml-count {
+        padding: 2px 7px; font-weight: 600; font-variant-numeric: tabular-nums;
+        background: var(--ml-hover); color: var(--app-text-strong);
+    }
+    & .ml-heading .ml-main { text-wrap: balance; overflow-wrap: normal; }
+    & .ml-main { color: var(--app-on-primary, var(--app-bg)); }
+    & .ml-tools { gap: 8px; padding-block: 16px 12px; }
+    & .ml-controls { gap: 8px; }
+    & .ml-controls button[data-layout], & .ml-line button[data-close] { width: 44px; padding: 0; }
+    & :is(.ml-controls button, .ml-line [data-close], .ml-orders button, .ml-links :is(a, button),
+          dialog > .ml-button, .ml-message button, .ml-top, .cb-pager button):not(.ml-main,.ml-danger,.ml-active,[aria-pressed=true]) {
+        color: var(--app-text-strong); background: var(--ml-quiet); border: var(--ml-line);
+        font-weight: 600; border-radius: 9px;
+        &:enabled:hover, &:any-link:hover { background: var(--ml-hover); border-color: var(--app-border-strong); }
+    }
+    & :is(input[type=search], .cb-display select, form select, input[name=version]) {
+        background: var(--ml-panel); border: var(--ml-line); border-radius: 9px;
+        &:hover { border-color: var(--app-border-strong); }
+    }
+    & .ml-search input { font-size: 14px; font-weight: 500; }
+    & .ml-search input::placeholder { color: var(--app-muted); opacity: 1; }
+    & .ml-sub { color: var(--app-muted); font-size: 14px; }
+    & .ml-sub strong { font-weight: 500; }
+    & :is(.ml-active, .ml-orders button[aria-pressed=true]) {
+        border-color: transparent; color: var(--menu-accent);
+        background: color-mix(in srgb, var(--app-primary) 14%, var(--app-surface));
+        box-shadow: inset 0 -2px var(--app-primary);
+    }
+
+    & :is(.ml-card, .cb-slot, .ml-message, dialog:not(.ml-page-dialog)) { background: var(--ml-panel); border: var(--ml-line); }
+    & .ml-card:hover { border-color: var(--app-border-strong); }
+    & .ml-cover { background: color-mix(in srgb, var(--app-border) 20%, var(--app-bg)); }
+    & .ml-cover svg { color: var(--app-muted); width: 40px; height: 40px; }
+    /* Reserve the full page height whenever the collection has images or pending previews. */
+    &:not(.ml-list) .ml-books:not(.cb-large):not(:has(.ml-cover[data-preview], .ml-cover img)) .ml-cover { aspect-ratio: 16 / 9; }
+    & .ml-info h3 { letter-spacing: -.015em; }
+    & .ml-version { color: var(--app-text); font-weight: 600; }
+    & .ml-meta {
+        display: grid; grid-template-columns: auto minmax(0, 1fr);
+        justify-content: start; gap: 6px 10px; font-variant-numeric: tabular-nums;
+    }
+    & .ml-source {
+        grid-column: 1 / -1; justify-self: start; background: var(--ml-quiet);
+        color: var(--app-text); font-weight: 600;
+    }
+    & .ml-pages { background: none; color: var(--app-muted); font-weight: 500; padding: 0 4px; }
+    & .ml-card-tools { padding-block: 3px; border-top: var(--ml-line); }
+    & .ml-card-tools button {
+        min-width: 44px; min-height: 44px; color: var(--app-text-strong); font-weight: 600;
+        &:hover { color: var(--app-text-strong); background: var(--ml-quiet); border-color: transparent; }
+    }
+    & .ml-card-tools .ml-more { color: var(--app-muted); }
+    @media (min-width: 771px) {
+        /* Keep the counts aligned even on rows without a Preview action. */
+        &.ml-list .ml-card-tools { border-top: 0; flex: 0 0 220px; }
+    }
+
+    & dialog:not(.ml-page-dialog) {
+        & h3 { font-size: 18px; line-height: 1.35; letter-spacing: -.015em; }
+        & form { gap: 14px; }
+        & label { color: var(--app-text); }
+        & select { text-align: left; font-weight: 500; }
+        & .cb-display {
+            display: flex; flex-wrap: wrap; width: 100%; margin-top: 12px; padding: 12px 0 0;
+            border: 0; border-top: var(--ml-line); border-radius: 0; background: none;
+        }
+    }
+
+    /* Fit the toolbar to the space left by the navigation and shopping drawer. */
+    @container menus (width < 655px) {
+        & .ml-tools { flex-wrap: wrap; padding-block: 12px; }
+        & .ml-search { flex-basis: 100%; }
+        & .ml-controls { width: 100%; gap: 6px; }
+        & .ml-controls button:not([data-layout]) { flex: 1 1 auto; padding-inline: 6px; }
+    }
+    @container menus (width < 350px) {
+        & .ml-heading h2 { font-size: 23px; gap: 5px; }
+        & .ml-heading .ml-main { font-size: 12px; padding-inline: 6px; }
+        & .ml-heading .ml-main svg, & .ml-controls button:not([data-layout]) svg { display: none; }
+        & .ml-search svg { left: 10px; }
+        & .ml-search input { padding-inline: 34px 6px; }
+        & .ml-search input::placeholder { font-size: 13px; }
+        & .ml-card-tools { padding-inline: 4px 0; gap: 0; }
+        & .ml-pages { padding: 0; font-size: 11px; letter-spacing: -.015em; }
+    }
 }

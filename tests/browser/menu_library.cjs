@@ -31,6 +31,16 @@ const base = process.argv[2];
         await root.getByRole("button", {name:"Try again"}).click();
         await ready();
         assert.equal(await root.locator(".ml-card").count(),2);
+        for (const width of [320,390]) {
+            await page.setViewportSize({width,height:844});
+            assert.ok(await root.evaluate(el => {
+                const title = el.querySelector(".ml-heading h2");
+                const controls = el.querySelectorAll(".ml-controls button, .ml-more");
+                return el.scrollWidth <= el.clientWidth + 1 &&
+                    title.offsetHeight <= parseFloat(getComputedStyle(title).lineHeight) + 1 &&
+                    [...controls].every(button => button.offsetWidth >= 44 && button.offsetHeight >= 44);
+            }), "Menus heading and touch controls fit at " + width);
+        }
         await root.locator("[data-layout]").tap();
         await page.reload();
         await page.locator(".ml-list .ml-link").first().waitFor();

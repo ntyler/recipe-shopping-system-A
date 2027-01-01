@@ -601,6 +601,21 @@ def test_parse_receipt_text_filters_meijer_receipt_sections():
     assert price_details["Snow Crab"]["line_total_label"] == "$23.98"
 
 
+def save_pending_review(client):
+    """Mirror the active, account-scoped review required to resume or confirm an upload."""
+    with client.session_transaction() as auth:
+        user_id = auth["user_id"]
+        review = auth["pantry_receipt_review"]
+        auth["pantry_receipt_review"] = {"receipt_id": review["receipt_id"]}
+    with client.application.test_request_context("/"):
+        session["user_id"] = user_id
+        pantry_service.save_receipt_history({"receipts": [{
+            "receipt_id": review["receipt_id"], "status": "pending",
+            "created_at": pantry_service.now_iso(), "purchase_date": review.get("purchased_date", ""),
+            "pending_candidates": review["candidates"], "candidate_count": len(review["candidates"]),
+        }]})
+
+
 def test_add_receipt_candidate_saves_lifecycle_dates(monkeypatch, tmp_path):
     configure_scoped_data(monkeypatch, tmp_path)
     monkeypatch.setattr(pantry_service, "PANTRY_RECEIPT_HISTORY_FILE", tmp_path / "pantry_receipt_history.json")
@@ -619,6 +634,7 @@ def test_add_receipt_candidate_saves_lifecycle_dates(monkeypatch, tmp_path):
                 "receipt_id": "receipt-1",
                 "candidates": [candidate],
             }
+        save_pending_review(client)
 
         response = client.post(
             "/pantry/receipt/add",
@@ -671,6 +687,7 @@ def test_add_receipt_candidate_saves_custom_storage_location(monkeypatch, tmp_pa
                 "receipt_id": "receipt-1",
                 "candidates": [candidate],
             }
+        save_pending_review(client)
 
         response = client.post(
             "/pantry/receipt/add",
@@ -710,6 +727,7 @@ def test_add_receipt_candidate_saves_source_receipt_reference(monkeypatch, tmp_p
                 "receipt_id": "receipt-1",
                 "candidates": [candidate],
             }
+        save_pending_review(client)
 
         response = client.post(
             "/pantry/receipt/add",
@@ -759,6 +777,7 @@ def test_add_receipt_candidate_creates_new_lot_for_existing_item(monkeypatch, tm
                 "receipt_id": "receipt-new",
                 "candidates": [candidate],
             }
+        save_pending_review(client)
 
         response = client.post(
             "/pantry/receipt/add",
@@ -1106,6 +1125,7 @@ def test_pantry_section_marks_receipt_candidate_frozen_before_deadline(monkeypat
                     }
                 ],
             }
+        save_pending_review(client)
 
         response = client.get("/sections/pantry")
         html = response.get_data(as_text=True)
@@ -1141,6 +1161,7 @@ def test_add_receipt_candidate_can_use_suggested_name(monkeypatch, tmp_path):
                     }
                 ],
             }
+        save_pending_review(client)
 
         response = client.post(
             "/pantry/receipt/add",
@@ -1179,6 +1200,7 @@ def test_pantry_section_shows_next_action_for_freezer_receipt_candidate(monkeypa
                     }
                 ],
             }
+        save_pending_review(client)
 
         # Review this June receipt before the frozen best-by date.
         class ReviewDate(pantry_service.datetime):
@@ -1283,7 +1305,7 @@ def test_pantry_section_hydrates_old_receipt_review_dates(monkeypatch, tmp_path)
             "receipts": [
                 {
                     "receipt_id": "receipt-1",
-                    "created_at": "2026-07-02T22:25:11Z",
+                    "created_at": pantry_service.now_iso(),
                     "text_excerpt": "06/28/26             LEXI\nGROCERY\n85005647228    SALMON MIGNON     14.99  F",
                     "candidate_count": 1,
                     "status": "pending",

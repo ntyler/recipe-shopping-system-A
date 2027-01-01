@@ -137,7 +137,7 @@ def use_saved_amount(part, target, row, name):
     the regenerated list in memory before dropping the shopping-only copy.
     """
     from . import history_workspaces as history, shopping_selection as selection
-    from .shopping_estimates import _rows
+    from .shopping_estimates import _rows, decision
     before = history.read_shopping()
     doc = history._unproject(deepcopy(before["plans"]))
     record = next(r for r in doc["lists"] if r["id"] == "current")
@@ -170,5 +170,6 @@ def use_saved_amount(part, target, row, name):
     if old_id in checks:
         checks[matches[0]["id"]] = checks.pop(old_id)
     if row.get("calculated"):
-        doc["quantity_decisions"]["current"][qid]["basis"] = updated["_basis"]
+        decisions = doc["quantity_decisions"]["current"]
+        decisions[qid] = decision(updated, decisions[qid]["primary"])
     history._save_shopping(before, dict(before, plans=history._project(doc)))

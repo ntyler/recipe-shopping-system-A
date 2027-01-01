@@ -32,6 +32,7 @@ const base = process.argv[2];
                 testRequested = false;
                 return route.fulfill({json:{success:true}});
             }
+            if (pathname === "/account/notifications/summary-failure-email/history" && req.method() === "GET") return route.continue();
             if (pathname === "/account/notifications/summary-failure-email/test" && req.method() === "POST") {
                 assert.deepEqual(req.postDataJSON(), {});
                 return route.continue();
@@ -142,6 +143,9 @@ const base = process.argv[2];
         await refresh(phone);
         await phone.locator('[data-notification-preference="budget_alerts"]:checked').waitFor();
         assert.equal(await option(phone, "summary_failure_email").isChecked(), false);
+        const history = phone.locator("#summaryEmailHistory");
+        await phone.getByRole("button", {name:"Email history", exact:true}).click();
+        await history.getByText(/No emails recorded/).waitFor();
         const emailTest = phone.getByRole("button", {name:"Send test email", exact:true});
         await emailTest.evaluate(button => { button.click(); button.click(); });
         await phone.locator("[data-summary-test-status]").filter({hasText:"accepted"}).waitFor();
@@ -154,10 +158,38 @@ const base = process.argv[2];
         assert.match(sample.subject, /^\[Test\]/);
         assert.equal(await option(phone, "summary_failure_email").isChecked(), false);
         await preview.click();
+        await history.locator("[data-mail-result]").filter({hasText:"Accepted"}).waitFor();
+        await history.locator("summary").click();
+        assert.equal(await history.locator("[data-mail-subject]").textContent(), sample.subject);
+        assert.equal(await history.locator("[data-mail-body]").textContent(), sample.body);
+        await history.locator("[data-mail-status]").selectOption("failed");
+        await history.getByText("No emails match these filters.").waitFor();
+        await phone.locator("[data-mail-toggle]").click();
+        await history.waitFor({state:"hidden"});
         await option(phone, "summary_failure_email").check();
         await phone.locator("[data-summary-email-status]").filter({hasText:"Saved."}).waitFor();
         await refresh(desktop);
         await desktop.locator('[data-notification-preference="summary_failure_email"]:checked').waitFor();
+        const retryCount = page => page.locator("[data-email-retry-count]");
+        const retryMinutes = page => page.locator("[data-email-retry-minutes]");
+        assert.equal(await retryCount(phone).inputValue(), "3");
+        assert.equal(await retryMinutes(phone).inputValue(), "increasing");
+        assert.match(await phone.locator("#emailRetryPreview").innerText(), /5 min, then 15 min, then 1 hr/);
+        await retryCount(phone).selectOption("0");
+        await saved(phone);
+        assert.equal(await retryMinutes(phone).isDisabled(), true);
+        assert.equal(await option(phone, "summary_failure_email").isChecked(), true);
+        await refresh(desktop);
+        await desktop.waitForFunction(() => document.querySelector("[data-email-retry-count]").value === "0");
+        await retryCount(desktop).selectOption("2");
+        await saved(desktop);
+        await retryMinutes(desktop).selectOption("30");
+        await saved(desktop);
+        await refresh(phone);
+        await phone.waitForFunction(() => document.querySelector("[data-email-retry-minutes]").value === "30");
+        assert.equal(await retryCount(phone).inputValue(), "2");
+        assert.match(await phone.locator("#emailRetryPreview").innerText(), /30 minutes before each retry/);
+        assert.ok(await phone.locator(".email-retries").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
         assert.equal(await desktop.locator(".alerts-on").isVisible(), true);
         assert.equal(await desktop.locator(".alerts-off").isVisible(), false);
         for (const page of [desktop, phone]) {
@@ -240,6 +272,9 @@ const base = process.argv[2];
             {weekly_spending_schedule:{weekday:2,hour:9,timezone:"America/New_York"}},
             {weekly_spending_schedule:{weekday:2,hour:9,timezone:"America/Chicago"}},
             {preferences: {budget_alerts: true}}, {preferences: {summary_failure_email: true}},
+            {summary_failure_email_retry:{count:0,minutes:"increasing"}},
+            {summary_failure_email_retry:{count:2,minutes:"increasing"}},
+            {summary_failure_email_retry:{count:2,minutes:30}},
             {preferences: {recipe_import_complete: false}}, {preferences: {shopping_list_updated: false}},
             {enabled: false}, {enabled: true},
         ]);

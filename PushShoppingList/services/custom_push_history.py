@@ -1,4 +1,4 @@
-"""An account-private record of the actual custom pushes handed to ntfy."""
+"""Account-private history for custom spending pushes and their email alerts."""
 from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 import logging
@@ -10,6 +10,7 @@ import requests
 from urllib3.exceptions import NewConnectionError
 
 from . import custom_schedules
+from .file_lock_service import process_lock
 from .storage_service import user_data_root
 
 log = logging.getLogger(__name__)
@@ -27,13 +28,14 @@ def _store(user_id):
     path = user_data_root(user_id) / "custom-push-history.sqlite3"
     with closing(sqlite3.connect(path, timeout=2)) as db, db:
         db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys = ON")
         db.execute("""CREATE TABLE IF NOT EXISTS attempts (
             id INTEGER PRIMARY KEY AUTOINCREMENT, summary_id TEXT NOT NULL,
             attempted_at TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL,
             message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'unknown', http_code INTEGER
         )""")
         db.execute("CREATE INDEX IF NOT EXISTS by_summary ON attempts(summary_id, id)")
-        if db.execute("PRAGMA user_version").fetchone()[0] < 3:
+        if db.execute("PRAGMA user_version").fetchone()[0] < 5:
             # Both the scheduler and a settings request can open an existing log on upgrade.
             with db:
                 db.execute("BEGIN IMMEDIATE")
@@ -54,7 +56,22 @@ def _store(user_id):
                     db.execute("ALTER TABLE attempts ADD COLUMN email_tries INTEGER NOT NULL DEFAULT 0")
                     db.execute("ALTER TABLE attempts ADD COLUMN failure_kind TEXT")
                     db.execute("CREATE INDEX due_email ON attempts(email_due) WHERE email_due IS NOT NULL")
-                    db.execute("PRAGMA user_version = 3")
+                if version < 4:
+                    # A deleted summary takes its email history with it. Tests have no push.
+                    db.execute("""CREATE TABLE email_attempts (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        push_id INTEGER REFERENCES attempts(id) ON DELETE CASCADE,
+                        summary_name TEXT NOT NULL, retry_number INTEGER NOT NULL,
+                        recipient TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL,
+                        attempted_at TEXT NOT NULL, completed_at TEXT,
+                        status TEXT NOT NULL DEFAULT 'unknown', reason TEXT NOT NULL DEFAULT ''
+                    )""")
+                    db.execute("CREATE INDEX emails_by_push ON email_attempts(push_id)")
+                if version < 5:
+                    db.execute("ALTER TABLE email_attempts ADD COLUMN resend_of INTEGER")
+                    db.execute("""CREATE UNIQUE INDEX one_email_resend ON email_attempts(resend_of)
+                                  WHERE resend_of IS NOT NULL""")
+                    db.execute("PRAGMA user_version = 5")
         yield db
 
 
@@ -195,10 +212,37 @@ def exhausted_deliveries(user_id, *, email_before=None):
         return db.execute(sql).fetchall()
 
 
-def claim_failure_email(user_id, failure, now):
+def reschedule_failure_emails(user_id, previous, delays):
+    """Move pending retries relative to the last send. Never requeue a finished alert."""
+    if not (user_data_root(user_id) / "custom-push-history.sqlite3").is_file():
+        return
+    try:
+        with _store(user_id) as db:
+            db.execute("BEGIN IMMEDIATE")
+            pending = db.execute("""
+                SELECT id, email_tries, email_due FROM attempts
+                WHERE email_due IS NOT NULL AND email_tries > 0
+            """).fetchall()
+            for row in pending:
+                index = row["email_tries"] - 1
+                due = None
+                if index < len(delays):
+                    # The stored deadline already includes the old interval.
+                    old_due = datetime.fromisoformat(row["email_due"])
+                    offset = delays[index] - previous[index] if index < len(previous) else 0
+                    due = (old_due + timedelta(minutes=offset)).isoformat()
+                db.execute("UPDATE attempts SET email_due = ? WHERE id = ?", (due, row["id"]))
+    except (OSError, sqlite3.Error):
+        # The worker also checks the current limit before claiming a queued send.
+        log.warning("Could not adjust pending email retries.")
+
+
+def claim_failure_email(user_id, failure, now, delays):
     """Reserve this email across monitors. No database lock is held during SMTP."""
     tries = failure["email_tries"]
-    delays = (5, 15, 60)
+    if tries > len(delays):
+        clear_failure_email(user_id, failure["failure_id"])
+        return False
     next_due = None
     if tries < len(delays):
         next_due = (now.astimezone(timezone.utc) + timedelta(minutes=delays[tries])).isoformat()
@@ -218,6 +262,114 @@ def clear_failure_email(user_id, failure_id=None):
         _write(user_id, "UPDATE attempts SET email_due = NULL WHERE email_due IS NOT NULL", ())
     else:
         _write(user_id, "UPDATE attempts SET email_due = NULL WHERE id = ?", (failure_id,))
+
+
+def failure_email_lock(user_id):
+    # Serialize the worker and manual sends across processes, without holding SQLite during SMTP.
+    return process_lock(user_data_root(user_id) / ".locks" / "summary-failure-email.guard", timeout_seconds=0)
+
+
+def start_email(user_id, push_id, name, retry_number, recipient, subject, body, *, resend_of=None):
+    """Commit an immutable snapshot before SMTP, leaving interrupted sends unconfirmed."""
+    return _write(user_id, """
+        INSERT INTO email_attempts(push_id, summary_name, retry_number, recipient, subject, body, attempted_at, resend_of)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    """, (push_id, name, retry_number, recipient, subject, body, datetime.now(timezone.utc).isoformat(), resend_of))
+
+
+def finish_email(user_id, row_id, status, reason=""):
+    if not row_id:
+        return
+    try:
+        with _store(user_id) as db:
+            db.execute("UPDATE email_attempts SET status = ?, reason = ?, completed_at = ? WHERE id = ?",
+                       (status, reason, datetime.now(timezone.utc).isoformat(), row_id))
+            if status == "accepted":
+                # Commit the resend result and cancel the original occurrence’s retry together.
+                # The push referenced by the email may itself have been a manual resend.
+                db.execute("""
+                    UPDATE attempts SET email_due = NULL WHERE email_due IS NOT NULL
+                      AND (summary_id, scheduled_for, schedule_revision) = (
+                          SELECT p.summary_id, p.scheduled_for, p.schedule_revision
+                          FROM email_attempts e JOIN attempts p ON p.id = e.push_id
+                          WHERE e.id = ? AND e.resend_of IS NOT NULL
+                      )
+                """, (row_id,))
+    except (OSError, sqlite3.Error):
+        log.warning("Could not record the email delivery result.")
+
+
+def _before_id(before):
+    if not re.fullmatch(r"[1-9][0-9]{0,18}", before) or int(before) > 2**63 - 1:
+        raise ValueError("Invalid history position.")
+    return int(before)
+
+
+# One scheduled occurrence can have multiple push attempts. A later email for any of
+# them supersedes this one. Test messages have no push and form independent chains.
+_EMAILS = """
+    SELECT e.id, e.push_id, p.summary_id, e.summary_name, e.retry_number, e.recipient, e.subject, e.body,
+           e.attempted_at, e.completed_at, e.status, e.reason, e.resend_of, child.status AS resend_status,
+           (SELECT q.email_due FROM attempts q
+            WHERE q.email_due IS NOT NULL AND q.email_tries > 0
+              AND q.summary_id = p.summary_id AND q.scheduled_for = p.scheduled_for
+              AND q.schedule_revision = p.schedule_revision
+              AND NOT EXISTS (SELECT 1 FROM attempts sent
+                              WHERE sent.summary_id = p.summary_id AND sent.scheduled_for = p.scheduled_for
+                                AND sent.schedule_revision = p.schedule_revision AND sent.id > p.id
+                                AND sent.status != 'failed')) AS next_retry_at,
+           EXISTS (SELECT 1 FROM attempts a JOIN email_attempts newer ON newer.push_id = a.id
+                   WHERE a.summary_id = p.summary_id AND a.scheduled_for = p.scheduled_for
+                     AND a.schedule_revision = p.schedule_revision AND newer.id > e.id) AS superseded
+    FROM email_attempts e LEFT JOIN attempts p ON p.id = e.push_id
+    LEFT JOIN email_attempts child ON child.resend_of = e.id
+    WHERE 1=1
+"""
+
+
+def resend_source(user_id, email_id):
+    """Called under failure_email_lock. Never reuse an older or uncertain attempt."""
+    with _store(user_id) as db:
+        row = db.execute(_EMAILS + " AND e.id = ?", (email_id,)).fetchone()
+    if not row:
+        return None
+    if row["status"] != "failed":
+        raise AlreadyHandled("Only failed emails can be resent.")
+    if row["resend_status"] or row["superseded"]:
+        raise AlreadyHandled("This email has a newer attempt. Check the latest result.")
+    if not row["body"]:
+        raise AlreadyHandled("There’s no saved message to resend.")
+    return row
+
+
+def email_page(user_id, source="all", status="all", before=None):
+    """Read a page of email attempts, including test messages with no associated push."""
+    sql = _EMAILS
+    values = []
+    if source == "test":
+        sql += " AND e.push_id IS NULL"
+    elif source == "automatic":
+        sql += " AND e.push_id IS NOT NULL"
+    elif source != "all":
+        sql += " AND p.summary_id = ?"
+        values.append(source)
+    if status != "all":
+        if status not in ("accepted", "failed", "unknown"):
+            raise ValueError("Choose a valid email status.")
+        sql += " AND e.status = ?"
+        values.append(status)
+    if before is not None:
+        sql += " AND e.id < ?"
+        values.append(_before_id(before))
+    if not (user_data_root(user_id) / "custom-push-history.sqlite3").is_file():
+        return {"items": [], "next_before": None}
+    with _store(user_id) as db:
+        rows = db.execute(sql + " ORDER BY e.id DESC LIMIT ?", [*values, PAGE_SIZE + 1]).fetchall()
+    items = [dict(row) for row in rows[:PAGE_SIZE]]
+    for item in items:
+        if item["superseded"] or item["status"] == "accepted" or not item["completed_at"]:
+            item["next_retry_at"] = None
+    return {"items": items, "next_before": items[-1]["id"] if len(rows) > PAGE_SIZE else None}
 
 
 def latest_delivery(user_id, entry, day):
@@ -290,10 +442,8 @@ def page(user_id, summary_id, kind="all", before=None, *, active_entry=None):
         sql += " AND a.kind = ?"
         params.append(kind)
     if before is not None:
-        if not re.fullmatch(r"[1-9][0-9]{0,18}", before) or int(before) > 2**63 - 1:
-            raise ValueError("Invalid history position.")
         sql += " AND a.id < ?"
-        params.append(int(before))
+        params.append(_before_id(before))
     with _store(user_id) as db:
         rows = db.execute(sql + " ORDER BY a.id DESC LIMIT ?", [*params, PAGE_SIZE + 1]).fetchall()
     fields = ("id", "attempted_at", "kind", "title", "message", "status", "http_code", "resend_of", "resend_status")

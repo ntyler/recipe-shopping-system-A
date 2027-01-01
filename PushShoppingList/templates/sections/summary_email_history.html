@@ -1,0 +1,60 @@
+<section class="summary-mail-history" id="summaryEmailHistory" aria-labelledby="summaryEmailHistoryTitle" hidden>
+    <div class="mail-history-tools">
+        <h4 id="summaryEmailHistoryTitle">Email history</h4>
+        <button type="button" class="secondary" data-mail-refresh>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M20 4v6h-6M4 20v-6h6M20 10a8 8 0 0 0-15-2M4 14a8 8 0 0 0 15 2"></path>
+            </svg>
+            Refresh
+        </button>
+    </div>
+    <p>Accepted means the mail server took the message. Delivery to your inbox isn’t confirmed.</p>
+    <div class="mail-history-filters">
+        <select data-mail-source aria-label="Filter by email type or summary">
+            <option value="all">All emails</option>
+            <option value="automatic">Automatic alerts</option>
+            <option value="test">Test emails</option>
+            <optgroup label="Spending summaries" hidden></optgroup>
+        </select>
+        <select data-mail-status aria-label="Filter by email status">
+            <option value="all">All statuses</option>
+            <option value="accepted">Accepted</option>
+            <option value="failed">Failed</option>
+            <option value="unknown">Unconfirmed</option>
+        </select>
+    </div>
+    <p data-mail-feedback role="status" tabindex="-1"></p>
+    <div data-mail-list></div>
+    <p role="status" data-mail-notice></p>
+    <button type="button" class="secondary" data-mail-older hidden>Load older emails</button>
+    <template data-mail-template>
+        <details class="mail-history-entry">
+            <summary>
+                <strong data-mail-name></strong>
+                <span data-mail-result></span>
+                <span class="mail-history-meta"><span data-mail-kind></span> · <time></time><span data-mail-followup></span></span>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                     stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m6 9 6 6 6-6"></path>
+                </svg>
+            </summary>
+            <p data-mail-reason hidden></p>
+            <p data-mail-next hidden></p>
+            <div class="summary-email-copy">
+                <div class="mail-history-recipient">
+                    <p>To <span data-mail-to></span></p>
+                    <button type="button" class="secondary" data-mail-resend hidden>
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="m22 2-7 20-4-9-9-4 20-7ZM11 13 22 2"></path>
+                        </svg>
+                        <span>Resend email</span>
+                    </button>
+                </div>
+                <strong data-mail-subject></strong>
+                <p data-mail-body></p>
+            </div>
+        </details>
+    </template>
+</section>

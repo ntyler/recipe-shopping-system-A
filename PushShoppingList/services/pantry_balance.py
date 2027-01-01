@@ -11,26 +11,20 @@ import re
 from . import meal_plan_service as meals, meal_plan_shopping_service as plans
 from . import pantry_service as pantry, shopping_totals as totals
 from . import recipe_master_data_service as master
-from .recipe_ingredient_totals import _ALIASES, _UNITS
+from .recipe_ingredient_totals import _ALIASES
+from .shopping_weights import BASE, CUP_ML, compatible_source, measure, number as weight_number
 from .recipe_quantity_service import format_fraction, parse_quantity_fraction, load_saved_recipe_outputs
 from .recipe_url_service import normalize_recipe_url_key
 from .shopping_workspace import key
 
-# Exact US kitchen and avoirdupois definitions in ml and g.
-BASE = {0: ("volume", Fraction("4.92892159375")), 1: ("mass", Fraction("28.349523125")),
-        2: ("mass", 1), 3: ("volume", 1)}
 PACKAGES = {"package", "pkg", "box", "bag", "bottle", "jar", "container", "can", "pack"}
-
-
-def measure(unit):
-    family, ratio = _UNITS.get(unit, (unit, 1))
-    dimension, scale = BASE.get(family, (family, 1))
-    return dimension, Fraction(ratio * scale)
 
 
 def number(raw, *, zero=False):
     text = totals.normalize_fraction_text(str(raw)).strip()
-    if len(text) <= 32:
+    # A combined metric volume and US weight can have a 16-digit denominator.
+    # Allow the exact generated fraction through to pricing and stock allocation.
+    if len(text) <= 32 or ("/" in text and len(text) <= 64):
         try:
             value = parse_quantity_fraction("0"+text if text.startswith(".") else text)
             if value is not None and (value > 0 or zero and value == 0) and value <= 10**9:
@@ -132,7 +126,12 @@ def planned_rows(source):
 
 def reading(row):
     primary = row.get("primary", {})
-    if primary.get("status") not in ("exact", "manual", "accepted"):
+    if (primary.get("status") == "accepted" and primary.get("entry")
+            and row.get("calculated", {}).get("method") == "ingredient_weight"):
+        # Saved estimates have an approximate label and a separate numeric entry.
+        return totals._parse(primary.get("entry", ""), row["name"])
+    if primary.get("status") not in ("exact", "manual", "accepted") and not (
+            primary.get("status") == "estimated" and primary.get("method") == "ingredient_weight"):
         return None
     # A combined shopping label can be compound (lb + oz) or rounded.
     if primary.get("measurement"):
@@ -268,6 +267,30 @@ class Balance:
         need, unit = pair or (Fraction(), "")
         unit = unit or ("each" if pair else "")
         dim, factor = measure(unit)
+        primary = row.get("primary", {})
+        calculated = row.get("calculated", {}) if primary.get("status") == "accepted" else primary
+        weighted = unit == "gram" and calculated.get("method") == "ingredient_weight"
+
+        def required_amount(value, live_parts=()):
+            # Only scale components of an already validated mixed requirement.
+            # Inventory batches keep their native dimension and reservation rules.
+            if not value:
+                return None
+            dimension, scale = measure(value[1] or "each")
+            if dimension == dim:
+                return value[0] * scale / factor
+            if weighted and dimension == "volume":
+                # A live plan can change preparation after the shopping snapshot.
+                if any(not compatible_source(totals.identity(name), part, dimension) for part in live_parts):
+                    return None
+                return value[0] * scale / CUP_ML * Fraction(calculated["grams_per_cup"])
+            return None
+
+        def demand_label(amount):
+            if weighted and amount:
+                return f"≈ {weight_number(amount)} g"
+            return label(amount, unit)
+
         review = not pair
         matched = self.matches(row)
         usable, physical, held, free = [], Fraction(), Fraction(), Fraction()
@@ -280,9 +303,9 @@ class Balance:
             extra = addition.get("pantry_intent", policy.get(sid, default)) == "extra"
             intentions[sid] = extra
             if extra:
-                value = totals._parse(addition.get("quantity", ""), name)
-                if value and measure(value[1] or "each")[0] == dim:
-                    extras += value[0] * measure(value[1] or "each")[1] / factor
+                value = required_amount(totals._parse(addition.get("quantity", ""), name))
+                if value is not None:
+                    extras += value
                 else:
                     review = True
         if not cooking:
@@ -292,24 +315,23 @@ class Balance:
                 historical = ref not in self.planned and ref not in self.completed
                 if historical and not full:
                     continue
-                previous = [totals._parse(s.get("requirement") or s["quantity"], name) for s in old]
-                if any(not p or measure(p[1] or "each")[0] != dim for p in previous):
+                previous = [required_amount(totals._parse(s.get("requirement") or s["quantity"], name)) for s in old]
+                if None in previous:
                     review = True
                     continue
                 current = self.live.get((ref, identity(name)))
                 if historical or self.sources.get(ref, {}).get("error"):
                     # A legacy saved requirement can still be shopped independently.
                     if full:
-                        extras += sum(p[0]*measure(p[1] or "each")[1]/factor for p in previous)
+                        extras += sum(previous)
                     continue
-                updated = reading(current) if current else (0, unit)
-                if updated is None or measure(updated[1] or "each")[0] != dim:
+                updated = required_amount(reading(current), current["sources"]) if current else 0
+                if updated is None:
                     review = True
                     continue
-                need += updated[0]*measure(updated[1] or "each")[1]/factor
+                need += updated - sum(previous)
                 if full:
-                    extras += updated[0]*measure(updated[1] or "each")[1]/factor
-                need -= sum(p[0]*measure(p[1] or "each")[1]/factor for p in previous)
+                    extras += updated
         need = max(Fraction(), need)
         capacities = {}
         for uid in matched:
@@ -381,20 +403,25 @@ class Balance:
                 explanation = "The units differ. Check what you have and enter a compatible amount."
             else:
                 explanation = "Verify the ingredient and package before counting it toward this list."
-        return dict(key=token, name=name, filters=categories, unit=unit, reason=explanation,
+        result = dict(key=token, name=name, filters=categories, unit=unit, reason=explanation,
                     purchased=bool(self.ledger.get("purchased", {}).get(token)),
                     packages=math.ceil(buy/package[0]) if package and not review else None,
                     per_package=format_fraction(package[0]) if package and not review else "",
                     protected=format_fraction(protected),
-                    need=label(need, unit) if pair else row.get("primary", {}).get("display", "Unknown"),
+                    need=demand_label(need) if pair else row.get("primary", {}).get("display", "Unknown"),
                     have=have,
                     reserved=label(held, unit) if held else "", available=label(free, unit),
                     free=str(free), physical=str(physical),
                     allocated=label(from_stock, unit), remaining=label(physical-from_stock, unit),
                     amount=format_fraction(buy) if not review else "", required=format_fraction(need) if pair else "",
-                    buy=label(buy, unit) if not review else "", lots=matched, usable=usable,
+                    buy=demand_label(buy) if not review else "", lots=matched, usable=usable,
                     override=override, intentions=intentions, extra=label(extras, unit) if extras else "",
                     paid=label(min(paid, protected), unit) if paid and protected else "")
+        if weighted and not review:
+            # Retain exact amount/required for pricing. Prefill a practical gram
+            # value when the shopper confirms what they actually bought or used.
+            result["entry_amount"] = weight_number(need if cooking else buy)
+        return result
 
 
 def cart_rows(data):

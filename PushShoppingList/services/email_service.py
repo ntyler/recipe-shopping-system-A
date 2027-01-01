@@ -1,6 +1,7 @@
 import math
 import os
 import smtplib
+import socket
 import ssl
 import sys
 import time
@@ -365,14 +366,9 @@ def send_admin_support_access_email(user, admin_user, audit_entry):
     return {"ok": True, "configured": True}
 
 
-def send_summary_failure_test(user):
-    """Send a single example, independent of saved schedules and automatic alerts."""
-    from .custom_push_history import failure_reason
+def _reserve_summary_email_test(user):
     from .file_lock_service import process_lock, WorkspaceLockTimeout
     from .storage_service import user_data_root
-
-    if not password_reset_email_configured():
-        return {"ok": False, "configured": False}
 
     # Keep test requests separate from the automatic queue and push history.
     # An account can request one email per minute, even across tabs or workers.
@@ -390,6 +386,16 @@ def send_summary_failure_test(user):
     except OSError:
         return {"ok": False, "unavailable": True}
 
+
+def send_summary_failure_test(user):
+    """Send a single example, independent of saved schedules and automatic alerts."""
+    from .custom_push_history import failure_reason
+
+    if not password_reset_email_configured():
+        return {"ok": False, "configured": False}
+    limited = _reserve_summary_email_test(user)
+    if limited:
+        return limited
     result = send_summary_failure_email(
         user, name="Evening check-in", failed_at=datetime.now(timezone.utc).strftime("%b %d, %Y at %I:%M %p %Z"),
         retries=3, reason=failure_reason(503), summary_id=None, attempt_id=None, test=True,
@@ -397,17 +403,37 @@ def send_summary_failure_test(user):
     return {**result, "retry_after": 60}
 
 
-def send_summary_failure_email(user, *, name, failed_at, retries, reason, summary_id, attempt_id, test=False):
-    """Send only the delivery details to the account's own verified address."""
-    if not password_reset_email_configured():
-        return {"ok": False, "configured": False}
+def _email_failure(exc):
+    """Save a safe diagnosis only. A lost SMTP response may follow a successful send."""
+    if isinstance(exc, smtplib.SMTPAuthenticationError):
+        return "failed", "The mail server rejected the app’s sign-in."
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        return "failed", "The mail server rejected the recipient address."
+    if isinstance(exc, smtplib.SMTPSenderRefused):
+        return "failed", "The mail server rejected the sender address."
+    if isinstance(exc, (ConnectionRefusedError, socket.gaierror, ssl.SSLError)):
+        return "failed", "AI Pantry could not connect securely to the mail server."
+    if isinstance(exc, (smtplib.SMTPServerDisconnected, TimeoutError, ConnectionError)):
+        return "unknown", "The connection ended before the mail server confirmed the result."
+    if isinstance(exc, smtplib.SMTPResponseException) and type(exc.smtp_code) is int:
+        return "failed", f"The mail server rejected the request (SMTP {exc.smtp_code})."
+    if isinstance(exc, smtplib.SMTPException):
+        return "failed", "The mail server could not process the email."
+    return "unknown", "AI Pantry could not confirm whether the mail server accepted this email."
 
+
+def send_summary_failure_email(user, *, name, failed_at, retries, reason, summary_id, attempt_id,
+                               test=False, email_retry=0):
+    """Send only the delivery details to the account's own verified address."""
+    from . import custom_push_history as history
+
+    uid = user["user_id"]
+    recipient = user["email"].strip()
+    subject = ("[Test] " if test else "") + "AI Pantry | Spending summary delivery failed"
     try:
-        config = smtp_config()
         message = EmailMessage()
-        message["Subject"] = ("[Test] " if test else "") + "AI Pantry | Spending summary delivery failed"
-        message["From"] = formataddr((config["from_name"], config["from_email"]))
-        message["To"] = Address(addr_spec=user["email"].strip())
+        message["Subject"] = subject
+        message["To"] = Address(addr_spec=recipient)
         count = "1 automatic retry" if retries == 1 else f"{retries} automatic retries"
         explanation = (f"The push failed after {count}." if retries
                        else "The push failed on the first attempt. Automatic retries were off.")
@@ -434,14 +460,72 @@ def send_summary_failure_email(user, *, name, failed_at, retries, reason, summar
             "To stop these emails, turn off “Email me when a custom summary fails” in Notifications.",
         ])
         message.set_content("\n".join(lines))
-        _send_smtp(config, message)
+        body = message.get_content()
     except Exception:
-        # SMTP errors can contain addresses, credentials or server responses.
+        row = history.start_email(uid, attempt_id, name, email_retry, recipient, subject, "")
+        history.finish_email(uid, row, "failed", "The email could not be prepared.")
         return {"ok": False, "configured": True}
-    if test:
-        return {"ok": True, "configured": True,
-                "preview": {"subject": str(message["Subject"]), "body": message.get_content()}}
+
+    row = history.start_email(uid, attempt_id, name, email_retry, recipient, subject, body)
+    result = _deliver_failure_email(uid, row, message)
+    if test and result["ok"]:
+        result["preview"] = {"subject": subject, "body": body}
+    return result
+
+
+def _deliver_failure_email(uid, row, message):
+    from . import custom_push_history as history
+
+    try:
+        if not password_reset_email_configured():
+            history.finish_email(uid, row, "failed", "Email delivery is not configured on this server.")
+            return {"ok": False, "configured": False}
+        config = smtp_config()
+        message["From"] = formataddr((config["from_name"], config["from_email"]))
+        _send_smtp(config, message)
+    except Exception as exc:
+        status, reason = _email_failure(exc)
+        history.finish_email(uid, row, status, reason)
+        return {"ok": False, "configured": True, "error": reason}
+    history.finish_email(uid, row, "accepted")
     return {"ok": True, "configured": True}
+
+
+def resend_summary_failure_email(uid, email_id):
+    """Send a saved email once without republishing a push or changing the user's preferences."""
+    from . import custom_push_history as history, custom_schedules, user_account_service as accounts
+
+    with history.failure_email_lock(uid):
+        user = accounts.find_user_by_id(uid)
+        if not accounts.can_receive_summary_email(user):
+            return {"ok": False, "status": 403, "error": "Verify your account email before resending."}
+        source = history.resend_source(uid, email_id)
+        if not source or (source["push_id"] and not custom_schedules.lookup(user, source["summary_id"])):
+            return {"ok": False, "status": 404, "error": "This email is no longer available."}
+        recipient = user["email"].strip()
+        if recipient != source["recipient"]:
+            return {"ok": False, "status": 409, "error": "The original address no longer matches your account."}
+        if not password_reset_email_configured():
+            return {"ok": False, "status": 503, "error": "Email delivery isn’t configured on this server."}
+        if not source["push_id"]:
+            limit = _reserve_summary_email_test(user)
+            if limit:
+                if limit.get("throttled"):
+                    return {**limit, "status": 429, "error": "Please wait before resending a test email."}
+                return {"ok": False, "status": 503, "error": "Test email is temporarily unavailable."}
+
+        message = EmailMessage()
+        message["Subject"] = source["subject"]
+        message["To"] = Address(addr_spec=recipient)
+        message.set_content(source["body"])
+        row = history.start_email(uid, source["push_id"], source["summary_name"], source["retry_number"],
+                                  recipient, source["subject"], source["body"], resend_of=email_id)
+        if not row:
+            return {"ok": False, "status": 503, "error": "Couldn’t record the resend. Refresh email history."}
+        result = _deliver_failure_email(uid, row, message)
+        if not result["ok"]:
+            return {"ok": False, "status": 502, "error": result.get("error", "Email delivery is unavailable.")}
+        return {"ok": True, "email_id": row}
 
 
 def _send_smtp(config, message):

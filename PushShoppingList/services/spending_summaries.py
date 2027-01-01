@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from . import biweekly_spending, custom_schedules, custom_spending, daily_spending, monthly_spending
 from . import custom_push_history, quarterly_spending, semiannual_spending, weekly_spending, yearly_spending
 from . import user_account_service as accounts
-from .file_lock_service import process_lock
+from .file_lock_service import WorkspaceLockTimeout, process_lock
 from .storage_service import user_data_root
 
 
@@ -203,20 +203,15 @@ def _send_failure_emails(app, uid, now):
 
     # Sending does not require a working push subscription or an open browser.
     for failure in custom_push_history.exhausted_deliveries(uid, email_before=now):
-        user = accounts.find_user_by_id(uid)
-        if not accounts.summary_failure_email_enabled(user):
-            custom_push_history.clear_failure_email(uid)
-            return
-        entry = custom_schedules.lookup(user, failure["summary_id"])
-        if not entry:
-            custom_push_history.clear_failure_email(uid, failure["failure_id"])
+        reserved = accounts.reserve_summary_failure_email(uid, failure, now)
+        if not reserved:
             continue
+        user, entry = reserved
         when = datetime.fromisoformat(failure["attempted_at"]).astimezone(zone(entry["schedule"]["timezone"]))
-        if not custom_push_history.claim_failure_email(uid, failure, now):
-            continue
         result = email_service.send_summary_failure_email(
             user, name=entry["name"], failed_at=when.strftime("%b %d, %Y at %I:%M %p %Z"),
             retries=failure["retry_limit"], summary_id=entry["id"], attempt_id=failure["attempt_id"],
+            email_retry=failure["email_tries"],
             reason=custom_push_history.failure_reason(failure["original_code"], failure["original_kind"]),
         )
         if result.get("ok"):
@@ -241,7 +236,11 @@ def run_due(app, now):
     for user in users:
         if custom_schedules.entries(user) and accounts.summary_failure_email_enabled(user):
             try:
-                _send_failure_emails(app, user["user_id"], now)
+                with custom_push_history.failure_email_lock(user["user_id"]):
+                    _send_failure_emails(app, user["user_id"], now)
+            except WorkspaceLockTimeout:
+                # A manual send or another monitor is processing this account’s mail.
+                continue
             except Exception:
                 app.logger.warning("Could not process pending spending summary emails.")
 

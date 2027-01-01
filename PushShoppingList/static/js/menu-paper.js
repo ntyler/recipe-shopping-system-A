@@ -1,4 +1,4 @@
-// Shared by the studio canvas and the isolated Chrome PDF print document.
+// Shared by the Studio canvas, PDF print document and standalone HTML menu.
 window.MenuPaper = (() => {
     const palettes = {
         forest: ["#06261a", "#fff3d8", "#efcb78"],
@@ -98,14 +98,18 @@ window.MenuPaper = (() => {
         el.style.width=w/factor+"px";
         el.style.height=h/factor+"px";
         el.style.transform="scale("+factor+")";
+        design(el,doc,sprig,first,count,w/factor,h/factor);
+        el.append(node("div","mp-columns"));
+        return page;
+    }
+    function design(el,doc,sprig,first,count,width,height) {
         style(el,doc);
         el.classList.toggle("mp-compact",!!doc.compact);
         el.classList.toggle("mp-double",count > 1);
         el.classList.toggle("mp-triple",count === 3);
         if (doc.theme==="source" && doc.brand?.body) {
-            brandedHeader(el,doc,first,w/factor,h/factor);
-            el.append(node("div","mp-columns"));
-            return page;
+            brandedHeader(el,doc,first,width,height);
+            return;
         }
         const header = node("div","mp-head");
         if (doc.ornament) {
@@ -122,8 +126,7 @@ window.MenuPaper = (() => {
         header.append(name);
         if (doc.title) header.append(node("div","mp-title",doc.title));
         if (first) contact(header,doc);
-        el.append(header,node("div","mp-columns"));
-        return page;
+        el.append(header);
     }
     function dish(doc,row,i,interactive) {
         const item = node(interactive ? "button" : "div","mp-dish");
@@ -192,9 +195,9 @@ window.MenuPaper = (() => {
         '<path fill="#dc341e" d="M1 21c8-1 10-6 13-13 2-4 9-1 7 4-3 6-10 11-20 10z"/>'+
         '<path fill="#397344" d="M13 9q3-5 6-3l2-5 2 1-2 5q2 2 0 6l-2-4-2 1-1-2z"/>'+
         '<path stroke="#ffb587" fill="none" d="M14 13q-2 4-7 7"/></svg>');
-    function sectionHeader(name,info,continued) {
+    function sectionHeader(name,info,continued,tag="div") {
         const block=node("div","mp-intro");
-        const title=node("div","mp-section");
+        const title=node(tag,"mp-section");
         const label=node("span","",name);
         if (continued) label.append(node("span","mp-continued"," (continued)"));
         title.append(label);
@@ -294,5 +297,52 @@ window.MenuPaper = (() => {
         });
         return pages;
     }
-    return {render, style, colors, dimensions};
+    // Build only public menu content. No editor markup, recipe IDs or draft JSON
+    // are needed to read the file, and printed page breaks have no effect here.
+    function webMenu(doc,sprig) {
+        const main=node("main","mp-sheet mp-web");
+        const count=doc.columns || 1;
+        design(main,doc,sprig,true,count,...dimensions(doc));
+        const name=main.querySelector(".mp-name");
+        name.setAttribute("role","heading");
+        name.setAttribute("aria-level","1");
+        const details=new Map((doc.sectionDetails || []).map(s=>[s.name,s]));
+        const nav=node("nav","mp-contents");
+        nav.setAttribute("aria-label","Menu sections");
+        main.append(nav);
+        let section, list;
+        doc.dishes.forEach((row,i) => {
+            if (!section || row.section!==doc.dishes[i-1].section) {
+                section=node("section","mp-category");
+                section.id="section-"+(nav.childElementCount+1);
+                const link=node("a","",row.section);
+                link.setAttribute("href","#"+section.id);
+                nav.append(link);
+                section.append(sectionHeader(row.section,details.get(row.section),false,"h2"));
+                main.append(section);
+                list=null;
+            }
+            if (!list || row.breakBefore) {
+                list=node("div",doc.theme==="source" && doc.brand?.flow==="rows" ? "mp-grid" : "mp-flow");
+                section.append(list);
+            }
+            const item=dish(doc,row,i,false);
+            item.removeAttribute("data-index");
+            list.append(item);
+        });
+        if (nav.childElementCount<3) nav.remove();
+        else if (nav.childElementCount>6) {
+            const index=node("details","mp-index");
+            nav.replaceWith(index);
+            index.append(node("summary","","Jump to a section"),nav);
+        }
+        if (main.querySelector(".mp-star")) main.append(node("p","mp-estimate","* Estimated price"));
+        if (nav.parentNode) {
+            const top=node("a","mp-top","Back to top");
+            top.setAttribute("href","#top");
+            main.append(top);
+        }
+        return main;
+    }
+    return {render, webMenu, style, colors, dimensions};
 })();

@@ -1,4 +1,5 @@
 """Validation, local text recognition and display metadata for pantry receipts."""
+from contextlib import contextmanager, suppress
 from datetime import date
 from decimal import Decimal
 from io import BytesIO
@@ -35,6 +36,40 @@ TOTAL = re.compile(
 )
 ALIASES = {"walmart": ("wal mart", "walmart supercenter", "wal mart supercenter"),
            "costco": ("costco wholesale",), "aldi": ("aldi foods",), "kroger": ("kroger marketplace",)}
+
+
+@contextmanager
+def stage_upload(directory, rid):
+    """Mark only our own in-progress files so a server crash during OCR is recoverable."""
+    marker = None
+    paths = []
+
+    def stage(name, data):
+        nonlocal marker
+        if marker is None:
+            directory.mkdir(parents=True, exist_ok=True)
+            marker = directory / f".upload-{rid}"
+            marker.touch(exist_ok=False)
+        path = directory / f"{rid}_{Path(name).name}"
+        with path.open("xb") as stream:
+            paths.append(path)
+            stream.write(data)
+        return path
+
+    try:
+        yield stage
+    except Exception:
+        for path in paths:
+            with suppress(OSError):
+                path.unlink(missing_ok=True)
+        if marker and not any(path.exists() for path in paths):
+            with suppress(OSError):
+                marker.unlink(missing_ok=True)
+        raise
+    else:
+        if marker:
+            with suppress(OSError):
+                marker.unlink(missing_ok=True)
 
 
 def clean_upload(upload):
@@ -199,4 +234,6 @@ def summary(record):
     view["has_file"] = bool(stored or record.get("cloud_id"))
     view["has_text"] = bool(record.get("pasted_text"))
     view["can_resume"] = bool(record.get("pending_candidates") and record.get("status") == "pending")
+    view["review_expires_at"] = record.get("review_expires_at")
+    view["review_expired"] = bool(record.get("review_expired"))
     return view

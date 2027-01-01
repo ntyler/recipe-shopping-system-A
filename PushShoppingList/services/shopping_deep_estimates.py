@@ -286,6 +286,9 @@ def suggest(pending, *, reasons=None, review=None):
     review = review or shopping_recipe_analysis.Review(pending)
     candidates, proposals = {}, dict(review.offers)
     for i, (item, row) in enumerate(pending.items()):
+        if item in review.conflicts:
+            reasons[item] = dict(kind="manual", reason="The selected recipe option changed. Refresh the list and check this ingredient.")
+            continue
         if item in proposals:
             continue
         hint = row.get("review_hint") or rules.guidance(row, "current")
