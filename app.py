@@ -89,6 +89,7 @@ if __name__ == "__main__":
     from PushShoppingList.services.health_reference_monitor import start_monitor
     from PushShoppingList.services.spending_summaries import start_monitor as start_spending_summaries
     from PushShoppingList.services.keep_reminders import start_monitor as start_keep_reminders
+    from PushShoppingList.services.menu_monitor_service import start_monitor as start_menu_monitor
     from PushShoppingList.services.receipt_storage import start_monitor as start_receipt_cleanup
     from PushShoppingList.services.static_asset_service import warm_startup_resources
 
@@ -103,6 +104,7 @@ if __name__ == "__main__":
     start_monitor()
     start_spending_summaries(app)
     start_keep_reminders(app)
+    start_menu_monitor(app)
     start_receipt_cleanup(app)
     server = os.getenv("SHOPPING_APP_SERVER", "waitress").strip().lower()
 

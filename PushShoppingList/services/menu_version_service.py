@@ -34,6 +34,8 @@ def _fingerprint(detail):
     descriptions = [s.get("section_description") for s in detail["sections"]]
     if menu.get("service_evidence") or any(descriptions):
         content.append([menu.get("service_evidence") or [], descriptions])
+    if menu.get("website_hours"):
+        content.append(menu["website_hours"])
     return _digest(content)
 
 

@@ -8,13 +8,13 @@ from PIL import Image, ImageDraw, ImageFont
 from pypdf import PdfReader
 
 from PushShoppingList.services import receipt_pdf, pdf_rendering, receipt_storage as storage
-from PushShoppingList.services import pantry_service as pantry
+from PushShoppingList.services import pantry_service as pantry, pantry_receipts
 from test_pantry_receipts import UPLOAD, HEADERS
 from test_pantry_workspace import inventory
 from test_receipt_continuation import extend, start
 from test_receipt_fragments import photo, reopen
-from test_receipt_photos import image, mock_ocr, upload, commit
-from test_receipt_storage import bucket, choose, file
+from test_receipt_photos import PAGES, image, mock_ocr, upload, commit
+from test_receipt_storage import act, bucket, choose, file, state
 from test_rules_editor import rules_app
 
 
@@ -26,6 +26,111 @@ def encode(im):
     stream = BytesIO()
     im.save(stream, "JPEG", quality=93)
     return stream.getvalue()
+
+
+@pytest.mark.parametrize("screenshot", [True, False], ids=["transparent-png", "rotated-camera-jpeg"])
+def test_single_image_approved_pdf(rules_app, inventory, bucket, monkeypatch, screenshot):
+    choose(inventory, "cloud")
+    monkeypatch.setattr(pantry_receipts, "image_text", lambda path: PAGES[0])
+    pixels = Image.new("RGBA", (360, 640), (0, 0, 0, 0))
+    ImageDraw.Draw(pixels).rectangle((30, 40, 130, 80), fill="black")
+    source = BytesIO()
+    if screenshot:
+        name, mime = "screen.png", "image/png"
+        pixels.save(source, "PNG")
+    else:
+        name, mime = "camera.jpg", "image/jpeg"
+        camera = Image.new("RGB", pixels.size, "white")
+        camera.paste(pixels, mask=pixels.getchannel("A"))
+        exif = Image.Exif()
+        exif[274], exif[270] = 6, "private-camera-marker"
+        camera.transpose(Image.Transpose.ROTATE_90).save(source, "JPEG", exif=exif)
+
+    def send(data, filename):
+        return inventory.post(UPLOAD, headers=HEADERS, data={"receipt_file": (BytesIO(data), filename)})
+
+    raw = source.getvalue()
+    rid = send(raw, name).get_json()["receipt_id"]
+    assert state(inventory)["records"][0]["status"] == "pending"
+    assert inventory.get(file(rid)).mimetype == mime and inventory.get(file(rid)).data == raw
+    pending, = bucket.data
+    assert commit(reopen(rules_app), rid).status_code == 200
+    response = inventory.get(file(rid)+"?download=1")
+    assert response.mimetype == "application/pdf" and "Receipt.pdf" in response.headers["Content-Disposition"]
+    assert "no-store" in response.headers["Cache-Control"]
+    assert pending not in bucket.data and len(bucket.data) == 1
+    assert next(iter(bucket.data.values()))[:4] != b"%PDF"
+    assert reopen(rules_app, "user-b").get(file(rid)).status_code == 404
+    frames, pages = receipt_pdf._sections(response.data, 1)
+    assert pages == 1 and b"private-camera-marker" not in frames[0]
+    with Image.open(BytesIO(frames[0])) as frame:
+        assert frame.size == pixels.size and not frame.getexif()
+        assert frame.getpixel((75, 60))[0] < 10 and frame.getpixel((75, 300))[0] > 245
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        row, = pantry.load_receipt_history()["receipts"]
+        assert row["receipt_id"] == rid and row["added_count"] == 3
+        assert row["checkout"]["photo_digests"] == [fingerprint(raw)]
+        assert row["photo_pdf"]["digest"] == fingerprint(response.data)
+        pantry.delete_pantry_items([item["id"] for item in pantry.load_pantry_inventory()["items"]
+                                    if item.get("source_receipt_id") == rid])
+    before = list(bucket.puts)
+    assert send(raw, name).status_code == send(response.data, "copy.pdf").status_code == 409
+    assert state(inventory)["records"][0]["pdf_pages"] == 1 and bucket.puts == before
+
+
+@pytest.mark.parametrize("missing_digest", [True, False])
+def test_completed_cloud_image_backfill_retries_once_without_new_credits(
+        rules_app, inventory, bucket, monkeypatch, missing_digest):
+    choose(inventory, "cloud")
+    with monkeypatch.context() as old:
+        old.setattr(storage, "_queue_pdf", lambda record: None)
+        rid = start(inventory, old)
+    sources = dict(bucket.data)
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        history = pantry.load_receipt_history()
+        row, = history["receipts"]
+        facts = row["checkout"]
+        facts.pop("photo_digests")
+        if missing_digest:
+            facts.pop("file_digest")
+            row["cloud_parts"][0].pop("digest")
+        pantry.save_receipt_history(history)
+        before = pantry.load_pantry_inventory()
+        get = bucket.get_object
+
+        def corrupt_new_write(Bucket, Key):
+            return get(Bucket, Key) if Key in sources else {"Body": BytesIO(b"incomplete")}
+
+        with monkeypatch.context() as patch:
+            patch.setattr(bucket, "get_object", corrupt_new_write)
+            storage.cleanup_due(pantry.load_receipt_history())
+            old = pantry.receipt_history_record(rid)
+            assert old["pdf_pending"] and storage.read_original(old) == image(1)
+            assert bucket.data == sources
+        storage.cleanup_due(pantry.load_receipt_history())
+        converted = pantry.receipt_history_record(rid)
+        assert storage.read_original(converted).startswith(b"%PDF-")
+        assert converted["checkout"]["photo_digests"] == [fingerprint(image(1))]
+        writes = list(bucket.puts)
+        storage.cleanup_due(pantry.load_receipt_history())
+        assert len(bucket.data) == 1 and bucket.puts == writes
+        assert pantry.receipt_history_record(rid) == converted
+        assert pantry.load_pantry_inventory() == before
+
+
+def test_completed_local_image_converts_on_cloud_move_only(inventory, bucket, monkeypatch):
+    rid = start(inventory, monkeypatch)
+    assert state(inventory)["records"][0]["location"] == "local"
+    assert inventory.get(file(rid)).data == image(1) and not bucket.puts
+    act(inventory, "move", id=rid, target="cloud")
+    pdf = inventory.get(file(rid)).data
+    assert pdf.startswith(b"%PDF-") and len(bucket.data) == 1
+    act(inventory, "move", id=rid, target="local")
+    assert not bucket.data and inventory.get(file(rid)).data == pdf
+    act(inventory, "move", id=rid, target="cloud")
+    assert len(bucket.data) == 1 and inventory.get(file(rid)).data == pdf
 
 
 def scans():
@@ -75,7 +180,10 @@ def test_private_pdf_replaced_after_each_separate_approval(rules_app, inventory,
     choose(inventory, "cloud")
     order = [3, 2, 1] if reverse else [1, 2, 3]
     rid = start(inventory, monkeypatch, order[0])
-    versions = []
+    first = reopen(rules_app).get(file(rid))
+    assert first.mimetype == "application/pdf" and len(bucket.data) == 1
+    assert receipt_pdf._sections(first.data, 1)[0] == [receipt_pdf._jpeg(image(order[0]))]
+    versions = [first.data]
     for count, n in enumerate(order[1:], 2):
         before = dict(bucket.data)
         draft = extend(reopen(rules_app), n)

@@ -1,5 +1,6 @@
 """Extract and explain local meal service hours without changing a publication."""
 from collections import defaultdict
+from itertools import chain
 import re
 
 from . import menu_version_service as history
@@ -222,9 +223,12 @@ def detect(menu, sections, restaurant=None):
             categories[label].append(name)
 
     candidates = {}
-    for text, source, page in _candidates(menu, sections):
+    overrides = menu.get("website_hours") or {}
+    website = (row for rows in overrides.values() for row in rows)
+    for text, source, page in chain(_candidates(menu, sections),
+                                    ((r["text"], "Website", r.get("page")) for r in website)):
         label = _meal(text)
-        if not label:
+        if not label or (label in overrides and source != "Website"):
             continue
         start, end, inferred = _times(text, label)
         if len(list(SPAN.finditer(text))) > 1:

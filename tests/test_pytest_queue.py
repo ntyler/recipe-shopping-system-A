@@ -13,6 +13,7 @@ import pytest
 
 import browser_queue
 import pytest_queue
+import run_queue
 
 
 @pytest.fixture
@@ -95,6 +96,12 @@ def test_configured_capacity_is_independent_of_the_browser_queue(tmp_path, monke
             assert [row["test"] for row in pytest_queue.queue_status()] == ["first", "second"]
             assert [row["test"] for row in browser_queue.queue_status()] == ["client"]
     assert not pytest_queue.queue_status() and not browser_queue.queue_status()
+
+
+def test_waiters_back_off_without_slowing_the_front_of_the_queue():
+    assert run_queue._poll_delay(1, 1) == run_queue._poll_delay(2, 2) == 0.25
+    assert run_queue._poll_delay(2, 1) == 0.5
+    assert run_queue._poll_delay(12, 1) == 1.25
 
 
 def test_xdist_worker_uses_the_controller_ticket(private_queue):

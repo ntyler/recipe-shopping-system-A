@@ -60,7 +60,7 @@ def _store(user_id):
             message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'unknown', http_code INTEGER
         )""")
         db.execute("CREATE INDEX IF NOT EXISTS by_summary ON attempts(summary_id, id)")
-        if db.execute("PRAGMA user_version").fetchone()[0] < 11:
+        if db.execute("PRAGMA user_version").fetchone()[0] < 14:
             # Both the scheduler and a settings request can open an existing log on upgrade.
             with db:
                 db.execute("BEGIN IMMEDIATE")
@@ -141,7 +141,46 @@ def _store(user_id):
                         db.execute("ALTER TABLE email_push_attempts ADD COLUMN fallback_status TEXT")
                     db.execute("""CREATE INDEX IF NOT EXISTS pending_phone_failure_emails ON email_push_attempts(id)
                                   WHERE fallback_status = 'pending'""")
-                    db.execute("PRAGMA user_version = 11")
+                if version < 12:
+                    # Follow-up mail is separate from email_attempts, which can queue another push.
+                    # A test has no parent. Deleting a summary removes its entire alert chain.
+                    db.execute("""CREATE TABLE IF NOT EXISTS phone_failure_emails (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        push_id INTEGER UNIQUE REFERENCES email_push_attempts(id) ON DELETE CASCADE,
+                        summary_name TEXT NOT NULL, recipient TEXT NOT NULL, subject TEXT, body TEXT,
+                        attempted_at TEXT, completed_at TEXT,
+                        status TEXT NOT NULL DEFAULT 'unknown', reason TEXT NOT NULL DEFAULT ''
+                    )""")
+                    # Older logs captured only the outcome. Never use the push time as the email time.
+                    db.execute("""
+                        INSERT OR IGNORE INTO phone_failure_emails(push_id, summary_name, recipient, status)
+                        SELECT a.id, a.summary_name, e.recipient, a.fallback_status
+                        FROM email_push_attempts a JOIN email_attempts e ON e.id = a.email_id
+                        WHERE a.fallback_status IN ('accepted', 'failed', 'unknown') ORDER BY a.id
+                    """)
+                if version < 13:
+                    # Only the first email owns the unique push_id. Each resend points to the
+                    # original for summary deletion and to its immediate predecessor for deduplication.
+                    columns = {row["name"] for row in db.execute("PRAGMA table_info(phone_failure_emails)")}
+                    if "original_id" not in columns:
+                        db.execute("""ALTER TABLE phone_failure_emails ADD COLUMN original_id INTEGER
+                                      REFERENCES phone_failure_emails(id) ON DELETE CASCADE""")
+                    if "resend_of" not in columns:
+                        db.execute("ALTER TABLE phone_failure_emails ADD COLUMN resend_of INTEGER")
+                    db.execute("""CREATE INDEX IF NOT EXISTS phone_emails_by_original
+                                  ON phone_failure_emails(original_id)""")
+                    db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS one_phone_email_resend
+                                  ON phone_failure_emails(resend_of) WHERE resend_of IS NOT NULL""")
+                if version < 14:
+                    # A missing deadline means no retry. Never schedule historical failures on upgrade.
+                    columns = {row["name"] for row in db.execute("PRAGMA table_info(phone_failure_emails)")}
+                    if "retry_number" not in columns:
+                        db.execute("ALTER TABLE phone_failure_emails ADD COLUMN retry_number INTEGER NOT NULL DEFAULT 0")
+                    if "retry_at" not in columns:
+                        db.execute("ALTER TABLE phone_failure_emails ADD COLUMN retry_at TEXT")
+                    db.execute("""CREATE INDEX IF NOT EXISTS due_phone_failure_emails
+                                  ON phone_failure_emails(retry_at) WHERE retry_at IS NOT NULL""")
+                    db.execute("PRAGMA user_version = 14")
         yield db
 
 
@@ -282,14 +321,19 @@ def exhausted_deliveries(user_id, *, email_before=None):
         return db.execute(sql).fetchall()
 
 
-def reschedule_alert_retries(user_id, previous, delays, *, push=False):
+def reschedule_alert_retries(user_id, previous, delays, *, push=False, phone_failure=False):
     """Move pending retries relative to the last automatic send. Never requeue a finished alert."""
     if not (user_data_root(user_id) / "custom-push-history.sqlite3").is_file():
         return
     try:
         with _store(user_id) as db:
             db.execute("BEGIN IMMEDIATE")
-            if push:
+            if phone_failure:
+                pending = db.execute("""
+                    SELECT id, retry_number + 1, retry_at FROM phone_failure_emails WHERE retry_at IS NOT NULL
+                """).fetchall()
+                update = "UPDATE phone_failure_emails SET retry_at = ? WHERE id = ?"
+            elif push:
                 pending = db.execute("""
                     SELECT email_id, tries, due FROM email_failure_pushes WHERE due IS NOT NULL AND tries > 0
                 """).fetchall()
@@ -499,10 +543,36 @@ def claim_phone_failure_email(user_id, attempt_id, *, eligible):
         return eligible and changed == 1
 
 
-def finish_phone_failure_email(user_id, attempt_id, status):
-    _write(user_id, """
-        UPDATE email_push_attempts SET fallback_status = ? WHERE id = ? AND fallback_status = 'unknown'
-    """, (status, attempt_id))
+def start_phone_failure_email(user_id, push_id, name, recipient, subject, body):
+    """Persist the exact message before SMTP. An interrupted send stays unconfirmed."""
+    return _write(user_id, """
+        INSERT INTO phone_failure_emails(push_id, summary_name, recipient, subject, body, attempted_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+    """, (push_id, name, recipient, subject, body, datetime.now(timezone.utc).isoformat()))
+
+
+def finish_phone_failure_email(user_id, push_id, row_id, status, reason, *, retry_at=None, manual_of=None):
+    try:
+        with _store(user_id) as db:
+            if row_id:
+                if manual_of:
+                    # A rejected manual resend keeps the current deadline without consuming a
+                    # retry. Acceptance or an uncertain reply must stop automatic delivery.
+                    db.execute("BEGIN IMMEDIATE")
+                    previous = db.execute("SELECT retry_at FROM phone_failure_emails WHERE id = ?",
+                                          (manual_of,)).fetchone()
+                    if previous and status == "failed":
+                        retry_at = previous["retry_at"]
+                    db.execute("UPDATE phone_failure_emails SET retry_at = NULL WHERE id = ?", (manual_of,))
+                db.execute("""
+                    UPDATE phone_failure_emails SET status = ?, reason = ?, completed_at = ?, retry_at = ? WHERE id = ?
+                """, (status, reason, datetime.now(timezone.utc).isoformat(), retry_at, row_id))
+            if push_id:
+                db.execute("""
+                    UPDATE email_push_attempts SET fallback_status = ? WHERE id = ? AND fallback_status = 'unknown'
+                """, (status, push_id))
+    except (OSError, sqlite3.Error):
+        log.warning("Could not record the email result for a failed phone alert.")
 
 
 def cancel_phone_failure_emails(user_id):
@@ -510,6 +580,7 @@ def cancel_phone_failure_emails(user_id):
         _write(user_id, """
             UPDATE email_push_attempts SET fallback_status = 'cancelled' WHERE fallback_status = 'pending'
         """, ())
+        _write(user_id, "UPDATE phone_failure_emails SET retry_at = NULL WHERE retry_at IS NOT NULL", ())
 
 
 def exhausted_email_pushes(user_id, recipient):
@@ -584,17 +655,20 @@ _EMAILS = """
 """
 
 
-def resend_source(user_id, email_id):
+def resend_source(user_id, email_id, *, phone_failure=False):
     """Called under failure_email_lock. Never reuse an older or uncertain attempt."""
+    sql = _PHONE_FAILURE_EMAILS if phone_failure else _EMAILS
     with _store(user_id) as db:
-        row = db.execute(_EMAILS + " AND e.id = ?", (email_id,)).fetchone()
+        row = db.execute(sql + " AND e.id = ?", (email_id,)).fetchone()
     if not row:
         return None
     if row["status"] != "failed":
         raise AlreadyHandled("Only failed emails can be resent.")
-    if row["resend_status"] or row["superseded"]:
+    if phone_failure and row["superseded"]:
+        raise AlreadyHandled("This phone alert is out of date. Check push history.")
+    if row["resend_status"] or row["superseded"] or (phone_failure and row["retried"]):
         raise AlreadyHandled("This email has a newer attempt. Check the latest result.")
-    if not row["body"]:
+    if not row["subject"] or not row["body"]:
         raise AlreadyHandled("There’s no saved message to resend.")
     return row
 
@@ -649,10 +723,69 @@ def claim_email_push_resend(user_id, source):
         return result.lastrowid
 
 
-def email_page(user_id, source="all", status="all", before=None, *, push=False, recipient=None):
-    """Page through either alert emails or their phone notifications, including tests."""
-    sql = _EMAIL_PUSHES if push else _EMAILS
-    values = [recipient] if push else []
+_PHONE_FAILURE_EMAILS = """
+    SELECT e.id, first.push_id, p.summary_id, e.summary_name, e.recipient, e.subject, e.body,
+           e.attempted_at, e.completed_at, e.status, e.reason, e.resend_of, child.status AS resend_status,
+           e.retry_number, e.retry_at AS next_retry_at,
+           EXISTS (SELECT 1 FROM phone_failure_emails newer WHERE newer.original_id = first.id
+                   AND newer.id > e.id AND newer.resend_of IS NULL) AS retried,
+           (EXISTS (SELECT 1 FROM email_push_attempts newer WHERE newer.email_id = a.email_id AND newer.id > a.id)
+            OR EXISTS (SELECT 1 FROM email_attempts newer
+                       WHERE newer.push_id = original.push_id AND newer.id > original.id)) AS superseded
+    FROM phone_failure_emails e
+    JOIN phone_failure_emails first ON first.id = COALESCE(e.original_id, e.id)
+    LEFT JOIN phone_failure_emails child ON child.resend_of = e.id
+    LEFT JOIN email_push_attempts a ON a.id = first.push_id
+    LEFT JOIN email_attempts original ON original.id = a.email_id
+    LEFT JOIN attempts p ON p.id = original.push_id
+    WHERE 1=1
+"""
+
+
+def due_phone_failure_email_retries(user_id, now):
+    if not (user_data_root(user_id) / "custom-push-history.sqlite3").is_file():
+        return []
+    with _store(user_id) as db:
+        return db.execute(_PHONE_FAILURE_EMAILS + """
+            AND e.retry_at <= ? AND e.status = 'failed' AND first.push_id IS NOT NULL
+            AND child.id IS NULL ORDER BY e.retry_at
+        """, (now.astimezone(timezone.utc).isoformat(),)).fetchall()
+
+
+def claim_phone_failure_email_retry(user_id, item, *, eligible):
+    """Consume the stored deadline and commit the unconfirmed copy before contacting SMTP."""
+    with _store(user_id) as db:
+        changed = db.execute("""
+            UPDATE phone_failure_emails SET retry_at = NULL WHERE id = ? AND retry_at = ? AND status = 'failed'
+        """, (item["id"], item["next_retry_at"])).rowcount
+        if not changed or not eligible:
+            return None
+        return db.execute("""
+            INSERT INTO phone_failure_emails
+                (original_id, summary_name, recipient, subject, body, attempted_at, retry_number)
+            SELECT COALESCE(original_id, id), summary_name, recipient, subject, body, ?, retry_number + 1
+            FROM phone_failure_emails WHERE id = ?
+        """, (datetime.now(timezone.utc).isoformat(), item["id"])).lastrowid
+
+
+def claim_phone_failure_email_resend(user_id, email_id):
+    """Commit one unconfirmed attempt before SMTP, independent of all automatic work."""
+    with _store(user_id) as db:
+        result = db.execute("""
+            INSERT OR IGNORE INTO phone_failure_emails
+                (original_id, resend_of, summary_name, recipient, subject, body, attempted_at, retry_number)
+            SELECT COALESCE(original_id, id), id, summary_name, recipient, subject, body, ?, retry_number
+            FROM phone_failure_emails WHERE id = ? AND status = 'failed'
+        """, (datetime.now(timezone.utc).isoformat(), email_id))
+        if not result.rowcount:
+            raise AlreadyHandled("This email was already handled. Refresh history.")
+        return result.lastrowid
+
+
+def email_page(user_id, source="all", status="all", before=None, *, channel="email", recipient=None):
+    """Page through alert emails, their phone notifications or the final follow-up emails."""
+    sql = {"email": _EMAILS, "push": _EMAIL_PUSHES, "phone-failure-email": _PHONE_FAILURE_EMAILS}[channel]
+    values = [recipient] if channel == "push" else []
     if source == "test":
         sql += " AND p.summary_id IS NULL"
     elif source == "automatic":
@@ -674,6 +807,8 @@ def email_page(user_id, source="all", status="all", before=None, *, push=False, 
         rows = db.execute(sql + " ORDER BY e.id DESC LIMIT ?", [*values, PAGE_SIZE + 1]).fetchall()
     items = [dict(row) for row in rows[:PAGE_SIZE]]
     for item in items:
+        if "next_retry_at" not in item:
+            continue
         if (item["superseded"] or item.get("email_outdated") or item.get("resend_status")
                 or item["status"] == "accepted" or not item["completed_at"]):
             item["next_retry_at"] = None

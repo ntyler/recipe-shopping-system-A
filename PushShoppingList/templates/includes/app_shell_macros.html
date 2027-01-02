@@ -597,6 +597,14 @@
     <span class="model-nav-badge" data-model-badge aria-hidden="true" hidden></span>
 {%- endmacro %}
 
+{% macro add_account_card(in_menu=false) -%}
+<button type="button" class="app-add-account-card" data-add-account
+        aria-haspopup="dialog" aria-controls="addAccountDialog"
+        {% if in_menu %}role="menuitem" tabindex="-1"{% endif %}>
+    {{ svg_icon("plus") }}<span>Add Account</span>
+</button>
+{%- endmacro %}
+
 {% macro account_control(current_user, is_guest_demo, href, in_shell=false) -%}
 {% if current_user %}
 {% set home_href = url_for("main_bp.index") %}
@@ -675,6 +683,7 @@
                 <span class="app-profile-menu-item-label">Security</span>
                 <span class="app-profile-menu-item-chevron" aria-hidden="true">{{ svg_icon("chevron-right") }}</span>
             </a>
+            {% if not is_guest_demo %}{{ add_account_card(in_menu=true) }}{% endif %}
         </div>
 
         <div class="app-profile-menu-section" role="group" aria-labelledby="appProfileMenuPreferencesLabel">

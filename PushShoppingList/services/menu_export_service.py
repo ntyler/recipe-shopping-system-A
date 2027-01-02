@@ -158,17 +158,61 @@ def _export_row(token, name, info, stat, viewer, menus):
     )
 
 
-def _library_response(rows, store, viewer):
-    result = dict(exports=rows)
-    if viewer and store["pdf_rename_undo"]:
-        batch = store["pdf_rename_undo"][0]
-        revisions = {row["id"]: row["revision"] for row in rows}
-        if all(revisions.get(item["id"]) == item["revision"] for item in batch["items"]):
-            result["undo"] = dict(
-                id=batch["id"], url=url_for("menu_bp.undo_pdf_rename", viewer_user_id=viewer),
-                items=[dict(id=item["id"], name=item["name"]) for item in batch["items"]],
-            )
+def _rename_stacks(store):
+    """Both stacks are stored next action first. Legacy entries default to undo."""
+    stacks = {"undo": [], "redo": []}
+    for batch in store["pdf_rename_undo"]:
+        stacks[batch.get("action", "undo")].append(batch)
+    return stacks
+
+
+def _rename_controls(store, *, revisions=None, details=False):
+    viewer = storage.active_user_id()
+    result = {}
+    if not viewer:
+        return result
+    for action, batches in _rename_stacks(store).items():
+        if not batches:
+            continue
+        if details:
+            # The nearest step touching a PDF describes its current revision.
+            # Older occurrences of that PDF describe intermediate names.
+            seen = set()
+            for index, batch in enumerate(batches):
+                if any(item["id"] not in seen and revisions.get(item["id"]) != item["revision"]
+                       for item in batch["items"]):
+                    result["unavailable"] = True
+                    batches = batches[:index]
+                    break
+                seen.update(item["id"] for item in batch["items"])
+            if not batches:
+                continue
+        head = batches[0]
+        if revisions is not None and any(revisions.get(item["id"]) != item["revision"] for item in head["items"]):
+            continue
+        result[action] = dict(
+            id=head["id"], url=url_for("menu_bp.restore_pdf_names", action=action, viewer_user_id=viewer),
+            items=[dict(id=item["id"], name=item["name"]) for item in head["items"]],
+        )
+        if details:
+            result[action]["steps"] = [
+                dict(id=batch["id"], label=batch.get("label", "Bulk rename"), created=batch.get("created"),
+                     items=[dict(id=item["id"], name=item["name"]) for item in batch["items"]])
+                for batch in batches
+            ]
     return result
+
+
+def rename_history():
+    # Load older previews only when the user opens history.
+    store = load_menu_store()
+    wanted = {item["id"] for batch in store["pdf_rename_undo"] for item in batch["items"]}
+    if not wanted:
+        return {}
+    metadata = _metadata(store, store["pdf_logs"])
+    revisions = {token: _revision(token, info, stat) for token, _, info, stat in
+                 _available_exports(Path(pdf.MENU_PDF_DIR), metadata, wanted)}
+    return _rename_controls(store, revisions=revisions, details=True)
 
 
 def export_library():
@@ -179,7 +223,8 @@ def export_library():
     metadata = _metadata(store, store["pdf_logs"])
     rows = [_export_row(*entry, viewer, menus) for entry in _available_exports(root, metadata)]
     rows.sort(key=lambda row: row["created"], reverse=True)
-    return _library_response(rows, store, viewer)
+    revisions = {row["id"]: row["revision"] for row in rows}
+    return dict(exports=rows, **_rename_controls(store, revisions=revisions))
 
 
 def _pdf_title(value):
@@ -236,12 +281,27 @@ def _selected_exports(root, metadata, revisions):
 
 
 def _invalidate_rename(store, token):
-    if store["pdf_rename_undo"] and any(item["id"] == token for item in store["pdf_rename_undo"][0]["items"]):
-        store["pdf_rename_undo"] = []
+    # A skipped batch also breaks earlier steps that depend on any of its files.
+    # Independent batches in either direction remain usable.
+    remaining = []
+    for batches in _rename_stacks(store).values():
+        changed = {token}
+        retained = []
+        for batch in batches:
+            members = {item["id"] for item in batch["items"]}
+            if changed.intersection(members):
+                changed.update(members)
+            else:
+                retained.append(batch)
+        if retained and len(retained) != len(batches):
+            # A stale preview must not silently skip a removed intermediate step.
+            retained[0] = dict(retained[0], id=uuid4().hex)
+        remaining.extend(retained)
+    store["pdf_rename_undo"] = remaining
 
 
-def _apply_export_names(store, revisions, titles, *, restoring=False):
-    """Called under the workspace lock. Commit names and their undo record together."""
+def _plan_export_names(store, revisions, titles):
+    """Validate one batch and return its new state and inverse without writing it."""
     root = Path(pdf.MENU_PDF_DIR)
     metadata = _metadata(store, store["pdf_logs"])
     found = _selected_exports(root, metadata, revisions)
@@ -274,25 +334,20 @@ def _apply_export_names(store, revisions, titles, *, restoring=False):
     for token in titles:
         filename, _, stat = found[token]
         rows.append(_export_row(token, filename, metadata.get(filename, {}), stat, viewer, menus))
-    if restoring:
-        updated["pdf_rename_undo"] = []
-    elif len(rows) > 1:
-        previous = []
-        for row in rows:
-            filename, info, _ = found[row["id"]]
-            previous.append(dict(id=row["id"], revision=row["revision"], name=_display_name(filename, info),
-                                 custom_name=info.get("custom_name")))
-        updated["pdf_rename_undo"] = [dict(id=uuid4().hex, items=previous)]
-    else:
-        _invalidate_rename(updated, rows[0]["id"])
-    save_menu_store(updated)
-    return _library_response(rows, updated, viewer)
+    previous = []
+    for row in rows:
+        filename, info, _ = found[row["id"]]
+        previous.append(dict(id=row["id"], revision=row["revision"], name=_display_name(filename, info),
+                             custom_name=info.get("custom_name")))
+    return updated, rows, previous
 
 
 def rename_export(token, revision, name):
     with workspace_write_lock("restaurant-sources"), MENU_STORE_LOCK:
-        result = _apply_export_names(load_menu_store(), {token: revision}, {token: _pdf_title(name)})
-        return result["exports"][0]
+        updated, rows, _ = _plan_export_names(load_menu_store(), {token: revision}, {token: _pdf_title(name)})
+        _invalidate_rename(updated, token)
+        save_menu_store(updated)
+        return dict(export=rows[0], **_rename_controls(updated))
 
 
 def rename_exports(name, sources, start=1):
@@ -304,20 +359,40 @@ def rename_exports(name, sources, start=1):
     titles = {token: _pdf_title(f"{base} {number:0{width}d}")
               for number, token in enumerate(revisions, start)}
     with workspace_write_lock("restaurant-sources"), MENU_STORE_LOCK:
-        return _apply_export_names(load_menu_store(), revisions, titles)
+        updated, rows, previous = _plan_export_names(load_menu_store(), revisions, titles)
+        batch = dict(id=uuid4().hex, action="undo", items=previous, label=base, created=utc_now_iso())
+        # A fresh rename branches from the current names, dropping only the redo stack.
+        updated["pdf_rename_undo"] = [batch, *_rename_stacks(updated)["undo"]]
+        save_menu_store(updated)
+        return dict(exports=rows, **_rename_controls(updated))
 
 
-def undo_export_rename(batch_id):
-    """Only the latest bulk rename can be restored, once, from server-owned values."""
+def restore_export_names(batch_id, action, through=None):
+    """Replay a contiguous range from the top, committing all steps or none."""
     with workspace_write_lock("restaurant-sources"), MENU_STORE_LOCK:
         store = load_menu_store()
-        history = store["pdf_rename_undo"]
-        if not history or history[0]["id"] != batch_id:
-            raise ExportConflict("This bulk rename can no longer be undone. Refresh the library.")
-        items = history[0]["items"]
-        revisions = {item["id"]: item["revision"] for item in items}
-        titles = {item["id"]: item["custom_name"] for item in items}
-        return _apply_export_names(store, revisions, titles, restoring=True)
+        stacks = _rename_stacks(store)
+        source = stacks[action]
+        opposite = "redo" if action == "undo" else "undo"
+        last = batch_id if through is None else through
+        count = next((i for i, batch in enumerate(source, 1) if batch["id"] == last), 0)
+        if not count or source[0]["id"] != batch_id:
+            raise ExportConflict("This rename action is no longer available. Refresh the library.")
+        changes = {}
+        inverse = []
+        for batch in source[:count]:
+            revisions = {item["id"]: item["revision"] for item in batch["items"]}
+            titles = {item["id"]: item["custom_name"] for item in batch["items"]}
+            store, rows, previous = _plan_export_names(store, revisions, titles)
+            changes.update((row["id"], row) for row in rows)
+            inverse.append(dict(batch, id=uuid4().hex, action=opposite, items=previous))
+        # Refresh exposed step IDs so stale previews cannot act on a different range.
+        remaining = source[count:]
+        if remaining:
+            remaining[0] = dict(remaining[0], id=uuid4().hex)
+        store["pdf_rename_undo"] = [*remaining, *reversed(inverse), *stacks[opposite]]
+        save_menu_store(store)
+        return dict(exports=list(changes.values()), **_rename_controls(store))
 
 
 def _merge_sources(root, store, filename, revisions):
@@ -544,4 +619,4 @@ def delete_export(token, revision):
     discard_preview("export:" + token)
     for mid in set(selections.values()) & menu_ids:
         discard_preview(mid)
-    return shared
+    return dict(shared=shared, **_rename_controls(remaining))

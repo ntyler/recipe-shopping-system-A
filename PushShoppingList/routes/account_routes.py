@@ -1068,6 +1068,7 @@ def update_notification_settings_route():
         fields = (
             "user_id", "notifications_enabled", "notification_preferences", "notification_devices",
             "pantry_keep_reminder_hours", "summary_failure_email_retry", "summary_email_failure_push_retry",
+            "summary_phone_failure_email_retry",
             "browser_push_connected", "notification_topic", "ntfy_url", "ntfy_deep_link",
             "last_test_notification_label", "custom_spending_schedule", "custom_spending_summaries",
             "daily_spending_schedule", "weekly_spending_schedule",
@@ -1083,6 +1084,8 @@ def update_notification_settings_route():
         return jsonify(success=False, errors=["Invalid notification settings."]), 400
     if "custom_summary" in payload and not isinstance(payload["custom_summary"], dict):
         return jsonify(success=False, errors=["Invalid custom summary."]), 400
+    if "summary_phone_failure_email_retry" in payload and payload["summary_phone_failure_email_retry"] is None:
+        return jsonify(success=False, errors=["Choose a valid retry schedule for phone alert emails."]), 400
     if "summary_email_failure_push_retry" in payload and payload["summary_email_failure_push_retry"] is None:
         return jsonify(success=False, errors=["Choose a valid push retry schedule."]), 400
     if "summary_failure_email_retry" in payload and payload["summary_failure_email_retry"] is None:
@@ -1094,6 +1097,7 @@ def update_notification_settings_route():
         pantry_keep_reminder_hours=payload.get("pantry_keep_reminder_hours"),
         summary_failure_email_retry=payload.get("summary_failure_email_retry"),
         summary_email_failure_push_retry=payload.get("summary_email_failure_push_retry"),
+        summary_phone_failure_email_retry=payload.get("summary_phone_failure_email_retry"),
         custom_summary=payload.get("custom_summary"),
         enabled=payload.get("enabled"),
         preferences=payload.get("preferences"),
@@ -1180,22 +1184,27 @@ def resend_custom_spending_history():
 
 @account_bp.route("/account/notifications/summary-failure-email/history", methods=["GET"])
 def summary_failure_email_history():
-    return _summary_alert_history(push=False)
+    return _summary_alert_history("email")
 
 
 @account_bp.route("/account/notifications/summary-failure-email/push-history", methods=["GET"])
 def summary_email_failure_push_history():
-    return _summary_alert_history(push=True)
+    return _summary_alert_history("push")
 
 
-def _summary_alert_history(*, push):
+@account_bp.route("/account/notifications/summary-phone-failure-email/history", methods=["GET"])
+def phone_failure_email_history():
+    return _summary_alert_history("phone-failure-email")
+
+
+def _summary_alert_history(channel):
     from PushShoppingList.services import custom_push_history, custom_schedules
 
     error = notification_account_error()
     if error:
         return error
     headers = {"Cache-Control": "private, no-store"}
-    label = "push" if push else "email"
+    label = "push" if channel == "push" else "email"
     if not request.args.get("viewer_user_id"):
         return jsonify(success=False, errors=[f"Reload Settings to view {label} history."]), 403, headers
     user = accounts.find_user_by_id(session["user_id"])
@@ -1208,12 +1217,12 @@ def _summary_alert_history(*, push):
     try:
         page = custom_push_history.email_page(
             user["user_id"], source, request.args.get("status", "all"), request.args.get("before"),
-            push=push, recipient=str(user.get("email") or "").strip())
+            channel=channel, recipient=str(user.get("email") or "").strip())
     except ValueError as exc:
         return jsonify(success=False, errors=[str(exc)]), 400, headers
     except (OSError, sqlite3.Error):
         return jsonify(success=False, errors=[f"{label.title()} history is temporarily unavailable. Try again."]), 503, headers
-    if not push:
+    if channel != "push":
         for item in page["items"]:
             item["recipient_changed"] = item["recipient"] != user["email"].strip()
     return jsonify(success=True, summaries=summaries, **page), 200, headers
@@ -1221,15 +1230,20 @@ def _summary_alert_history(*, push):
 
 @account_bp.route("/account/notifications/summary-failure-email/resend", methods=["POST"])
 def resend_summary_failure_email():
-    return _resend_summary_alert(push=False)
+    return _resend_summary_alert("email")
 
 
 @account_bp.route("/account/notifications/summary-failure-email/push-history/resend", methods=["POST"])
 def resend_summary_email_failure_push():
-    return _resend_summary_alert(push=True)
+    return _resend_summary_alert("push")
 
 
-def _resend_summary_alert(*, push):
+@account_bp.route("/account/notifications/summary-phone-failure-email/resend", methods=["POST"])
+def resend_phone_failure_email():
+    return _resend_summary_alert("phone-failure-email")
+
+
+def _resend_summary_alert(channel):
     from PushShoppingList.services import custom_push_history, email_service
     from PushShoppingList.services.file_lock_service import WorkspaceLockTimeout
 
@@ -1237,6 +1251,7 @@ def _resend_summary_alert(*, push):
     if error:
         return error
     headers = {"Cache-Control": "private, no-store"}
+    push = channel == "push"
     field = "attempt_id" if push else "email_id"
     label = "push" if push else "email"
     if not same_origin() or not request.args.get("viewer_user_id"):
@@ -1246,8 +1261,11 @@ def _resend_summary_alert(*, push):
             or type(payload[field]) is not int or not 0 < payload[field] < 2**63):
         return jsonify(success=False, errors=[f"Choose a failed {label} from history."]), 400, headers
     try:
-        resend = accounts.resend_email_failure_push if push else email_service.resend_summary_failure_email
-        result = resend(session["user_id"], payload[field])
+        if push:
+            result = accounts.resend_email_failure_push(session["user_id"], payload[field])
+        else:
+            result = email_service.resend_summary_failure_email(
+                session["user_id"], payload[field], phone_failure=channel == "phone-failure-email")
     except custom_push_history.AlreadyHandled as exc:
         return jsonify(success=False, errors=[str(exc)]), 409, headers
     except WorkspaceLockTimeout:

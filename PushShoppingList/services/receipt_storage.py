@@ -226,10 +226,19 @@ def move(history, record, target):
     _try_pdf(history, record)
 
 
+def _needs_pdf(record):
+    """Identify approved images by their stored type, not by a PDF's retained photo hashes."""
+    if (location(record) != "cloud" or record.get("status") not in ("added", "completed", "saved", "committed")
+            or record.get("discard_after_review") or record.get("original_removed")):
+        return False
+    if len(_parts(record)) > 1:
+        # An extension may consist of our previous PDF and one or more images.
+        return bool((record.get("checkout") or {}).get("photo_digests"))
+    return not record.get("photo_pdf") and Path(filename(record, 1)).suffix.lower() in pantry_receipts.IMAGE_FORMATS
+
+
 def _queue_pdf(record):
-    """Only newly completed cloud imports or explicit moves are eligible."""
-    if (location(record) == "cloud" and record.get("status") in ("added", "completed", "saved", "committed")
-            and len(_parts(record)) > 1 and record.get("checkout", {}).get("photo_digests")):
+    if _needs_pdf(record):
         record["pdf_pending"] = True
     else:
         record.pop("pdf_pending", None)
@@ -242,8 +251,19 @@ def _try_pdf(history, record):
     try:
         from . import receipt_pdf
         vault = r2.Vault(_owner(), record["cloud_id"])
-        files = (read_original(record, n) for n in range(1, len(_parts(record)) + 1))
-        data, manifest = receipt_pdf.build(files, record.get("photo_pdf"), record["checkout"]["photo_digests"])
+        facts = record.get("checkout") or {}
+        expected = facts.get("photo_digests")
+        if not expected:
+            # Older single-file receipts predate photo sets. Verify the original
+            # against its saved fingerprint when available. Publish any missing
+            # evidence only when the PDF has passed verification.
+            original = read_original(record)
+            expected = [facts.get("file_digest") or cloud.parts(record)[0].get("digest")
+                        or sha256(original).hexdigest()]
+            files = [original]
+        else:
+            files = (read_original(record, n) for n in range(1, len(_parts(record)) + 1))
+        data, manifest = receipt_pdf.build(files, record.get("photo_pdf"), expected)
         parts, writes = cloud.plan(history, vault, uuid.uuid4().hex, [data])
     except Exception:
         # Image decoders, the PDF renderer and the vault can fail independently.
@@ -261,6 +281,8 @@ def _try_pdf(history, record):
             return
     record.update(photo_pdf=manifest, original_filename="Receipt.pdf", cloud_parts=parts,
                   original_bytes=len(data), remove_copies=old)
+    if not facts.get("photo_digests"):
+        record["checkout"] = dict(facts, file_digest=expected[0], photo_digests=expected)
     record.pop("photos", None)
     record.pop("pdf_pending", None)
     # An earlier download is still a duplicate even after the next extension.
@@ -487,7 +509,12 @@ def cleanup_due(history, now=None):
             finish_cleanup(history, record)
             if expired(record, settings["days"], now, settings["pending_hours"]):
                 discard(history, record)
-            elif record.get("pdf_pending"):
+            elif record.get("pdf_pending") or (len(_parts(record)) == 1 and _needs_pdf(record)):
+                # Migrate completed single images on the normal account-scoped
+                # sweep. Expired originals and unfinished reviews never enter it.
+                if not record.get("pdf_pending"):
+                    _queue_pdf(record)
+                    pantry.save_receipt_history(history)
                 _try_pdf(history, record)
         except StorageError:
             continue

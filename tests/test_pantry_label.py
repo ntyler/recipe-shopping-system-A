@@ -170,7 +170,7 @@ def test_pantry_scan_browser(grocery):
     coffee = [i for i in inventory(k) if i.get("barcode") == "001122334455"]
     assert len(coffee) == 2 and len({i["batch_id"] for i in coffee}) == 2
     assert all(i["ingredients"] == "Water, coffee." and i["expiration_date_type"] == "expires" for i in coffee)
-    assert {i["expiration_date"]: i["quantity"] for i in coffee} == {"2032-03-26": 2, "2032-04-05": 1}
+    assert {i["expiration_date"]: i["quantity"] for i in coffee} == {"2032-03-26": 3, "2032-03-27": 1}
     rows = [i for i in inventory(k) if i.get("barcode") == READING["barcode"]]
     assert sorted(row["quantity"] for row in rows) == [1, 3, 4]
     assert next(row for row in rows if row["quantity"] == 4)["expiration_date"] == "2032-02-29"

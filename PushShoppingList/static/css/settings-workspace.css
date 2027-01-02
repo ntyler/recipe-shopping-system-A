@@ -1065,7 +1065,7 @@ html:not([data-budget-alerts-muted]) .budget-push-muted { display: none; }
     border-radius: var(--app-radius-md);
     background: var(--app-surface);
 }
-#accountPushNotificationsPanel [data-push-retry-status] { font-size: 14px; }
+#accountPushNotificationsPanel .alert-retries [role="status"] { font-size: 14px; }
 #accountPushNotificationsPanel .alert-retries label {
     display: grid;
     gap: 5px;
@@ -1141,8 +1141,8 @@ html:not([data-budget-alerts-muted]) .budget-push-muted { display: none; }
     white-space: pre-wrap;
 }
 #accountPushNotificationsPanel .email-unavailable { display: block; color: var(--app-warning); }
-#accountPushNotificationsPanel :is([data-keep-timing-status], [data-summary-email-status], [data-push-retry-status], [data-phone-failure-status]) { color: var(--app-primary-hover); font-weight: 650; }
-#accountPushNotificationsPanel :is([data-keep-timing-status], [data-summary-email-status], [data-push-retry-status], [data-phone-failure-status]).error { color: var(--app-danger); }
+#accountPushNotificationsPanel :is([data-keep-timing-status], [data-summary-email-status], [data-push-retry-status], [data-phone-failure-retry-status], [data-phone-failure-status]) { color: var(--app-primary-hover); font-weight: 650; }
+#accountPushNotificationsPanel :is([data-keep-timing-status], [data-summary-email-status], [data-push-retry-status], [data-phone-failure-retry-status], [data-phone-failure-status]).error { color: var(--app-danger); }
 @container (max-width: 500px) {
     #accountPushNotificationsPanel [data-keep-reminder-hours] { width: 100%; }
 }
@@ -1155,13 +1155,13 @@ html:not([data-budget-alerts-muted]) .budget-push-muted { display: none; }
     gap: 8px;
 }
 #accountPushNotificationsPanel .summary-email-actions { flex: 0 1 auto; }
-#accountPushNotificationsPanel :is([data-email-phone-setup], [data-mail-push-toggle], [data-mail-toggle], [data-mail-refresh], [data-mail-resend]:not([hidden]), [data-push-resend]:not([hidden])) {
+#accountPushNotificationsPanel :is([data-email-phone-setup], [data-alert-history-toggle], [data-mail-refresh], [data-mail-resend]:not([hidden]), [data-push-resend]:not([hidden])) {
     display: inline-flex;
     justify-content: center;
     align-items: center;
     gap: 7px;
 }
-#accountPushNotificationsPanel :is([data-mail-toggle], [data-mail-push-toggle])[aria-expanded="true"] {
+#accountPushNotificationsPanel [data-alert-history-toggle][aria-expanded="true"] {
     color: var(--app-primary-hover);
     border-color: currentColor;
     background: var(--app-primary-soft);
@@ -1253,11 +1253,11 @@ html:not([data-budget-alerts-muted]) .budget-push-muted { display: none; }
 #accountPushNotificationsPanel [data-mail-older] { margin-top: 10px; }
 #settingsWorkspaceSection #accountPushNotificationsPanel [data-push-resend] { margin-top: 12px; }
 @container (max-width: 420px) {
-    #settingsWorkspaceSection #accountPushNotificationsPanel [data-push-resend] { width: 100%; }
+    #settingsWorkspaceSection #accountPushNotificationsPanel :is([data-push-resend], [data-mail-resend]) { width: 100%; }
 }
 #accountPushNotificationsPanel [data-mail-notice]:empty { display: none; }
 @container (max-width: 550px) {
-    #summaryEmailPushHistory .mail-history-filters select { text-overflow: ellipsis; }
+    .mail-history-filters select { text-overflow: ellipsis; }
     #accountPushNotificationsPanel .summary-email-actions { flex: 1 1 100%; }
     #accountPushNotificationsPanel .summary-email-phone { scroll-margin-block: 116px 96px; }
     #settingsWorkspaceSection #accountPushNotificationsPanel .summary-email-actions button { flex: 1 1 auto; }
@@ -1267,9 +1267,9 @@ html:not([data-budget-alerts-muted]) .budget-push-muted { display: none; }
     .mail-history-entry summary svg { grid-row: 1; }
 }
 @container (max-width: 420px) {
-    #accountPushNotificationsPanel #summaryEmailPushHistory .mail-history-filters select { flex-basis: 100%; }
+    #accountPushNotificationsPanel .mail-history-filters select { flex-basis: 100%; }
     #settingsWorkspaceSection #accountPushNotificationsPanel .summary-email-actions button { flex-basis: 100%; }
-    #settingsWorkspaceSection #accountPushNotificationsPanel .summary-email-phone .summary-email-actions button {
+    #settingsWorkspaceSection #accountPushNotificationsPanel :is(.summary-email-phone, .phone-failure-email) .summary-email-actions button {
         flex: 1 1 135px;
         padding-inline: 8px;
         min-width: 0;

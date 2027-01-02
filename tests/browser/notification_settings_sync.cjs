@@ -33,6 +33,7 @@ const base = process.argv[2];
                 return route.fulfill({json:{success:true}});
             }
             if (pathname === "/account/notifications/summary-failure-email/history" && req.method() === "GET") return route.continue();
+            if (pathname === "/account/notifications/summary-phone-failure-email/history" && req.method() === "GET") return route.continue();
             if (pathname === "/account/notifications/summary-failure-email/push-history" && req.method() === "GET") return route.continue();
             if (pathname === "/account/notifications/summary-failure-email/test-push" && req.method() === "POST") {
                 assert.deepEqual(req.postDataJSON(), {});
@@ -199,6 +200,10 @@ const base = process.argv[2];
         assert.equal(await option(phone, "summary_email_failure_push").isChecked(), false);
         const followup = "summary_phone_failure_email";
         assert.equal(await option(phone, followup).isChecked(), false);
+        const followupHistory = phone.locator("#phoneFailureEmailHistory");
+        const followupToggle = phone.getByRole("button", {name:"Email history for failed phone alerts"});
+        await followupToggle.click();
+        await followupHistory.getByText(/No emails recorded/).waitFor();
         const testFollowup = phone.getByRole("button", {name:"Send test email for failed phone alerts"});
         await testFollowup.evaluate(button => { button.click(); button.click(); });
         const sentFollowup = phone.locator("[data-phone-failure-test-result]");
@@ -213,6 +218,16 @@ const base = process.argv[2];
         assert.equal(await phone.locator("[data-phone-failure-test]").isDisabled(), true);
         assert.equal(await option(phone, followup).isChecked(), false);
         await sentFollowup.locator("summary").click();
+        await followupHistory.locator("[data-mail-result]").filter({hasText:"Accepted"}).waitFor();
+        await followupHistory.locator("summary").click();
+        assert.equal(await followupHistory.locator("[data-mail-kind]").textContent(), "Test email");
+        assert.equal(await followupHistory.locator("[data-mail-subject]").textContent(), followupSample.subject);
+        assert.equal(await followupHistory.locator("[data-mail-body]").textContent(), followupSample.body);
+        assert.equal(await followupHistory.locator("[data-mail-resend]").count(), 0);
+        await followupHistory.locator("[data-mail-status]").selectOption("failed");
+        await followupHistory.getByText("No emails match these filters.").waitFor();
+        await followupToggle.click();
+        await followupHistory.waitFor({state:"hidden"});
         await option(phone, followup).check();
         await phone.locator("[data-phone-failure-status]").filter({hasText:"Saved."}).waitFor();
         await phone.locator("[data-phone-failure-hint]").filter({hasText:"Turn on email alerts"}).waitFor();
@@ -269,6 +284,25 @@ const base = process.argv[2];
         assert.match(await phone.locator("#emailPushRetryPreview").innerText(), /15 minutes before each retry/);
         assert.equal(await retryMinutes(phone).inputValue(), "30");
         assert.ok(await phone.locator(".email-push-retries").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+        const followupCount = page => page.locator("[data-phone-failure-email-retry-count]");
+        const followupWait = page => page.locator("[data-phone-failure-email-retry-minutes]");
+        assert.equal(await followupCount(phone).inputValue(), "0");
+        assert.equal(await followupWait(phone).isDisabled(), true);
+        await followupCount(phone).selectOption("5");
+        await saved(phone);
+        await phone.locator("[data-phone-failure-retry-status]").filter({hasText:"Saved."}).waitFor();
+        assert.match(await phone.locator("#phoneFailureEmailRetryPreview").innerText(),
+            /5 min, then 15 min, then 1 hr, then 2 hr, then 4 hr/);
+        await refresh(desktop);
+        await desktop.waitForFunction(() => document.querySelector("[data-phone-failure-email-retry-count]").value === "5");
+        await followupWait(desktop).selectOption("10");
+        await saved(desktop);
+        await refresh(phone);
+        await phone.waitForFunction(() => document.querySelector("[data-phone-failure-email-retry-minutes]").value === "10");
+        assert.match(await phone.locator("#phoneFailureEmailRetryPreview").innerText(), /10 minutes before each retry/);
+        assert.equal(await retryMinutes(phone).inputValue(), "30");
+        assert.equal(await pushMinutes(phone).inputValue(), "15");
+        assert.ok(await phone.locator(".phone-failure-email-retries").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
         assert.equal(await desktop.locator(".alerts-on").isVisible(), true);
         assert.equal(await desktop.locator(".alerts-off").isVisible(), false);
         for (const page of [desktop, phone]) {
@@ -365,6 +399,8 @@ const base = process.argv[2];
             {summary_email_failure_push_retry:{count:0,minutes:"increasing"}},
             {summary_email_failure_push_retry:{count:4,minutes:"increasing"}},
             {summary_email_failure_push_retry:{count:4,minutes:15}},
+            {summary_phone_failure_email_retry:{count:5,minutes:"increasing"}},
+            {summary_phone_failure_email_retry:{count:5,minutes:10}},
             {preferences: {recipe_import_complete: false}}, {preferences: {shopping_list_updated: false}},
             {enabled: false}, {enabled: true},
         ]);

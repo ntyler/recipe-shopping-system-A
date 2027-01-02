@@ -1,0 +1,81 @@
+const {chromium}=require(process.env.AI_PANTRY_BROWSER_GATE || './queued_playwright.cjs')(process.argv[1]);
+const assert=require("node:assert/strict"),fs=require("node:fs");
+const origin=process.argv[2],cookie=JSON.parse(fs.readFileSync(0,"utf8"));
+(async()=>{
+    const browser=await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
+    const context=await browser.newContext({viewport:{width:1440,height:960},reducedMotion:"reduce",timezoneId:"America/Indiana/Indianapolis"});
+    const page=await context.newPage(),errors=[];
+    page.setDefaultTimeout(19000);
+    page.on("pageerror",e=>errors.push(e.message));
+    page.on("console",m=>{if(["warning","error"].includes(m.type()))errors.push(m.text()+" "+m.location().url);});
+    await context.addCookies([{...cookie,url:origin}]);
+    await context.route("**/*",route=>{
+        const {origin:site,pathname}=new URL(route.request().url());
+        if(site!==origin || pathname==="/static/js/firebase-auth.js")return route.fulfill({contentType:"text/javascript",body:""});
+        if(pathname==="/api/device-status")return route.fulfill({json:{ok:true}});
+        return route.continue();
+    });
+    const shot=async name=>{
+        if(process.env.RECIPE_SCREENSHOTS)await page.screenshot({animations:"disabled",path:process.env.RECIPE_SCREENSHOTS+"/monitor-"+name+".png"});
+    };
+    const btn=(s,name)=>s.getByRole("button",{name,exact:true});
+    const main=page.locator("[data-menus]"),panel=page.locator(".mm-panel[open]");
+    const linked=page.locator("[data-linked-library]");
+    const row=scope=>scope.locator(".ml-card").filter({hasText:"Harbor Kitchen"});
+    const check=async root=>{
+        assert.ok((await page.title()).length);
+        assert.equal(await page.locator("vite-error-overlay,.werkzeug-debugger").count(),0);
+        assert.ok(await root.evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+    };
+    try{
+        await page.goto(origin+"/menus",{timeout:95000});
+        await row(main).locator(".ml-more").click();
+        await btn(main,"Monitor website").click();
+        await panel.getByLabel("Public menu link").waitFor();
+        assert.equal(await panel.getByLabel("Check frequency").inputValue(),"weekly");
+        await shot("settings");
+        await btn(panel,"Save & check now").click();
+        await panel.getByText("6 selected",{exact:false}).waitFor();
+        assert.equal(await panel.locator(".mm-row").count(),6);
+        await check(panel);
+        await btn(panel,"Prices · 2").click();
+        await btn(panel,"Service hours · 1").click();
+        await shot("review");
+        page.once("dialog",d=>d.accept());
+        await btn(panel,"Close monitoring").click();
+        await row(main).getByText("6 changes").waitFor();
+        await page.locator("#notificationBell").click();
+        const notice=page.locator('[data-kind="menu"]:visible').filter({hasText:"Harbor Kitchen"}).first();
+        await notice.waitFor();
+        await shot("bell");
+        await notice.locator("a").click();
+        await panel.getByText("6 selected",{exact:false}).waitFor();
+        await btn(panel,"History").click();
+        await panel.getByText("Price history").waitFor();
+        await shot("history");
+        await btn(panel,"Close monitoring").click();
+        await page.goto(origin+"/cookbooks#cookbooksCard/supper/linked",{timeout:95000});
+        await row(linked).getByText("6 changes").waitFor();
+        await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
+        await shot("linked");
+        await page.setViewportSize({width:390,height:844});
+        await row(linked).getByText("6 changes").click();
+        await btn(panel,"Prices · 2").click();
+        await btn(panel,"Service hours · 1").click();
+        await check(panel);
+        assert.ok(await panel.locator("section").evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+        await shot("mobile");
+        await btn(panel,"Apply selected (3)").click();
+        await btn(panel,"Confirm update").click();
+        await btn(panel,"Review schedule").click();
+        const schedule=page.locator(".smart-review[open]");
+        await schedule.getByText("Website",{exact:true}).waitFor();
+        await shot("schedule");
+        assert.equal(await schedule.getByLabel("Ends").first().inputValue(),"16:00");
+        console.log(JSON.stringify({errors}));
+    }catch(e){
+        await shot("failure");
+        if(process.env.RECIPE_SCREENSHOTS)fs.writeFileSync(process.env.RECIPE_SCREENSHOTS+"/monitor-error.txt",e.stack+"\n"+JSON.stringify(errors));
+        throw Error(e.stack+"\n"+JSON.stringify(errors));
+    }finally{await browser.close();}
+})();

@@ -70,6 +70,7 @@ def test_signed_out_index_renders_only_standalone_public_auth_page(monkeypatch, 
 
     for authenticated_shell_marker in (
         "data-app-layout",
+        "data-add-account",
         "data-app-sidebar",
         "data-app-header",
         "data-app-global-search",
@@ -465,6 +466,8 @@ def test_signed_in_and_guest_sessions_keep_the_normal_application_shell(monkeypa
     assert signed_in_html.count("data-app-layout") == 1
     assert signed_in_html.count("data-app-sidebar>") == 1
     assert signed_in_html.count("data-app-header>") == 1
+    assert signed_in_html.count('aria-controls="addAccountDialog"') == 2
+    assert signed_in_html.count('id="addAccountDialog"') == 1
     assert "data-public-auth-page" not in signed_in_html
     assert 'static/js/app.js' in signed_in_html
     assert 'static/js/public-auth.js' not in signed_in_html
@@ -476,6 +479,7 @@ def test_signed_in_and_guest_sessions_keep_the_normal_application_shell(monkeypa
     assert guest_html.count("data-app-layout") == 1
     assert guest_html.count("data-app-sidebar>") == 1
     assert guest_html.count("data-app-header>") == 1
+    assert "data-add-account" not in guest_html
     assert "data-public-auth-page" not in guest_html
     assert 'static/js/app.js' in guest_html
     assert 'static/js/public-auth.js' not in guest_html

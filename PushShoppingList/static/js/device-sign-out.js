@@ -8,6 +8,7 @@
     const authRequests = new AbortController();
     let pending = false;
     let leaving = false;
+    let openRegistration = false;
     let screen;
 
     function storedState() {
@@ -78,7 +79,8 @@
         protect();
         clearPostSignOutClientState();
         if ("scrollRestoration" in history) history.scrollRestoration = "manual";
-        window.location.replace("/");
+        // Only the tab that requested a new account should open registration.
+        window.location.replace(openRegistration ? "/?auth=create" : "/");
     }
 
     async function start() {
@@ -128,8 +130,17 @@
     }
 
     window.shoppingDeviceSignOut = { blocked, start, loginCompleted, signal: authRequests.signal };
+    document.addEventListener("click", (event) => {
+        if (event.target.closest("[data-add-account]")) {
+            document.getElementById("addAccountDialog").showModal();
+        }
+    });
     document.addEventListener("submit", (event) => {
-        if (!event.target.closest("[data-firebase-sign-out-form]")) return;
+        if (event.target.matches("[data-add-account-form]")) {
+            const choice = event.submitter?.value;
+            if (choice !== "create" && choice !== "sign-in") return;
+            openRegistration = choice === "create";
+        } else if (!event.target.closest("[data-firebase-sign-out-form]")) return;
         event.preventDefault();
         start();
     });

@@ -64,7 +64,11 @@ data-user-id="{{ current_user.user_id }}" data-viewer-user-id="{{ current_user.u
         <section class="ph-spending" aria-label="Spending overview" hidden></section>
         <div class="ph-notice" role="status">Loading purchases…</div>
         <div class="ph-panes" hidden>
-            <nav class="ph-trips" aria-label="Shopping trips and receipts"></nav>
+            <nav class="ph-trips" aria-label="Shopping trips and receipts">
+                <a class="ph-create-card" href="{{ url_for('main_bp.pantry_page', _anchor='aiPantryUploadReceipt') }}">
+                    {{ shell.svg_icon('plus') }} Add Purchase
+                </a>
+            </nav>
             <section class="ph-detail" aria-label="Purchase details">
                 <button type="button" class="shop-link ph-return" data-ph="trips">{{ shell.svg_icon('chevron-right') }} <span>All purchases</span></button>
                 <div class="ph-list"></div>

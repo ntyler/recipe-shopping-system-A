@@ -961,11 +961,16 @@
             shared.textContent=check.shared;
             detail.append(shared);
         }
+        if (check.model?.conflict) {
+            const warning=document.createElement('p');
+            warning.textContent=check.model.conflict;
+            detail.append(warning);
+        }
         if (check.model && check.reason!==check.model.reason) {
             const raw=document.createElement('details');
             const summary=document.createElement('summary');
             const label={verified:'match',difference:'difference',unsure:'unsure'}[check.model.kind];
-            summary.textContent='Original AI response · '+label;
+            summary.textContent=(check.model.conflict?'Unverified AI response':'Original AI response')+' · '+label;
             raw.append(summary,document.createTextNode(check.model.reason));
             detail.append(raw);
         }

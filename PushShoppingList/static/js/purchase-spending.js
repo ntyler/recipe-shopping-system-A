@@ -225,14 +225,43 @@ window.PurchaseSpending = function PurchaseSpending({root,esc,icon,storeMark,loc
         if (monthFilter) month=monthFilter;
         draw();
     }
-    function focusItem(purchase,id,matchesProduct) {
+    function highlightRows(current,matches,marker) {
+        for (const match of matches) {
+            match.closest('details').open=true;
+            match.classList.add(marker);
+        }
+        current.setAttribute('aria-current','true');
+        if (matches.length>1) {
+            const label=document.createElement('span');
+            label.className='sp-match-count';
+            label.textContent=matches.length+(marker==='sp-store-match'?' matching purchases':' matches');
+            current.closest('.sp-panel').querySelector('h3').append(label);
+        }
+    }
+    function scrollMatches(current,matches) {
+        if (matches.length<2) return;
+        // Fit the group below the pinned heading, or center the clicked row in a long list.
+        const panel=current.closest('.sp-panel');
+        const top=panel.querySelector('h3').getBoundingClientRect().bottom;
+        const bottom=Math.min(panel.getBoundingClientRect().bottom,root.getBoundingClientRect().bottom);
+        const first=matches[0].getBoundingClientRect().top;
+        const last=matches.at(-1).getBoundingClientRect().bottom;
+        if (last-first>bottom-top) {
+            const row=current.getBoundingClientRect();
+            panel.scrollTop+=(row.top+row.bottom-top-bottom)/2;
+        } else if (last>bottom) panel.scrollTop+=Math.ceil(last-bottom);
+        else if (first<top) panel.scrollTop-=Math.ceil(top-first);
+    }
+    function focusItem(purchase,id,productLines) {
         for (const previous of root.querySelectorAll('.sp-breakdown [aria-current]')) {
             previous.removeAttribute('aria-current');
         }
-        for (const previous of root.querySelectorAll('.sp-category-match')) previous.classList.remove('sp-category-match');
-        root.querySelector('.sp-match-count')?.remove();
+        for (const previous of root.querySelectorAll('.sp-category-match,.sp-store-match'))
+            previous.classList.remove('sp-category-match','sp-store-match');
+        for (const label of root.querySelectorAll('.sp-match-count')) label.remove();
         // A trip can span stores or currencies. Only fall back for an unambiguous purchase.
-        const entries=data.rows.filter(r=>r.group===purchase);
+        const byPurchase=groupBy(data.rows,'group');
+        const entries=byPurchase.get(purchase)||[];
         const row=entries.length===1?entries[0]:entries.find(r=>r.items.some(line=>line.uid===id));
         if (!row) return false;
         if (currency!==row.currency || (month && month!==row.month) || (store && store!==row.storeKey)) {
@@ -245,40 +274,27 @@ window.PurchaseSpending = function PurchaseSpending({root,esc,icon,storeMark,loc
         const transaction=root.querySelector(`.sp-stores [data-store-key="${CSS.escape(row.storeKey)}"] ${group}`);
         const item=root.querySelector(`.sp-categories ${group}[data-line="${CSS.escape(id)}"]`);
         if (!transaction) return false;
-        transaction.closest('details').open=true;
-        transaction.setAttribute('aria-current','true');
-        // Match only itemized rows in the current spending view, across all included purchases.
-        const panel=root.querySelector('.sp-categories');
-        const matches=item?[...panel.querySelectorAll('[data-line]')].filter(el=>matchesProduct(el.dataset.line)):[];
-        for (const match of matches) {
-            match.closest('details').open=true;
-            match.classList.add('sp-category-match');
-        }
-        item?.setAttribute('aria-current','true');
-        if (matches.length>1) {
-            const label=document.createElement('span');
-            label.className='sp-match-count';
-            label.textContent=matches.length+' matches';
-            panel.querySelector('h3').append(label);
-        }
+        // Use the rendered purchase rows so filters apply and repeated items count only once.
+        const transactions=[...root.querySelectorAll('.sp-stores [data-id]')].filter(button=>{
+            const ids=productLines.get(button.dataset.id);
+            if (!ids) return false;
+            const rows=byPurchase.get(button.dataset.id);
+            if (rows.length===1) return true;
+            const key=button.closest('details').dataset.storeKey;
+            return rows.some(r=>r.storeKey===key && r.currency===currency && r.items.some(line=>ids.has(line.uid)));
+        });
+        const matches=item?[...root.querySelectorAll('.sp-categories [data-line]')].filter(el=>
+            productLines.get(el.dataset.id)?.has(el.dataset.line)):[];
+        highlightRows(transaction,transactions,'sp-store-match');
+        if (item) highlightRows(item,matches,'sp-category-match');
         // Each panel can scroll independently, including when stacked on narrow screens.
         transaction.closest('.sp-breakdown').scrollIntoView({block:'center',inline:'nearest'});
         item?.scrollIntoView({block:'nearest',inline:'nearest'});
         transaction.scrollIntoView({block:'nearest',inline:'nearest'});
-        if (matches.length>1) {
-            // Fit the group below the pinned heading when possible. Otherwise keep the clicked line visible.
-            const top=panel.querySelector('h3').getBoundingClientRect().bottom;
-            const bottom=Math.min(panel.getBoundingClientRect().bottom,root.getBoundingClientRect().bottom);
-            const first=matches[0].getBoundingClientRect().top;
-            const last=matches.at(-1).getBoundingClientRect().bottom;
-            if (last-first>bottom-top) {
-                const row=item.getBoundingClientRect();
-                panel.scrollTop+=(row.top+row.bottom-top-bottom)/2;
-            } else if (last>bottom) panel.scrollTop+=Math.ceil(last-bottom);
-            else if (first<top) panel.scrollTop-=Math.ceil(top-first);
-        }
+        scrollMatches(transaction,transactions);
+        scrollMatches(item,matches);
         (item || transaction).focus({preventScroll:true});
-        return {purchaseOnly:!item};
+        return {purchaseOnly:!item,purchases:transactions.length};
     }
     root.onchange=e=>{
         const field=e.target.dataset.sp;

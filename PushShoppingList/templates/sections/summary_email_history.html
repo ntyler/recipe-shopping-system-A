@@ -1,7 +1,8 @@
-{% set history_id = "summaryEmailPushHistory" if push_history else "summaryEmailHistory" %}
+{% set medium = "push" if push_history else "email" %}
+{% set context = " for failed phone alerts" if phone_failure_history else "" %}
 <section class="summary-mail-history" id="{{ history_id }}" aria-labelledby="{{ history_id }}Title" hidden>
     <div class="mail-history-tools">
-        <h4 id="{{ history_id }}Title">{{ "Push history" if push_history else "Email history" }}</h4>
+        <h4 id="{{ history_id }}Title">{{ "Push history" if push_history else "Email history" }}{{ context }}</h4>
         <button type="button" class="secondary" data-mail-refresh>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                  stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -16,13 +17,13 @@
     <p>Accepted means the mail server took the message. Delivery to your inbox isn’t confirmed.</p>
     {% endif %}
     <div class="mail-history-filters">
-        <select data-mail-source aria-label="Filter by {{ 'push' if push_history else 'email' }} type or summary">
+        <select data-mail-source aria-label="Filter by {{ medium }} type or summary{{ context }}">
             <option value="all">{{ "All pushes" if push_history else "All emails" }}</option>
             <option value="automatic">Automatic alerts</option>
             <option value="test">{{ "Test pushes" if push_history else "Test emails" }}</option>
             <optgroup label="Spending summaries" hidden></optgroup>
         </select>
-        <select data-mail-status aria-label="Filter by {{ 'push' if push_history else 'email' }} status">
+        <select data-mail-status aria-label="Filter by {{ medium }} status{{ context }}">
             <option value="all">All statuses</option>
             <option value="accepted">Accepted</option>
             <option value="failed">Failed</option>

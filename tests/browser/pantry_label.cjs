@@ -384,8 +384,11 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         await finishSpeech();
         assert.equal(additions.length,1);
         assert.equal(additions[0].postDataJSON().additions[0].name,'Sample Stock Mix');
-        // A numeric quantity uses the stamp from the original scan only once.
-        await say('Add 4 of these to my pantry');
+        // A quantity correction also keeps a shared date from the camera.
+        await say('Add 2 of these to my pantry');
+        await hear('Best by February 29, 2032 for all 2 packages');
+        await finishSpeech();
+        await say('Change the first one to four packages');
         await hear('Best by February 29, 2032 for all 4 packages');
         assert.equal(additions.length,1);
         await finishSpeech();
@@ -498,7 +501,10 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
             ['Best by next Friday','Best by March 26, 2032'],
             ['In a week','Expires March 29, 2032'],
             ['In 10 days','Expires April 1, 2032'],
-            ['One expires in two weeks and two expire on April 5','3 expire on April 5, 2032'],
+            ['One expires in two weeks and two expire on April 5','1 expires on April 5, 2032. 2 expire on April 5, 2032'],
+            ['Change the first one to tomorrow','1 expires on March 23, 2032. 2 expire on April 5, 2032'],
+            ['One best by April 4 and two use by April 7','1 best by April 4, 2032. 2 use by April 7, 2032'],
+            ['Change the 2nd date to April 2nd','1 best by April 4, 2032. 2 use by April 2, 2032'],
             ['March 14','Expires March 14, 2033'],
             ['Best by March twenty-second','Best by March 22, 2032'],
             ['Use by March 23rd','Use by March 23, 2032'],
@@ -533,15 +539,62 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         await finishSpeech();
         await say('Yes');
         assert.equal(additions.length,4);
+        // Keep both dates available when a misheard count caused a mismatch.
+        await say('Change the second one to 1 package');
+        await hear('2 expire on March 15, 2033. 1 expires on March 22, 2032');
+        assert.match(await speaking(),/add all 3/);
+        await finishSpeech();
         await say('Two expire on March 15th and one expires on March 22nd.');
         await hear('2 expire on March 15, 2033. 1 expires on March 22, 2032');
         await finishSpeech();
         await say('Two expire next Friday and one expires in two weeks.');
-        const breakdown = '2 expire on March 26, 2032. 1 expires on April 5, 2032';
+        const original = '2 expire on March 26, 2032. 1 expires on April 5, 2032';
+        await hear(original);
+        await finishSpeech();
+        await say('Change the third one to tomorrow');
+        await hear('Choose a date from 1 to 2');
+        assert((await speaking()).includes(original));
+        await finishSpeech();
+        await say('Change the second one to February 30th');
+        await hear('Nothing changed');
+        assert((await speaking()).includes(original));
+        await finishSpeech();
+        await say('Change the second one to next Saturday.');
+        const revisedDates = '2 expire on March 26, 2032. 1 expires on March 27, 2032';
+        await hear(revisedDates);
+        await finishSpeech();
+        for (const count of ['zero','1.5','99']) {
+            await say('Change the first one to '+count+' packages');
+            await hear('Nothing changed');
+            assert((await speaking()).includes(revisedDates));
+            await finishSpeech();
+        }
+        await say('Change the first one to three packages.');
+        const breakdown = '3 expire on March 26, 2032. 1 expires on March 27, 2032';
         await hear(breakdown);
+        assert.match(await speaking(),/add all 4/);
+        assert.equal(additions.length,4);
+        await finishSpeech();
+        // Matching dates still have separate positions during voice review.
+        await say('Change the first one to 2 packages that expire next Saturday.');
+        const sameDate = '2 expire on March 27, 2032. 1 expires on March 27, 2032';
+        await hear(sameDate);
+        assert.match(await speaking(),/add all 3/);
+        await finishSpeech();
+        for (const replacement of ['three packages that expire February 30th','zero packages that expire tomorrow']) {
+            await say('Change the first one to '+replacement);
+            await hear('Nothing changed');
+            assert((await speaking()).includes(sameDate));
+            await finishSpeech();
+        }
+        await say('Change the first one to three packages that expire next Friday.');
+        await hear(breakdown);
+        assert.match(await speaking(),/add all 4/);
+        assert.equal(additions.length,4);
         await finishSpeech();
         await say('Repeat that');
         await hear(breakdown);
+        assert.match(await speaking(),/add all 4/);
         await finishSpeech();
         await listening();
         await rules.getByRole('button',{name:'Save dates',exact:true}).waitFor();
@@ -553,7 +606,7 @@ const {cookie,image,labelPhoto,stampPhoto} = JSON.parse(fs.readFileSync(0,'utf8'
         assert.equal(additions.length,4);
         assert.equal(uploads.length,6);
         await say('Yes.');
-        await hear('Added 3 packages of Cold Brew to your pantry. '+breakdown+'.');
+        await hear('Added 4 packages of Cold Brew to your pantry. '+breakdown+'.');
         await page.clock.setFixedTime(new Date());
         assert.equal(additions.length,5);
         assert.equal(checks.length,3);

@@ -23,6 +23,7 @@ CUSTOMER_TOPICS = {
     "handoff": ("Shared shopping trips", "Messages, substitutions and purchases from your shopper."),
     "activity": ("Background tasks", "Show running jobs in the bell while they finish."),
     "imports": ("Imports", "When a recipe or menu import finishes or needs attention."),
+    "menu_updates": ("Menu monitoring", "Website changes and issues for menus you monitor."),
     "recipe_pdfs": ("Recipe PDFs", "When a shared recipe PDF is ready or needs attention."),
     "support_replies": ("Support replies", "When the support team replies to your ticket."),
     "ticket_status": ("Status changes", "When support changes the status or closes your ticket."),
@@ -361,6 +362,14 @@ def _events(payload, user):
         yield from _pdf_events(uid)
     if "imports" not in muted:
         yield from _import_events(uid)
+    if "menu_updates" not in muted:
+        from . import menu_monitor_service
+        read = None
+        for event in menu_monitor_service.events(uid):
+            if read is None:
+                read = _read_positions()
+            event["unread"] = event["id"] not in read
+            yield event, None, event["id"]
     staff = tickets.is_feedback_admin(user)
     for item in payload["feedback"]:
         if item["user"]["user_id"] == uid:

@@ -1,6 +1,6 @@
 const {chromium} = require(process.env.AI_PANTRY_BROWSER_GATE || './queued_playwright.cjs')(process.argv[1]);
 const assert = require("node:assert/strict");
-const {attemptId, ...cookie} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const {attemptId, emailId, ...cookie} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
 const base = process.argv[2];
 
 (async () => {
@@ -29,15 +29,17 @@ const base = process.argv[2];
         });
         await page.goto(base + "/#settingsNotificationsPanel");
         await page.locator("[data-notifications-bound]").waitFor();
-        await page.getByRole("button", {name:"Push history", exact:true}).click();
-        const pane = page.locator("#summaryEmailPushHistory");
+        const name = emailId ? "Email history for failed phone alerts" : "Push history";
+        await page.getByRole("button", {name, exact:true}).click();
+        const pane = page.locator(emailId ? "#phoneFailureEmailHistory" : "#summaryEmailPushHistory");
         const status = pane.locator("[data-mail-status]");
         const rows = pane.locator(".mail-history-entry");
         await status.selectOption("failed");
         await rows.first().locator("summary").click();
-        await pane.getByText(/Next push retry due/).waitFor();
+        await pane.getByText(emailId ? /SMTP 554/ : /Next push retry due/).waitFor();
         const message = await rows.first().locator("[data-mail-body]").textContent();
-        const button = pane.getByRole("button", {name:"Resend push", exact:true});
+        const button = pane.getByRole("button", {name:emailId ? "Resend email" : "Resend push", exact:true});
+        await button.waitFor();
         await button.evaluate(el => { el.click(); el.click(); });
         await pane.locator("[data-mail-feedback]").filter({hasText:"accepted the resend"}).waitFor();
         await pane.getByText(/Resend accepted/).waitFor();
@@ -48,8 +50,10 @@ const base = process.argv[2];
         await rows.first().locator("summary").click();
         assert.equal(await rows.first().locator("[data-mail-body]").textContent(), message);
         assert.equal(await rows.first().locator("[data-mail-result]").innerText(), "Accepted");
-        assert.equal(await pane.locator("[data-push-resend]:visible").count(), 0);
-        assert.deepEqual(posts, [["/account/notifications/summary-failure-email/push-history/resend", {attempt_id:attemptId}]]);
+        assert.equal(await pane.locator("[data-push-resend]:visible, [data-mail-resend]:visible").count(), 0);
+        assert.deepEqual(posts, [emailId
+            ? ["/account/notifications/summary-phone-failure-email/resend", {email_id:emailId}]
+            : ["/account/notifications/summary-failure-email/push-history/resend", {attempt_id:attemptId}]]);
         console.log(JSON.stringify({errors}));
     } finally {
         await browser.close();

@@ -52,7 +52,7 @@ def test_separate_approvals_preserve_purchase_snapshots_and_originals(rules_app,
     rid = start(inventory, monkeypatch)
     plan = compare(reopen(rules_app), 2)
     assert (plan["source"], plan["previous"], plan["skipped"], plan["new_count"]) == (rid, 3, 2, 2)
-    assert len(bucket.puts) == int(mode == "cloud")
+    assert len(bucket.puts) == (2 if mode == "cloud" else 0)
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"
         started = pantry.receipt_history_record(rid)["created_at"]
@@ -93,7 +93,7 @@ def test_separate_approvals_preserve_purchase_snapshots_and_originals(rules_app,
         else:
             assert [storage.read_original(row, n) for n in (1, 2, 3)] == [image(n) for n in (1, 2, 3)]
     assert len(bucket.data) == int(mode == "cloud")
-    assert len(bucket.puts) == (5 if mode == "cloud" else 0)
+    assert len(bucket.puts) == (6 if mode == "cloud" else 0)
 
 
 def test_remaining_photos_together_and_selection(rules_app, inventory, monkeypatch):
@@ -144,7 +144,7 @@ def test_cancel_expire_and_other_account_never_change_parent(rules_app, inventor
         storage.cleanup_due(pantry.load_receipt_history(), datetime.now(timezone.utc)+timedelta(hours=25))
         row, = pantry.receipt_history_for_view()
         assert row["receipt_id"] == rid and row["added_count"] == 3 and "continuation_review_id" not in row
-        assert storage.read_original(row) == image(1)
+        assert storage.read_original(row).startswith(b"%PDF-") and row["photo_pdf"]["frames"] == 1
     assert commit(inventory, draft).status_code == 400 and bucket.data == saved
 
 

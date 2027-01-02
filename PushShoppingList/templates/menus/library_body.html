@@ -26,6 +26,7 @@
     <div class="ml-line ml-sub">
         <strong role="status">{{ "Linked menus" if linked_library else "All menus" }}</strong>
         <button hidden type="button" data-clear>Clear filters</button>
+        <button hidden type="button" data-monitors="{{ request.args.get('monitor','') if not linked_library else '' }}" aria-haspopup="dialog">{{ icons.svg_icon("bell") }} Menu monitoring</button>
         <button type="button" data-detect aria-haspopup="dialog">{{ icons.svg_icon("clock") }} Detect schedules</button>
         <a class="ml-exports-link" href="{{ url_for('menu_bp.exported_pdfs_page') }}">{{ icons.svg_icon("document") }} Exported PDFs</a>
     </div>
@@ -89,6 +90,12 @@
             <label>Restaurant<select name="restaurant"></select></label>
             <label>Cookbook<select name="book"></select></label>
             <label>Source<select name="source"></select></label>
+            <label>Website monitoring<select name="monitoring">
+                <option value="">All menus</option><option value="updates">Updates available</option>
+                <option value="enabled">Monitoring enabled</option><option value="prices">Price changes</option>
+                <option value="hours">Service hours changed</option><option value="issues">Monitoring issues</option>
+                <option value="never">Never checked</option>
+            </select></label>
             <label>Menu status<select name="activity">
                 <option value="">All menus</option><option value="active">Active now</option>
                 <option value="scheduled">Scheduled</option><option value="recurring">Recurring</option>

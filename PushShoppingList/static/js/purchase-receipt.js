@@ -231,9 +231,11 @@ window.PurchaseReceipt = (() => {
                         paper.scrollTop=0;
                     }
                 }
+                const visible=pdf?matches.filter(match=>match.page===page):matches;
+                const target=visible.includes(row)?row:visible[0];
                 if (viewerLink) {
                     const link=new URL(viewerLink.href);
-                    if (row && (!pdf || row.page===page)) link.searchParams.set('line',row.item.uid);
+                    if (target) link.searchParams.set('line',target.item.uid);
                     else link.searchParams.delete('line');
                     if (page || row?.page) link.searchParams.set('page',page || row.page);
                     viewerLink.href=link.href;
@@ -244,13 +246,11 @@ window.PurchaseReceipt = (() => {
                 }
                 if (selection && !row) status.textContent=' · Line not found';
                 if (!row) return;
-                const visible=pdf?matches.filter(match=>match.page===page):matches;
                 if (group && matches.length>1) {
                     status.textContent=' · '+matches.length+' matches';
                     if (pdf && visible.length!==matches.length) status.textContent+=' ('+visible.length+' on this page)';
                 }
-                if (!visible.length) return;
-                const target=visible.includes(row)?row:visible[0];
+                if (!target) return;
                 if (group) onGroupMatch?.(target.item.uid,target.page);
                 if (!textOnly && !pdf) {
                     // Earlier photos contribute to the scroll offset of this line.

@@ -118,7 +118,7 @@
         form.elements.pending_hours.value = settings.pending_hours;
         find('[value="cloud"]').disabled = !cloudReady;
         find("[data-cloud-note]").textContent = cloudReady ?
-            "Receipt files are encrypted before upload to Cloudflare R2. Approved photo sets become one PDF. Uncertain overlaps stay on separate pages." :
+            "Receipt files are encrypted before upload to Cloudflare R2. Approved photos and screenshots become one PDF per receipt. Uncertain overlaps stay on separate pages." :
             "Unavailable until the server administrator connects a private R2 bucket.";
         dirty();
         bulk.replaceChildren();

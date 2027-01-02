@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 import browser_queue as queue
+import pytest_queue
 import run_queue
 
 
@@ -29,6 +30,17 @@ with queue.browser_slot():
     if sys.stdin.readline().strip() == "crash":
         os._exit(17)
 """
+
+
+@pytest.fixture
+def private_runs(tmp_path, monkeypatch):
+    # Simulate independent launches even inside the real outer pytest run.
+    directory = tmp_path / "pytest"
+    monkeypatch.setattr(run_queue, "queue_directory", lambda name: tmp_path / name)
+    monkeypatch.delenv(run_queue.PYTEST_OWNER_ENV, raising=False)
+    monkeypatch.delenv(run_queue.RUN_LIMIT_ENV, raising=False)
+    yield directory
+    assert not run_queue.queue_status(directory)
 
 
 @pytest.fixture
@@ -108,7 +120,9 @@ def test_larger_limit_does_not_bypass_existing_job(launch):
     release_second()
 
 
-def test_shared_runner_waits_before_startup_and_releases_after_timeout(tmp_path, monkeypatch, launch):
+def test_shared_runner_waits_before_startup_and_releases_after_timeout(
+    tmp_path, monkeypatch, launch, private_runs,
+):
     import test_ingredient_image_lightbox as runner
 
     # Exercise the standalone runner, outside a pytest case's shared reservation.
@@ -219,7 +233,7 @@ def test_server_thread_and_browser_share_one_case(tmp_path, monkeypatch, browser
     assert len(calls[0]) == 1 and calls[0][0]["state"] == "running"
 
 
-def test_direct_node_joins_python_queue_once(tmp_path, launch, monkeypatch):
+def test_direct_node_joins_python_queue_once(tmp_path, launch, monkeypatch, private_runs):
     node = shutil.which("node")
     if not node:
         pytest.skip("Node required")
@@ -232,6 +246,7 @@ def test_direct_node_joins_python_queue_once(tmp_path, launch, monkeypatch):
         f"import sys\nsys.path.insert(0, {str(tests)!r})\n"
         "import browser_queue as q\nfrom pathlib import Path\n"
         "q._queue_dir = lambda: Path(__file__).parent / 'queue'\n"
+        "q.run_queue.queue_directory = lambda name: Path(__file__).parent / 'pytest'\n"
         "sys.exit(q.main(sys.argv[1:]))\n"
     )
     scenario = folder / "example.cjs"
@@ -242,19 +257,34 @@ def test_direct_node_joins_python_queue_once(tmp_path, launch, monkeypatch):
     monkeypatch.setattr(queue, "_queue_dir", lambda: tmp_path / "queue")
     monkeypatch.setenv(queue.PARENT_ENV, "999999999")  # stale inherited marker
     monkeypatch.delenv(queue.LIMIT_ENV, raising=False)
-    first, release, _ = launch("pytest")
+    first, release, _ = launch("older-browser")
     first("started")
-    with subprocess.Popen([node, str(scenario), "node:fs"], stdin=subprocess.PIPE,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as child:
+
+    def wait_for_pair(directory):
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and child.poll() is None:
+            rows = run_queue.queue_status(directory)
+            if [row["state"] for row in rows] == ["running", "waiting"]:
+                return rows
+            time.sleep(0.05)
+        pytest.fail(f"Expected one running and one waiting in {directory}")
+
+    with ExitStack() as stack, ExitStack() as holder:
+        holder.enter_context(pytest_queue.pytest_slot("collecting"))
+        env = dict(os.environ, AI_PANTRY_PYTEST_OWNER="999999999")
+        child = stack.enter_context(subprocess.Popen(
+            [node, str(scenario), "node:fs"], stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+        ))
         try:
-            deadline = time.monotonic() + 30
-            while time.monotonic() < deadline and child.poll() is None:
-                rows = queue.queue_status()
-                if len(rows) == 2 and rows[1].get("state") == "waiting":
-                    break
-                time.sleep(0.05)
-            assert [r["state"] for r in rows] == ["running", "waiting"]
-            assert rows[1]["test"] == "example.cjs"
+            rows = wait_for_pair(private_runs)
+            assert [r["test"] for r in rows] == ["collecting", "Browser - example.cjs"]
+            assert len(queue.queue_status()) == 1
+            holder.close()
+            browser = wait_for_pair(queue._queue_dir())[1]
+            assert browser["test"] == "example.cjs"
+            assert browser["pid"] == rows[1]["pid"]
+            assert [r["state"] for r in pytest_queue.queue_status()] == ["running"]
         finally:
             release()
         out, err = child.communicate("input survives the wait", timeout=30)
@@ -263,7 +293,41 @@ def test_direct_node_joins_python_queue_once(tmp_path, launch, monkeypatch):
     assert not queue.queue_status()
 
 
-def test_one_off_command_returns_its_exit_code_and_cleans_up(tmp_path, monkeypatch):
+def _browser_child(tmp_path):
+    code = """
+from pathlib import Path
+import browser_queue as q, sys
+q.run_queue.queue_directory = lambda name: Path(sys.argv[1]) / name
+with q.browser_scenario("child"):
+    assert len(q.queue_status()) == 1
+    rows = q.run_queue.queue_status(Path(sys.argv[1]) / "pytest")
+    assert len(rows) == 1
+    print(rows[0]["test"])
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code, str(tmp_path)], cwd=Path(__file__).parent,
+        text=True, capture_output=True, timeout=20, check=True,
+    )
+    return result.stdout.strip()
+
+
+def test_browser_subprocess_reuses_active_controller(tmp_path, monkeypatch, private_runs):
+    monkeypatch.setenv(run_queue.PYTEST_OWNER_ENV, "previous")
+    with pytest_queue.pytest_slot("controller"):
+        assert _browser_child(tmp_path) == "controller"
+    assert os.environ[run_queue.PYTEST_OWNER_ENV] == "previous"
+
+
+def test_crashed_controller_cannot_lend_an_unlocked_ticket(tmp_path, monkeypatch, private_runs):
+    monkeypatch.setenv(run_queue.PYTEST_OWNER_ENV, "1234")
+    private_runs.mkdir()
+    abandoned = private_runs / "00000000000000000001-1.ticket"
+    abandoned.write_bytes(b'\x00{"pid":1234,"state":"running","test":"old"}')
+    assert _browser_child(tmp_path) == "Browser - child"
+    assert not queue.queue_status()
+
+
+def test_one_off_command_returns_its_exit_code_and_cleans_up(tmp_path, monkeypatch, private_runs):
     monkeypatch.setattr(queue, "_queue_dir", lambda: tmp_path)
     monkeypatch.setattr(queue, "_test_reservation", None)
     result = queue.run_browser_command(

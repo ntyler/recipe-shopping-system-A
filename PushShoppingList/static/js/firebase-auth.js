@@ -444,7 +444,8 @@ function setPushNotificationsStatus(message, type = "success", inline = false) {
     const email = document.querySelector("[data-summary-email-status]");
     const pushRetry = document.querySelector("[data-push-retry-status]");
     const phoneFailure = document.querySelector("[data-phone-failure-status]");
-    const status = inline === "phone-failure" ? phoneFailure :
+    const followupRetry = document.querySelector("[data-phone-failure-retry-status]");
+    const status = inline === "phone-failure-retry" ? followupRetry : inline === "phone-failure" ? phoneFailure :
         inline === "push-retry" ? pushRetry : inline === "email" ? email : inline ? reminder : general;
 
     if (!status) {
@@ -456,6 +457,7 @@ function setPushNotificationsStatus(message, type = "success", inline = false) {
     if (email) email.hidden = true;
     if (pushRetry) pushRetry.hidden = true;
     if (phoneFailure) phoneFailure.hidden = true;
+    if (followupRetry) followupRetry.hidden = true;
     status.textContent = message || "";
     status.classList.toggle("success", type === "success");
     status.classList.toggle("error", type === "error");
@@ -586,6 +588,7 @@ async function checkLocalSubscription(panel) {
 
 function alertRetrySettings(group, saved) {
     const push = group.dataset.retrySetting === "summary_email_failure_push_retry";
+    const followup = group.dataset.retrySetting === "summary_phone_failure_email_retry";
     const [count, interval] = group.querySelectorAll("select");
     if (saved) {
         count.value = count.dataset.saved = String(saved.count);
@@ -594,9 +597,10 @@ function alertRetrySettings(group, saved) {
     const retries = Number(count.value);
     interval.disabled = retries === 0;
     const preview = group.querySelector("p");
-    const condition = push ? "For temporary push failures, " : "If the alert email fails, ";
+    const condition = push ? "For temporary push failures, " : followup ? "If this email fails, " : "If the alert email fails, ";
     if (!retries) {
         preview.textContent = push ? "Send each phone alert once. You can still resend it from Push history."
+            : followup ? "Send once. You can still resend a failed email from Email history."
             : "Send each alert email once. You can still resend it from Email history.";
     } else if (interval.value === "increasing") {
         const waits = group.dataset.retrySteps.split(",").slice(0, retries)
@@ -872,7 +876,8 @@ async function saveNotificationSettings(panel, enabled = null, options = {}) {
     setPushNotificationsBusy(panel, true);
     const emailChanged = preferences.summary_failure_email !== undefined
         || preferences.summary_email_failure_push !== undefined || body.summary_failure_email_retry;
-    const inline = preferences.summary_phone_failure_email !== undefined ? "phone-failure" :
+    const inline = body.summary_phone_failure_email_retry ? "phone-failure-retry" :
+        preferences.summary_phone_failure_email !== undefined ? "phone-failure" :
         body.summary_email_failure_push_retry ? "push-retry" :
         emailChanged ? "email" : body.pantry_keep_reminder_hours !== undefined;
     if (inline) setPushNotificationsStatus("Saving…", "pending", inline);
@@ -1204,7 +1209,7 @@ function bindSummaryAlertTest(panel, {channel, buttonSelector, resultSelector, p
         } finally {
             button.removeAttribute("aria-busy");
             resetAfter(wait);
-            if (channel === "email") panel.dispatchEvent(new Event("summary-email:tested"));
+            if (!push) panel.dispatchEvent(new Event(channel === "email" ? "summary-email:tested" : "phone-failure-email:tested"));
         }
     });
 }

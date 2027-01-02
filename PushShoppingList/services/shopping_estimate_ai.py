@@ -109,7 +109,7 @@ def _candidate(row):
                 supported_yields=[list(k) for k in profile.measures] if profile else []), requirements
 
 
-def _request(batch, *, system=SYSTEM, action=ACTION, meter=None):
+def _request(batch, *, system=SYSTEM, action=ACTION, meter=None, response_format=None):
     access.enforce(access.current_policy(), ai=True)
     if access.ai_exhausted(openai_usage_dashboard_for_user({"user_id": active_user_id()})):
         raise access.PlanError("AI allowance exhausted.", 429)
@@ -117,7 +117,7 @@ def _request(batch, *, system=SYSTEM, action=ACTION, meter=None):
     payload, _, resolved = build_openai_chat_payload(
         model, action, [{"role": "system", "content": system},
                         {"role": "user", "content": json.dumps(batch)}],
-        response_format={"type": "json_object"}, temperature=0)
+        response_format=response_format or {"type": "json_object"}, temperature=0)
     client = get_openai_client().with_options(timeout=25, max_retries=0)
     metadata = {"row_count": len(batch)}
     if meter is not None:

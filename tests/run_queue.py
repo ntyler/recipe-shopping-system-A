@@ -1,4 +1,4 @@
-"""Cross-process FIFO tickets for independent local test queues."""
+"""Cross-process FIFO tickets for local test runs and browser scenarios."""
 
 from contextlib import contextmanager
 import errno
@@ -8,6 +8,10 @@ from pathlib import Path
 import sys
 import tempfile
 import time
+
+
+RUN_LIMIT_ENV = "AI_PANTRY_PYTEST_LIMIT"
+PYTEST_OWNER_ENV = "AI_PANTRY_PYTEST_OWNER"
 
 
 def queue_directory(name):
@@ -68,14 +72,18 @@ def _describe(owner, state, label):
     owner.flush()
 
 
-def queue_status(directory):
+def queue_status(directory, *, live_only=False):
     """Inspect the queue without reaping or modifying another run's tickets."""
     if not directory.exists():
         return []
     rows = []
     with _guard(directory):
         for ticket in sorted(directory.glob("*.ticket")):
-            with ticket.open("rb") as stream:
+            with ticket.open("r+b" if live_only else "rb") as stream:
+                # A crashed controller may have left a 'running' row on disk.
+                # Successful acquisition means no process still owns the slot.
+                if live_only and _try_lock(stream):
+                    continue
                 stream.seek(1)
                 data = stream.read()
             try:
@@ -84,6 +92,16 @@ def queue_status(directory):
                 row = {"state": "unknown"}
             rows.append({"ticket": int(ticket.stem.split("-")[0]), **row})
     return rows
+
+
+def run_slot(directory, *, kind, label):
+    """Use the existing pytest FIFO for all top-level test jobs."""
+    return reserve(directory, limit_env=RUN_LIMIT_ENV, kind=kind, label=label)
+
+
+def _poll_delay(ahead, capacity):
+    # Keep the next handoff fast. Jobs farther back need fewer lock/file probes.
+    return min(1.25, 0.25 * max(1, ahead - capacity + 1))
 
 
 @contextmanager
@@ -134,7 +152,7 @@ def reserve(directory, *, limit_env, kind, label):
                 print(f"{kind} queued ({len(ahead)} ahead, limit {capacity})",
                       file=sys.stderr, flush=True)
                 waiting = True
-            time.sleep(0.25)
+            time.sleep(_poll_delay(len(ahead), capacity))
         with _guard(directory):
             _describe(owner, "running", label)
         yield

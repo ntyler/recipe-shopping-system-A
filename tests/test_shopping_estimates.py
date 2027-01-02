@@ -16,6 +16,13 @@ from test_shopping_workspace import (shop, packages, kitchen, studio, wheat_reci
 ENDPOINT = '/api/shopping/estimates?viewer_user_id=user-a'
 
 
+def verification(data, verdict="match", reason="The units agree.", issue=None):
+    comp = data.get("comparison", {})
+    return dict(id=data["id"], expected=comp.get("expected", ""), unit=comp.get("unit", ""),
+                verdict=verdict, issue=issue or {"match": "equivalent", "difference": "quantity",
+                                                "unsure": "uncertain"}[verdict], reason=reason)
+
+
 def confirm(batch):
     return [dict(id=row["id"], parts=[dict(id=p["id"], unit=p["unit_evidence"], form="minced" if p["evidence"] else "")
                                       for p in row["parts"]]) for row in batch]
@@ -231,9 +238,10 @@ def test_entire_quantity_review_browser(shop, staged, monkeypatch):
         calls.append(batch)
         meter.start(batch, "mock")
         meter.record(dict(totalTokens=321, billableCostUsd=0.005))
-        return [dict(id=p["id"], verdict="difference" if p["ingredient"]=="Milk" else "match",
-                     reason="Manual total exceeds two cups." if p["ingredient"]=="Milk" else "Matches the recipe.")
-                for p in batch]
+        differences = {"Milk": "Manual total exceeds two cups.",
+                       "Butter": "The combined amount is short of the requested total."}
+        return [verification(p, "difference", differences[p["ingredient"]])
+                if p["ingredient"] in differences else verification(p) for p in batch]
     monkeypatch.setattr(ai, "_request", respond)
     cookie = shop.client.get_cookie(shop.app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).parent / "browser" / "shopping_workspace.cjs"
@@ -269,7 +277,7 @@ def test_shopping_estimates_browser(shop, staged, monkeypatch):
     def respond(batch, **options):
         if options.get("action") == deep.ACTION:
             if options.get("system") != deep.SYSTEM:
-                return [dict(id=part["id"], verdict="unsure", reason="Check the amounts.") for part in batch]
+                return [verification(part, "unsure", "Check the amounts.") for part in batch]
             return [dict(id=part["id"], skip="ambiguous") for part in batch]
         return quick(batch)
     monkeypatch.setattr(ai, "_request", respond)
@@ -1168,7 +1176,7 @@ def test_review_confidence_browser(shop, staged, monkeypatch):
         plans._save(doc)
     def reply(batch,**kwargs):
         if kwargs.get("system") != deep.SYSTEM:
-            return [dict(id=p["id"], verdict="match", reason="The shopping total is consistent.") for p in batch]
+            return [verification(p, reason="The shopping total is consistent.") for p in batch]
         assert {r["ingredient"] for r in batch} == {"Lemon","Flour"}
         return [deep_reply(r, ["1.1"] if r["ingredient"]=="Flour" else ["2"]) for r in batch]
     monkeypatch.setattr(ai,"_request",reply)

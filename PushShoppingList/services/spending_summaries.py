@@ -233,7 +233,7 @@ def _send_email_failure_pushes(app, uid, now):
             app.logger.warning("Could not send the phone alert for a failed summary email.")
 
 
-def _send_phone_failure_emails(app, uid):
+def _send_phone_failure_emails(app, uid, now):
     from . import email_service
 
     for failure in custom_push_history.pending_phone_failure_emails(uid):
@@ -242,10 +242,15 @@ def _send_phone_failure_emails(app, uid):
             continue
         user, entry = reserved
         when = datetime.fromisoformat(failure["completed_at"]).astimezone(zone(entry["schedule"]["timezone"]))
-        status = email_service.send_phone_failure_email(user, failure, when.strftime("%b %d, %Y at %I:%M %p %Z"))
-        custom_push_history.finish_phone_failure_email(uid, failure["id"], status)
-        if status != "accepted":
+        result = email_service.send_phone_failure_email(
+            user, failure, when.strftime("%b %d, %Y at %I:%M %p %Z"), now=now)
+        if not result["ok"]:
             app.logger.warning("Could not confirm the email about a failed spending summary phone alert.")
+
+    for item in custom_push_history.due_phone_failure_email_retries(uid, now):
+        row = accounts.reserve_phone_failure_email_retry(uid, item)
+        if row and not email_service.retry_phone_failure_email(uid, item, row, now)["ok"]:
+            app.logger.warning("Could not confirm a retry of the failed phone alert email.")
 
 
 def run_due(app, now):
@@ -269,7 +274,7 @@ def run_due(app, now):
                     if accounts.summary_email_failure_push_enabled(user):
                         _send_email_failure_pushes(app, user["user_id"], now)
                     if accounts.summary_phone_failure_email_enabled(user):
-                        _send_phone_failure_emails(app, user["user_id"])
+                        _send_phone_failure_emails(app, user["user_id"], now)
             except WorkspaceLockTimeout:
                 # A manual send or another monitor is processing this account’s mail.
                 continue

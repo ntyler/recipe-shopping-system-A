@@ -14,9 +14,10 @@
         --shop-accent:#28f1a3;
         --shop-warning:#ffbf46;
     }
-    /* Use the same panel tones across the desktop and mobile navigation. */
+    /* Use the same panel tones across navigation, search and their detail views. */
     :is(.app-topbar,.app-header-search,.app-sidebar,.app-mobile-nav-drawer,.app-mobile-bottom-nav,
-        .notice-popover,.app-page-workspace-notifications,:where(#noticePreferences),.shop-location-dialog,.pp-picker,.eh-panel) {
+        .notice-popover,.app-page-workspace-notifications,:where(#noticePreferences),.shop-location-dialog,.pp-picker,.eh-panel,
+        .global-search-results-page,.recipe-preview-page) {
         --nav-control:color-mix(in srgb,var(--app-text) 5%,var(--shop-panel));
         --nav-hover:color-mix(in srgb,var(--app-text) 10%,var(--shop-panel));
         --nav-selected:color-mix(in srgb,var(--app-primary) 13%,var(--shop-panel));

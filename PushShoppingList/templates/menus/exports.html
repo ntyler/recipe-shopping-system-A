@@ -50,12 +50,25 @@
     <div class="ml-line ml-sub">
         <strong role="status"></strong>
         <button hidden type="button" data-clear>Clear filters</button>
-        <button hidden type="button" data-undo-rename aria-haspopup="dialog">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M9 4 4 9l5 5M4 9h10a6 6 0 0 1 0 12h-3"/>
-            </svg>
-            Undo last bulk rename
-        </button>
+        <div class="ml-name-actions">
+            {% for action in ["undo", "redo"] %}
+            <button hidden type="button" data-rename-history="{{ action }}" aria-haspopup="dialog"
+                    aria-label="{{ action|capitalize }} last bulk rename">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M9 4 4 9l5 5M4 9h10a6 6 0 0 1 0 12h-3"/>
+                </svg>
+                <span>{{ action|capitalize }}<span class="ml-history-long"> last bulk rename</span></span>
+            </button>
+            {% endfor %}
+            {% if rename_history_url %}
+            <button type="button" data-rename-log="{{ rename_history_url }}" aria-haspopup="dialog" disabled>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 4v6h6M3.7 9a9 9 0 1 1 .7 8M12 7v5l3 2"/>
+                </svg>
+                Rename history
+            </button>
+            {% endif %}
+        </div>
     </div>
     <div class="ml-books menu-stream" aria-busy="true"></div>
     <div class="ml-message" role="status"><p>Loading exported PDFs…</p><button type="button" hidden>Try again</button></div>
@@ -112,19 +125,25 @@
             </div>
         </form>
     </dialog>
-    <dialog data-dialog="undo-rename" aria-labelledby="undoRenameTitle" aria-describedby="undoRenameNote">
+    <dialog data-dialog="rename-history" aria-labelledby="renameHistoryTitle" aria-describedby="renameHistoryNote">
         <div class="ml-line">
-            <h3 id="undoRenameTitle">Undo last bulk rename</h3>
+            <h3 id="renameHistoryTitle"></h3>
             <button type="button" data-close aria-label="Close">{{ icons.svg_icon("x") }}</button>
         </div>
-        <p id="undoRenameNote"></p>
-        <div class="ml-rename-preview">
-            <ol data-undo-order aria-label="Current and previous PDF names"></ol>
+        <p id="renameHistoryNote"></p>
+        <div data-rename-timeline hidden>
+            <p role="status"></p>
+            <div data-rename-batches></div>
         </div>
-        <p role="alert" hidden></p>
-        <div class="ml-links">
-            <button type="button" data-close>Cancel</button>
-            <button type="button" data-restore-names class="ml-main">Restore names</button>
+        <div data-rename-review>
+            <div class="ml-rename-preview">
+                <ol data-rename-changes aria-label="Current and proposed PDF names"></ol>
+            </div>
+            <p role="alert" hidden></p>
+            <div class="ml-links">
+                <button type="button" data-rename-back>Cancel</button>
+                <button type="button" data-restore-names class="ml-main"></button>
+            </div>
         </div>
     </dialog>
     <dialog data-dialog="merge-pdfs" aria-labelledby="mergePdfsTitle" aria-describedby="mergePdfsNote">

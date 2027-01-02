@@ -11,6 +11,8 @@ RETRY_MINUTES = (5, 10, 15, 30, 60, 120)
 DEFAULT_EMAIL_RETRY = {"count": 3, "minutes": "increasing"}
 # Keep the existing 5 and 15 minute waits for phone alerts about failed emails.
 DEFAULT_EMAIL_PUSH_RETRY = {"count": 2, "minutes": "increasing"}
+# Existing accounts send the final email once until they opt into retries.
+DEFAULT_PHONE_FAILURE_EMAIL_RETRY = {"count": 0, "minutes": "increasing"}
 EMAIL_RETRY_STEPS = (5, 15, 60, 120, 240)
 STALE = "This summary changed on another device. Reopen it before saving."
 STALE_TEST = "This summary changed on another device. Reopen it before sending a test."
@@ -61,6 +63,11 @@ def email_retry(user):
 def email_push_retry(user):
     policy = user.get("summary_email_failure_push_retry")
     return policy.copy() if valid_email_retry(policy) else DEFAULT_EMAIL_PUSH_RETRY.copy()
+
+
+def phone_failure_email_retry(user):
+    policy = user.get("summary_phone_failure_email_retry")
+    return policy.copy() if valid_email_retry(policy) else DEFAULT_PHONE_FAILURE_EMAIL_RETRY.copy()
 
 
 def email_retry_delays(policy):

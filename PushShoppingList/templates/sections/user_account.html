@@ -175,6 +175,7 @@
             </span>
         </div>
     {% elif current_user and not account_action_token %}
+    <div class="app-profile-accounts">
         <div class="user-account-profile">
             <div class="user-account-avatar-wrap">
                 {% if current_user.avatar_path %}
@@ -461,6 +462,9 @@
                 </details>
             </div>
         </div>
+
+        {% if not is_guest_demo|default(false) %}{{ shell.add_account_card() }}{% endif %}
+    </div>
 
         <div class="app-profile-overview" aria-label="Profile overview">
             {% set profile_usage = openai_usage_dashboard|default({}) %}
@@ -878,28 +882,29 @@
                         </details>
                     </div>
                     {% endmacro %}
-                    <div class="summary-email-actions">
-                        {{ test_email_button() }}
-                        <button type="button" class="secondary" data-mail-toggle
-                                aria-expanded="false" aria-controls="summaryEmailHistory">
+                    {% macro history_button(key, history_id, label, context="") %}
+                        <button type="button" class="secondary" data-alert-history-toggle data-{{ key }}-toggle
+                                aria-expanded="false" aria-controls="{{ history_id }}">
                             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                  stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                 <path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5M12 7v5l3 2"></path>
                             </svg>
-                            Email history
+                            {{ label }}{% if context %}<span class="sr-only"> {{ context }}</span>{% endif %}
                         </button>
+                    {% endmacro %}
+                    <div class="summary-email-actions">
+                        {{ test_email_button() }}
+                        {{ history_button("mail", "summaryEmailHistory", "Email history") }}
                     </div>
-                    {% macro alert_retry_controls(setting, push=false) %}
+                    {% macro alert_retry_controls(setting, prefix, control_id, title, status="") %}
                     {% set retry = current_user[setting] %}
-                    {% set prefix = "email-push" if push else "email" %}
-                    {% set control_id = "emailPushRetry" if push else "emailRetry" %}
                     <fieldset class="alert-retries {{ prefix }}-retries" data-retry-setting="{{ setting }}"
                               aria-labelledby="{{ control_id }}Heading" aria-describedby="{{ control_id }}Preview"
                               data-retry-steps="{{ current_user.summary_email_retry_steps | join(',') }}">
                         <div>
-                            <h4 id="{{ control_id }}Heading">Automatic {{ "push" if push else "email" }} retries</h4>
+                            <h4 id="{{ control_id }}Heading">{{ title }}</h4>
                             <p id="{{ control_id }}Preview" aria-live="polite"></p>
-                            {% if push %}<span data-push-retry-status role="status" hidden></span>{% endif %}
+                            {% if status %}<span data-{{ status }}-retry-status role="status" hidden></span>{% endif %}
                         </div>
                         <label>Retries
                             <select data-{{ prefix }}-retry-count data-saved="{{ retry.count }}">
@@ -922,7 +927,7 @@
                         </label>
                     </fieldset>
                     {% endmacro %}
-                    {{ alert_retry_controls("summary_failure_email_retry") }}
+                    {{ alert_retry_controls("summary_failure_email_retry", "email", "emailRetry", "Automatic email retries") }}
                     <div class="summary-email-phone">
                         <div>
                             <label>
@@ -944,14 +949,7 @@
                                 </svg>
                                 <span>Send test push</span>
                             </button>
-                            <button type="button" class="secondary" data-mail-push-toggle
-                                    aria-expanded="false" aria-controls="summaryEmailPushHistory">
-                                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                     stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                    <path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5M12 7v5l3 2"></path>
-                                </svg>
-                                Push history
-                            </button>
+                            {{ history_button("mail-push", "summaryEmailPushHistory", "Push history") }}
                             <button type="button" class="secondary" data-email-phone-setup aria-controls="phonePushSetup">
                                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                      stroke-width="2" stroke-linecap="round" aria-hidden="true">
@@ -961,7 +959,8 @@
                             </button>
                         </div>
                     </div>
-                    {{ alert_retry_controls("summary_email_failure_push_retry", push=true) }}
+                    {{ alert_retry_controls("summary_email_failure_push_retry", "email-push", "emailPushRetry",
+                                            "Automatic push retries", "push") }}
                     <div class="phone-failure-email">
                         <div>
                             <label>
@@ -971,7 +970,7 @@
                                 <span>Email me if the phone alert fails</span>
                             </label>
                             <p id="phoneFailureEmailHelp">
-                                After the last push attempt fails, send one email to <strong>{{ current_user.email }}</strong>
+                                If the last push attempt fails, email <strong>{{ current_user.email }}</strong>
                                 with the reason and how to resend the phone alert.
                                 {% if not password_reset_email_configured %}
                                 <span class="email-unavailable">Email delivery isn’t configured on this server.</span>
@@ -984,9 +983,16 @@
                         </div>
                         <div class="summary-email-actions">
                             {{ test_email_button(phone_failure=true) }}
+                            {{ history_button("phone-failure-mail", "phoneFailureEmailHistory", "Email history",
+                                              "for failed phone alerts") }}
                         </div>
                     </div>
+                    {{ alert_retry_controls("summary_phone_failure_email_retry", "phone-failure-email",
+                                            "phoneFailureEmailRetry", "Automatic retries for this email", "phone-failure") }}
                     {{ test_email_result(phone_failure=true) }}
+                    {% with history_id="phoneFailureEmailHistory", push_history=false, phone_failure_history=true %}
+                        {% include "sections/summary_email_history.html" %}
+                    {% endwith %}
                     <div class="summary-email-result" data-phone-test-result hidden>
                         <p role="status"></p>
                         <details hidden>
@@ -997,11 +1003,11 @@
                             </div>
                         </details>
                     </div>
-                    {% with push_history=true %}
+                    {% with history_id="summaryEmailPushHistory", push_history=true, phone_failure_history=false %}
                         {% include "sections/summary_email_history.html" %}
                     {% endwith %}
                     {{ test_email_result() }}
-                    {% with push_history=false %}
+                    {% with history_id="summaryEmailHistory", push_history=false, phone_failure_history=false %}
                         {% include "sections/summary_email_history.html" %}
                     {% endwith %}
                 </div>

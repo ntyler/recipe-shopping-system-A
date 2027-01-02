@@ -63,8 +63,10 @@ def _usage(name, source, recipe, record):
 class Review:
     """One batch lookup for both local conversions and contextual model input."""
 
-    def __init__(self, pending, *, current=False):
-        keys = {evidence._key(s) for r in pending.values() for s in r["sources"]} - {""}
+    def __init__(self, pending, *, current=False, verify_rows=None):
+        # Source integrity checks may include protected totals. Only pending items get offers.
+        inspected = pending if verify_rows is None else {**verify_rows, **pending}
+        keys = {evidence._key(s) for r in inspected.values() for s in r["sources"]} - {""}
         self.saved, self.metadata = {}, {}
         if keys and has_request_context():
             self.saved = evidence.recipes.load_saved_recipe_outputs(keys)
@@ -72,11 +74,12 @@ class Review:
         self.context = {}
         active = ActiveIngredients(self.saved, self.metadata)
         checks = {item: [active.check(totals.identity(s.get("ingredient") or row["name"]), s, evidence._key(s))
-                         for s in row["sources"]] for item, row in pending.items()}
+                         for s in row["sources"]] for item, row in inspected.items()}
         self.problems = {}
+        self.source_checks = {}
         for item, states in checks.items():
             refs = set()
-            for source, check in zip(pending[item]["sources"], states):
+            for source, check in zip(inspected[item]["sources"], states):
                 if check.warning or check.active is False:
                     self.problems[item] = check.warning or (
                         "The selected recipe option changed. Refresh the list and check this ingredient.")
@@ -88,6 +91,10 @@ class Review:
                         self.problems[item] = "The same recipe component appears twice. Check the ingredient sources."
                         break
                     refs.add(ref)
+            if refs or item in self.problems:
+                self.source_checks[item] = dict(active_components=len(refs),
+                                                scaled_amounts_confirmed=sum(s.measured for s in states),
+                                                conflict=item in self.problems)
         self.conflicts = set(self.problems)
         eligible = {i: r for i, r in pending.items() if i not in self.conflicts}
         self.offers = evidence.proposals(eligible, originals=self.saved, metadata=self.metadata, checks=checks)

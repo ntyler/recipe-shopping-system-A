@@ -10159,7 +10159,7 @@ function bindHeaderProfileMenus() {
                     if (!links.hidden) links.scrollIntoView({ block: "nearest" });
                     return;
                 }
-                closeHeaderProfileMenu(menu, {focusTrigger:!!item.closest(".app-mobile-actions")});
+                closeHeaderProfileMenu(menu, {focusTrigger: !!item.closest(".app-mobile-actions, [data-add-account]")});
             }
         });
     });

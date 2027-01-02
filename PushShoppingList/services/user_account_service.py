@@ -742,6 +742,7 @@ def public_user(user):
         "notification_preferences": notification_preferences,
         "summary_failure_email_retry": custom_schedules.email_retry(user),
         "summary_email_failure_push_retry": custom_schedules.email_push_retry(user),
+        "summary_phone_failure_email_retry": custom_schedules.phone_failure_email_retry(user),
         "summary_email_retry_minutes": custom_schedules.RETRY_MINUTES,
         "summary_email_retry_steps": custom_schedules.EMAIL_RETRY_STEPS,
         "pantry_keep_reminder_hours": keep_reminder_hours(user),
@@ -2439,6 +2440,7 @@ def update_notification_settings(
     pantry_keep_reminder_hours=None,
     summary_failure_email_retry=None,
     summary_email_failure_push_retry=None,
+    summary_phone_failure_email_retry=None,
 ):
     payload = load_users()
     user = find_user_by_id_in_payload(payload, user_id)
@@ -2470,6 +2472,11 @@ def update_notification_settings(
             return {"ok": False, "errors": ["Choose a valid number of push retries and wait time."]}
         previous_push_retry = custom_schedules.email_push_retry(user)
         user["summary_email_failure_push_retry"] = summary_email_failure_push_retry.copy()
+    if summary_phone_failure_email_retry is not None:
+        if not custom_schedules.valid_email_retry(summary_phone_failure_email_retry):
+            return {"ok": False, "errors": ["Choose a valid retry count and wait time for phone alert emails."]}
+        previous_followup_retry = custom_schedules.phone_failure_email_retry(user)
+        user["summary_phone_failure_email_retry"] = summary_phone_failure_email_retry.copy()
     if pantry_keep_reminder_hours is not None:
         if not valid_keep_reminder_hours(pantry_keep_reminder_hours):
             return {"ok": False, "errors": ["Choose a valid Pantry reminder time."]}
@@ -2560,6 +2567,10 @@ def update_notification_settings(
     stop_phone = stop_email or enabled is False or changes.get("summary_email_failure_push") is False
     if stop_phone or changes.get("summary_phone_failure_email") is False:
         custom_push_history.cancel_phone_failure_emails(user_id)
+    elif summary_phone_failure_email_retry is not None and previous_followup_retry != summary_phone_failure_email_retry:
+        custom_push_history.reschedule_alert_retries(
+            user_id, custom_schedules.email_retry_delays(previous_followup_retry),
+            custom_schedules.email_retry_delays(summary_phone_failure_email_retry), phone_failure=True)
     if stop_phone:
         custom_push_history.cancel_email_failure_pushes(user_id)
     elif summary_email_failure_push_retry is not None and previous_push_retry != summary_email_failure_push_retry:
@@ -2765,6 +2776,30 @@ def reserve_phone_failure_email(user_id, failure):
     eligible = bool(entry and user["email"].strip() == failure["recipient"] and not failure["superseded"])
     if custom_push_history.claim_phone_failure_email(user_id, failure["id"], eligible=eligible):
         return user, entry
+
+
+@_users_registry_write_lock()
+def schedule_phone_failure_email_retry(user_id, push_id, row_id, recipient, summary_id, number, now, reason):
+    """Read edits made during SMTP and record the rejection with its next deadline."""
+    user = find_user_by_id(user_id)
+    retry_at = None
+    if (summary_phone_failure_email_enabled(user) and user["email"].strip() == recipient
+            and custom_schedules.lookup(user, summary_id)):
+        delays = custom_schedules.email_retry_delays(custom_schedules.phone_failure_email_retry(user))
+        if number < len(delays):
+            retry_at = (now.astimezone(timezone.utc) + timedelta(minutes=delays[number])).isoformat()
+    custom_push_history.finish_phone_failure_email(user_id, push_id, row_id, "failed", reason, retry_at=retry_at)
+
+
+@_users_registry_write_lock()
+def reserve_phone_failure_email_retry(user_id, item):
+    """Recheck consent, ownership, the retry limit and the parent alert before each retry."""
+    user = find_user_by_id(user_id)
+    eligible = (summary_phone_failure_email_enabled(user) and user["email"].strip() == item["recipient"]
+                and not item["superseded"] and not item["retried"] and item["body"]
+                and item["retry_number"] < custom_schedules.phone_failure_email_retry(user)["count"]
+                and custom_schedules.lookup(user, item["summary_id"]) is not None)
+    return custom_push_history.claim_phone_failure_email_retry(user_id, item, eligible=eligible)
 
 
 def send_email_failure_push(user_id, item):

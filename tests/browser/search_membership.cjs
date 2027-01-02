@@ -126,6 +126,11 @@ const filtered = all + "&type=recipes";
                 await input.blur();
                 await shot("search-"+theme+"-"+width);
                 assert.ok(await root.evaluate(el=>el.scrollWidth<=el.clientWidth+1),"Results overflow at "+width);
+                const controls = root.locator(".global-search-results-query-row :is(input,button), .global-search-results-favorites, .global-search-result-filters a, .search-select");
+                assert.ok(await controls.evaluateAll(list=>list.every(el=>{
+                    const rect = el.getBoundingClientRect();
+                    return rect.width>=44 && rect.height>=44 && rect.left>=0 && rect.right<=innerWidth+1;
+                })), "Search controls clipped or too small at "+width+" in "+theme);
                 for (const i of [0,1,2,3]) {
                     await center(dish(i));
                     assert.ok(await dish(i).evaluate(el=>{

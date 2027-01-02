@@ -324,6 +324,11 @@ const {cookie}=JSON.parse(fs.readFileSync(0,'utf8'));
         assert.equal(page.context().pages().length,2);
         assert.equal(await historyPage.locator('button[data-mode=trips]').getAttribute('aria-pressed'),'true');
         if (output) await original.screenshot({path:path.join(output,engine+'-prices-to-receipt.png')});
+        // In Trips, both prices belong to the same product on this receipt.
+        await rows.filter({hasText:'Vanilla'}).last().tap();
+        await checkReceipt(original,receipt('Vanilla'),2,'Trips',1);
+        assert.deepEqual(await list.locator('.ph-paper mark').allTextContents(),['Vanilla  2.50','Vanilla  3.00']);
+        await snap('inline-trip-different-prices');
         await list.getByRole('button',{name:'Price history for Vanilla'}).last().tap();
         await page.setViewportSize({width:390,height:780});
         await receipt('Whole Milk').tap();

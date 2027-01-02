@@ -1,4 +1,5 @@
 @import url("menu-schedule.css");
+@import url("menu-monitor.css");
 /* Menus share the app's theme, controls and progressive collection behavior. */
 .ml, .restaurant-menu-page:has(.ml) {
     min-width: 0;
@@ -851,17 +852,49 @@
         & .ml-main:hover { color: var(--app-on-primary, var(--app-bg)); }
         & [data-download-status] { flex-basis: 100%; overflow-wrap: anywhere; }
         & [data-download-status] a { color: var(--menu-accent); font-weight: 650; }
-        & .ml-sub [data-undo-rename] {
-            margin-left: auto; padding-inline: 10px; background: var(--app-primary-soft);
-            &:hover { box-shadow: inset 0 0 0 1px var(--app-primary); }
+        & .ml-name-actions {
+            display: flex; flex-wrap: wrap; margin-left: auto; gap: 6px; align-items: center;
         }
-        & [data-dialog="undo-rename"] {
+        & .ml-sub .ml-name-actions button {
+            padding-inline: 10px; background: var(--app-primary-soft);
+            &:hover { box-shadow: inset 0 0 0 1px var(--app-primary); }
+            &[data-rename-history="redo"] svg { transform: scaleX(-1); }
+            &[data-rename-log] { color: var(--app-text-strong); border: var(--ml-line); background: var(--ml-panel); }
+        }
+        @container menus (width < 820px) {
+            & .ml-history-long { display: none; }
+        }
+        @container menus (width < 560px) {
+            & .ml-name-actions { width: 100%; }
+            & .ml-sub .ml-name-actions button { flex: 1 0 auto; min-height: 44px; gap: 4px; padding-inline: 5px; }
+        }
+        @container menus (width < 320px) {
+            & .ml-name-actions [data-rename-log] svg { display: none; }
+        }
+        & [data-dialog="rename-history"] {
             width: min(460px, calc(100% - 24px)); box-sizing: border-box;
+            &:has([data-rename-timeline]:not([hidden])) { width: min(540px, calc(100% - 24px)); }
             & p { color: var(--app-muted); margin: 12px 0; font-size: 14px; line-height: 1.5; }
             & [role=alert] { color: var(--app-danger); }
             & .ml-order-file strong { color: var(--menu-accent); }
             & .ml-links { grid-template-columns: auto 1fr; }
             & .ml-links button { padding-inline: 9px; }
+            & [role=status]:empty { display: none; }
+            & [data-rename-batches] { max-height: 54dvh; overflow-y: auto; overscroll-behavior: contain; }
+            & section + section { margin-top: 18px; }
+            & h4 { font-size: 14px; margin: 0 0 8px; color: var(--app-text-strong); }
+            & [data-rename-batches] ol { padding: 0; margin: 0; border: var(--ml-line); border-radius: 10px; }
+            & [data-rename-batches] li {
+                display: flex; gap: 12px; align-items: center; padding: 12px;
+                & + li { border-top: var(--ml-line); }
+                & div { flex: 1; min-width: 0; display: grid; gap: 5px; font-size: 15px; }
+                & small { font-size: 13px; line-height: 1.4; color: var(--app-muted); }
+                & button { padding: 6px 10px; min-width: 88px; color: var(--menu-accent); }
+            }
+            @container menus (width < 410px) {
+                & [data-rename-batches] li { gap: 6px; padding: 10px 8px; }
+                & [data-rename-batches] li button { min-width: 68px; padding-inline: 5px; }
+            }
         }
         & :is([data-download-status], [data-merge-status]):empty { display: none; }
         & .ml-download-error { color: var(--app-danger); }

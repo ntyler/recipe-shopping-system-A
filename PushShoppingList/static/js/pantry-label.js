@@ -137,11 +137,11 @@ window.pantryLabel = (() => {
         const count = amount==='a' ? 1 : /^\d+$/.test(amount) ? Number(amount) : spokenNumber(amount);
         return count>0 ? count*(duration[2].startsWith('week') ? 7 : 1) : NaN;
     }
-    function spokenStamp(command,today=new Date()) {
+    function spokenStamp(command,today=new Date(),defaultKind='expires') {
         const text = command.replace(/’/g,"'").replace(/,/g,' ').replace(/\s+/g,' ').trim()
             .replace(/^no /,'').replace(/^(?:it is|it's|the) /,'');
         const prefix = text.match(/^(?:(?:it|this) )?(expires?|expiration(?: date)?|use by|best (?:before|by|if used by))(?: is| on)?\b/);
-        const kind = prefix?.[1].startsWith('best') ? 'best_by' : prefix?.[1]==='use by' ? 'use_by' : 'expires';
+        const kind = !prefix ? defaultKind : prefix[1].startsWith('best') ? 'best_by' : prefix[1]==='use by' ? 'use_by' : 'expires';
         const phrase = text.slice(prefix?.[0].length || 0).trim().replace(/^the /,'');
         const offset = relativeDays(phrase,today);
         if (Number.isInteger(offset))
@@ -191,29 +191,81 @@ window.pantryLabel = (() => {
         const clauses = command.replace(/^no,? /,'').split(/(?:,? and |, )(?=[\w-]+(?: [a-z]+)? (?:expires?|best|use by)\b)/);
         if (clauses.length<2) return;
         // All groups use the same local day, even across midnight.
-        const today = new Date(), batches = [];
+        const today = new Date(), groups = [];
         for (const clause of clauses) {
             const match = /^([\w-]+(?: [a-z]+)?) ((?:expires?|use by|best (?:by|before|if used by))\b.*)$/.exec(clause);
             const count = match && spokenNumber(match[1].replace(/-/g,' '));
             const stamp = match && spokenStamp(match[2],today);
             if (!(count>0) || !stamp?.date) return {split:true,message:repeatSplit};
-            const same = batches.find(b=>b.date===stamp.date && b.kind===stamp.kind);
-            if (same) same.quantity += count;
-            else batches.push({quantity:count,kind:stamp.kind,date:stamp.date});
+            groups.push({quantity:count,kind:stamp.kind,date:stamp.date});
         }
-        const quantity = batches.reduce((sum,b)=>sum+b.quantity,0);
-        if (expected && quantity!==expected)
-            return {split:true,message:'I counted '+quantity+' packages instead of '+expected+'. '+repeatSplit};
-        if (quantity>99) return {split:true,message:'Please add up to 99 packages at a time.'};
-        const label = batches.map(b=>{
+        return groupReview(groups,expected);
+    }
+    function describeGroups(groups) {
+        return groups.map(b=>{
             const type = b.kind==='expires' ? (b.quantity===1 ? 'expires on' : 'expire on') : stampLabels[b.kind].toLowerCase();
             return b.quantity+' '+type+' '+longDate(b.date);
         }).join('. ');
-        return {split:true,batches,quantity,label};
     }
-    function spokenDates(command,quantity) {
+    function groupReview(groups,expected) {
+        const quantity = groups.reduce((sum,g)=>sum+g.quantity,0);
+        if (quantity>99) return {split:true,message:'Please add up to 99 packages at a time.'};
+        const reviewLabel = describeGroups(groups);
+        // Keep a mismatched split editable, but don't offer it for saving.
+        if (expected && quantity!==expected)
+            return {split:true,groups,expected,message:'I counted '+quantity+' packages instead of '+expected+
+                '. '+reviewLabel+'. Which count should I change?'};
+        // Keep the spoken order for corrections, even if two groups happen
+        // to have the same date. Combine matching entries only for storage.
+        const batches = [];
+        for (const group of groups) {
+            const same = batches.find(b=>b.date===group.date && b.kind===group.kind);
+            if (same) same.quantity += group.quantity;
+            else batches.push({...group});
+        }
+        return {split:true,groups,batches,quantity,reviewLabel,label:describeGroups(batches)};
+    }
+    function correctSpokenGroup(command,pending) {
+        const change = /^(?:no,? |please )?(?:change|correct|update|replace) (?:the )?(.+?) (?:to|with) (.+)$/.exec(command);
+        if (!change) return;
+        if (!pending) return {message:'Tell me the dates first, then you can change one.'};
+        const groups = pending.groups || [pending];
+        const target = change[1].replace(/^(?:date|group|batch|quantity|count) /,'').replace(/^number /,'')
+            .replace(/^(\d+)(?:st|nd|rd|th)\b/,'$1').replace(/-/g,' ');
+        const position = target.replace(/ (?:one|1|(?:expiration )?date|group|batch|quantity|count)$/,'');
+        const number = spokenNumber(target,true) || spokenNumber(position,true);
+        const index = position==='last' ? groups.length-1 : number-1;
+        const selected = groups[index];
+        if (!selected) return {keepDates:true,message:groups.length===1 ?
+            'There’s only one date.' : 'Choose a date from 1 to '+groups.length+'.'};
+        // Validate both parts of "three packages that expire next Friday"
+        // before replacing anything in the pending review.
+        const packages = /^(.+?) (?:packages?|packs?|items?|units?)(?:,? (?:that |which )?(.+))?$/.exec(change[2]);
+        const amount = packages?.[1] ?? change[2];
+        const count = spokenNumber(amount.replace(/-/g,' '));
+        const hasCount = !!packages || Number.isInteger(count) || /\b(?:quantity|count)\b/.test(change[1]);
+        const replacement = {...selected};
+        if (hasCount) {
+            if (!Number.isInteger(count) || count<1 || count>99)
+                return {keepDates:true,message:'Say a whole number from 1 to 99. Nothing changed.'};
+            replacement.quantity = count;
+        }
+        const dateText = hasCount ? packages?.[2] : change[2];
+        if (dateText) {
+            const stamp = spokenStamp(dateText,new Date(),selected.kind);
+            if (!stamp?.date) return {keepDates:true,message:'I couldn’t read the new date. Nothing changed.'};
+            replacement.date = stamp.date;
+            replacement.kind = stamp.kind;
+        }
+        if (!pending.groups) return {...replacement,label:formatStamp(replacement)};
+        const revised = groups.slice();
+        revised[index] = replacement;
+        const review = groupReview(revised,pending.expected);
+        return review.groups ? review : {keepDates:true,message:review.message+' Nothing changed.'};
+    }
+    function spokenDates(command,quantity,pending) {
         if (command==='different dates' || command==='split dates') return {split:true,message:repeatSplit};
-        return spokenGroups(command,quantity) || spokenStamp(command);
+        return correctSpokenGroup(command,pending) || spokenGroups(command,quantity) || spokenStamp(command);
     }
     function stampFrom(result) {
         // Only the server's unambiguous calendar date is suitable for storage.
@@ -310,11 +362,16 @@ window.pantryLabel = (() => {
                 let dates = initial || product.stamp;
                 if (destination==='pantry') {
                     if (!dates || quantity>1) {
-                        stampHelp.textContent = quantity>1 ?
+                        const help = quantity>1 ?
                             'Try “two expire next Friday and one expires in two weeks”. Say “cancel add” to cancel.' :
                             'Include “use by” or “best by” if printed. Say “capture date” for a photo or “cancel add” to cancel.';
+                        function dateFeedback(message,canCorrect) {
+                            stampHelp.textContent = canCorrect ?
+                                'Try “change the first one to three packages that expire next Friday”. Say “cancel add” to cancel.' : help;
+                            voice.feedback(message);
+                        }
                         dates = await requestDate((file,requestSignal,progress)=>
-                            readStamp(product,file,requestSignal,progress),voice.feedback,requested,dates);
+                            readStamp(product,file,requestSignal,progress),dateFeedback,requested,dates);
                         if (!dates || signal.aborted || product!==currentProduct()) return;
                         quantity = dates.quantity ?? quantity;
                     }

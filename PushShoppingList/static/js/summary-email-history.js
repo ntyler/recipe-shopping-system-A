@@ -5,15 +5,17 @@ const sentTime = new Intl.DateTimeFormat(undefined, {
 const outcomes = {accepted:"Accepted", failed:"Failed", unknown:"Unconfirmed"};
 
 export function bindSummaryEmailHistory(panel, request) {
-    bindAlertHistory(panel, request, "email");
-    bindAlertHistory(panel, request, "push");
+    bindAlertHistory(panel, request, "[data-mail-toggle]", "/summary-failure-email/history");
+    bindAlertHistory(panel, request, "[data-mail-push-toggle]", "/summary-failure-email/push-history", {push:true});
+    bindAlertHistory(panel, request, "[data-phone-failure-mail-toggle]", "/summary-phone-failure-email/history",
+        {phoneFailure:true});
 }
 
-function bindAlertHistory(panel, request, channel) {
-    const push = channel === "push";
-    const toggle = panel.querySelector(push ? "[data-mail-push-toggle]" : "[data-mail-toggle]");
-    const history = panel.querySelector(push ? "#summaryEmailPushHistory" : "#summaryEmailHistory");
-    if (!toggle || !history) return;
+function bindAlertHistory(panel, request, selector, url, {push = false, phoneFailure = false} = {}) {
+    const channel = push ? "push" : "email";
+    const toggle = panel.querySelector(selector);
+    const history = toggle && panel.querySelector("#" + toggle.getAttribute("aria-controls"));
+    if (!history) return;
 
     const get = key => history.querySelector("[data-mail-" + key + "]");
     const list = get("list"), notice = get("notice"), older = get("older"), refresh = get("refresh");
@@ -29,7 +31,8 @@ function bindAlertHistory(panel, request, channel) {
         for (const action of list.querySelectorAll(resendButton)) action.disabled = true;
         button.querySelector("span").textContent = "Sending…";
         try {
-            const path = push ? "/summary-failure-email/push-history/resend" : "/summary-failure-email/resend";
+            const path = push ? "/summary-failure-email/push-history/resend"
+                : phoneFailure ? "/summary-phone-failure-email/resend" : "/summary-failure-email/resend";
             const payload = push ? {attempt_id:item.id} : {email_id:item.id};
             const result = await request(path, {
                 method:"POST", body:JSON.stringify(payload), cache:"no-store",
@@ -72,10 +75,14 @@ function bindAlertHistory(panel, request, channel) {
                 item.retry_number ? "Email retry " + item.retry_number : "Automatic alert";
         }
         const time = row.querySelector("time");
-        time.dateTime = item.status === "accepted" ? item.completed_at : item.attempted_at;
-        time.textContent = sentTime.format(new Date(time.dateTime));
-        time.title = (item.status === "accepted" ? "Accepted " : "Attempted ") + time.textContent;
-        if (item.status !== "accepted") {
+        if (item.attempted_at) {
+            time.dateTime = item.status === "accepted" ? item.completed_at : item.attempted_at;
+            time.textContent = sentTime.format(new Date(time.dateTime));
+            time.title = (item.status === "accepted" ? "Accepted " : "Attempted ") + time.textContent;
+        } else {
+            time.replaceWith("Time unavailable");
+        }
+        if (item.attempted_at && item.status !== "accepted") {
             field("reason").hidden = false;
             field("reason").textContent = item.reason || "No result recorded yet. Refresh to check again.";
         }
@@ -83,27 +90,36 @@ function bindAlertHistory(panel, request, channel) {
             field("next").hidden = false;
             field("next").textContent = "Next " + channel + " retry due " + sentTime.format(new Date(item.next_retry_at)) + ".";
         }
+        const button = row.querySelector(resendButton);
         if (item.status === "failed") {
             if (item.resend_status) {
                 field("followup").textContent = " · Resend " + outcomes[item.resend_status].toLowerCase();
+            } else if (item.retried) {
+                field("followup").textContent = " · Newer retry available";
             } else if (item.superseded) {
-                field("followup").textContent = " · Newer attempt available";
+                field("followup").textContent = phoneFailure ? " · Phone alert is out of date" : " · Newer attempt available";
             } else if (item.email_outdated) {
                 field("followup").textContent = " · Email alert is out of date";
             } else if (item.recipient_changed) {
                 field("followup").textContent = " · Account email has changed";
             } else if (push && (panel.dataset.notificationsEnabled !== "1" || !panel.dataset.notificationTopic)) {
                 field("followup").textContent = " · Enable push to resend";
-            } else if (push || item.body) {
-                const button = row.querySelector(resendButton);
+            } else if (!push && (!item.subject || !item.body)) {
+                field("followup").textContent = " · No saved copy";
+            } else {
                 button.hidden = false;
                 button.disabled = sending;
                 button.addEventListener("click", () => resend(item, button));
             }
         }
+        if (button.hidden) button.remove();
         if (!push) field("to").textContent = item.recipient;
         field("subject").textContent = push ? item.title : item.subject;
         field("body").textContent = push ? item.message : item.body || "No message body was recorded.";
+        if (phoneFailure && !item.attempted_at) {
+            field("subject").hidden = true;
+            field("body").textContent = "Only the outcome was saved for this earlier alert. The send time and email copy are unavailable.";
+        }
         row.addEventListener("toggle", () => {
             if (row.open) row.scrollIntoView({block:"nearest"});
         });
@@ -131,7 +147,6 @@ function bindAlertHistory(panel, request, channel) {
         notice.classList.remove("error");
         refresh.disabled = older.disabled = true;
         try {
-            const url = push ? "/summary-failure-email/push-history" : "/summary-failure-email/history";
             const data = await request(url, {
                 cache:"no-store", signal:controller.signal, headers:{Accept:"application/json"}
             }, query);
@@ -193,6 +208,12 @@ function bindAlertHistory(panel, request, channel) {
     };
     older.onclick = () => load(true);
     panel.addEventListener("notifications:saved", () => load());
+    if (phoneFailure) {
+        // Follow-up emails are independent of the original email and push resend links.
+        panel.addEventListener("phone-failure-email:tested", () => load());
+        panel.addEventListener("notifications:show", () => load());
+        return;
+    }
     document.addEventListener("summary-email:resent", () => load());
     if (push) {
         document.addEventListener("summary-email-push:resent", () => load());

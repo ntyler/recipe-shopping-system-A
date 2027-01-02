@@ -91,7 +91,12 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
         assert.match(await receipt.innerText(),/5 sent to AI · 1 API request/);
         assert.match(await receipt.innerText(),/321 tokens/);
         assert.equal(await editor.locator('[data-edit=accept],[data-choice]').count(),0);
-        assert.equal(await editor.locator('.st-result[data-kind=verified]').count(),2);
+        assert.equal(await editor.locator('.st-result[data-kind=verified]').count(),1);
+        await expand('Butter');
+        assert.equal(await card('Butter').locator('.st-result').getAttribute('data-kind'),'calculated');
+        await card('Butter').getByText(/verdict conflicts with the calculated amounts/).waitFor();
+        await card('Butter').getByText(/Unverified AI response · difference/).click();
+        assert.match(await card('Butter').innerText(),/combined amount is short/);
         await action(editor,'Next discrepancy (1)');
         await card('Milk').getByText(/Original AI response · difference/).click();
         await card('Milk').getByText(/Manual total exceeds two cups/).waitFor();

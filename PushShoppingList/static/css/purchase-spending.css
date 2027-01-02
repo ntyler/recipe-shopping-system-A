@@ -112,7 +112,7 @@
     background:var(--ph-subtle); color:var(--ph-ink);
 }
 .sp-match-count { float:right; color:var(--ph-green); font-size:.9rem; font-weight:600; }
-.ph-root .sp-panel li button.sp-category-match {
+.ph-root .sp-panel li button:is(.sp-category-match,.sp-store-match) {
     background:color-mix(in srgb,var(--ph-green) 7%,var(--ph-bg));
     box-shadow:inset 3px 0 color-mix(in srgb,var(--ph-green) 45%,transparent);
 }

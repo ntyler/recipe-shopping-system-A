@@ -23,7 +23,6 @@ data-user-id="{{ search_viewer_user_id or '' }}" data-viewer-user-id="{{ search_
          data-search-session="{{ search_session }}" data-matches-url="{{ url_for('main_bp.matching_search_recipes_route') }}">
     <header class="global-search-results-header">
         <div>
-            <p class="app-page-eyebrow">AI Pantry</p>
             <h1 id="globalSearchResultsTitle">{{ 'Favorite recipes' if favorites_only else 'Search results' }}</h1>
             {% if favorites_only %}
             <p>{{ search_payload.total_count }} favorite recipe{% if search_payload.total_count != 1 %}s{% endif %}{% if search_payload.query %} matching “{{ search_payload.query }}”{% endif %}.</p>
@@ -37,8 +36,9 @@ data-user-id="{{ search_viewer_user_id or '' }}" data-viewer-user-id="{{ search_
             {% if search_viewer_user_id %}
             <input type="hidden" name="viewer_user_id" value="{{ search_viewer_user_id }}">
             {% endif %}
-            <label for="globalSearchResultsQuery">{{ 'Search favorite recipes' if favorites_only else 'Search AI Pantry' }}</label>
+            <label class="sr-only" for="globalSearchResultsQuery">{{ 'Search favorite recipes' if favorites_only else 'Search AI Pantry' }}</label>
             <div class="global-search-results-query-row">
+                {{ shell.svg_icon("search") }}
                 <input id="globalSearchResultsQuery"
                        name="q"
                        type="search"

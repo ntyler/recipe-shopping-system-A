@@ -7,7 +7,7 @@ window.createMenuTimeline = function createMenuTimeline(root, view, covers, life
     const search = get("search"), filter = get("filter");
     const wide = matchMedia("(min-width:840px)");
     const names = {existing:"Existing version",create:"Created",edit:"Edited",copy:"Copy",import:"Imported",
-        design:"Redesigned",merge:"Merged",backup:"Backup",restore:"Restored",ai:"AI refinement",pdf:"PDF exported",
+        website:"Website update",design:"Redesigned",merge:"Merged",backup:"Backup",restore:"Restored",ai:"AI refinement",pdf:"PDF exported",
         activated:"Activated",deactivated:"Deactivated",scheduled:"Scheduled",cancelled:"Schedule cancelled",
         schedule_created:"Schedule created",schedule_updated:"Schedule updated",automatic:"Automatic activation",
         suggestions_applied:"Suggested hours applied",undo_suggestions:"Previous schedule restored",
@@ -15,7 +15,7 @@ window.createMenuTimeline = function createMenuTimeline(root, view, covers, life
         pause:"Schedule paused",resume:"Schedule resumed",remove:"Schedule removed"};
     const kinds = {added:"Added",removed:"Removed",increase:"Price up",decrease:"Price down",price:"Price",
         renamed:"Renamed",category:"Category",code:"Item code",spicy:"Spicy label",description:"Description",
-        details:"Details",design:"Design",review:"Check match",estimate:"Estimate"};
+        details:"Details",design:"Design",review:"Check match",estimate:"Estimate",hours:"Service hours"};
     const fmt = (r,options) => r.at ? new Date(r.at).toLocaleString(undefined,options) : "Date unknown";
     const day = r => fmt(r,{month:"long",day:"numeric",year:"numeric"});
     const time = r => fmt(r,{hour:"numeric",minute:"2-digit"});

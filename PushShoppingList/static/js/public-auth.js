@@ -54,7 +54,13 @@
             });
         });
 
-        setAuthPanelMode("sign-in", { focus: false });
+        const url = new URL(window.location.href);
+        const create = url.searchParams.get("auth") === "create";
+        if (create) {
+            url.searchParams.delete("auth");
+            history.replaceState(history.state, "", url);
+        }
+        setAuthPanelMode(create ? "create" : "sign-in", { focus: false });
     }
 
     function bindPasswordVisibilityControls() {

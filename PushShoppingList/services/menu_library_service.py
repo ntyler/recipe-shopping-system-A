@@ -185,6 +185,8 @@ def delete_saved_menu(menu_id, revision):
             if changed:
                 cookbooks.save_cookbooks(catalog)
             raise
+    from . import menu_monitor_service as monitoring
+    monitoring.discard(key)
     discard_preview(menu_id)
 
 
@@ -203,6 +205,8 @@ def library_projection(cookbook_id=None, *, available=False):
         logs[log.get("menu_id")].append(log)
     viewer = active_user_id()
     items = defaultdict(list)
+    from . import menu_monitor_service as monitoring
+    monitors = monitoring.load() if viewer and not available else {}
     for item in store["items"]:
         items[item.get("menu_id")].append(item)
     from . import menu_service_hours as hours
@@ -287,6 +291,8 @@ def library_projection(cookbook_id=None, *, available=False):
                                              changed=any(p["previous"] is not None for p in pending)))
         cards.append({
             "id": key, "books": list(members.values()),
+            "monitor": monitoring.summary(monitors.get(key)) if viewer else None,
+            "monitorUrl": url_for("menu_bp.menu_monitor",viewer_user_id=viewer) if viewer else "",
             "suggestions": destinations, "scheduleMenu": "menu:" + candidate["id"],
             "activations": states.get(key, []),
             "restaurantId": menu.get("restaurant_id") or "",

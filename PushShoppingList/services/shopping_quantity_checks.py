@@ -6,6 +6,7 @@ import re
 
 from . import shopping_estimate_evidence as evidence
 from . import shopping_recipe_analysis as analysis
+from . import shopping_review_rules as rules
 from . import shopping_ginger_yields as ginger
 from . import shopping_totals as totals
 from . import shopping_weights as weights
@@ -21,15 +22,17 @@ def _amount(source):
     return source.get("requirement") or source.get("quantity") or ""
 
 
-def _read(row):
+def _read(row, count_unit=None):
     parts = []
     for src in row["sources"]:
-        if any(src.get(k) for k in ("missing", "note", "unit_review_required", "variant")):
+        if any(src.get(k) for k in ("missing", "unit_review_required", "variant")):
+            return []
+        if src.get("note") and not (count_unit and src["note"] == "Unit unspecified"):
             return []
         parsed = totals._parse(_amount(src), row["name"])
         if not parsed or parsed[0] <= 0:
             return []
-        parts.append((src, parsed[0], parsed[1] or "each"))
+        parts.append((src, parsed[0], parsed[1] or count_unit or "each"))
     return parts
 
 
@@ -161,6 +164,40 @@ def _precision(text, unit):
     return Fraction()
 
 
+def _decimal(value):
+    """Compact model input only. All decisions use the unrounded fractions."""
+    return f"{float(value):.8f}".rstrip("0").rstrip(".")
+
+
+def _comparison(expected, target, unit, **extra):
+    return dict(expected=_decimal(expected), target=_decimal(target), unit=unit, **extra)
+
+
+def _normal_unit(dimension, parts):
+    # A US source and a metric source of the same dimension share a metric base.
+    families = {totals._UNITS.get(u, (None,))[0] for _, _, u in parts}
+    if dimension == "mass":
+        return "gram" if 2 in families else "ounce"
+    if dimension == "volume":
+        return "milliliter" if 3 in families else "teaspoon"
+    return dimension
+
+
+def _normalized(amounts, parts):
+    values = {}
+    for dimension, value in sorted(amounts.items()):
+        unit = _normal_unit(dimension, parts)
+        values[totals._SHORT.get(unit, unit)] = _decimal(value / weights.measure(unit)[1])
+    return values
+
+
+def _by_unit(parts):
+    amounts = Counter()
+    for _, amount, unit in parts:
+        amounts[unit] += amount
+    return {totals._SHORT.get(u, u): _decimal(n) for u, n in amounts.items()}
+
+
 def _result(kind, reason, rule=""):
     return dict(kind=kind, reason=reason, rule=rule)
 
@@ -171,7 +208,12 @@ def _purchase(offer, wanted, rule):
         return None
     matched = _sum([("", *amount)]) == wanted
     kind = "purchase" if matched else "conversion"
-    return _result(kind, offer["explanation"], rule)
+    result = _result(kind, offer["explanation"], rule)
+    qty, unit = amount
+    dimension, scale = weights.measure(unit or "each")
+    if set(wanted) == {dimension}:
+        result["comparison"] = _comparison(qty, wanted[dimension] / scale, unit or "each")
+    return result
 
 
 def _special(name, parts, wanted, target):
@@ -202,7 +244,10 @@ def _special(name, parts, wanted, target):
     if name in {"ginger", "fresh ginger"} and set(wanted) == {"mass"}:
         estimate = ginger.estimate(parts)
         if estimate:
-            return estimate.check(wanted["mass"])
+            result = estimate.check(wanted["mass"])
+            result["comparison"] = _comparison(ceil(estimate.high), wanted["mass"] / ginger.GRAMS_PER_OUNCE, "oz",
+                                               minimum=_decimal(estimate.low), maximum=str(estimate.shopping_limit))
+            return result
         if any(weights.measure(unit)[0] == "volume" for _, _, unit in parts):
             return _result("conversion", "Confirm how the fresh ginger is prepared before estimating root weight.")
     if name.endswith(" pepper"):
@@ -216,10 +261,17 @@ def _special(name, parts, wanted, target):
             expected = dry + cooked / evidence.RICE_YIELD
             match = (set(wanted) == {"volume"} and
                      abs(expected - wanted["volume"] / weights.CUP_ML) <= Fraction(1, 200))
-            return _result("purchase" if match else "conversion",
-                           f"{number(cooked)} cups cooked ÷ {evidence.RICE_YIELD} + {number(dry)} cup dry "
-                           f"≈ {number(expected)} cups dry. Yield varies by variety.",
-                           f"Target is dry. Use {evidence.RICE_YIELD} cups cooked per cup dry.")
+            result = _result("purchase" if match else "conversion",
+                             f"{number(cooked)} cups cooked ÷ {evidence.RICE_YIELD} + {number(dry)} cup dry "
+                             f"≈ {number(expected)} cups dry. Yield varies by variety.",
+                             f"Target is dry. Use {evidence.RICE_YIELD} cups cooked per cup dry.")
+            if set(wanted) == {"volume"}:
+                result["comparison"] = _comparison(expected, wanted["volume"] / weights.CUP_ML,
+                                                   "cup dry", tolerance="0.005")
+                result["subtotals"] = dict(cooked_cups=_decimal(cooked), dry_cups=_decimal(dry),
+                                           cooked_per_dry=evidence.RICE_YIELD,
+                                           converted_dry_cups=_decimal(cooked / evidence.RICE_YIELD))
+            return result
         if not rice and any(evidence._rice_state(_form(s)) == "cooked" for s, _, _ in parts):
             return _result("conversion", "Confirm the rice state before combining cooked and unspecified cups.")
     return None
@@ -245,10 +297,23 @@ def calculate(row, target):
     if sources and all((s.get("addition") or {}).get("standalone") and not s.get("url") for s in sources):
         return _result("standalone", "Added separately. No recipe sets this quantity. Keep the amount you want.",
                        "Standalone shopping choice. No recipe total to verify.")
-    parts = _read(row)
+    # Only the same validated count rule used to propose the unit may fill it here.
+    count = rules.count_hint(row) if target.get("method") == "count" else None
+    parts = _read(row, count["unit"] if count else None)
     lines = _target(name, target)
     if not parts or not lines or row.get("missing_demand"):
         return None
+    result = _compare(name, parts, lines, target)
+    if result is not None:
+        if count:
+            result["rule"] = f"Count as {count['unit']}. Verify each original amount without changing it."
+        summary = result.setdefault("subtotals", {})
+        if "cooked_cups" not in summary and "root_oz" not in summary:
+            summary["by_unit"] = _by_unit(parts)
+    return result
+
+
+def _compare(name, parts, lines, target):
     wanted = _sum(lines)
     result = _special(name, parts, wanted, target)
     if result:
@@ -258,17 +323,28 @@ def calculate(row, target):
         return None
     actual = _sum(converted)
     basis = ""
+    extra = {}
+    if converted != parts:
+        extra["unpacked"] = _by_unit(converted)
     weighted = weights.mixed_weight(name, parts)
     if weighted and set(wanted) == {"mass"}:
         cups, grams = weighted
         rate = weights.GRAMS_PER_CUP[name]
         actual = {"mass": cups * rate + grams}
+        extra.update(cups=_decimal(cups), grams_per_cup=_decimal(rate), weighed_g=_decimal(grams),
+                     converted_g=_decimal(cups * rate))
         basis = f"{number(cups)} cups × {number(rate)} g/cup + {number(grams)} g = {number(actual['mass'])} g."
     if set(actual) != set(wanted):
         return None
+    units = converted + lines
     if len(actual) != 1:
-        if actual == wanted and target.get("mode") == "separate":
-            return _result("exact", "Count and weight agree independently. Keep the listed sizes and forms separate.")
+        # Mixed count/weight purchase offers keep both terms in their display.
+        purchase = target.get("method") == "purchase" and set(actual) == {"each", "mass"}
+        if actual == wanted and (target.get("mode") == "separate" or purchase):
+            values = _normalized(actual, units)
+            label = " + ".join(f"{v} {k}" for k, v in values.items())
+            return dict(_result("exact", "Count and weight agree independently. Keep the listed sizes and forms separate."),
+                        comparison=dict(expected=label, target=label, unit="separate"), subtotals=dict(separate=values))
         return None
     dimension, value = next(iter(actual.items()))
     _, _, unit = lines[0]
@@ -279,23 +355,53 @@ def calculate(row, target):
     label = totals._SHORT.get(unit) or (totals.display_unit(unit, shown) if value > factor and unit != "each" else unit)
     math = basis or (f"One source calls for {shown} {label}." if len(parts) == 1
                      else f"{len(parts)} sources total {shown} {label}.")
-    if value == wanted[dimension]:
-        return _result("exact", math)
-    if dimension == "each" and value.denominator != 1 and wanted[dimension] == ceil(value):
-        return _result("purchase", f"{number(value)} needed. Round up once to {ceil(value)} whole items.",
-                       "Round up the combined count once.")
-    delta = abs(value - wanted[dimension])
+    raw = wanted[dimension]
+    canonical = "gram" if basis else _normal_unit(dimension, units)
+    scale = weights.measure(canonical)[1]
+    unit_name = totals._SHORT.get(canonical, canonical)
+    if name.removeprefix("cooked ") in evidence.RICE and dimension == "volume":
+        rice = _rice_parts(name, parts)
+        if rice:
+            extra.update(dry_cups=_decimal(rice["dry"]), cooked_cups=_decimal(rice["cooked"]))
+            scale, unit_name = weights.CUP_ML, "cup dry"
+            if rice["cooked"]:
+                # The source and display are both cooked here. Mixed-state purchases are handled above.
+                extra.update(cooked_per_dry=evidence.RICE_YIELD,
+                             converted_dry_cups=_decimal(rice["cooked"] / evidence.RICE_YIELD))
+                scale *= evidence.RICE_YIELD
+    delta = abs(value - raw)
+    tolerance = Fraction()
     if dimension in {"volume", "mass"}:
-        tolerance = max([_precision(_amount(s), u) for s, _, u in converted] +
-                        [_precision(raw, u) for raw, _, u in lines])
-        if delta <= min(tolerance, value / 100):
-            return _result("rounding", math + " The difference fits the displayed decimal precision.",
-                           "Allow half a unit of the last decimal place, at most 1%.")
+        def precision_in_base(src, u):
+            step = _precision(_amount(src), u)
+            if basis and weights.measure(u)[0] == "volume":
+                return step * weights.GRAMS_PER_CUP[name] / weights.CUP_ML
+            return step
+        precision = max([precision_in_base(s, u) for s, _, u in converted] +
+                        [_precision(text, u) for text, _, u in lines])
+        tolerance = min(precision, value / 100)
+    comparison = _comparison(value / scale, raw / scale, unit_name)
+    if tolerance and delta:
+        comparison.update(tolerance=_decimal(tolerance / scale), delta=_decimal(delta / scale))
+
+    def finish(kind, reason, rule=""):
+        return dict(_result(kind, reason, rule), comparison=comparison, subtotals=extra)
+
+    if delta == 0:
+        return finish("exact", math)
+    if dimension == "each" and value.denominator != 1 and raw == ceil(value):
+        extra["unrounded_count"] = _decimal(value)
+        comparison["expected"] = str(ceil(value))
+        return finish("purchase", f"{number(value)} needed. Round up once to {ceil(value)} whole items.",
+                      "Round up the combined count once.")
+    if delta <= tolerance:
+        return finish("rounding", math + " The difference fits the displayed decimal precision.",
+                      "Allow half a unit of the last decimal place, at most 1%.")
     if weighted:
-        return _result("conversion", math + " Check the assumed cup weight.")
+        return finish("conversion", math + " Check the assumed cup weight.")
     if any(s.get("optional") for s, _, _ in parts):
-        return _result("unsure", math + " Check whether the optional amounts are needed.")
-    return _result("difference", math + " This differs from the shopping total.")
+        return finish("unsure", math + " Check whether the optional amounts are needed.")
+    return finish("difference", math + " This differs from the shopping total.")
 
 
 def reconcile(answer, local, *, problem=None):
@@ -303,11 +409,18 @@ def reconcile(answer, local, *, problem=None):
     if problem:
         return dict(kind="unsure", reason=problem, model=answer)
     if not local:
-        if answer["kind"] == "difference":
+        if answer.get("conflict") or answer["kind"] == "difference":
             return dict(kind="unsure", reason="Compare the source units and forms. The AI difference could not "
                         "be confirmed independently.", model=answer)
         return dict(answer, model=answer)
     kind = local["kind"]
+    concerns = {"missing": "Check whether an ingredient amount is missing.",
+                "duplicate": "Check for duplicate ingredient sources.",
+                "incompatible": "Check these ingredient forms or package sizes.",
+                "unusual": "Check whether this quantity suits the recipes."}
+    if (answer["kind"] == "unsure" and answer.get("issue") in concerns
+            and not answer.get("conflict") and kind in ("exact", "purchase", "rounding")):
+        return dict(kind="unsure", reason=local["reason"] + " " + concerns[answer["issue"]], model=answer)
     if kind == "exact":
-        kind = "verified" if answer["kind"] == "verified" else "calculated"
+        kind = "verified" if answer["kind"] == "verified" and not answer.get("conflict") else "calculated"
     return dict(kind=kind, reason=local["reason"], model=answer)

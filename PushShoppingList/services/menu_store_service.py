@@ -551,6 +551,7 @@ def upsert_menu_from_facts(facts, cookbook_id="", cookbook_name=""):
         if menu_source_type == "imported_menu":
             from .menu_service_hours import import_evidence
             menu["service_evidence"] = import_evidence(facts)
+            menu.pop("website_hours", None)
         replace_menu_sections_and_items(payload, menu, sections)
         capture(payload, menu["id"], "import" if menu_source_type == "imported_menu" else "create")
         save_menu_store(payload)

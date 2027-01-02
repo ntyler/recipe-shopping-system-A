@@ -3,7 +3,7 @@ from fractions import Fraction
 from typing import NamedTuple
 
 from . import recipe_quantity_service as recipes, shopping_list_service as shopping
-from . import shopping_totals as totals
+from . import shopping_estimate_evidence as evidence, shopping_totals as totals
 from .ingredient_option_service import choice_component_warning, ingredient_requirements
 from .recipe_url_service import normalize_recipe_url_key
 
@@ -25,11 +25,8 @@ def _scale(recipe, record):
     if base and base == current == target:
         # An unchanged yield like "20 cookies" does not require numeric parsing.
         return Fraction(1)
-    try:
-        original, saved, served = map(recipes.parse_quantity_fraction, (base, current, target))
-    except (ValueError, ZeroDivisionError):
-        return None
-    if original and original == saved and served:
+    original, saved, served = map(evidence._number, (base, current, target))
+    if original and original > 0 and original == saved and served and served > 0:
         return served / original
 
 

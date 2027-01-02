@@ -1,8 +1,9 @@
 """Admit one AI Pantry pytest invocation before collecting its tests."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -11,7 +12,7 @@ import pytest
 import run_queue
 
 
-LIMIT_ENV = "AI_PANTRY_PYTEST_LIMIT"
+LIMIT_ENV = run_queue.RUN_LIMIT_ENV
 _admitted = ContextVar("pytest_run_admitted", default=False)
 
 
@@ -28,8 +29,20 @@ def queue_status():
     return run_queue.queue_status(_queue_dir())
 
 
+@contextmanager
 def pytest_slot(label):
-    return run_queue.reserve(_queue_dir(), limit_env=LIMIT_ENV, kind="Pytest run", label=label)
+    with run_queue.run_slot(_queue_dir(), kind="Pytest run", label=label):
+        # Browser helpers started as subprocesses cannot see the pytest fixture.
+        key = run_queue.PYTEST_OWNER_ENV
+        previous = os.environ.get(key)
+        os.environ[key] = str(os.getpid())
+        try:
+            yield
+        finally:
+            if previous is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = previous
 
 
 def _label(config):

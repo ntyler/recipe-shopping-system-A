@@ -441,6 +441,13 @@ def test_receipt_file_highlights(shop, tmp_path, monkeypatch):
     items.append(dict(id="coffee", ingredient_name="Ground coffee", quantity=1, store_section="BEVERAGES",
                       source="receipt", source_receipt_id="pdf", source_receipt_line=rows[4],
                       currency="USD", store="Market"))
+    # A second store has the same unpriced item. Only the receipt totals appear in Spending.
+    records.append(dict(receipt_id="other", store_name="Corner shop", purchase_date="2026-06-04",
+                        currency_code="USD", status="added", added_count=1, receipt_total="7.50",
+                        pasted_text="Corner shop\nGROUND COFFEE\nTotal 7.50"))
+    items.append(dict(id="coffee-other", ingredient_name="Ground coffee", quantity=1, store_section="BEVERAGES",
+                      source="receipt", source_receipt_id="other", source_receipt_line="GROUND COFFEE",
+                      currency="USD", store="Corner shop"))
     with shop.app.test_request_context("/"):
         session["user_id"] = "user-a"
         pantry.save_receipt_history({"receipts": records})

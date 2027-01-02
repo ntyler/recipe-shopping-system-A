@@ -190,6 +190,12 @@ def test_password_reset_in_security_settings(auth_app):
     assert run_browser(auth_app, BROWSER_SETTINGS_RESET, {}) == {"errors": []}
 
 
+def test_add_account_from_account_menu_and_profile(auth_app):
+    from test_ingredient_image_lightbox import run_browser
+
+    assert run_browser(auth_app, BROWSER_ADD_ACCOUNT, {}) == {"errors": []}
+
+
 def test_sign_out_from_shared_menu_in_browser(auth_app, monkeypatch):
     from test_ingredient_image_lightbox import run_browser
 
@@ -225,7 +231,7 @@ def test_google_button_after_sign_out(auth_app, mobile, legacy, two_factor):
 
 
 BROWSER_AUTH_SETUP = r"""
-const { chromium } = require(process.argv[1]);
+const { chromium } = require(process.env.AI_PANTRY_BROWSER_GATE || './queued_playwright.cjs')(process.argv[1]);
 const assert = require('node:assert/strict');
 const base = process.argv[2];
 const errors = [];
@@ -392,6 +398,59 @@ BROWSER_SETTINGS_RESET = BROWSER_AUTH_SETUP + r"""
         await status.getByText('Password reset email sent. Check your inbox for instructions.', {exact:true}).waitFor();
         assert.ok(!(await status.evaluate(el => el.classList.contains('error'))));
         assert.equal(await page.evaluate(() => window.resetAttempts.length), 3);
+        console.log(JSON.stringify({errors}));
+    } finally {
+        await browser.close();
+    }
+})().catch(e => {console.error(e); process.exit(1);});
+"""
+
+
+BROWSER_ADD_ACCOUNT = BROWSER_AUTH_SETUP + r"""
+(async () => {
+    const browser = await chromium.launch({channel: process.env.AI_PANTRY_BROWSER_CHANNEL || 'chrome'});
+    try {
+        for (const mobile of [false, true]) {
+            const page = await setup(browser, mobile);
+            await page.waitForFunction(() => window.observerFinished);
+            const trigger = page.locator('[data-profile-menu-trigger]');
+            const openMenu = mobile ? trigger : page.locator('[data-app-sidebar] [data-shop="account"]');
+            const menu = page.locator('[data-profile-menu-panel]');
+            const dialog = page.getByRole('dialog', {name: 'Add Account'});
+            const cancel = dialog.getByRole('button', {name: 'Cancel'});
+            const size = mobile ? 'mobile' : 'desktop';
+            let logouts = 0;
+            page.on('request', request => { if (request.url().endsWith('/auth/logout')) logouts++; });
+            await openMenu.click();
+            const item = menu.getByRole('menuitem', {name: 'Add Account'});
+            await item.waitFor();
+            await capture(page, 'account-menu-' + size);
+            if (mobile) await item.tap();
+            else await item.press('Enter');
+            await cancel.waitFor();
+            assert.ok(await cancel.evaluate(el => el === document.activeElement));
+            await page.keyboard.press('Escape');
+            await dialog.waitFor({state: 'hidden'});
+            assert.ok(await trigger.evaluate(el => el === document.activeElement));
+            await openMenu.click();
+            await menu.getByRole('menuitem', {name: 'My Profile', exact: true}).click();
+            const card = page.locator('#userAccountSection').getByRole('button', {name: 'Add Account'});
+            await card.waitFor();
+            await capture(page, 'account-page-' + size);
+            await card.click();
+            await cancel.click();
+            assert.ok(await card.evaluate(el => el === document.activeElement));
+            assert.equal(logouts, 0);
+            assert.equal((await (await page.request.get(base + '/auth/session')).json()).authenticated, true);
+            await card.click();
+            await capture(page, 'account-confirm-' + size);
+            await dialog.getByRole('button', {name: mobile ? 'Use an existing account' : 'Create a new account'}).click();
+            await signedOut(page);
+            assert.equal(logouts, 1);
+            await page.locator(mobile ? '#firebaseSignInForm' : '#firebaseCreateAccountForm').waitFor();
+            assert.equal(page.url(), base + '/');
+            await page.context().close();
+        }
         console.log(JSON.stringify({errors}));
     } finally {
         await browser.close();

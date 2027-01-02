@@ -35,7 +35,7 @@ from PushShoppingList.services.menu_pdf_service import generate_menu_pdf
 from PushShoppingList.services.menu_pdf_service import upload_menu_pdf
 from PushShoppingList.services.menu_export_service import (
     ExportConflict, delete_export, export_library, find_export, rename_export, rename_exports, save_merged_export,
-    undo_export_rename,
+    rename_history, restore_export_names,
 )
 from PushShoppingList.services import cloudflare_r2_storage as r2
 from PushShoppingList.services.menu_library_service import (
@@ -527,6 +527,30 @@ def menus_page():
     return private_menu_response(render_template("menus/library.html", **menu_template_context()))
 
 
+@menu_bp.route("/api/menu-monitor", methods=["GET","POST"])
+def menu_monitor():
+    from PushShoppingList.services import menu_monitor_service, menu_version_service
+    viewer = active_user_id()
+    if not viewer or request.args.getlist("viewer_user_id") != [viewer]:
+        return private_menu_response((jsonify(error="Sign in again to monitor menus."),403))
+    if request.method == "POST":
+        if not request.is_json or request.headers.get("X-Requested-With") != "fetch":
+            return private_menu_response((jsonify(error="Reopen the menu library."),403))
+        data = request.get_json(silent=True)
+    else:
+        data = dict(key=request.args.get("key"))
+    try:
+        return private_menu_response(jsonify(menu_monitor_service.manage(data)))
+    except menu_version_service.Changed as exc:
+        return private_menu_response((jsonify(error=str(exc)),409))
+    except LookupError:
+        return private_menu_response((jsonify(error="Menu unavailable. Refresh the library."),404))
+    except ValueError as exc:
+        return private_menu_response((jsonify(error=str(exc)),400))
+    except (OSError, TimeoutError):
+        return private_menu_response((jsonify(error="Could not save the check. Refresh and try again."),503))
+
+
 @menu_bp.get("/api/menu-library")
 def menu_library_route():
     account_response = require_account_for_import(wants_json=True)
@@ -543,8 +567,10 @@ def exported_pdfs_page():
     viewer = active_user_id()
     save_url = url_for("menu_bp.save_merged_pdf", viewer_user_id=viewer) if viewer else None
     rename_url = url_for("menu_bp.rename_exported_pdf", viewer_user_id=viewer) if viewer else None
+    history_url = url_for("menu_bp.pdf_rename_history", viewer_user_id=viewer) if viewer else None
     return private_menu_response(render_template(
-        "menus/exports.html", **menu_template_context(save_merge_url=save_url, rename_exports_url=rename_url)))
+        "menus/exports.html", **menu_template_context(save_merge_url=save_url, rename_exports_url=rename_url,
+                                                       rename_history_url=history_url)))
 
 
 @menu_bp.get("/api/menu-exports")
@@ -594,7 +620,7 @@ def rename_exported_pdf(export_id=None):
         if export_id is None:
             result = rename_exports(data.get("name"), data.get("sources"), data.get("start", 1))
             return private_menu_response(jsonify(ok=True, **result))
-        row = rename_export(export_id, data["revision"], data.get("name"))
+        result = rename_export(export_id, data["revision"], data.get("name"))
     except LookupError as exc:
         return private_menu_response((jsonify(error=str(exc)), 404))
     except ExportConflict as exc:
@@ -604,11 +630,22 @@ def rename_exported_pdf(export_id=None):
     except Exception:
         current_app.logger.exception("Could not rename menu PDFs")
         return private_menu_response((jsonify(error="Couldn’t save the new names. Please try again."), 503))
-    return private_menu_response(jsonify(ok=True, export=row))
+    return private_menu_response(jsonify(ok=True, **result))
 
 
-@menu_bp.post("/api/menu-exports/undo-rename")
-def undo_pdf_rename():
+@menu_bp.get("/api/menu-exports/rename-history")
+def pdf_rename_history():
+    auth = require_account_for_import(wants_json=True)
+    if auth:
+        return auth
+    viewer = active_user_id()
+    if not viewer or request.args.getlist("viewer_user_id") != [viewer]:
+        abort(403)
+    return private_menu_response(jsonify(rename_history()))
+
+
+@menu_bp.post("/api/menu-exports/<any(undo,redo):action>-rename")
+def restore_pdf_names(action):
     auth = require_account_for_import(wants_json=True)
     if auth:
         return auth
@@ -617,13 +654,13 @@ def undo_pdf_rename():
         abort(403)
     data = request.get_json(silent=True)
     if not isinstance(data, dict) or not isinstance(data.get("id"), str) or not data["id"]:
-        return private_menu_response((jsonify(error="Choose the bulk rename to undo."), 400))
+        return private_menu_response((jsonify(error=f"Choose the bulk rename to {action}."), 400))
     try:
-        result = undo_export_rename(data["id"])
+        result = restore_export_names(data["id"], action, data.get("through"))
     except (ExportConflict, LookupError) as exc:
         return private_menu_response((jsonify(error=str(exc)), 409))
     except Exception:
-        current_app.logger.exception("Could not undo the last bulk PDF rename")
+        current_app.logger.exception("Could not %s the last bulk PDF rename", action)
         return private_menu_response((jsonify(error="Couldn’t restore the PDF names. Please try again."), 503))
     return private_menu_response(jsonify(ok=True, **result))
 
@@ -640,7 +677,7 @@ def delete_exported_pdf(export_id):
     if not isinstance(data, dict) or data.get("confirmed") is not True or not isinstance(data.get("revision"), str):
         return jsonify(error="Confirm the PDF you want to delete."), 400
     try:
-        shared = delete_export(export_id, data["revision"])
+        result = delete_export(export_id, data["revision"])
     except LookupError as exc:
         return jsonify(error=str(exc)), 404
     except ValueError as exc:
@@ -648,7 +685,7 @@ def delete_exported_pdf(export_id):
     except Exception:
         current_app.logger.exception("Could not delete a menu PDF")
         return jsonify(error="Couldn’t delete the PDF. Close any open copies and try again."), 503
-    return private_menu_response(jsonify(ok=True, shared=shared))
+    return private_menu_response(jsonify(ok=True, **result))
 
 
 @menu_bp.get("/menus/exported-pdfs/<export_id>")

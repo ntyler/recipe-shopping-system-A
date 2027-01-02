@@ -96,6 +96,16 @@
 {% block app_overlays %}{% endblock %}
 {% include "includes/app_mobile_navigation.html" %}
 {% if current_user and not is_guest_demo|default(false) %}
+<dialog id="addAccountDialog" aria-labelledby="addAccountTitle" aria-describedby="addAccountDescription">
+    <form method="dialog" data-add-account-form>
+        <h2 id="addAccountTitle">Add Account</h2>
+        <p id="addAccountDescription">AI Pantry uses one account at a time. Continuing will sign you out of
+            <strong>{{ current_user.email }}</strong> in all tabs in this browser.</p>
+        <button type="submit" value="create" class="app-page-primary-action">Create a new account</button>
+        <button type="submit" value="sign-in" class="app-page-secondary-action">Use an existing account</button>
+        <button type="submit" value="cancel" class="app-page-secondary-action" autofocus>Cancel</button>
+    </form>
+</dialog>
 {% include "includes/ai_assistant.html" %}
 {% endif %}
 {% if app_shell_mode == "spa" %}

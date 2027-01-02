@@ -476,18 +476,19 @@
 #searchResultsPage {
     & .search-select {
         display:inline-flex; align-items:center; justify-content:center; gap:6px;
-        min-height:44px; width:auto; margin:4px 0 4px auto; padding:8px 12px;
-        font-size:14px; font-weight:650; color:var(--app-text-strong); cursor:pointer;
-        border-radius:10px; background:var(--app-surface); border:1px solid var(--app-border-strong);
+        min-height:44px; width:auto; margin:0 0 0 auto; padding:8px 12px;
+        font-size:.875rem; font-weight:600; color:var(--app-text-strong); cursor:pointer;
+        border-radius:9px; background:var(--nav-control); border:var(--shop-line);
     }
     & .search-select svg { width:17px; height:17px; }
+    & .search-select:enabled:hover { background:var(--nav-hover); border-color:var(--app-border-strong); }
     & .search-select[aria-pressed=true] {
-        color:var(--app-primary-hover); border-color:var(--app-primary); background:var(--app-primary-soft);
+        color:var(--app-primary-hover); background:var(--nav-selected);
     }
     & .search-select:disabled { opacity:.55; cursor:default; }
     & .search-select[hidden], & .rl-select { display:none; }
     & .global-search-recipe .global-search-result-copy strong {
-        white-space:normal; overflow-wrap:anywhere; line-height:1.35;
+        white-space:normal; overflow-wrap:anywhere;
     }
     & .rl-bulk [data-action=review-selection] svg { width:14px; }
     & .search-select:focus-visible, & .rl-select:has(:focus-visible) {
@@ -496,9 +497,26 @@
 }
 @media screen {
     #appContent:has(#searchResultsPage) { overflow-anchor:none; }
+    /* As on Recipes, color marks an existing cart or meal plan entry. */
+    #appContent #searchResultsPage [data-search-membership] .recipe-membership,
+    #appContent #recipePreviewPage .recipe-membership:is([data-preview-membership],[data-related-membership]) {
+        --panel:var(--shop-panel);
+        & button:is(.rl-cart,.rl-scheduled):not(.in-cart,.in-plan) {
+            color:var(--ink); background:var(--nav-control); border:var(--shop-line);
+            &:enabled:hover { background:var(--nav-hover); border-color:var(--app-border-strong); }
+        }
+        & button:focus-visible { outline-color:var(--app-focus); }
+    }
+    #appContent #searchResultsPage .rl-bulk[role=group],
+    #appContent #recipePreviewPage .reading-related .rl-bulk {
+        --panel:var(--shop-panel);
+        border:var(--shop-line);
+        & button.rl-plan { color:var(--ink); background:var(--nav-control); border:var(--shop-line); }
+        & button:not(.rl-primary):enabled:hover { background:var(--nav-hover); }
+    }
     #appContent #searchResultsPage .rl-bulk > button[data-action=review-selection] {
         margin-right:auto; min-width:0; padding-inline:4px; gap:6px; text-align:left;
-        color:var(--green); border-color:transparent; background:transparent;
+        color:var(--ink); border-color:transparent; background:transparent;
     }
     #searchResultsPage.is-selecting [data-selectable-url] {
         position:relative; cursor:pointer; scroll-margin-block:60px 220px;
@@ -510,9 +528,8 @@
         }
         & .rl-select input { width:19px; height:19px; min-height:0; margin:0; accent-color:var(--app-primary); cursor:pointer; }
         &:has(.rl-select :checked) {
-            border-radius:10px; box-shadow:inset 0 0 0 2px var(--app-primary);
-            background:color-mix(in srgb,var(--app-primary) 14%,var(--app-surface));
-            & .global-search-result-row { background:transparent; box-shadow:none; }
+            background:var(--nav-selected); box-shadow:inset 3px 0 var(--app-primary);
+            & .global-search-result-row { background:transparent; }
         }
     }
 }

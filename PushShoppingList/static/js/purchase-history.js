@@ -2,6 +2,7 @@
 window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved}) {
     const get = selector => root.querySelector(selector);
     const list = get('.ph-list'), trips = get('.ph-trips'), panel = get('.ph-view');
+    const addPurchase = get('.ph-create-card');
     const panes = get('.ph-panes'), bar = get('.ph-bar'), notice = get('.ph-notice');
     const search = get('[type=search]'), store = get('[data-filter-store]'), month = get('[data-filter-month]');
     const icons = get('[data-ph-icons]').content;
@@ -85,7 +86,7 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         }
         return true;
     }
-    function showReceipt(id,page) {
+    function showReceipt(id,{page,ids}={}) {
         for (const entry of list.querySelectorAll('.ph-receipt-match')) entry.classList.remove('ph-receipt-match');
         list.querySelector('.ph-match-count')?.remove();
         const proof=list.querySelector('.ph-proof details');
@@ -95,7 +96,7 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
             proof.open=true;
             if (id) {
                 proof.classList.add('ph-locate');
-                preview=locateReceipt(id,page);
+                preview=locateReceipt(ids?{ids:new Set(ids),focusId:id}:id,page);
             }
         }
         if (!id || !focusLine(id,true))
@@ -106,7 +107,8 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         if (store.value!==trip.storeKey) store.value='';
         if (month.value!==trip.monthKey) month.value='';
     }
-    function revealItem(trip,id,page,ids=[id]) {
+    function revealItem(trip,id,page) {
+        const ids=tripItemIds(trip,id);
         // The receipt may stay open while the user changes trips, filters or views.
         const hidden=ids.some(uid=>!matches.has(uid));
         if (mode!=='trips' || current!==trip || hidden) {
@@ -116,7 +118,7 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
             switchView('trips');
         }
         panes.classList.add('ph-open');
-        const preview=showReceipt(id,page);
+        const preview=showReceipt(id,{page});
         if (ids.length<2) return;
 
         const related=new Set(ids);
@@ -427,6 +429,7 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         panes.hidden=!results.length;
         notice.hidden=!!results.length;
         if (results.length) {
+            trips.prepend(addPurchase);
             const target=results.find(b=>b.group===focusTrip);
             focusTrip=null;
             activate(target || (results.includes(current)?current:results[0]));
@@ -435,6 +438,7 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
             current=null;
             empty(buckets.length?'No matching purchases.':
                 'No purchases yet. Completed shopping trips and saved receipts will appear here.');
+            notice.prepend(addPurchase);
         }
     }
     function sync() {
@@ -482,6 +486,16 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
         // Include the entire purchase, even when a search hides some of its lines.
         return trip.keys.filter(matchesProduct(id));
     }
+    function spendingMatches(id) {
+        // Receipt totals include items without a saved price, which have no category row.
+        const sameProduct=matchesProduct(id);
+        const purchases=new Map();
+        for (const {group,keys} of buckets) {
+            const ids=keys.filter(sameProduct);
+            if (ids.length) purchases.set(group.group,new Set(ids));
+        }
+        return purchases;
+    }
     function syncTripItem(trip,id,view) {
         window.PurchaseReceipt.syncViewer(trip,tripItemIds(trip,id),view,id);
     }
@@ -500,8 +514,10 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
     }
     function activateItem(row,event) {
         if (row.dataset.purchase && mode==='trips' && attachment(current) && !event?.shiftKey) {
-            showReceipt(row.dataset.purchase);
-            syncTripItem(current,row.dataset.purchase,'Trips');
+            const id=row.dataset.purchase;
+            const ids=tripItemIds(current,id);
+            showReceipt(id,{ids});
+            window.PurchaseReceipt.syncViewer(current,ids,'Trips',id);
         } else {
             toggle(row,event);
             if (mode==='frequent' && !event?.shiftKey) {
@@ -618,12 +634,15 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
                 }
                 if (mode==='spending') {
                     if (get('.spb-dialog').open) return {message:'Close the budget editor to find this item in Spending.'};
-                    const match=spending.focusItem(purchase,id,matchesProduct(id));
+                    const match=spending.focusItem(purchase,id,spendingMatches(id));
                     if (!match) return {message:'This item isn’t listed in Spending. Use View trip to see it.'};
-                    if (match.purchaseOnly) return {view:'Spending',message:'Purchase highlighted under By store. This item has no separate amount in Spending.'};
+                    if (match.purchaseOnly) {
+                        const label=match.purchases>1?match.purchases+' purchases':'Purchase';
+                        return {view:'Spending',message:label+' highlighted under By store. This item has no separate amount in Spending.'};
+                    }
                     return {view:'Spending'};
                 }
-                revealItem(trip,id,page,tripItemIds(trip,id));
+                revealItem(trip,id,page);
                 return {view:'Trips'};
             };
             if (requested) {
@@ -639,7 +658,7 @@ window.PurchaseHistory = function ({root, load, esc, recipeLabel, price, saved})
                 filter();
                 const id=params.get('line');
                 if (requested && current?.group.group===requested && current.keys.includes(id))
-                    showReceipt(id,Number(params.get('page')));
+                    showReceipt(id,{page:Number(params.get('page'))});
             }
         } catch(e) {
             notice.hidden=false;

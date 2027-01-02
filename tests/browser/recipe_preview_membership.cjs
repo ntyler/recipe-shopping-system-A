@@ -60,6 +60,8 @@ const {adding,...cookie} = JSON.parse(require("node:fs").readFileSync(0, "utf8")
     }
     async function layout(name,inPlan,inCart) {
         await pair(inPlan,inCart);
+        const actions = root.locator(".recipe-preview-actions :is([data-preview-action=back],[data-preview-action=edit],[data-preview-action=options],[data-preview-action=print])");
+        assert.equal(await actions.count(),4);
         for (const width of widths) {
             await page.setViewportSize({width,height:width===1920?1080:width===1366?768:844});
             for (const theme of ["dark","light"]) {
@@ -69,6 +71,14 @@ const {adding,...cookie} = JSON.parse(require("node:fs").readFileSync(0, "utf8")
                 await fits(cart);
                 const a = await plan.boundingBox(), b = await cart.boundingBox();
                 assert.ok(a.height>=44 && a.y===b.y && a.height===b.height && a.x+a.width<b.x);
+                const sameColor = await group.evaluate(el=>
+                    getComputedStyle(el.querySelector(".rl-cart")).color === getComputedStyle(el.querySelector(".rl-scheduled")).color
+                );
+                assert.equal(sameColor,!inCart && !inPlan,"Cart and plan states at "+width+" in "+theme);
+                assert.ok(await actions.evaluateAll(list=>list.every(el=>{
+                    const r = el.getBoundingClientRect();
+                    return r.height>=44 && r.left>=-1 && r.right<=innerWidth+1;
+                })), "Preview toolbar clipped or too small at "+width+" in "+theme);
                 if (width===390 && theme==="dark" || width===1366 && theme==="light") {
                     await shot(name+"-"+theme+"-"+width);
                     if (process.env.RECIPE_SCREENSHOTS && width===390) await group.screenshot({

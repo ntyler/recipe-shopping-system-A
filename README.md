@@ -393,6 +393,16 @@ https://app.recipeshoppinglist.com/
 
 Use the Cloudflare Tunnel URL for the app UI only. Recipe PDF share links should point directly to Cloudflare R2, not to the app tunnel.
 
+## Smart Menu Monitoring
+
+In **Menus** or **Linked Menus**, open **Menu monitoring** or use **Monitor website** in a menu’s actions. Choose the public menu link and specify whether the prices are for the restaurant, online ordering or delivery. Each saved menu has one monitor across all linked cookbooks. Changing its source resets the website history after confirmation.
+
+**Save & check now** starts the first comparison. Weekly checks are the default. Daily, every 30 days and manual checks are also available. The normal `app.py` launcher checks for due work at startup and every five minutes while the server runs. Overdue checks resume on startup. A browser tab can stay closed. Alerts appear in the in-app bell. Daily digests group pending results after midnight UTC.
+
+Use a direct public HTTPS menu or a searchable PDF (up to 6 MB and 40 pages). A restaurant homepage can lead to one clearly labeled menu on the same host. The reader respects site access rules and uses local parsers. Scanned PDFs, login pages and sites requiring interactive browsing may need a different link. Checks never spend AI credits or publish updates.
+
+Compare saved and website values before applying individual changes or saving a copy. Suspected partial results block removals. Auto-sync menus reflect approved edits, while fixed revisions stay pinned. Use **Review schedule** to approve any new service hours separately. **History** lists recent checks and observed price changes. The menu’s version history lets you restore an earlier revision. Choose **Favorite dish alerts** to track price drops, removals and returns even if you keep your own prices.
+
 ## User Accounts And Security
 
 The User Account section uses Firebase Authentication on the frontend and Flask session verification on the backend.
@@ -816,7 +826,7 @@ Common files:
 
 ## Local pytest runs
 
-Run `python -m pytest` or `pytest` normally. AI Pantry admits **one pytest run at a time** by default across local checkouts for the same user. New runs wait in arrival order before test collection. Sessions already running when this change is installed keep running under their original code.
+Run `python -m pytest` or `pytest` normally. AI Pantry admits **one test run at a time** by default across local checkouts for the same user. Pytest runs and standalone browser checks share this queue in arrival order. This keeps a standalone browser launch from coinciding with collection of the next pytest suite. Sessions already running when this change is installed keep running under their original code.
 
 Use `python tests/pytest_queue.py --status` to see ticket numbers, process IDs, test files and running or waiting states. Leaving the terminal open lets a queued run start automatically. An interrupted or failed run releases its place. If a process crashes, the next waiter reclaims its ticket.
 
@@ -846,7 +856,9 @@ Remove-Item Env:AI_PANTRY_BROWSER_TEST_LIMIT
 
 Use the same limit across shells. If limits differ, a job respects the lowest limit among itself and all jobs ahead of it.
 
-Run `python tests/browser_queue.py --status` to see ticket order, test names and process IDs. Older workers show as `legacy` until they finish. Status reports the last state written by each owner. A later admission reclaims abandoned tickets.
+Check `python tests/pytest_queue.py --status` first. A standalone check appears there with a `Browser -` prefix. Once admitted it requests a browser slot, so a check waiting behind pytest leaves the browser available to that suite. Browser tests inside pytest reuse the suite's run slot. Both limits must allow concurrency for two independent browser runs to overlap.
+
+Run `python tests/browser_queue.py --status` to see browser ticket order, test names and process IDs. Older workers show as `legacy` until they finish. Status reports the last state written by each owner. A later admission reclaims abandoned tickets.
 
 For one-off QA scripts that launch browsers directly, put the command behind the same queue. For example, use `python tests/browser_queue.py -- node path/to/check.mjs` or call `run_browser_command([node, script, ...], timeout=180)` from Python. Run pytest and scripts that already acquire their own reservation directly.
 

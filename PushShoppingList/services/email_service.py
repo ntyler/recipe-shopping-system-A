@@ -381,15 +381,7 @@ def send_summary_failure_test(user, *, phone_failure=False):
         retries = email_push_retry(user)["count"]
         sample = dict(summary_name="Evening check-in", reason=failure_reason(503),
                       retry_number=retries, retry_limit=retries)
-        message = _phone_failure_message(user, sample, failed_at, test=True)
-        if message is None:
-            return {"ok": False, "error": "The test email could not be prepared.", "retry_after": SUMMARY_TEST_WAIT}
-        status, reason, configured = _submit_alert_email(message)
-        result = {"ok": status == "accepted", "configured": configured}
-        if result["ok"]:
-            result["preview"] = {"subject": str(message["Subject"]), "body": message.get_content()}
-        elif status == "failed":
-            result["error"] = reason
+        result = send_phone_failure_email(user, sample, failed_at, test=True)
     else:
         result = send_summary_failure_email(
             user, name="Evening check-in", failed_at=failed_at, retries=3, reason=failure_reason(503),
@@ -503,12 +495,47 @@ def _deliver_failure_email(uid, row, message, *, phone_due=None):
     return {"ok": status == "accepted", "configured": configured}
 
 
-def _phone_failure_message(user, failure, failed_at, *, test=False):
-    """Use the same email content for automatic alerts and account-only samples."""
+def _deliver_phone_failure_email(uid, row, message, *, now, push_id=None, summary_id=None, number=0):
+    from . import custom_push_history as history, user_account_service as accounts
+
+    status, reason, configured = _submit_alert_email(message)
+    if status == "failed" and now is not None and row:
+        accounts.schedule_phone_failure_email_retry(
+            uid, push_id, row, str(message["To"]), summary_id, number, now, reason)
+    else:
+        history.finish_phone_failure_email(uid, push_id, row, status, reason)
+    result = {"ok": status == "accepted", "configured": configured}
+    if status == "failed":
+        result["error"] = reason
+    return result
+
+
+def _saved_email(source):
+    message = EmailMessage()
+    message["Subject"] = source["subject"]
+    message["To"] = Address(addr_spec=source["recipient"])
+    message.set_content(source["body"])
+    return message
+
+
+def retry_phone_failure_email(uid, item, row, now):
+    """Replay only the recorded email. The failed phone alert and summary stay untouched."""
+    return _deliver_phone_failure_email(uid, row, _saved_email(item), now=now,
+                                        summary_id=item["summary_id"], number=item["retry_number"] + 1)
+
+
+def send_phone_failure_email(user, failure, failed_at, *, test=False, now=None):
+    """Record this final alert separately so its outcome can never start a new push cycle."""
+    from . import custom_push_history as history
+
+    uid = user["user_id"]
+    push_id = None if test else failure["id"]
+    recipient = user["email"].strip()
+    subject = ("[Test] " if test else "") + "AI Pantry | Phone alert failed for a spending summary"
     try:
         message = EmailMessage()
-        message["Subject"] = ("[Test] " if test else "") + "AI Pantry | Phone alert failed for a spending summary"
-        message["To"] = Address(addr_spec=user["email"].strip())
+        message["Subject"] = subject
+        message["To"] = Address(addr_spec=recipient)
         retries = failure["retry_number"]
         if retries:
             count = "1 automatic retry" if retries == 1 else f"{retries} automatic retries"
@@ -536,22 +563,22 @@ def _phone_failure_message(user, failure, failed_at, *, test=False):
             lines.append(link)
         lines.extend(["", "To stop these emails, turn off “Email me if the phone alert fails” in Notifications."])
         message.set_content("\n".join(lines))
-        return message
+        body = message.get_content()
     except Exception:
-        return None
+        row = history.start_phone_failure_email(uid, push_id, failure["summary_name"], recipient, subject, "")
+        reason = "The email could not be prepared."
+        history.finish_phone_failure_email(uid, push_id, row, "failed", reason)
+        return {"ok": False, "error": reason}
+
+    row = history.start_phone_failure_email(uid, push_id, failure["summary_name"], recipient, subject, body)
+    result = _deliver_phone_failure_email(
+        uid, row, message, now=None if test else now, push_id=push_id, summary_id=None if test else failure["summary_id"])
+    if test and result["ok"]:
+        result["preview"] = {"subject": subject, "body": body}
+    return result
 
 
-def send_phone_failure_email(user, failure, failed_at):
-    """One final message, independent of the original email and its phone alert."""
-    message = _phone_failure_message(user, failure, failed_at)
-    if message is None:
-        return "failed"
-    # Do not enter the summary email queue. That queue can trigger another phone alert.
-    status, _, _ = _submit_alert_email(message)
-    return status
-
-
-def resend_summary_failure_email(uid, email_id):
+def resend_summary_failure_email(uid, email_id, *, phone_failure=False):
     """Send a saved email once without republishing a push or changing the user's preferences."""
     from . import custom_push_history as history, custom_schedules, user_account_service as accounts
 
@@ -559,7 +586,7 @@ def resend_summary_failure_email(uid, email_id):
         user = accounts.find_user_by_id(uid)
         if not accounts.can_receive_summary_email(user):
             return {"ok": False, "status": 403, "error": "Verify your account email before resending."}
-        source = history.resend_source(uid, email_id)
+        source = history.resend_source(uid, email_id, phone_failure=phone_failure)
         if not source or (source["push_id"] and not custom_schedules.lookup(user, source["summary_id"])):
             return {"ok": False, "status": 404, "error": "This email is no longer available."}
         recipient = user["email"].strip()
@@ -568,16 +595,24 @@ def resend_summary_failure_email(uid, email_id):
         if not password_reset_email_configured():
             return {"ok": False, "status": 503, "error": "Email delivery isn’t configured on this server."}
         if not source["push_id"]:
-            limit = history.reserve_summary_test(uid)
+            limit = history.reserve_summary_test(uid, channel="phone-failure-email" if phone_failure else "email")
             if limit:
                 if limit.get("throttled"):
                     return {**limit, "status": 429, "error": "Please wait before resending a test email."}
                 return {"ok": False, "status": 503, "error": "Test email is temporarily unavailable."}
 
-        message = EmailMessage()
-        message["Subject"] = source["subject"]
-        message["To"] = Address(addr_spec=recipient)
-        message.set_content(source["body"])
+        message = _saved_email(source)
+        if phone_failure:
+            row = history.claim_phone_failure_email_resend(uid, email_id)
+            status, reason, _ = _submit_alert_email(message)
+            # The original fallback result is final. A manual retry only updates its own row.
+            history.finish_phone_failure_email(uid, None, row, status, reason, manual_of=email_id)
+            if status != "accepted":
+                if status == "unknown":
+                    reason = "Couldn’t confirm the resend. Check your inbox before trying again."
+                return {"ok": False, "status": 502, "error": reason}
+            return {"ok": True, "email_id": row}
+
         row = history.start_email(uid, source["push_id"], source["summary_name"], source["retry_number"],
                                   recipient, source["subject"], source["body"], resend_of=email_id)
         if not row:

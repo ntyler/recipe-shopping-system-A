@@ -210,6 +210,40 @@
             row.querySelector(".notice-subject").textContent = event.subject;
             if (action) {
                 summaryFailure(row, link, event, action);
+            } else if (event.category === "menu") {
+                const svg = icons?.querySelector('[data-icon="document"] svg');
+                if (svg) row.querySelector(".notice-symbol").replaceChildren(svg.cloneNode(true));
+                link.href = "/menus?" + new URLSearchParams({monitor:event.menu || "digest"});
+                if(event.menu) {
+                    const actions=document.createElement("div");
+                    actions.className="ia-actions";
+                    for(const [key,label] of [["snooze","Remind tomorrow"],["dismiss","Dismiss"]]) {
+                        const control=document.createElement("button");
+                        control.type="button";
+                        control.textContent=label;
+                        control.onclick=async()=>{
+                            actions.inert=true;
+                            try {
+                                const response=await fetch("/api/menu-monitor?"+new URLSearchParams({viewer_user_id:viewer}),{
+                                    method:"POST",headers:{"Content-Type":"application/json","X-Requested-With":"fetch"},
+                                    body:JSON.stringify({key:event.menu,action:key,notice:event.id})
+                                });
+                                if(!response.ok)throw Error();
+                                changed();
+                            } catch { showError("Couldn’t update this alert. Refresh your notifications and try again."); }
+                            finally { actions.inert=false; }
+                        };
+                        actions.append(control);
+                    }
+                    row.append(actions);
+                }
+                link.addEventListener("click",async e=>{
+                    if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+                    e.preventDefault();
+                    if (event.unread) await acknowledge([event.id]);
+                    close();
+                    location.assign(link.href);
+                });
             } else if (event.category === "import") {
                 if (event.images || event.recipes) {
                     const actions = document.createElement("div");
@@ -505,7 +539,10 @@
             if (!data.ok || !Array.isArray(data.recent)) throw new Error();
             if (data.viewer !== viewer) return clearSession();
             showError();
+            const menuAlerts = data => (data?.drawer || []).filter(e=>e.category==="menu").map(e=>e.id).join(",");
+            const menusChanged = snapshot && menuAlerts(snapshot)!==menuAlerts(data);
             render(data);
+            if (menusChanged) document.dispatchEvent(new Event("menu-monitor-change"));
         } catch {
             if (request === revision) showError("Couldn’t load notifications.");
         } finally {

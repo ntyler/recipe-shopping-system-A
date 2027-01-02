@@ -212,6 +212,9 @@
         signal.addEventListener("abort",()=>stopTimer?.(),{once:true});
         const key = scope + (cookbook ? "linked:" + cookbook.id : "library");
         const {find, state, save, reset, restore, search, dialog} = controls(root, key, signal);
+        const monitors=find("[data-monitors]");
+        const monitor=(row,check=false)=>MenuMonitor.open(rows,row,cookbook?.id || "",check);
+        if (monitors) monitors.onclick=()=>monitor();
         find("[data-schedule]").onclick = () => MenuSchedule.open(cookbook?.id || "",false,"",!!cookbook);
         find("[data-detect]")?.addEventListener("click",() => {
             const first=rows.find(row=>suggestions(row).some(s=>s.changed)) || rows.find(row=>suggestions(row).length);
@@ -299,6 +302,9 @@
             const get = s => item.querySelector(s);
             item.dataset.row = row.href;
             const primary = get(".ml-link");
+            if (row.monitorUrl && row.monitor?.frequency) {
+                item.insertBefore(MenuMonitor.card(row,monitor),get(".ml-card-tools"));
+            }
             const offers=suggestions(row);
             if (offers.length) {
                 const proposal=offers.find(s=>s.changed) || offers[0];
@@ -376,6 +382,11 @@
                 const links = panel.querySelector(".ml-links");
                 links.replaceChildren(link("Open menu", row.href),
                     link(row.fromBook ? "Build menu from cookbook" : "Edit menu", edit));
+                if (row.monitorUrl) {
+                    const watch=node("button",row.monitor?.count?"Review website changes":row.monitor?.frequency?"Manage monitoring":"Monitor website");
+                    watch.onclick=()=>{panel.close();monitor(row);};
+                    links.append(watch);
+                }
                 if (row.history) {
                     const manage=node("button",set.title);
                     manage.onclick=()=>{ panel.close(); set.click(); };
@@ -454,7 +465,7 @@
             if (!loaded) return;
             if (restart) reset();
             const text = normalize(search.value);
-            const shown = rows.filter(row => matchesStatus(row) && (!text || row.index.includes(text)) &&
+            const shown = rows.filter(row => matchesStatus(row) && (!state.monitoring || MenuMonitor.matches(row,state.monitoring)) && (!text || row.index.includes(text)) &&
                 (!state.pdfs || (row.pdfs > 0) === (state.pdfs === "yes")) &&
                 (!state.book || row.books.includes(state.book)) &&
                 ["restaurant","source"].every(k => !state[k] || state[k] === row[k]));
@@ -463,7 +474,7 @@
             for (const btn of sort.querySelectorAll("[data-sort]")) {
                 btn.setAttribute("aria-pressed", String(btn.dataset.sort === order));
             }
-            const filtered = !!(state.activity || state.pdfs || state.book || state.source || state.restaurant);
+            const filtered = !!(state.monitoring || state.activity || state.pdfs || state.book || state.source || state.restaurant);
             find("[data-open=filter]").classList.toggle("ml-active", filtered);
             find("[data-clear]").hidden = !filtered && !text;
             if (cookbook) cookbook.updateCount(rows.length);
@@ -492,7 +503,7 @@
             render(true);
         };
         function clearFilters() {
-            for (const field of ["book","restaurant","source","pdfs","query","activity"]) delete state[field];
+            for (const field of ["book","restaurant","source","pdfs","query","activity","monitoring"]) delete state[field];
             search.value = "";
         }
         find("[data-clear]").onclick = () => {
@@ -532,6 +543,20 @@
                 options();
                 render(false,first);
                 snapshot = next;
+                if (monitors) {
+                    monitors.hidden=!rows.some(r=>r.monitorUrl);
+                    const n=rows.filter(r=>r.monitor?.count || r.monitor?.issue).length;
+                    monitors.querySelector("small")?.remove();
+                    if (n) monitors.append(node("small",n,"ml-count"));
+                    const url=new URL(location.href);
+                    const focus=monitors.dataset.monitors || url.searchParams.get("monitor");
+                    if (!cookbook && first && focus && !monitors.hidden) {
+                        monitors.dataset.monitors="";
+                        url.searchParams.delete("monitor");
+                        window.history.replaceState(window.history.state,"",url);
+                        monitor(rows.find(r=>r.id===focus));
+                    }
+                }
             } catch {
                 snapshot = null;
                 grid.setAttribute("aria-busy","false");
@@ -546,6 +571,9 @@
         }
         find(".ml-message button").onclick = open;
         window.addEventListener(ActiveMenus.events, () => {
+            if (!root.closest("[hidden]")) open(false);
+        }, {signal});
+        document.addEventListener("menu-monitor-change",()=>{
             if (!root.closest("[hidden]")) open(false);
         }, {signal});
         root.addEventListener("menu-merged", () => {
@@ -915,9 +943,13 @@
         const renameError = renameDialog?.querySelector("[role=alert]");
         const renameSelected = find("[data-rename-selected]"), renameStart = find("[data-number-start]");
         const renameList = find("[data-rename-order]"), renameStatus = find("[data-rename-status]");
-        const undoButton = find("[data-undo-rename]"), undoDialog = dialog("undo-rename");
-        const restoreNames = find("[data-restore-names]"), undoError = undoDialog?.querySelector("[role=alert]");
-        let undo = null;
+        const historyButtons = root.querySelectorAll("[data-rename-history]"), historyDialog = dialog("rename-history");
+        const historyLog = find("[data-rename-log]"), timeline = find("[data-rename-timeline]");
+        const batches = find("[data-rename-batches]"), review = find("[data-rename-review]");
+        const historyTitle = find("#renameHistoryTitle"), historyNote = find("#renameHistoryNote");
+        const historyBack = find("[data-rename-back]");
+        const restoreNames = find("[data-restore-names]"), historyError = historyDialog?.querySelector("[role=alert]");
+        let steps = {}, renameStep = null;
         const pdfTitle = input => input.value.trim().replace(/(?:\.pdf)+$/i, "").trim();
         const selected = new Set();
         let preparing = null, mergeRows = [];
@@ -940,9 +972,10 @@
             mergeSelected.disabled = !!preparing || selected.size < 2;
             if (renameSelected) renameSelected.disabled = !!preparing || selected.size < 2 ||
                 [...selected].some(row => !row.rename);
-            if (undoButton) {
-                undoButton.hidden = !undo;
-                undoButton.disabled = !!preparing;
+            if (historyLog) historyLog.disabled = !!preparing;
+            for (const button of historyButtons) {
+                button.hidden = !steps[button.dataset.renameHistory];
+                button.disabled = !!preparing;
             }
         }
         function selectRows(targets, checked) {
@@ -964,9 +997,13 @@
             };
             deleteSelected.onclick = () => confirmRemoval([...selected]);
             if (renameSelected) renameSelected.onclick = () => openRename([...selected]);
-            if (undoButton) {
-                undoButton.onclick = previewUndo;
-                restoreNames.onclick = undoRename;
+            if (historyLog) historyLog.onclick = () => openRenameLog();
+            for (const button of historyButtons) {
+                button.onclick = () => previewRenameStep(button.dataset.renameHistory);
+            }
+            if (historyDialog) {
+                historyBack.onclick = () => renameStep.fromHistory ? openRenameLog() : historyDialog.close();
+                restoreNames.onclick = applyRenameStep;
             }
             downloadSelected.onclick = () => downloadSelection([...selected].map(row => ({...row})));
             mergeSelected.onclick = () => {
@@ -1261,8 +1298,7 @@
                     showError(result.error || "Couldn’t save the new names. Please try again.");
                     return;
                 }
-                if (bulk) undo = result.undo;
-                else if (undo?.items.some(item => item.id === first.id)) undo = null;
+                setRenameSteps(result);
                 applyNames(bulk ? result.exports : [result.export]);
                 if (!preparing) {
                     downloadStatus.classList.remove("ml-download-error");
@@ -1295,57 +1331,149 @@
             }
             render();
         }
-        function previewUndo() {
-            if (!undo || preparing) return;
+        function setRenameSteps({undo, redo}) {
+            steps = {undo, redo};
+        }
+        async function openRenameLog(message = "") {
+            if (preparing) return;
+            const feedback = timeline.querySelector("[role=status]");
+            timeline.hidden = false;
+            review.hidden = true;
+            find("[data-rename-changes]").replaceChildren();
+            historyTitle.textContent = "Bulk rename history";
+            historyNote.textContent = "Choose how many renames to undo or redo. You can review the names before saving.";
+            feedback.textContent = "Loading history…";
+            batches.replaceChildren();
+            if (!historyDialog.open) historyDialog.showModal();
+            else historyDialog.querySelector("[data-close]").focus();
+            try {
+                const response = await fetch(historyLog.dataset.renameLog, {cache:"no-store", headers:{Accept:"application/json"}});
+                if (!response.ok || response.redirected) throw new Error();
+                const data = await response.json();
+                if (!historyDialog.open || timeline.hidden) return;
+                for (const action of ["undo", "redo"]) {
+                    if (data[action]?.id !== steps[action]?.id) {
+                        feedback.textContent = "The library changed. Refresh it to see the latest renames.";
+                        return;
+                    }
+                }
+                feedback.textContent = data.unavailable ?
+                    "Some steps are unavailable because a PDF changed or is missing." : message;
+                if (!data.undo && !data.redo) {
+                    historyNote.textContent = data.unavailable ? "" :
+                        "No bulk renames yet. Select two or more PDFs and choose Rename selected.";
+                    return;
+                }
+                for (const action of ["undo", "redo"]) {
+                    if (!data[action]) continue;
+                    const history = data[action].steps;
+                    const section = node("section"), list = node("ol");
+                    const verb = action === "undo" ? "Undo" : "Redo";
+                    section.append(node("h4", (action === "undo" ? "Applied" : "Undone") + " · " + history.length), list);
+                    for (const [index, batch] of history.entries()) {
+                        const item = node("li"), text = node("div");
+                        const stamp = batch.created ? dateTime.format(new Date(batch.created)) : "";
+                        text.append(node("strong", batch.label),
+                            node("small", [pdfCount(batch.items.length), stamp].filter(Boolean).join(" · ")));
+                        const button = node("button", verb + (index ? " " + (index + 1) : ""));
+                        button.type = "button";
+                        button.setAttribute("aria-label", verb + " " + (index + 1) +
+                            (index ? " renames through " : " rename for ") + batch.label);
+                        button.onclick = () => previewRenameStep(action, history.slice(0, index + 1));
+                        item.append(text, button);
+                        list.append(item);
+                    }
+                    batches.append(section);
+                }
+                batches.scrollTop = 0;
+            } catch {
+                feedback.textContent = "Couldn’t load rename history. Close this window and try again.";
+            }
+        }
+        function previewRenameStep(action, range = null) {
+            const head = steps[action];
+            if (!head || preparing) return;
+            const redo = action === "redo", count = range?.length || 1;
+            const verb = redo ? "Redo" : "Undo";
+            const targets = new Map();
+            // Overlapping batches can rename the same PDF several times. Preview
+            // only the final name the server will save for each affected file.
+            for (const batch of range || [head]) {
+                for (const item of batch.items) targets.set(item.id, item);
+            }
             const byId = new Map(rows.map(row => [row.id, row]));
-            const hidden = undo.items.filter(item => !matches.has(byId.get(item.id))).length;
-            find("#undoRenameNote").textContent = "Restore the previous names for " + pdfCount(undo.items.length) +
-                " in your library and future downloads? " + (hidden ? "Includes " + pdfCount(hidden) +
-                " hidden by filters. " : "") + "Your menus stay the same.";
-            const list = find("[data-undo-order]");
-            list.replaceChildren(...undo.items.map(previous => {
-                const row = byId.get(previous.id);
+            if ([...targets.keys()].some(id => !byId.has(id))) {
+                downloadStatus.textContent = "The library changed. Refresh it to see the latest renames.";
+                historyDialog.close();
+                return;
+            }
+            const hidden = [...targets.keys()].filter(id => !matches.has(byId.get(id))).length;
+            const payload = {id:head.id};
+            if (count > 1) payload.through = range[count - 1].id;
+            renameStep = {url:head.url, payload, redo, count, fromHistory:!!range};
+            timeline.hidden = true;
+            batches.replaceChildren();
+            review.hidden = false;
+            historyTitle.textContent = verb + (count > 1 ? " " + count + " bulk renames" : " last bulk rename");
+            historyNote.textContent =
+                (redo ? "Reapply the numbered names to " : "Restore the previous names for ") +
+                pdfCount(targets.size) + " in your library and future downloads? " +
+                (hidden ? "Includes " + pdfCount(hidden) + " hidden by filters. " : "") + "Your menus stay the same.";
+            historyBack.textContent = range ? "Back" : "Cancel";
+            restoreNames.textContent = count > 1 ? verb + " " + count + " renames" : redo ? "Redo rename" : "Restore names";
+            const list = find("[data-rename-changes]");
+            list.replaceChildren(...[...targets.values()].map(target => {
+                const row = byId.get(target.id);
                 const item = node("li"), text = node("div", null, "ml-order-file");
                 const image = row.node?.querySelector(".ml-cover img");
                 if (image) item.append(image.cloneNode());
-                text.append(node("small", row.name), node("strong", previous.name));
+                text.append(node("small", row.name), node("strong", target.name));
                 item.append(text);
                 return item;
             }));
-            undoError.hidden = true;
-            undoDialog.showModal();
+            historyError.hidden = true;
+            if (!historyDialog.open) historyDialog.showModal();
+            else historyBack.focus();
             list.scrollTop = 0;
         }
-        async function undoRename() {
-            if (restoreNames.disabled || !undo) return;
-            const controls = undoDialog.querySelectorAll("button");
+        async function applyRenameStep() {
+            if (restoreNames.disabled || !renameStep) return;
+            const {redo, count, fromHistory, url, payload} = renameStep;
+            const label = restoreNames.textContent;
+            const controls = historyDialog.querySelectorAll("button:enabled");
             for (const button of controls) button.disabled = true;
-            undoDialog.oncancel = event => event.preventDefault();
-            undoError.hidden = true;
-            restoreNames.textContent = "Restoring…";
+            historyDialog.oncancel = event => event.preventDefault();
+            historyError.hidden = true;
+            restoreNames.textContent = redo ? "Renaming…" : "Restoring…";
             try {
-                const response = await fetch(undo.url, {
+                const response = await fetch(url, {
                     method:"POST", headers:{"Content-Type":"application/json", Accept:"application/json"},
-                    body:JSON.stringify({id:undo.id})
+                    body:JSON.stringify(payload)
                 });
                 const result = await response.json();
                 if (!response.ok || !result.ok) {
-                    undoError.textContent = result.error || "Couldn’t restore the names. Refresh the library.";
-                    undoError.hidden = false;
+                    historyError.textContent = result.error || "Couldn’t apply the names. Refresh the library.";
+                    historyError.hidden = false;
                     return;
                 }
-                undo = null;
+                setRenameSteps(result);
                 applyNames(result.exports);
                 downloadStatus.classList.remove("ml-download-error");
-                downloadStatus.textContent = "Restored previous names for " + pdfCount(result.exports.length) + ".";
-                undoDialog.close();
-                search.focus({preventScroll:true});
+                const summary = count > 1 ? (redo ? "Redid " : "Undid ") + count + " renames for " :
+                    (redo ? "Reapplied numbered names to " : "Restored previous names for ");
+                downloadStatus.textContent = summary + pdfCount(result.exports.length) + ".";
+                if (fromHistory) openRenameLog(downloadStatus.textContent);
+                else {
+                    historyDialog.close();
+                    const next = find(redo ? '[data-rename-history="undo"]' : '[data-rename-history="redo"]');
+                    (next.hidden ? search : next).focus({preventScroll:true});
+                }
             } catch {
-                undoError.textContent = "Couldn’t confirm the restored names. Refresh the library before trying again.";
-                undoError.hidden = false;
+                historyError.textContent = "Couldn’t confirm the names. Refresh the library before trying again.";
+                historyError.hidden = false;
             } finally {
-                undoDialog.oncancel = null;
-                restoreNames.textContent = "Restore names";
+                historyDialog.oncancel = null;
+                restoreNames.textContent = label;
                 for (const button of controls) button.disabled = false;
             }
         }
@@ -1409,6 +1537,7 @@
                             continue;
                         }
                         deleted.add(row);
+                        setRenameSteps(result);
                         shared ||= result.shared;
                     } catch {
                         errors.set(row, "Couldn’t verify deletion. Refresh the library and check this PDF.");
@@ -1424,7 +1553,6 @@
             for (const row of deleted) {
                 previews.forget(row.node?.querySelector(".ml-cover"));
                 selected.delete(row);
-                if (undo?.items.some(item => item.id === row.id)) undo = null;
             }
             rows = rows.filter(row => !deleted.has(row));
             if (!preparing) downloadStatus.textContent = "";
@@ -1474,9 +1602,9 @@
                 selected.clear();
                 if (removal?.open) removal.close();
                 if (renameDialog?.open) renameDialog.close();
-                if (undoDialog?.open) undoDialog.close();
+                if (historyDialog?.open) historyDialog.close();
                 if (mergeDialog?.open) mergeDialog.close();
-                undo = data.undo;
+                setRenameSteps(data);
                 rows = data.exports;
                 for (const row of rows) row.search = searchText(row);
                 render();
